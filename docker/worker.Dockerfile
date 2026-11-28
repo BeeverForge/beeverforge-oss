@@ -38,7 +38,12 @@
 # and `kimi` is an ESM bundle with no native at all. Measured, not assumed. Choosing per harness
 # would give a toolbox that works for two and silently not the third, so all three go through the
 # runtime that ships beside them — at ~50 MB it is noise next to the harnesses.
-FROM node:20-slim AS toolbox
+#
+# THAT RUNTIME IS THE PINNED RELEASE, NOT A NODE IMAGE (#754). The stage was `FROM node:20-slim`, a
+# floating tag carrying a second Node beside the worker's; `docker/install-node.sh` installs the one
+# pinned, checksum-verified release every image runs. Debian bookworm, as node:20-slim was, so
+# `rg` below is the same build and the toolbox asks no more of a client's libc than it did.
+FROM debian:bookworm-slim AS toolbox
 
 ARG HARNESS_CLAUDE=@anthropic-ai/claude-code@2.1.309
 ARG HARNESS_CODEX=@openai/codex@0.146.0
@@ -168,12 +173,19 @@ RUN set -eu; \
       echo "apt fetches from Debian's own mirror over http (set DEBIAN_MIRROR to change it)"; \
     fi
 
+# The pinned Node (#754): `curl` fetches it, and `rg` is opencode's one runtime dependency.
+ARG TARGETARCH
+ARG NODE_DIST=https://nodejs.org/dist
+COPY docker/install-node.sh /tmp/install-node.sh
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ripgrep \
+    && rm -rf /var/lib/apt/lists/*
+RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
+
 RUN npm install -g --prefix /toolbox/pkg "$HARNESS_CLAUDE" "$HARNESS_CODEX" "$HARNESS_KIMI"
 
-# The Node runtime the wrappers below invoke by absolute path, and `rg`, which is opencode's one
-# runtime dependency. It lives here rather than being expected of the CLIENT's image for the same
-# reason the harnesses do — we do not control that image (ADR-0037 D1).
-RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
+# The Node runtime the wrappers below invoke by absolute path, and `rg`. They live here rather
+# than being expected of the CLIENT's image for the same reason the harnesses do — we do not
+# control that image (ADR-0037 D1).
 RUN mkdir -p /toolbox/runtime/bin \
  && cp "$(command -v node)" /toolbox/runtime/bin/node \
  && cp "$(command -v rg)" /toolbox/runtime/bin/rg
@@ -190,7 +202,6 @@ RUN mkdir -p /toolbox/runtime/bin \
 # builder would take the AVX2 binary and SIGILL on an older host, which the OSS `docker compose`
 # distribution makes a real target rather than a hypothetical one. Pinning `-baseline` on x64 costs
 # nothing measurable for a CLI that spends its life waiting on a model, and removes the coupling.
-ARG TARGETARCH
 RUN set -eu; \
     arch="${TARGETARCH:-$(uname -m)}"; \
     case "$arch" in \
@@ -371,8 +382,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-cer
     && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
        > /etc/apt/sources.list.d/github-cli.list \
-    && apt-get update && apt-get install -y --no-install-recommends gh nodejs npm \
+    && apt-get update && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
+
+# NODE IS THE PINNED RELEASE, NOT DEBIAN'S (#754). Debian's `nodejs` and `npm` brought `libnode*`
+# and several hundred `node-*` modules, where a scan found many HIGH findings and one CRITICAL,
+# most with no fix published. The preflight `claude` below needs A Node and nothing of Debian's;
+# `docker/install-node.sh` installs the one release, checked against its pinned SHA-256, that the
+# toolbox above and the sandbox's base run too.
+ARG TARGETARCH
+ARG NODE_DIST=https://nodejs.org/dist
+COPY docker/install-node.sh /tmp/install-node.sh
+RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
 
 # THE DOCKER CLIENT, and only the client. `ContainerSandbox` shells out to `docker` to start the
 # box as a SIBLING container on the host's daemon, through the mounted socket — so the worker needs

@@ -288,8 +288,8 @@ def _help_options(text: str) -> dict[str, bool]:
 #: The Dockerfile whose `toolbox` stage installs the codex a box runs, and that stage's name.
 WORKER_DOCKERFILE = _repo() / "docker" / "worker.Dockerfile"
 TOOLBOX_STAGE = "toolbox"
-#: A cold build pulls `node:20-slim` and npm-installs the harnesses: minutes, not seconds (#738's
-#: bound for the same kind of build).
+#: A cold build pulls `debian:bookworm-slim` and the pinned Node, and npm-installs the harnesses:
+#: minutes, not seconds (#738's bound for the same kind of build).
 BUILD_TIMEOUT = 900
 #: The container's `HOME`, empty and outside `/tmp`: under `/tmp` codex 0.146.0 writes
 #: `WARNING: proceeding, even though we could not create PATH aliases` to stderr (2026-10-19).

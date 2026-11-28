@@ -133,8 +133,18 @@ RUN set -eu; \
     fi
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      git curl ca-certificates nodejs npm make build-essential \
+      git curl ca-certificates make build-essential \
     && rm -rf /var/lib/apt/lists/*
+
+# NODE IS THE PINNED RELEASE, NOT DEBIAN'S (#754). Debian's `nodejs` and `npm` brought `libnode*`
+# and several hundred `node-*` modules into every box, where a scan found many HIGH findings and
+# one CRITICAL, most with no fix published. A project's own build needs A Node, not Debian's:
+# `docker/install-node.sh` installs the one release the worker runs, checked against its pinned
+# SHA-256, under /usr/local, where Debian's npm put global packages too.
+ARG TARGETARCH
+ARG NODE_DIST=https://nodejs.org/dist
+COPY docker/install-node.sh /tmp/install-node.sh
+RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
 
 # THE PACKAGE-MANAGER FLOOR (pilot, 2026-08-13). The rule that decides what belongs here: if
 # `beeverforge env read`/`onboard` can PROPOSE a command, the stock box must be able to RUN it —
