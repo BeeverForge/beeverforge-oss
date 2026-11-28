@@ -54,6 +54,20 @@ def test_an_environment_name_whose_new_name_is_set_is_to_be_removed_not_renamed(
     assert "read until" not in found.sentence()
 
 
+def test_a_withheld_login_is_listed_as_not_read_with_the_name_to_set():
+    """A login under 0.7's name is not read at all (#739): there is nothing to rename it to but
+    this deployment's own, so the row says so and is never a rename."""
+    found = former_in_use.withheld_rows(["OPENFACTORY_PANEL_TOKEN", "OPENFACTORY_PRODUCT_TOKEN"])
+
+    assert _pairs(found) == [
+        ("`OPENFACTORY_PANEL_TOKEN`",
+         "not read: a login — set `BEEVERFORGE_PANEL_TOKEN` to this deployment's own"),
+        ("`OPENFACTORY_PRODUCT_TOKEN`",
+         "not read: a login — set `BEEVERFORGE_PRODUCT_TOKEN` to this deployment's own")]
+    assert all(f.where == "the environment" for f in found)
+    assert not [f for f in found if "read until" in f.sentence()]
+
+
 def test_the_0_7_operator_directory_in_use_is_listed(tmp_path):
     (tmp_path / ".openfactory").mkdir()
 
@@ -164,6 +178,7 @@ def test_a_deployment_on_the_new_names_lists_nothing(tmp_path):
 def test_the_names_a_process_carried_or_ignored_are_found(monkeypatch):
     monkeypatch.setattr(former_names, "_REPORTED", set())
     monkeypatch.setattr(former_names, "_IGNORED", set())
+    monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
     env = {"OPENFACTORY_A": "1", "OPENFACTORY_B": "2", "BEEVERFORGE_B": "3"}
 
     former_names.warn(former_names.carry_over(env))
@@ -175,6 +190,7 @@ def test_the_names_a_process_carried_or_ignored_are_found(monkeypatch):
 def test_the_probe_reads_this_process_and_this_machine(home, tmp_path, monkeypatch):
     monkeypatch.setattr(former_names, "_REPORTED", {"OPENFACTORY_FORGE_TOKEN", "OPENFACTORY_X"})
     monkeypatch.setattr(former_names, "_IGNORED", {"OPENFACTORY_X"})
+    monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
     monkeypatch.setattr(plugins, "on_the_former_group",
                         lambda: [{"distribution": "someone-forge", "name": "forge.someone"}])
     monkeypatch.setitem(sys.modules, "openfactory", sys.modules["beeverforge"])
@@ -197,6 +213,7 @@ def test_the_probe_reads_this_process_and_this_machine(home, tmp_path, monkeypat
 def test_the_probe_on_a_new_deployment_finds_nothing(home, tmp_path, monkeypatch):
     monkeypatch.setattr(former_names, "_REPORTED", set())
     monkeypatch.setattr(former_names, "_IGNORED", set())
+    monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
     monkeypatch.setattr(plugins, "on_the_former_group", lambda: [])
     monkeypatch.delitem(sys.modules, "openfactory", raising=False)
     monkeypatch.setattr(sys, "argv", ["/usr/local/bin/beeverforge", "doctor", "someone-app"])
@@ -204,6 +221,39 @@ def test_the_probe_on_a_new_deployment_finds_nothing(home, tmp_path, monkeypatch
     checkout.mkdir(parents=True)
 
     assert former_in_use.probe(checkout=checkout, journals=None) == []
+
+
+LOGIN = "sentinel-login-value-9b4e"
+LOGINS = "sentinel-logins-value-3c8a:someone:Someone"
+
+
+def test_the_probe_lists_the_logins_this_process_withheld_and_no_value(home, monkeypatch):
+    monkeypatch.setattr(former_names, "_REPORTED", set())
+    monkeypatch.setattr(former_names, "_IGNORED", set())
+    monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
+    monkeypatch.setattr(plugins, "on_the_former_group", lambda: [])
+    monkeypatch.delitem(sys.modules, "openfactory", raising=False)
+    monkeypatch.setattr(sys, "argv", ["/usr/local/bin/beeverforge", "doctor", "someone-app"])
+    # SET FIRST AND THEN UNSET, so a name `carry_over` might set is restored when the test ends.
+    for name in ("BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_PRODUCT_TOKENS"):
+        monkeypatch.setenv(name, "placeholder")
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("OPENFACTORY_PANEL_TOKEN", LOGIN)
+    monkeypatch.setenv("OPENFACTORY_PRODUCT_TOKENS", LOGINS)
+
+    former_names.warn(former_names.carry_over())
+    report = diagnose(_probes(
+        former_names=lambda checkout: former_in_use.probe(checkout=checkout, journals=None)))
+    line = _line(report)
+    document = as_json(as_document(report, project="someone-app"))
+
+    for suffix in ("PANEL_TOKEN", "PRODUCT_TOKENS"):
+        assert (f"`OPENFACTORY_{suffix}` → not read: a login — set `BEEVERFORGE_{suffix}`"
+                in line.message), f"OPENFACTORY_{suffix} is not listed as withheld"
+        assert f"`OPENFACTORY_{suffix}` → `BEEVERFORGE_{suffix}`" not in line.message
+    for value in (LOGIN, LOGINS):
+        assert value not in line.message and value not in line.note, "a login's value was said"
+        assert value not in document, "a login's value reached the document"
 
 
 # ── the doctor's line ───────────────────────────────────────────────────────────────────────────
@@ -286,6 +336,7 @@ def test_no_value_of_a_former_variable_reaches_the_line_or_the_document(home, mo
     hold — carried, ignored, or the new name's value that wins over an ignored one."""
     monkeypatch.setattr(former_names, "_REPORTED", set())
     monkeypatch.setattr(former_names, "_IGNORED", set())
+    monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
     monkeypatch.setattr(plugins, "on_the_former_group", lambda: [])
     monkeypatch.delitem(sys.modules, "openfactory", raising=False)
     monkeypatch.setattr(sys, "argv", ["/usr/local/bin/beeverforge", "doctor", "someone-app"])

@@ -24,6 +24,15 @@ line when it read a document under its OpenFactory 0.7 name.
 | an evidence pack (`openfactory.certify/1`) or a thresholds file (`openfactory.certify.thresholds/1`) handed to `beeverforge certify verify` | `beeverforge.certify/1`, `beeverforge.certify.thresholds/1` | 1.1 |
 | the Temporal task queue `openfactory-jobs` and `openfactory-*` workflow ids | BeeverForge's queue and ids | 1.0 |
 
+Four `OPENFACTORY_*` variables are not read at all: `OPENFACTORY_PANEL_TOKEN`,
+`OPENFACTORY_PANEL_TOKENS`, `OPENFACTORY_PRODUCT_TOKEN` and `OPENFACTORY_PRODUCT_TOKENS`. They are
+logins, and a deployment never accepts another install's, so set them under their `BEEVERFORGE_*`
+names (`BEEVERFORGE_PANEL_TOKEN` and so on) before you upgrade. Each process removes them from its
+environment like every other former name; its first warning and the doctor's `former_names` line
+name each one as not read, with the name to set. The compose installer's rewrite of
+`.env.compose` (below) renames these rows as it renames the rest, so a compose deployment keeps its
+logins.
+
 What changes outright, with nothing to rename by hand:
 
 - **The images.** `ghcr.io/open-factory-digital/openfactory-{base,sandbox,cli,worker}` are now
@@ -33,8 +42,13 @@ What changes outright, with nothing to rename by hand:
   names, and the state directory inside the containers is `/var/lib/beeverforge`. The installer
   copies 0.7's volumes into the new ones (below).
 - **The schedules.** At boot, once it has created its own schedules, the BeeverForge worker deletes
-  0.7's (`openfactory-poller` and the per-project ones), so they do not fire twice. The log names
-  each one it deleted. A poller paused in 0.7 is not carried over: `beeverforge-poller` starts
+  0.7's per-project schedules for the projects in its own registry, and `openfactory-poller` and
+  `openfactory-preview-reaper` when no other install's schedules are on the engine, so they do not
+  fire twice. The log names each one it deleted. A 0.7 per-project schedule naming a project this
+  deployment's registry does not have belongs to another OpenFactory install sharing the engine:
+  that install's schedules, the two global ones and `openfactory-jobs` are left alone, and one
+  warning names the schedules left. A project you removed from 0.7 without deleting its schedules
+  reads that way too: delete them in the Temporal UI and restart the worker. A poller paused in 0.7 is not carried over: `beeverforge-poller` starts
   running, so pause it again if you need it paused. [configuration.md](configuration.md) has the
   details of the Temporal side.
 

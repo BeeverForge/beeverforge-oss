@@ -196,6 +196,9 @@ _CACHES = {
     # #266 — of those, the ones not read because their `BEEVERFORGE_*` name held another value.
     ("beeverforge/former_names.py", "_IGNORED"):
         "a subset of `_REPORTED` — bounded by the environment, never by traffic",
+    # #739 — of those, the logins never read under their new names (`NEVER_CARRIED`).
+    ("beeverforge/former_names.py", "_WITHHELD"):
+        "a subset of `NEVER_CARRIED`, four names — bounded by the code, never by traffic",
     # #266 — the add-on distributions still on OpenFactory 0.7's entry-point group, named once.
     ("beeverforge/plugins.py", "_REPORTED_FORMER"):
         "one per installed distribution declaring rows under `openfactory.adapters` — bounded by "

@@ -28,6 +28,13 @@ and again in `main` — and each load puts an `OPENFACTORY_*` from the file back
 runs, and finds it, each time. It stays idempotent; `warn` remembers which names this process has
 already said and says only the new ones.
 
+FOUR ARE NEVER READ: THE LOGINS (#739). `OPENFACTORY_PANEL_TOKEN(S)` and
+`OPENFACTORY_PRODUCT_TOKEN(S)` are who may sign in to the panel and to the product role
+(`identity/local.py` reads them under their new names). Carried, they made another 0.7 install's
+logins this deployment's whenever its environment reached this process, and nothing here can tell
+an upgrade's environment from a neighbour's. So they leave the process like every former name and
+are never written under the new one; the warning names them, and what to set instead.
+
 The old names are read until the release `deprecations.py` registers for them, and removed then.
 """
 
@@ -40,6 +47,12 @@ from dataclasses import dataclass
 
 from beeverforge.deprecations import removed_in
 from beeverforge.environ import ENV_PREFIX
+from beeverforge.identity.local import (
+    PEOPLE_ENV,
+    PRODUCT_PEOPLE_ENV,
+    PRODUCT_SHARED_ENV,
+    SHARED_ENV,
+)
 
 log = logging.getLogger("beeverforge.environment")
 
@@ -59,6 +72,16 @@ _REPORTED: set[str] = set()
 #: Of those, the ones not read because their new name was set to another value. Bounded likewise.
 _IGNORED: set[str] = set()
 
+#: The former names that are logins, never read under the new name (#739): a deployment never
+#: accepts another install's people. Derived from the names `identity/local.py` reads, so a login
+#: it reads is withheld under its 0.7 name too: `OPENFACTORY_PANEL_TOKEN(S)` and
+#: `OPENFACTORY_PRODUCT_TOKEN(S)`. Nothing here reads them; `carry_over` only removes them.
+NEVER_CARRIED = tuple(sorted(FORMER_PREFIX + name[len(PREFIX):] for name in (
+    SHARED_ENV, PEOPLE_ENV, PRODUCT_SHARED_ENV, PRODUCT_PEOPLE_ENV)))
+
+#: Of the names reported, the logins withheld (`NEVER_CARRIED`). Bounded by that list.
+_WITHHELD: set[str] = set()
+
 
 @dataclass(frozen=True)
 class CarriedOver:
@@ -68,9 +91,11 @@ class CarriedOver:
     carried: tuple[str, ...] = ()
     #: former names not read, because the new name was set to another value
     ignored: tuple[str, ...] = ()
+    #: former names never read, because they are logins (`NEVER_CARRIED`)
+    withheld: tuple[str, ...] = ()
 
     def __bool__(self) -> bool:
-        return bool(self.carried or self.ignored)
+        return any((self.carried, self.ignored, self.withheld))
 
     def sentence(self) -> str:
         """The one warning line, or "" when there is nothing to say."""
@@ -80,6 +105,7 @@ class CarriedOver:
         if self.ignored:
             parts.append(f"ignored {', '.join(self.ignored)} because their {PREFIX}* names are "
                          f"set")
+        parts += _withheld_parts(self.withheld)
         if not parts:
             return ""
         return (f"the environment still uses OpenFactory's names: {'; '.join(parts)} — rename "
@@ -87,10 +113,29 @@ class CarriedOver:
                 f"BeeverForge {LAST_READ_BEFORE}")
 
 
+def _withheld_parts(names: tuple[str, ...]) -> list[str]:
+    """The warning's part for the logins `carry_over` withheld, names only; none without any."""
+    if not names:
+        return []
+    renamed = ", ".join(PREFIX + n[len(FORMER_PREFIX):] for n in names)
+    return [f"did not read {', '.join(names)}: they are logins, and another install's are never "
+            f"accepted — set {renamed} to this deployment's own"]
+
+
+def _withhold(env: MutableMapping[str, str]) -> tuple[str, ...]:
+    """Remove every login of `NEVER_CARRIED` from `env` unread, and say which were there. Its
+    value is never taken: a scrub, not a read."""
+    withheld = tuple(old for old in NEVER_CARRIED if old in env)
+    for old in withheld:
+        env.pop(old)
+    return withheld
+
+
 def carry_over(environ: MutableMapping[str, str] | None = None) -> CarriedOver:
     """Read every `OPENFACTORY_<SUFFIX>` in `environ` (this process's by default) as
     `BEEVERFORGE_<SUFFIX>`, the new name winning, and remove the former names from it."""
     env = os.environ if environ is None else environ
+    withheld = _withhold(env)
     carried, ignored = [], []
     former = sorted(k for k in list(env) if k.startswith(FORMER_PREFIX) and k != FORMER_PREFIX)
     for old in former:
@@ -101,14 +146,15 @@ def carry_over(environ: MutableMapping[str, str] | None = None) -> CarriedOver:
             carried.append(old)
         elif env[new] != value:
             ignored.append(old)
-    return CarriedOver(carried=tuple(carried), ignored=tuple(ignored))
+    return CarriedOver(carried=tuple(carried), ignored=tuple(ignored), withheld=withheld)
 
 
 def found() -> tuple[str, ...]:
-    """The former names this process has found and said, carried or ignored — for the doctor's
+    """The former names this process has found and said, carried or ignored (the withheld
+    logins are `withheld()`'s) — for the doctor's
     list of former names still in use. Every entry calls `warn` after `carry_over`, and
     `carry_over` has removed them from the environment by then, so this is where they are left."""
-    return tuple(sorted(_REPORTED))
+    return tuple(sorted(_REPORTED - _WITHHELD))
 
 
 def ignored() -> tuple[str, ...]:
@@ -117,17 +163,32 @@ def ignored() -> tuple[str, ...]:
     return tuple(sorted(_IGNORED))
 
 
+def withheld() -> tuple[str, ...]:
+    """Of `found()`, the logins never read (`NEVER_CARRIED`): there is nothing to rename them to
+    but this deployment's own login."""
+    return tuple(sorted(_WITHHELD))
+
+
+def _unsaid(done: CarriedOver) -> CarriedOver:
+    """Of what `carry_over` did, what this process has not said yet."""
+    new = CarriedOver(carried=tuple(n for n in done.carried if n not in _REPORTED),
+                      ignored=tuple(n for n in done.ignored if n not in _REPORTED),
+                      withheld=tuple(n for n in done.withheld if n not in _REPORTED))
+    return new
+
+
 def warn(done: CarriedOver, logger: logging.Logger | None = None) -> None:
     """Log what `carry_over` did as ONE warning, naming only what this process has not said yet.
 
     A deployment that asked for JSON lines has its log set up first, so the line is one JSON
     object like the rest of its log and not a bare line among them."""
-    new = CarriedOver(carried=tuple(n for n in done.carried if n not in _REPORTED),
-                      ignored=tuple(n for n in done.ignored if n not in _REPORTED))
+    new = _unsaid(done)
     if not new:
         return
     _REPORTED.update(new.carried + new.ignored)
     _IGNORED.update(new.ignored)
+    _REPORTED.update(new.withheld)
+    _WITHHELD.update(new.withheld)
     from beeverforge.observability import logs
 
     if logs.structured():

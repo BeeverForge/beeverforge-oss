@@ -40,9 +40,13 @@ FORMER_IDS = {"openfactory-poller", "openfactory-preview-reaper"}
 FORMER_PREFIXES = ("openfactory-product-sweep", "openfactory-techlead-watch",
                    "openfactory-card-questions", "openfactory-okf-refresh")
 FORMER_PER_PROJECT = {f"{prefix}-{PROJECT}" for prefix in FORMER_PREFIXES}
-#: …and a former project the registry no longer holds: 0.7's schedule for it still fires.
+#: …and a project this deployment's registry does not hold: another 0.7 install's, sharing the
+#: engine (a neighbour). Its schedules are not this deployment's to retire (#739).
 FORMER_GONE_PROJECT = {f"{prefix}-gone" for prefix in FORMER_PREFIXES}
-EVERY_FORMER = FORMER_IDS | FORMER_PER_PROJECT | FORMER_GONE_PROJECT
+EVERY_FORMER = FORMER_IDS | FORMER_PER_PROJECT
+#: a second registered project, which 0.7 never scheduled: the registry holds two projects while
+#: the engine has 0.7 schedules for one
+SECOND_PROJECT = "acme-two"
 
 #: Schedules that are not 0.7's and must survive: names that merely START like one of 0.7's, a
 #: prefix with no project after its dash, a schedule 0.7 never made, and somebody else's.
@@ -87,10 +91,9 @@ class _Worker:
             raise
 
 
-@pytest.fixture
-def booted(monkeypatch):
-    """`worker.main()` driven to its end with everything around the engine faked: no `.env`, no
-    registry seed, no toolbox copy, no listeners, no health port, no schedules."""
+def _boot_faked(monkeypatch, *, schedules: bool = False):
+    """Everything around `worker.main()`'s engine faked: no `.env`, no registry seed, no toolbox
+    copy, no listeners, no health port and, unless `schedules`, no schedules reconciled."""
     from beeverforge.runtime.temporal import worker
 
     _Worker.built = []
@@ -99,7 +102,7 @@ def booted(monkeypatch):
     async def _client():
         return "the client"
 
-    async def _no_schedules():
+    async def _no_schedules(**_k):
         return []
 
     async def _no_health():
@@ -115,7 +118,32 @@ def booted(monkeypatch):
     monkeypatch.setattr("beeverforge.runtime.toolbox.populate", lambda *_a, **_k: None)
     monkeypatch.setattr("beeverforge.observability.health.listen", _no_health)
     monkeypatch.setattr("beeverforge.namespace.announce_build", lambda *_a, **_k: None)
-    monkeypatch.setattr("beeverforge.runtime.temporal.schedule.ensure_all", _no_schedules)
+    if not schedules:
+        monkeypatch.setattr("beeverforge.runtime.temporal.schedule.ensure_all", _no_schedules)
+    return worker
+
+
+class _BothQueues:
+    """The boot's decision about 0.7's install, for the tests that are not about it: this
+    deployment is the upgrade, so the former queue is polled."""
+
+    poll_former = True
+    listed = True
+    to_retire: tuple[str, ...] = ()
+
+
+async def _decided_upgrade():
+    return _BothQueues()
+
+
+@pytest.fixture
+def booted(monkeypatch):
+    """`worker.main()` driven to its end with everything around the engine faked, the boot's
+    decision included (`_BothQueues`)."""
+    from beeverforge.runtime.temporal import schedule
+
+    worker = _boot_faked(monkeypatch)
+    monkeypatch.setattr(schedule, "decide_former", _decided_upgrade, raising=False)
     if getattr(booted_with, "failing", None):
         _Worker.failing = booted_with.failing
 
@@ -307,6 +335,11 @@ def engine(tmp_path, monkeypatch):
     ProjectRegistry().add(Project(name=PROJECT, repo_path=str(tmp_path), language="en",
                                   tracker=ProviderRef(kind="local", repo=PROJECT, options={}),
                                   product=ProductConfig(docs_repo="acme/docs")))
+    second = tmp_path / SECOND_PROJECT
+    second.mkdir()
+    ProjectRegistry().add(Project(name=SECOND_PROJECT, repo_path=str(second), language="en",
+                                  tracker=ProviderRef(kind="local", repo=SECOND_PROJECT,
+                                                      options={})))
     fake = _Engine(EVERY_FORMER | NOT_FORMER)
 
     async def _connect(*_a, **_k):
@@ -411,12 +444,152 @@ def test_an_engine_whose_schedules_cannot_be_listed_is_said_and_the_boot_goes_on
     assert [m for m in errors if "0.7" in m and "the listing timed out" in m], caplog.text
 
 
+def test_schedules_all_gone_before_their_deletes_arrive_are_no_retirement_said(engine):
+    """Deleted by a second worker booting beside this one between the listing and the deletes:
+    this boot retired none of them, and says nothing about having retired any."""
+    for sid in EVERY_FORMER:
+        engine.refuse[sid] = _not_found(sid)
+    lines = _ensure_all()
+
+    assert not [line for line in lines if "0.7" in line], lines
+
+
 def test_an_engine_without_any_of_0_7s_schedules_says_nothing_about_them(engine):
     engine.existing -= EVERY_FORMER
     lines = _ensure_all()
 
     assert engine.deleted == set()
     assert not [line for line in lines if "0.7" in line], lines
+
+
+# ── only this deployment's own 0.7 install is retired and polled (#739) ────────────────────────
+#
+# A 0.7 install on the same engine is this deployment's only when every per-project 0.7 schedule
+# names a project this registry holds. One that names another is a neighbour's: its schedules,
+# the two global ones and `openfactory-jobs` are that install's, and are left alone.
+
+@pytest.fixture
+def boot(monkeypatch):
+    """`worker.main()` on the `engine` fixture's fake engine, the boot deciding for real; with
+    `schedules`, the real `ensure_all` runs too. Returns the queues a worker was built for."""
+
+    def _boot(*, schedules: bool = False) -> list[str]:
+        worker = _boot_faked(monkeypatch, schedules=schedules)
+        asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
+        return sorted(w.kwargs.get("task_queue") for w in _Worker.built)
+
+    return _boot
+
+
+def _neighbour_warnings(caplog) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.name == "beeverforge.schedule"
+            and r.levelno == logging.WARNING and "another OpenFactory install" in r.getMessage()]
+
+
+def test_an_upgrade_in_place_retires_its_projects_0_7_schedules_and_the_global_ones(engine,
+                                                                                     caplog):
+    """Two projects registered, 0.7 schedules for one of them and the two global ones: the upgrade
+    itself, which retires every one of them, as before."""
+    with caplog.at_level(logging.WARNING, logger="beeverforge.schedule"):
+        _ensure_all()
+
+    assert engine.deleted == FORMER_IDS | FORMER_PER_PROJECT, sorted(engine.deleted)
+    assert NOT_FORMER <= engine.existing
+    assert not _neighbour_warnings(caplog), caplog.text
+
+
+def test_an_upgrade_in_place_polls_both_queues(engine, boot):
+    from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
+
+    assert boot() == sorted([TASK_QUEUE, FORMER_TASK_QUEUE])
+
+
+def test_a_neighbours_0_7_schedules_and_the_global_ones_are_left_and_one_warning_names_them(
+        engine, caplog):
+    engine.existing |= FORMER_GONE_PROJECT
+    with caplog.at_level(logging.WARNING, logger="beeverforge.schedule"):
+        _ensure_all()
+
+    assert engine.deleted == FORMER_PER_PROJECT, sorted(engine.deleted)
+    assert FORMER_GONE_PROJECT | FORMER_IDS <= engine.existing
+    warned = _neighbour_warnings(caplog)
+    assert len(warned) == 1, caplog.text
+    assert all(sid in warned[0] for sid in FORMER_GONE_PROJECT | FORMER_IDS), warned[0]
+    assert FORMER_QUEUE in warned[0], warned[0]
+    assert not [sid for sid in FORMER_PER_PROJECT if sid in warned[0]], warned[0]
+
+
+def test_a_neighbour_on_the_engine_keeps_the_worker_off_the_former_queue(engine, boot):
+    from beeverforge.runtime.temporal import TASK_QUEUE
+
+    engine.existing |= FORMER_GONE_PROJECT
+
+    assert boot() == [TASK_QUEUE]
+
+
+def test_an_engine_without_0_7_schedules_still_has_the_former_queue_polled(engine, boot):
+    """An upgraded install's second boot: 0.7's schedules are gone, its in-flight work is not."""
+    from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
+
+    engine.existing -= EVERY_FORMER
+
+    assert boot() == sorted([TASK_QUEUE, FORMER_TASK_QUEUE])
+
+
+def test_the_decision_is_made_once_per_boot_before_the_workers_start(monkeypatch):
+    from beeverforge.runtime.temporal import schedule
+
+    worker = _boot_faked(monkeypatch)
+    decided, handed = [], []
+
+    async def _decide():
+        decided.append(len(_Worker.built))
+        return _BothQueues()
+
+    async def _ensure_all(**kwargs):
+        handed.append(kwargs.get("former"))
+        return []
+
+    monkeypatch.setattr(schedule, "decide_former", _decide, raising=False)
+    monkeypatch.setattr(schedule, "ensure_all", _ensure_all)
+    asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
+
+    assert decided == [0], f"decided {len(decided)} times, after {decided} workers were built"
+    assert len(handed) == 1 and isinstance(handed[0], _BothQueues), handed
+
+
+def test_a_listing_that_fails_at_boot_leaves_the_former_queue_unpolled_and_retires_nothing(
+        engine, boot, caplog):
+    from beeverforge.runtime.temporal import TASK_QUEUE
+
+    engine.unlistable = RuntimeError("the listing timed out")
+    with caplog.at_level(logging.WARNING, logger="beeverforge.schedule"):
+        queues = boot(schedules=True)
+
+    assert not engine.deleted & EVERY_FORMER, sorted(engine.deleted)
+    assert queues == [TASK_QUEUE]
+    errors = [r.getMessage() for r in caplog.records
+              if r.name == "beeverforge.schedule" and r.levelno >= logging.ERROR]
+    said = [m for m in errors if "0.7" in m and "the listing timed out" in m]
+    assert len(said) == 1, caplog.text
+    assert FORMER_QUEUE in said[0] and "not retired" in said[0], said[0]
+
+
+def test_an_unreadable_registry_retires_nothing_and_leaves_the_former_queue_unpolled(
+        engine, tmp_path, monkeypatch, caplog):
+    from beeverforge.runtime.temporal import schedule
+
+    broken = tmp_path / "broken-registry.yaml"
+    broken.write_text("projects: [unclosed\n")
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(broken))
+    with caplog.at_level(logging.WARNING, logger="beeverforge.schedule"):
+        decided = asyncio.run(asyncio.wait_for(schedule.decide_former(), timeout=10))
+
+    assert not decided.listed and not decided.poll_former
+    assert decided.to_retire == ()
+    errors = [r.getMessage() for r in caplog.records
+              if r.name == "beeverforge.schedule" and r.levelno >= logging.ERROR]
+    assert len(errors) == 1 and "registry" in errors[0] and FORMER_QUEUE in errors[0], errors
 
 
 # ── a 0.7 workflow keeps its 0.7 id (review of #500) ─────────────────────────────────────────────
