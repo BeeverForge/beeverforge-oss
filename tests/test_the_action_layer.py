@@ -487,6 +487,45 @@ def test_the_legacy_act_route_maps_to_skip(client, spy):
     assert spy == [("skip", {"project": "demo", "issue": "412"})]
 
 
+@pytest.mark.parametrize(("body", "choice"), [
+    ({"action": "resume", "choice": "B"}, "B"),
+    ({"action": "skip"}, None),
+])
+def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, body, choice):
+    from beeverforge.api.app import TemporalActResult
+
+    response = client.post("/api/temporal/act/demo/412", json=body)
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True, "action": body["action"], "choice": choice,
+        "message": f"recorded {body['action']}",
+    }
+    assert TemporalActResult.model_validate(response.json()).model_dump() == response.json()
+    spec = client.get("/openapi.json").json()
+    schema = spec["components"]["schemas"]["TemporalActResult"]
+    assert set(schema["required"]) == {"ok", "action", "choice", "message"}
+    assert spec["paths"]["/api/temporal/act/{project}/{issue}"]["post"]["responses"]["200"][
+        "content"]["application/json"]["schema"]["$ref"].endswith("/TemporalActResult")
+
+
+def test_the_legacy_act_route_describes_a_real_refusal(client, monkeypatch):
+    from beeverforge.api.app import TemporalActRefusal
+
+    async def refuse(*args, **kwargs):
+        return actions.refused(actions.CONFLICT, "the job is not parked")
+
+    monkeypatch.setattr(actions, "perform", refuse)
+    response = client.post("/api/temporal/act/demo/412", json={"action": "resume"})
+    assert response.status_code == 409
+    assert response.json() == {"detail": "the job is not parked"}
+    assert TemporalActRefusal.model_validate(response.json()).model_dump() == response.json()
+    responses = client.get("/openapi.json").json()["paths"][
+        "/api/temporal/act/{project}/{issue}"]["post"]["responses"]
+    assert responses["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/TemporalActRefusal"
+    )
+
+
 def test_the_enable_toggle_maps_to_the_enable_action(client, spy):
     client.post("/api/projects/demo/enabled", json={"enabled": False})
 

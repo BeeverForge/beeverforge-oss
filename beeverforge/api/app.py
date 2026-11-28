@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from html import escape as _h
 from pathlib import Path, PurePosixPath
-from typing import Annotated, NamedTuple
+from typing import Annotated, Literal, NamedTuple
 from urllib.parse import parse_qsl, quote, urlencode
 
 from dotenv import load_dotenv
@@ -3388,7 +3388,30 @@ async def decisions() -> list[dict]:
     return out
 
 
-@app.post("/api/temporal/act/{project}/{issue}", dependencies=_AUTH)
+class TemporalActResult(BaseModel):
+    """The legacy decision route's actual success body, including an absent choice as null."""
+
+    ok: Literal[True]
+    action: Literal["resume", "skip"]
+    choice: str | None
+    message: str
+
+
+class TemporalActRefusal(BaseModel):
+    """The action's sentence, as rendered by FastAPI's HTTPException handler."""
+
+    detail: str
+
+
+@app.post(
+    "/api/temporal/act/{project}/{issue}",
+    dependencies=_AUTH,
+    response_model=TemporalActResult,
+    responses={
+        status: {"model": TemporalActRefusal, "description": "The action was refused."}
+        for status in (400, 403, 404, 409, 500, 501, 503)
+    },
+)
 async def temporal_act(project: str, issue: str, body: ActBody, request: Request) -> dict:
     """Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a
     PARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or
