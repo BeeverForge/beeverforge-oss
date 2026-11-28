@@ -5,11 +5,11 @@
     "version": "0.2.0.dev0"
   },
   "paths": {
-    "/api/preview/{project}/{unit}": {
+    "/api/v1/preview/{project}/{unit}": {
       "get": {
         "summary": "Preview Link",
         "description": "One unit's preview as the panel shows it, and the way into it, for somebody the panel\nalready let in (ADR-0050; the design on #265, §5.5).\n\n`{state, live, services: [{name, url, from_change, health}], images, base_moved, notes,\nmissing, stale, proposal_url, why, log_dir, expires_at, commits, can_start, ...}`. Each URL is\non the service's own host and carries a key that opens this unit only, for minutes — never the\npanel's credential, which a preview's scripts must not be able to read — and CHAINS through\nevery other exposed service's door first, so one click opens them all. The service NOT from\nthe change comes first: the screens a person opens are usually the part the change did not\ntouch.\n\n`can_start` and `stale` ARE JUDGED HERE, NOT READ: from the deployment (a runtime named) and\nthe forge (an open pull request of the unit, the head it points at now), asked at most once a\nminute per unit (`preview/demand.py`). What the job wrote when it offered the preview is never\nthe answer — the moment a person merges what was missing, the card can start one.",
-        "operationId": "preview_link_api_preview__project___unit__get",
+        "operationId": "preview_link_api_v1_preview__project___unit__get",
         "parameters": [
           {
             "name": "project",
@@ -35,7 +35,59 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/preview/{project}/{unit}": {
+      "get": {
+        "summary": "Preview Link",
+        "description": "One unit's preview as the panel shows it, and the way into it, for somebody the panel\nalready let in (ADR-0050; the design on #265, §5.5).\n\n`{state, live, services: [{name, url, from_change, health}], images, base_moved, notes,\nmissing, stale, proposal_url, why, log_dir, expires_at, commits, can_start, ...}`. Each URL is\non the service's own host and carries a key that opens this unit only, for minutes — never the\npanel's credential, which a preview's scripts must not be able to read — and CHAINS through\nevery other exposed service's door first, so one click opens them all. The service NOT from\nthe change comes first: the screens a person opens are usually the part the change did not\ntouch.\n\n`can_start` and `stale` ARE JUDGED HERE, NOT READ: from the deployment (a runtime named) and\nthe forge (an open pull request of the unit, the head it points at now), asked at most once a\nminute per unit (`preview/demand.py`). What the job wrote when it offered the preview is never\nthe answer — the moment a person merges what was missing, the card can start one.",
+        "operationId": "preview_link_api_preview__project___unit__get",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "unit",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewRead"
+                }
               }
             }
           },
@@ -6427,6 +6479,390 @@
         "additionalProperties": true,
         "type": "object",
         "title": "PendingQuestion"
+      },
+      "PreviewRead": {
+        "properties": {
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "live": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live"
+          },
+          "services": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PreviewServiceRead"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Services"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "starting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starting"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "images": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Images"
+          },
+          "base_moved": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Moved"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale"
+          },
+          "proposal_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Url"
+          },
+          "log_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Dir"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "commits": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commits"
+          },
+          "cards": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cards"
+          },
+          "pr_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Urls"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
+          },
+          "who": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Who"
+          },
+          "can_start": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Start"
+          },
+          "own_shape": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Own Shape"
+          },
+          "shape_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shape From"
+          },
+          "can_allow_shape": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Allow Shape"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "PreviewRead",
+        "description": "One preview's status and short-lived links, when a deployment exposes previews."
+      },
+      "PreviewServiceRead": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "from_change": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Change"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "PreviewServiceRead",
+        "description": "One service exposed by a live preview."
       },
       "ProductDocument": {
         "properties": {

@@ -142,6 +142,36 @@ def test_the_link_the_card_hands_out_is_the_start_of_that_chain(panel, monkeypat
     assert preview.admits(url.params["t"], project="acme", token="12")
 
 
+def test_preview_read_has_a_versioned_model_without_changing_the_answer(panel, monkeypatch):
+    from pydantic import ValidationError
+
+    from beeverforge.api.read_models import PreviewRead
+
+    monkeypatch.setattr(demand, "forge_state", lambda *a, **k: demand.ForgeState(
+        open=(PR,), heads={PR: HEAD}, branches={}))
+    alias = panel.get("/api/preview/acme/12")
+    versioned = panel.get("/api/v1/preview/acme/12")
+    assert alias.status_code == versioned.status_code == 200
+    old, new = alias.json(), versioned.json()
+    # The links contain a newly minted short-lived key; compare their structure separately.
+    assert old.keys() == new.keys()
+    assert {k: v for k, v in old.items() if k != "services"} == {
+        k: v for k, v in new.items() if k != "services"
+    }
+    assert [s["name"] for s in old["services"]] == [s["name"] for s in new["services"]]
+    assert isinstance(new["starting"], str)
+    assert isinstance(new["images"], dict)
+    assert PreviewRead.model_validate(new).model_dump(exclude_unset=True) == new
+    with pytest.raises(ValidationError):
+        PreviewRead.model_validate({**new, "images": []})
+    with pytest.raises(ValidationError):
+        PreviewRead.model_validate({**new, "starting": False})
+    paths = panel.get("/openapi.json").json()["paths"]
+    assert paths["/api/preview/{project}/{unit}"]["get"]["deprecated"] is True
+    assert paths["/api/v1/preview/{project}/{unit}"]["get"]["responses"]["200"][
+        "content"]["application/json"]["schema"]["$ref"].endswith("/PreviewRead")
+
+
 def test_a_door_with_no_chain_lands_on_its_own_page(panel):
     r = _door(panel, "api", f"t={_key()}")
     assert r.status_code == 303 and r.headers["location"] == "/"
