@@ -592,6 +592,50 @@ def test_an_unreadable_registry_retires_nothing_and_leaves_the_former_queue_unpo
     assert len(errors) == 1 and "registry" in errors[0] and FORMER_QUEUE in errors[0], errors
 
 
+def test_an_engine_lost_after_the_decision_is_said_by_name_and_the_clean_ups_still_run(
+        engine, monkeypatch, caplog):
+    """Decided, then the engine cannot be dialled for the deletes: the retirement never raises,
+    names every schedule it could not retire, and the boot's other clean-ups still run."""
+    from beeverforge.runtime.temporal import schedule
+
+    decided = asyncio.run(asyncio.wait_for(schedule.decide_former(), timeout=10))
+    real_connect, real_last_ensure = schedule.connect, schedule.ensure_metrics_purge
+    armed, cleaned = [], []
+
+    async def _connect(*a, **k):
+        if armed:
+            raise armed.pop()
+        return await real_connect(*a, **k)
+
+    async def _last_ensure():
+        line = await real_last_ensure()
+        armed.append(RuntimeError("the engine went away"))  # the next dial is the retirement's
+        return line
+
+    async def _orphans():
+        cleaned.append("orphans")
+        return []
+
+    async def _disabled():
+        cleaned.append("disabled")
+        return []
+
+    monkeypatch.setattr(schedule, "connect", _connect)
+    monkeypatch.setattr(schedule, "ensure_metrics_purge", _last_ensure)
+    monkeypatch.setattr(schedule, "retire_orphan_schedules", _orphans)
+    monkeypatch.setattr(schedule, "retire_disabled_rounds", _disabled)
+    with caplog.at_level(logging.WARNING, logger="beeverforge.schedule"):
+        asyncio.run(asyncio.wait_for(schedule.ensure_all(former=decided), timeout=10))
+
+    assert cleaned == ["orphans", "disabled"], cleaned
+    assert engine.deleted == set(), sorted(engine.deleted)
+    errors = [r.getMessage() for r in caplog.records
+              if r.name == "beeverforge.schedule" and r.levelno >= logging.ERROR]
+    said = [m for m in errors if "the engine went away" in m]
+    assert len(said) == 1, caplog.text
+    assert all(sid in said[0] for sid in EVERY_FORMER), said[0]
+
+
 # ── a 0.7 workflow keeps its 0.7 id (review of #500) ─────────────────────────────────────────────
 #
 # Picked up from `openfactory-jobs`, a workflow 0.7 started still answers to the id 0.7 gave it:
