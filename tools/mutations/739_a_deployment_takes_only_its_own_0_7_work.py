@@ -42,6 +42,13 @@ MUTATIONS = [
      "        _could_not_decide(\"read the project registry\", exc)\n"
      "        return FormerInstall(listed=True)\n", TEMPORAL),
 
+    ("an engine lost after the decision raises out of the boot's reconcile", SCHEDULE,
+     "    except Exception as exc:  # the boot's other clean-ups still run\n"
+     "        _could_not_retire(\", \".join(former.to_retire), exc)\n"
+     "        return []\n",
+     "    except Exception:  # the boot's other clean-ups still run\n"
+     "        raise\n", TEMPORAL),
+
     # ── what a neighbour is told ──
     ("the warning leaves out the global schedules it left", SCHEDULE,
      '                    ", ".join(sorted(decided.neighbours + decided.globals)))\n',

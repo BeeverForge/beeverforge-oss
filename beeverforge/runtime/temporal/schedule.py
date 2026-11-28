@@ -382,7 +382,11 @@ async def retire_former_schedules(former: FormerInstall | None = None) -> list[s
         former = await decide_former()
     if not former.to_retire:
         return []
-    client = await connect()
+    try:
+        client = await connect()
+    except Exception as exc:  # the boot's other clean-ups still run
+        _could_not_retire(", ".join(former.to_retire), exc)
+        return []
     retired: list[str] = []
     for sid in former.to_retire:
         try:
