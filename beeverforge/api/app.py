@@ -3411,7 +3411,9 @@ class TemporalActRefusal(BaseModel):
     response_model=TemporalActResult,
     responses={
         status: {"model": TemporalActRefusal, "description": "The action was refused."}
-        for status in sorted({400, *(_STATUS[code] for code in actions.CODES if code != actions.OK)})
+        # An unknown action (400), and every status an action's own refusal is mapped to.
+        for status in sorted(
+            {400, *(_STATUS[code] for code in actions.CODES if code != actions.OK)})
     },
 )
 async def temporal_act(project: str, issue: str, body: ActBody, request: Request) -> dict:
