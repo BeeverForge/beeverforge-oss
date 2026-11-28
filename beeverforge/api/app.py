@@ -39,7 +39,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -3391,6 +3391,8 @@ async def decisions() -> list[dict]:
 class TemporalActResult(BaseModel):
     """The legacy decision route's actual success body, including an absent choice as null."""
 
+    model_config = ConfigDict(extra="allow")
+
     ok: Literal[True]
     action: Literal["resume", "skip"]
     choice: str | None
@@ -3409,7 +3411,7 @@ class TemporalActRefusal(BaseModel):
     response_model=TemporalActResult,
     responses={
         status: {"model": TemporalActRefusal, "description": "The action was refused."}
-        for status in (400, 403, 404, 409, 500, 501, 503)
+        for status in sorted({400, *(_STATUS[code] for code in actions.CODES if code != actions.OK)})
     },
 )
 async def temporal_act(project: str, issue: str, body: ActBody, request: Request) -> dict:

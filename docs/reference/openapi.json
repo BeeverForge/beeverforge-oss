@@ -8647,6 +8647,7 @@
             "title": "Message"
           }
         },
+        "additionalProperties": true,
         "type": "object",
         "required": [
           "ok",
