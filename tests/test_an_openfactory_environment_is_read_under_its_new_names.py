@@ -165,6 +165,104 @@ def test_the_warning_names_the_withheld_logins_and_what_to_set_and_no_value(capl
     assert former_names.withheld() == tuple(sorted(LOGINS))
 
 
+def test_every_login_that_closes_the_panel_is_withheld_under_its_0_7_name():
+    """Not a list of four: every variable `identity/local.py` closes the panel with, the board's
+    included, and one added there later, is a login this deployment never takes from 0.7."""
+    from beeverforge.identity.local import CLOSING_ENVS
+
+    olds = sorted("OPENFACTORY_" + name[len("BEEVERFORGE_"):] for name in CLOSING_ENVS)
+    assert "OPENFACTORY_BOARD_TOKEN" in olds and "OPENFACTORY_BOARD_TOKENS" in olds
+    env = {old: f"sentinel-{i}-for-someone" for i, old in enumerate(olds)}
+
+    done = former_names.carry_over(env)
+
+    assert env == {}, sorted(env)
+    assert done.withheld == tuple(olds) and done.carried == () and done.ignored == ()
+
+
+def _no_login_but(monkeypatch, **env: str) -> None:
+    """A process whose environment holds no login but `env`, and has said nothing yet."""
+    from beeverforge.identity.local import CLOSING_ENVS
+
+    _absent(monkeypatch, "BEEVERFORGE_IDENTITY", *CLOSING_ENVS,
+            *("OPENFACTORY_" + n[len("BEEVERFORGE_"):] for n in CLOSING_ENVS))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    former_names.warn(former_names.carry_over())
+
+
+@pytest.mark.parametrize("old", ["OPENFACTORY_PANEL_TOKEN", "OPENFACTORY_PRODUCT_TOKENS",
+                                 "OPENFACTORY_BOARD_TOKEN"])
+def test_a_withheld_login_alone_keeps_the_panel_closed_and_refuses_every_request(
+        monkeypatch, old):
+    """Carried, the 0.7 login closed the panel; withheld and counted as nothing, it would have
+    left a panel open to everyone. It counts as configured and unusable, as a refused one does."""
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api.app import app
+    from beeverforge.identity import build_identity
+    from beeverforge.identity.local import LocalIdentity
+
+    login = "sentinel-old-login-for-someone"
+    _no_login_but(monkeypatch, **{old: f"{login}:someone:Someone" if old.endswith("S") else login})
+    new = "BEEVERFORGE_" + old[len("OPENFACTORY_"):]
+    assert old not in os.environ and new not in os.environ
+
+    provider = LocalIdentity()
+    assert provider.open_to_everyone() is False, "a withheld login opened the panel"
+    assert provider.identify(credential=login) is None
+    why = provider.misconfiguration()
+    assert old in why and new in why, why
+    assert login not in why, "a login's value was said"
+    assert "credential store" not in why, "a withheld login was said to be the store's refusal"
+    with pytest.raises(ValueError, match=old):
+        build_identity()
+
+    client = TestClient(app)
+    for path in ("/api/projects", "/api/whoami"):
+        answered = client.get(path)
+        assert answered.status_code == 503, (path, answered.status_code)
+        assert login not in answered.text
+    assert client.get("/api/whoami",
+                      headers={"Authorization": f"Bearer {login}"}).status_code == 503
+
+
+def test_a_withheld_login_admits_nobody_not_even_another_login_that_is_set(monkeypatch):
+    """As a refused one (review of #822): the deployment meant its 0.7 login to be a way in, so a
+    provider that admitted the other logins would be answering what it cannot check."""
+    from beeverforge.identity.local import LocalIdentity
+
+    _no_login_but(monkeypatch, OPENFACTORY_PANEL_TOKEN="sentinel-old-login-for-someone",
+                  BEEVERFORGE_PRODUCT_TOKEN=OWN_LOGIN)
+
+    provider = LocalIdentity()
+    assert provider.identify(credential=OWN_LOGIN) is None
+    assert provider.open_to_everyone() is False
+    assert "OPENFACTORY_PANEL_TOKEN" in provider.misconfiguration()
+    assert OWN_LOGIN not in provider.misconfiguration()
+
+
+def test_a_withheld_login_beside_its_new_name_lets_the_deployments_own_in(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api.app import app
+    from beeverforge.identity.local import LocalIdentity
+
+    _no_login_but(monkeypatch, OPENFACTORY_PANEL_TOKEN="sentinel-old-login-for-someone",
+                  BEEVERFORGE_PANEL_TOKEN=OWN_LOGIN)
+
+    provider = LocalIdentity()
+    assert provider.misconfiguration() == ""
+    assert provider.open_to_everyone() is False
+    assert provider.identify(credential=OWN_LOGIN) is not None
+    assert provider.identify(credential="sentinel-old-login-for-someone") is None
+
+    client = TestClient(app)
+    assert client.get("/api/whoami").status_code == 401
+    assert client.get("/api/whoami",
+                      headers={"Authorization": f"Bearer {OWN_LOGIN}"}).status_code == 200
+
+
 def test_every_other_former_name_is_carried_as_before_beside_a_login():
     env = {"OPENFACTORY_PANEL_TOKEN": FAKE, "OPENFACTORY_GH_APP_ID": "12345",
            "OPENFACTORY_SANDBOX": "worktree", "BEEVERFORGE_SANDBOX": "container"}

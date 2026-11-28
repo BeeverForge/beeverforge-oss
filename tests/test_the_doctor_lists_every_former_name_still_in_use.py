@@ -235,11 +235,14 @@ def test_the_probe_lists_the_logins_this_process_withheld_and_no_value(home, mon
     monkeypatch.delitem(sys.modules, "openfactory", raising=False)
     monkeypatch.setattr(sys, "argv", ["/usr/local/bin/beeverforge", "doctor", "someone-app"])
     # SET FIRST AND THEN UNSET, so a name `carry_over` might set is restored when the test ends.
-    for name in ("BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_PRODUCT_TOKENS"):
+    for name in ("BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_PRODUCT_TOKENS",
+                 "BEEVERFORGE_BOARD_TOKEN"):
         monkeypatch.setenv(name, "placeholder")
         monkeypatch.delenv(name)
     monkeypatch.setenv("OPENFACTORY_PANEL_TOKEN", LOGIN)
     monkeypatch.setenv("OPENFACTORY_PRODUCT_TOKENS", LOGINS)
+    # the board's login closes the panel too, so it is withheld like the others
+    monkeypatch.setenv("OPENFACTORY_BOARD_TOKEN", LOGIN)
 
     former_names.warn(former_names.carry_over())
     report = diagnose(_probes(
@@ -247,7 +250,7 @@ def test_the_probe_lists_the_logins_this_process_withheld_and_no_value(home, mon
     line = _line(report)
     document = as_json(as_document(report, project="someone-app"))
 
-    for suffix in ("PANEL_TOKEN", "PRODUCT_TOKENS"):
+    for suffix in ("PANEL_TOKEN", "PRODUCT_TOKENS", "BOARD_TOKEN"):
         assert (f"`OPENFACTORY_{suffix}` → not read: a login — set `BEEVERFORGE_{suffix}`"
                 in line.message), f"OPENFACTORY_{suffix} is not listed as withheld"
         assert f"`OPENFACTORY_{suffix}` → `BEEVERFORGE_{suffix}`" not in line.message

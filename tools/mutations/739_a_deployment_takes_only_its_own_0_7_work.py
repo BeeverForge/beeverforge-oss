@@ -3,7 +3,8 @@
 
 Each row takes one check away: which 0.7 schedules are this deployment's, what a neighbour on the
 engine keeps, what a decision that could not be made does, that the worker follows the one
-decision, and that the four logins are never read under their new names and are said as such.
+decision, that every login that closes the panel is never read under its 0.7 name and is said as
+such, and that a login withheld so keeps the panel closed until its new name is set.
 """
 
 TEST = TEMPORAL = "tests/test_an_openfactory_0_7_deployments_temporal_work_is_picked_up.py"
@@ -14,6 +15,7 @@ SCHEDULE = "beeverforge/runtime/temporal/schedule.py"
 WORKER = "beeverforge/runtime/temporal/worker.py"
 FORMER_NAMES = "beeverforge/former_names.py"
 IN_USE = "beeverforge/former_in_use.py"
+LOCAL = "beeverforge/identity/local.py"
 
 MUTATIONS = [
     # ── which 0.7 schedules are this deployment's ──
@@ -93,4 +95,29 @@ MUTATIONS = [
     ("a withheld login is listed as a rename too", FORMER_NAMES,
      "    return tuple(sorted(_REPORTED - _WITHHELD))\n",
      "    return tuple(sorted(_REPORTED))\n", DOCTOR),
+
+    ("only the panel's and the product's logins are withheld, not the board's", FORMER_NAMES,
+     "NEVER_CARRIED = tuple(sorted(FORMER_PREFIX + name[len(PREFIX):] for name in CLOSING_ENVS))\n",
+     "NEVER_CARRIED = tuple(sorted(FORMER_PREFIX + name[len(PREFIX):] for name in "
+     "CLOSING_ENVS[:4]))\n", ENVIRONMENT),
+
+    # ── a withheld login keeps the panel closed ──
+    ("the panel's identity provider never asks which logins were withheld", LOCAL,
+     "            self._withheld = _withheld_logins(env)\n", "", ENVIRONMENT),
+
+    ("BLOCKER: a withheld login alone leaves the panel open to everyone", LOCAL,
+     '            self._refused.update(dict.fromkeys(self._withheld, "withheld under its 0.7 '
+     'name"))\n', "", ENVIRONMENT),
+
+    ("the misconfiguration does not name the withheld logins", LOCAL,
+     "                                           _withheld_sentence(self._withheld))))\n",
+     '                                           "")))\n', ENVIRONMENT),
+
+    ("a withheld login is said to be the credential store's refusal", LOCAL,
+     "        store = sorted(set(self._refused) - set(self._withheld))\n",
+     "        store = sorted(self._refused)\n", ENVIRONMENT),
+
+    ("a withheld login closes the panel although its new name is set", LOCAL,
+     "    return {old: new for old, new in renamed.items() if new not in held}\n",
+     "    return dict(renamed)\n", ENVIRONMENT),
 ]

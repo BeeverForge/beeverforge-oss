@@ -509,8 +509,9 @@ task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.
   OpenFactory install sharing the engine), or a listing or registry read that failed, the former
   queue gets no worker; the first case is one warning, the second an error naming the cause.
   Nothing new is ever started on that queue; its worker idles once 0.7's work has drained. The
-  worker's first line names both queues, and when either queue's worker stops, the other is
-  stopped too and the worker exits with the first one's error.
+  worker's first line names `beeverforge-jobs`, and `openfactory-jobs` beside it only when that
+  queue is polled. With both polled, when either queue's worker stops, the other is stopped too
+  and the worker exits with the first one's error.
 - **A workflow 0.7 started keeps 0.7's id** (`openfactory-<project>-<issue>` for a job,
   `openfactory-coordinator-<project>` for the tech-lead, `openfactory-deploy-…` for a deploy watch,
   `openfactory-product-breakdown-…` for a breakdown), and is read under it beside BeeverForge's:

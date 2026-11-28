@@ -28,12 +28,15 @@ and again in `main` — and each load puts an `OPENFACTORY_*` from the file back
 runs, and finds it, each time. It stays idempotent; `warn` remembers which names this process has
 already said and says only the new ones.
 
-FOUR ARE NEVER READ: THE LOGINS (#739). `OPENFACTORY_PANEL_TOKEN(S)` and
-`OPENFACTORY_PRODUCT_TOKEN(S)` are who may sign in to the panel and to the product role
-(`identity/local.py` reads them under their new names). Carried, they made another 0.7 install's
-logins this deployment's whenever its environment reached this process, and nothing here can tell
-an upgrade's environment from a neighbour's. So they leave the process like every former name and
-are never written under the new one; the warning names them, and what to set instead.
+THE LOGINS ARE NEVER READ (#739). Every variable that closes the panel (`identity/local.py`'s
+`CLOSING_ENVS`: the panel's, the product role's and the board's tokens and rows) says who may sign
+in, and under its 0.7 name (`OPENFACTORY_PANEL_TOKEN`, `OPENFACTORY_BOARD_TOKENS`, ...) it is
+withheld. Carried, it made another 0.7 install's logins this deployment's whenever its environment
+reached this process, and nothing here can tell an upgrade's environment from a neighbour's. So
+they leave the process like every former name and are never written under the new one; the
+warning names them, and what to set instead. And `withheld()` is what the panel asks: a login
+withheld here counts as configured and unusable, so the panel stays CLOSED until its
+`BEEVERFORGE_*` name is set, rather than opening to everyone because nothing seems configured.
 
 The old names are read until the release `deprecations.py` registers for them, and removed then.
 """
@@ -47,12 +50,7 @@ from dataclasses import dataclass
 
 from beeverforge.deprecations import removed_in
 from beeverforge.environ import ENV_PREFIX
-from beeverforge.identity.local import (
-    PEOPLE_ENV,
-    PRODUCT_PEOPLE_ENV,
-    PRODUCT_SHARED_ENV,
-    SHARED_ENV,
-)
+from beeverforge.identity.local import CLOSING_ENVS
 
 log = logging.getLogger("beeverforge.environment")
 
@@ -73,11 +71,10 @@ _REPORTED: set[str] = set()
 _IGNORED: set[str] = set()
 
 #: The former names that are logins, never read under the new name (#739): a deployment never
-#: accepts another install's people. Derived from the names `identity/local.py` reads, so a login
-#: it reads is withheld under its 0.7 name too: `OPENFACTORY_PANEL_TOKEN(S)` and
-#: `OPENFACTORY_PRODUCT_TOKEN(S)`. Nothing here reads them; `carry_over` only removes them.
-NEVER_CARRIED = tuple(sorted(FORMER_PREFIX + name[len(PREFIX):] for name in (
-    SHARED_ENV, PEOPLE_ENV, PRODUCT_SHARED_ENV, PRODUCT_PEOPLE_ENV)))
+#: accepts another install's people. Derived from `identity/local.py`'s `CLOSING_ENVS`, every
+#: variable that closes the panel, so a login added there is withheld under its 0.7 name too.
+#: Nothing here reads them; `carry_over` only removes them.
+NEVER_CARRIED = tuple(sorted(FORMER_PREFIX + name[len(PREFIX):] for name in CLOSING_ENVS))
 
 #: Of the names reported, the logins withheld (`NEVER_CARRIED`). Bounded by that list.
 _WITHHELD: set[str] = set()
@@ -165,7 +162,8 @@ def ignored() -> tuple[str, ...]:
 
 def withheld() -> tuple[str, ...]:
     """Of `found()`, the logins never read (`NEVER_CARRIED`): there is nothing to rename them to
-    but this deployment's own login."""
+    but this deployment's own login. The panel's identity provider asks it too, and keeps the
+    panel closed while one of these has no `BEEVERFORGE_*` name set (`identity/local.py`)."""
     return tuple(sorted(_WITHHELD))
 
 
