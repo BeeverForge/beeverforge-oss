@@ -39,7 +39,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -3394,6 +3394,8 @@ async def decisions() -> list[dict]:
 class TemporalActResult(BaseModel):
     """The legacy decision route's actual success body, including an absent choice as null."""
 
+    model_config = ConfigDict(extra="allow")
+
     ok: Literal[True]
     action: Literal["resume", "skip"]
     choice: str | None
@@ -3412,7 +3414,7 @@ class TemporalActRefusal(BaseModel):
     response_model=TemporalActResult,
     responses={
         status: {"model": TemporalActRefusal, "description": "The action was refused."}
-        for status in (400, 403, 404, 409, 500, 501, 503)
+        for status in sorted({400, *(_STATUS[code] for code in actions.CODES if code != actions.OK)})
     },
 )
 async def temporal_act(project: str, issue: str, body: ActBody, request: Request) -> dict:
@@ -3890,22 +3892,25 @@ class CatalogAdmissionRefusal(BaseModel):
     detail: str
 
 
+#: Every status an action's own refusal is sent with, read from the code-to-status mapping.
+_ACTION_REFUSAL_STATUSES = frozenset(_STATUS[code] for code in actions.CODES if code != actions.OK)
+#: What the gate answers before any action runs: a credential outside its area (403), or an
+#: identity provider that cannot be asked (503).
+_ADMISSION_REFUSAL_STATUSES = frozenset({403, 503})
+
+
 @app.post(
     "/api/act/{name}",
     dependencies=_AUTH,
     response_model=CatalogActionSuccess,
     responses={
-        **{
-            status: {"model": CatalogActionRefusal, "description": "The action was refused."}
-            for status in (400, 404, 409, 500, 501)
-        },
-        **{
-            status: {
-                "model": CatalogActionRefusal | CatalogAdmissionRefusal,
-                "description": "The action or its admission was refused.",
-            }
-            for status in (403, 503)
-        },
+        status: (
+            {"model": CatalogActionRefusal | CatalogAdmissionRefusal,
+             "description": "The action or its admission was refused."}
+            if status in _ADMISSION_REFUSAL_STATUSES
+            else {"model": CatalogActionRefusal, "description": "The action was refused."}
+        )
+        for status in sorted(_ACTION_REFUSAL_STATUSES | _ADMISSION_REFUSAL_STATUSES)
     },
 )
 async def act(name: str, body: ActRequest, request: Request) -> JSONResponse:

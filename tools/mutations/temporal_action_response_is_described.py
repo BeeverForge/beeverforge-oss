@@ -14,8 +14,16 @@ MUTATIONS = [
     (
         "the conflict refusal is not described",
         APP,
-        "        for status in (400, 403, 404, 409, 500, 501, 503)\n",
-        "        for status in (400, 403, 404, 500, 501, 503)\n",
+        "        for status in sorted({400, *(_STATUS[code] for code in actions.CODES "
+        "if code != actions.OK)})\n",
+        "        for status in {400}\n",
         TEST + "::test_the_legacy_act_route_describes_a_real_refusal",
+    ),
+    (
+        "a future success field is silently removed",
+        APP,
+        '    model_config = ConfigDict(extra="allow")\n',
+        '    model_config = ConfigDict(extra="ignore")\n',
+        TEST + "::test_the_legacy_act_route_describes_its_actual_success_body",
     ),
 ]

@@ -491,8 +491,10 @@ def test_the_legacy_act_route_maps_to_skip(client, spy):
     ({"action": "resume", "choice": "B"}, "B"),
     ({"action": "skip"}, None),
 ])
-def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, body, choice):
-    from beeverforge.api.app import TemporalActResult
+def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, monkeypatch, body, choice):
+    from fastapi.routing import APIRoute, request_response
+
+    from beeverforge.api.app import TemporalActResult, app
 
     response = client.post("/api/temporal/act/demo/412", json=body)
     assert response.status_code == 200
@@ -501,6 +503,22 @@ def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, bod
         "message": f"recorded {body['action']}",
     }
     assert TemporalActResult.model_validate(response.json()).model_dump() == response.json()
+    # Compare the same handler with the declaration removed, as for the typed reads.
+    route = next(
+        r for r in app.routes
+        if isinstance(r, APIRoute) and r.path == "/api/temporal/act/{project}/{issue}"
+        and "POST" in (r.methods or set())
+    )
+    with monkeypatch.context() as m:
+        m.setattr(route, "response_model", None)
+        m.setattr(route, "response_field", None)
+        m.setattr(route, "app", request_response(route.get_route_handler()))
+        undeclared = client.post("/api/temporal/act/demo/412", json=body)
+    assert undeclared.status_code == 200
+    assert response.content == undeclared.content
+    # A future extra field must not be silently filtered out by this declaration.
+    extended = {**response.json(), "future": "kept"}
+    assert TemporalActResult.model_validate(extended).model_dump() == extended
     spec = client.get("/openapi.json").json()
     schema = spec["components"]["schemas"]["TemporalActResult"]
     assert set(schema["required"]) == {"ok", "action", "choice", "message"}
@@ -509,7 +527,7 @@ def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, bod
 
 
 def test_the_legacy_act_route_describes_a_real_refusal(client, monkeypatch):
-    from beeverforge.api.app import TemporalActRefusal
+    from beeverforge.api.app import _STATUS, TemporalActRefusal
 
     async def refuse(*args, **kwargs):
         return actions.refused(actions.CONFLICT, "the job is not parked")
@@ -524,15 +542,32 @@ def test_the_legacy_act_route_describes_a_real_refusal(client, monkeypatch):
     assert responses["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
         "/TemporalActRefusal"
     )
+    for status in {400, *(_STATUS[code] for code in actions.CODES if code != actions.OK)}:
+        assert responses[str(status)]["content"]["application/json"]["schema"]["$ref"].endswith(
+            "/TemporalActRefusal"
+        )
 
 
-def test_the_catalog_route_describes_its_actual_success_envelope(client, spy):
-    from beeverforge.api.app import CatalogActionSuccess
+def test_the_catalog_route_describes_its_actual_success_envelope(client, spy, monkeypatch):
+    from fastapi.routing import APIRoute, request_response
 
-    response = client.post("/api/act/resume", json={"params": {"project": "demo", "issue": "412"}})
+    from beeverforge.api.app import CatalogActionSuccess, app
+
+    request = {"params": {"project": "demo", "issue": "412"}}
+    response = client.post("/api/act/resume", json=request)
     assert response.status_code == 200
     assert response.json() == {"ok": True, "message": "recorded resume", "code": "", "data": {}}
     assert CatalogActionSuccess.model_validate(response.json()).model_dump() == response.json()
+    # Compare the same handler with the declaration removed, as for the typed reads.
+    route = next(r for r in app.routes if isinstance(r, APIRoute)
+                 and r.path == "/api/act/{name}" and "POST" in (r.methods or set()))
+    with monkeypatch.context() as m:
+        m.setattr(route, "response_model", None)
+        m.setattr(route, "response_field", None)
+        m.setattr(route, "app", request_response(route.get_route_handler()))
+        undeclared = client.post("/api/act/resume", json=request)
+    assert undeclared.status_code == 200
+    assert response.content == undeclared.content
     spec = client.get("/openapi.json").json()
     schema = spec["components"]["schemas"]["CatalogActionSuccess"]
     assert set(schema["required"]) == {"ok", "message", "code", "data"}
@@ -541,7 +576,7 @@ def test_the_catalog_route_describes_its_actual_success_envelope(client, spy):
 
 
 def test_the_catalog_route_describes_its_actual_refusal_envelope(client, monkeypatch):
-    from beeverforge.api.app import CatalogActionRefusal
+    from beeverforge.api.app import _STATUS, CatalogActionRefusal
 
     async def refuse(*args, **kwargs):
         return actions.refused(actions.CONFLICT, "the job is not parked")
@@ -563,6 +598,14 @@ def test_the_catalog_route_describes_its_actual_refusal_envelope(client, monkeyp
     assert {schema["$ref"].rsplit("/", 1)[-1] for schema in schemas} == {
         "CatalogActionRefusal", "CatalogAdmissionRefusal",
     }
+
+    def described(status: int) -> set[str]:
+        schema = responses[str(status)]["content"]["application/json"]["schema"]
+        return {s["$ref"].rsplit("/", 1)[-1] for s in schema.get("anyOf", [schema])}
+
+    # Every status the mapping can send an action refusal with is described as one.
+    for code in actions.CODES - {actions.OK}:
+        assert "CatalogActionRefusal" in described(_STATUS[code]), code
 
 
 def test_the_catalog_route_describes_a_real_admission_refusal(client, monkeypatch):
