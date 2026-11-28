@@ -1163,6 +1163,21 @@ _STATUS = {
     actions.UNIMPLEMENTED: 501,
 }
 
+#: Every status an action's own refusal is sent with, read from the code-to-status mapping.
+_ACTION_REFUSAL_STATUSES = frozenset(_STATUS[code] for code in actions.CODES if code != actions.OK)
+
+
+class HTTPRefusal(BaseModel):
+    """A refusal raised as an HTTPException: the route's or the action's own sentence."""
+
+    detail: str
+
+
+def _detail_refusals(*also: int) -> dict:
+    """The `{detail}` refusal described at every status an action's refusal maps to, and `also`."""
+    return {status: {"model": HTTPRefusal, "description": "The request was refused."}
+            for status in sorted(_ACTION_REFUSAL_STATUSES | set(also))}
+
 
 def _subject(request: Request):
     """WHO is asking, resolved by the deployment's identity provider (C-26).
@@ -2467,7 +2482,24 @@ def _staged_suggestion(project: str, channel) -> dict | None:
     }
 
 
-@app.post("/api/messages/{project}/answer", dependencies=_AUTH)
+class ChannelAnswerResult(BaseModel):
+    """`POST /api/messages/{project}/answer` — the answer recorded, and who gave it. A staged
+    proposal's resolution also carries the gate's `outcome` and its sentence; a plain question's
+    answer leaves both out."""
+
+    model_config = ConfigDict(extra="allow")
+
+    project: str
+    token: str
+    answer: Literal["approve", "reject"]
+    by: str
+    outcome: str | None = None
+    message: str | None = None
+
+
+@app.post("/api/messages/{project}/answer", dependencies=_AUTH,
+          response_model=ChannelAnswerResult, response_model_exclude_unset=True,
+          responses=_detail_refusals(400))
 def answer_channel_message(project: str, body: dict, request: Request) -> dict:
     """A person answering a question the factory asked on the panel.
 
@@ -2570,7 +2602,42 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
     return {"project": project, "token": token, "answer": answer, "by": by}
 
 
-@app.post("/api/messages/{project}/suggestion", dependencies=_AUTH)
+class SuggestionResult(BaseModel):
+    """`POST /api/messages/{project}/suggestion` — the staged action's outcome, and which
+    proposal it was."""
+
+    ok: Literal[True]
+    message: str
+    code: Literal[""]
+    data: dict[str, object]
+    token: str
+    action: str | None
+    issue: str | None
+
+
+class SuggestionRefusal(BaseModel):
+    """The staged action's refused outcome, with its sentence also in `detail`."""
+
+    ok: Literal[False]
+    message: str
+    code: str
+    data: dict[str, object]
+    token: str
+    action: str | None
+    issue: str | None
+    detail: str
+
+
+@app.post(
+    "/api/messages/{project}/suggestion",
+    dependencies=_AUTH,
+    response_model=SuggestionResult,
+    # A refusal the route raises (no token; a proposal that is gone; an unreadable store) is
+    # `{detail}`; one the staged action returns is its outcome. Both can share a status.
+    responses={status: {"model": SuggestionRefusal | HTTPRefusal,
+                        "description": "The suggestion or its action was refused."}
+               for status in sorted(_ACTION_REFUSAL_STATUSES | {400})},
+)
 async def approve_suggestion(project: str, body: dict, request: Request) -> JSONResponse:
     """A person approving the one action the tech-lead proposed (#123).
 
@@ -3341,7 +3408,29 @@ async def temporal_start(body: NewJob, request: Request) -> dict:
     return {"ok": True, "workflow_id": outcome.data.get("workflow_id")}
 
 
-@app.post("/api/projects/{project}/scan", dependencies=_AUTH)
+class ScanResult(BaseModel):
+    """`POST /api/projects/{project}/scan` — the card numbers it started, left, saw and found."""
+
+    model_config = ConfigDict(extra="allow")
+
+    started: list[str]
+    skipped: list[str]
+    todo: list[str]
+    running: list[str]
+    message: str
+
+
+class ProdApprovalResult(BaseModel):
+    """`POST /api/temporal/approve/...` — the approval reached the parked workflow."""
+
+    model_config = ConfigDict(extra="allow")
+
+    ok: Literal[True]
+    signaled: Literal[True]
+
+
+@app.post("/api/projects/{project}/scan", dependencies=_AUTH, response_model=ScanResult,
+          responses=_detail_refusals())
 async def scan_now(project: str, request: Request) -> dict:
     """Scan this project's board TO-DO column right now — the 'don't wait for the 3-min tick'
     button. A mapping onto the `scan` action (C-23); the implementation (and the three defects
@@ -3353,7 +3442,8 @@ async def scan_now(project: str, request: Request) -> dict:
             "message": outcome.message}
 
 
-@app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH)
+@app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH,
+          response_model=ProdApprovalResult, responses=_detail_refusals())
 async def temporal_approve(project: str, issue: str, body: PromoteBody, request: Request) -> dict:
     """Authenticated prod approval delivered as a durable signal to the parked workflow (D-12) —
     the human-in-the-loop path of the runtime. A mapping onto the `approve_prod` action (C-23)."""
@@ -3894,8 +3984,6 @@ class CatalogAdmissionRefusal(BaseModel):
     detail: str
 
 
-#: Every status an action's own refusal is sent with, read from the code-to-status mapping.
-_ACTION_REFUSAL_STATUSES = frozenset(_STATUS[code] for code in actions.CODES if code != actions.OK)
 #: What the gate answers before any action runs: a credential outside its area (403), or an
 #: identity provider that cannot be asked (503).
 _ADMISSION_REFUSAL_STATUSES = frozenset({403, 503})
@@ -3932,7 +4020,44 @@ async def act(name: str, body: ActRequest, request: Request) -> JSONResponse:
 # ── a card's preview, on demand (ADR-0050 D6): the three rows, under the prefix both areas read ──
 
 
-@app.post("/api/preview/{project}/{unit}/start", dependencies=_AUTH)
+class PreviewActionResult(BaseModel):
+    """A preview row's successful outcome, with the preview's `state` beside it."""
+
+    ok: Literal[True]
+    message: str
+    code: Literal[""]
+    data: dict[str, object]
+    state: str
+
+
+class PreviewActionRefusal(BaseModel):
+    """A preview row's refused outcome, with its sentence also in `detail`."""
+
+    ok: Literal[False]
+    message: str
+    code: str
+    data: dict[str, object]
+    state: str
+    detail: str
+
+
+#: What a preview row's route declares. A 503 can also be the gate's or the engine's `{detail}`,
+#: sent before the row runs.
+_PREVIEW_ACTION = {
+    "response_model": PreviewActionResult,
+    "responses": {
+        status: (
+            {"model": PreviewActionRefusal | HTTPRefusal,
+             "description": "The preview row, or the gate before it, refused."}
+            if status == 503
+            else {"model": PreviewActionRefusal, "description": "The preview row refused."}
+        )
+        for status in sorted(_ACTION_REFUSAL_STATUSES)
+    },
+}
+
+
+@app.post("/api/preview/{project}/{unit}/start", dependencies=_AUTH, **_PREVIEW_ACTION)
 async def preview_start(project: str, unit: str, request: Request) -> JSONResponse:
     """Start a preview of this unit — the `preview_start` row, as whoever the panel let in. Under
     `/api/preview/`, which both areas read: the product-scoped person who asked for the change is
@@ -3940,20 +4065,20 @@ async def preview_start(project: str, unit: str, request: Request) -> JSONRespon
     return await _preview_act("preview_start", project, unit, request)
 
 
-@app.post("/api/preview/{project}/{unit}/stop", dependencies=_AUTH)
+@app.post("/api/preview/{project}/{unit}/stop", dependencies=_AUTH, **_PREVIEW_ACTION)
 async def preview_stop(project: str, unit: str, request: Request) -> JSONResponse:
     """Take this unit's preview down now, its logs kept — the `preview_stop` row."""
     return await _preview_act("preview_stop", project, unit, request)
 
 
-@app.post("/api/preview/{project}/{unit}/rebuild", dependencies=_AUTH)
+@app.post("/api/preview/{project}/{unit}/rebuild", dependencies=_AUTH, **_PREVIEW_ACTION)
 async def preview_rebuild(project: str, unit: str, request: Request) -> JSONResponse:
     """Build this unit's preview again from its pull request's head — the `preview_rebuild` row;
     a unit with nothing up is started."""
     return await _preview_act("preview_rebuild", project, unit, request)
 
 
-@app.post("/api/preview/{project}/{unit}/own_shape", dependencies=_AUTH)
+@app.post("/api/preview/{project}/{unit}/own_shape", dependencies=_AUTH, **_PREVIEW_ACTION)
 async def preview_own_shape(project: str, unit: str, request: Request) -> JSONResponse:
     """Let this unit's preview run its change's own shape, at the digest its card shows, and build
     it again — the `preview_own_shape` row (#348)."""

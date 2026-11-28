@@ -663,6 +663,242 @@ def test_the_catalog_route_describes_an_unavailable_identity_providers_refusal(c
     }
 
 
+# ── the panel's other write routes describe the bodies they send (#764) ─────────────────────────
+
+def _undeclared_post(monkeypatch, client, template: str, url: str, **kw):
+    """`url` answered by its route's handler with the declaration taken away, as for the reads."""
+    from fastapi.routing import APIRoute, request_response
+
+    from beeverforge.api.app import app
+
+    route = next(r for r in app.routes if isinstance(r, APIRoute)
+                 and r.path == template and "POST" in (r.methods or set()))
+    with monkeypatch.context() as m:
+        m.setattr(route, "response_model", None)
+        m.setattr(route, "response_field", None)
+        m.setattr(route, "app", request_response(route.get_route_handler()))
+        return client.post(url, **kw)
+
+
+def _described(client, template: str) -> dict[str, set[str]]:
+    """Each documented status of `template`'s POST → the component names its body may be."""
+    responses = client.get("/openapi.json").json()["paths"][template]["post"]["responses"]
+    out = {}
+    for status, said in responses.items():
+        schema = said.get("content", {}).get("application/json", {}).get("schema", {})
+        out[status] = {s["$ref"].rsplit("/", 1)[-1] for s in schema.get("anyOf", [schema])
+                       if "$ref" in s}
+    return out
+
+
+def _mapped_statuses() -> set[str]:
+    from beeverforge.api.app import _STATUS
+
+    return {str(_STATUS[code]) for code in actions.CODES - {actions.OK}}
+
+
+def _refusing(monkeypatch, code=actions.CONFLICT, message="the job is not parked", **data):
+    async def refuse(*args, **kwargs):
+        return actions.refused(code, message, **data)
+
+    monkeypatch.setattr(actions, "perform", refuse)
+
+
+def test_the_scan_route_describes_its_actual_body(client, monkeypatch):
+    from beeverforge.api.app import HTTPRefusal, ScanResult
+
+    async def scanned(*args, **kwargs):
+        return actions.done("Started 1 job(s): #7 — 1 left in TO-DO (one at a time).",
+                            started=["7"], skipped=["8"], todo=["7", "8"], running=["3"])
+
+    monkeypatch.setattr(actions, "perform", scanned)
+    response = client.post("/api/projects/demo/scan")
+    assert response.status_code == 200
+    assert response.json() == {
+        "started": ["7"], "skipped": ["8"], "todo": ["7", "8"], "running": ["3"],
+        "message": "Started 1 job(s): #7 — 1 left in TO-DO (one at a time).",
+    }
+    ScanResult.model_validate(response.json())
+    template = "/api/projects/{project}/scan"
+    assert response.content == _undeclared_post(monkeypatch, client, template,
+                                                "/api/projects/demo/scan").content
+    described = _described(client, template)
+    assert described["200"] == {"ScanResult"}
+
+    _refusing(monkeypatch)
+    refused = client.post("/api/projects/demo/scan")
+    assert (refused.status_code, refused.json()) == (409, {"detail": "the job is not parked"})
+    HTTPRefusal.model_validate(refused.json())
+    for status in _mapped_statuses():
+        assert described[status] == {"HTTPRefusal"}, status
+
+
+def test_the_production_approval_route_describes_its_actual_body(client, spy, monkeypatch):
+    from beeverforge.api.app import ProdApprovalResult
+
+    template, url = "/api/temporal/approve/{project}/{issue}", "/api/temporal/approve/demo/412"
+    body = {"approver": "ana", "password": "x", "version": "1.2.3"}
+    response = client.post(url, json=body)
+    assert (response.status_code, response.json()) == (200, {"ok": True, "signaled": True})
+    ProdApprovalResult.model_validate(response.json())
+    assert response.content == _undeclared_post(monkeypatch, client, template, url,
+                                                json=body).content
+    described = _described(client, template)
+    assert described["200"] == {"ProdApprovalResult"}
+
+    _refusing(monkeypatch, actions.DENIED, "ana may not approve a release of demo")
+    refused = client.post(url, json=body)
+    assert refused.status_code == 403
+    assert refused.json() == {"detail": "ana may not approve a release of demo"}
+    for status in _mapped_statuses():
+        assert described[status] == {"HTTPRefusal"}, status
+
+
+@pytest.fixture
+def an_open_question(monkeypatch):
+    """One question waiting on a person in `demo`, and a store that records the answer."""
+    from types import SimpleNamespace
+
+    from beeverforge.memory import messages
+
+    monkeypatch.setattr(messages, "pending", lambda project: [SimpleNamespace(token="req-7")])
+    monkeypatch.setattr(messages, "answer", lambda *a, **kw: True)
+
+
+def test_the_answer_route_describes_a_plain_answer_and_leaves_out_what_it_left_out(
+        client, an_open_question, monkeypatch):
+    from beeverforge.api.app import ChannelAnswerResult, HTTPRefusal
+
+    template, url = "/api/messages/{project}/answer", "/api/messages/demo/answer"
+    body = {"token": "req-7", "answer": "approve"}
+    response = client.post(url, json=body)
+    assert response.status_code == 200
+    said = response.json()
+    assert set(said) == {"project", "token", "answer", "by"}, "an absent key came back as null"
+    assert (said["project"], said["token"], said["answer"]) == ("demo", "req-7", "approve")
+    ChannelAnswerResult.model_validate(said)
+    assert response.content == _undeclared_post(monkeypatch, client, template, url,
+                                                json=body).content
+    described = _described(client, template)
+    assert described["200"] == {"ChannelAnswerResult"}
+
+    refused = client.post(url, json={"answer": "approve"})
+    assert refused.status_code == 400
+    assert refused.json() == {"detail": "which question — the token is missing"}
+    HTTPRefusal.model_validate(refused.json())
+    for status in _mapped_statuses() | {"400"}:
+        assert described[status] == {"HTTPRefusal"}, status
+
+
+def test_the_answer_route_describes_a_staged_proposals_resolution(client, monkeypatch):
+    from types import SimpleNamespace
+
+    from beeverforge.api import app as api
+    from beeverforge.api.app import ChannelAnswerResult
+    from beeverforge.memory import messages
+    from beeverforge.product import confirm
+
+    token = "prop-1|fingerprint"
+    monkeypatch.setattr(messages, "pending", lambda project: [SimpleNamespace(token=token)])
+    monkeypatch.setattr(api, "_project_or_404", lambda name: SimpleNamespace(name=name))
+    monkeypatch.setattr(confirm, "answer_staged",
+                        lambda *a, **kw: ("done", "the requirement was opened as #12"))
+    url, body = "/api/messages/demo/answer", {"token": token, "answer": "approve"}
+    response = client.post(url, json=body)
+    assert response.status_code == 200
+    said = response.json()
+    assert (said["outcome"], said["message"]) == ("done", "the requirement was opened as #12")
+    ChannelAnswerResult.model_validate(said)
+    assert response.content == _undeclared_post(
+        monkeypatch, client, "/api/messages/{project}/answer", url, json=body).content
+
+
+def test_the_suggestion_route_describes_its_actual_bodies(client, monkeypatch):
+    from beeverforge.api.app import HTTPRefusal, SuggestionRefusal, SuggestionResult
+
+    staged = {"token": "tl:merge:101:x", "action": "merge", "issue": "101", "params": {}}
+
+    async def ran(*, project, by, token=""):
+        return actions.done("merging #101", **staged)
+
+    monkeypatch.setattr(actions, "run_staged", ran)
+    template, url = "/api/messages/{project}/suggestion", "/api/messages/demo/suggestion"
+    body = {"token": "tl:merge:101:x"}
+    response = client.post(url, json=body)
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "message": "merging #101", "code": "", "data": staged,
+                               "token": "tl:merge:101:x", "action": "merge", "issue": "101"}
+    SuggestionResult.model_validate(response.json())
+    assert response.content == _undeclared_post(monkeypatch, client, template, url,
+                                                json=body).content
+
+    async def denied(*, project, by, token=""):
+        return actions.refused(actions.DENIED, "only an operator may merge", **staged)
+
+    monkeypatch.setattr(actions, "run_staged", denied)
+    refused = client.post(url, json=body)
+    assert refused.status_code == 403
+    assert refused.json()["detail"] == "only an operator may merge"
+    SuggestionRefusal.model_validate(refused.json())
+    missing = client.post(url, json={})
+    assert (missing.status_code, missing.json()) == (
+        400, {"detail": "which suggestion — the token is missing"})
+    HTTPRefusal.model_validate(missing.json())
+    described = _described(client, template)
+    assert described["200"] == {"SuggestionResult"}
+    for status in _mapped_statuses() | {"400"}:
+        assert described[status] == {"SuggestionRefusal", "HTTPRefusal"}, status
+
+
+@pytest.mark.parametrize("verb", ["start", "stop", "rebuild", "own_shape"])
+def test_a_preview_row_route_describes_its_actual_bodies(client, spy, monkeypatch, verb):
+    from beeverforge.api.app import PreviewActionRefusal, PreviewActionResult
+
+    template = f"/api/preview/{{project}}/{{unit}}/{verb}"
+    url = f"/api/preview/demo/12/{verb}"
+    response = client.post(url)
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "message": f"recorded preview_{verb}", "code": "",
+                               "data": {}, "state": ""}
+    PreviewActionResult.model_validate(response.json())
+    assert response.content == _undeclared_post(monkeypatch, client, template, url).content
+
+    _refusing(monkeypatch, actions.CONFLICT, "no preview of this card is running", state="ended")
+    refused = client.post(url)
+    assert refused.status_code == 409
+    assert (refused.json()["state"], refused.json()["detail"]) == (
+        "ended", "no preview of this card is running")
+    PreviewActionRefusal.model_validate(refused.json())
+    described = _described(client, template)
+    assert described["200"] == {"PreviewActionResult"}
+    for status in _mapped_statuses():
+        expected = {"PreviewActionRefusal", "HTTPRefusal"} if status == "503" else {
+            "PreviewActionRefusal"}
+        assert described[status] == expected, status
+
+
+@pytest.mark.parametrize("model", ["ScanResult", "ProdApprovalResult", "ChannelAnswerResult"])
+def test_a_key_a_write_route_adds_later_reaches_the_client(model):
+    """These three routes return a dict FastAPI serialises through the model, so the model must
+    not filter a key it does not name."""
+    from fastapi import FastAPI
+
+    from beeverforge.api import app as api
+
+    sent = {
+        "ScanResult": {"started": [], "skipped": [], "todo": [], "running": [], "message": "m"},
+        "ProdApprovalResult": {"ok": True, "signaled": True},
+        "ChannelAnswerResult": {"project": "p", "token": "t", "answer": "reject", "by": "ana"},
+    }[model] | {"future": "kept"}
+    scratch = FastAPI()
+
+    @scratch.post("/w", response_model=getattr(api, model), response_model_exclude_unset=True)
+    def write() -> dict:
+        return sent
+
+    assert TestClient(scratch).post("/w").json() == sent
+
+
 def test_the_enable_toggle_maps_to_the_enable_action(client, spy):
     client.post("/api/projects/demo/enabled", json={"enabled": False})
 
