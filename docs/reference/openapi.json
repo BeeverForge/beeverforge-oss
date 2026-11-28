@@ -2823,7 +2823,95 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The action or its admission was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CatalogActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CatalogAdmissionRefusal"
+                    }
+                  ],
+                  "title": "Response 403 Act Api Act  Name  Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The action or its admission was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CatalogActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CatalogAdmissionRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Act Api Act  Name  Post"
+                }
               }
             }
           },
@@ -4583,6 +4671,88 @@
         "type": "object",
         "title": "CardDetail",
         "description": "The card a person opened: `readable: false` when it could not be read, and `comments: None`\nwhen its thread could not be, which is not `[]`."
+      },
+      "CatalogActionRefusal": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "detail"
+        ],
+        "title": "CatalogActionRefusal",
+        "description": "A catalogued action's refused outcome, with its sentence also in `detail`."
+      },
+      "CatalogActionSuccess": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "const": "",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data"
+        ],
+        "title": "CatalogActionSuccess",
+        "description": "The common successful outcome; `data` is owned by the individual catalogued action."
+      },
+      "CatalogAdmissionRefusal": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "CatalogAdmissionRefusal",
+        "description": "A refusal before the catalogue is reached, such as an area-scoped credential."
       },
       "ChannelMessage": {
         "properties": {

@@ -567,6 +567,102 @@ def test_the_legacy_act_route_refuses_an_unknown_action_in_its_described_shape(c
     assert spy == [], "an unknown action reached the catalogue"
 
 
+def test_the_catalog_route_describes_its_actual_success_envelope(client, spy, monkeypatch):
+    from fastapi.routing import APIRoute, request_response
+
+    from beeverforge.api.app import CatalogActionSuccess, app
+
+    request = {"params": {"project": "demo", "issue": "412"}}
+    response = client.post("/api/act/resume", json=request)
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "message": "recorded resume", "code": "", "data": {}}
+    assert CatalogActionSuccess.model_validate(response.json()).model_dump() == response.json()
+    # Compare the same handler with the declaration removed, as for the typed reads.
+    route = next(r for r in app.routes if isinstance(r, APIRoute)
+                 and r.path == "/api/act/{name}" and "POST" in (r.methods or set()))
+    with monkeypatch.context() as m:
+        m.setattr(route, "response_model", None)
+        m.setattr(route, "response_field", None)
+        m.setattr(route, "app", request_response(route.get_route_handler()))
+        undeclared = client.post("/api/act/resume", json=request)
+    assert undeclared.status_code == 200
+    assert response.content == undeclared.content
+    spec = client.get("/openapi.json").json()
+    schema = spec["components"]["schemas"]["CatalogActionSuccess"]
+    assert set(schema["required"]) == {"ok", "message", "code", "data"}
+    assert spec["paths"]["/api/act/{name}"]["post"]["responses"]["200"][
+        "content"]["application/json"]["schema"]["$ref"].endswith("/CatalogActionSuccess")
+
+
+def test_the_catalog_route_describes_its_actual_refusal_envelope(client, monkeypatch):
+    from beeverforge.api.app import _STATUS, CatalogActionRefusal
+
+    async def refuse(*args, **kwargs):
+        return actions.refused(actions.CONFLICT, "the job is not parked")
+
+    monkeypatch.setattr(actions, "perform", refuse)
+    response = client.post("/api/act/resume", json={"params": {"project": "demo", "issue": "412"}})
+    assert response.status_code == 409
+    assert response.json() == {
+        "ok": False, "message": "the job is not parked", "code": "conflict",
+        "data": {"reason": "conflict"}, "detail": "the job is not parked",
+    }
+    assert CatalogActionRefusal.model_validate(response.json()).model_dump() == response.json()
+    spec = client.get("/openapi.json").json()
+    responses = spec["paths"]["/api/act/{name}"]["post"]["responses"]
+    assert responses["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/CatalogActionRefusal"
+    )
+    schemas = responses["403"]["content"]["application/json"]["schema"]["anyOf"]
+    assert {schema["$ref"].rsplit("/", 1)[-1] for schema in schemas} == {
+        "CatalogActionRefusal", "CatalogAdmissionRefusal",
+    }
+
+    def described(status: int) -> set[str]:
+        schema = responses[str(status)]["content"]["application/json"]["schema"]
+        return {s["$ref"].rsplit("/", 1)[-1] for s in schema.get("anyOf", [schema])}
+
+    # Every status the mapping can send an action refusal with is described as one.
+    for code in actions.CODES - {actions.OK}:
+        assert "CatalogActionRefusal" in described(_STATUS[code]), code
+
+
+def test_the_catalog_route_describes_a_real_admission_refusal(client, monkeypatch):
+    from beeverforge.api.app import CatalogAdmissionRefusal
+
+    monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "the-operator")
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_TOKENS", "the-analyst:bia")
+    monkeypatch.delenv("BEEVERFORGE_PANEL_TOKENS", raising=False)
+    monkeypatch.delenv("BEEVERFORGE_PRODUCT_TOKEN", raising=False)
+    response = client.post(
+        "/api/act/resume",
+        headers={"Authorization": "Bearer the-analyst"},
+        json={"params": {"project": "demo", "issue": "412"}},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"].startswith("this credential is scoped to product")
+    assert CatalogAdmissionRefusal.model_validate(response.json()).model_dump() == response.json()
+
+
+def test_the_catalog_route_describes_an_unavailable_identity_providers_refusal(client, spy,
+                                                                               monkeypatch):
+    """A provider this build cannot construct fails closed with the gate's own 503, before any
+    action runs: that body is the admission refusal, not an action's outcome."""
+    from beeverforge.api.app import CatalogAdmissionRefusal
+
+    monkeypatch.setenv("BEEVERFORGE_IDENTITY", "a-row-nobody-installed")
+    response = client.post("/api/act/resume", json={"params": {"project": "demo", "issue": "412"}})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "identity provider unavailable"}
+    assert CatalogAdmissionRefusal.model_validate(response.json()).model_dump() == response.json()
+    assert spy == [], "a request the gate could not check reached the catalogue"
+    schema = client.get("/openapi.json").json()["paths"]["/api/act/{name}"]["post"]["responses"][
+        "503"]["content"]["application/json"]["schema"]
+    assert {s["$ref"].rsplit("/", 1)[-1] for s in schema.get("anyOf", [schema])} == {
+        "CatalogActionRefusal", "CatalogAdmissionRefusal",
+    }
+
+
 def test_the_enable_toggle_maps_to_the_enable_action(client, spy):
     client.post("/api/projects/demo/enabled", json={"enabled": False})
 

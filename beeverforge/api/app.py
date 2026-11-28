@@ -3869,7 +3869,52 @@ def list_actions() -> list[dict]:
     ]
 
 
-@app.post("/api/act/{name}", dependencies=_AUTH)
+class CatalogActionSuccess(BaseModel):
+    """The common successful outcome; `data` is owned by the individual catalogued action."""
+
+    ok: Literal[True]
+    message: str
+    code: Literal[""]
+    data: dict[str, object]
+
+
+class CatalogActionRefusal(BaseModel):
+    """A catalogued action's refused outcome, with its sentence also in `detail`."""
+
+    ok: Literal[False]
+    message: str
+    code: str
+    data: dict[str, object]
+    detail: str
+
+
+class CatalogAdmissionRefusal(BaseModel):
+    """A refusal before the catalogue is reached, such as an area-scoped credential."""
+
+    detail: str
+
+
+#: Every status an action's own refusal is sent with, read from the code-to-status mapping.
+_ACTION_REFUSAL_STATUSES = frozenset(_STATUS[code] for code in actions.CODES if code != actions.OK)
+#: What the gate answers before any action runs: a credential outside its area (403), or an
+#: identity provider that cannot be asked (503).
+_ADMISSION_REFUSAL_STATUSES = frozenset({403, 503})
+
+
+@app.post(
+    "/api/act/{name}",
+    dependencies=_AUTH,
+    response_model=CatalogActionSuccess,
+    responses={
+        status: (
+            {"model": CatalogActionRefusal | CatalogAdmissionRefusal,
+             "description": "The action or its admission was refused."}
+            if status in _ADMISSION_REFUSAL_STATUSES
+            else {"model": CatalogActionRefusal, "description": "The action was refused."}
+        )
+        for status in sorted(_ACTION_REFUSAL_STATUSES | _ADMISSION_REFUSAL_STATUSES)
+    },
+)
 async def act(name: str, body: ActRequest, request: Request) -> JSONResponse:
     """Run any catalogued action. `POST /api/act/resume {"params":{"project":"x","issue":"12"}}`.
 
