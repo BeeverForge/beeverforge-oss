@@ -68,8 +68,9 @@ MUTATIONS = [
 
     ("an ignored name already said is said again (serve's second load)",
      _FORMER,
-     "                      ignored=tuple(n for n in done.ignored if n not in _REPORTED))\n",
-     "                      ignored=done.ignored)\n"),
+     # RE-PINNED 2026-11-28 (#739): the withheld logins follow on the next line
+     "                      ignored=tuple(n for n in done.ignored if n not in _REPORTED),\n",
+     "                      ignored=done.ignored,\n"),
 
     ("after the first warning, a new old name is never said",
      _FORMER,

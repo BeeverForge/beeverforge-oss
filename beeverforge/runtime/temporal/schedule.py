@@ -19,6 +19,7 @@ import argparse
 import asyncio
 import logging
 import os
+from dataclasses import dataclass
 from datetime import timedelta
 
 from dotenv import load_dotenv
@@ -181,7 +182,7 @@ async def hold_poller(*, on: bool, note: str) -> dict:
     return {"changed": True, "was_on": was_on, "note": note}
 
 
-async def ensure_all() -> list[str]:
+async def ensure_all(former: FormerInstall | None = None) -> list[str]:
     """Every schedule this codebase expects to exist, reconciled at worker boot.
 
     THIS FUNCTION EXISTS BECAUSE OF A REAL DEFECT CLASS. `ensure_techlead_watch` and
@@ -189,7 +190,10 @@ async def ensure_all() -> list[str]:
     so the tech-lead's rounds and the product sweep would simply never have fired. A capability
     nobody can reach is indistinguishable from a capability that does not exist, and it is worse,
     because the tests are green. Reconciling at boot ties every schedule's existence to a deploy,
-    which is the one event guaranteed to happen."""
+    which is the one event guaranteed to happen.
+
+    `former` is the boot's decision about OpenFactory 0.7's install (`decide_former`), made once
+    by the worker; without it, this decides on its own listing after every `ensure_*`."""
     out: list[str] = []
     out.append(await ensure_retention())
     out.append(await ensure_poller())
@@ -201,7 +205,7 @@ async def ensure_all() -> list[str]:
     out.append(await ensure_metrics_purge())
     # After every `ensure_*` above and never before: a boot that could not create BeeverForge's
     # schedules raised out of this function, and 0.7's poller is then the only one there is.
-    out += await retire_former_schedules()
+    out += await retire_former_schedules(former)
     out += await retire_orphan_schedules()
     out += await retire_disabled_rounds()
     return out
@@ -268,30 +272,119 @@ def _is_former(sid: str) -> bool:
         sid.startswith(f"{prefix}-") for prefix in FORMER_SCHEDULE_PREFIXES)
 
 
-async def retire_former_schedules() -> list[str]:
-    """Delete OpenFactory 0.7's schedules, which fire onto a queue this worker polls until 1.0
-    (`FORMER_SCHEDULE_IDS`). Returns one line naming every schedule it deleted, or none.
+def _former_owner(sid: str) -> str | None:
+    """The project a per-project 0.7 schedule id names, or None for any other id."""
+    for prefix in FORMER_SCHEDULE_PREFIXES:
+        if sid.startswith(f"{prefix}-"):
+            return sid[len(prefix) + 1:]
+    return None
 
-    ONLY 0.7'S NAMES (`_is_former`): a schedule this code did not create is not this code's to
-    delete, so `retire_orphan_schedules`' rule holds here too.
 
-    NEVER RAISES, NEVER QUIET. It runs after the new schedules are ensured, and a failure here
-    must not undo that boot; but a 0.7 schedule left in place keeps doubling the work, so each one
-    that could not be deleted is an ERROR naming it, and so is a listing that failed. A schedule
-    already gone when its delete arrives — deleted by a person, or by a second worker booting
-    beside this one — is the state this wants, and says nothing."""
-    from temporalio.service import RPCError, RPCStatusCode
+@dataclass(frozen=True)
+class FormerInstall:
+    """What this boot decided about the OpenFactory 0.7 install on its engine (#739): whether it
+    is the one this deployment upgrades, and so which of 0.7's schedules are this deployment's to
+    retire and whether 0.7's task queue is its to poll.
+
+    A 0.7 per-project schedule names a project; this deployment's registry says whether that
+    project is its own. One that is not is ANOTHER install's — a neighbour sharing the engine —
+    and then the global ones and the former queue are that install's too."""
+
+    #: the engine's schedules were listed and the registry read; False retires and polls nothing
+    listed: bool = False
+    #: per-project 0.7 ids whose project this registry holds, disabled ones included
+    ours: tuple[str, ...] = ()
+    #: per-project 0.7 ids whose project this registry does not hold: another install's
+    neighbours: tuple[str, ...] = ()
+    #: the `FORMER_SCHEDULE_IDS` on the engine
+    globals: tuple[str, ...] = ()
+
+    @property
+    def to_retire(self) -> tuple[str, ...]:
+        if not self.listed:
+            return ()
+        if self.neighbours:
+            return self.ours
+        return self.ours + self.globals
+
+    @property
+    def poll_former(self) -> bool:
+        return self.listed and not self.neighbours
+
+
+async def decide_former() -> FormerInstall:
+    """Decide, once per boot, whether the 0.7 install on the engine is this deployment's: one
+    listing of the engine's schedules and one read of the registry. NEVER RAISES: a listing or a
+    read that failed retires nothing and polls nothing, and says so as an ERROR. An empty registry
+    is a registry with no projects, so every per-project 0.7 schedule is then a neighbour's."""
+    from beeverforge.registry import ProjectRegistry
 
     try:
         client = await connect()
         former = sorted({sid async for sid in _schedule_ids(client) if _is_former(sid)})
-    except Exception as exc:  # noqa: BLE001 — a boot that ensured the new ones must go on
-        log.error("could not list the engine's schedules to retire OpenFactory 0.7's (%s) — "
-                  "if it has any, they keep firing beside BeeverForge's own until the next boot "
-                  "retires them, or they are deleted in the Temporal UI", exc)
+    except Exception as exc:  # a boot that ensured the new ones must go on
+        _could_not_decide("list the engine's schedules", exc)
+        return FormerInstall()
+    try:
+        known = {p.name for p in ProjectRegistry().list()}
+    except Exception as exc:  # an unreadable registry is never read as "no projects"
+        _could_not_decide("read the project registry", exc)
+        return FormerInstall()
+    decided = _split(former, known)
+    _say_neighbours(decided)
+    return decided
+
+
+def _split(former: list[str], known: set[str]) -> FormerInstall:
+    """0.7's schedule ids on the engine, split by whose they are against the registry's names."""
+    owned = [(sid, _former_owner(sid)) for sid in former]
+    return FormerInstall(
+        listed=True,
+        ours=tuple(sid for sid, owner in owned if owner is not None and owner in known),
+        neighbours=tuple(sid for sid, owner in owned if owner is not None and owner not in known),
+        globals=tuple(sid for sid, owner in owned if owner is None))
+
+
+def _say_neighbours(decided: FormerInstall) -> None:
+    """One warning, when another install's 0.7 schedules share the engine, naming every one left."""
+    if decided.neighbours:
+        log.warning("another OpenFactory install shares this engine: its 0.7 schedules name "
+                    "projects this deployment's registry does not have, so %s are left to it and "
+                    "its queue openfactory-jobs is not polled here — register the project if it "
+                    "is this deployment's, or delete them in the Temporal UI if nothing runs them",
+                    ", ".join(sorted(decided.neighbours + decided.globals)))
+
+
+def _could_not_decide(what: str, exc: BaseException) -> None:
+    log.error("could not %s to decide which OpenFactory 0.7 schedules are this deployment's (%s) "
+              "— 0.7's schedules were not retired and its queue openfactory-jobs is not polled "
+              "until a boot that can %s", what, exc, what)
+
+
+async def retire_former_schedules(former: FormerInstall | None = None) -> list[str]:
+    """Delete this deployment's own OpenFactory 0.7 schedules, which fire onto a queue this worker
+    polls until 1.0 (`FORMER_SCHEDULE_IDS`). Returns one line naming every schedule it deleted, or
+    none.
+
+    ONLY WHAT THE BOOT'S DECISION SAYS IS OURS (`decide_former`, made here when `former` is not
+    given): 0.7's names (`_is_former`), for projects this registry holds, and the global ones only
+    when no other install's schedules share the engine. A schedule this code did not create is not
+    this code's to delete, so `retire_orphan_schedules`' rule holds here too.
+
+    NEVER RAISES, NEVER QUIET. It runs after the new schedules are ensured, and a failure here
+    must not undo that boot; but a 0.7 schedule left in place keeps doubling the work, so each one
+    that could not be deleted is an ERROR naming it, and so is a decision that could not be made.
+    A schedule already gone when its delete arrives — deleted by a person, or by a second worker
+    booting beside this one — is the state this wants, and says nothing."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    if former is None:
+        former = await decide_former()
+    if not former.to_retire:
         return []
+    client = await connect()
     retired: list[str] = []
-    for sid in former:
+    for sid in former.to_retire:
         try:
             await client.get_schedule_handle(sid).delete()
         except RPCError as exc:

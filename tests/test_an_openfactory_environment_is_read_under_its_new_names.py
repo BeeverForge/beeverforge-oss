@@ -55,6 +55,7 @@ def _absent(monkeypatch, *names: str) -> None:
 def _a_process_that_has_said_nothing(monkeypatch):
     """`warn` remembers, per process, what it has said; each test is a process of its own."""
     monkeypatch.setattr(former_names, "_REPORTED", set(), raising=False)
+    monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
 
 
 # ── the rule ────────────────────────────────────────────────────────────────────────────────────
@@ -116,6 +117,63 @@ def test_the_process_environment_is_the_default(monkeypatch):
 
     assert os.environ.get("BEEVERFORGE_REPOS_DIR") == "/srv/someone/repos"
     assert "OPENFACTORY_REPOS_DIR" not in os.environ
+
+
+# ── the logins are never read (#739) ────────────────────────────────────────────────────────────
+
+#: The panel's and the product role's logins under 0.7's names, each with a sentinel value.
+LOGINS = {"OPENFACTORY_PANEL_TOKEN": "sentinel-login-a-for-someone",
+          "OPENFACTORY_PANEL_TOKENS": "sentinel-login-b-for-someone:someone:Someone",
+          "OPENFACTORY_PRODUCT_TOKEN": "sentinel-login-c-for-someone",
+          "OPENFACTORY_PRODUCT_TOKENS": "sentinel-login-d-for-someone:someone:Someone"}
+OWN_LOGIN = "sentinel-own-login-for-someone"
+
+
+def test_a_panel_or_product_token_under_its_old_name_is_never_read_and_leaves():
+    """A login is a deployment's own: another install's, read under the new name, would let its
+    people in. None is carried, all leave, and a login already set under the new name stays."""
+    env = {**LOGINS, "OPENFACTORY_GH_APP_ID": "12345"}
+
+    done = former_names.carry_over(env)
+
+    assert sorted(env) == ["BEEVERFORGE_GH_APP_ID"], sorted(env)
+    assert done.withheld == tuple(sorted(LOGINS)), done.withheld
+    assert done.carried == ("OPENFACTORY_GH_APP_ID",) and done.ignored == ()
+
+    env = {**LOGINS, "BEEVERFORGE_PANEL_TOKEN": OWN_LOGIN}
+    done = former_names.carry_over(env)
+
+    assert sorted(env) == ["BEEVERFORGE_PANEL_TOKEN"], sorted(env)
+    assert env["BEEVERFORGE_PANEL_TOKEN"] == OWN_LOGIN, "the deployment's own login was changed"
+    assert done.withheld == tuple(sorted(LOGINS)) and done.ignored == ()
+
+
+def test_the_warning_names_the_withheld_logins_and_what_to_set_and_no_value(caplog):
+    env = {**LOGINS, "OPENFACTORY_SANDBOX": "worktree"}
+
+    with caplog.at_level(logging.WARNING, logger="beeverforge.environment"):
+        former_names.warn(former_names.carry_over(env))
+
+    said = [r.getMessage() for r in caplog.records if r.name == "beeverforge.environment"]
+    assert len(said) == 1, f"{len(said)} warnings"
+    line = said[0]
+    for old in LOGINS:
+        assert old in line, f"{old} is not named"
+        assert f"BEEVERFORGE_{old[len('OPENFACTORY_'):]}" in line, f"no name to set for {old}"
+    assert "not read" in line and "OPENFACTORY_SANDBOX" in line
+    assert not [old for old, value in LOGINS.items() if value in line], "a login's value was said"
+    assert former_names.withheld() == tuple(sorted(LOGINS))
+
+
+def test_every_other_former_name_is_carried_as_before_beside_a_login():
+    env = {"OPENFACTORY_PANEL_TOKEN": FAKE, "OPENFACTORY_GH_APP_ID": "12345",
+           "OPENFACTORY_SANDBOX": "worktree", "BEEVERFORGE_SANDBOX": "container"}
+
+    done = former_names.carry_over(env)
+
+    assert env["BEEVERFORGE_GH_APP_ID"] == "12345" and env["BEEVERFORGE_SANDBOX"] == "container"
+    assert "OPENFACTORY_GH_APP_ID" in done.carried and done.ignored == ("OPENFACTORY_SANDBOX",)
+    assert not [k for k in env if k.startswith("OPENFACTORY_")], sorted(env)
 
 
 # ── the warning ─────────────────────────────────────────────────────────────────────────────────
