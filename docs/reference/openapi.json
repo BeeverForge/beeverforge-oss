@@ -2787,6 +2787,24 @@
               }
             }
           },
+          "403": {
+            "description": "The action or its admission was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CatalogActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CatalogAdmissionRefusal"
+                    }
+                  ],
+                  "title": "Response 403 Act Api Act  Name  Post"
+                }
+              }
+            }
+          },
           "404": {
             "description": "The action was refused.",
             "content": {
@@ -2823,24 +2841,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CatalogActionRefusal"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "The action or its admission was refused.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "anyOf": [
-                    {
-                      "$ref": "#/components/schemas/CatalogActionRefusal"
-                    },
-                    {
-                      "$ref": "#/components/schemas/CatalogAdmissionRefusal"
-                    }
-                  ],
-                  "title": "Response 403 Act Api Act  Name  Post"
                 }
               }
             }

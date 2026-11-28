@@ -12,17 +12,18 @@ MUTATIONS = [
         TEST + "::test_the_catalog_route_describes_its_actual_success_envelope",
     ),
     (
-        "a conflict has no response schema",
+        "the action refusals are a fixed list instead of the status mapping",
         APP,
-        "            for status in (400, 404, 409, 500, 501)\n",
-        "            for status in (400, 404, 500, 501)\n",
+        "_ACTION_REFUSAL_STATUSES = frozenset(_STATUS[code] for code in actions.CODES "
+        "if code != actions.OK)\n",
+        "_ACTION_REFUSAL_STATUSES = frozenset({400, 404})\n",
         TEST + "::test_the_catalog_route_describes_its_actual_refusal_envelope",
     ),
     (
         "a scoped credential's refusal is not described",
         APP,
-        '"model": CatalogActionRefusal | CatalogAdmissionRefusal,',
-        '"model": CatalogActionRefusal,',
+        "_ADMISSION_REFUSAL_STATUSES = frozenset({403, 503})\n",
+        "_ADMISSION_REFUSAL_STATUSES = frozenset({503})\n",
         TEST + "::test_the_catalog_route_describes_its_actual_refusal_envelope",
     ),
 ]
