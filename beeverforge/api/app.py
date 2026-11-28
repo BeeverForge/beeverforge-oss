@@ -477,7 +477,6 @@ def _proposal_said(record, project: str) -> dict:
     return proposal_said(record, found) or {}
 
 
-@app.get("/api/preview/{project}/{unit}")
 async def preview_link(project: str, unit: str, request: Request):
     """One unit's preview as the panel shows it, and the way into it, for somebody the panel
     already let in (ADR-0050; the design on #265, §5.5).
@@ -1133,6 +1132,10 @@ def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None 
 
 #: The addresses `_read` served under `/api/v1`, as the router matches them.
 _VERSIONED_READS: list[re.Pattern] = []
+
+# The handler is defined before the read-registration helper because the preview gateway is
+# near its sibling routes. Register it here so both addresses use the same model and gate.
+_read("/api/preview/{project}/{unit}", read_models.PreviewRead)(preview_link)
 
 
 def _unversioned(path: str) -> str:
