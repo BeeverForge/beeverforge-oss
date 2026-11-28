@@ -20,6 +20,13 @@ MUTATIONS = [
         TEST + "::test_preview_read_has_a_versioned_model_without_changing_the_answer",
     ),
     (
+        "a timestamp is declared as a float, which changes how it is sent",
+        MODELS,
+        "    started_at: int | None = None\n    ended_at: int | None = None\n    link:",
+        "    started_at: float | None = None\n    ended_at: int | None = None\n    link:",
+        TEST + "::test_preview_read_has_a_versioned_model_without_changing_the_answer",
+    ),
+    (
         "the versioned preview does not inherit its alias's credential area",
         APP,
         '        return "/api" + path.removeprefix(API_V1)\n',
