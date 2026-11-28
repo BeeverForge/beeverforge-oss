@@ -143,22 +143,37 @@ def test_the_link_the_card_hands_out_is_the_start_of_that_chain(panel, monkeypat
 
 
 def test_preview_read_has_a_versioned_model_without_changing_the_answer(panel, monkeypatch):
+    import json
+
+    from fastapi.routing import APIRoute, request_response
     from pydantic import ValidationError
 
+    from beeverforge.api import app as api
     from beeverforge.api.read_models import PreviewRead
+
+    def as_sent(text: str) -> object:
+        # `3` and `3.0` differ on the wire; plain json.loads would make them equal.
+        return json.loads(text, parse_float=lambda s: ("float", s))
 
     monkeypatch.setattr(demand, "forge_state", lambda *a, **k: demand.ForgeState(
         open=(PR,), heads={PR: HEAD}, branches={}))
+    # Each read mints a short-lived key into its links; one fixed key makes reads comparable.
+    monkeypatch.setattr(preview, "mint", lambda *a, **k: "a-short-lived-key")
     alias = panel.get("/api/preview/acme/12")
     versioned = panel.get("/api/v1/preview/acme/12")
     assert alias.status_code == versioned.status_code == 200
-    old, new = alias.json(), versioned.json()
-    # The links contain a newly minted short-lived key; compare their structure separately.
-    assert old.keys() == new.keys()
-    assert {k: v for k, v in old.items() if k != "services"} == {
-        k: v for k, v in new.items() if k != "services"
-    }
-    assert [s["name"] for s in old["services"]] == [s["name"] for s in new["services"]]
+    assert as_sent(alias.text) == as_sent(versioned.text)
+    route = next(r for r in api.app.routes if isinstance(r, APIRoute)
+                 and r.path == "/api/v1/preview/{project}/{unit}" and "GET" in (r.methods or set()))
+    with monkeypatch.context() as m:
+        m.setattr(route, "response_model", None)
+        m.setattr(route, "response_field", None)
+        m.setattr(route, "app", request_response(route.get_route_handler()))
+        undeclared = panel.get("/api/v1/preview/acme/12")
+    assert undeclared.status_code == 200
+    assert as_sent(undeclared.text) == as_sent(versioned.text), "declaring the model changed it"
+    new = versioned.json()
+    assert [s["name"] for s in new["services"]] == ["admin", "web", "api"]
     assert isinstance(new["starting"], str)
     assert isinstance(new["images"], dict)
     assert PreviewRead.model_validate(new).model_dump(exclude_unset=True) == new
