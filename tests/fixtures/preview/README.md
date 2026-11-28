@@ -14,9 +14,12 @@ what the worker's compose plugin produces without needing Docker.
 | `s6` | a PRODUCT: `trees/{web,api}` are two repositories with a Dockerfile each and no compose file; `trees/shop-context` is the context repository with the compose file and the `preview:` block of `product.yaml` that `beeverforge preview propose --product` drafts from them (byte for byte — `context-before/` is that repository as `product init` left it, `expected/pull-request.md` the proposal's body) | `canonical.json` (the context repository's `.beeverforge/preview.compose.yml`, `../../web` and `../../api` beside it) |
 | `s7` | a PRODUCT whose compose file already exists in one source: `trees/web/docker-compose.yml` builds `.` and `../api`; `product.yaml` points at it with `compose: {repository: acme/web, …}` | `canonical.json` (`acme/web`'s `docker-compose.yml`, `../api` beside it) |
 
-## Recorded with the pinned plugin, v2.32.4
+## Recorded with the pinned plugin, v2.32.4, and identical on v5.8.1
 
-The version `docker/cli.Dockerfile` copies (`FROM docker/compose-bin:v2.32.4`). That image holds
+Recorded with v2.32.4. When the pin moved to v5.8.1 (the version the worker image downloads and
+`docker/cli.Dockerfile` copies, `FROM docker/compose-bin:v5.8.1`), every scenario here and under
+`propose/` was re-recorded with it, by the commands below with the new tag, and each document was
+identical to the v2.32.4 one (2026-11-28): none of the lines below changed. That image holds
 the plugin as a static binary at `/docker-compose`, which runs on its own as the entrypoint. Each
 tree is mounted where a preview's base checkout would be, `/pv/base/app`, so every absolute path in
 the recordings starts `/pv/base/app/`; the tests replace `/pv` with a work directory of their own.
@@ -24,7 +27,7 @@ the recordings starts `/pv/base/app/`; the tests replace `/pv` with a work direc
 ```sh
 cd tests/fixtures/preview
 docker run --rm -v "$PWD/s1/tree:/pv/base/app:ro" --entrypoint /docker-compose \
-  docker/compose-bin:v2.32.4 -f /pv/base/app/docker-compose.yml \
+  docker/compose-bin:v5.8.1 -f /pv/base/app/docker-compose.yml \
   --project-directory /pv/base/app --env-file /dev/null \
   config --no-interpolate --format json > s1/canonical.json
 ```
@@ -38,7 +41,7 @@ product's preview checks them out (`<workdir>/base/{shop-context,web,api}`):
 ```sh
 docker run --rm -v "$PWD/s6/trees/shop-context:/pv/base/shop-context:ro" \
   -v "$PWD/s6/trees/web:/pv/base/web:ro" -v "$PWD/s6/trees/api:/pv/base/api:ro" \
-  --entrypoint /docker-compose docker/compose-bin:v2.32.4 \
+  --entrypoint /docker-compose docker/compose-bin:v5.8.1 \
   -f /pv/base/shop-context/.beeverforge/preview.compose.yml \
   --project-directory /pv/base/shop-context/.beeverforge --env-file /dev/null \
   config --no-interpolate --format json > s6/canonical.json
@@ -50,7 +53,7 @@ docker run --rm -v "$PWD/s6/trees/shop-context:/pv/base/shop-context:ro" \
 short form becomes `condition: service_started`, and a project directory named `.beeverforge`
 makes compose's own project name `beeverforge` (so an un-named volume reads `beeverforge_<v>`).
 
-What the recordings showed on v2.32.4, and the code relies on:
+What the recordings showed on v2.32.4 and on v5.8.1, and the code relies on:
 
 - `--no-env-resolution` does not exist on this version ("unknown flag"), so the reader does not
   pass it; without it the output reads no env file into `environment` (2.40 measured the same).
