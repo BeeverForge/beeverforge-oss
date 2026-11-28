@@ -3862,7 +3862,49 @@ def list_actions() -> list[dict]:
     ]
 
 
-@app.post("/api/act/{name}", dependencies=_AUTH)
+class CatalogActionSuccess(BaseModel):
+    """The common successful outcome; `data` is owned by the individual catalogued action."""
+
+    ok: Literal[True]
+    message: str
+    code: Literal[""]
+    data: dict[str, object]
+
+
+class CatalogActionRefusal(BaseModel):
+    """A catalogued action's refused outcome, with its sentence also in `detail`."""
+
+    ok: Literal[False]
+    message: str
+    code: str
+    data: dict[str, object]
+    detail: str
+
+
+class CatalogAdmissionRefusal(BaseModel):
+    """A refusal before the catalogue is reached, such as an area-scoped credential."""
+
+    detail: str
+
+
+@app.post(
+    "/api/act/{name}",
+    dependencies=_AUTH,
+    response_model=CatalogActionSuccess,
+    responses={
+        **{
+            status: {"model": CatalogActionRefusal, "description": "The action was refused."}
+            for status in (400, 404, 409, 500, 501)
+        },
+        **{
+            status: {
+                "model": CatalogActionRefusal | CatalogAdmissionRefusal,
+                "description": "The action or its admission was refused.",
+            }
+            for status in (403, 503)
+        },
+    },
+)
 async def act(name: str, body: ActRequest, request: Request) -> JSONResponse:
     """Run any catalogued action. `POST /api/act/resume {"params":{"project":"x","issue":"12"}}`.
 

@@ -526,6 +526,62 @@ def test_the_legacy_act_route_describes_a_real_refusal(client, monkeypatch):
     )
 
 
+def test_the_catalog_route_describes_its_actual_success_envelope(client, spy):
+    from beeverforge.api.app import CatalogActionSuccess
+
+    response = client.post("/api/act/resume", json={"params": {"project": "demo", "issue": "412"}})
+    assert response.status_code == 200
+    assert response.json() == {"ok": True, "message": "recorded resume", "code": "", "data": {}}
+    assert CatalogActionSuccess.model_validate(response.json()).model_dump() == response.json()
+    spec = client.get("/openapi.json").json()
+    schema = spec["components"]["schemas"]["CatalogActionSuccess"]
+    assert set(schema["required"]) == {"ok", "message", "code", "data"}
+    assert spec["paths"]["/api/act/{name}"]["post"]["responses"]["200"][
+        "content"]["application/json"]["schema"]["$ref"].endswith("/CatalogActionSuccess")
+
+
+def test_the_catalog_route_describes_its_actual_refusal_envelope(client, monkeypatch):
+    from beeverforge.api.app import CatalogActionRefusal
+
+    async def refuse(*args, **kwargs):
+        return actions.refused(actions.CONFLICT, "the job is not parked")
+
+    monkeypatch.setattr(actions, "perform", refuse)
+    response = client.post("/api/act/resume", json={"params": {"project": "demo", "issue": "412"}})
+    assert response.status_code == 409
+    assert response.json() == {
+        "ok": False, "message": "the job is not parked", "code": "conflict",
+        "data": {"reason": "conflict"}, "detail": "the job is not parked",
+    }
+    assert CatalogActionRefusal.model_validate(response.json()).model_dump() == response.json()
+    spec = client.get("/openapi.json").json()
+    responses = spec["paths"]["/api/act/{name}"]["post"]["responses"]
+    assert responses["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/CatalogActionRefusal"
+    )
+    schemas = responses["403"]["content"]["application/json"]["schema"]["anyOf"]
+    assert {schema["$ref"].rsplit("/", 1)[-1] for schema in schemas} == {
+        "CatalogActionRefusal", "CatalogAdmissionRefusal",
+    }
+
+
+def test_the_catalog_route_describes_a_real_admission_refusal(client, monkeypatch):
+    from beeverforge.api.app import CatalogAdmissionRefusal
+
+    monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "the-operator")
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_TOKENS", "the-analyst:bia")
+    monkeypatch.delenv("BEEVERFORGE_PANEL_TOKENS", raising=False)
+    monkeypatch.delenv("BEEVERFORGE_PRODUCT_TOKEN", raising=False)
+    response = client.post(
+        "/api/act/resume",
+        headers={"Authorization": "Bearer the-analyst"},
+        json={"params": {"project": "demo", "issue": "412"}},
+    )
+    assert response.status_code == 403
+    assert response.json()["detail"].startswith("this credential is scoped to product")
+    assert CatalogAdmissionRefusal.model_validate(response.json()).model_dump() == response.json()
+
+
 def test_the_enable_toggle_maps_to_the_enable_action(client, spy):
     client.post("/api/projects/demo/enabled", json={"enabled": False})
 
