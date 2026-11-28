@@ -1961,9 +1961,77 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Temporal Act Api Temporal Act  Project   Issue  Post"
+                  "$ref": "#/components/schemas/TemporalActResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
                 }
               }
             }
@@ -8363,6 +8431,62 @@
         "type": "object",
         "title": "SystemTable",
         "description": "One table as the migrations leave it: the statement that created it, and every later one\nthat changed it."
+      },
+      "TemporalActRefusal": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "TemporalActRefusal",
+        "description": "The action's sentence, as rendered by FastAPI's HTTPException handler."
+      },
+      "TemporalActResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "resume",
+              "skip"
+            ],
+            "title": "Action"
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "ok",
+          "action",
+          "choice",
+          "message"
+        ],
+        "title": "TemporalActResult",
+        "description": "The legacy decision route's actual success body, including an absent choice as null."
       },
       "Toggle": {
         "properties": {

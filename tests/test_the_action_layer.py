@@ -487,6 +487,86 @@ def test_the_legacy_act_route_maps_to_skip(client, spy):
     assert spy == [("skip", {"project": "demo", "issue": "412"})]
 
 
+@pytest.mark.parametrize(("body", "choice"), [
+    ({"action": "resume", "choice": "B"}, "B"),
+    ({"action": "skip"}, None),
+])
+def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, monkeypatch, body,
+                                                                choice):
+    from fastapi import FastAPI
+    from fastapi.routing import APIRoute, request_response
+
+    from beeverforge.api.app import TemporalActResult, app
+
+    response = client.post("/api/temporal/act/demo/412", json=body)
+    assert response.status_code == 200
+    assert response.json() == {
+        "ok": True, "action": body["action"], "choice": choice,
+        "message": f"recorded {body['action']}",
+    }
+    assert TemporalActResult.model_validate(response.json()).model_dump() == response.json()
+    # Compare the same handler with the declaration removed, as for the typed reads.
+    route = next(
+        r for r in app.routes
+        if isinstance(r, APIRoute) and r.path == "/api/temporal/act/{project}/{issue}"
+        and "POST" in (r.methods or set())
+    )
+    with monkeypatch.context() as m:
+        m.setattr(route, "response_model", None)
+        m.setattr(route, "response_field", None)
+        m.setattr(route, "app", request_response(route.get_route_handler()))
+        undeclared = client.post("/api/temporal/act/demo/412", json=body)
+    assert undeclared.status_code == 200
+    assert response.content == undeclared.content
+    # A field the handler adds later reaches the client: a route declaring this model, served
+    # by FastAPI, does not filter it out.
+    extended = {**response.json(), "future": "kept"}
+    scratch = FastAPI()
+
+    @scratch.post("/act", response_model=TemporalActResult)
+    def act_with_more() -> dict:
+        return extended
+
+    assert TestClient(scratch).post("/act").json() == extended
+    spec = client.get("/openapi.json").json()
+    schema = spec["components"]["schemas"]["TemporalActResult"]
+    assert set(schema["required"]) == {"ok", "action", "choice", "message"}
+    assert spec["paths"]["/api/temporal/act/{project}/{issue}"]["post"]["responses"]["200"][
+        "content"]["application/json"]["schema"]["$ref"].endswith("/TemporalActResult")
+
+
+def test_the_legacy_act_route_describes_a_real_refusal(client, monkeypatch):
+    from beeverforge.api.app import _STATUS, TemporalActRefusal
+
+    async def refuse(*args, **kwargs):
+        return actions.refused(actions.CONFLICT, "the job is not parked")
+
+    monkeypatch.setattr(actions, "perform", refuse)
+    response = client.post("/api/temporal/act/demo/412", json={"action": "resume"})
+    assert response.status_code == 409
+    assert response.json() == {"detail": "the job is not parked"}
+    assert TemporalActRefusal.model_validate(response.json()).model_dump() == response.json()
+    responses = client.get("/openapi.json").json()["paths"][
+        "/api/temporal/act/{project}/{issue}"]["post"]["responses"]
+    assert responses["409"]["content"]["application/json"]["schema"]["$ref"].endswith(
+        "/TemporalActRefusal"
+    )
+    for status in {400, *(_STATUS[code] for code in actions.CODES if code != actions.OK)}:
+        assert responses[str(status)]["content"]["application/json"]["schema"]["$ref"].endswith(
+            "/TemporalActRefusal"
+        )
+
+
+def test_the_legacy_act_route_refuses_an_unknown_action_in_its_described_shape(client, spy):
+    from beeverforge.api.app import TemporalActRefusal
+
+    response = client.post("/api/temporal/act/demo/412", json={"action": "merge"})
+    assert response.status_code == 400
+    assert response.json() == {"detail": "action must be 'resume' or 'skip'"}
+    assert TemporalActRefusal.model_validate(response.json()).model_dump() == response.json()
+    assert spy == [], "an unknown action reached the catalogue"
+
+
 def test_the_enable_toggle_maps_to_the_enable_action(client, spy):
     client.post("/api/projects/demo/enabled", json={"enabled": False})
 

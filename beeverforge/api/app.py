@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from html import escape as _h
 from pathlib import Path, PurePosixPath
-from typing import Annotated, NamedTuple
+from typing import Annotated, Literal, NamedTuple
 from urllib.parse import parse_qsl, quote, urlencode
 
 from dotenv import load_dotenv
@@ -39,7 +39,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -3388,7 +3388,34 @@ async def decisions() -> list[dict]:
     return out
 
 
-@app.post("/api/temporal/act/{project}/{issue}", dependencies=_AUTH)
+class TemporalActResult(BaseModel):
+    """The legacy decision route's actual success body, including an absent choice as null."""
+
+    model_config = ConfigDict(extra="allow")
+
+    ok: Literal[True]
+    action: Literal["resume", "skip"]
+    choice: str | None
+    message: str
+
+
+class TemporalActRefusal(BaseModel):
+    """The action's sentence, as rendered by FastAPI's HTTPException handler."""
+
+    detail: str
+
+
+@app.post(
+    "/api/temporal/act/{project}/{issue}",
+    dependencies=_AUTH,
+    response_model=TemporalActResult,
+    responses={
+        status: {"model": TemporalActRefusal, "description": "The action was refused."}
+        # An unknown action (400), and every status an action's own refusal is mapped to.
+        for status in sorted(
+            {400, *(_STATUS[code] for code in actions.CODES if code != actions.OK)})
+    },
+)
 async def temporal_act(project: str, issue: str, body: ActBody, request: Request) -> dict:
     """Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a
     PARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or
