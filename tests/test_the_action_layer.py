@@ -491,7 +491,9 @@ def test_the_legacy_act_route_maps_to_skip(client, spy):
     ({"action": "resume", "choice": "B"}, "B"),
     ({"action": "skip"}, None),
 ])
-def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, monkeypatch, body, choice):
+def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, monkeypatch, body,
+                                                                choice):
+    from fastapi import FastAPI
     from fastapi.routing import APIRoute, request_response
 
     from beeverforge.api.app import TemporalActResult, app
@@ -516,9 +518,16 @@ def test_the_legacy_act_route_describes_its_actual_success_body(client, spy, mon
         undeclared = client.post("/api/temporal/act/demo/412", json=body)
     assert undeclared.status_code == 200
     assert response.content == undeclared.content
-    # A future extra field must not be silently filtered out by this declaration.
+    # A field the handler adds later reaches the client: a route declaring this model, served
+    # by FastAPI, does not filter it out.
     extended = {**response.json(), "future": "kept"}
-    assert TemporalActResult.model_validate(extended).model_dump() == extended
+    scratch = FastAPI()
+
+    @scratch.post("/act", response_model=TemporalActResult)
+    def act_with_more() -> dict:
+        return extended
+
+    assert TestClient(scratch).post("/act").json() == extended
     spec = client.get("/openapi.json").json()
     schema = spec["components"]["schemas"]["TemporalActResult"]
     assert set(schema["required"]) == {"ok", "action", "choice", "message"}
@@ -546,6 +555,16 @@ def test_the_legacy_act_route_describes_a_real_refusal(client, monkeypatch):
         assert responses[str(status)]["content"]["application/json"]["schema"]["$ref"].endswith(
             "/TemporalActRefusal"
         )
+
+
+def test_the_legacy_act_route_refuses_an_unknown_action_in_its_described_shape(client, spy):
+    from beeverforge.api.app import TemporalActRefusal
+
+    response = client.post("/api/temporal/act/demo/412", json={"action": "merge"})
+    assert response.status_code == 400
+    assert response.json() == {"detail": "action must be 'resume' or 'skip'"}
+    assert TemporalActRefusal.model_validate(response.json()).model_dump() == response.json()
+    assert spy == [], "an unknown action reached the catalogue"
 
 
 def test_the_enable_toggle_maps_to_the_enable_action(client, spy):
