@@ -644,6 +644,25 @@ def test_the_catalog_route_describes_a_real_admission_refusal(client, monkeypatc
     assert CatalogAdmissionRefusal.model_validate(response.json()).model_dump() == response.json()
 
 
+def test_the_catalog_route_describes_an_unavailable_identity_providers_refusal(client, spy,
+                                                                               monkeypatch):
+    """A provider this build cannot construct fails closed with the gate's own 503, before any
+    action runs: that body is the admission refusal, not an action's outcome."""
+    from beeverforge.api.app import CatalogAdmissionRefusal
+
+    monkeypatch.setenv("BEEVERFORGE_IDENTITY", "a-row-nobody-installed")
+    response = client.post("/api/act/resume", json={"params": {"project": "demo", "issue": "412"}})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "identity provider unavailable"}
+    assert CatalogAdmissionRefusal.model_validate(response.json()).model_dump() == response.json()
+    assert spy == [], "a request the gate could not check reached the catalogue"
+    schema = client.get("/openapi.json").json()["paths"]["/api/act/{name}"]["post"]["responses"][
+        "503"]["content"]["application/json"]["schema"]
+    assert {s["$ref"].rsplit("/", 1)[-1] for s in schema.get("anyOf", [schema])} == {
+        "CatalogActionRefusal", "CatalogAdmissionRefusal",
+    }
+
+
 def test_the_enable_toggle_maps_to_the_enable_action(client, spy):
     client.post("/api/projects/demo/enabled", json={"enabled": False})
 

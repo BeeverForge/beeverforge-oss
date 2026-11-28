@@ -26,4 +26,11 @@ MUTATIONS = [
         "_ADMISSION_REFUSAL_STATUSES = frozenset({503})\n",
         TEST + "::test_the_catalog_route_describes_its_actual_refusal_envelope",
     ),
+    (
+        "an unavailable identity provider's refusal is not described",
+        APP,
+        "_ADMISSION_REFUSAL_STATUSES = frozenset({403, 503})\n",
+        "_ADMISSION_REFUSAL_STATUSES = frozenset({403})\n",
+        TEST + "::test_the_catalog_route_describes_an_unavailable_identity_providers_refusal",
+    ),
 ]
