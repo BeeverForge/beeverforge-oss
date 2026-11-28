@@ -62,44 +62,51 @@ from __future__ import annotations
 import hmac
 import logging
 
+from beeverforge import former_names
 from beeverforge.identity.base import LOGIN_PATH, UNKNOWN, Subject
+from beeverforge.login_names import (
+    BOARD_PEOPLE_ENV,
+    BOARD_SHARED_ENV,
+    CLOSING_ENVS,
+    PEOPLE_ENV,
+    PRODUCT_PEOPLE_ENV,
+    PRODUCT_SHARED_ENV,
+    SHARED_ENV,
+)
 
 log = logging.getLogger("beeverforge.identity")
 
-#: `token:id:display` rows, comma-separated. The display name is optional.
-PEOPLE_ENV = "BEEVERFORGE_PANEL_TOKENS"
-
-#: The one shared password this replaces. Still honoured; see the module docstring.
-SHARED_ENV = "BEEVERFORGE_PANEL_TOKEN"
-
-#: THE SAME TWO SHAPES, FOR A CREDENTIAL THAT IS NOT AN OPERATOR'S (#98). A business analyst who
-#: writes requirements is not running the floor, and until these existed the only way to let them
-#: near the product role was to hand over the panel token — which also hands over merge and skip.
-#: A subject resolved from one of these carries the `product` group, and the action layer turns
-#: that into `Actor.scopes`; every row outside that area is then refused by name.
-PRODUCT_PEOPLE_ENV = "BEEVERFORGE_PRODUCT_TOKENS"
-PRODUCT_SHARED_ENV = "BEEVERFORGE_PRODUCT_TOKEN"
+#: THE NAMES OF THE VARIABLES THAT CLOSE THE DOOR live in `login_names`, a leaf that imports
+#: nothing, because `former_names` withholds each under its 0.7 name and must not load this
+#: package to learn them (#739). What each one is:
+#:
+#: - `PEOPLE_ENV`: `token:id:display` rows, comma-separated. The display name is optional.
+#: - `SHARED_ENV`: the one shared password those rows replace. Still honoured; see the module
+#:   docstring.
+#: - `PRODUCT_PEOPLE_ENV`, `PRODUCT_SHARED_ENV`: THE SAME TWO SHAPES, FOR A CREDENTIAL THAT IS NOT
+#:   AN OPERATOR'S (#98). A business analyst who writes requirements is not running the floor, and
+#:   until these existed the only way to let them near the product role was to hand over the panel
+#:   token — which also hands over merge and skip. A subject resolved from one of these carries the
+#:   `product` group, and the action layer turns that into `Actor.scopes`; every row outside that
+#:   area is then refused by name.
+#: - `BOARD_PEOPLE_ENV`, `BOARD_SHARED_ENV`: THE SAME TWO SHAPES, FOR A CREDENTIAL TO THE BOARD AND
+#:   NOTHING ELSE (#562). The panel token is everything, the product owner's area included — its
+#:   documents, its attachments, the chat — and the only credential limited to the floor came from
+#:   an identity provider's group. Whoever runs the board is not the product owner, and a
+#:   credential that says so is issued here and by `beeverforge people invite --board`. It asserts
+#:   the floor's group, so the gate refuses it the product area by name, exactly as a product
+#:   credential is refused the floor. The panel token is unchanged: it stays the administrator's.
+#: - `CLOSING_ENVS`: EVERY VARIABLE THAT CLOSES THE DOOR — the credentials this provider issues.
+#:   One tuple, read by `open_to_everyone`, by the readiness report and by
+#:   `former_names.NEVER_CARRIED`, so a variable added there closes all three.
 
 #: The group name a product credential asserts. One string, defined once, because the identity
 #: provider and the action layer have to agree on it and a typo would silently scope somebody to
 #: an area that does not exist.
 PRODUCT_GROUP = "product"
 
-#: THE SAME TWO SHAPES, FOR A CREDENTIAL TO THE BOARD AND NOTHING ELSE (#562). The panel token is
-#: everything, the product owner's area included — its documents, its attachments, the chat — and
-#: the only credential limited to the floor came from an identity provider's group. Whoever runs
-#: the board is not the product owner, and a credential that says so is issued here and by
-#: `beeverforge people invite --board`. It asserts the floor's group, so the gate refuses it the
-#: product area by name, exactly as a product credential is refused the floor. The panel token is
-#: unchanged: it stays the administrator's.
-BOARD_PEOPLE_ENV = "BEEVERFORGE_BOARD_TOKENS"
-BOARD_SHARED_ENV = "BEEVERFORGE_BOARD_TOKEN"
+#: The group a board credential asserts (see `BOARD_PEOPLE_ENV` above).
 BOARD_GROUP = "floor"
-
-#: EVERY VARIABLE THAT CLOSES THE DOOR — the credentials this provider issues. One tuple, read by
-#: `open_to_everyone` and by the readiness report, so a variable added here closes both.
-CLOSING_ENVS = (PEOPLE_ENV, SHARED_ENV, PRODUCT_PEOPLE_ENV, PRODUCT_SHARED_ENV, BOARD_PEOPLE_ENV,
-                BOARD_SHARED_ENV)
 
 
 class LocalIdentity:
@@ -316,8 +323,6 @@ def _withheld_logins(held: dict[str, str]) -> dict[str, str]:
     """`{old: new}` for each login this process withheld under its OpenFactory 0.7 name
     (`former_names.withheld()`) whose `BEEVERFORGE_*` name `held` does not answer — names only.
     One whose new name is set was never going to be read, carried or not, and closes nothing."""
-    from beeverforge import former_names
-
     renamed = {old: former_names.PREFIX + old[len(former_names.FORMER_PREFIX):]
                for old in former_names.withheld()}
     return {old: new for old, new in renamed.items() if new not in held}

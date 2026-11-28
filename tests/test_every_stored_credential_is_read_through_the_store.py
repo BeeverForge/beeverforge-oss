@@ -414,6 +414,11 @@ class _Scope:
                 home = self.pkg.scopes.get(where[0], self)
                 return home.names(ast.Tuple(elts=self.pkg.tables[where], ctx=ast.Load()),
                                   depth + 1)
+            # a name the other module imported in turn (`identity/local.py`'s from `login_names`)
+            # means what it means where it is defined
+            home = self.pkg.scopes.get(where[0])
+            if home is not None and home is not self and where[1] in home.imported:
+                return home.names(ast.Name(id=where[1], ctx=ast.Load()), depth + 1)
             return None
         if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
             out: list[str] = []

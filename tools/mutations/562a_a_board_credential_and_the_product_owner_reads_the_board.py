@@ -16,6 +16,7 @@ The claims, each a row:
 
 TEST = "tests/test_a_board_credential_and_the_product_owner_reads_the_board.py"
 LOCAL = "beeverforge/identity/local.py"
+LOGIN_NAMES = "beeverforge/login_names.py"
 APP = "beeverforge/api/app.py"
 CATALOG = "beeverforge/actions/catalog.py"
 ACTIONS = "beeverforge/actions/__init__.py"
@@ -35,7 +36,7 @@ MUTATIONS = [
      '                return Subject(id="", display="somebody with the board token",\n'
      "                               via=UNKNOWN.via, groups=(BOARD_GROUP,))",
      "                return UNKNOWN"),
-    ("the board variables leave the door open", LOCAL,
+    ("the board variables leave the door open", LOGIN_NAMES,
      "CLOSING_ENVS = (PEOPLE_ENV, SHARED_ENV, PRODUCT_PEOPLE_ENV, PRODUCT_SHARED_ENV, "
      "BOARD_PEOPLE_ENV,\n                BOARD_SHARED_ENV)",
      "CLOSING_ENVS = (PEOPLE_ENV, SHARED_ENV, PRODUCT_PEOPLE_ENV, PRODUCT_SHARED_ENV)"),

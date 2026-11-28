@@ -180,6 +180,40 @@ def test_every_login_that_closes_the_panel_is_withheld_under_its_0_7_name():
     assert done.withheld == tuple(olds) and done.carried == () and done.ignored == ()
 
 
+def test_carrying_the_environment_loads_no_identity_provider():
+    """Every process entry loads `former_names` first; learning which names are logins must not
+    load the identity package, its registry or the plugins, nor tie the two modules in a cycle."""
+    import subprocess
+    import sys
+
+    probe = ("import sys, beeverforge.former_names as f; "
+             "print(' '.join(sorted(m for m in sys.modules if m.startswith('beeverforge')))); "
+             "print(len(f.NEVER_CARRIED))")
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                         check=True).stdout.split("\n")
+    loaded = out[0].split()
+
+    assert [m for m in loaded if m.startswith("beeverforge.identity")] == [], loaded
+    assert "beeverforge.plugins" not in loaded, loaded
+    assert out[1] == "6"
+
+
+def test_the_login_names_are_one_leaf_both_modules_read():
+    """`identity/local.py` and `former_names` read the panel's logins from one module that
+    imports nothing, so neither needs the other to know them, and `CLOSING_ENVS` is unchanged."""
+    from beeverforge import login_names
+    from beeverforge.identity import local
+
+    tree = parsed(login_names.__file__)
+    assert [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))] == []
+    assert local.CLOSING_ENVS is login_names.CLOSING_ENVS
+    assert set(local.CLOSING_ENVS) == {
+        "BEEVERFORGE_PANEL_TOKENS", "BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_PRODUCT_TOKENS",
+        "BEEVERFORGE_PRODUCT_TOKEN", "BEEVERFORGE_BOARD_TOKENS", "BEEVERFORGE_BOARD_TOKEN"}
+    source = Path(former_names.__file__).read_text(encoding="utf-8")
+    assert "beeverforge.identity" not in source
+
+
 def _no_login_but(monkeypatch, **env: str) -> None:
     """A process whose environment holds no login but `env`, and has said nothing yet."""
     from beeverforge.identity.local import CLOSING_ENVS
