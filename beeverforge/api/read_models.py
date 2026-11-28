@@ -47,6 +47,47 @@ class Refusal(ReadModel):
     detail: str | None = None
 
 
+class PreviewServiceRead(ReadModel):
+    """One service exposed by a live preview."""
+
+    name: str | None = None
+    url: str | None = None
+    from_change: bool | None = None
+    health: str | None = None
+
+
+class PreviewRead(ReadModel):
+    """One preview's status and short-lived links, when a deployment exposes previews."""
+
+    unit: str | None = None
+    state: str | None = None
+    live: bool | None = None
+    services: list[PreviewServiceRead] | None = None
+    headline: str | None = None
+    starting: str | None = None
+    started_at: int | None = None
+    ended_at: int | None = None
+    link: str | None = None
+    images: dict[str, str] | None = None
+    base_moved: dict[str, str] | None = None
+    notes: list[str] | None = None
+    missing: list[str] | None = None
+    stale: list[str] | None = None
+    proposal_url: str | None = None
+    log_dir: str | None = None
+    expires_at: int | None = None
+    commits: dict[str, str] | None = None
+    cards: list[str] | None = None
+    pr_urls: list[str] | None = None
+    started_by: str | None = None
+    who: str | None = None
+    can_start: bool | None = None
+    own_shape: str | None = None
+    shape_from: str | None = None
+    can_allow_shape: bool | None = None
+    why: str | None = None
+
+
 # ── the floor ───────────────────────────────────────────────────────────────────────────────────
 
 class FloorRead(ReadModel):

@@ -133,7 +133,7 @@ means any credential the deployment issued.
 | POST | `/api/messages/{project}/answer` | floor | a person's answer to a question the factory asked |
 | POST | `/api/messages/{project}/suggestion` | floor | a person's yes to the one action the tech-lead proposed |
 | GET | `/api/metrics` | floor | deprecated alias of `/api/v1/metrics` |
-| GET | `/api/preview/{project}/{unit}` | every credential | one unit's preview, and a key into it |
+| GET | `/api/preview/{project}/{unit}` | every credential | one unit's preview, and a key into it; deprecated alias |
 | POST | `/api/preview/{project}/{unit}/own_shape` | every credential | let a preview run its change's own shape |
 | POST | `/api/preview/{project}/{unit}/rebuild` | every credential | build a preview again from its pull request's head |
 | POST | `/api/preview/{project}/{unit}/start` | every credential | start a preview |
@@ -160,6 +160,7 @@ means any credential the deployment issued.
 | POST | `/api/temporal/jobs` | floor | start a durable job (the `start` action) |
 | GET | `/api/temporal/stream` | floor | the durable jobs' state as it changes (stream, section 4) |
 | GET | `/api/v1/actions` | floor | the catalogue of actions this deployment can be asked to do |
+| GET | `/api/v1/preview/{project}/{unit}` | every credential | one unit's preview, and a key into it |
 | GET | `/api/v1/address` | floor | how a repository address would be read, before a project is added |
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
@@ -212,7 +213,6 @@ under `/api/` is neither typed nor named here, and when a read named here has be
 |---|---|
 | `/api/factory/{project}` | the default panel's operator cockpit: its deep links and vendor consoles are particular to a deployment, and its shape follows that one screen |
 | `/api/jobs/{project}/{issue}/events` | a run's raw journal rows, which every producer writes free-form; a model of them would be an object under another name |
-| `/api/preview/{project}/{unit}` | the preview is still being designed (ADR-0050, #265) and its answer carries a short-lived key |
 <!-- unversioned:end -->
 
 ### Versions, and the aliases
