@@ -1269,7 +1269,7 @@ def test_a_yes_the_semaphore_refused_is_staged_again_and_the_next_yes_writes_it(
     assert "numbers never restart" in _file(base, "requirements/0009-one-invoice-sequence.md")
 
 
-# ── five guards the plan cut and no test saw (#2) ───────────────────────────────────────────────
+# ── four guards the plan cut and no test saw (#27) ─────────────────────────────────────────────
 
 def test_an_index_hit_that_shares_one_word_with_the_request_is_not_a_lead():
     """A hit is held to the same word overlap as a card or a requirement: one word in common is a
@@ -1286,15 +1286,25 @@ def test_an_index_hit_that_shares_one_word_with_the_request_is_not_a_lead():
     assert [m.ref for m in matches] == ["`client/fuel.md`"], matches
 
 
+#: Another person's private conversation with the role, as its distillate sits in the context
+#: repository: whoever reads, a direct conversation's distillate comes back only to its own
+#: conversation (`record.withheld`, ADR-0053 D10), and that rule is live for every audience.
+SOMEONE_ELSES = "dm:someone"
+THEIR_WORDS = "someone asked privately whether the Nordwind contract can be broken early"
+
+
 class _Turn:
-    """A real module turn answered to a CLIENT'S audience (what `turn_audience` decides is the
-    audience; today it is everybody's, so the test decides it), and what its model could read."""
+    """A real module turn in the room, answered while the context repository holds a direct
+    conversation's distillate that is not the room's, and what its model could read."""
 
     def __init__(self, tmp_path, monkeypatch) -> None:
-        from beeverforge.product.documents import record
+        from beeverforge.product.documents.record import distillate_path
 
-        monkeypatch.setattr(record, "turn_audience", lambda *_a, **_k: CLIENT)
         root = bed.context(tmp_path)
+        theirs = root / distillate_path(private=True, digest=conversation_digest(SOMEONE_ELSES),
+                                        name="2026-11-29.md")
+        theirs.parent.mkdir(parents=True, exist_ok=True)
+        theirs.write_text(f"# A private conversation\n\n{THEIR_WORDS}.\n", encoding="utf-8")
         self.harness = _Reader("nothing to add")
         self.module = ProductModule(
             bed.project(tmp_path), token="", agent=self.harness, context=ProductContext(
@@ -1318,30 +1328,19 @@ class _Turn:
         return [text.split("\n", 1)[0] for text in self.harness.read[1:]]
 
 
-def test_a_view_is_made_without_what_its_audience_may_not_read(tmp_path, monkeypatch):
+def test_a_view_holds_no_other_conversation_s_direct_distillate(tmp_path, monkeypatch):
     turn = _Turn(tmp_path, monkeypatch)
 
-    assert not any(MARGIN in text for text in turn.harness.read[1:]), turn.files
-    assert not any(KICKOFF in text for text in turn.harness.read[1:]), turn.files
+    assert not any(THEIR_WORDS in text for text in turn.harness.read[1:]), turn.files
     assert any("client/minutes/2023-03-12-billing-review.md" in f for f in turn.files), turn.files
 
 
-def test_the_audience_is_decided_before_the_first_view_of_a_turn_is_made(tmp_path, monkeypatch):
-    """The view is made by `_workspace`, so the audience has to be set before it: a turn's first
-    view made under the module's default would hold what the turn then may not read."""
-    turn = _Turn(tmp_path, monkeypatch)
-
-    assert getattr(turn.module, "_documents_audience", None) == CLIENT
-    assert not any("fell to 12 percent" in text for text in turn.harness.read), \
-        "the internal margin review reached a client's turn"
-
-
-def test_the_manifest_counts_what_a_client_s_view_left_out(tmp_path, monkeypatch):
+def test_the_manifest_counts_the_distillate_the_view_left_out(tmp_path, monkeypatch):
     turn = _Turn(tmp_path, monkeypatch)
 
     readme = next(text for text in turn.harness.read
                   if re.match(r"^\.beeverforge-facts-\w+/README\.md\n", text))
-    assert "2 document(s) of the context repository are not in your workspace" in readme, readme
+    assert "1 document(s) of the context repository are not in your workspace" in readme, readme
 
 
 def test_a_distillate_a_pass_ingests_is_announced_to_nobody(tmp_path, base):

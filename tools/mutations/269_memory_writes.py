@@ -27,11 +27,6 @@ another file.
 """
 
 TEST = "tests/test_the_memory_writes.py"
-def _ONLY(name: str) -> str:
-    """One test of the default file: a row that names it is cut against that test alone."""
-    return f"{TEST}::{name}"
-
-
 TICK = "tests/test_the_documents_are_read_on_the_schedule_and_on_an_event.py"
 
 ASKED = "beeverforge/product/asked.py"
@@ -48,6 +43,11 @@ AUTHORING = "beeverforge/product/authoring.py"
 CONFIRM = "beeverforge/product/confirm.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 WORKER = "beeverforge/runtime/temporal/worker.py"
+
+def _only(name: str) -> str:
+    """One test of the default file: a row that names it is cut against that test alone."""
+    return f"{TEST}::{name}"
+
 
 MUTATIONS = [
     # ── 1. "was this done before?" reads the whole memory ─────────────────────────────────────
@@ -79,7 +79,7 @@ MUTATIONS = [
     ("an index hit is a lead whatever it shares with the request", ASKED,
      "    if not _plausible(shared, score):\n        return None\n    date = ",
      "    if False:\n        return None\n    date = ",
-     _ONLY("test_an_index_hit_that_shares_one_word_with_the_request_is_not_a_lead")),
+     _only("test_an_index_hit_that_shares_one_word_with_the_request_is_not_a_lead")),
 
     ("a distilled conversation is not a lead", ASKED,
      "    if kind == \"distillate\":",
@@ -120,7 +120,7 @@ MUTATIONS = [
     ("the view is made with nothing withheld", MODULE,
      "            made = turn_view(turns, docs=docs, sources=sources, withheld=withheld)",
      "            made = turn_view(turns, docs=docs, sources=sources, withheld=())",
-     _ONLY("test_a_view_is_made_without_what_its_audience_may_not_read")),
+     _only("test_a_view_holds_no_other_conversation_s_direct_distillate")),
 
     ("a document nobody labelled is shown to a client's view", RECORD,
      "        if not may_read(label, reader):\n            out.append(path)",
@@ -151,12 +151,11 @@ MUTATIONS = [
      "        if withheld is None:\n            return self._an_empty_view(",
      "        if False:\n            return self._an_empty_view("),
 
-    ("the audience is decided after the view is made", MODULE,
-     "        self._documents_audience = turn_audience(speaker, private=private)\n"
-     "        sandbox, ws = self._workspace()\n",
-     "        sandbox, ws = self._workspace()\n"
-     "        self._documents_audience = turn_audience(speaker, private=private)\n",
-     _ONLY("test_the_audience_is_decided_before_the_first_view_of_a_turn_is_made")),
+    # RETIRED 2026-11-29: "the audience is decided after the view is made" — since the product
+    # owner's decision of 2026-09-25 `turn_audience` answers INTERNAL for every turn, so the view
+    # is the same whether the audience is set before or after it, and nothing in production can
+    # see the order. The code keeps setting it first, the order the view needs if a turn's
+    # audience is ever narrowed again; 336b_everybody_reads_everything.py guards today's rule.
 
     # RETIRED 2026-09-25: "a view made before the answer is the widest" — the product owner decided that whoever talks to the
     # product role reads everything the product exposes (replacing #266 decision 8 for what
@@ -166,7 +165,7 @@ MUTATIONS = [
     ("the manifest does not say what the view left out", MODULE,
      "                                 gaps=[*gaps, *found_gaps, *_the_view_s_gap(self)])",
      "                                 gaps=[*gaps, *found_gaps])",
-     _ONLY("test_the_manifest_counts_what_a_client_s_view_left_out")),
+     _only("test_the_manifest_counts_the_distillate_the_view_left_out")),
 
     ("the index sends a direct distillate to every conversation", SEARCH,
      "               \"(items.kind != 'distillate' OR items.private = 0 OR "
@@ -262,7 +261,7 @@ MUTATIONS = [
     ("the documents' pass announces a distillate", INGEST,
      "    if facts.distillate_of(record.path) is not None:\n        return None",
      "    if False:\n        return None",
-     _ONLY("test_a_distillate_a_pass_ingests_is_announced_to_nobody")),
+     _only("test_a_distillate_a_pass_ingests_is_announced_to_nobody")),
 
     ("the knowledge tick distils nothing", WORKFLOW,
      "        if workflow.patched(\"conversations-distilled\"):",
