@@ -19,6 +19,9 @@ repository's stale `.openfactory/` is not listed here: the doctor's `folder` lin
 AN `OPENFACTORY_*` WHOSE NEW NAME IS SET IS REMOVED, NOT RENAMED: the new name holds another value
 and is the one read, and renaming the old one would overwrite it.
 
+A LOGIN UNDER ITS 0.7 NAME IS NOT READ AT ALL (#739, `former_names.NEVER_CARRIED`): its row says
+so, and names the `BEEVERFORGE_*` login to set, never a rename.
+
 COULD NOT LOOK IS SAID, NEVER READ AS NONE. Add-ons whose metadata could not be read are a line of
 the list, not an empty part of it.
 """
@@ -52,6 +55,13 @@ class StillInUse:
     def sentence(self) -> str:
         until = f", read until BeeverForge {self.until}" if self.until else ""
         return f"{self.old} → {self.new} ({self.where}{until})"
+
+
+def withheld_rows(withheld: Iterable[str]) -> list[StillInUse]:
+    """One row per login `former_names.carry_over` withheld: not read, and the name to set."""
+    return [StillInUse(f"`{name}`", f"not read: a login — set `{PREFIX}"
+                       f"{name[len(FORMER_PREFIX):]}` to this deployment's own", "the environment")
+            for name in sorted(set(withheld))]
 
 
 def still_in_use(*, environment: Iterable[str] = (), ignored: Iterable[str] = (),
@@ -121,12 +131,13 @@ def still_in_use(*, environment: Iterable[str] = (), ignored: Iterable[str] = ()
 
 
 def probe(*, checkout: Path | None, journals: Path | None) -> list[StillInUse]:
-    """`still_in_use` for this process and this machine: the environment names this process
-    carried, the operator's home, the add-ons installed, the import and the command."""
+    """`still_in_use` for this process and this machine, after the logins this process withheld
+    (`withheld_rows`): the environment names this process carried, the operator's home, the
+    add-ons installed, the import and the command."""
     from beeverforge import former_names, plugins
 
-    return still_in_use(environment=former_names.found(), ignored=former_names.ignored(),
-                        home=Path.home(), checkout=checkout,
-                        journals=journals, add_ons=plugins.on_the_former_group(),
-                        imported="openfactory" in sys.modules,
-                        command=Path(sys.argv[0]).name if sys.argv else "")
+    logins = withheld_rows(former_names.withheld())
+    return logins + still_in_use(
+        environment=former_names.found(), ignored=former_names.ignored(), home=Path.home(),
+        checkout=checkout, journals=journals, add_ons=plugins.on_the_former_group(),
+        imported="openfactory" in sys.modules, command=Path(sys.argv[0]).name if sys.argv else "")
