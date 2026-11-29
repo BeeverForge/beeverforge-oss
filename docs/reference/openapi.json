@@ -4487,6 +4487,25 @@
         }
       }
     },
+    "/api/v1/vocabulary": {
+      "get": {
+        "summary": "Vocabulary",
+        "description": "The words the server owns — the stations of the line and the states of a job, the kinds of\nask, the board's stages, the merge gate's answers — and the name this deployment gives its\npanel, so a front end reads them instead of keeping a copy. Every credential may read it.",
+        "operationId": "vocabulary_api_v1_vocabulary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VocabularyRead"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/factory/{project}": {
       "get": {
         "summary": "Factory",
@@ -5055,6 +5074,47 @@
         "type": "object",
         "title": "BoardRead",
         "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is."
+      },
+      "BoardStageWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "meaning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meaning"
+          },
+          "person_moves": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Moves"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "BoardStageWord",
+        "description": "One stage of a board (`column_keys` of the board read). `person_moves`: a person may open a\ncard in, or move one to, a column of this stage."
       },
       "BudgetRead": {
         "properties": {
@@ -5653,6 +5713,35 @@
         "title": "DecisionsRead",
         "description": "`/api/decisions` — every job parked on a person's decision, with its question and options."
       },
+      "DeployWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "word": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Word"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "DeployWord"
+      },
       "DocumentsRead": {
         "properties": {
           "project": {
@@ -5914,12 +6003,37 @@
               }
             ],
             "title": "Wedged"
+          },
+          "need": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Need"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Option"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "EngineJob",
-        "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`)."
+        "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about."
       },
       "EngineJobsRead": {
         "properties": {
@@ -6237,6 +6351,47 @@
         "type": "object",
         "title": "FloorRead",
         "description": "`/api/floor[/{project}]` — whether the factory is working (`floor.ladder.FloorState`)."
+      },
+      "GateAnswerWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "doing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doing"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "GateAnswerWord",
+        "description": "One answer a merge gate takes: the action's name, its button, and what to say while it is\nbeing sent."
       },
       "HTTPRefusal": {
         "properties": {
@@ -6667,6 +6822,35 @@
         "title": "LoopsRead",
         "description": "`/api/loops/{project}` — everything the agents are still waiting on."
       },
+      "MergeWaitWords": {
+        "properties": {
+          "auto": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          },
+          "human": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "MergeWaitWords"
+      },
       "MessagesRead": {
         "properties": {
           "project": {
@@ -6986,6 +7170,35 @@
         "additionalProperties": true,
         "type": "object",
         "title": "MetricsTotals"
+      },
+      "NeedWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "NeedWord"
       },
       "NewJob": {
         "properties": {
@@ -8508,6 +8721,121 @@
         "type": "object",
         "title": "StagedSuggestion",
         "description": "The one action the tech-lead proposed; `live: false` with a `reason` when it may be shown\nand not pressed."
+      },
+      "StateWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "station": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now"
+          },
+          "past_the_merge": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Past The Merge"
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "StateWord",
+        "description": "One state a job is reported in. `station` is `None` for a state that says nothing about\nwhere on the line the job is; `ended` is the word for a run that finished in it, when it has\none of its own."
+      },
+      "StationWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "what": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What"
+          },
+          "two_stage_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Two Stage Only"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "StationWord",
+        "description": "One station of the line. `two_stage_only`: a single-agent project does not have it."
       },
       "SuggestionRefusal": {
         "properties": {
@@ -10281,6 +10609,144 @@
         "type": "object",
         "title": "VersionRead",
         "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client."
+      },
+      "VocabularyRead": {
+        "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "stations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StationWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stations"
+          },
+          "states": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StateWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "States"
+          },
+          "needs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NeedWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs"
+          },
+          "board_stages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BoardStageWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Stages"
+          },
+          "deploys": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeployWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deploys"
+          },
+          "gate_answers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GateAnswerWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Answers"
+          },
+          "attention": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention"
+          },
+          "merge_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MergeWaitWords"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream_ended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stream Ended"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "VocabularyRead",
+        "description": "`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is\nthe name this deployment gives its panel; the rest is the same on every deployment of a\nversion, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states\nthat need a person, and `stream_ended` the name of the event a stream ends with."
       },
       "WaitingLoop": {
         "properties": {

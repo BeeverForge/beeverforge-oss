@@ -873,11 +873,15 @@ def _unauthorized(provider) -> dict:
     return {"detail": "unauthorized", "login": login} if login else {"detail": "unauthorized"}
 
 
+#: Where a front end reads the words the server owns (#783): born under `/api/v1/`, with no alias.
+VOCABULARY_PATH = "/api/v1/vocabulary"
+
 #: Routes every credential may read, whatever it is scoped to. Deliberately tiny: `whoami` is how
 #: a browser discovers which surface to render for itself, and a page that cannot ask that would
 #: have to guess — which for a scoped credential means rendering the dashboard it may not read and
-#: filling it with 403s.
-_UNSCOPED_ROUTES = ("/api/whoami",)
+#: filling it with 403s. The vocabulary is the words either surface renders with (#783): the same
+#: on every deployment of a version, but for the panel's name.
+_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH)
 
 #: Path prefixes that belong to the product area. Everything else under `/api/` is the FLOOR, by
 #: default and on purpose: a route added later is out of a scoped credential's reach until
@@ -1856,7 +1860,7 @@ async def inbox() -> list[dict]:
         raise HTTPException(
             status_code=503, detail=f"durable engine unreachable: {str(exc)[:150]}"
         ) from exc
-    from beeverforge.floor.ladder import need_kind, waits_on_a_person
+    from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
 
     out: list[dict] = []
     waiting: list[tuple[dict, dict]] = []  # (the job, its item's `review`), filled after the loop
@@ -1903,11 +1907,13 @@ async def inbox() -> list[dict]:
                 # to obey it (see `_pause_backoff`), so no reader may present it as the wake-up.
                 "retry_at": act.get("retry_at")}
         act_url = f"/api/temporal/act/{j.get('project')}/{j.get('issue')}"
-        # THE WORD COMES FROM THE FLOOR (#164); the branches below decide only what can be
-        # ANSWERED, which is this endpoint's own knowledge. Two vocabularies for "why does this
-        # need a person" is two answers about one job — measured, they disagreed on
-        # `rate_limit` and on which of `wedged`/`decision` wins.
+        # THE WORD AND THE CHOICES COME FROM THE FLOOR (#164, #783), the same two the job's own row
+        # carries; the branches below decide only HOW each is answered, which is this endpoint's
+        # own knowledge. Two vocabularies for "why does this need a person" is two answers about
+        # one job — measured, they disagreed on `rate_limit` and on which of `wedged`/`decision`
+        # wins.
         kind = need_kind(j)
+        offered = answers_offered(j)
         if act.get("decision"):  # a design/process decision with concrete options
             out.append({**base, "kind": kind, "decision": act["decision"],
                         "answer": {"method": "POST", "url": act_url,
@@ -1917,47 +1923,9 @@ async def inbox() -> list[dict]:
             # {"how": "review + merge the PR, then it lands on its own"} — which was true and
             # useless: it sent the reader to github.com, which is the work this product exists to
             # remove, and "then it lands on its own" was not even accurate, because the human path
-            # never self-heals. The gate now has three real answers (ADR-0038 D2: a wait is a
-            # question, never a state).
-            options = [
-                {"key": "merge", "label": "Merge",
-                 "consequence": "lands the PR — the forge may still refuse it if "
-                                "branch protection says so, and the job will say why"},
-                {"key": "adjust", "label": "Adjust", "needs_text": True,
-                 "consequence": "one more agent pass on the SAME branch and PR, "
-                                "against your own words"},
-                {"key": "discard", "label": "Discard",
-                 "consequence": "closes the PR without merging and frees the floor; "
-                                "the branch and its commits are untouched"},
-            ]
-            # NO PASS LEFT, NO "ADJUST" (#448): the budget is the project's and the job says how
-            # much is left; past it the gate's note says a person decides, and the seam refuses.
-            if act.get("adjusts_left") == 0:
-                options = [o for o in options if o["key"] != "adjust"]
-            # THE FOURTH ANSWER, AND ONLY WHERE IT IS REAL (#181). `adjust` fixed what the review
-            # rejected and nothing could ask whether it worked, so the person was left merging on
-            # their own reading of the diff — the work an independent review exists to remove.
-            # WHETHER IT EXISTS IS THE FLOOR'S ANSWER, NOT THIS SCREEN'S: the job knows whether it
-            # ran with review on, whether a reviewer ever spoke and whether the cap is spent, and
-            # a button offered where none of that holds is advice nobody can take.
-            if act.get("can_review"):
-                options.insert(1, {
-                    "key": "review", "label": "Re-review",
-                    "consequence": "reads the pull request AS IT STANDS and replaces the verdict "
-                                   "on this card — it changes no code, and it costs a model pass",
-                })
-            # AND THE PULL REQUEST'S OWN COMMENTS, WHERE THE FORGE KEEPS THEM (#330). Beside
-            # `adjust`, because it is the same pass with its words taken from the forge; offered
-            # only where the forge row can list them, for `can_review`'s reason.
-            # The same budget as `adjust` (#448): past it, neither is offered.
-            if act.get("can_address") and act.get("adjusts_left") != 0:
-                options.insert([o["key"] for o in options].index("adjust") + 1, {
-                    "key": "address", "label": "Address comments",
-                    "consequence": "one more agent pass on the SAME branch and PR, against the "
-                                   "review comments people left on it that still stand",
-                })
+            # never self-heals. Which answers it takes is `floor.ladder.answers_offered`'s.
             out.append({**base, "kind": kind,
-                        "options": options,
+                        "options": offered,
                         # THE REQUESTER'S "THAT'S IT", where the person merging decides (#448 slice
                         # 3): who accepted, on which head — absent when nobody has
                         **({"accepted": j["accepted"]} if j.get("accepted") else {}),
@@ -1990,17 +1958,14 @@ async def inbox() -> list[dict]:
             out.append({**base, "kind": kind,
                         "note": act.get("note") or ("it has been running for hours with no gate "
                                                     "and no park — nothing left can advance it"),
-                        "options": [{"key": "stop", "label": "Stop — free the floor",
-                                     "consequence": "ends the run and puts the card back; the "
-                                                    "branch and any commits are untouched"}],
+                        "options": offered,
                         "answer": {"method": "POST", "url": "/api/act/stop",
                                    "body": {"params": {"project": j.get("project"),
                                                        "issue": j.get("issue"),
                                                        "reason": "<why>"}}}})
         elif state in tv.ATTENTION_STATES:  # a generic impediment — resume (retry) or skip (free the floor)
             out.append({**base, "kind": kind,
-                        "options": [{"key": "resume", "label": "Retry from the top"},
-                                    {"key": "skip", "label": "Skip — free the floor"}],
+                        "options": offered,
                         "answer": {"method": "POST", "url": act_url,
                                    "body": {"action": "resume | skip"}}})
         if len(out) > items_before:
@@ -4571,6 +4536,22 @@ def deployment_version() -> dict:
     """Which version this deployment runs: the package, the image, the kind of address the engine
     is reached at, and every add-on installed, with its distribution, version, axis and kind."""
     return health.version()
+
+
+def server_words() -> dict:
+    """The part of `/api/v1/vocabulary` that is the same on every deployment of a version — what
+    `docs/reference/vocabulary.json` holds (`api/vocabulary.py`)."""
+    from beeverforge.floor import words
+
+    return {**words.published(), "stream_ended": STREAM_ENDED_EVENT}
+
+
+@app.get(VOCABULARY_PATH, **_reads(read_models.VocabularyRead))
+def vocabulary() -> dict:
+    """The words the server owns — the stations of the line and the states of a job, the kinds of
+    ask, the board's stages, the merge gate's answers — and the name this deployment gives its
+    panel, so a front end reads them instead of keeping a copy. Every credential may read it."""
+    return {"brand": os.environ.get("BEEVERFORGE_PLATFORM_NAME", "BeeverForge"), **server_words()}
 
 
 def _token_pool_from_env() -> dict:

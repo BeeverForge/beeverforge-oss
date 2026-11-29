@@ -562,6 +562,7 @@ NOT_ENTRIES = {
                                "and runs every few seconds",
     "api/openapi.py": "writes the panel's API description from a checkout",
     "api/events.py": "writes the event schema from a checkout",
+    "api/vocabulary.py": "writes the server's committed words from a checkout",
     "adapters/extract/pdf.py": "a child of the worker, started with the worker's carried "
                                "environment",
     "runtime/host.py": "the reaper a supervisor leaves behind, a child of a carried process",
