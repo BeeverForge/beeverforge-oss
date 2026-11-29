@@ -175,12 +175,34 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     goes back to the backlog with one comment saying who decided, its requester is told where it
     is, its preview comes down and the role's snapshot is forgotten. The engine's half — the
     signal, refused when the job is not parked — runs inside the door, after it asked whether the
-    card may be skipped at all."""
-    from beeverforge.lifecycle import CardEvent
+    card may be skipped at all.
+
+    A CARD THAT HAS LEFT THE BOARD HAS NO DOOR TO GO THROUGH, AND ITS JOB STILL HOLDS THE SLOT. A
+    park whose card was closed or removed by hand (or whose tracker changed) is the orphan this row
+    exists for: the door refuses to move a card that is not there, so the engine is signalled
+    without it and the answer says nothing was moved. Closed for any reason counts, "completed"
+    included; a card still OPEN in a Done column is on the board and goes through the door. A card
+    the door cannot read is not one that left — it goes through the door, which refuses it."""
+    import asyncio
+
+    from beeverforge.lifecycle import CardEvent, State
+    from beeverforge.lifecycle.ports import Ports
 
     proj, tracker, board, bad = _board_pair(project)
     if bad:
         return bad
+    seen = await asyncio.to_thread(Ports(proj, tracker=tracker, board=board).seen, issue)
+    # GONE: absent from the tracker, or closed there for any reason — "completed", GitHub's
+    # default close, reads as DELIVERED, and a person closing a card by hand closes it that way
+    gone_from_the_board = seen.state is State.REMOVED or (
+        not seen.open and seen.state in (State.CLOSED, State.DELIVERED))
+    if not seen.cannot_tell and gone_from_the_board:
+        gone = await _signal_parked(project=project, issue=issue, by=by, action="skip")
+        if not gone.ok:
+            return gone
+        return Outcome(
+            ok=True, data=gone.data, code=gone.code,
+            message=f"{gone.message} #{issue} is not on the board, so nothing was moved on it.")
     said: dict[str, Outcome] = {}
 
     async def signal() -> Outcome:
