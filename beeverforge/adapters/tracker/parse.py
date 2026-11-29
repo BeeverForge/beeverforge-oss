@@ -146,6 +146,16 @@ FROM_THE_PARENT = "From the parent card"
 _REWRITTEN_BY_THE_SIZER = ("objective", "acceptance criteria")
 
 
+def _lines_before_the_first_heading(md: str) -> list[str]:
+    """The lines a body holds above its first `## ` heading — its preamble."""
+    preamble: list[str] = []
+    for line in md.splitlines():
+        if line.startswith("## "):
+            break
+        preamble.append(line)
+    return preamble
+
+
 def carried_sections(body: str) -> tuple[str, list[tuple[str, str]]]:
     """What a split child carries of its parent's `body` (#624): the preamble above the first
     heading (front matter stripped), and `(heading as written, text)` for every `## ` section the
@@ -156,11 +166,7 @@ def carried_sections(body: str) -> tuple[str, list[tuple[str, str]]]:
     `## Housekeeping`, the factory template's `## What was asked` — is carried whether or not the
     parser has a name for it, because the parent is closed and the child is all anybody reads."""
     _fm, md = _split_front_matter(body or "")
-    preamble: list[str] = []
-    for line in md.splitlines():
-        if line.startswith("## "):
-            break
-        preamble.append(line)
+    preamble = _lines_before_the_first_heading(md)
     kept = [(written, text) for written, norm, text in _sections(md)
             if _CANONICAL.get(norm, norm) not in _REWRITTEN_BY_THE_SIZER]
     return "\n".join(preamble).strip(), kept
@@ -445,6 +451,12 @@ def unnamed_text(body: str) -> list[tuple[str, str]]:
     _fm, md = _split_front_matter(body or "")
     carried = _normalise(FROM_THE_PARENT)
     out: list[tuple[str, str]] = []
+    # THE TEXT ABOVE THE FIRST HEADING, as a split child's parent block carries it (#624, review
+    # of #788): a hand-written issue often opens with a paragraph before `## Objective`. No field
+    # takes it (the objective falls back to the title), so it is carried, under an empty heading.
+    preamble = "\n".join(_lines_before_the_first_heading(md)).strip()
+    if preamble:
+        out.append(("", preamble))
     seen: set[str] = set()
     for written, norm, text in _sections(md):
         key = _CANONICAL.get(norm)

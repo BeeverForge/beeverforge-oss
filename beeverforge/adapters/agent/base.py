@@ -959,8 +959,11 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
 
 
 def _also_written(t: Ticket) -> list[str]:
-    """What the card's author wrote that no field carries, one `## heading` block each (#60)."""
-    return [f"## {_one_line(heading)}\n{text}" for heading, text in unnamed_text(t.raw)]
+    """What the card's author wrote that no field carries, one `### heading` block each (#60), a
+    level below the brief's own sections, as a split child's carried headings are (#624). The text
+    above the card's first heading comes first, under a heading saying where it was."""
+    return [f"### {_one_line(heading) or 'Above the first heading'}\n{text}"
+            for heading, text in unnamed_text(t.raw)]
 
 
 def _brief_nonce(context: AgentContext, failures: str) -> str:

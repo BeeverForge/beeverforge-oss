@@ -93,3 +93,23 @@ def test_a_heading_written_with_no_text_carries_nothing():
 def test_a_repeated_named_section_with_text_is_carried_beside_the_first():
     brief = _brief(f"## Objective\n{OBJECTIVE}\n\n## Objective\nA second thought on the bed.\n")
     assert "A second thought on the bed." in _fence(brief, "Also written on the card")
+
+
+PARENT_SENTENCE = "The parent asked for the whole terrace, not only the north side."
+PREAMBLE = "Written before any heading: the gardener's own note."
+
+
+def test_a_split_childs_parent_block_reaches_the_brief_once():
+    """The parent block is carried by its own fence (#624): `unnamed_text` leaves it out, so a
+    split child's brief does not say it twice (review of #788)."""
+    body = (f"## Objective\n{OBJECTIVE}\n\n## Acceptance criteria\n- {CRITERION}\n\n"
+            f"## From the parent card (#12)\n\n### Context\n{PARENT_SENTENCE}\n")
+    brief = _brief(body)
+    assert brief.count(PARENT_SENTENCE) == 1, brief
+
+
+def test_the_text_above_the_first_heading_reaches_the_brief_inside_the_fence():
+    """As a split child's parent block carries it (#624, review of #788)."""
+    brief = _brief(f"{PREAMBLE}\n\n## Objective\n{OBJECTIVE}\n")
+    assert brief.count(PREAMBLE) == 1, brief
+    assert PREAMBLE in _fence(brief, "Also written on the card")

@@ -33,4 +33,12 @@ MUTATIONS = [
     ('a heading with nothing under it is carried as an empty section', 'beeverforge/adapters/tracker/parse.py',
      '        if key is None or key in seen:\n            if text:',
      '        if key is None or key in seen:\n            if True:'),
+
+    ('the parent block of a split child is carried a second time', 'beeverforge/adapters/tracker/parse.py',
+     '        if norm.startswith(carried):\n            continue\n',
+     ''),
+
+    ('the text above the first heading is dropped', 'beeverforge/adapters/tracker/parse.py',
+     '    if preamble:\n        out.append(("", preamble))\n',
+     ''),
 ]
