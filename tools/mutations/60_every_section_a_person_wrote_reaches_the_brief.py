@@ -25,4 +25,12 @@ MUTATIONS = [
     ('the carried text is left out of the fence marker draw', 'beeverforge/adapters/agent/base.py',
      '                                           *_also_written(t))\n',
      '                                           )\n'),
+
+    ('a repeat of a named section is dropped: only its first fills the field', 'beeverforge/adapters/tracker/parse.py',
+     '        if key is None or key in seen:\n            if text:',
+     '        if key is None:\n            if text:'),
+
+    ('a heading with nothing under it is carried as an empty section', 'beeverforge/adapters/tracker/parse.py',
+     '        if key is None or key in seen:\n            if text:',
+     '        if key is None or key in seen:\n            if True:'),
 ]
