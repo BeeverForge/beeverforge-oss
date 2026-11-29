@@ -1072,9 +1072,77 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Answer Channel Message Api Messages  Project  Answer Post"
+                  "$ref": "#/components/schemas/ChannelAnswerResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
                 }
               }
             }
@@ -1135,7 +1203,135 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 400 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 403 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 404 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 409 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 500 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 501 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
               }
             }
           },
@@ -1832,9 +2028,77 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Scan Now Api Projects  Project  Scan Post"
+                  "$ref": "#/components/schemas/ScanResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
                 }
               }
             }
@@ -1903,9 +2167,77 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Temporal Approve Api Temporal Approve  Project   Issue  Post"
+                  "$ref": "#/components/schemas/ProdApprovalResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
                 }
               }
             }
@@ -2968,7 +3300,87 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The preview row, or the gate before it, refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Preview Start Api Preview  Project   Unit  Start Post"
+                }
               }
             }
           },
@@ -3025,7 +3437,87 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The preview row, or the gate before it, refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Preview Stop Api Preview  Project   Unit  Stop Post"
+                }
               }
             }
           },
@@ -3082,7 +3574,87 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The preview row, or the gate before it, refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Preview Rebuild Api Preview  Project   Unit  Rebuild Post"
+                }
               }
             }
           },
@@ -3139,7 +3711,87 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The preview row, or the gate before it, refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Preview Own Shape Api Preview  Project   Unit  Own Shape Post"
+                }
               }
             }
           },
@@ -4754,6 +5406,62 @@
         "title": "CatalogAdmissionRefusal",
         "description": "A refusal before the catalogue is reached, such as an area-scoped credential."
       },
+      "ChannelAnswerResult": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Answer"
+          },
+          "by": {
+            "type": "string",
+            "title": "By"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "project",
+          "token",
+          "answer",
+          "by"
+        ],
+        "title": "ChannelAnswerResult",
+        "description": "`POST /api/messages/{project}/answer` — the answer recorded, and who gave it. A staged\nproposal's resolution also carries the gate's `outcome` and its sentence; a plain question's\nanswer leaves both out."
+      },
       "ChannelMessage": {
         "properties": {
           "kind": {
@@ -5493,6 +6201,20 @@
         "type": "object",
         "title": "FloorRead",
         "description": "`/api/floor[/{project}]` — whether the factory is working (`floor.ladder.FloorState`)."
+      },
+      "HTTPRefusal": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "HTTPRefusal",
+        "description": "A refusal raised as an HTTPException: the route's or the action's own sentence."
       },
       "HTTPValidationError": {
         "properties": {
@@ -6480,6 +7202,84 @@
         "type": "object",
         "title": "PendingQuestion"
       },
+      "PreviewActionRefusal": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "state",
+          "detail"
+        ],
+        "title": "PreviewActionRefusal",
+        "description": "A preview row's refused outcome, with its sentence also in `detail`."
+      },
+      "PreviewActionResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "const": "",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "state"
+        ],
+        "title": "PreviewActionResult",
+        "description": "A preview row's successful outcome, with the preview's `state` beside it."
+      },
       "PreviewRead": {
         "properties": {
           "unit": {
@@ -6863,6 +7663,28 @@
         "type": "object",
         "title": "PreviewServiceRead",
         "description": "One service exposed by a live preview."
+      },
+      "ProdApprovalResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "signaled": {
+            "type": "boolean",
+            "const": true,
+            "title": "Signaled"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "ok",
+          "signaled"
+        ],
+        "title": "ProdApprovalResult",
+        "description": "`POST /api/temporal/approve/...` — the approval reached the parked workflow."
       },
       "ProductDocument": {
         "properties": {
@@ -7432,6 +8254,53 @@
         "title": "Refusal",
         "description": "What a read answers when it refuses: ONE SENTENCE in `detail` — the shape every refusal of\nthis API has (`docs/reference/the-front-end-api.md`, *Refusals*), declared for the statuses a\nread names (`app._read`'s `refusals`) so its description says them beside the body."
       },
+      "ScanResult": {
+        "properties": {
+          "started": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Started"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skipped"
+          },
+          "todo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Todo"
+          },
+          "running": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Running"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "started",
+          "skipped",
+          "todo",
+          "running",
+          "message"
+        ],
+        "title": "ScanResult",
+        "description": "`POST /api/projects/{project}/scan` — the card numbers it started, left, saw and found."
+      },
       "SentFile": {
         "properties": {
           "id": {
@@ -7603,6 +8472,132 @@
         "type": "object",
         "title": "StagedSuggestion",
         "description": "The one action the tech-lead proposed; `live: false` with a `reason` when it may be shown\nand not pressed."
+      },
+      "SuggestionRefusal": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "token",
+          "action",
+          "issue",
+          "detail"
+        ],
+        "title": "SuggestionRefusal",
+        "description": "The staged action's refused outcome, with its sentence also in `detail`."
+      },
+      "SuggestionResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "const": "",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "token",
+          "action",
+          "issue"
+        ],
+        "title": "SuggestionResult",
+        "description": "`POST /api/messages/{project}/suggestion` — the staged action's outcome, and which\nproposal it was."
       },
       "SystemAdr": {
         "properties": {
