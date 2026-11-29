@@ -119,8 +119,7 @@ MUTATIONS = [
      "    if (registered and set(snap.people) == {ident}",
      "    if (False and registered and set(snap.people) == {ident}"),
     ("the last person is kept even when a credential keeps the door shut", CATALOG,
-     "            and not refusals(CLOSING_ENVS)\n"
-     "            and not any(value.strip() for value in held(CLOSING_ENVS).values())):",
+     "            and not closes_the_door(held(CLOSING_ENVS), refused=refusals(CLOSING_ENVS))):",
      "            and True):"),
 
     # ── 5. a pause says what is still running ──────────────────────────────────────────────────

@@ -1219,6 +1219,21 @@ def test_any_credential_that_closes_the_door_lets_the_last_person_go(local, monk
     assert _revoke("ana@acme.example").ok
 
 
+def test_a_login_withheld_under_its_0_7_name_lets_the_last_person_go(request, monkeypatch):
+    """A login this process withheld under its 0.7 name keeps the panel closed (#739), so the
+    revocation reads the door as the panel does: closed, and the last person may go."""
+    from beeverforge import former_names
+    from beeverforge.identity.local import LocalIdentity
+
+    for var in CLOSING_ENVS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(former_names, "_WITHHELD", {"OPENFACTORY_PANEL_TOKEN"})
+    invite_and_register(request.getfixturevalue("local"))
+
+    assert _revoke("ana@acme.example").ok
+    assert not LocalIdentity().open_to_everyone(), "the panel opened after all"
+
+
 def test_the_shell_revokes_through_the_row(local, a_closed_door):  # noqa: F811
     from beeverforge.cli import app
 
