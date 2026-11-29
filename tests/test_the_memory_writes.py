@@ -1267,3 +1267,100 @@ def test_a_yes_the_semaphore_refused_is_staged_again_and_the_next_yes_writes_it(
                            user="helena")
     assert staging.pending_for(key) is None
     assert "numbers never restart" in _file(base, "requirements/0009-one-invoice-sequence.md")
+
+
+# ── five guards the plan cut and no test saw (#2) ───────────────────────────────────────────────
+
+def test_an_index_hit_that_shares_one_word_with_the_request_is_not_a_lead():
+    """A hit is held to the same word overlap as a card or a requirement: one word in common is a
+    coincidence, and a lead nobody can use crowds out one they can."""
+    close = SimpleNamespace(kind="document", title="Fuel surcharge line on invoices",
+                            text="fuel surcharge line", source="client/fuel.md", origin="client",
+                            date="2022-11-20", status="", successors=(), number=None)
+    stray = SimpleNamespace(kind="document", title="Fuel notes", text="fuel", source="client/x.md",
+                            origin="client", date="2022-11-20", status="", successors=(),
+                            number=None)
+
+    matches = asked.already_asked("a fuel surcharge line on every invoice", found=[stray, close])
+
+    assert [m.ref for m in matches] == ["`client/fuel.md`"], matches
+
+
+class _Turn:
+    """A real module turn answered to a CLIENT'S audience (what `turn_audience` decides is the
+    audience; today it is everybody's, so the test decides it), and what its model could read."""
+
+    def __init__(self, tmp_path, monkeypatch) -> None:
+        from beeverforge.product.documents import record
+
+        monkeypatch.setattr(record, "turn_audience", lambda *_a, **_k: CLIENT)
+        root = bed.context(tmp_path)
+        self.harness = _Reader("nothing to add")
+        self.module = ProductModule(
+            bed.project(tmp_path), token="", agent=self.harness, context=ProductContext(
+                link=ProductLink(active=True, docs_repo="tidewater/context", kind="ok"),
+                docs_path=str(root), requirements_dir="requirements"))
+        monkeypatch.setattr(self.module, "_source_checkout", lambda: None)
+        monkeypatch.setattr(self.module, "_board_cards", lambda: bed.cards())
+        from beeverforge.memory import store
+
+        monkeypatch.setattr(store, "read", lambda _name: [])
+        self.module.answering_in(ROOM)
+        try:
+            assert self.module.answer("What is our margin on Nordwind?",
+                                      speaker=Person(id="carla", role=A_CLIENT),
+                                      private=False).ok
+        finally:
+            self.module.release()
+
+    @property
+    def files(self) -> list[str]:
+        return [text.split("\n", 1)[0] for text in self.harness.read[1:]]
+
+
+def test_a_view_is_made_without_what_its_audience_may_not_read(tmp_path, monkeypatch):
+    turn = _Turn(tmp_path, monkeypatch)
+
+    assert not any(MARGIN in text for text in turn.harness.read[1:]), turn.files
+    assert not any(KICKOFF in text for text in turn.harness.read[1:]), turn.files
+    assert any("client/minutes/2023-03-12-billing-review.md" in f for f in turn.files), turn.files
+
+
+def test_the_audience_is_decided_before_the_first_view_of_a_turn_is_made(tmp_path, monkeypatch):
+    """The view is made by `_workspace`, so the audience has to be set before it: a turn's first
+    view made under the module's default would hold what the turn then may not read."""
+    turn = _Turn(tmp_path, monkeypatch)
+
+    assert getattr(turn.module, "_documents_audience", None) == CLIENT
+    assert not any("fell to 12 percent" in text for text in turn.harness.read), \
+        "the internal margin review reached a client's turn"
+
+
+def test_the_manifest_counts_what_a_client_s_view_left_out(tmp_path, monkeypatch):
+    turn = _Turn(tmp_path, monkeypatch)
+
+    readme = next(text for text in turn.harness.read
+                  if re.match(r"^\.beeverforge-facts-\w+/README\.md\n", text))
+    assert "2 document(s) of the context repository are not in your workspace" in readme, readme
+
+
+def test_a_distillate_a_pass_ingests_is_announced_to_nobody(tmp_path, base):
+    """The first reading of a distillate is where the telling is decided: nothing was in the store,
+    so the pass could say it — and a distillate is the platform's own reading, nobody's news."""
+    from beeverforge.product.documents.ingest import ingest
+
+    project = _project()
+    distillation.distil(project, module=_writer(project, base, _checkout(base, tmp_path / "a")),
+                        root=tmp_path / "a", said=_conversations(),
+                        distiller=_Distiller(project), now=NOW)
+    paths = _distillates(base)
+    assert paths, "nothing was distilled"
+    told: list[str] = []
+
+    report = ingest(project, root=_checkout(base, tmp_path / "read"), paths=paths,
+                    reader=bed.FixtureReader(),
+                    announce=lambda _p, record, **_k: told.append(record.path) or True,
+                    conversation=CARLA)
+
+    assert sorted(report.ingested) == sorted(paths), "the pass read none of them"
+    assert told == [], "the platform's own reading of a conversation is nobody's news"
