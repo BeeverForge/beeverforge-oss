@@ -191,7 +191,7 @@ def test_the_build_passes_when_both_plugins_answer_the_pinned_versions(tmp_path)
 @pytest.mark.parametrize("compose_says, buildx_says, named", [
     ("2.32.4", "pinned", "docker compose"),
     ("pinned", _buildx_line("v0.17.1"), "docker buildx"),
-    ("pinned", None, "buildx"),
+    ("pinned", None, "docker buildx is not usable"),
 ], ids=["compose-v2", "another-buildx", "no-buildx"])
 def test_the_build_fails_unless_both_plugins_answer_the_pinned_versions(
         tmp_path, compose_says, buildx_says, named):

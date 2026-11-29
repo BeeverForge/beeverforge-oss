@@ -10,8 +10,9 @@ check against a stand-in `docker`, and drive the row's prerequisites. The claims
   1. compose goes back to v2 (row 1);
   2. a plugin is fetched unchecked, from elsewhere, or for one platform only (rows 2-5);
   3. the final stage copies one platform's binary whatever it builds, or no buildx (rows 6-7);
-  4. the build's check stops refusing another compose or another buildx (rows 8-9);
-  5. the row stops asking for buildx, or asks and says nothing (rows 10-11).
+  4. the build's check stops refusing another compose or another buildx, or refuses a missing
+     buildx without naming it (rows 8-10);
+  5. the row stops asking for buildx, or asks and says nothing (rows 11-12).
 """
 
 TEST = "tests/test_previews_build_through_the_pinned_compose_v5_and_buildx.py"
@@ -49,6 +50,9 @@ MUTATIONS = [
     ("the build accepts any buildx", WORKER,
      "      *) echo \"docker buildx answers '$buildx', not the pinned $BUILDX_VERSION\" >&2; exit 1 ;; \\\n",
      "      *) ;; \\\n"),
+    ("a missing buildx fails the build without saying so", WORKER,
+     '      echo "docker buildx is not usable: $buildx" >&2; exit 1; }; \\\n',
+     '      exit 1; }; \\\n'),
     ("the row never asks for buildx", ROW,
      '        buildx = _host(["docker", "buildx", "version"], env=env, timeout=30)\n        if buildx.rc:\n',
      '        buildx = _host(["docker", "buildx", "version"], env=env, timeout=30)\n        if False:\n',

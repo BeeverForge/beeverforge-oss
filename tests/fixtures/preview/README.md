@@ -19,7 +19,7 @@ what the worker's compose plugin produces without needing Docker.
 Recorded with v2.32.4. When the pin moved to v5.8.1 (the version the worker image downloads and
 `docker/cli.Dockerfile` copies, `FROM docker/compose-bin:v5.8.1`), every scenario here and under
 `propose/` was re-recorded with it, by the commands below with the new tag, and each document was
-identical to the v2.32.4 one (2026-11-28): none of the lines below changed. That image holds
+identical to the v2.32.4 one (2026-11-28): only the first line below gained a v5.8.1 note. That image holds
 the plugin as a static binary at `/docker-compose`, which runs on its own as the entrypoint. Each
 tree is mounted where a preview's base checkout would be, `/pv/base/app`, so every absolute path in
 the recordings starts `/pv/base/app/`; the tests replace `/pv` with a work directory of their own.
@@ -55,8 +55,9 @@ makes compose's own project name `beeverforge` (so an un-named volume reads `bee
 
 What the recordings showed on v2.32.4 and on v5.8.1, and the code relies on:
 
-- `--no-env-resolution` does not exist on this version ("unknown flag"), so the reader does not
-  pass it; without it the output reads no env file into `environment` (2.40 measured the same).
+- `--no-env-resolution` does not exist on v2.32.4 ("unknown flag"); v5.8.1 knows it. The reader
+  does not pass it: without it the output reads no env file into `environment` (2.40 and 5.8.1
+  measured the same, every recording identical).
 - Relative paths in EVERY file resolve against the first file's directory, overrides included — an
   override under `.beeverforge/` that says `context: ..` means the directory above the repository.
 - `environment` keeps the form it was written in (a list stays a list); a bare build argument is

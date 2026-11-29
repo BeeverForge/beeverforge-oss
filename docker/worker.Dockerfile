@@ -436,7 +436,8 @@ COPY --from=compose-plugin /${TARGETARCH}/docker-compose /usr/local/lib/docker/c
 COPY --from=compose-plugin /${TARGETARCH}/docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx
 RUN set -eu; \
     compose="v$(docker compose version --short)"; \
-    buildx="$(docker buildx version)"; \
+    buildx="$(docker buildx version 2>&1)" || { \
+      echo "docker buildx is not usable: $buildx" >&2; exit 1; }; \
     if [ "$compose" != "$COMPOSE_VERSION" ]; then \
       echo "docker compose answers $compose, not the pinned $COMPOSE_VERSION" >&2; exit 1; fi; \
     case "$buildx" in \
