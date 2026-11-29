@@ -18,5 +18,11 @@ MUTATIONS = [
     ('the carried text is rendered outside the fence', 'beeverforge/adapters/agent/base.py',
      '"hold"] + _fenced(nonce, *also)',
      '"hold"] + also'),
+    ('a card with nothing unnamed still gets a carried section', 'beeverforge/adapters/agent/base.py',
+     '    if also := _also_written(t):',
+     '    if also := ["## x\\ny"]:'),
 
+    ('the carried text is left out of the fence marker draw', 'beeverforge/adapters/agent/base.py',
+     '                                           *_also_written(t))\n',
+     '                                           )\n'),
 ]
