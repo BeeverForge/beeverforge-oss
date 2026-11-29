@@ -16,12 +16,12 @@ MUTATIONS = [
      "Replace ALL of them, with no service name after it. An installation from published images: `\n"
      "    +`<code>docker compose --env-file .env.compose pull</code>, then `\n"
      "    +`<code>docker compose --env-file .env.compose up -d</code>. A checkout, to rebuild from its own `\n"
-     "    +`source: <code>docker compose --env-file .env.compose up -d --build</code>. Then reload.`;",
+     "    +`source: <code>docker compose --env-file .env.compose --profile build up -d --build</code>. Then reload.`;",
      "Rebuild ALL of them — <code>docker compose --env-file .env.compose up -d --build</code>, with `\n"
      "    +`no service name after it — then reload.`;"),
     ("the panel's split banner stops telling a checkout how to rebuild", PANEL,
      "A checkout, to rebuild from its own `\n"
-     "    +`source: <code>docker compose --env-file .env.compose up -d --build</code>. Then reload.`;",
+     "    +`source: <code>docker compose --env-file .env.compose --profile build up -d --build</code>. Then reload.`;",
      "Then reload.`;"),
     ("the panel's prompts note tells everybody to rebuild", PANEL,
      "          the image is replaced: an installation from published images runs\n"
@@ -31,7 +31,7 @@ MUTATIONS = [
      "          "),
     ("the panel's prompts note stops telling a checkout how to rebuild", PANEL,
      "(a release carries the new\n          prompts); a checkout rebuilds from its own source with\n"
-     "          <code>docker compose --env-file .env.compose up -d --build</code>.</dd>",
+     "          <code>docker compose --env-file .env.compose --profile build up -d --build</code>.</dd>",
      "(a release carries the new\n          prompts).</dd>"),
     ("the floor's builds-disagree command is the build", LADDER,
      "cmd=\"docker compose --env-file .env.compose pull && \"\n"
@@ -39,16 +39,17 @@ MUTATIONS = [
      "cmd=\"docker compose --env-file .env.compose up -d --build\","),
     ("the floor's builds-disagree cause stops naming the checkout's rebuild", LADDER,
      "detail=\"from a checkout, rebuild from its own source instead: \"\n"
-     "                                \"docker compose --env-file .env.compose up -d --build\"))",
+     "                                \"docker compose --env-file .env.compose \"\n"
+     "                                \"--profile build up -d --build\"))",
      "))"),
     ("doctor's two lines tell a person to rebuild only", CLI,
      "    \"for an installation from published images, `docker compose --env-file .env.compose pull` \"\n"
      "    \"then `docker compose --env-file .env.compose up -d`; for a checkout, to rebuild from its own \"\n"
-     "    \"source, `docker compose --env-file .env.compose up -d --build`\")",
+     "    \"source, `docker compose --env-file .env.compose --profile build up -d --build`\")",
      "    \"`docker compose --env-file .env.compose up -d --build`\")"),
     ("doctor's two lines stop telling a checkout how to rebuild", CLI,
      "then `docker compose --env-file .env.compose up -d`; for a checkout, to rebuild from its own \"\n"
-     "    \"source, `docker compose --env-file .env.compose up -d --build`\")",
+     "    \"source, `docker compose --env-file .env.compose --profile build up -d --build`\")",
      "then `docker compose --env-file .env.compose up -d`\")"),
     ("box status tells an installation to rebuild the box image it can only pull", BOX,
      'f"newer box image (`docker pull {proof.image}`), a checkout rebuilds it "',

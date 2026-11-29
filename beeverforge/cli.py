@@ -1068,13 +1068,15 @@ def _where_to_start(out: str, build: str) -> str:
     `out/.env.compose`). Any other path is named as before (`_named_as_passed`)."""
     import os
 
+    # A BUILD IS A CHECKOUT'S, AND THE BOX IMAGES SIT BEHIND THE `build` PROFILE (ADR-0043, #58).
+    profile = " --profile build" if build else ""
     try:
         relative = Path(out).relative_to(_CONTAINER_MOUNT).as_posix()
     except ValueError:
-        return f"`docker compose --env-file {_named_as_passed(out)} up -d{build}`"
+        return f"`docker compose --env-file {_named_as_passed(out)}{profile} up -d{build}`"
     host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()
     where = (host.rstrip("/") or "/") if host else "the directory you mounted"
-    return f"in {where}, `docker compose --env-file {relative} up -d{build}`"
+    return f"in {where}, `docker compose --env-file {relative}{profile} up -d{build}`"
 
 
 def _named_as_passed(out: str) -> str:
@@ -2393,7 +2395,7 @@ def explain_cmd(
 _REPLACE_THE_STACK = (
     "for an installation from published images, `docker compose --env-file .env.compose pull` "
     "then `docker compose --env-file .env.compose up -d`; for a checkout, to rebuild from its own "
-    "source, `docker compose --env-file .env.compose up -d --build`")
+    "source, `docker compose --env-file .env.compose --profile build up -d --build`")
 
 
 @app.command("doctor")

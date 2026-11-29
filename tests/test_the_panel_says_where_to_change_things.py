@@ -88,7 +88,7 @@ def test_the_rebuild_trap_is_named_beside_the_prompts():
     where = PANEL[PANEL.index("org_defaults/roles"):][:900]
     assert "baked into the worker image" in where
     assert "pull" in where and "up -d" in where, where  # an installation's, and a checkout's:
-    assert "up -d --build" in where, where
+    assert "--profile build up -d --build" in where, where
 
 
 def test_the_reviewer_is_named_as_the_one_prompt_a_deployment_may_not_soften():

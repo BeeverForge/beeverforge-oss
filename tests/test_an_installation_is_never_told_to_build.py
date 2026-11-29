@@ -29,7 +29,7 @@ from beeverforge import namespace as ns
 
 PULL = "docker compose --env-file .env.compose pull"
 UP = "docker compose --env-file .env.compose up -d"
-BUILD = "docker compose --env-file .env.compose up -d --build"
+BUILD = "docker compose --env-file .env.compose --profile build up -d --build"
 
 PANEL = (Path(api.__file__).parent / "panel.html").read_text()
 
