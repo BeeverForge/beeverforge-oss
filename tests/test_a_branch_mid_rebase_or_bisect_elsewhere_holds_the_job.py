@@ -161,3 +161,41 @@ def test_a_branch_held_in_the_ordinary_way_says_what_it_said_before(stage):
     said = str(caught.value)
     assert "is checked out in another working tree" in said, said
     assert "rebase" not in said and "bisect" not in said, said
+
+
+def test_following_the_sentence_once_lets_the_job_start(stage):
+    """Ending the rebase puts the branch back as that tree's HEAD (review of #784), so the sentence
+    also gives the step that frees it; done in order, the next prepare starts the job."""
+    repo, other, box = stage
+    _rebase(other)
+    with pytest.raises(BranchHeldElsewhere) as held:
+        _prepare(box, repo)
+    said = str(held.value)
+    where = shlex.quote(str(other.resolve()))
+    assert f"git -C {where} rebase --abort" in said, said
+    assert f"git -C {where} switch -c <a branch of yours>" in said, said
+
+    _git(other, "rebase", "--abort")
+    _git(other, "switch", "-c", "someone-keeps-this")
+
+    workspace = _prepare(box, repo)
+
+    assert workspace is not None
+    assert _git(other, "branch", "--show-current") == "someone-keeps-this"
+
+
+def test_a_rebase_in_the_repositorys_own_checkout_holds_the_job_naming_it(stage):
+    """The main working tree keeps its rebase state in the common git directory, not under
+    `worktrees/`: a rebase of the card's branch there holds the job too, naming the repository."""
+    repo, other, box = stage
+    _git(repo, "worktree", "remove", str(other))
+    _git(repo, "switch", "-q", BRANCH)
+    _git(repo, "rebase", "main", check=False)
+    assert (Path(_git(repo, "rev-parse", "--absolute-git-dir")) / "rebase-merge").is_dir()
+
+    with pytest.raises(BranchHeldElsewhere) as held:
+        _prepare(box, repo)
+
+    said = str(held.value)
+    assert f"in your repository at {repo.resolve()}" in said, said
+    assert held.value.main is True

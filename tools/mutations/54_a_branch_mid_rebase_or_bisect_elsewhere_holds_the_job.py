@@ -12,6 +12,8 @@ THE CLAIMS, each held by a row:
 
 TEST = "tests/test_a_branch_mid_rebase_or_bisect_elsewhere_holds_the_job.py"
 
+CLASSIFY = "beeverforge/techlead/classify.py"
+PARK = "tests/test_git_s_own_sentence_about_a_held_branch_is_read_as_the_tree.py"
 BOX = "beeverforge/adapters/sandbox/worktree.py"
 
 MUTATIONS = [
@@ -32,9 +34,25 @@ MUTATIONS = [
      '        if _read_line(git_dir / state / "head-name") == f"refs/heads/{branch}":',
      '        if _read_line(git_dir / state / "head-name") is not None:'),
     ("M5 the remedy of a rebase names no path", BOX,
-     '    git = f"git -C {shlex.quote(path)}"\n    if operation == "rebase":',
-     '    git = "git"\n    if operation == "rebase":'),
+     '    git = f"git -C {shlex.quote(path)}"\n    where = ',
+     '    git = "git"\n    where = '),
     ("M6 a bisect is told the rebase remedy", BOX,
-     '    if operation == "rebase":\n        what, remedy',
-     '    if operation:\n        what, remedy'),
+     '    if operation == "rebase":\n        what = "being rebased"',
+     '    if True:\n        what = "being rebased"'),
+    ("M8 the sentence gives no step that frees the branch once the operation ends", BOX,
+     "    freeing = _the_freeing_step(then)",
+     "    freeing = \"\""),
+
+    ("M9 the repository's own checkout is never read for a rebase", BOX,
+     "    if tree.main:\n        return _common_dir(repo_path)",
+     "    if tree.main:\n        return None"),
+
+    ("M10 the repository's own checkout is named as another working tree", BOX,
+     '    where = f"in your repository at {path}" if main else',
+     '    where = f"in another working tree, at {path}" if main else'),
+
+    ("M11 the park reads a branch mid-rebase as an edit in the way", CLASSIFY,
+     '    r"is (?:checked out|being rebased|being bisected) in (?:another working tree|your repository)",',
+     '    r"is (?:checked out) in (?:another working tree|your repository)",',
+     PARK),
 ]
