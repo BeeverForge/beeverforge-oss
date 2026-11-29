@@ -1,0 +1,22 @@
+"""#60, proven by breaking it — every section a person wrote on a card reaches the job's brief."""
+
+TEST = "tests/test_every_section_a_person_wrote_reaches_the_brief.py"
+
+MUTATIONS = [
+    ('a section the parser has no name for is dropped from the carried text', 'beeverforge/adapters/tracker/parse.py',
+     '        if key is None or key in seen:\n            if text:',
+     '        if False:\n            if text:'),
+
+    ('prose under a Scope heading that is no bullet is dropped', 'beeverforge/adapters/tracker/parse.py',
+     '            prose = "\\n".join(_read_list(text)[1]).strip()',
+     '            prose = ""'),
+
+    ('a named section is carried again beside its field', 'beeverforge/adapters/tracker/parse.py',
+     '        elif key in ("in scope", "out of scope"):',
+     '        elif key:\n            out.append((written, text))\n        elif key in ("in scope", "out of scope"):'),
+
+    ('the carried text is rendered outside the fence', 'beeverforge/adapters/agent/base.py',
+     '"hold"] + _fenced(nonce, *also)',
+     '"hold"] + also'),
+
+]

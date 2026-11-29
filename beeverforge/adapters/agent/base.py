@@ -22,6 +22,7 @@ from typing import Protocol, runtime_checkable
 from pydantic import BaseModel, Field
 
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
+from beeverforge.adapters.tracker.parse import unnamed_text
 from beeverforge.contracts import AgentRunResult, Ticket
 
 _log = logging.getLogger("beeverforge.adapters.agent.base")
@@ -957,13 +958,19 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
                    nonce=nonce)
 
 
+def _also_written(t: Ticket) -> list[str]:
+    """What the card's author wrote that no field carries, one `## heading` block each (#60)."""
+    return [f"## {_one_line(heading)}\n{text}" for heading, text in unnamed_text(t.raw)]
+
+
 def _brief_nonce(context: AgentContext, failures: str) -> str:
     """This brief's fence marker, drawn against every value in it that nobody here wrote."""
     t = context.ticket
     criteria = [c.text for c in t.acceptance_criteria]
     return _marker_nonce([str(v) for v in (t.title, t.objective, t.context, context.knowledge_map,
                                            failures, context.another_pass, *t.in_scope,
-                                           *criteria, *t.out_of_scope, t.from_parent)
+                                           *criteria, *t.out_of_scope, t.from_parent,
+                                           *_also_written(t))
                           if v])
 
 
@@ -998,6 +1005,10 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
     if t.from_parent:
         parts += ["", "### From the parent card — what it said beyond its objective and "
                       "criteria; this card delivers only its own"] + _fenced(nonce, t.from_parent)
+    if also := _also_written(t):
+        # #60: what the card says that the fields above do not, as written, inside the fence
+        parts += ["", "### Also written on the card — sections and prose the fields above do not "
+                      "hold"] + _fenced(nonce, *also)
     if context.another_pass:
         # A NEW CHANGE OF A CARD WHOSE LAST ONE MERGED (#448 slice 4): its requester tried that
         # change and said what is still wrong. The criteria above were corrected to match before
