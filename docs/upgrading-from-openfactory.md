@@ -32,8 +32,10 @@ and so on) before you upgrade. Each process removes them from its environment li
 former name; its first warning and the doctor's `former_names` line name each one as not read, with
 the name to set. Until the `BEEVERFORGE_*` name is set, the panel stays closed: it refuses every
 request, and its log names the `OPENFACTORY_*` name it did not read and the `BEEVERFORGE_*` name to
-set, never a value. The compose installer's rewrite of `.env.compose` (below) renames these rows as
-it renames the rest, so a compose deployment keeps its logins.
+set, never a value. The readiness report says the panel is closed the same way, and the last
+person registered can be revoked, because the panel does not open behind them. The compose
+installer's rewrite of `.env.compose` (below) renames these rows as it renames the rest, so a
+compose deployment keeps its logins.
 
 What changes outright, with nothing to rename by hand:
 

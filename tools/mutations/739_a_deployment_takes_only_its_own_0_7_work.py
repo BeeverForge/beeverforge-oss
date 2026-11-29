@@ -4,7 +4,8 @@
 Each row takes one check away: which 0.7 schedules are this deployment's, what a neighbour on the
 engine keeps, what a decision that could not be made does, that the worker follows the one
 decision, that every login that closes the panel is never read under its 0.7 name and is said as
-such, and that a login withheld so keeps the panel closed until its new name is set.
+such, and that a login withheld so keeps the panel closed until its new name is set — for the panel,
+the readiness report and the last person's revocation alike, recorded where it is withheld.
 """
 
 TEST = TEMPORAL = "tests/test_an_openfactory_0_7_deployments_temporal_work_is_picked_up.py"
@@ -16,6 +17,10 @@ WORKER = "beeverforge/runtime/temporal/worker.py"
 FORMER_NAMES = "beeverforge/former_names.py"
 IN_USE = "beeverforge/former_in_use.py"
 LOCAL = "beeverforge/identity/local.py"
+READINESS = "beeverforge/onboarding/readiness.py"
+CATALOG = "beeverforge/actions/catalog.py"
+REPORT = "tests/test_three_commands_one_verdict.py"
+ROWS = "tests/test_the_installation_is_changed_through_its_rows.py"
 
 MUTATIONS = [
     # ── which 0.7 schedules are this deployment's ──
@@ -82,8 +87,8 @@ MUTATIONS = [
      "        parts += _withheld_parts(self.withheld)\n",
      "        pass\n", ENVIRONMENT),
 
-    ("the process forgets which logins it withheld", FORMER_NAMES,
-     "    _WITHHELD.update(new.withheld)\n", "", DOCTOR),
+    ("`warn` forgets the logins it said were withheld", FORMER_NAMES,
+     "    _WITHHELD.update(new.withheld)\n", "", ENVIRONMENT),
 
     ("the doctor lists no withheld login", IN_USE,
      "            for name in sorted(set(withheld))]\n", "            for name in ()]\n", DOCTOR),
@@ -103,7 +108,7 @@ MUTATIONS = [
 
     # ── a withheld login keeps the panel closed ──
     ("the panel's identity provider never asks which logins were withheld", LOCAL,
-     "            self._withheld = _withheld_logins(env)\n", "", ENVIRONMENT),
+     "            self._withheld = withheld_logins(env)\n", "", ENVIRONMENT),
 
     ("BLOCKER: a withheld login alone leaves the panel open to everyone", LOCAL,
      '            self._refused.update(dict.fromkeys(self._withheld, "withheld under its 0.7 '
@@ -120,4 +125,26 @@ MUTATIONS = [
     ("a withheld login closes the panel although its new name is set", LOCAL,
      "    return {old: new for old, new in renamed.items() if new not in held}\n",
      "    return dict(renamed)\n", ENVIRONMENT),
+
+    # ── everyone who asks whether the panel is open asks the door's one rule ──
+    ("the door's rule forgets the withheld logins", LOCAL,
+     "    if refused or withheld:\n        return True\n",
+     "    if refused:\n        return True\n", ROWS),
+
+    ("the readiness report calls a panel a withheld login keeps closed open to everyone",
+     READINESS,
+     "    if withheld:\n        return _fail(\n",
+     "    if False:\n        return _fail(\n", REPORT),
+
+    ("the last person's revocation reads the door without the withheld logins", CATALOG,
+     "            and not closes_the_door(held(CLOSING_ENVS), refused=refusals(CLOSING_ENVS))):\n",
+     "            and not refusals(CLOSING_ENVS)\n"
+     "            and not any(value.strip() for value in held(CLOSING_ENVS).values())):\n", ROWS),
+
+    # ── the withheld logins are recorded where they are withheld ──
+    ("a login withheld from the process is recorded only once `warn` says it", FORMER_NAMES,
+     "        _WITHHELD.update(withheld)\n", "        pass\n", ENVIRONMENT),
+
+    ("a mapping of its own carried records its logins as this process's", FORMER_NAMES,
+     "    if env is os.environ:\n", "    if True:\n", ENVIRONMENT),
 ]

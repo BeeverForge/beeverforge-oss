@@ -78,7 +78,8 @@ _IGNORED: set[str] = set()
 #: Nothing here reads them; `carry_over` only removes them.
 NEVER_CARRIED = tuple(sorted(FORMER_PREFIX + name[len(PREFIX):] for name in CLOSING_ENVS))
 
-#: Of the names reported, the logins withheld (`NEVER_CARRIED`). Bounded by that list.
+#: The logins withheld (`NEVER_CARRIED`) from this process's environment by `carry_over`, and
+#: those `warn` said. Bounded by that list.
 _WITHHELD: set[str] = set()
 
 
@@ -122,11 +123,16 @@ def _withheld_parts(names: tuple[str, ...]) -> list[str]:
 
 
 def _withhold(env: MutableMapping[str, str]) -> tuple[str, ...]:
-    """Remove every login of `NEVER_CARRIED` from `env` unread, and say which were there. Its
-    value is never taken: a scrub, not a read."""
+    """Remove every login of `NEVER_CARRIED` from `env` unread, record them when `env` is this
+    process's, and say which were there. Its value is never taken: a scrub, not a read."""
     withheld = tuple(old for old in NEVER_CARRIED if old in env)
     for old in withheld:
         env.pop(old)
+    if env is os.environ:
+        # THIS PROCESS'S logins, recorded here and not by `warn`: the panel stays closed while
+        # one has no new name set, whether or not the entry said what it carried. A mapping of
+        # its own is a measurement, and closes nothing.
+        _WITHHELD.update(withheld)
     return withheld
 
 

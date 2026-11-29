@@ -61,6 +61,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+from collections.abc import Collection, Mapping
 
 from beeverforge import former_names
 from beeverforge.identity.base import LOGIN_PATH, UNKNOWN, Subject
@@ -131,7 +132,7 @@ class LocalIdentity:
 
             env = held(CLOSING_ENVS)
             self._refused = refusals(CLOSING_ENVS)
-            self._withheld = _withheld_logins(env)
+            self._withheld = withheld_logins(env)
             self._refused.update(dict.fromkeys(self._withheld, "withheld under its 0.7 name"))
         self._env = dict(env)
         #: The people registered by invitation (`people.py`), opened on first use: most calls
@@ -299,7 +300,7 @@ class LocalIdentity:
             log.error("BEEVERFORGE_IDENTITY_REFUSED the panel stays closed: %s",
                       self.misconfiguration())
             return False
-        if any(self._env.get(name, "").strip() for name in CLOSING_ENVS):
+        if closes_the_door(self._env, withheld=self._withheld):
             return False
         # A REGISTERED PERSON CLOSES THE DOOR TOO (#33) — and only a registered one: an invitation
         # nobody has redeemed yet must not lock the operator out of an open panel before the first
@@ -319,7 +320,22 @@ class LocalIdentity:
             return False
 
 
-def _withheld_logins(held: dict[str, str]) -> dict[str, str]:
+def closes_the_door(held: Mapping[str, object], *, refused: Collection[str] = (),
+                    withheld: Mapping[str, str] | None = None) -> bool:
+    """Whether the closing variables close the panel: one that `held` sets, one the store
+    `refused`, or a login this process withheld under its 0.7 name whose new name `held` does
+    not answer (`withheld`, asked of `former_names` when not given) — configured, and unusable.
+
+    THE ONE RULE, asked by the panel (`open_to_everyone`), by the readiness report and by the
+    revocation of the last person, so the three never disagree about whether the panel is open
+    (#739): a copy that forgot the withheld logins called a closed panel open to everyone."""
+    withheld = withheld_logins(held) if withheld is None else withheld
+    if refused or withheld:
+        return True
+    return any(str(held.get(name, "") or "").strip() for name in CLOSING_ENVS)
+
+
+def withheld_logins(held: Mapping[str, object]) -> dict[str, str]:
     """`{old: new}` for each login this process withheld under its OpenFactory 0.7 name
     (`former_names.withheld()`) whose `BEEVERFORGE_*` name `held` does not answer — names only.
     One whose new name is set was never going to be read, carried or not, and closes nothing."""

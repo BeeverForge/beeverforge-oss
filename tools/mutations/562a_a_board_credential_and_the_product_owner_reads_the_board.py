@@ -92,8 +92,8 @@ MUTATIONS = [
 
     # 4. the readiness report
     ("a deployment with only board credentials is reported open", READINESS,
-     "    door_is_closed = sso or has_product or _set(*CLOSING_ENVS)",
-     "    door_is_closed = sso or has_product or _set(*CLOSING_ENVS[:4])"),
+     "    held = _held(env, stored, CLOSING_ENVS)\n",
+     "    held = _held(env, stored, CLOSING_ENVS[:4])\n"),
 
     # 5. the workload
     # re-pinned 2026-10-18 (#742): the credential directory follows the board's credentials

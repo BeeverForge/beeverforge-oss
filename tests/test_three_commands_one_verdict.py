@@ -1033,6 +1033,38 @@ def test_an_open_deployment_is_not_asked_for_a_credential_it_has_no_use_for():
     assert "open to everyone" in f.message
 
 
+def test_a_login_withheld_under_its_0_7_name_closes_the_panel_in_the_report(monkeypatch):
+    """The panel admits nobody while a login this process withheld under its 0.7 name has no
+    `BEEVERFORGE_*` name set (#739), the client included: the report says so, and what to set,
+    rather than "open to everyone" because no variable of this report's environment is set."""
+    from beeverforge import former_names
+
+    monkeypatch.setattr(former_names, "_WITHHELD", {"OPENFACTORY_PANEL_TOKEN"})
+    report = R.assess(probes(
+        product_enabled=lambda: True, product_admins=lambda: ["ana"],
+        environ=lambda: {"CLAUDE_CODE_USE_BEDROCK": "1"}))
+    f = by_check(report)["product_role"]
+    assert not f.ok, f.message
+    assert "open to everyone" not in f.message
+    assert "OPENFACTORY_PANEL_TOKEN" in f.message, f.message
+    assert "BEEVERFORGE_PANEL_TOKEN" in f.remedy, f.remedy
+
+
+def test_a_withheld_login_beside_its_new_name_is_reported_as_that_login(monkeypatch):
+    """Its new name set, the withheld 0.7 login closes nothing of its own: the report reads the
+    deployment's own login, as before."""
+    from beeverforge import former_names
+
+    monkeypatch.setattr(former_names, "_WITHHELD", {"OPENFACTORY_PANEL_TOKEN"})
+    report = R.assess(probes(
+        product_enabled=lambda: True, product_admins=lambda: ["ana"],
+        environ=lambda: {"CLAUDE_CODE_USE_BEDROCK": "1", "BEEVERFORGE_PRODUCT_TOKENS": "ana:t",
+                         "BEEVERFORGE_PANEL_TOKEN": "s3cret"}))
+    f = by_check(report)["product_role"]
+    assert f.ok, f.message
+    assert "OPENFACTORY_PANEL_TOKEN" not in f.message
+
+
 def test_a_configured_product_role_reports_who_may_approve():
     report = R.assess(probes(
         product_enabled=lambda: True, product_admins=lambda: ["ana", "bruno"],

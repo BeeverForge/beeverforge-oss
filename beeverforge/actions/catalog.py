@@ -7629,7 +7629,7 @@ async def _people_revoke(*, person: str, by: Actor) -> Outcome:
     shared panel token's, which is only CALLED "panel" — is refused before anything is read."""
     from beeverforge.adapters.credential_store.registry import held, refusals
     from beeverforge.identity import people as _people
-    from beeverforge.identity.local import CLOSING_ENVS
+    from beeverforge.identity.local import CLOSING_ENVS, closes_the_door
     from beeverforge.observability.query import StoreUnreadable
 
     ident = str(person or "").strip()
@@ -7652,10 +7652,10 @@ async def _people_revoke(*, person: str, by: Actor) -> Outcome:
         return refused(NOT_FOUND, f"nobody called {ident!r} is registered or invited here — "
                                   f"`beeverforge people list` shows who is", person=ident)
     # THE DOOR'S CREDENTIALS ARE ASKED OF THE STORE (#742), as the door itself asks them: one
-    # held in a file closes it too, and so does one the store refuses
+    # held in a file closes it too, and so does one the store refuses — and the door's own rule
+    # decides, so a login withheld under its 0.7 name keeps it closed here as there (#739)
     if (registered and set(snap.people) == {ident}
-            and not refusals(CLOSING_ENVS)
-            and not any(value.strip() for value in held(CLOSING_ENVS).values())):
+            and not closes_the_door(held(CLOSING_ENVS), refused=refusals(CLOSING_ENVS))):
         return refused(
             CONFLICT,
             f"{ident} is the last person registered here, and with nobody registered and no "

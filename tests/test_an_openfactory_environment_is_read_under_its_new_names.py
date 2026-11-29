@@ -261,6 +261,33 @@ def test_a_withheld_login_alone_keeps_the_panel_closed_and_refuses_every_request
                       headers={"Authorization": f"Bearer {login}"}).status_code == 503
 
 
+def test_carrying_the_environment_alone_keeps_a_withheld_login_closing_the_panel(monkeypatch):
+    """The panel stays closed whether or not the entry said what it carried: `carry_over` records
+    the login it withheld from this process's environment, so a future entry that only carries
+    cannot reopen the panel by never calling `warn`."""
+    from beeverforge.identity.local import CLOSING_ENVS, LocalIdentity
+
+    _absent(monkeypatch, "BEEVERFORGE_IDENTITY", *CLOSING_ENVS,
+            *("OPENFACTORY_" + n[len("BEEVERFORGE_"):] for n in CLOSING_ENVS))
+    monkeypatch.setenv("OPENFACTORY_PANEL_TOKEN", "sentinel-old-login-for-someone")
+
+    former_names.carry_over()
+
+    assert former_names.withheld() == ("OPENFACTORY_PANEL_TOKEN",)
+    assert LocalIdentity().open_to_everyone() is False, "carried without a warning, it opened"
+
+
+def test_a_mapping_of_its_own_carried_records_no_login_this_process_withheld():
+    """A mapping that is not this process's environment (a measurement, a file read aside) says
+    nothing about who may sign in here: carrying it closes no panel."""
+    env = {"OPENFACTORY_PANEL_TOKEN": FAKE}
+
+    done = former_names.carry_over(env)
+
+    assert done.withheld == ("OPENFACTORY_PANEL_TOKEN",) and env == {}
+    assert former_names.withheld() == ()
+
+
 def test_a_withheld_login_admits_nobody_not_even_another_login_that_is_set(monkeypatch):
     """As a refused one (review of #822): the deployment meant its 0.7 login to be a way in, so a
     provider that admitted the other logins would be answering what it cannot check."""
