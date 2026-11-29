@@ -633,18 +633,16 @@ def test_an_engine_lost_after_the_decision_is_said_by_name_and_the_clean_ups_sti
         cleaned.append("orphans")
         return []
 
-    async def _disabled():
-        cleaned.append("disabled")
-        return []
-
     monkeypatch.setattr(schedule, "connect", _connect)
     monkeypatch.setattr(schedule, "ensure_metrics_purge", _last_ensure)
     monkeypatch.setattr(schedule, "retire_orphan_schedules", _orphans)
-    monkeypatch.setattr(schedule, "retire_disabled_rounds", _disabled)
+    # On this branch the boot's only clean-up after the retirement is the orphans' one: the
+    # disabled rounds' came later, on main.
+    assert not hasattr(schedule, "retire_disabled_rounds")
     with caplog.at_level(logging.WARNING, logger="beeverforge.schedule"):
         asyncio.run(asyncio.wait_for(schedule.ensure_all(former=decided), timeout=10))
 
-    assert cleaned == ["orphans", "disabled"], cleaned
+    assert cleaned == ["orphans"], cleaned
     assert engine.deleted == set(), sorted(engine.deleted)
     errors = [r.getMessage() for r in caplog.records
               if r.name == "beeverforge.schedule" and r.levelno >= logging.ERROR]
