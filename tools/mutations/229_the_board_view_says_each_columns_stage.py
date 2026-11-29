@@ -5,14 +5,18 @@ WHAT THE ROWS BREAK:
      out of the columns' order; `pickup_status` ignored, the queue guessed, a backlog invented on
      a board without one, an unread board answered as an empty one, a row that cannot name its queue
      answered with a 500, and the three fields left out of either answer;
-  2. the product role (rows 10-11): the fields never read, or never written to its board file.
+  2. the product role (rows 10-11): the fields never read, or never written to its board file;
+  3. the default panel (rows 12-17): columns matched by name again, in the painted board or at the
+     move; a view without keys left with no meaning; and a meaning filed under the wrong key.
 """
 
 TEST = "tests/test_the_board_view_says_which_stage_each_column_is.py"
+MEANINGS = "tests/test_the_panel_says_what_every_platform_column_means.py"
 
 BASE = "beeverforge/adapters/board/base.py"
 APP = "beeverforge/api/app.py"
 MODEL = "beeverforge/product/model.py"
+PANEL = "beeverforge/api/panel.html"
 
 MUTATIONS = [
     # ── 1. the view ─────────────────────────────────────────────────────────────────────────────
@@ -62,4 +66,29 @@ MUTATIONS = [
     ("the role's board file does not say it", MODEL,
      '                      *_stage_lines(board), ""]\n',
      '                      ""]\n'),
+
+    # ── 3. the default panel ────────────────────────────────────────────────────────────────────
+    ("the panel matches a column by its name again", PANEL,
+     "  return _BCOL.find(c => keys ? c.key===key : c.name===name) || {tone:\"\", note:\"\"};\n",
+     "  return _BCOL.find(c => c.name===name) || {tone:\"\", note:\"\"};\n"),
+
+    ("a view with no keys is drawn with no meaning at all", PANEL,
+     "  return _BCOL.find(c => keys ? c.key===key : c.name===name) || {tone:\"\", note:\"\"};\n",
+     "  return _BCOL.find(c => c.key===key) || {tone:\"\", note:\"\"};\n"),
+
+    ("a column mapped to no stage borrows a meaning from its name", PANEL,
+     "  return _BCOL.find(c => keys ? c.key===key : c.name===name) || {tone:\"\", note:\"\"};\n",
+     "  return _BCOL.find(c => c.key===key || c.name===name) || {tone:\"\", note:\"\"};\n"),
+
+    ("the painted board stops handing the keys to the column it draws", PANEL,
+     "    const meta = _bmeta(name, d), cards = placed[name] || [];\n",
+     "    const meta = _bmeta(name), cards = placed[name] || [];\n"),
+
+    ("a move into a renamed queue is not said to queue the card", PANEL,
+     "  else if(_bmeta(column, _bd.data).pickup){\n",
+     "  else if(_bmeta(column).pickup){\n"),
+
+    ("a meaning is filed under a key the platform does not have", PANEL,
+     'note:"machine-owned: review, CI, merge, staging", key:"in_review"},\n',
+     'note:"machine-owned: review, CI, merge, staging", key:"review"},\n', MEANINGS),
 ]

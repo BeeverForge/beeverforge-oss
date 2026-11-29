@@ -16,7 +16,8 @@ WHAT IS PROVEN HERE:
   · what the view publishes is what the write takes: `card_move`'s own gate accepts exactly those two
     columns;
   · a board that could not be read answers `None` for all three, never an empty or a guessed one;
-  · the product role's board file says the same.
+  · the product role's board file says the same;
+  · the default panel draws a column by its key, and by its name only for a view without keys.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.test_a_refusal_is_not_an_answer import ARRIVAL, CODE, run
 from tests.test_the_queues_readers_read_columns_by_key import (
     DOING,
     DONE,
@@ -242,3 +244,59 @@ def test_the_roles_board_file_says_each_columns_stage_the_queue_and_the_backlog(
     assert "- stages: Backlog = backlog · Ready = todo · " in said, said
     assert " · Blocked = needs_action · Done = done" in said, said
     assert "- pickup column: Ready" in said and "- backlog column: Backlog" in said, said
+
+
+# ── the default panel ───────────────────────────────────────────────────────────────────────────
+
+_BCOL = CODE[CODE.index("const _BCOL = ["):CODE.index("];", CODE.index("const _BCOL = [")) + 2]
+
+
+def _meta(name: str, view: dict | None) -> dict:
+    return run(f"return _bmeta({json.dumps(name)},{json.dumps(view)})", "_bmeta", stubs=_BCOL)
+
+
+def test_the_panel_draws_a_column_by_its_key():
+    view = {"columns": ["Needs Review", "Pronto"], "column_keys": ["needs_action", "todo"]}
+
+    park, queue = _meta("Needs Review", view), _meta("Pronto", view)
+
+    assert (park["tone"], park["name"]) == ("err", "Needs Action"), park
+    assert queue["pickup"] is True, queue
+
+
+def test_the_panel_gives_no_note_to_a_column_mapped_to_no_stage():
+    """The factory reads it as no stage, so a name that spells one of the platform's says nothing."""
+    assert _meta("Done", {"columns": ["Done"], "column_keys": [""]}) == {"tone": "", "note": ""}
+
+
+def test_the_panel_reads_names_only_from_a_view_with_no_keys():
+    assert _meta("Done", {"columns": ["Done"], "column_keys": None})["tone"] == "ok"
+    assert _meta("Done", {"columns": ["Done"]})["tone"] == "ok"
+
+
+def test_the_painted_board_marks_the_renamed_queue():
+    view = {"board": True, "columns": ["Pronto", "TO-DO"], "column_keys": ["todo", ""],
+            "cards": []}
+
+    painted = run(
+        "nodes['#boardview']=node();paintBoard();return nodes['#boardview'].innerHTML",
+        "paintBoard", "_bcard", "_bmeta", *ARRIVAL,
+        stubs=_BCOL + f"let _bd={{project:'acme',data:{json.dumps(view)}}},_movedNote=false;"
+                      "function _bplace(){}function _breplace(){}function _bwire(){}")
+
+    assert 'class="col pickup" data-col="Pronto"' in painted, painted
+    assert 'class="col" data-col="TO-DO"' in painted, painted
+
+
+@pytest.mark.parametrize("to, queued", [("Pronto", True), ("TO-DO", False)])
+def test_a_card_moved_to_the_queue_is_said_to_be_queued_by_the_columns_key(to, queued):
+    view = {"columns": ["Backlog", "Pronto", "TO-DO"], "column_keys": ["backlog", "todo", ""],
+            "cards": [{"ref": "7", "column": "Backlog"}]}
+
+    got = run(
+        f"await boardMove('7',{json.dumps(to)});return toasts.map(t=>t[0])",
+        "boardMove", "_bmeta",
+        stubs=_BCOL + f"let _bd={{project:'acme',data:{json.dumps(view)}}};"
+                      "async function act(){return{ok:true}}async function refreshBoard(){}")
+
+    assert got == (["7 is queued"] if queued else []), got
