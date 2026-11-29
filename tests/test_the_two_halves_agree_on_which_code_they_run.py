@@ -300,7 +300,7 @@ def test_a_SPLIT_deployment_is_told_so_and_told_the_fix():
         "it announces a split and does not say which build each half runs")
     assert "Sun 10:00" in out["html"] and "Mon 09:00" in out["html"], (
         "no build times — the operator cannot tell WHICH half is the old one")
-    assert "up -d --build" in out["html"], "it reports the problem and not the remedy"
+    assert "up -d" in out["html"], "it reports the problem and not the remedy"
     assert "with no service name" in out["html"], (
         "the remedy does not warn against the narrowed form — which is the exact command that "
         "CAUSED this: rebuilding one service is what leaves the other behind")

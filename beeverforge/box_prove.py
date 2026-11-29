@@ -2523,7 +2523,10 @@ class BoxStatus:
                 out.append("  a rebuild that leaves these unchanged does NOT expire this proof")
             else:
                 out.append("  this image carries no toolchain line, so any rebuild expires the "
-                           "proof — rebuild the box image to get one (`up -d --build`)")
+                           "proof — to get one, an installation from published images pulls a "
+                           "newer box image (`docker compose --env-file .env.compose pull`, then "
+                           "`up -d`) and a checkout rebuilds it from its own source "
+                           "(`docker compose --env-file .env.compose up -d --build`)")
             if proof.findings is None:
                 out.append("  advisory findings were not recorded for this proof — "
                            "re-prove to record them")

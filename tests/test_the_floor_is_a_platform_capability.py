@@ -159,7 +159,7 @@ def test_DISAGREEING_BUILDS_outrank_everything():
                                    "others": {"worker": {"stamp": "bbb"}}},
                             intake={"on": False}), "acme")
     assert (got.rung, got.word) == (1, "Unknown")
-    assert "up -d --build" in got.cmd
+    assert "up -d" in got.cmd and "--build" not in got.cmd  # an installation's (#57)
 
 
 # ── 2. Armed must be earned ─────────────────────────────────────────────────────────────────────

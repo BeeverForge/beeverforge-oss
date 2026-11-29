@@ -1723,8 +1723,10 @@ function paintBuildSplit(){
   el.innerHTML=`<b>This deployment is running more than one build.</b> The page you are reading was `
     +`served by <code>${esc(b.stamp||"?")}</code>${when(b.built_at)}; ${others.join("; ")}. Whatever `
     +`you are looking at may be the older half, so treat every statement on this screen as suspect. `
-    +`Rebuild ALL of them — <code>docker compose --env-file .env.compose up -d --build</code>, with `
-    +`no service name after it — then reload.`;
+    +`Replace ALL of them, with no service name after it. An installation from published images: `
+    +`<code>docker compose --env-file .env.compose pull</code>, then `
+    +`<code>docker compose --env-file .env.compose up -d</code>. A checkout, to rebuild from its own `
+    +`source: <code>docker compose --env-file .env.compose up -d --build</code>. Then reload.`;
 }
 
 function applyEngine(){
@@ -4035,6 +4037,10 @@ async function loadCockpit(name){
           The independent REVIEWER has no file on purpose — a deployment must not be able to
           soften the one voice that judges the work.
           <b>They are baked into the worker image</b>: editing them changes nothing until
+          the image is replaced: an installation from published images runs
+          <code>docker compose --env-file .env.compose pull</code>, then
+          <code>docker compose --env-file .env.compose up -d</code> (a release carries the new
+          prompts); a checkout rebuilds from its own source with
           <code>docker compose --env-file .env.compose up -d --build</code>.</dd>
         <dt>harness &amp; auth</dt><dd>the harness is the project's registry entry
           (<code>beeverforge project add … --harness</code>, or <code>harness:</code> in the

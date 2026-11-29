@@ -87,7 +87,7 @@ def test_the_rebuild_trap_is_named_beside_the_prompts():
     documents and the panel is now the first place somebody reads about the files."""
     where = PANEL[PANEL.index("org_defaults/roles"):][:900]
     assert "baked into the worker image" in where
-    assert "up -d --build" in where
+    assert "up -d" in where
 
 
 def test_the_reviewer_is_named_as_the_one_prompt_a_deployment_may_not_soften():

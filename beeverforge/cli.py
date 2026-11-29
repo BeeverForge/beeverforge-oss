@@ -2387,6 +2387,15 @@ def explain_cmd(
         raise typer.Exit(1) from None
 
 
+# HOW A PERSON REPLACES THE STACK (#57). `doctor` runs inside the worker's container and cannot tell
+# an installation from published images (no `docker/`, so `--build` builds nothing) from a checkout,
+# so it names both and says whose each is (ADR-0043 decision 2).
+_REPLACE_THE_STACK = (
+    "for an installation from published images, `docker compose --env-file .env.compose pull` "
+    "then `docker compose --env-file .env.compose up -d`; for a checkout, to rebuild from its own "
+    "source, `docker compose --env-file .env.compose up -d --build`")
+
+
 @app.command("doctor")
 def doctor_cmd(
     name: str,
@@ -2444,8 +2453,8 @@ def doctor_cmd(
             raise typer.Exit(1)
         return
     if code:
-        typer.echo(f"· this worker runs build {code}, from {built} — `docker compose "
-                   f"--env-file .env.compose up -d --build` is what replaces it after a pull")
+        typer.echo(f"· this worker runs build {code}, from {built} — what replaces it is "
+                   f"{_REPLACE_THE_STACK}")
         # AND WHETHER THE OTHER HALVES AGREE (#135). This command runs INSIDE the worker, so
         # everything above is the worker's opinion of itself — which is exactly what was true on
         # 2026-08-17, when the worker was two minutes old, the panel was twenty-eight hours old,
@@ -2455,7 +2464,7 @@ def doctor_cmd(
 
         for role, (stamp, when) in sorted(namespace.build_disagreement(WORKER_ROLE).items()):
             typer.echo(f"· WARNING the {role} runs a DIFFERENT build: {stamp}, from {when}. "
-                       f"Rebuild both — `up -d --build` with no service name after it.")
+                       f"Replace both, with no service name after it: {_REPLACE_THE_STACK}")
         typer.echo("")
     # WHERE PROJECT-LESS SPEECH GOES, as one line — because its absence was silent (2026-08-26:
     # a fallback row's two variables set, no declaration, `NullNotifier` built and nothing in
