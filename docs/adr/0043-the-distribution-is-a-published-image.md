@@ -67,10 +67,11 @@ The tracked file **is** the release asset, verbatim — not generated, not rewri
 substituted in. `base-image`, `sandbox-image` and `cli` sit behind `profiles: ["build"]` so `up -d`
 does not build a multi-gigabyte box image it could have pulled.
 
-**Amended (2026-11-17, #590):** the panel's image is the one service in this file with no `build:`,
-and it is named by digest (`…/beeverforge-panel:<tag>@sha256:<digest>`), so the release's `SHA256SUMS`
-covers what runs. The image-set guard below names it as the one image published outside `release.yml`
-(ADR-0059 D4).
+**Amended (2026-11-17, #590):** from BeeverForge/beeverforge-panel#9, the panel's image is to be the
+one service in this file with no `build:`, named by digest
+(`…/beeverforge-panel:<tag>@sha256:<digest>`), so the release's `SHA256SUMS` covers what runs. The
+pull request that adds it makes the image-set guard below name it as the one image published outside
+`release.yml` (ADR-0059 D4).
 
 **3. The tracked default is `main`; every install is pinned.**
 `image: ghcr.io/beeverforge/beeverforge-worker:${BEEVERFORGE_VERSION:-main}`. `main` is
@@ -79,9 +80,10 @@ they are working on. `install.sh` writes an explicit `BEEVERFORGE_VERSION=vX.Y.Z
 ever on a floating tag**, and no `latest` tag is published at all — `latest` is the one moving tag
 somebody can pin to while believing they have pinned.
 
-**Amended (2026-11-17, #590):** the panel's image does not follow `BEEVERFORGE_VERSION`. The compose
-file names it by digest, on `main` and in every release, and a release is tested with the digest it
-names (ADR-0059 D4). The version row governs the images `release.yml` publishes.
+**Amended (2026-11-17, #590):** from BeeverForge/beeverforge-panel#9, the panel's image does not
+follow `BEEVERFORGE_VERSION`: the compose file is to name it by digest, on `main` and in every
+release, and a release is tested with the digest it names (ADR-0059 D4). The version row governs the
+images `release.yml` publishes.
 
 **4. Pinned assets come from the GitHub Release, never from the domain.** `docker-compose.yml`,
 `.env.compose.example` and a `SHA256SUMS` over them are attached to the release; `install.sh`

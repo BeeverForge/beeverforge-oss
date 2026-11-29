@@ -1,7 +1,7 @@
 # ADR 0059 — The panel is rebuilt in React in a repository of its own, and replaces `panel.html`
 
-- **Status:** Accepted (decided on #547, 2026-11-16 and 2026-11-17; being built by the milestone "The new panel" in BeeverForge/beeverforge-panel; the core's compose file does not start it yet)
-- **Date:** 2026-11-17
+- **Status:** Accepted (decided on #547, 2026-11-16, 2026-11-17 and 2026-11-29; being built by the milestone "The new panel" in BeeverForge/beeverforge-panel; the core's compose file does not start it yet)
+- **Date:** 2026-11-17; revised in review on 2026-11-29 (D4's release rules and D7's way back, decided on #547; counts measured again)
 - **Implements:** #547, for BeeverForge/beeverforge-panel#2.
 - **Relates to:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1 (the panel
   is the reference surface; it stands, D9), [ADR-0043](./0043-the-distribution-is-a-published-image.md)
@@ -50,7 +50,9 @@ is written for it alone.
 ### D2 — Node 24 LTS and npm, pinned, in the panel's repository
 
 `package.json` declares `engines`, `.nvmrc` names the version, and `package-lock.json` is committed.
-The panel's own CI typechecks, lints, runs its unit tests and builds it.
+The panel's own CI typechecks, lints, runs its unit tests and builds it. A contributor runs it from
+that repository: `npm run setup`, then `npm start` beside the rig (D8), or `npm run dev:live` against
+a deployment; its README has the steps.
 
 ### D3 — The dependency tree is held strictly
 
@@ -93,11 +95,11 @@ that read the compose file's images (the image set, the version row, the service
 upgrade guide's list and `init` on PID 1) learn the fifth image in the pull request that adds it, and
 the image-set guard names it as that one exception.
 
-**It has an owner and a rule.** Only the panel's release workflow publishes the image, run by the
-maintainers of that repository; the core's maintainers own which digest the compose file names. When
-a core release is cut and no panel release has passed the core's tests, the core release keeps the
-digest the previous release named and its notes say so. It does not go out with a tag it did not
-test.
+**It has an owner and a rule** (decided on #547, 2026-11-29). Only the panel's release workflow
+publishes the image, run by the maintainers of that repository; the core's maintainers own which
+digest the compose file names. When a core release is cut and no panel release has passed the core's
+tests, the core release keeps the digest the previous release named and its notes say so. It does not
+go out with a digest it did not test.
 
 **It can fail to come up.** An image that cannot be pulled or does not start stops
 `docker compose up` with the pull or start error, naming the image. The remedy is the way back (D7),
@@ -133,29 +135,36 @@ Each plan that cuts it goes with the guards it proves: its rows are retired with
 `panel.html` without that makes `test_every_mutation_plan_can_run` refuse 402 anchors in 75 plans
 (measured in a scratch clone at cfaf329).
 
-### D7 — One release of fallback, chosen in `.env.compose`
+### D7 — One release of fallback, selected by four rows of `.env.compose`
 
 At the switch (BeeverForge/beeverforge-panel#20) the compose file starts the panel's image on the
-published port, with the core behind it, and sets `BEEVERFORGE_DEFAULT_FRONT_END=off` in the core's
-`environment:`, which wins over `.env.compose`, so the core serves no page of its own and one panel
-answers.
+published port, with the core behind it and the core's page off, so one panel answers.
 
-For one release there is a way back, chosen in `.env.compose` and read by the compose file. It starts
-no panel image and pulls none: the core's one service, the container the worker addresses, takes the
-published port with its page on. Two things cannot choose it:
+For one release there is a way back (decided on #547, 2026-11-29). It starts no panel image and pulls
+none: the core's one service, the container the worker addresses, takes the published port with its
+page on. The compose file reads it from four rows of `.env.compose`. Each has a default, so a file
+that writes none of them gets the new panel:
 
-- **A compose profile that adds a second service for the core.** A profile only adds services, so the
-  panel's image would still be pulled and started, and the way back would fail in the case D4 sends
-  a person to it.
-- **`BEEVERFORGE_DEFAULT_FRONT_END`.** `beeverforge init` writes it as `on` into every
-  `.env.compose` today, and a core setting cannot change what the image answers first.
+| Row | What the compose file puts it in | Default | The way back |
+|---|---|---|---|
+| `BEEVERFORGE_PANEL_REPLICAS` | `deploy.replicas` of the panel image's service | `1` | `0` |
+| `BEEVERFORGE_PANEL_PULL` | `pull_policy` of the panel image's service | `missing` | `never` |
+| `BEEVERFORGE_CORE_PAGE` | `BEEVERFORGE_DEFAULT_FRONT_END`, in the core's `environment:` | `off` | `on` |
+| `BEEVERFORGE_CORE_PORT` | the host port of the core's mapping, on the address `PANEL_BIND` | a port other than the panel's | the panel's published port, `PANEL_PORT` |
 
-The setting keeps its meaning (`on` or `off`) and gains no value. The core's own default stays `on`
-until BeeverForge/beeverforge-panel#21, so a core run without the compose file still serves its page;
-what changes at the switch is the compose file. The pull request that makes the switch shows both
-choices with `docker compose config --services` and `docker compose up -d --dry-run`.
+The first two go together. Measured with Docker Compose v5.7.1, over stand-in services and a panel
+image that cannot be pulled: `deploy.replicas: 0` or `scale: 0` alone still pulls it, and with
+`pull_policy: never` beside it, `up` and `pull` succeed and start the core only. On a running
+deployment, the rows moved the published port from the panel to the core and back three times.
 
-One release later `panel.html`, the code that serves it and the setting are deleted
+`environment:` wins over `.env.compose`, so the `BEEVERFORGE_DEFAULT_FRONT_END=on` that
+`beeverforge init` writes there today decides nothing at the switch: `BEEVERFORGE_CORE_PAGE` does.
+The setting itself keeps its meaning (`on` or `off`) and gains no value. The core's own default stays
+`on` until BeeverForge/beeverforge-panel#21, so a core run without the compose file still serves its
+page; what changes at the switch is the compose file. The pull request that makes the switch shows a
+running deployment taking the way back and returning from it.
+
+One release later `panel.html`, the code that serves it, the setting and the four rows are deleted
 (BeeverForge/beeverforge-panel#21).
 
 ### D8 — The rig and the simulator are tooling, then they go
@@ -194,6 +203,15 @@ names the panel's issue.
 - **`panel/` in this tree** (the 16 November decision). Dropped on 17 November: the core would carry
   a Node toolchain and an npm supply chain it does not otherwise have, and a change to the panel
   would wait for a core release.
+- **A compose profile as the way back** (D7). A profile that adds a second service for the core only
+  adds: the panel's image is still pulled and started. A profile on the panel's service fails in one
+  of two ways, measured with Docker Compose v5.7.1: turned on by `COMPOSE_PROFILES`, a file that does
+  not name it starts no panel at all; named by a row that is empty by default, `--profile build`
+  drops the panel without saying so.
+- **The value of `BEEVERFORGE_DEFAULT_FRONT_END` in `.env.compose` as the selector** (the 17 November
+  decision, changed on 29 November). `beeverforge init` writes it as `on` into every file today, so
+  the row says nothing about what a person chose, and a core setting cannot change what the image
+  answers first.
 
 ## Consequences
 
@@ -220,6 +238,9 @@ public contract alone, is the evidence `docs/reference/the-front-end-api.md` and
   133 KB for the whole page, as measured above), and cached after the first visit. With its static
   imports counted, the panel's initial JavaScript was 157.9 KiB gzip on 28 November, under a budget
   of 165 KiB that its CI holds (BeeverForge/beeverforge-panel#6).
+- **The core publishes a second port** from the switch until BeeverForge/beeverforge-panel#21. Its one
+  mapping is what the way back moves, so beside the panel the core stays reachable on `PANEL_BIND` at
+  another port, with its page off (D7).
 - **Only proven against a simulator.** Real failure modes are not reproduced there; the panel is
   run against a real deployment, scenario by scenario, before the switch.
 - **81 guard files and 78 mutation plans to answer for** at cfaf329, before the old page can go (D6).
