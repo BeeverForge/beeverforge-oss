@@ -47,6 +47,6 @@ MUTATIONS = [
     # such a line VERBATIM — so the anchor is the whole row, whatever it currently says.
     ("the index says Proposed about a record whose own Status line says Accepted",
      INDEX,
-     '| [0043](0043-the-distribution-is-a-published-image.md) | The distribution is a published image, and one compose file both installs and builds | **Accepted** for the shape (published images on GHCR, one compose file carrying both `image:` and `build:`, the tracked default `main` against a pinned install) (addendum 2026-08-31: the base layer is a FOURTH published image — the v0.1.0 run proved that the release itself pulls it, so "nothing pulls it" was false) |',
+     '| [0043](0043-the-distribution-is-a-published-image.md) | The distribution is a published image, and one compose file both installs and builds | **Accepted** for the shape (published images on GHCR, one compose file carrying both `image:` and `build:`, the tracked default `main` against a pinned install) (addendum 2026-08-31: the base layer is a FOURTH published image — the v0.1.0 run proved that the release itself pulls it, so "nothing pulls it" was false) (§1, §2 and §3 amended 2026-11-17 by ADR-0059: a fifth image, published outside `release.yml`, pinned by digest) |',
      "| [0043](0043-the-distribution-is-a-published-image.md) | The distribution is a published image, and one compose file both installs and builds | Proposed (design only) |"),
 ]

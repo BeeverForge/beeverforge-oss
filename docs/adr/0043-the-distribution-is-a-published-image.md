@@ -1,6 +1,6 @@
 # ADR 0043 — The distribution is a published image, and one compose file both installs and builds
 
-- **Status:** **Accepted** for the shape (published images on GHCR, one compose file carrying both `image:` and `build:`, the tracked default `main` against a pinned install) (addendum 2026-08-31: the base layer is a FOURTH published image — the v0.1.0 run proved that the release itself pulls it, so "nothing pulls it" was false)
+- **Status:** **Accepted** for the shape (published images on GHCR, one compose file carrying both `image:` and `build:`, the tracked default `main` against a pinned install) (addendum 2026-08-31: the base layer is a FOURTH published image — the v0.1.0 run proved that the release itself pulls it, so "nothing pulls it" was false) (§1, §2 and §3 amended 2026-11-17 by ADR-0059: a fifth image, published outside `release.yml`, pinned by digest)
 - **Date:** 2026-08-30
 - **Relates to:** ADR-0040 (the core runs on the client's own machines — this is how it *arrives*
   there), ADR-0037 (the box: the image the worker launches on the host daemon is one of the three
@@ -41,9 +41,10 @@ so a second file would be judged by nothing and would drift first.
 | `beeverforge-sandbox` | `docker/sandbox.Dockerfile` | the worker spawns it through the host's Docker socket and **never builds it** |
 | `beeverforge-cli` | `docker/cli.Dockerfile` | `python:3.12-slim` + the wheel, no Node. Runs `preflight` and `init` in seconds *while the worker image downloads behind the interview* |
 
-**Amended (2026-11-17, #590):** from the switch (BeeverForge/beeverforge-panel#20), the compose file
-also names the panel's image, `ghcr.io/beeverforge/beeverforge-panel`. It is a fifth image, published
-by BeeverForge/beeverforge-panel and not by this repository's `release.yml`, and it ships the SBOM and
+**Amended (2026-11-17, #590):** from BeeverForge/beeverforge-panel#9, opt-in, and by default from the
+switch (BeeverForge/beeverforge-panel#20), the compose file also names the panel's image,
+`ghcr.io/beeverforge/beeverforge-panel`. It is a fifth image, published by
+BeeverForge/beeverforge-panel and not by this repository's `release.yml`, and it ships the SBOM and
 the build-provenance attestation this record asks of every image (ADR-0059 D4).
 
 GHCR rather than Docker Hub: public images cost nothing, are not rate-limited for anonymous pulls
@@ -77,6 +78,10 @@ rebuilt on every push to `main`, so a contributor who has written no `.env.compo
 they are working on. `install.sh` writes an explicit `BEEVERFORGE_VERSION=vX.Y.Z`, so **no user is
 ever on a floating tag**, and no `latest` tag is published at all — `latest` is the one moving tag
 somebody can pin to while believing they have pinned.
+
+**Amended (2026-11-17, #590):** the panel's image does not follow `BEEVERFORGE_VERSION`. The compose
+file names it by digest, on `main` and in every release, and a release is tested with the digest it
+names (ADR-0059 D4). The version row governs the images `release.yml` publishes.
 
 **4. Pinned assets come from the GitHub Release, never from the domain.** `docker-compose.yml`,
 `.env.compose.example` and a `SHA256SUMS` over them are attached to the release; `install.sh`

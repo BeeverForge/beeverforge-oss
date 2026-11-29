@@ -1,6 +1,6 @@
 # ADR 0059 — The panel is rebuilt in React in a repository of its own, and replaces `panel.html`
 
-- **Status:** Accepted (decided on #547, 2026-11-16 and 2026-11-17; built by the milestone "The new panel" in BeeverForge/beeverforge-panel, none of it merged yet)
+- **Status:** Accepted (decided on #547, 2026-11-16 and 2026-11-17; being built by the milestone "The new panel" in BeeverForge/beeverforge-panel; the core's compose file does not start it yet)
 - **Date:** 2026-11-17
 - **Implements:** #547, for BeeverForge/beeverforge-panel#2.
 - **Relates to:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1 (the panel
@@ -57,8 +57,9 @@ The panel's own CI typechecks, lints, runs its unit tests and builds it.
 - Installs are `npm ci` from the lockfile, in CI and in the image.
 - Install scripts are blocked, except an allowlist (esbuild today).
 - CI fails on a high or critical `npm audit` finding.
-- Every dependency's licence is compatible with Apache-2.0, and the panel's CI checks it: the core no
-  longer sees that tree.
+- Every dependency's licence is compatible with Apache-2.0, and the panel's CI is to check it,
+  because the core no longer sees that tree. Nothing checks it yet
+  (BeeverForge/beeverforge-panel#13).
 - A new runtime dependency states its reason in the pull request that adds it.
 
 ### D4 — It reaches a deployment as an image of its own
@@ -80,14 +81,17 @@ holds both:
   core reads the second to tell whether a request is secure).
 - The core's `test_a_host_under_the_preview_domain_never_reaches_the_panel` and
   `test_the_panel_refuses_to_be_framed` are carried to tests that run against the image, not the
-  page. BeeverForge/beeverforge-panel#8 and #13 carry both properties.
+  page. BeeverForge/beeverforge-panel#8 and BeeverForge/beeverforge-panel#13 carry both properties.
 
-**It is pinned by digest.** The core's compose file names the image by digest
-(`ghcr.io/beeverforge/beeverforge-panel:<tag>@sha256:<digest>`), so the release's `SHA256SUMS` covers
-what runs, and a core release is tested with the digest it names. The panel's release publishes an
-SBOM and a build-provenance attestation, as ADR-0043 requires of every image. It is a fifth image and
-the only one `release.yml` does not publish: ADR-0043 §1 and §2 carry a dated note, and the image-set
-guard names it as that one exception.
+**It is pinned by digest.** The core's compose file names the image as
+`ghcr.io/beeverforge/beeverforge-panel:<tag>@sha256:<digest>`, where the digest is that of its
+multi-arch index (`linux/amd64` and `linux/arm64`), never one platform's. So the release's
+`SHA256SUMS` covers what runs, and a core release is tested with the digest it names. The panel's
+release publishes an SBOM and a build-provenance attestation, as ADR-0043 requires of every image. It is a fifth image and
+the only one `release.yml` does not publish: ADR-0043 §1, §2 and §3 carry a dated note. The guards
+that read the compose file's images (the image set, the version row, the services `up` starts, the
+upgrade guide's list and `init` on PID 1) learn the fifth image in the pull request that adds it, and
+the image-set guard names it as that one exception.
 
 **It has an owner and a rule.** Only the panel's release workflow publishes the image, run by the
 maintainers of that repository; the core's maintainers own which digest the compose file names. When
@@ -112,9 +116,10 @@ not publish is added in the core first, as a contract any front end may read
 
 ### D6 — The promises the old page's guards hold leave with it
 
-78 test files in the core read or name `panel.html`, and 75 mutation plans in `tools/mutations` cut
-it. They keep holding it while it exists. Before BeeverForge/beeverforge-panel#21 deletes it, each
-promise is one of three:
+At cfaf329 (29 November), 81 test files in the core read or name `panel.html`, and 78 mutation plans
+in `tools/mutations` name it. At 8d9ae51 they were 78 and 75: both grow while the page lives. They
+keep holding it while it exists. Before BeeverForge/beeverforge-panel#21 deletes it, each promise is
+one of three:
 
 - **carried by the panel's own suite**: a Playwright test for what the page shows or does, a check
   over the panel's source for a rule about text (no vendor name, no former product name, no copy of
@@ -123,23 +128,32 @@ promise is one of three:
   which a test that drives the page and a check over source text do not see;
 - **retired**, with the reason in the pull request, where the new design cannot break it.
 
-Each of the 75 plans goes with the guards it proves: its rows are retired with
+Each plan that cuts it goes with the guards it proves: its rows are retired with
 `# RETIRED <date>: <why>`, or the plan is declared `SUPERSEDED_BY` the panel's own. Deleting
-`panel.html` without that makes `test_every_mutation_plan_can_run` refuse 393 anchors in those plans
-(measured in a scratch copy at db313e6).
+`panel.html` without that makes `test_every_mutation_plan_can_run` refuse 402 anchors in 75 plans
+(measured in a scratch clone at cfaf329).
 
-### D7 — One release of fallback, chosen in the compose file
+### D7 — One release of fallback, chosen in `.env.compose`
 
 At the switch (BeeverForge/beeverforge-panel#20) the compose file starts the panel's image on the
-published port, with the core behind it, and sets `BEEVERFORGE_DEFAULT_FRONT_END=off` for the core,
-so the core serves no page of its own and one panel answers.
+published port, with the core behind it, and sets `BEEVERFORGE_DEFAULT_FRONT_END=off` in the core's
+`environment:`, which wins over `.env.compose`, so the core serves no page of its own and one panel
+answers.
 
-For one release, a compose profile starts the core on the published port instead, with the setting
-`on` and no panel image: that is the way back, and it is chosen in the compose file because a core
-setting cannot change what the image answers first. `BEEVERFORGE_DEFAULT_FRONT_END` keeps its
-meaning (`on` or `off`) and gains no value. The core's own default stays `on` until
-BeeverForge/beeverforge-panel#21, so a core run without the compose file still serves its page; what
-changes at the switch is the compose file.
+For one release there is a way back, chosen in `.env.compose` and read by the compose file. It starts
+no panel image and pulls none: the core's one service, the container the worker addresses, takes the
+published port with its page on. Two things cannot choose it:
+
+- **A compose profile that adds a second service for the core.** A profile only adds services, so the
+  panel's image would still be pulled and started, and the way back would fail in the case D4 sends
+  a person to it.
+- **`BEEVERFORGE_DEFAULT_FRONT_END`.** `beeverforge init` writes it as `on` into every
+  `.env.compose` today, and a core setting cannot change what the image answers first.
+
+The setting keeps its meaning (`on` or `off`) and gains no value. The core's own default stays `on`
+until BeeverForge/beeverforge-panel#21, so a core run without the compose file still serves its page;
+what changes at the switch is the compose file. The pull request that makes the switch shows both
+choices with `docker compose config --services` and `docker compose up -d --dry-run`.
 
 One release later `panel.html`, the code that serves it and the setting are deleted
 (BeeverForge/beeverforge-panel#21).
@@ -190,20 +204,25 @@ public contract alone, is the evidence `docs/reference/the-front-end-api.md` and
 **Costs and open risks.**
 
 - **The replacement is not at parity today.** The switch (BeeverForge/beeverforge-panel#20) waits on
-  the parity audit (#12), the security review (#13) and the scenario run against a real deployment
-  (#19). Four gaps are known, each with the issue that closes it: the product room cannot switch
-  product (#10), a product-only credential gets the product room instead of a read-only board (#11),
-  the image does not yet serve the panel at every page address (#8), and some server-owned words are
-  still copied (#7).
+  the parity audit (BeeverForge/beeverforge-panel#12), the security review
+  (BeeverForge/beeverforge-panel#13) and the scenario run against a real deployment
+  (BeeverForge/beeverforge-panel#19). Four gaps are known, each with the issue that closes it:
+  - the product room cannot switch product (BeeverForge/beeverforge-panel#10);
+  - a product-only credential gets the product room instead of a read-only board
+    (BeeverForge/beeverforge-panel#11);
+  - the image does not yet serve the panel at every page address (BeeverForge/beeverforge-panel#8);
+  - some server-owned words are still copied (BeeverForge/beeverforge-panel#7).
 - **Two repositories move together.** A change to the contract lands in the core, then the panel
   pulls it; until then the panel reads the older contract. `core-ref` makes that lag visible.
 - **One more image** to publish, pin by digest in the compose file at each core release, and test
   with it.
 - **First load is heavier** than the page it replaces (about 140 KB gzip of JavaScript against about
-  133 KB), and cached after the first visit.
+  133 KB for the whole page, as measured above), and cached after the first visit. With its static
+  imports counted, the panel's initial JavaScript was 157.9 KiB gzip on 28 November, under a budget
+  of 165 KiB that its CI holds (BeeverForge/beeverforge-panel#6).
 - **Only proven against a simulator.** Real failure modes are not reproduced there; the panel is
   run against a real deployment, scenario by scenario, before the switch.
-- **78 guard files and 75 mutation plans to answer for** before the old page can go (D6).
+- **81 guard files and 78 mutation plans to answer for** at cfaf329, before the old page can go (D6).
 - **A core run without the compose file serves no page**, from BeeverForge/beeverforge-panel#21 on:
   `beeverforge serve` from a checkout or a pip install has the API, the streams, the sign-in and the
   previews, and no page. That is intended: the core is headless, and the panel's dev server is how a
