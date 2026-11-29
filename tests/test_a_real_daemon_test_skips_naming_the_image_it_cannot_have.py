@@ -1,4 +1,4 @@
-"""#4 — a real-daemon test whose image cannot be had here skips, naming the image.
+"""#48 — a real-daemon test whose image cannot be had here skips, naming the image.
 
 CONTRIBUTING: anything outside the clone makes a test SKIP at run time. Two tests ran real
 containers under only a daemon check and failed at `docker run` on a machine that could not pull

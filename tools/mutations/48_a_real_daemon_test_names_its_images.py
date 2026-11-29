@@ -1,4 +1,4 @@
-"""#4: a real-daemon test whose image cannot be had skips, naming the image.
+"""#48: a real-daemon test whose image cannot be had skips, naming the image.
 
 Rows 1-4 cut the shared probe in `tests/one_live_preview.py`; 5-6 cut the two tests (each stops
 naming its image, so it runs `docker run` on a machine without it); 7-8 cut the guard over

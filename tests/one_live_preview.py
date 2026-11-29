@@ -149,7 +149,7 @@ def _pull_the_missing(images: tuple[str, ...], run: Runner, env: dict[str, str] 
 def images_can_be_had(images: tuple[str, ...], run: Runner | None = None,
                       env: dict[str, str] | None = None) -> Probe:
     """Whether every one of `images` can be had on this daemon: the answer every real-daemon test
-    asks for the images it runs (#4). Nothing is built and nothing is removed."""
+    asks for the images it runs (#48). Nothing is built and nothing is removed."""
     run = run or _docker
     try:
         before = _listed(run, env)
