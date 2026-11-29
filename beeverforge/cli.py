@@ -818,7 +818,7 @@ def init_deployment(
         answer they were about to give would not have touched. The rule is right; the moment was
         wrong (measured 2026-09-11, on the first command of a demonstration)."""
         if where.exists() and not force:
-            typer.echo(f"✗ {where} already exists — re-run with --force to rewrite it from "
+            typer.echo(f"✗ {_shown(where)} already exists — re-run with --force to rewrite it from "
                        f"your answers, keeping every value it holds (or --out <path> to write "
                        f"somewhere else). Nothing was changed.")
             raise typer.Exit(2)
@@ -931,7 +931,7 @@ def init_deployment(
         try:
             previous = dest.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            typer.echo(f"✗ could not read {dest} to keep the values it holds "
+            typer.echo(f"✗ could not read {_shown(dest)} to keep the values it holds "
                        f"({getattr(exc, 'strerror', None) or exc}), so it was not rewritten — "
                        f"fix its permissions, or move it aside and re-run. Nothing was changed.")
             raise typer.Exit(2) from None
@@ -973,9 +973,9 @@ def init_deployment(
     written = row_value(text, "BEEVERFORGE_WORK_DIR")
     if written is not None and written != work_dir:
         if not written.startswith("/") or "~" in written:
-            typer.echo(f"✗ {dest} sets BEEVERFORGE_WORK_DIR={written}, which compose cannot bind: "
-                       f"it must be an absolute path with no `~`. Make it one, or empty the line "
-                       f"to have it chosen again, and re-run. Nothing was changed.")
+            typer.echo(f"✗ {_shown(dest)} sets BEEVERFORGE_WORK_DIR={written}, which compose "
+                       f"cannot bind: it must be an absolute path with no `~`. Make it one, or "
+                       f"empty the line to have it chosen again, and re-run. Nothing was changed.")
             raise typer.Exit(2)
         work_dir = written
 
@@ -993,7 +993,7 @@ def init_deployment(
         # the half a person cannot guess.
         typer.echo(f"✗ could not create the job workspace directory {work_dir} "
                    f"({exc.strerror or exc}) — make it yourself and re-run, or point "
-                   f"BEEVERFORGE_WORK_DIR in {dest} at a directory you own")
+                   f"BEEVERFORGE_WORK_DIR in {_shown(dest)} at a directory you own")
         raise typer.Exit(2) from None
 
     # A ROW KEPT FROM THE PREVIOUS FILE WAS NOT FILLED NOW, AND IS NO LONGER TO DO: both lists name
@@ -1007,7 +1007,7 @@ def init_deployment(
     # shared machine does not.
     os.chmod(dest, stat.S_IRUSR | stat.S_IWUSR)
 
-    typer.echo(f"✓ wrote {dest} (0600)")
+    typer.echo(f"✓ wrote {_shown(dest)} (0600)")
     if kept:
         # NAMES, NEVER VALUES, for the reason below.
         typer.echo(f"  kept from the file it replaced: {', '.join(kept)}")
@@ -1034,6 +1034,30 @@ def init_deployment(
     else:
         build = " --build" if _builds_from_this_checkout(Path.cwd()) else ""
         typer.echo(f"\nthen: `docker compose --env-file {_named_as_passed(out)} up -d{build}`")
+
+
+#: Where `install.sh` and the README mount the installation's directory INSIDE the CLI container.
+_CONTAINER_MOUNT = "/out"
+
+
+def _shown(path: Path) -> str:
+    """A file `init` wrote or refused, as the person reading it knows it (#56).
+
+    Under the container's mount point the path means nothing on their machine: with
+    `BEEVERFORGE_HOST_DIR` (an ENVIRONMENT VARIABLE the installer sets, never an option — an older
+    CLI image ignores an unknown variable and refuses an unknown option) it is the same relative
+    path under that directory; without it, relative to the directory they mounted. DISPLAY ONLY:
+    the file is written to `path`."""
+    import os
+
+    try:
+        relative = path.relative_to(_CONTAINER_MOUNT).as_posix()
+    except ValueError:
+        return str(path)
+    host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()
+    if host:
+        return f"{host.rstrip('/')}/{relative}"
+    return f"./{relative} in the directory you mounted"
 
 
 def _named_as_passed(out: str) -> str:

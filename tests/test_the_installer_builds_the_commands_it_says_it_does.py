@@ -1972,3 +1972,16 @@ def test_a_0_7_files_work_directory_is_the_one_kept(tmp_path):
 
     init = next(a for a in _docker_runs(tmp_path) if "init" in a)
     assert f"BEEVERFORGE_WORK_DIR={kept}" in init, init
+
+
+@needs_a_posix_shell
+def test_the_host_directory_is_an_environment_variable_set_where_out_is_mounted(install_run):
+    """#56: `init`'s lines name the installation's directory, which only the installer knows. An
+    environment variable, never an option: an older CLI image refuses an unknown option."""
+    for argv in install_run["runs"]:
+        mount = next(argv[i + 1] for i, w in enumerate(argv) if w == "-v"
+                     and argv[i + 1].endswith(":/out"))
+        host = mount[: -len(":/out")]
+        assert f"BEEVERFORGE_HOST_DIR={host}" in argv, argv
+        image = next(i for i, w in enumerate(argv) if "beeverforge-cli:" in w)
+        assert not any("HOST_DIR" in w for w in argv[image + 1:]), argv
