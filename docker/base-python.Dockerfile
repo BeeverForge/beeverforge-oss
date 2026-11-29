@@ -34,6 +34,9 @@ FROM python:3.12-slim
 #     python:3.12-slim (npm from Debian's apt) → globalconfig /etc/npmrc
 #     node:20-slim     (the official image)    → globalconfig /usr/local/etc/npmrc
 #
+# (Measured before #754. Every image now runs the nodejs.org release under /usr/local, whose
+# globalconfig is /usr/local/etc/npmrc; `NODE_EXTRA_CA_CERTS` below does not depend on it.)
+#
 # The base image passed on a coincidence of layout rather than on the block being right, which is
 # the worst way for a fix to look correct. `pip` needs no such care: `/etc/pip.conf` IS its global
 # file on Linux, wherever pip came from.
