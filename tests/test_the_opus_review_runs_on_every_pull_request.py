@@ -119,7 +119,7 @@ class Runner:
                  "GITHUB_OUTPUT": str(output), "RUNNER_TEMP": str(temp),
                  "GITHUB_SERVER_URL": "https://github.example", "GITHUB_RUN_ID": "1",
                  "REVIEW_MARKER": "<!-- beeverforge-opus-semantic-review -->",
-                 "FACTORY_APP": FACTORY, **env})
+                 "FACTORY_APP": FACTORY, "DEFAULT_BRANCH": "main", **env})
 
     @property
     def outputs(self) -> dict[str, str]:
@@ -522,10 +522,12 @@ def _comment(login: str, body: str, kind: str = "User") -> dict:
             "user": {"login": login, "type": kind}}
 
 
-def _closing(runner: Runner, *numbers: int) -> None:
+def _closing(runner: Runner, *numbers: int, base: str = "main", body: str = "") -> None:
+    """The pull request as the step wrote it down: the issues GitHub links, its base, its body."""
     (runner.work / "context").mkdir(exist_ok=True)
-    (runner.work / "context" / "pr.json").write_text(json.dumps({"closingIssuesReferences": [
-        {"number": n, "url": f"https://github.com/{REPO}/issues/{n}"} for n in numbers]}))
+    (runner.work / "context" / "pr.json").write_text(json.dumps({
+        "baseRefName": base, "body": body, "closingIssuesReferences": [
+            {"number": n, "url": f"https://github.com/{REPO}/issues/{n}"} for n in numbers]}))
 
 
 def _read(runner: Runner, name: str):
@@ -612,7 +614,8 @@ def test_each_person_is_asked_about_once_and_a_question_that_fails_is_said(runne
     assert _read(runner, "issue-7-comments.json") == []
 
 
-@pytest.mark.parametrize("pull_request", ['{"closingIssuesReferences": ', "{}"],
+@pytest.mark.parametrize("pull_request", ['{"closingIssuesReferences": ',
+                                          '{"baseRefName": "main", "body": ""}'],
                          ids=["cut short", "no list"])
 def test_a_list_of_issues_that_cannot_be_read_stops_the_step(runner, pull_request):
     """Inside `< <(…)` a failing `jq` is invisible, and the review would run against no issue."""
@@ -629,6 +632,173 @@ def test_a_pull_request_that_closes_no_issue_collects_no_scope(runner):
 
     assert ran.returncode == 0, ran.stderr
     assert [p.name for p in (runner.work / "context").iterdir()] == ["pr.json"]
+
+
+# ── a pull request into a release branch names its issues itself ───────────────────────────────
+
+def _maintainers(*numbers: int) -> dict:
+    """Issues a maintainer filed, each with one comment of theirs."""
+    answers: dict = {f"repos/{REPO}/collaborators/maintainer/permission": {"permission": "write"}}
+    for n in numbers:
+        answers[f"repos/{REPO}/issues/{n}"] = _issue(n, "maintainer")
+        answers[f"repos/{REPO}/issues/{n}/comments"] = [_comment("maintainer", f"scope of {n}")]
+    return answers
+
+
+def _scopes(runner: Runner) -> list[str]:
+    return sorted(p.name for p in (runner.work / "context").iterdir() if p.name != "pr.json")
+
+
+def test_a_backport_is_reviewed_against_the_issue_its_body_names(runner):
+    """#773'S DEFECT. GitHub reads a closing keyword only in a pull request into the default
+    branch: a backport that says "fixes #739" links nothing, no scope was collected, and the
+    workflow turns a pass without scope into "Inconclusive". No backport could pass."""
+    _closing(runner, base="release/0.2",
+             body="Backport of #757 (fixes #739) to `release/0.2`, tracked on #672.")
+    runner.answers = _maintainers(739)
+
+    ran = runner.run(_scope_block(), PR_NUMBER="768")
+
+    assert ran.returncode == 0, ran.stderr
+    assert _read(runner, "issue-739.json") == {"number": 739, "trusted_author": True,
+                                               "title": "title 739", "body": "body 739"}
+    assert _read(runner, "issue-739-comments.json") == [{"body": "scope of 739"}]
+    assert _scopes(runner) == ["issue-739-comments.json", "issue-739.json"], \
+        "#757 and #672 are mentioned, not closed"
+
+
+def test_into_the_default_branch_githubs_own_list_is_the_only_source(runner):
+    """There GitHub reads the keywords itself, and a person can unlink an issue by hand: the body
+    is not read a second time, and nothing changes for those pull requests."""
+    _closing(runner, 1, base="main", body="Fixes #1. Fixes #2.")
+    runner.answers = _maintainers(1, 2)
+
+    ran = runner.run(_scope_block(), PR_NUMBER="9")
+
+    assert ran.returncode == 0, ran.stderr
+    assert _scopes(runner) == ["issue-1-comments.json", "issue-1.json"]
+
+
+@pytest.mark.parametrize("body", [
+    "close #7", "Closes #7", "closed #7", "fix #7", "FIXES #7", "fixed #7", "resolve #7",
+    "resolves #7", "Resolved #7", "Fixes: #7", "fixes\t#7", "(fixes #7)", "It fixes #7.",
+    f"Fixes https://github.com/{REPO}/issues/7", f"fixes https://github.com/{REPO.upper()}/issues/7",
+    "```\nan example\n```\nFixes #7", "Run `make test`, which fixes #7",
+])
+def test_every_closing_keyword_github_reads_names_the_issue(runner, body):
+    _closing(runner, base="release/0.2", body=body)
+    runner.answers = _maintainers(7)
+
+    ran = runner.run(_scope_block(), PR_NUMBER="9")
+
+    assert ran.returncode == 0, ran.stderr
+    assert _scopes(runner) == ["issue-7-comments.json", "issue-7.json"]
+
+
+@pytest.mark.parametrize("body", [
+    "See #7.", "Backport of #7", "prefixes #7", "bug-fixes #7", "fixes #7a",
+    "fixes 7", "fixes\n#7", "The check is `fixes #7`.", "```\nfixes #7\n```",
+    "~~~\nfixes #7\n~~~", "```\nfixes #7, in a block nobody closed",
+    "fixes https://github.com/stranger/forge/issues/7",
+    f"fixes https://github.com/{REPO}/pull/7",
+], ids=["a mention", "another word", "inside a word", "after a hyphen", "not a number",
+        "no hash", "on the next line", "a code span", "a fenced block",
+        "a tilde block", "an unclosed block", "another repository", "a pull request's address"])
+def test_what_is_not_a_closing_keyword_for_the_issue_names_nothing(runner, body):
+    """Issue 7 is there and would be read: nothing asks for it."""
+    _closing(runner, base="release/0.2", body=body)
+    runner.answers = _maintainers(7)
+
+    ran = runner.run(_scope_block(), PR_NUMBER="9")
+
+    assert ran.returncode == 0, ran.stderr
+    assert _scopes(runner) == []
+    assert [call for call in runner.calls if call[-1].endswith("/issues/7")] == []
+
+
+def test_a_pull_request_named_with_a_closing_keyword_is_not_scope(runner):
+    """The issues API answers for a pull request's number too. Its text is its author's: read as
+    an issue, a maintainer's own pull request would be its own scope."""
+    _closing(runner, base="release/0.2", body="Fixes #757 and fixes #739.")
+    runner.answers = _maintainers(739, 757)
+    runner.answers[f"repos/{REPO}/issues/757"]["pull_request"] = {"url": "https://x/pulls/757"}
+
+    ran = runner.run(_scope_block(), PR_NUMBER="9")
+
+    assert ran.returncode == 0, ran.stderr
+    assert _scopes(runner) == ["issue-739-comments.json", "issue-739.json"]
+    assert "::notice::#757 is a pull request, not an issue: it sets no scope." in ran.stdout
+
+
+def test_an_issue_both_linked_and_named_is_read_once(runner):
+    """A person can link an issue by hand to a pull request into any branch."""
+    _closing(runner, 5, base="release/0.2", body="Fixes #5, fixes #6 and fixes #5 again.")
+    runner.answers = _maintainers(5, 6)
+
+    ran = runner.run(_scope_block(), PR_NUMBER="9")
+
+    assert ran.returncode == 0, ran.stderr
+    assert _scopes(runner) == ["issue-5-comments.json", "issue-5.json",
+                               "issue-6-comments.json", "issue-6.json"]
+    asked = [call[-1].rsplit("/", 1)[1] for call in runner.calls
+             if "/issues/" in call[-1] and not call[-1].endswith("/comments")]
+    assert sorted(asked) == ["5", "6"]
+
+
+def test_a_body_names_at_most_ten_issues(runner):
+    """As many as GitHub lets a person link: each one costs calls and room in the prompt."""
+    _closing(runner, base="release/0.2", body=" ".join(f"fixes #{n}" for n in range(1, 13)))
+    runner.answers = _maintainers(*range(1, 13))
+
+    ran = runner.run(_scope_block(), PR_NUMBER="9")
+
+    assert ran.returncode == 0, ran.stderr
+    assert _scopes(runner) == sorted(name for n in range(1, 11)
+                                     for name in (f"issue-{n}.json", f"issue-{n}-comments.json"))
+    assert "::warning::#9 names 12 issues with a closing keyword: only the first 10" in ran.stdout
+
+
+def test_a_named_issue_that_cannot_be_read_stops_the_review_and_is_named(runner):
+    """Left out in silence, a backport would be judged against the issues that could be read, or
+    against none; the run says which number, and what to do."""
+    _closing(runner, base="release/0.2", body="Fixes #404.")
+    runner.answers = {}
+
+    ran = runner.run(_scope_block(), PR_NUMBER="9")
+
+    assert ran.returncode == 1
+    assert "::error::#404, an issue of #9, could not be read (gh: Not Found (HTTP 404))" in ran.stdout
+    assert "check the number" in ran.stdout and "run the review again" in ran.stdout
+
+
+@pytest.mark.parametrize("pull_request, default", [
+    ({"body": "Fixes #7", "closingIssuesReferences": []}, "main"),
+    ({"baseRefName": "", "body": "Fixes #7", "closingIssuesReferences": []}, "main"),
+    ({"baseRefName": "release/0.2", "body": "Fixes #7", "closingIssuesReferences": []}, ""),
+], ids=["no base", "an empty base", "no default branch"])
+def test_a_base_that_cannot_be_told_from_the_default_branch_stops_the_review(
+        runner, pull_request, default):
+    """NOT KNOWING IS NOT "THE DEFAULT BRANCH": read that way, a backport's body would not be
+    read, and it would be judged against no issue again without a word."""
+    (runner.work / "context").mkdir()
+    (runner.work / "context" / "pr.json").write_text(json.dumps(pull_request))
+    runner.answers = _maintainers(7)
+
+    ran = runner.run(_scope_block(), PR_NUMBER="9", DEFAULT_BRANCH=default)
+
+    assert ran.returncode == 1
+    assert "::error::The review cannot tell whether #9 goes into the default branch" in ran.stdout
+    assert _scopes(runner) == []
+
+
+def test_the_step_is_given_the_base_and_the_default_branch():
+    """What the scope block reads: the base from the pull request as `gh pr view` wrote it down,
+    the default branch from the event, which every trigger of this workflow carries."""
+    collect = next(step for step in _workflow()["jobs"]["review"]["steps"]
+                   if step.get("name", "").startswith("Collect"))
+    assert collect["env"]["DEFAULT_BRANCH"] == "${{ github.event.repository.default_branch }}"
+    asked = collect["run"].split("gh pr view", 1)[1].split("> context/pr.json", 1)[0]
+    assert "baseRefName" in asked.split("--json", 1)[1].strip().split(",")
 
 
 # ── which verdicts let a merge through ──────────────────────────────────────────────────────────
