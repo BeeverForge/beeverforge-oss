@@ -262,7 +262,9 @@ def canonicalise(base_root: str, files: Sequence[str], *,
     NOT `--no-env-resolution`, which the design named: the pinned plugin (v2.32.4, the one
     `docker/cli.Dockerfile` copies) refuses it as an unknown flag, and measured on both 2.32.4 and
     2.40 the output without it reads no env file into `environment` and resolves no bare name
-    either — a bare build argument is dropped, a bare environment entry stays bare.
+    either — a bare build argument is dropped, a bare environment entry stays bare. v5.8.1, the
+    pin since #753, knows the flag; every recorded document is identical without it, so it is
+    still not passed.
 
     `run` is a seam: the tests hand it recorded output of the pinned plugin, and nothing else in
     the preview's pure core runs a process."""

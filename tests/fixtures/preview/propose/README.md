@@ -24,15 +24,16 @@ The project name is `acme-api` (S2, S3, S9), `acme-shop` (S4, S5) or `acme-order
 repository `acme/<the same last word>`. `BEEVERFORGE_PREVIEW_DOMAIN` is unset, so a host reads
 `<service>--<project>--<n>.<preview domain>`.
 
-## Recorded with the pinned plugin, v2.32.4
+## Recorded with the pinned plugin, v2.32.4, and identical on v5.8.1
 
-The version `docker/cli.Dockerfile` copies. The tree, with `expected/` copied over it, is mounted
+The version `docker/cli.Dockerfile` copies. Re-recorded with v5.8.1 when the pin moved there
+(2026-11-28): every document was identical. The tree, with `expected/` copied over it, is mounted
 where a preview's base checkout would be, `/pv/base/app`, and read with the files the expected
 block's `preview.compose` names, in that order:
 
 ```sh
 docker run --rm -v "$TREE:/pv/base/app:ro" --entrypoint /docker-compose \
-  docker/compose-bin:v2.32.4 -f /pv/base/app/.beeverforge/preview.compose.yml \
+  docker/compose-bin:v5.8.1 -f /pv/base/app/.beeverforge/preview.compose.yml \
   --project-directory /pv/base/app/.beeverforge --env-file /dev/null \
   config --no-interpolate --format json > canonical.json
 ```
@@ -40,7 +41,7 @@ docker run --rm -v "$TREE:/pv/base/app:ro" --entrypoint /docker-compose \
 S2 and S9 name the client's own file first (`-f /pv/base/app/compose.yaml -f
 /pv/base/app/.beeverforge/preview.compose.yml`, `--project-directory /pv/base/app`).
 
-What the recordings showed on v2.32.4, and the drafter relies on:
+What the recordings showed on v2.32.4 and v5.8.1, and the drafter relies on:
 
 - An override's relative paths resolve against the FIRST file's directory, so S2's override says
   `context: .` for the repository root; a drafted file that is the only one resolves against its

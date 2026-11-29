@@ -941,6 +941,15 @@ class ComposeRuntime:
                        f"{plugin.said} — the worker image carries it at /usr/local/lib/docker/"
                        f"cli-plugins; a worker on the host needs Docker Desktop's, or the "
                        f"`docker-compose-plugin` package")
+        # COMPOSE v5 HAS NO BUILDER OF ITS OWN (#753): `up --build` hands a `build:` section to
+        # Docker Bake, which is the buildx plugin, so without it every preview that builds fails at
+        # its first build, in compose's words, minutes in. Asked here instead, in one sentence.
+        buildx = _host(["docker", "buildx", "version"], env=env, timeout=30)
+        if buildx.rc:
+            out.append(f"the buildx plugin is not usable with DOCKER_CONFIG={docker_config()}: "
+                       f"{buildx.said} — compose builds a preview's `build:` through it; the "
+                       f"worker image carries it at /usr/local/lib/docker/cli-plugins; a worker "
+                       f"on the host needs Docker Desktop's, or the `docker-buildx-plugin` package")
         if self.reach == "network":
             if not self.panel_container:
                 out.append("BEEVERFORGE_PANEL_CONTAINER is not set — the panel cannot join a "
