@@ -238,6 +238,29 @@ def branch_held(branch: str, path: str, *, main: bool, locked: bool, repo: str =
             f"that checkout to another branch, then resume.")
 
 
+def branch_mid_operation(branch: str, path: str, *, operation: str) -> str:
+    """The refusal for a card's branch that another worktree is rebasing or bisecting (#54): one
+    sentence naming the branch, that worktree's path, and the command that ends the operation.
+
+    Git lists such a worktree as `detached`, so the porcelain never says the branch is out there;
+    it is read from the worktree's own git directory (`_operation_on`). English, like every hold
+    note, and every command names the path (`git -C <path>`), shell-quoted, so it pastes whole.
+    `operation`: `rebase` (finish it with `--continue` or end it with `--abort`) or `bisect`
+    (`bisect reset`). Nothing in that worktree was touched."""
+    if operation not in ("rebase", "bisect"):
+        raise ValueError(f"unknown operation on the card's branch: {operation!r}")
+    git = f"git -C {shlex.quote(path)}"
+    if operation == "rebase":
+        what, remedy = "being rebased", f"`{git} rebase --continue` or `{git} rebase --abort`"
+        end = f"Finish the rebase with {remedy}"
+    else:
+        what, remedy = "being bisected", f"`{git} bisect reset`"
+        end = f"Reset the bisect with {remedy}"
+    return (f"{branch} is {what} in another working tree, at {path}, which git lists as detached, "
+            f"and git lets a branch be checked out in only one place, so this job did not start "
+            f"and nothing in that tree was touched. {end}, then resume.")
+
+
 def _branch_exists(repo_path, branch: str) -> bool:
     rc, _ = _run(["git", "-C", str(repo_path), "rev-parse", "--verify", "--quiet",
                   f"refs/heads/{branch}"])
@@ -620,6 +643,52 @@ def _holder(repo_path, branch: str) -> gitworktrees.WorkingTree | None:
     return held
 
 
+def _git_dir_of(repo_path, tree: gitworktrees.WorkingTree) -> Path | None:
+    """The directory holding a working tree's own rebase and bisect state: the common directory
+    for the repository's main tree, the admin directory its `.git` file names for a linked one."""
+    if tree.main:
+        return _common_dir(repo_path)
+    return _gitdir_named_by(Path(tree.path))
+
+
+def _read_line(path: Path) -> str | None:
+    """The first line of a small file, or `None` when it is not there or cannot be read."""
+    try:
+        with open(path, "rb") as fh:
+            return os.fsdecode(fh.readline(4096)).rstrip("\r\n")
+    except OSError:
+        return None
+
+
+def _operation_on(git_dir: Path, branch: str) -> str | None:
+    """`rebase` when `git_dir`'s worktree is rebasing `branch` (`rebase-merge/head-name` or
+    `rebase-apply/head-name` names `refs/heads/<branch>`), `bisect` when its `BISECT_START` names
+    it, else `None`. Read only: the state is the person's."""
+    for state in ("rebase-merge", "rebase-apply"):
+        if _read_line(git_dir / state / "head-name") == f"refs/heads/{branch}":
+            return "rebase"
+    if _read_line(git_dir / "BISECT_START") == branch:
+        return "bisect"
+    return None
+
+
+def _mid_operation_elsewhere(repo_path, branch: str) -> BranchHeldElsewhere | None:
+    """The hold for `branch` being rebased or bisected in a worktree git lists as detached (#54),
+    or `None`. Asked after `_holder`, of the same porcelain; an unread list answers `None`, and
+    `worktree add` judges as before."""
+    trees = _working_trees(repo_path)
+    if trees is None or not branch:
+        return None
+    for tree in trees:
+        git_dir = _git_dir_of(repo_path, tree)
+        operation = _operation_on(git_dir, branch) if git_dir is not None else None
+        if operation is not None:
+            return BranchHeldElsewhere(
+                branch_mid_operation(branch, tree.path, operation=operation),
+                branch=branch, path=tree.path, main=tree.main, locked=tree.locked)
+    return None
+
+
 def _not_there(path: Path) -> bool:
     """True only when the lookup searched every directory above `path` and found nothing.
 
@@ -919,6 +988,11 @@ class WorktreeSandbox(SandboxAdapter):
         # Which door this is decides what the refusal tells the person to keep: only the local
         # forge's continuing door keeps the branch (`keep` below), every other one builds it again.
         rebuilt = not (checkout_existing and _is_this_repo(remote_url, repo_path))
+        # A REBASE OR A BISECT of the branch elsewhere lists as `detached`, so the porcelain does
+        # not say it is out there (#54); the worktree's own git directory does
+        midway = _mid_operation_elsewhere(repo_path, branch)
+        if midway is not None:
+            raise midway
         held = _holder(repo_path, branch)
         if held is not None:
             raise _branch_held_elsewhere(branch, held, repo_path=repo_path, rebuilt=rebuilt,
