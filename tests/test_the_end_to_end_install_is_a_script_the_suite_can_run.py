@@ -37,6 +37,8 @@ import tempfile
 import pytest
 import yaml
 
+from tests.one_live_preview import require_images
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
 E2E = ROOT / ".github" / "workflows" / "install-e2e.yml"
@@ -47,6 +49,9 @@ BODIES = {
     "e2e-in-container.sh": "installs prerequisites and runs the installer as an unprivileged user",
     "e2e-verify.sh": "asserts a panel that answers and a preflight that speaks",
 }
+
+#: The image the job's container is made from, which the daemon-backed test below runs.
+CONTAINER_IMAGE = "debian:12-slim"
 
 _HAS_SH = shutil.which("sh") is not None
 _HAS_DOCKER = shutil.which("docker") is not None
@@ -186,6 +191,7 @@ def test_the_daemon_probe_checks_a_server_not_just_a_client(monkeypatch):
 
 @pytest.mark.skipif(not (_HAS_DOCKER_DAEMON and _HAS_SH),
                     reason="Docker daemon is not answering on this machine")
+@pytest.mark.xdist_group("docker")
 def test_the_container_the_job_builds_has_docker_and_no_python():
     """THE CLAIM THE WHOLE JOB EXISTS FOR, exercised without needing a release: `debian:12-slim`
     plus what the script installs must give a working `docker` and `docker compose`, and must NOT
@@ -193,6 +199,7 @@ def test_the_container_the_job_builds_has_docker_and_no_python():
 
     This runs the real prerequisite block from `e2e-in-container.sh`; it stops before the installer,
     which needs a published release to install."""
+    require_images(CONTAINER_IMAGE)
     prelude = "\n".join(
         line for line in (SCRIPTS / "e2e-in-container.sh").read_text().splitlines()
         if not line.lstrip().startswith("#"))
@@ -202,7 +209,7 @@ def test_the_container_the_job_builds_has_docker_and_no_python():
         # `sh -s v0.0.0-probe` — the body takes the release under test as its first positional
         # now, and refuses without one.
         ["docker", "run", "--rm", "-i", "-e", "SOCKET_GID=1", "-e", "SHARED=/tmp/x",
-         "debian:12-slim", "sh", "-s", "v0.0.0-probe"],
+         CONTAINER_IMAGE, "sh", "-s", "v0.0.0-probe"],
         input=prelude, capture_output=True, text=True, timeout=900)
 
     assert "E2E-PRELUDE-OK" in done.stdout, (
