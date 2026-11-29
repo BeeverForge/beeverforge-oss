@@ -502,10 +502,16 @@ task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.
 `openfactory-jobs` and `openfactory-*`. Until 1.0:
 
 - **The worker also polls `openfactory-jobs`**, with the same workflows and activities, so a job,
-  a merge gate or a deploy watch that 0.7 started before the upgrade carries on where it was.
+  a merge gate or a deploy watch that 0.7 started before the upgrade carries on where it was. It
+  does so only when the 0.7 install on the engine is this deployment's: decided once per boot,
+  before the workers start, from one listing of the engine's schedules and this deployment's
+  registry. With a 0.7 per-project schedule naming a project the registry does not have (another
+  OpenFactory install sharing the engine), or a listing or registry read that failed, the former
+  queue gets no worker; the first case is one warning, the second an error naming the cause.
   Nothing new is ever started on that queue; its worker idles once 0.7's work has drained. The
-  worker's first line names both queues, and when either queue's worker stops, the other is
-  stopped too and the worker exits with the first one's error.
+  worker's first line names `beeverforge-jobs`, and `openfactory-jobs` beside it only when that
+  queue is polled. With both polled, when either queue's worker stops, the other is stopped too
+  and the worker exits with the first one's error.
 - **A workflow 0.7 started keeps 0.7's id** (`openfactory-<project>-<issue>` for a job,
   `openfactory-coordinator-<project>` for the tech-lead, `openfactory-deploy-…` for a deploy watch,
   `openfactory-product-breakdown-…` for a breakdown), and is read under it beside BeeverForge's:
@@ -522,16 +528,20 @@ task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.
   `BEEVERFORGE_MAX_CONCURRENT_JOBS`, so with the default of one nothing new starts while it runs.
   With a higher floor, a card a 0.7 job is still working on could be started again only if it were
   back in the pickup column.
-- **At boot, once BeeverForge's own schedules are created, the worker deletes 0.7's**:
-  `openfactory-poller`, `openfactory-preview-reaper`, and every `openfactory-product-sweep-<project>`,
-  `openfactory-techlead-watch-<project>`, `openfactory-card-questions-<project>` and
-  `openfactory-okf-refresh-<project>`. Left in place they would keep firing beside the new ones, so
-  every board would be scanned twice a tick and every sweep reported twice. No other schedule is
-  touched. The log says which it deleted in one line (`schedule retired OpenFactory 0.7's …`). A
-  schedule it could not delete, or an engine whose schedules it could not list, is logged as an
-  error naming it and the cause; the worker starts anyway, and the next boot tries again — or
-  delete it in the Temporal UI. A worker that could not create BeeverForge's schedules deletes none
-  of 0.7's.
+- **At boot, once BeeverForge's own schedules are created, the worker deletes its own 0.7
+  schedules**: every `openfactory-product-sweep-<project>`, `openfactory-techlead-watch-<project>`,
+  `openfactory-card-questions-<project>` and `openfactory-okf-refresh-<project>` whose `<project>`
+  is in this deployment's registry, and `openfactory-poller` and `openfactory-preview-reaper` when
+  no 0.7 schedule on the engine names another project. Left in place they would keep firing beside
+  the new ones, so every board would be scanned twice a tick and every sweep reported twice. One
+  naming a project the registry does not have is another OpenFactory install's, sharing the engine:
+  its schedules, the two global ones and `openfactory-jobs` are left to it, and one warning names
+  the schedules left. No other schedule is touched. The log says which it deleted in one line
+  (`schedule retired OpenFactory 0.7's …`). A schedule it could not delete is logged as an error
+  naming it and the cause. An engine whose schedules it could not list, or a registry it could not
+  read, retires nothing and leaves `openfactory-jobs` unpolled, logged as one error naming the
+  cause; the worker starts anyway, and the next boot tries again — or delete them in the Temporal
+  UI. A worker that could not create BeeverForge's schedules deletes none of 0.7's.
 - **A poller paused in 0.7 is not carried over.** `beeverforge-poller` is created running; pause it
   again if the queue was being held.
 - **A workflow 0.7 started is polled, not proven to replay.** Its history is replayed on this
