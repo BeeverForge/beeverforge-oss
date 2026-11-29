@@ -117,3 +117,44 @@ def test_a_path_outside_the_mount_is_named_as_it_is(mount, tmp_path):
     elsewhere.mkdir()
     result = _init(elsewhere)
     assert f"✓ wrote {elsewhere}/.env.compose (0600)" in result.output
+
+
+# ── the closing line, by hand (the issue's comment of 2026-10-18) ────────────────────────────────
+
+
+@pytest.fixture
+def by_hand(mount, monkeypatch, tmp_path):
+    """A run by hand in the CLI image: no installer, and a working directory OUTSIDE the mount
+    (`-w /`), which named the file `out/.env.compose` in the closing line."""
+    monkeypatch.delenv("BEEVERFORGE_INSTALLER")
+    monkeypatch.chdir(tmp_path)
+    return mount
+
+
+def test_a_by_hand_run_is_told_to_start_compose_in_the_directory_it_mounted(by_hand, monkeypatch):
+    monkeypatch.delenv("BEEVERFORGE_HOST_DIR")
+    result = _init(by_hand)
+    assert result.exit_code == 0, result.output
+    then = [line for line in result.output.splitlines() if line.startswith("then:")]
+    assert then == ["then: in the directory you mounted, "
+                    "`docker compose --env-file .env.compose up -d`"], result.output
+    assert str(by_hand) not in result.output
+    assert "out/.env.compose" not in result.output
+
+
+def test_a_by_hand_run_that_names_its_directory_is_told_that_directory(by_hand):
+    result = _init(by_hand)
+    assert result.exit_code == 0, result.output
+    assert (f"then: in {HOST}, `docker compose --env-file .env.compose up -d`"
+            in result.output), result.output
+    assert str(by_hand) not in result.output
+
+
+def test_a_file_outside_the_mount_is_named_as_before(mount, monkeypatch, tmp_path):
+    monkeypatch.delenv("BEEVERFORGE_INSTALLER")
+    monkeypatch.chdir(tmp_path)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    result = _init(elsewhere)
+    assert result.exit_code == 0, result.output
+    assert "then: `docker compose --env-file elsewhere/.env.compose up -d`" in result.output

@@ -1033,7 +1033,7 @@ def init_deployment(
                    f"({dest} is read by all three.)")
     else:
         build = " --build" if _builds_from_this_checkout(Path.cwd()) else ""
-        typer.echo(f"\nthen: `docker compose --env-file {_named_as_passed(out)} up -d{build}`")
+        typer.echo(f"\nthen: {_where_to_start(out, build)}")
 
 
 #: Where `install.sh` and the README mount the installation's directory INSIDE the CLI container.
@@ -1058,6 +1058,23 @@ def _shown(path: Path) -> str:
     if host:
         return f"{host.rstrip('/')}/{relative}"
     return f"./{relative} in the directory you mounted"
+
+
+def _where_to_start(out: str, build: str) -> str:
+    """The closing line's command, named where the person can run it (#56, and its comment of
+    2026-10-18): a file under the container's mount point is in the directory they mounted
+    (`BEEVERFORGE_HOST_DIR` when the run says which), and compose is run there with the file's
+    path relative to it, whatever the container's working directory was (`-w /` named it
+    `out/.env.compose`). Any other path is named as before (`_named_as_passed`)."""
+    import os
+
+    try:
+        relative = Path(out).relative_to(_CONTAINER_MOUNT).as_posix()
+    except ValueError:
+        return f"`docker compose --env-file {_named_as_passed(out)} up -d{build}`"
+    host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()
+    where = (host.rstrip("/") or "/") if host else "the directory you mounted"
+    return f"in {where}, `docker compose --env-file {relative} up -d{build}`"
 
 
 def _named_as_passed(out: str) -> str:
