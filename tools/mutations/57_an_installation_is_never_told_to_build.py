@@ -50,14 +50,10 @@ MUTATIONS = [
      "then `docker compose --env-file .env.compose up -d`; for a checkout, to rebuild from its own \"\n"
      "    \"source, `docker compose --env-file .env.compose up -d --build`\")",
      "then `docker compose --env-file .env.compose up -d`\")"),
-    ("box status tells everybody to rebuild the box image", BOX,
-     "\"proof — to get one, an installation from published images pulls a \"\n"
-     "                           \"newer box image (`docker compose --env-file .env.compose pull`, then \"\n"
-     "                           \"`up -d`) and a checkout rebuilds it from its own source \"\n"
-     "                           \"(`docker compose --env-file .env.compose up -d --build`)\")",
-     "\"proof — rebuild the box image to get one (`up -d --build`)\")"),
-    ("box status stops telling a checkout how to rebuild", BOX,
-     "`up -d`) and a checkout rebuilds it from its own source \"\n"
-     "                           \"(`docker compose --env-file .env.compose up -d --build`)\")",
-     "`up -d`)\")"),
+    ("box status tells an installation to rebuild the box image it can only pull", BOX,
+     'f"newer box image (`docker pull {proof.image}`), a checkout rebuilds it "',
+     'f"newer box image (`up -d --build`), a checkout rebuilds it "'),
+    ("box status tells a checkout to rebuild without the profile the box image sits behind", BOX,
+     'f"--env-file .env.compose --profile build up -d --build`), and an "',
+     'f"--env-file .env.compose up -d --build`), and an "'),
 ]

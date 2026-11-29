@@ -133,7 +133,9 @@ def _doctor(monkeypatch, tmp_path, disagreeing):
 
 def test_doctor_tells_an_installation_to_pull_and_up_for_both_of_its_lines(monkeypatch, tmp_path):
     out = _doctor(monkeypatch, tmp_path, {"panel": ("zzz", "Sun")})
-    for line in (ln for ln in re.split(r"(?=· )", out) if "build" in ln and "·" in ln):
+    lines = [ln for ln in re.split(r"(?=· )", out) if "build" in ln and "·" in ln]
+    assert len(lines) == 2, lines
+    for line in lines:
         _the_installation_is_told(line)
         assert PULL in line and UP in line
 
@@ -156,11 +158,19 @@ def _no_toolchain_line() -> str:
     return next(ln for ln in status.lines() if "no toolchain line" in ln)
 
 
-def test_box_status_tells_an_installation_to_pull_and_up():
+def test_box_status_tells_an_installation_to_pull_the_box_image_by_name():
+    """The box image is not a service of the stack (ADR-0043 §2: behind `profiles: ["build"]`), so
+    `compose pull` would not fetch it: the installation pulls the very image the proof names."""
     line = _no_toolchain_line()
-    assert PULL in line and "`up -d`" in line
+    assert "`docker pull ghcr.io/acme/box:1`" in _installation_part(line), line
     assert "--build" not in _installation_part(line)
 
 
-def test_box_status_tells_a_checkout_to_rebuild():
-    _the_checkout_is_told(_no_toolchain_line())
+def test_box_status_tells_a_checkout_to_build_the_box_with_its_profile():
+    """Without `--profile build`, `up -d --build` leaves the box image as it was (ADR-0043)."""
+    line = _no_toolchain_line()
+    profiled = "docker compose --env-file .env.compose --profile build up -d --build"
+    assert profiled in line, line
+    assert "make build" in line
+    assert "checkout" in line[:line.index(profiled)]
+    assert line.count("up -d --build") == 1, "a --build without the profile is named too"

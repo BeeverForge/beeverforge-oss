@@ -153,9 +153,10 @@ def test_legacy_findings_stay_unrecorded_rather_than_empty(acme):
     ({"toolchain": "", "findings": None},
      ["acme: proven at 2026-10-01T09:00:00Z on ghcr.io/acme/box:1 (sha256:aaaaaaaaaaaa…)",
       "  this image carries no toolchain line, so any rebuild expires the proof — to get one, an "
-      "installation from published images pulls a newer box image "
-      "(`docker compose --env-file .env.compose pull`, then `up -d`) and a checkout rebuilds it "
-      "from its own source (`docker compose --env-file .env.compose up -d --build`)",
+      "installation from published images pulls a newer box image (`docker pull "
+      "ghcr.io/acme/box:1`), a checkout rebuilds it from its own source (`make build`, which runs "
+      "`docker compose --env-file .env.compose --profile build up -d --build`), and an image of "
+      "your own carries one only when it is built on the box's base image",
       "  advisory findings were not recorded for this proof — re-prove to record them"]),
 ], ids=["unproven", "failed", "expired", "valid", "valid-legacy"])
 def test_the_text_report_is_the_one_the_command_always_printed(acme, over, expected):

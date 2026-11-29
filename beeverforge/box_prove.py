@@ -2522,11 +2522,17 @@ class BoxStatus:
                 out.append("  toolchain " + " · ".join(proof.toolchain.split("\n")))
                 out.append("  a rebuild that leaves these unchanged does NOT expire this proof")
             else:
-                out.append("  this image carries no toolchain line, so any rebuild expires the "
-                           "proof — to get one, an installation from published images pulls a "
-                           "newer box image (`docker compose --env-file .env.compose pull`, then "
-                           "`up -d`) and a checkout rebuilds it from its own source "
-                           "(`docker compose --env-file .env.compose up -d --build`)")
+                # THE BOX IMAGE IS NOT A SERVICE OF THE STACK (ADR-0043 §2: `sandbox-image` sits
+                # behind `profiles: ["build"]`), so `pull` and `up -d --build` without the profile
+                # never touch it (review of #787): an installation pulls it by name, a checkout
+                # builds it with the profile (`make build`)
+                out.append(f"  this image carries no toolchain line, so any rebuild expires the "
+                           f"proof — to get one, an installation from published images pulls a "
+                           f"newer box image (`docker pull {proof.image}`), a checkout rebuilds it "
+                           f"from its own source (`make build`, which runs `docker compose "
+                           f"--env-file .env.compose --profile build up -d --build`), and an "
+                           f"image of your own carries one only when it is built on the box's "
+                           f"base image")
             if proof.findings is None:
                 out.append("  advisory findings were not recorded for this proof — "
                            "re-prove to record them")
