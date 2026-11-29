@@ -90,8 +90,9 @@ PINNED = {
     "beeverforge/plugins.py": ["openfactory-adapters", "openfactory.adapters"],
     "beeverforge/runtime/temporal/__init__.py": ["openfactory-", "openfactory-jobs"],
     "beeverforge/runtime/temporal/schedule.py": [
-        "openfactory-card-questions", "openfactory-okf-refresh", "openfactory-poller",
-        "openfactory-preview-reaper", "openfactory-product-sweep", "openfactory-techlead-watch"],
+        "openfactory-card-questions", "openfactory-jobs", "openfactory-jobs",
+        "openfactory-okf-refresh", "openfactory-poller", "openfactory-preview-reaper",
+        "openfactory-product-sweep", "openfactory-techlead-watch"],
     "beeverforge/certify/pack.schema.json": ["openfactory.certify/1"],
     "beeverforge/org_defaults/floor.yaml": [".openfactory/**"],
     "docker/cli.Dockerfile": ["./openfactory", "openfactory"],
