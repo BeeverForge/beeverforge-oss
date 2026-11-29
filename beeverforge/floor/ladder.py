@@ -454,7 +454,13 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
                          f"this page was served by build {build.get('stamp') or '?'}; the {other} "
                          f"is running a different one, so nothing here can be trusted",
                          kind="unknown",
-                         cmd="docker compose --env-file .env.compose up -d --build"))
+                         # AN INSTALLATION'S COMMANDS (#57): it has no `docker/` to build from. The
+                         # page is served from a container and cannot tell which it is speaking to,
+                         # so the checkout's rebuild is said beside it, as the checkout's.
+                         cmd="docker compose --env-file .env.compose pull && "
+                             "docker compose --env-file .env.compose up -d",
+                         detail="from a checkout, rebuild from its own source instead: "
+                                "docker compose --env-file .env.compose up -d --build"))
 
     # ── 3. the engine is not answering ──────────────────────────────────────────────────────────
     if inputs.connected is False:
