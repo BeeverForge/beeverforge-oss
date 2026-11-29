@@ -111,11 +111,13 @@ SETUP, AGENT, UNPLACED = "setup", "agent", "unplaced"
 
 #: A card's branch checked out in another working tree (#623): git's two wordings (2.34.1 "is
 #: already checked out at", 2.43.0 "is already used by worktree at", measured 2026-10-17), and the
-#: worktree box's own sentence (`branch_held`). One pattern, read by the rule below AND by
+#: worktree box's own sentences (`branch_held`, and `branch_mid_operation` for a branch
+#: mid-rebase or mid-bisect elsewhere, #54). One pattern, read by the rule below AND by
 #: `remedy_for`, so the class and the sentence the park says cannot disagree.
 _BRANCH_HELD = re.compile(
     r"is already (?:checked out at|used by worktree at)|"
-    r"is checked out in (?:another working tree|your repository)", re.I)
+    r"is (?:checked out|being rebased|being bisected) in (?:another working tree|your repository)",
+    re.I)
 
 
 def _throttled(status_429: str) -> re.Pattern[str]:
