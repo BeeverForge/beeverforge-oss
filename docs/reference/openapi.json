@@ -748,7 +748,7 @@
     "/api/v1/board/{project}": {
       "get": {
         "summary": "Board View",
-        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.",
+        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.\n\nEACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its\nbacklog (`column_view`), so a screen never reads a stage out of a name.",
         "operationId": "board_view_api_v1_board__project__get",
         "parameters": [
           {
@@ -808,7 +808,7 @@
     "/api/board/{project}": {
       "get": {
         "summary": "Board View",
-        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.",
+        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.\n\nEACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its\nbacklog (`column_view`), so a screen never reads a stage out of a name.",
         "operationId": "board_view_api_board__project__get",
         "deprecated": true,
         "parameters": [
@@ -4955,6 +4955,42 @@
             ],
             "title": "Columns"
           },
+          "column_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Keys"
+          },
+          "pickup_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Column"
+          },
+          "backlog_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backlog Column"
+          },
           "cards": {
             "anyOf": [
               {
@@ -5018,7 +5054,7 @@
         "additionalProperties": true,
         "type": "object",
         "title": "BoardRead",
-        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read."
+        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is."
       },
       "BudgetRead": {
         "properties": {

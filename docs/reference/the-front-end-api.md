@@ -204,6 +204,15 @@ python -m beeverforge.api.openapi
 
 writes it again.
 
+**A board's columns.** `GET /api/v1/board/{project}` names the columns as the board spells them,
+and a name does not say what a column is for: every project may call its stages what it likes. Read
+`column_keys`, one stage per column in the same order (`backlog`, `todo`, `in_progress`,
+`in_review`, `needs_review`, `needs_action`, `done`, or `""` for a column mapped to no stage). A
+person may open a card in, or move one to, a column keyed `backlog` or `todo`
+(`card_create`, `card_move`); every other column is refused. `pickup_column` is the column work is
+picked up from, which may be none of `columns` on a project that is not set up, and
+`backlog_column` is `null` on a board that has no backlog.
+
 **The deliberately unversioned reads.** These JSON reads are not under `/api/v1/` and declare no
 model, each for the reason it gives; `tests/test_the_api_is_versioned.py` fails when a JSON read
 under `/api/` is neither typed nor named here, and when a read named here has been typed since.

@@ -267,10 +267,19 @@ class PullRequestDetail(ReadModel):
 
 
 class BoardRead(ReadModel):
-    """`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read."""
+    """`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.
+
+    `column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,
+    `in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `""` for a column the
+    project maps to no stage. `pickup_column` is the column work is picked up from, which a
+    misconfigured board may not have. `backlog_column` is the column of a card nobody queued, and
+    `None` on a board that has none. All three are `None` wherever `columns` is."""
 
     project: str | None = None
     columns: list[str] | None = None
+    column_keys: list[str] | None = None
+    pickup_column: str | None = None
+    backlog_column: str | None = None
     cards: list[BoardCard] | None = None
     poll_seconds: Number | None = None
     board: bool | None = None

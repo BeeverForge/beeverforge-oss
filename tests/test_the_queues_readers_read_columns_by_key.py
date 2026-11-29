@@ -395,9 +395,8 @@ def test_and_triage_and_the_stage_read_it_as_a_park(site, jira):
     deployment gave `needs_action` reads as `needs_action`, not as `needs_review`, whose default
     name yields to it. Before the fix it read `needs_review`, so what reads a column through
     `stage_key` (the card's lifecycle in `lifecycle/ports.py`, `card_move`, the doctor's
-    `board_stages`) took the park for the review wait. The panel is not one of them: it matches
-    its column notes by name (`_BCOL` in `api/panel.html`), because the board view carries no
-    column keys, so this fix does not change how the panel draws that column."""
+    `board_stages`) took the park for the review wait. The panel reads it too since #229, through
+    the board view's `column_keys` (`test_the_board_view_says_which_stage_each_column_is.py`)."""
     from beeverforge.adapters.board.base import stage_key
 
     site.put("DAR-1", "Needs Review")
