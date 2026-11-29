@@ -58,10 +58,11 @@ MUTATIONS = [
 
     ("a deployment running on tickets alone gets an empty board to drag on instead of being told "
      "there is none", APP,
+     # re-pinned for #229: the answer carries the column fields too
      '        return {"project": proj.name, "columns": None, "cards": None, "poll_seconds": None,\n'
-     '                "board": False, "card": None}',
+     '                "board": False, "card": None, **column_view(proj, None, None)}',
      '        return {"project": proj.name, "columns": [], "cards": [], "poll_seconds": None,\n'
-     '                "board": True, "card": None}', SLICE),
+     '                "board": True, "card": None, **column_view(proj, None, None)}', SLICE),
 
     ("a project this deployment does not have is a 500 that reads as 'the panel is broken', for "
      "what is only a stale bookmark", APP,

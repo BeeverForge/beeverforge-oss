@@ -425,6 +425,47 @@ def stage_option(board) -> str:
     return named.strip() if isinstance(named, str) else ""
 
 
+def column_view(project, board, names: list[str] | None) -> dict:
+    """What each of `board`'s columns IS, beside what it is called (#229): `column_keys`, the stage
+    of each of `names` in their order; `pickup_column`, the one the poller takes work from; and
+    `backlog_column`, the one a card nobody queued sits in. For a read that draws or describes a
+    board: the panel's route and the product role's board file ask it here.
+
+    A NAME DOES NOT SAY THE STAGE. A deployment calls its columns what it likes, so a surface that
+    read a stage out of a name drew a park called "Needs Review" as the review wait (#229), and one
+    that offered the platform's `TO-DO` on an Azure board saying `To Do` had `card_create` refuse
+    the card.
+
+    EACH ANSWER IS THE ONE THE FACTORY ACTS ON. `stage_key` is what the card's gates read. The
+    pickup column is the poller's own expression (`activities.scan_projects`), `pickup_status`
+    first, so it may name a column the board does not have, which is then in none of `names`.
+    `backlog_column` is only ever one of `names`, and `None` when the board has none (Azure's Basic
+    process).
+
+    ALL `None` WHEN THE COLUMNS COULD NOT BE READ: *could not look* is not *there is no backlog*."""
+    if names is None:
+        return {"column_keys": None, "pickup_column": None, "backlog_column": None}
+    return {
+        "column_keys": [stage_key(board, name) for name in names],
+        "pickup_column": _polled_column(project, board),
+        "backlog_column": stage_column(board, "backlog", existing=True, names=names) or None,
+    }
+
+
+def _polled_column(project, board) -> str | None:
+    """The column the poller reads for this project, or `None` when the board would not say."""
+    declared = project.tracker.options.get("pickup_status")
+    if declared:
+        return declared
+    try:
+        said = board.pickup_column()
+    except Exception as exc:  # noqa: BLE001 — a board that cannot say is not a traceback
+        log.warning("could not ask %s which column work is picked up from (%s)",
+                    type(board).__name__, str(exc)[:200])
+        return None
+    return said if isinstance(said, str) and said else None
+
+
 @dataclass(frozen=True)
 class Intake:
     """Where a card the tracker creates is born on its board, before anybody places it (#536).

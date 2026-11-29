@@ -2165,9 +2165,12 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
     factory delivers, so the open cards alone left Done empty; the recent cards closed as delivered
     are read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the
     closed card's controls and moves through the same `card_move` as any other.
+
+    EACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its
+    backlog (`column_view`), so a screen never reads a stage out of a name.
     """
     from beeverforge.adapters.board import build_board
-    from beeverforge.adapters.board.base import Watchable
+    from beeverforge.adapters.board.base import Watchable, column_view
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
 
@@ -2179,7 +2182,7 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
         # A DEPLOYMENT CAN RUN ON TICKETS ALONE, which is a first-class answer on this axis and not
         # an error: the page says so instead of showing an empty board somebody will try to drag on.
         return {"project": proj.name, "columns": None, "cards": None, "poll_seconds": None,
-                "board": False, "card": None}
+                "board": False, "card": None, **column_view(proj, None, None)}
 
     # THE PLACEMENT FIRST: a GitHub row learns the column names from the read that places the
     # cards, so asking for the names afterwards costs nothing (#591).
@@ -2217,6 +2220,7 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
     return {
         "project": proj.name,
         "columns": names,
+        **column_view(proj, board, names),
         "cards": cards,
         # The row's own answer, or nothing. `getattr` is not used here: the protocol is the
         # question, and `isinstance` is how a row answers it.
