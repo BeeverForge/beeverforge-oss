@@ -16,6 +16,10 @@ here — is `s1_product_builds`, asked once per process at run time, which skips
 naming what was missing. Where `TEST_REQUIRE_DOCKER` says docker is required (CI's integration
 job), neither skips: a missing daemon or an image that cannot be built fails the live tests, and
 a missing daemon fails the reaches-nothing test that shares the cheap guard.
+
+EVERY REAL-DAEMON TEST NAMES ITS IMAGES (#48). `require_images` asks the same question for any
+test's images — `docker image inspect`, then a pull only for what is missing — and skips with the
+sentence naming the one this machine cannot have, or fails with it under `TEST_REQUIRE_DOCKER`.
 """
 
 from __future__ import annotations
@@ -45,9 +49,9 @@ def _docker_and_compose() -> bool:
     WHERE `TEST_REQUIRE_DOCKER` IS SET it answers yes regardless. A `skipif` at import can only
     skip, and CI losing its daemon would then be the live tests skipping in silence; instead they
     run, and `s1_product_builds` fails them with its sentence. What is collected is the same. It is
-    also the guard of `test_a_preview_reaches_nothing_of_the_host.py`'s real-engine test, which has
-    no probe: under the switch that one runs too, and fails on docker's own error rather than
-    skipping — red, as intended, without the sentence."""
+    also the guard of `test_a_preview_reaches_nothing_of_the_host.py`'s real-engine test: under the
+    switch that one runs too, and `require_images` fails it with the sentence naming the image it
+    could not have."""
     if os.environ.get("TEST_REQUIRE_DOCKER"):
         return True
     if not shutil.which("docker"):
@@ -107,8 +111,9 @@ class TheCard:
 
 @dataclass(frozen=True)
 class Probe:
-    """Whether S1's images can be pulled and built on this daemon; if not, `why`, one sentence. And
-    the base images the probe brought, which a test that removes what its run pulled must count."""
+    """Whether a test's images can be had on this daemon (S1's: pulled and built; any other
+    real-daemon test's: pulled); if not, `why`, one sentence. And the base images the probe brought,
+    which a test that removes what its run pulled must count."""
 
     ok: bool
     why: str = ""
