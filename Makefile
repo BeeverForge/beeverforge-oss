@@ -117,7 +117,7 @@ test-ran-once: ## fail unless every collected test was started exactly once acro
 # than once. So it runs whichever it can find and refuses BY NAME when it can find neither,
 # naming both ways to fix it — the same shape the four cloud targets above use for `infra/`.
 SHELLCHECK_IMAGE := koalaman/shellcheck:stable
-SHELL_SCRIPTS := install.sh docker/install-addons.sh $(wildcard scripts/*.sh)
+SHELL_SCRIPTS := install.sh docker/install-addons.sh docker/install-node.sh $(wildcard scripts/*.sh)
 
 shellcheck-or-refuse = \
 	if command -v shellcheck >/dev/null 2>&1; then \
