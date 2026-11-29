@@ -227,8 +227,9 @@ def test_the_reader_can_tell_a_stage_from_an_image_and_a_comment_from_an_instruc
     A `FROM` inside a COMMENT is not an instruction — `test_the_sandbox_is_exempt_because_it_
     inherits_and_not_because_it_forgot` kept passing over a changed `FROM` because the comment
     above it quotes the old line. And a stage NAME is not an image: `FROM toolbox` after
-    `FROM node:20-slim AS toolbox` needs no registry at all."""
-    assert dockerfiles.froms(ROOT / "docker" / "worker.Dockerfile")[0] == ("node:20-slim", "toolbox")
+    `FROM debian:bookworm-slim AS toolbox` needs no registry at all."""
+    assert dockerfiles.froms(ROOT / "docker" / "worker.Dockerfile")[0] == (
+        "debian:bookworm-slim", "toolbox")
 
     planted = "# FROM beeverforge-python:latest\nFROM python:3.12-slim AS base\nFROM base\n"
     assert "beeverforge-python" not in dockerfiles.instructions(planted)
