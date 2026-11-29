@@ -29,8 +29,11 @@ class _Tracker:
     def get_ticket(self, ref):
         if self.card == "removed":
             raise KeyError(ref)
-        return SimpleNamespace(state="closed" if self.card == "closed" else "open",
-                               title="the parked one", raw="", id=ref)
+        closed = self.card in ("closed", "completed")
+        # "completed" is GitHub's default close, what a person closing a card by hand gets
+        return SimpleNamespace(state="closed" if closed else "open",
+                               state_reason="completed" if self.card == "completed" else "",
+                               title="the parked one", raw="", id=ref, labels=[])
 
     def set_state(self, ref, state, reason=None, **_kw):
         self.states.append((ref, state))
@@ -68,7 +71,7 @@ def _skip():
     return asyncio.run(catalog._skip(project="p", issue="87", by=BY))
 
 
-@pytest.mark.parametrize("card", ["removed", "closed"])
+@pytest.mark.parametrize("card", ["removed", "closed", "completed"])
 def test_a_card_that_left_the_board_is_skipped_and_nothing_is_moved_on_it(world, card):
     tracker, signalled = world(card)
     out = _skip()
@@ -137,3 +140,22 @@ def test_stop_still_refuses_a_waiting_job_whose_card_is_on_the_board(world, monk
     monkeypatch.setattr(catalog, "_connected", connected)
     out = asyncio.run(catalog._stop(by=BY, project="p", issue="87"))
     assert not out.ok and out.code == actions.CONFLICT and terminated == []
+
+
+def test_after_a_move_to_the_local_board_the_card_it_does_not_hold_is_skipped(world, monkeypatch,
+                                                                              tmp_path):
+    """The case the issue reports: the project moved to the local board while a job was parked on
+    a GitHub card the local board never held. The real local tracker answers it as absent."""
+    from beeverforge.adapters.tracker.local import LocalTracker
+
+    _tracker, signalled = world("open")
+    local = LocalTracker("p", db_path=tmp_path / "board.db")
+    monkeypatch.setattr(catalog, "_board_pair",
+                        lambda name: (SimpleNamespace(name="p"), local, None, None))
+    issue = "BeeverForge/openfactory-core#776"
+
+    out = asyncio.run(catalog._skip(project="p", issue=issue, by=BY))
+
+    assert out.ok, out.message
+    assert signalled == [("p", issue, "skip")]
+    assert "not on the board" in out.message
