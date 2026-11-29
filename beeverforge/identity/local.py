@@ -332,16 +332,23 @@ def closes_the_door(held: Mapping[str, object], *, refused: Collection[str] = ()
     withheld = withheld_logins(held) if withheld is None else withheld
     if refused or withheld:
         return True
-    return any(str(held.get(name, "") or "").strip() for name in CLOSING_ENVS)
+    return any(_is_set(held, name) for name in CLOSING_ENVS)
 
 
 def withheld_logins(held: Mapping[str, object]) -> dict[str, str]:
     """`{old: new}` for each login this process withheld under its OpenFactory 0.7 name
     (`former_names.withheld()`) whose `BEEVERFORGE_*` name `held` does not answer — names only.
-    One whose new name is set was never going to be read, carried or not, and closes nothing."""
+    One whose new name is set was never going to be read, carried or not, and closes nothing.
+    A BLANK VALUE IS NOT SET (the compose file's empty row): it cancels no withheld login, by the
+    rule the door reads every closing variable with (`_is_set`)."""
     renamed = {old: former_names.PREFIX + old[len(former_names.FORMER_PREFIX):]
                for old in former_names.withheld()}
-    return {old: new for old, new in renamed.items() if new not in held}
+    return {old: new for old, new in renamed.items() if not _is_set(held, new)}
+
+
+def _is_set(held: Mapping[str, object], name: str) -> bool:
+    """Whether `held` sets `name` to a value: a blank or whitespace-only one is not set."""
+    return bool(str(held.get(name, "") or "").strip())
 
 
 def _refusal_sentence(refused: list[str]) -> str:

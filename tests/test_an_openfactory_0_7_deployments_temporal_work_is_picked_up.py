@@ -504,6 +504,24 @@ def test_an_upgrade_in_place_polls_both_queues(engine, boot):
     assert boot() == sorted([TASK_QUEUE, FORMER_TASK_QUEUE])
 
 
+def test_a_disabled_registered_projects_0_7_schedules_are_this_deployments(engine, boot,
+                                                                            caplog):
+    """Disabled is still registered: its 0.7 schedules are this deployment's, so with no
+    neighbour they are retired with the global ones and the former queue is polled."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
+
+    ProjectRegistry().set_enabled(PROJECT, False)
+
+    with caplog.at_level(logging.WARNING, logger="beeverforge.schedule"):
+        queues = boot(schedules=True)
+
+    assert queues == sorted([TASK_QUEUE, FORMER_TASK_QUEUE])
+    assert FORMER_IDS | FORMER_PER_PROJECT <= engine.deleted, sorted(engine.deleted)
+    assert NOT_FORMER <= engine.existing
+    assert not _neighbour_warnings(caplog), caplog.text
+
+
 def test_a_neighbours_0_7_schedules_and_the_global_ones_are_left_and_one_warning_names_them(
         engine, caplog):
     engine.existing |= FORMER_GONE_PROJECT

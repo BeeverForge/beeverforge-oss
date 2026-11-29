@@ -79,7 +79,7 @@ _IGNORED: set[str] = set()
 NEVER_CARRIED = tuple(sorted(FORMER_PREFIX + name[len(PREFIX):] for name in CLOSING_ENVS))
 
 #: The logins withheld (`NEVER_CARRIED`) from this process's environment by `carry_over`, and
-#: those `warn` said. Bounded by that list.
+#: only those: `warn` says a login and records nothing. Bounded by that list.
 _WITHHELD: set[str] = set()
 
 
@@ -159,7 +159,7 @@ def found() -> tuple[str, ...]:
     logins are `withheld()`'s) — for the doctor's
     list of former names still in use. Every entry calls `warn` after `carry_over`, and
     `carry_over` has removed them from the environment by then, so this is where they are left."""
-    return tuple(sorted(_REPORTED - _WITHHELD))
+    return tuple(sorted(_REPORTED.difference(NEVER_CARRIED)))
 
 
 def ignored() -> tuple[str, ...]:
@@ -193,8 +193,9 @@ def warn(done: CarriedOver, logger: logging.Logger | None = None) -> None:
         return
     _REPORTED.update(new.carried + new.ignored)
     _IGNORED.update(new.ignored)
+    # SAID, NOT RECORDED: only `carry_over` on this process's environment records a withheld
+    # login (`_withhold`); a mapping of its own, said here, closes no panel.
     _REPORTED.update(new.withheld)
-    _WITHHELD.update(new.withheld)
     from beeverforge.observability import logs
 
     if logs.structured():

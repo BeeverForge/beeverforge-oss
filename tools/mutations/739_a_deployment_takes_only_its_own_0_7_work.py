@@ -5,7 +5,8 @@ Each row takes one check away: which 0.7 schedules are this deployment's, what a
 engine keeps, what a decision that could not be made does, that the worker follows the one
 decision, that every login that closes the panel is never read under its 0.7 name and is said as
 such, and that a login withheld so keeps the panel closed until its new name is set — for the panel,
-the readiness report and the last person's revocation alike, recorded where it is withheld.
+the readiness report and the last person's revocation alike, a blank new name counting as not
+set in each, recorded where it is withheld and only there.
 """
 
 TEST = TEMPORAL = "tests/test_an_openfactory_0_7_deployments_temporal_work_is_picked_up.py"
@@ -87,8 +88,12 @@ MUTATIONS = [
      "        parts += _withheld_parts(self.withheld)\n",
      "        pass\n", ENVIRONMENT),
 
-    ("`warn` forgets the logins it said were withheld", FORMER_NAMES,
-     "    _WITHHELD.update(new.withheld)\n", "", ENVIRONMENT),
+    ("`warn` records a mapping of its own's logins as this process's", FORMER_NAMES,
+     "    _REPORTED.update(new.withheld)\n",
+     "    _REPORTED.update(new.withheld)\n    _WITHHELD.update(new.withheld)\n", ENVIRONMENT),
+
+    ("`warn` says a withheld login again each time it is carried", FORMER_NAMES,
+     "    _REPORTED.update(new.withheld)\n", "", ENVIRONMENT),
 
     ("the doctor lists no withheld login", IN_USE,
      "            for name in sorted(set(withheld))]\n", "            for name in ()]\n", DOCTOR),
@@ -98,7 +103,7 @@ MUTATIONS = [
      "    logins = []\n", DOCTOR),
 
     ("a withheld login is listed as a rename too", FORMER_NAMES,
-     "    return tuple(sorted(_REPORTED - _WITHHELD))\n",
+     "    return tuple(sorted(_REPORTED.difference(NEVER_CARRIED)))\n",
      "    return tuple(sorted(_REPORTED))\n", DOCTOR),
 
     ("only the panel's and the product's logins are withheld, not the board's", FORMER_NAMES,
@@ -123,8 +128,21 @@ MUTATIONS = [
      "        store = sorted(self._refused)\n", ENVIRONMENT),
 
     ("a withheld login closes the panel although its new name is set", LOCAL,
-     "    return {old: new for old, new in renamed.items() if new not in held}\n",
+     "    return {old: new for old, new in renamed.items() if not _is_set(held, new)}\n",
      "    return dict(renamed)\n", ENVIRONMENT),
+
+    # ── a blank new name is not set, wherever the door's rule is asked ──
+    ("a blank new name cancels the login withheld under its 0.7 name", LOCAL,
+     "    return {old: new for old, new in renamed.items() if not _is_set(held, new)}\n",
+     "    return {old: new for old, new in renamed.items() if new not in held}\n", REPORT),
+
+    ("a blank new name is read as a closing variable that is set", LOCAL,
+     '    return bool(str(held.get(name, "") or "").strip())\n',
+     "    return name in held\n", REPORT),
+
+    ("the readiness report holds a blank value", READINESS,
+     '        if str(value or "").strip():\n            out[name] = str(value)\n',
+     "        if value is not None:\n            out[name] = str(value)\n", REPORT),
 
     # ── everyone who asks whether the panel is open asks the door's one rule ──
     ("the door's rule forgets the withheld logins", LOCAL,

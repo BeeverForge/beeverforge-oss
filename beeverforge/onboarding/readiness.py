@@ -489,13 +489,15 @@ def _self_check(report: Report) -> None:
 def _held(env: Mapping[str, object], stored: Callable[[str], object],
           names: Iterable[str]) -> dict[str, str]:
     """`{name: value}` for each of `names` this report's environment or the credential store
-    answers — the mapping the panel's own door is asked with (`identity.local.closes_the_door`)."""
+    answers — the mapping the panel's own door is asked with (`identity.local.closes_the_door`).
+    A BLANK VALUE IS NOT HELD, as the credential store drops one: a withheld login beside a blank
+    new name keeps the panel closed here as it does on the panel itself (#739)."""
     out: dict[str, str] = {}
     for name in names:
         value = env.get(name)
         if not str(value or "").strip():
             value = stored(name) or value
-        if value is not None:
+        if str(value or "").strip():
             out[name] = str(value)
     return out
 

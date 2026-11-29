@@ -337,10 +337,6 @@ THROUGH_A_MAPPING: dict[tuple[str, str], str] = {
         "the same two mappings as `_pool_in`",
     ("beeverforge/identity/local.py", "identify"):
         "`self._env` is the store's snapshot (`held(CLOSING_ENVS)`), or a mapping a caller hands in",
-    ("beeverforge/identity/local.py", "closes_the_door"):
-        "the door's one rule (#739), handed the store's snapshot by `open_to_everyone` and the "
-        "revocation (`held(CLOSING_ENVS)`), and by the readiness report the mapping `_held` builds "
-        "from the environment it measured and the store beside it",
     ("beeverforge/identity/oidc.py", "get"):
         "`Settings.from_env` reads the mapping `_environment()` builds, whose client secret is the "
         "store's (`held`)",

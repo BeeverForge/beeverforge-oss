@@ -91,7 +91,7 @@ MUTATIONS = [
 
     ("the process forgets which environment names it found", FORMER_NAMES,
      # RE-PINNED 2026-11-28 (#739): the withheld logins are not among the names found
-     "    return tuple(sorted(_REPORTED - _WITHHELD))\n", "    return ()\n", TEST),
+     "    return tuple(sorted(_REPORTED.difference(NEVER_CARRIED)))\n", "    return ()\n", TEST),
 
     ("the probe reads no environment names", IN_USE,
      "environment=former_names.found()", "environment=()", TEST),

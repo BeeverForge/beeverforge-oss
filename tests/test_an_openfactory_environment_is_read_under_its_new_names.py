@@ -162,7 +162,6 @@ def test_the_warning_names_the_withheld_logins_and_what_to_set_and_no_value(capl
         assert f"BEEVERFORGE_{old[len('OPENFACTORY_'):]}" in line, f"no name to set for {old}"
     assert "not read" in line and "OPENFACTORY_SANDBOX" in line
     assert not [old for old, value in LOGINS.items() if value in line], "a login's value was said"
-    assert former_names.withheld() == tuple(sorted(LOGINS))
 
 
 def test_every_login_that_closes_the_panel_is_withheld_under_its_0_7_name():
@@ -286,6 +285,35 @@ def test_a_mapping_of_its_own_carried_records_no_login_this_process_withheld():
 
     assert done.withheld == ("OPENFACTORY_PANEL_TOKEN",) and env == {}
     assert former_names.withheld() == ()
+
+
+class _NobodyRegistered:
+    """A people store that answers, and holds nobody: a new install's."""
+
+    def has_people(self) -> bool:
+        return False
+
+
+def test_saying_a_mapping_of_its_own_records_no_login_and_leaves_the_panel_as_it_was(
+        monkeypatch, caplog):
+    """Only `carry_over` on this process's environment records a withheld login. `warn` says what
+    a carry did, each login once, and records nothing: saying a measurement closes no panel."""
+    from beeverforge.identity.local import CLOSING_ENVS, LocalIdentity
+
+    _absent(monkeypatch, "BEEVERFORGE_IDENTITY", *CLOSING_ENVS,
+            *("OPENFACTORY_" + n[len("BEEVERFORGE_"):] for n in CLOSING_ENVS))
+    assert LocalIdentity(store=_NobodyRegistered()).open_to_everyone() is True
+
+    with caplog.at_level(logging.WARNING, logger="beeverforge.environment"):
+        former_names.warn(former_names.carry_over(dict(LOGINS)))
+        former_names.warn(former_names.carry_over(dict(LOGINS)))
+
+    said = [r.getMessage() for r in caplog.records if r.name == "beeverforge.environment"]
+    assert len(said) == 1 and all(old in said[0] for old in LOGINS), said
+    assert former_names.withheld() == () and former_names.found() == ()
+    provider = LocalIdentity(store=_NobodyRegistered())
+    assert provider.open_to_everyone() is True, "saying a mapping of its own closed the panel"
+    assert provider.misconfiguration() == ""
 
 
 def test_a_withheld_login_admits_nobody_not_even_another_login_that_is_set(monkeypatch):
