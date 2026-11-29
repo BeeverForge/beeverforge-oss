@@ -50,7 +50,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from beeverforge import namespace
+from beeverforge import gitowner, namespace
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.adapters.sandbox.timeouts import TIMEOUT_MARKER, timed_out
 from beeverforge.observability.job_record import record_one_pass
@@ -266,6 +266,10 @@ class Proof:
     #: (proven with zero findings recorded).
     findings: list[Finding] | None = field(default_factory=list)
     at: str = ""
+    #: WHY THIS PROOF NO LONGER DESCRIBES THE BOX, said by whoever changed it (#569): the project's
+    #: `box.image` was set to another. Empty = nothing says so. A new proof is a new record, so it
+    #: clears itself.
+    stale: str = ""
 
     def failures(self) -> list[Finding]:
         """What makes this proof not ok — and therefore what holds a pickup.
@@ -404,6 +408,9 @@ class Probes:
     #: gates through `run_in_box`/`run_streaming` with the box's default. A separate entry rather
     #: than a widened `run_in_box`, so every single-argument test double stays valid.
     run_gate: Callable[[str, int, Callable[[str], None] | None], tuple[int, str]] | None = None
+    #: What the box's start raised, whole, or None when it started: a repository that cannot be
+    #: reached as its owner is reported by its own cause and remedy.
+    box_start_exception: Callable[[], Exception | None] = lambda: None
 
 
 def component_gates(manifest) -> dict[str, str]:
@@ -589,6 +596,19 @@ def _variant_remedy(variant: str, image: tuple[str, str, str]) -> str:
         f"the toolbox was built on {have_os} and the box runs {want_os}. Build the worker image "
         f"on {want_os} — a toolbox assembled on a developer's machine cannot be mounted into a "
         "Linux container"
+    )
+
+
+def _box_did_not_start(p: Probes, out: str) -> Finding:
+    refused = p.box_start_exception()
+    if isinstance(refused, gitowner.Refused):
+        return Finding("box", False, refused.reason,
+                       refused.remedy or "the words above are the whole reason; no remedy is known")
+    return Finding(
+        "box", False, _tail(out) or "the box did not start",
+        "this is the container itself, before any of your commands ran — a name collision "
+        "with a leftover container, an image that cannot keep alive, or a daemon that refused "
+        "the run. `docker ps -a` and remove anything named beeverforge-<project>-*",
     )
 
 
@@ -787,12 +807,7 @@ def prove(project: str, image: str, p: Probes, *,
     # run reported itself as a failing `setup:`, with a remedy about private package feeds.
     rc, out = p.run_in_box("true")
     if rc != 0:
-        proof.findings.append(Finding(
-            "box", False, _tail(out) or "the box did not start",
-            "this is the container itself, before any of your commands ran — a name collision "
-            "with a leftover container, an image that cannot keep alive, or a daemon that refused "
-            "the run. `docker ps -a` and remove anything named beeverforge-<project>-*",
-        ))
+        proof.findings.append(_box_did_not_start(p, out))
         return proof
     proof.findings.append(Finding("box", True, "the box starts and runs commands"))
 
@@ -1210,7 +1225,7 @@ def save(proof: Proof, *, root: Path | None = None) -> Path | None:
             "project": proof.project, "image": proof.image, "ok": proof.ok,
             "digest": proof.digest, "toolbox": proof.toolbox,
             "commands_hash": proof.commands_hash, "at": proof.at,
-            "toolchain": proof.toolchain,
+            "toolchain": proof.toolchain, "stale": proof.stale,
         }
         if proof.findings is not None:
             doc["findings"] = [f.to_dict() for f in proof.findings]
@@ -1248,7 +1263,31 @@ def load(project: str, *, root: Path | None = None) -> Proof | None:
                  ok=bool(data.get("ok")), digest=data.get("digest", ""),
                  toolbox=data.get("toolbox", ""),
                  commands_hash=data.get("commands_hash", ""), at=data.get("at", ""),
-                 toolchain=data.get("toolchain", ""), findings=findings)
+                 toolchain=data.get("toolchain", ""), findings=findings,
+                 stale=str(data.get("stale", "") or ""))
+
+
+def mark_stale(project: str, why: str, *, root: Path | None = None) -> int:
+    """Say, on every recorded proof of `project` (its own and each foreign repository's), that it
+    no longer describes the box — so the gate holds with `why` and the worker proves again (#569).
+
+    NEVER RAISES, and counts the proofs it marked: the image is already written when this runs, and
+    an unwritable proofs directory must not turn a saved setting into a refusal. `save` says why a
+    proof could not be written."""
+    folder = root or _proof_dir()
+    try:
+        names = [project] + sorted(p.stem for p in folder.glob(f"{project}--*.json"))
+    except OSError as exc:
+        log.warning("could not list the proofs of %s to mark them stale (%s)", project, exc)
+        return 0
+    marked = 0
+    for name in names:
+        proof = load(name, root=root)
+        if proof is None or proof.stale == why:
+            continue
+        proof.stale = why
+        marked += 1 if save(proof, root=root) else 0
+    return marked
 
 
 # ── one project's proof, asked: the `box_prove` row's work (#237, ADR-0039) ─────────────────────
@@ -1295,6 +1334,8 @@ class Here:
 
     project: object
     record: Callable[[Proof], Path | None]
+    #: The name the command was given — the registry's key, which is not always `project.name`.
+    name: str = ""
 
 
 #: Set only by `beeverforge box prove`, around the row. WHERE A PROOF RUNS IS NOT A TRANSPORT'S
@@ -1305,9 +1346,11 @@ _HERE: ContextVar[Here | None] = ContextVar("box_prove_here", default=None)
 
 
 @contextmanager
-def proving_here(project, *, record: Callable[[Proof], Path | None]):
-    """Every `box_prove` asked in this context is proven in this process, of `project`."""
-    token = _HERE.set(Here(project=project, record=record))
+def proving_here(project, *, record: Callable[[Proof], Path | None], name: str = ""):
+    """Every `box_prove` asked in this context is proven in this process, of `project` — asked
+    under `name`, the registry key the command was given (the project's own name when omitted)."""
+    token = _HERE.set(Here(project=project, record=record,
+                           name=name or getattr(project, "name", "")))
     try:
         yield
     finally:
@@ -1330,10 +1373,13 @@ def _tell(kind: str, text: str) -> None:
         log.warning("a proof's progress could not be told (%s)", exc)
 
 
-def workflow_id(key: str, ref: str = "") -> str:
-    """The id one proof runs under on the worker: one flight per key and ref, so a second ask
-    while it runs joins it. HASHED, never truncated or spelled: a ref is a branch somebody typed."""
-    return "box-prove-" + hashlib.sha256(f"{key}\n{ref}".encode()).hexdigest()
+def workflow_id(key: str, ref: str = "", image: str = "", sandbox: str = "") -> str:
+    """The id one proof runs under on the worker: one flight per key, ref, image and box, so a
+    second ask for the same thing while it runs joins it — and an ask for another image or box
+    never joins a proof that measures something else. HASHED, never truncated or spelled: a ref is
+    a branch somebody typed."""
+    return "box-prove-" + hashlib.sha256(
+        f"{key}\n{ref}\n{image}\n{sandbox}".encode()).hexdigest()
 
 
 def document(proof: Proof) -> dict:
@@ -1593,7 +1639,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         # (adversarial review, 2026-08-13). `key=None` keeps the default slot, byte for byte.
         repo = repo_path if repo_path is not None else resolve_repo_path(project, cache_key=key)
         manifest = manifest if manifest is not None else load_manifest(project, repo_root=repo)
-        start_error = ""
+        start_error, start_exception = "", None
         # THE REGISTRY'S `box:` KNOBS ARE FORWARDED, from the one function `build_runner` uses
         # (`factory.box_knobs`, #191). This call once passed none of them, so the proof box had the
         # default network, no cache volume, no `box.env` (measured by the onboard fact-finding pass,
@@ -1809,7 +1855,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
                 repo_path=repo, base_branch=manifest.base_branch,
                 branch=f"{namespace.BRANCH_PREFIX}/box-prove-{_prove_slug(subject)}")
         except Exception as exc:  # noqa: BLE001 — an unstartable box IS the finding, not a crash
-            start_error = str(exc)[:300]
+            start_error, start_exception = str(exc)[:300], exc
             log.info("the box could not be started for the proof (%s)", start_error)
 
         # A COMMAND ALREADY RUNNING WHEN THE ENGINE GAVE UP is ended by the box's own stop, then
@@ -1873,6 +1919,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
             # for `prove`, and read as the harness refusing by `box answer`.
             box_start_error=lambda: (start_error or "unknown reason") if workspace is None else "",
             inlined_documents=_inlined_documents,
+            box_start_exception=lambda: start_exception,
         )
     finally:
         finished.set()
@@ -1938,6 +1985,15 @@ def _toolchain_of(image: str) -> str:
     return (p.stdout or "").strip() if p.returncode == 0 else ""
 
 
+class Expired(str):
+    """A hold sentence that says a PASSING proof no longer describes the world (#614).
+
+    A `str` so every reader of a hold — the announcement, the panel, the log — takes it as the
+    sentence it is; a class so the worker can tell this hold from the others without parsing prose.
+    Only an expiry is something a proof can clear: a box never proven, a proof that FAILED and a
+    manifest not yet merged each need a person, and proving again would measure the same fault."""
+
+
 def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str | None,
                       run_it: str, machine: str = "") -> str | None:
     """Whether the recorded proof still describes the world, and which fact moved if not.
@@ -1950,8 +2006,8 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
     # as a rebuilt one. Empty on either side is "cannot say", which is not a verdict — every other
     # freshness check below still applies.
     if machine and proof.toolchain and machine != proof.toolchain:
-        return (f"the harness changed ({proof.toolchain} → {machine}), so the box is no longer "
-                f"the one that was proven — {run_it}")
+        return Expired(f"the harness changed ({proof.toolchain} → {machine}), so the box is no "
+                       f"longer the one that was proven — {run_it}")
     # THE TOOLBOX IS AN IMAGE-SIDE FACT, and a proof taken against no image never recorded one
     # (review of #105). Reading the worker's stamp against an empty field made a host proof report
     # a toolbox change on every tick — and `box prove`, the remedy in that very sentence, wrote the
@@ -1959,8 +2015,8 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
     # module's own comments keep warning about. Reachable wherever a gating process has a populated
     # volume AND the declaration is set, which a compose worker that says so by hand is.
     if proof.image and variant and proof.toolbox != variant:
-        return (f"the harness toolbox changed ({proof.toolbox or 'none'} → {variant}), "
-                f"so the box is no longer the one that was proven — {run_it}")
+        return Expired(f"the harness toolbox changed ({proof.toolbox or 'none'} → {variant}), "
+                       f"so the box is no longer the one that was proven — {run_it}")
     if proof.image and not variant and proof.toolbox:
         # I CANNOT READ MY OWN TOOLBOX ≠ THE TOOLBOX CHANGED. The three-state rule this codebase
         # keeps paying for, one seam further in. The PANEL runs without the toolbox volume
@@ -1984,8 +2040,8 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
                  "`setup:`/`validate:` from a measurement this process could not make",
                  proof.commands_hash)
     elif proof.commands_hash != commands:
-        return (f"this project's `setup:` or `validate:` changed since the box was proven — "
-                f"{run_it}")
+        return Expired(f"this project's `setup:` or `validate:` changed since the box was proven "
+                       f"— {run_it}")
     if proof.digest != digest:
         # A REBUILD IS NOT A CHANGE, and on the free deployment it is the common case. A compose
         # install BUILDS its box image, so it has no registry digest and this compares the content
@@ -2010,8 +2066,8 @@ def _freshness_reason(proof: Proof, *, digest: str, variant: str, commands: str 
             proof.digest = digest
             save(proof)
             return None
-        return (f"the image {proof.image} changed ({proof.digest[:19]}… → {digest[:19]}…) — "
-                f"{run_it}")
+        return Expired(f"the image {proof.image} changed ({proof.digest[:19]}… → "
+                       f"{digest[:19]}…) — {run_it}")
     return None
 
 
@@ -2060,6 +2116,29 @@ def foreign_proofs_recorded(project: str, *, root: Path | None = None) -> bool:
     except OSError as exc:
         log.warning("could not list the proof directory for %s (%s)", project, exc)
         return False
+
+
+def _the_failure_said(proof: Proof, run_it: str) -> str:
+    """The hold of a proof that FAILED, in the proof's own words: the first thing it found wrong,
+    with that finding's remedy (#614). The worker proves an expired box itself, so the person who
+    reads this did not run the proof and has nothing else to go on — "run it again" would send them
+    to measure what the worker just measured.
+
+    ONE LINE, REDACTED: a finding's message may carry the tail of the client's own output, and this
+    sentence goes to a channel."""
+    from beeverforge.runtime.boxed_job import redact
+
+    def line(text: str) -> str:
+        first = (text or "").strip().splitlines()
+        return redact(first[0].strip())[:200] if first else ""
+
+    failures = proof.failures()
+    if not failures:
+        return f"the last box proof FAILED — {run_it}"
+    first = failures[0]
+    what = f"{first.check}: {line(first.message)}" if line(first.message) else first.check
+    more = f" (and {len(failures) - 1} more)" if len(failures) > 1 else ""
+    return f"the last box proof FAILED — {what}{more} — {line(first.remedy) or run_it}"
 
 
 def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
@@ -2115,7 +2194,9 @@ def gate_reason(project, *, sandbox: str, repo: str = "") -> str | None:
         subject = f"the box for {repo}" if repo and key != name else "the box"
         return f"{subject} has never been proven — {run_it}"
     if not proof.ok:
-        return f"the last box proof FAILED — {run_it}"
+        return _the_failure_said(proof, run_it)
+    if proof.stale:
+        return Expired(f"{proof.stale} — {run_it}")
 
     try:
         from beeverforge.loader import load_manifest
@@ -2194,6 +2275,37 @@ def _hold_key(reason: str) -> str:
     return _re.sub(r"\s+", " ", _re.sub(r"\([^)]*\)", "", reason)).strip()
 
 
+def _say_to_the_channel(project: str, registry_name: str, phrase: str, level: str,
+                        **fields: str) -> None:
+    """One gate sentence to the project's channel. Best-effort: a channel is an ADD-ON, so a push
+    that fails is logged and never holds the gate."""
+    try:
+        from beeverforge.factory import notifier_for_project
+        from beeverforge.registry import ProjectRegistry
+
+        # `notify`, NOT `send`. This read `.send(...)` from the day it shipped, and NO notifier
+        # has ever had that method — `Notifier` is a Protocol with exactly one member
+        # (`adapters/notify/base.py:17`). Every call raised `AttributeError` into the catch-all
+        # below and was logged at DEBUG, so the commit that introduced this gate claimed "the gate
+        # speaks" while the channel half had never once run: the 18th instance of this
+        # repository's signature defect, in the change whose entire point was that a wait must be
+        # a question rather than a state.
+        from beeverforge.techlead import voice as tl_voice
+
+        row = ProjectRegistry().get(registry_name or project)
+        notifier_for_project(row).notify(
+            message=tl_voice.say(tl_voice.NARRATION, phrase,
+                                 str(getattr(row, "language", "") or ""),
+                                 project=project, **fields),
+            level=level)
+    except Exception as exc:  # a channel is an ADD-ON; the log is the record
+        # WARNING, not DEBUG. A channel push is best-effort and must never hold the gate, but
+        # "best-effort" is the reason to log it, not the reason to hide it — DEBUG is what let a
+        # method that does not exist go unnoticed through two deployments.
+        log.warning("could not push the box gate for %s to a channel (%s) — the log line is "
+                    "the only record", project, str(exc)[:120])
+
+
 def announce_gate(project: str, reason: str, *, root: Path | None = None,
                   registry_name: str = "") -> bool:
     """Say why pickup is held, ONCE per reason. Returns whether it spoke.
@@ -2218,31 +2330,7 @@ def announce_gate(project: str, reason: str, *, root: Path | None = None,
         pass
 
     log.warning("%s: pickup is held — %s", project, reason)
-    try:
-        from beeverforge.factory import notifier_for_project
-        from beeverforge.registry import ProjectRegistry
-
-        # `notify`, NOT `send`. This read `.send(...)` from the day it shipped, and NO notifier
-        # has ever had that method — `Notifier` is a Protocol with exactly one member
-        # (`adapters/notify/base.py:17`). Every call raised `AttributeError` into the catch-all
-        # below and was logged at DEBUG, so the commit that introduced this gate claimed "the gate
-        # speaks" while the channel half had never once run: the 18th instance of this
-        # repository's signature defect, in the change whose entire point was that a wait must be
-        # a question rather than a state.
-        from beeverforge.techlead import voice as tl_voice
-
-        row = ProjectRegistry().get(registry_name or project)
-        notifier_for_project(row).notify(
-            message=tl_voice.say(tl_voice.NARRATION, "gate.pickup-held",
-                                 str(getattr(row, "language", "") or ""),
-                                 project=project, reason=reason),
-            level="warning")
-    except Exception as exc:  # noqa: BLE001 — a channel is an ADD-ON; the log is the record
-        # WARNING, not DEBUG. A channel push is best-effort and must never hold the gate, but
-        # "best-effort" is the reason to log it, not the reason to hide it — DEBUG is what let a
-        # method that does not exist go unnoticed through two deployments.
-        log.warning("could not push the box gate for %s to a channel (%s) — the log line above is "
-                    "the only record", project, str(exc)[:120])
+    _say_to_the_channel(project, registry_name, "gate.pickup-held", "warning", reason=reason)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         # THE KEY, NOT THE SENTENCE — the same thing the read above compares. Writing the full
@@ -2260,6 +2348,80 @@ def clear_gate_announcement(project: str, *, root: Path | None = None) -> None:
     """Forget what was said, so the NEXT breakage speaks rather than staying quiet because
     something similar was announced once."""
     _announced_file(project, root).unlink(missing_ok=True)
+
+
+# ── the worker proves an expired box itself (#614) ────────────────────────────────────────────────
+
+#: The words that turn the worker's own re-proof off. Anything else, or nothing, leaves it on.
+_REPROVE_OFF = frozenset({"off", "0", "false", "no"})
+
+
+def reprove_enabled() -> bool:
+    """Whether the worker proves an EXPIRED box itself. On unless the deployment says
+    `BEEVERFORGE_BOX_REPROVE=off` (`0`, `false` and `no` say the same), and then a person proves by
+    hand with `beeverforge box prove`, as before."""
+    return (os.environ.get("BEEVERFORGE_BOX_REPROVE") or "").strip().lower() not in _REPROVE_OFF
+
+
+def proof_running(key: str) -> bool:
+    """Whether a proof of `key` is running on this machine right now: its lock is held.
+
+    A probe, not a claim: the lock is taken for no time and let go. Another holder is a proof (the
+    shell's, the worker's, onboarding's); the same thread holding it would not be, so this is asked
+    from the tick, which proves nothing itself. A lock that cannot be opened says no, as
+    `_hold_the_proof_of` runs unlocked then."""
+    lock = FileLock(proof_lock_path(key))
+    try:
+        lock.acquire(timeout=0)
+    except Waited:
+        return True
+    except OSError as exc:
+        log.warning("could not tell whether a proof of %s is running (%s)", key, exc)
+        return False
+    lock.release()
+    return False
+
+
+def _reproved_file(key: str, root: Path | None = None) -> Path:
+    return (root or _proof_dir()) / f"{key}.reprove"
+
+
+def reprove_due(key: str, reason: str, *, root: Path | None = None) -> bool:
+    """Whether the worker has not yet proved this hold: ONCE PER HOLD REASON, keyed as
+    `announce_gate` keys it (`_hold_key`), so a rebuild that moves only the digest in the sentence
+    is the same hold. A marker that cannot be read is not a start that happened — it is due."""
+    try:
+        return json.loads(_reproved_file(key, root).read_text()).get("hold") != _hold_key(reason)
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def note_reprove_started(key: str, reason: str, *, root: Path | None = None) -> None:
+    """Record that the worker started the proof for this hold, and why — what the channel is told
+    when the hold clears. Not fatal when it cannot be written, but said: without it the next tick
+    starts the proof again."""
+    path = _reproved_file(key, root)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"hold": _hold_key(reason), "reason": reason}))
+    except OSError as exc:
+        log.warning("could not record that the proof of %s was started (%s) — the next tick "
+                    "will start it again", key, exc)
+
+
+def announce_reproven(key: str, *, root: Path | None = None, registry_name: str = "") -> bool:
+    """Tell the channel, once, that a box the worker proved again is open — and why it had to be.
+    Returns whether it spoke. Nothing to say when the worker started no proof for this key. The
+    marker goes either way, so a channel that is down is not retried for ever."""
+    path = _reproved_file(key, root)
+    try:
+        reason = str(json.loads(path.read_text()).get("reason") or "")
+    except (OSError, ValueError, AttributeError):
+        return False
+    log.warning("%s: the box was proven again — pickup resumes (it was held: %s)", key, reason)
+    _say_to_the_channel(key, registry_name, "gate.box-reproven", "info", reason=reason)
+    path.unlink(missing_ok=True)
+    return True
 
 
 # ── the box, as a HUMAN-READABLE verdict ──────────────────────────────────────────────────────

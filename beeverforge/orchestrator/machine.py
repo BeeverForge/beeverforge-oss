@@ -33,6 +33,7 @@ from beeverforge.adapters.notify.base import Notifier as NotifierT
 from beeverforge.adapters.reviewer.base import ReviewerAdapter, ReviewInput
 from beeverforge.adapters.sandbox.base import (
     BranchHeldElsewhere,
+    DaemonTimedOut,
     PushRefused,
     SandboxAdapter,
     Workspace,
@@ -1706,6 +1707,19 @@ log = logging.getLogger("beeverforge.orchestrator")
 _KNOWLEDGE_SLOW_SECONDS = 5.0
 
 
+def _shape_manifest_text(root: Path, manifest_rel: str) -> str:
+    """The manifest's text for the preview shape, or `""` — no `preview:` block — when it is not
+    UTF-8, logged by name with the decoder's sentence: said, not raised. `OSError` reaches the
+    caller, which already reads an unreadable manifest as no block."""
+    from beeverforge.util import utf8
+
+    text, unread = utf8.decode((root / manifest_rel).read_bytes(), manifest_rel)
+    if text is None:
+        log.warning("BEEVERFORGE_PREVIEW_SHAPE_NOT_UTF8 %s", unread)
+        return ""
+    return text
+
+
 @dataclass
 class JobRunner:
     tracker: TrackerAdapter  # where the ticket lives
@@ -2127,6 +2141,11 @@ class JobRunner:
             # session is still the one to continue once the tree is freed (ADR-0013 D1).
             return self._hold(ticket, owner, str(exc), JobState.ON_HOLD, branch=branch,
                               hold_cause=TREE, resume_handle=resume_handle)
+        except DaemonTimedOut as exc:
+            # THE HOST'S DAEMON DID NOT ANSWER IN TIME (#608): no agent ran, and the sentence names
+            # the command that frees it. The handle travels, as it does for a held branch.
+            return self._hold(ticket, owner, str(exc), JobState.ON_HOLD, branch=branch,
+                              resume_handle=resume_handle)
         try:
             try:
                 # `at_base` is `not resuming` and not `True`: a resume restores the paused
@@ -2792,7 +2811,7 @@ class JobRunner:
             # through a failed commit's `RuntimeError`, or through a hold. A person's stop keeps
             # nothing (`Stop.keep`), and a walk nobody stopped is not touched.
             self._keep_what_the_attempt_wrote(ticket, ws)
-            self.sandbox.cleanup(workspace=ws)
+            self._clean_up_the_box(ticket, ws)
             vars(self).pop("_landed_here", None)  # this walk's fact, never the next one's
             # the fetched knowledge bundle is a temp checkout — one leaked per job
             # would fill the worker's finite disk.
@@ -2939,6 +2958,10 @@ class JobRunner:
             return self._hold(ticket, owner, str(exc), JobState.ON_HOLD, branch=branch,
                               pr_url=pr_url, merge_refused=True, code_changed=False,
                               hold_cause=TREE)
+        except DaemonTimedOut as exc:
+            # The daemon did not answer in time (#608): nothing was written, as above.
+            return self._hold(ticket, owner, str(exc), JobState.ON_HOLD, branch=branch,
+                              pr_url=pr_url, merge_refused=True, code_changed=False)
         try:
             # WHAT THE REVIEWER READ, MEASURED BEFORE THIS PASS CAN TOUCH IT (#179). Every exit
             # below goes through `as_left`, including the ones that give up before the agent
@@ -3175,7 +3198,7 @@ class JobRunner:
                 auto_merge=True, review=review, validations=validations,
             )))
         finally:
-            self.sandbox.cleanup(workspace=ws)
+            self._clean_up_the_box(ticket, ws)
             # the fetched knowledge bundle is a temp checkout — one leaked per job
             # would fill the worker's finite disk.
             self._drop_published_bundle()
@@ -3295,6 +3318,11 @@ class JobRunner:
             return self._hold(ticket, self._owner_of(ticket_ref), str(exc), JobState.ON_HOLD,
                               branch=branch, pr_url=pr_url, merge_refused=True,
                               code_changed=False, hold_cause=TREE)
+        except DaemonTimedOut as exc:
+            # The daemon did not answer in time (#608): nothing was read, as above.
+            return self._hold(ticket, self._owner_of(ticket_ref), str(exc), JobState.ON_HOLD,
+                              branch=branch, pr_url=pr_url, merge_refused=True,
+                              code_changed=False)
         try:
             diff = self._pr_diff(ws, base)
             if diff is None:
@@ -3329,7 +3357,7 @@ class JobRunner:
                 code_changed=False,
             ))
         finally:
-            self.sandbox.cleanup(workspace=ws)
+            self._clean_up_the_box(ticket, ws)
             self._drop_published_bundle()
 
     # -- journal helpers --
@@ -3719,6 +3747,22 @@ class JobRunner:
         except Exception as exc:  # noqa: BLE001
             # A notifier that has been failing for a week looks exactly like a quiet week.
             log.warning("notification not delivered (%s): %s", str(exc)[:120], message[:120])
+
+    def _clean_up_the_box(self, ticket: Ticket, ws: Workspace) -> None:
+        """`sandbox.cleanup`, from a run's `finally`, where a raise REPLACES the run's outcome.
+
+        Measured on a deployment (#608): the box's `docker rm -f` timed out there, and a run that
+        had ended on hold after 2 h 18 min of repair passes surfaced as a failed activity with a
+        traceback; the hold's reason never reached the card and nothing was pushed. So a box the
+        daemon would not remove is told, once, on the card and in the log, naming it and the
+        command that removes it, and the run returns the result it reached."""
+        try:
+            self.sandbox.cleanup(workspace=ws)
+        except DaemonTimedOut as exc:
+            said = str(exc)
+            said = said[:1].upper() + said[1:]
+            log.warning("BEEVERFORGE_BOX_LEFT_BEHIND ticket=%s %s", ticket.id, said)
+            self._say_on_ticket(ticket.id, said)
 
     def _say_on_ticket(self, ticket_id: str, body: str) -> None:
         """Write a comment that DESCRIBES what this machine just did, or is about to do.
@@ -4142,9 +4186,13 @@ class JobRunner:
         result and re-push before merging — so nothing lands stale (a textual merge that
         breaks against newer code never sneaks in). A textual conflict, a post-rebase
         validation failure, or an unmergeable PR holds for a human — it never crashes."""
-        status = self.sandbox.rebase_onto_base(
-            workspace=ws, base=base, remote_url=self.forge.push_remote()
-        )
+        try:
+            status = self.sandbox.rebase_onto_base(
+                workspace=ws, base=base, remote_url=self.forge.push_remote()
+            )
+        except RuntimeError as exc:  # git's own sentence, redacted by the box (#276)
+            return self._hold(ticket, owner, f"could not rebase: {exc}", JobState.ON_HOLD,
+                              branch=branch, pr_url=pr)
         if status == "conflict":
             return self._hold(
                 ticket, owner,
@@ -4774,7 +4822,7 @@ class JobRunner:
         folder = namespace.dir_in(root)
         manifest_rel = namespace.in_repo(root, namespace.MANIFEST)
         try:
-            text = (root / manifest_rel).read_text(encoding="utf-8")
+            text = _shape_manifest_text(root, manifest_rel)
             block = (yaml_io.load(text) or {}).get("preview") or {}
         except (OSError, yaml.YAMLError, AttributeError):
             block = {}

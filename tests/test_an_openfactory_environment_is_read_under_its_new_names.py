@@ -55,6 +55,7 @@ def _absent(monkeypatch, *names: str) -> None:
 def _a_process_that_has_said_nothing(monkeypatch):
     """`warn` remembers, per process, what it has said; each test is a process of its own."""
     monkeypatch.setattr(former_names, "_REPORTED", set(), raising=False)
+    monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
 
 
 # ── the rule ────────────────────────────────────────────────────────────────────────────────────
@@ -116,6 +117,250 @@ def test_the_process_environment_is_the_default(monkeypatch):
 
     assert os.environ.get("BEEVERFORGE_REPOS_DIR") == "/srv/someone/repos"
     assert "OPENFACTORY_REPOS_DIR" not in os.environ
+
+
+# ── the logins are never read (#739) ────────────────────────────────────────────────────────────
+
+#: The panel's and the product role's logins under 0.7's names, each with a sentinel value.
+LOGINS = {"OPENFACTORY_PANEL_TOKEN": "sentinel-login-a-for-someone",
+          "OPENFACTORY_PANEL_TOKENS": "sentinel-login-b-for-someone:someone:Someone",
+          "OPENFACTORY_PRODUCT_TOKEN": "sentinel-login-c-for-someone",
+          "OPENFACTORY_PRODUCT_TOKENS": "sentinel-login-d-for-someone:someone:Someone"}
+OWN_LOGIN = "sentinel-own-login-for-someone"
+
+
+def test_a_panel_or_product_token_under_its_old_name_is_never_read_and_leaves():
+    """A login is a deployment's own: another install's, read under the new name, would let its
+    people in. None is carried, all leave, and a login already set under the new name stays."""
+    env = {**LOGINS, "OPENFACTORY_GH_APP_ID": "12345"}
+
+    done = former_names.carry_over(env)
+
+    assert sorted(env) == ["BEEVERFORGE_GH_APP_ID"], sorted(env)
+    assert done.withheld == tuple(sorted(LOGINS)), done.withheld
+    assert done.carried == ("OPENFACTORY_GH_APP_ID",) and done.ignored == ()
+
+    env = {**LOGINS, "BEEVERFORGE_PANEL_TOKEN": OWN_LOGIN}
+    done = former_names.carry_over(env)
+
+    assert sorted(env) == ["BEEVERFORGE_PANEL_TOKEN"], sorted(env)
+    assert env["BEEVERFORGE_PANEL_TOKEN"] == OWN_LOGIN, "the deployment's own login was changed"
+    assert done.withheld == tuple(sorted(LOGINS)) and done.ignored == ()
+
+
+def test_the_warning_names_the_withheld_logins_and_what_to_set_and_no_value(caplog):
+    env = {**LOGINS, "OPENFACTORY_SANDBOX": "worktree"}
+
+    with caplog.at_level(logging.WARNING, logger="beeverforge.environment"):
+        former_names.warn(former_names.carry_over(env))
+
+    said = [r.getMessage() for r in caplog.records if r.name == "beeverforge.environment"]
+    assert len(said) == 1, f"{len(said)} warnings"
+    line = said[0]
+    for old in LOGINS:
+        assert old in line, f"{old} is not named"
+        assert f"BEEVERFORGE_{old[len('OPENFACTORY_'):]}" in line, f"no name to set for {old}"
+    assert "not read" in line and "OPENFACTORY_SANDBOX" in line
+    assert not [old for old, value in LOGINS.items() if value in line], "a login's value was said"
+
+
+def test_every_login_that_closes_the_panel_is_withheld_under_its_0_7_name():
+    """Not a list of four: every variable `identity/local.py` closes the panel with, the board's
+    included, and one added there later, is a login this deployment never takes from 0.7."""
+    from beeverforge.identity.local import CLOSING_ENVS
+
+    olds = sorted("OPENFACTORY_" + name[len("BEEVERFORGE_"):] for name in CLOSING_ENVS)
+    assert "OPENFACTORY_BOARD_TOKEN" in olds and "OPENFACTORY_BOARD_TOKENS" in olds
+    env = {old: f"sentinel-{i}-for-someone" for i, old in enumerate(olds)}
+
+    done = former_names.carry_over(env)
+
+    assert env == {}, sorted(env)
+    assert done.withheld == tuple(olds) and done.carried == () and done.ignored == ()
+
+
+def test_carrying_the_environment_loads_no_identity_provider():
+    """Every process entry loads `former_names` first; learning which names are logins must not
+    load the identity package, its registry or the plugins, nor tie the two modules in a cycle."""
+    import subprocess
+    import sys
+
+    probe = ("import sys, beeverforge.former_names as f; "
+             "print(' '.join(sorted(m for m in sys.modules if m.startswith('beeverforge')))); "
+             "print(len(f.NEVER_CARRIED))")
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True,
+                         check=True).stdout.split("\n")
+    loaded = out[0].split()
+
+    assert [m for m in loaded if m.startswith("beeverforge.identity")] == [], loaded
+    assert "beeverforge.plugins" not in loaded, loaded
+    assert out[1] == "6"
+
+
+def test_the_login_names_are_one_leaf_both_modules_read():
+    """`identity/local.py` and `former_names` read the panel's logins from one module that
+    imports nothing, so neither needs the other to know them, and `CLOSING_ENVS` is unchanged."""
+    from beeverforge import login_names
+    from beeverforge.identity import local
+
+    tree = parsed(login_names.__file__)
+    assert [n for n in ast.walk(tree) if isinstance(n, (ast.Import, ast.ImportFrom))] == []
+    assert local.CLOSING_ENVS is login_names.CLOSING_ENVS
+    assert set(local.CLOSING_ENVS) == {
+        "BEEVERFORGE_PANEL_TOKENS", "BEEVERFORGE_PANEL_TOKEN", "BEEVERFORGE_PRODUCT_TOKENS",
+        "BEEVERFORGE_PRODUCT_TOKEN", "BEEVERFORGE_BOARD_TOKENS", "BEEVERFORGE_BOARD_TOKEN"}
+    source = Path(former_names.__file__).read_text(encoding="utf-8")
+    assert "beeverforge.identity" not in source
+
+
+def _no_login_but(monkeypatch, **env: str) -> None:
+    """A process whose environment holds no login but `env`, and has said nothing yet."""
+    from beeverforge.identity.local import CLOSING_ENVS
+
+    _absent(monkeypatch, "BEEVERFORGE_IDENTITY", *CLOSING_ENVS,
+            *("OPENFACTORY_" + n[len("BEEVERFORGE_"):] for n in CLOSING_ENVS))
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    former_names.warn(former_names.carry_over())
+
+
+@pytest.mark.parametrize("old", ["OPENFACTORY_PANEL_TOKEN", "OPENFACTORY_PRODUCT_TOKENS",
+                                 "OPENFACTORY_BOARD_TOKEN"])
+def test_a_withheld_login_alone_keeps_the_panel_closed_and_refuses_every_request(
+        monkeypatch, old):
+    """Carried, the 0.7 login closed the panel; withheld and counted as nothing, it would have
+    left a panel open to everyone. It counts as configured and unusable, as a refused one does."""
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api.app import app
+    from beeverforge.identity import build_identity
+    from beeverforge.identity.local import LocalIdentity
+
+    login = "sentinel-old-login-for-someone"
+    _no_login_but(monkeypatch, **{old: f"{login}:someone:Someone" if old.endswith("S") else login})
+    new = "BEEVERFORGE_" + old[len("OPENFACTORY_"):]
+    assert old not in os.environ and new not in os.environ
+
+    provider = LocalIdentity()
+    assert provider.open_to_everyone() is False, "a withheld login opened the panel"
+    assert provider.identify(credential=login) is None
+    why = provider.misconfiguration()
+    assert old in why and new in why, why
+    assert login not in why, "a login's value was said"
+    assert "credential store" not in why, "a withheld login was said to be the store's refusal"
+    with pytest.raises(ValueError, match=old):
+        build_identity()
+
+    client = TestClient(app)
+    for path in ("/api/projects", "/api/whoami"):
+        answered = client.get(path)
+        assert answered.status_code == 503, (path, answered.status_code)
+        assert login not in answered.text
+    assert client.get("/api/whoami",
+                      headers={"Authorization": f"Bearer {login}"}).status_code == 503
+
+
+def test_carrying_the_environment_alone_keeps_a_withheld_login_closing_the_panel(monkeypatch):
+    """The panel stays closed whether or not the entry said what it carried: `carry_over` records
+    the login it withheld from this process's environment, so a future entry that only carries
+    cannot reopen the panel by never calling `warn`."""
+    from beeverforge.identity.local import CLOSING_ENVS, LocalIdentity
+
+    _absent(monkeypatch, "BEEVERFORGE_IDENTITY", *CLOSING_ENVS,
+            *("OPENFACTORY_" + n[len("BEEVERFORGE_"):] for n in CLOSING_ENVS))
+    monkeypatch.setenv("OPENFACTORY_PANEL_TOKEN", "sentinel-old-login-for-someone")
+
+    former_names.carry_over()
+
+    assert former_names.withheld() == ("OPENFACTORY_PANEL_TOKEN",)
+    assert LocalIdentity().open_to_everyone() is False, "carried without a warning, it opened"
+
+
+def test_a_mapping_of_its_own_carried_records_no_login_this_process_withheld():
+    """A mapping that is not this process's environment (a measurement, a file read aside) says
+    nothing about who may sign in here: carrying it closes no panel."""
+    env = {"OPENFACTORY_PANEL_TOKEN": FAKE}
+
+    done = former_names.carry_over(env)
+
+    assert done.withheld == ("OPENFACTORY_PANEL_TOKEN",) and env == {}
+    assert former_names.withheld() == ()
+
+
+class _NobodyRegistered:
+    """A people store that answers, and holds nobody: a new install's."""
+
+    def has_people(self) -> bool:
+        return False
+
+
+def test_saying_a_mapping_of_its_own_records_no_login_and_leaves_the_panel_as_it_was(
+        monkeypatch, caplog):
+    """Only `carry_over` on this process's environment records a withheld login. `warn` says what
+    a carry did, each login once, and records nothing: saying a measurement closes no panel."""
+    from beeverforge.identity.local import CLOSING_ENVS, LocalIdentity
+
+    _absent(monkeypatch, "BEEVERFORGE_IDENTITY", *CLOSING_ENVS,
+            *("OPENFACTORY_" + n[len("BEEVERFORGE_"):] for n in CLOSING_ENVS))
+    assert LocalIdentity(store=_NobodyRegistered()).open_to_everyone() is True
+
+    with caplog.at_level(logging.WARNING, logger="beeverforge.environment"):
+        former_names.warn(former_names.carry_over(dict(LOGINS)))
+        former_names.warn(former_names.carry_over(dict(LOGINS)))
+
+    said = [r.getMessage() for r in caplog.records if r.name == "beeverforge.environment"]
+    assert len(said) == 1 and all(old in said[0] for old in LOGINS), said
+    assert former_names.withheld() == () and former_names.found() == ()
+    provider = LocalIdentity(store=_NobodyRegistered())
+    assert provider.open_to_everyone() is True, "saying a mapping of its own closed the panel"
+    assert provider.misconfiguration() == ""
+
+
+def test_a_withheld_login_admits_nobody_not_even_another_login_that_is_set(monkeypatch):
+    """As a refused one (review of #822): the deployment meant its 0.7 login to be a way in, so a
+    provider that admitted the other logins would be answering what it cannot check."""
+    from beeverforge.identity.local import LocalIdentity
+
+    _no_login_but(monkeypatch, OPENFACTORY_PANEL_TOKEN="sentinel-old-login-for-someone",
+                  BEEVERFORGE_PRODUCT_TOKEN=OWN_LOGIN)
+
+    provider = LocalIdentity()
+    assert provider.identify(credential=OWN_LOGIN) is None
+    assert provider.open_to_everyone() is False
+    assert "OPENFACTORY_PANEL_TOKEN" in provider.misconfiguration()
+    assert OWN_LOGIN not in provider.misconfiguration()
+
+
+def test_a_withheld_login_beside_its_new_name_lets_the_deployments_own_in(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api.app import app
+    from beeverforge.identity.local import LocalIdentity
+
+    _no_login_but(monkeypatch, OPENFACTORY_PANEL_TOKEN="sentinel-old-login-for-someone",
+                  BEEVERFORGE_PANEL_TOKEN=OWN_LOGIN)
+
+    provider = LocalIdentity()
+    assert provider.misconfiguration() == ""
+    assert provider.open_to_everyone() is False
+    assert provider.identify(credential=OWN_LOGIN) is not None
+    assert provider.identify(credential="sentinel-old-login-for-someone") is None
+
+    client = TestClient(app)
+    assert client.get("/api/whoami").status_code == 401
+    assert client.get("/api/whoami",
+                      headers={"Authorization": f"Bearer {OWN_LOGIN}"}).status_code == 200
+
+
+def test_every_other_former_name_is_carried_as_before_beside_a_login():
+    env = {"OPENFACTORY_PANEL_TOKEN": FAKE, "OPENFACTORY_GH_APP_ID": "12345",
+           "OPENFACTORY_SANDBOX": "worktree", "BEEVERFORGE_SANDBOX": "container"}
+
+    done = former_names.carry_over(env)
+
+    assert env["BEEVERFORGE_GH_APP_ID"] == "12345" and env["BEEVERFORGE_SANDBOX"] == "container"
+    assert "OPENFACTORY_GH_APP_ID" in done.carried and done.ignored == ("OPENFACTORY_SANDBOX",)
+    assert not [k for k in env if k.startswith("OPENFACTORY_")], sorted(env)
 
 
 # ── the warning ─────────────────────────────────────────────────────────────────────────────────
@@ -355,6 +600,7 @@ def _starts_a_process(tree: ast.Module) -> bool:
     return False
 
 
+@pytest.mark.whole_tree
 def test_every_module_a_process_starts_from_is_accounted_for():
     starts = {p.relative_to(PACKAGE).as_posix() for p in sorted(PACKAGE.rglob("*.py"))
               if _starts_a_process(parsed(p))}
@@ -382,6 +628,7 @@ def test_each_entry_carries_the_old_names_and_says_so(module, function):
         f"{module}:{function} carries before it loads `.env`, so a 0.7 `.env` is not carried")
 
 
+@pytest.mark.whole_tree
 def test_every_function_that_loads_an_env_file_carries_after_it():
     """Derived, not listed: a new place that loads `.env` is a new place an old name arrives."""
     missing = []

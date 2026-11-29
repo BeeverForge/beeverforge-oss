@@ -17,7 +17,7 @@ import time
 from dataclasses import dataclass
 from html import escape as _h
 from pathlib import Path, PurePosixPath
-from typing import Annotated, NamedTuple
+from typing import Annotated, Literal, NamedTuple
 from urllib.parse import parse_qsl, quote, urlencode
 
 from dotenv import load_dotenv
@@ -39,7 +39,7 @@ from fastapi.responses import (
     Response,
     StreamingResponse,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from starlette.routing import compile_path
 
 from beeverforge import __version__, actions, doors, former_names
@@ -477,7 +477,6 @@ def _proposal_said(record, project: str) -> dict:
     return proposal_said(record, found) or {}
 
 
-@app.get("/api/preview/{project}/{unit}")
 async def preview_link(project: str, unit: str, request: Request):
     """One unit's preview as the panel shows it, and the way into it, for somebody the panel
     already let in (ADR-0050; the design on #265, §5.5).
@@ -1134,6 +1133,10 @@ def _read(path: str, model: type[BaseModel], *, refusals: dict[int, str] | None 
 #: The addresses `_read` served under `/api/v1`, as the router matches them.
 _VERSIONED_READS: list[re.Pattern] = []
 
+# The handler is defined before the read-registration helper because the preview gateway is
+# near its sibling routes. Register it here so both addresses use the same model and gate.
+_read("/api/preview/{project}/{unit}", read_models.PreviewRead)(preview_link)
+
 
 def _unversioned(path: str) -> str:
     """`path` as its alias: the gate decides an area once, by the unversioned address. ONLY FOR A
@@ -1159,6 +1162,21 @@ _STATUS = {
     actions.FAILED: 500,
     actions.UNIMPLEMENTED: 501,
 }
+
+#: Every status an action's own refusal is sent with, read from the code-to-status mapping.
+_ACTION_REFUSAL_STATUSES = frozenset(_STATUS[code] for code in actions.CODES if code != actions.OK)
+
+
+class HTTPRefusal(BaseModel):
+    """A refusal raised as an HTTPException: the route's or the action's own sentence."""
+
+    detail: str
+
+
+def _detail_refusals(*also: int) -> dict:
+    """The `{detail}` refusal described at every status an action's refusal maps to, and `also`."""
+    return {status: {"model": HTTPRefusal, "description": "The request was refused."}
+            for status in sorted(_ACTION_REFUSAL_STATUSES | set(also))}
 
 
 def _subject(request: Request):
@@ -1706,14 +1724,81 @@ class JournalUnreadable(RuntimeError):
 
 
 @_read("/api/attention", read_models.JournalJobs)
-def attention() -> list[dict]:
+async def attention() -> list[dict]:
     """Jobs that need a human — the operator's inbox (A5). One place to see every
-    on-hold / needs-refinement / paused / awaiting-approval job across projects."""
+    on-hold / needs-refinement / paused / awaiting-approval job across projects.
+
+    A job whose workflow is not running and whose ticket is closed has nothing left for a person
+    (#651); it is read once per project, bounded, and a read that fails keeps the entry listed.
+
+    THIS READ WRITES (#652): a job it drops because its ticket is closed gets its ending recorded
+    — one `merged` event and ending row when the ticket's pull request merged, `closed` otherwise —
+    so GET /api/attention is how those endings reach the metrics. The forge reads of the whole pass
+    share one deadline inside this route's bound; a job it cuts off writes nothing and stays
+    listed with a note."""
     # The engine's list, read where it costs no `temporalio` (#178): this route reads the JOURNAL
     # (`list_jobs()` here is this module's own), so it answers on an install without the extra.
+    from beeverforge.api import attention as settling
     from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
 
-    return [j for j in list_jobs() if j.get("state") in ATTENTION_STATES]
+    held = [j for j in list_jobs() if j.get("state") in ATTENTION_STATES]
+    if not held:
+        return held
+    running = await _running_workflows()
+    return await asyncio.to_thread(
+        settling.settle, held, running=running, closed_refs=_closed_refs_of,
+        timeout=settling.TRACKER_TIMEOUT_S,
+        ending=lambda job, within: settling.end_closed(
+            job, project=_project_or_404(str(job.get("project"))), pr_status=_pr_status_of,
+            timeout=min(within, settling.PR_STATUS_TIMEOUT_S)))
+
+
+#: How many running workflows one read of the engine holds. A page this full may have left some out,
+#: and a workflow left out would read as "not running" — so a full page is UNKNOWN, not complete.
+_RUNNING_PAGE = 200
+
+
+async def _running_workflows() -> set[tuple[str, str]] | None:
+    """`(project, issue)` of every live workflow, `None` when the engine could not be asked."""
+    try:
+        tv, _addr, ns = _temporal()
+        client = await asyncio.wait_for(tv.connect(), timeout=5)
+        rows = await asyncio.wait_for(
+            tv.list_jobs(client, ns, limit=_RUNNING_PAGE, query='ExecutionStatus = "Running"'),
+            timeout=5)
+    except Exception as exc:  # unknown is said on each entry, not hidden
+        logging.getLogger("beeverforge.panel").info("attention: engine unreadable: %r", exc)
+        return None
+    if len(rows) >= _RUNNING_PAGE:
+        logging.getLogger("beeverforge.panel").info("attention: a full page of running workflows")
+        return None
+    return {(str(r.get("project")), str(r.get("issue")))
+            for r in rows if r.get("status") == "running"}
+
+
+def _pr_status_of(project: str, pr_url: str) -> str:
+    """`merged` | `closed` | `open` for `pr_url` on `project`'s forge; RAISES when it cannot say."""
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.credentials import deployment_forge_token, forge_token_for
+
+    proj = _project_or_404(project)
+    forge = build_forge(proj, token=forge_token_for(proj) or deployment_forge_token(proj))
+    return forge.pr_status(pr=pr_url)
+
+
+def _closed_refs_of(project: str, refs: list[str], timeout: float) -> set[str] | None:
+    """Which of `refs` are closed in `project`'s tracker — ONE batched read of those tickets' state
+    (no bodies), ended within `timeout`; `None` when unreadable or the project is not registered."""
+    from beeverforge.adapters.tracker.base import closed_among
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.credentials import deployment_tracker_token, tracker_token_for
+
+    try:
+        proj = _project_or_404(project)
+    except HTTPException:
+        return None
+    token = tracker_token_for(proj) or deployment_tracker_token(proj)
+    return closed_among(build_tracker(proj, token=token), refs, timeout)
 
 
 def _verdict_of(read: dict, job: dict) -> dict:
@@ -2096,8 +2181,10 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
         return {"project": proj.name, "columns": None, "cards": None, "poll_seconds": None,
                 "board": False, "card": None}
 
-    names = board.column_names()
+    # THE PLACEMENT FIRST: a GitHub row learns the column names from the read that places the
+    # cards, so asking for the names afterwards costs nothing (#591).
     placed = board.columns()
+    names = board.column_names()
     summaries = tracker.list_tickets(state="open")
 
     cards = None
@@ -2395,7 +2482,24 @@ def _staged_suggestion(project: str, channel) -> dict | None:
     }
 
 
-@app.post("/api/messages/{project}/answer", dependencies=_AUTH)
+class ChannelAnswerResult(BaseModel):
+    """`POST /api/messages/{project}/answer` — the answer recorded, and who gave it. A staged
+    proposal's resolution also carries the gate's `outcome` and its sentence; a plain question's
+    answer leaves both out."""
+
+    model_config = ConfigDict(extra="allow")
+
+    project: str
+    token: str
+    answer: Literal["approve", "reject"]
+    by: str
+    outcome: str | None = None
+    message: str | None = None
+
+
+@app.post("/api/messages/{project}/answer", dependencies=_AUTH,
+          response_model=ChannelAnswerResult, response_model_exclude_unset=True,
+          responses=_detail_refusals(400))
 def answer_channel_message(project: str, body: dict, request: Request) -> dict:
     """A person answering a question the factory asked on the panel.
 
@@ -2498,7 +2602,42 @@ def answer_channel_message(project: str, body: dict, request: Request) -> dict:
     return {"project": project, "token": token, "answer": answer, "by": by}
 
 
-@app.post("/api/messages/{project}/suggestion", dependencies=_AUTH)
+class SuggestionResult(BaseModel):
+    """`POST /api/messages/{project}/suggestion` — the staged action's outcome, and which
+    proposal it was."""
+
+    ok: Literal[True]
+    message: str
+    code: Literal[""]
+    data: dict[str, object]
+    token: str
+    action: str | None
+    issue: str | None
+
+
+class SuggestionRefusal(BaseModel):
+    """The staged action's refused outcome, with its sentence also in `detail`."""
+
+    ok: Literal[False]
+    message: str
+    code: str
+    data: dict[str, object]
+    token: str
+    action: str | None
+    issue: str | None
+    detail: str
+
+
+@app.post(
+    "/api/messages/{project}/suggestion",
+    dependencies=_AUTH,
+    response_model=SuggestionResult,
+    # A refusal the route raises (no token; a proposal that is gone; an unreadable store) is
+    # `{detail}`; one the staged action returns is its outcome. Both can share a status.
+    responses={status: {"model": SuggestionRefusal | HTTPRefusal,
+                        "description": "The suggestion or its action was refused."}
+               for status in sorted(_ACTION_REFUSAL_STATUSES | {400})},
+)
 async def approve_suggestion(project: str, body: dict, request: Request) -> JSONResponse:
     """A person approving the one action the tech-lead proposed (#123).
 
@@ -3269,7 +3408,29 @@ async def temporal_start(body: NewJob, request: Request) -> dict:
     return {"ok": True, "workflow_id": outcome.data.get("workflow_id")}
 
 
-@app.post("/api/projects/{project}/scan", dependencies=_AUTH)
+class ScanResult(BaseModel):
+    """`POST /api/projects/{project}/scan` — the card numbers it started, left, saw and found."""
+
+    model_config = ConfigDict(extra="allow")
+
+    started: list[str]
+    skipped: list[str]
+    todo: list[str]
+    running: list[str]
+    message: str
+
+
+class ProdApprovalResult(BaseModel):
+    """`POST /api/temporal/approve/...` — the approval reached the parked workflow."""
+
+    model_config = ConfigDict(extra="allow")
+
+    ok: Literal[True]
+    signaled: Literal[True]
+
+
+@app.post("/api/projects/{project}/scan", dependencies=_AUTH, response_model=ScanResult,
+          responses=_detail_refusals())
 async def scan_now(project: str, request: Request) -> dict:
     """Scan this project's board TO-DO column right now — the 'don't wait for the 3-min tick'
     button. A mapping onto the `scan` action (C-23); the implementation (and the three defects
@@ -3281,7 +3442,8 @@ async def scan_now(project: str, request: Request) -> dict:
             "message": outcome.message}
 
 
-@app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH)
+@app.post("/api/temporal/approve/{project}/{issue}", dependencies=_AUTH,
+          response_model=ProdApprovalResult, responses=_detail_refusals())
 async def temporal_approve(project: str, issue: str, body: PromoteBody, request: Request) -> dict:
     """Authenticated prod approval delivered as a durable signal to the parked workflow (D-12) —
     the human-in-the-loop path of the runtime. A mapping onto the `approve_prod` action (C-23)."""
@@ -3319,7 +3481,34 @@ async def decisions() -> list[dict]:
     return out
 
 
-@app.post("/api/temporal/act/{project}/{issue}", dependencies=_AUTH)
+class TemporalActResult(BaseModel):
+    """The legacy decision route's actual success body, including an absent choice as null."""
+
+    model_config = ConfigDict(extra="allow")
+
+    ok: Literal[True]
+    action: Literal["resume", "skip"]
+    choice: str | None
+    message: str
+
+
+class TemporalActRefusal(BaseModel):
+    """The action's sentence, as rendered by FastAPI's HTTPException handler."""
+
+    detail: str
+
+
+@app.post(
+    "/api/temporal/act/{project}/{issue}",
+    dependencies=_AUTH,
+    response_model=TemporalActResult,
+    responses={
+        status: {"model": TemporalActRefusal, "description": "The action was refused."}
+        # An unknown action (400), and every status an action's own refusal is mapped to.
+        for status in sorted(
+            {400, *(_STATUS[code] for code in actions.CODES if code != actions.OK)})
+    },
+)
 async def temporal_act(project: str, issue: str, body: ActBody, request: Request) -> dict:
     """Single-line strict (ADR-0010): the operator's (or a bot's — same API) decision on a
     PARKED job — 'resume' (re-run / retry a rate-limit now / proceed with a chosen option) or
@@ -3770,7 +3959,50 @@ def list_actions() -> list[dict]:
     ]
 
 
-@app.post("/api/act/{name}", dependencies=_AUTH)
+class CatalogActionSuccess(BaseModel):
+    """The common successful outcome; `data` is owned by the individual catalogued action."""
+
+    ok: Literal[True]
+    message: str
+    code: Literal[""]
+    data: dict[str, object]
+
+
+class CatalogActionRefusal(BaseModel):
+    """A catalogued action's refused outcome, with its sentence also in `detail`."""
+
+    ok: Literal[False]
+    message: str
+    code: str
+    data: dict[str, object]
+    detail: str
+
+
+class CatalogAdmissionRefusal(BaseModel):
+    """A refusal before the catalogue is reached, such as an area-scoped credential."""
+
+    detail: str
+
+
+#: What the gate answers before any action runs: a credential outside its area (403), or an
+#: identity provider that cannot be asked (503).
+_ADMISSION_REFUSAL_STATUSES = frozenset({403, 503})
+
+
+@app.post(
+    "/api/act/{name}",
+    dependencies=_AUTH,
+    response_model=CatalogActionSuccess,
+    responses={
+        status: (
+            {"model": CatalogActionRefusal | CatalogAdmissionRefusal,
+             "description": "The action or its admission was refused."}
+            if status in _ADMISSION_REFUSAL_STATUSES
+            else {"model": CatalogActionRefusal, "description": "The action was refused."}
+        )
+        for status in sorted(_ACTION_REFUSAL_STATUSES | _ADMISSION_REFUSAL_STATUSES)
+    },
+)
 async def act(name: str, body: ActRequest, request: Request) -> JSONResponse:
     """Run any catalogued action. `POST /api/act/resume {"params":{"project":"x","issue":"12"}}`.
 
@@ -3788,7 +4020,44 @@ async def act(name: str, body: ActRequest, request: Request) -> JSONResponse:
 # ── a card's preview, on demand (ADR-0050 D6): the three rows, under the prefix both areas read ──
 
 
-@app.post("/api/preview/{project}/{unit}/start", dependencies=_AUTH)
+class PreviewActionResult(BaseModel):
+    """A preview row's successful outcome, with the preview's `state` beside it."""
+
+    ok: Literal[True]
+    message: str
+    code: Literal[""]
+    data: dict[str, object]
+    state: str
+
+
+class PreviewActionRefusal(BaseModel):
+    """A preview row's refused outcome, with its sentence also in `detail`."""
+
+    ok: Literal[False]
+    message: str
+    code: str
+    data: dict[str, object]
+    state: str
+    detail: str
+
+
+#: What a preview row's route declares. A 503 can also be the gate's or the engine's `{detail}`,
+#: sent before the row runs.
+_PREVIEW_ACTION = {
+    "response_model": PreviewActionResult,
+    "responses": {
+        status: (
+            {"model": PreviewActionRefusal | HTTPRefusal,
+             "description": "The preview row, or the gate before it, refused."}
+            if status == 503
+            else {"model": PreviewActionRefusal, "description": "The preview row refused."}
+        )
+        for status in sorted(_ACTION_REFUSAL_STATUSES)
+    },
+}
+
+
+@app.post("/api/preview/{project}/{unit}/start", dependencies=_AUTH, **_PREVIEW_ACTION)
 async def preview_start(project: str, unit: str, request: Request) -> JSONResponse:
     """Start a preview of this unit — the `preview_start` row, as whoever the panel let in. Under
     `/api/preview/`, which both areas read: the product-scoped person who asked for the change is
@@ -3796,20 +4065,20 @@ async def preview_start(project: str, unit: str, request: Request) -> JSONRespon
     return await _preview_act("preview_start", project, unit, request)
 
 
-@app.post("/api/preview/{project}/{unit}/stop", dependencies=_AUTH)
+@app.post("/api/preview/{project}/{unit}/stop", dependencies=_AUTH, **_PREVIEW_ACTION)
 async def preview_stop(project: str, unit: str, request: Request) -> JSONResponse:
     """Take this unit's preview down now, its logs kept — the `preview_stop` row."""
     return await _preview_act("preview_stop", project, unit, request)
 
 
-@app.post("/api/preview/{project}/{unit}/rebuild", dependencies=_AUTH)
+@app.post("/api/preview/{project}/{unit}/rebuild", dependencies=_AUTH, **_PREVIEW_ACTION)
 async def preview_rebuild(project: str, unit: str, request: Request) -> JSONResponse:
     """Build this unit's preview again from its pull request's head — the `preview_rebuild` row;
     a unit with nothing up is started."""
     return await _preview_act("preview_rebuild", project, unit, request)
 
 
-@app.post("/api/preview/{project}/{unit}/own_shape", dependencies=_AUTH)
+@app.post("/api/preview/{project}/{unit}/own_shape", dependencies=_AUTH, **_PREVIEW_ACTION)
 async def preview_own_shape(project: str, unit: str, request: Request) -> JSONResponse:
     """Let this unit's preview run its change's own shape, at the digest its card shows, and build
     it again — the `preview_own_shape` row (#348)."""
@@ -4469,9 +4738,12 @@ def factory(project: str) -> dict:
     # a project we may describe as armed.
     pickup: bool | None = None
     single_agent, review_mode = True, ""
+    box_image = ""
     try:
         proj = ProjectRegistry().get(project)
         pickup = bool(getattr(proj, "enabled", True))
+        box = getattr(proj, "box", None)
+        box_image = (getattr(box, "image", None) if box else None) or ""
         # ASKED OF THE BOARD, NOT SPELLED HERE (#162). This built
         # `https://github.com/{orgs|users}/{owner}/projects/{n}` by hand, from GitHub Projects v2
         # vocabulary, on the reference surface of a product sold as vendor-agnostic — so an Azure
@@ -4529,6 +4801,8 @@ def factory(project: str) -> dict:
         "single_agent": single_agent,
         "review_mode": review_mode,
         "models": models,  # per-role, resolved through the registry (env → project → default)
+        # what `project set-box-image` wrote; empty = the deployment's default is in force (#569)
+        "box_image": box_image,
         "region": region,
         # THE BOARDS THIS DEPLOYMENT CAN BUILD ON SOMEBODY'S SERVICE, EACH BY ITS ROW'S OWN NAME.
         # The cockpit's how-to spelled three vendors in the page — so an installed add-on's board

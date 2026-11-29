@@ -47,51 +47,67 @@ deployment did configure and nobody can check against. So the provider is miscon
 (`misconfiguration`, refused when it is built, which the panel answers 503 by name), and on its own
 it opens nothing and resolves nobody — not even a token the store did hand over, because the
 operator meant the refused one to be the way in and an answer without it would be a guess.
+
+AND SO DOES A LOGIN WITHHELD UNDER OPENFACTORY 0.7'S NAME (#739). `former_names.carry_over` never
+reads `OPENFACTORY_PANEL_TOKEN` and the rest of `CLOSING_ENVS`' 0.7 names, because another
+install's logins must never become this deployment's. Withheld and counted as nothing, the one
+0.7 login of a deployment upgraded in place would have opened its panel to everyone. So a withheld
+login whose `BEEVERFORGE_*` name is not set counts as configured and unusable, as a refused one
+does: the provider is misconfigured, names the old and the new name (never a value), opens nothing
+and resolves nobody until the deployment sets its own.
 """
 
 from __future__ import annotations
 
 import hmac
 import logging
+from collections.abc import Collection, Mapping
 
+from beeverforge import former_names
 from beeverforge.identity.base import LOGIN_PATH, UNKNOWN, Subject
+from beeverforge.login_names import (
+    BOARD_PEOPLE_ENV,
+    BOARD_SHARED_ENV,
+    CLOSING_ENVS,
+    PEOPLE_ENV,
+    PRODUCT_PEOPLE_ENV,
+    PRODUCT_SHARED_ENV,
+    SHARED_ENV,
+)
 
 log = logging.getLogger("beeverforge.identity")
 
-#: `token:id:display` rows, comma-separated. The display name is optional.
-PEOPLE_ENV = "BEEVERFORGE_PANEL_TOKENS"
-
-#: The one shared password this replaces. Still honoured; see the module docstring.
-SHARED_ENV = "BEEVERFORGE_PANEL_TOKEN"
-
-#: THE SAME TWO SHAPES, FOR A CREDENTIAL THAT IS NOT AN OPERATOR'S (#98). A business analyst who
-#: writes requirements is not running the floor, and until these existed the only way to let them
-#: near the product role was to hand over the panel token — which also hands over merge and skip.
-#: A subject resolved from one of these carries the `product` group, and the action layer turns
-#: that into `Actor.scopes`; every row outside that area is then refused by name.
-PRODUCT_PEOPLE_ENV = "BEEVERFORGE_PRODUCT_TOKENS"
-PRODUCT_SHARED_ENV = "BEEVERFORGE_PRODUCT_TOKEN"
+#: THE NAMES OF THE VARIABLES THAT CLOSE THE DOOR live in `login_names`, a leaf that imports
+#: nothing, because `former_names` withholds each under its 0.7 name and must not load this
+#: package to learn them (#739). What each one is:
+#:
+#: - `PEOPLE_ENV`: `token:id:display` rows, comma-separated. The display name is optional.
+#: - `SHARED_ENV`: the one shared password those rows replace. Still honoured; see the module
+#:   docstring.
+#: - `PRODUCT_PEOPLE_ENV`, `PRODUCT_SHARED_ENV`: THE SAME TWO SHAPES, FOR A CREDENTIAL THAT IS NOT
+#:   AN OPERATOR'S (#98). A business analyst who writes requirements is not running the floor, and
+#:   until these existed the only way to let them near the product role was to hand over the panel
+#:   token — which also hands over merge and skip. A subject resolved from one of these carries the
+#:   `product` group, and the action layer turns that into `Actor.scopes`; every row outside that
+#:   area is then refused by name.
+#: - `BOARD_PEOPLE_ENV`, `BOARD_SHARED_ENV`: THE SAME TWO SHAPES, FOR A CREDENTIAL TO THE BOARD AND
+#:   NOTHING ELSE (#562). The panel token is everything, the product owner's area included — its
+#:   documents, its attachments, the chat — and the only credential limited to the floor came from
+#:   an identity provider's group. Whoever runs the board is not the product owner, and a
+#:   credential that says so is issued here and by `beeverforge people invite --board`. It asserts
+#:   the floor's group, so the gate refuses it the product area by name, exactly as a product
+#:   credential is refused the floor. The panel token is unchanged: it stays the administrator's.
+#: - `CLOSING_ENVS`: EVERY VARIABLE THAT CLOSES THE DOOR — the credentials this provider issues.
+#:   One tuple, read by `open_to_everyone`, by the readiness report and by
+#:   `former_names.NEVER_CARRIED`, so a variable added there closes all three.
 
 #: The group name a product credential asserts. One string, defined once, because the identity
 #: provider and the action layer have to agree on it and a typo would silently scope somebody to
 #: an area that does not exist.
 PRODUCT_GROUP = "product"
 
-#: THE SAME TWO SHAPES, FOR A CREDENTIAL TO THE BOARD AND NOTHING ELSE (#562). The panel token is
-#: everything, the product owner's area included — its documents, its attachments, the chat — and
-#: the only credential limited to the floor came from an identity provider's group. Whoever runs
-#: the board is not the product owner, and a credential that says so is issued here and by
-#: `beeverforge people invite --board`. It asserts the floor's group, so the gate refuses it the
-#: product area by name, exactly as a product credential is refused the floor. The panel token is
-#: unchanged: it stays the administrator's.
-BOARD_PEOPLE_ENV = "BEEVERFORGE_BOARD_TOKENS"
-BOARD_SHARED_ENV = "BEEVERFORGE_BOARD_TOKEN"
+#: The group a board credential asserts (see `BOARD_PEOPLE_ENV` above).
 BOARD_GROUP = "floor"
-
-#: EVERY VARIABLE THAT CLOSES THE DOOR — the credentials this provider issues. One tuple, read by
-#: `open_to_everyone` and by the readiness report, so a variable added here closes both.
-CLOSING_ENVS = (PEOPLE_ENV, SHARED_ENV, PRODUCT_PEOPLE_ENV, PRODUCT_SHARED_ENV, BOARD_PEOPLE_ENV,
-                BOARD_SHARED_ENV)
 
 
 class LocalIdentity:
@@ -107,11 +123,17 @@ class LocalIdentity:
         #: AND WHICH OF THEM ITS STORE REFUSES, `{name: why}`, read at the same moment: a refused
         #: closing variable keeps the door shut and admits nobody (see the module docstring).
         self._refused: dict[str, str] = {}
+        #: AND WHICH LOGINS THIS PROCESS WITHHELD UNDER OPENFACTORY 0.7'S NAMES (#739), `{old:
+        #: new}`, each whose new name is not set: carried, it would have closed the door, so it
+        #: joins `_refused` and closes it here too, admitting nobody, exactly as a refused one does.
+        self._withheld: dict[str, str] = {}
         if env is None:
             from beeverforge.adapters.credential_store.registry import held, refusals
 
             env = held(CLOSING_ENVS)
             self._refused = refusals(CLOSING_ENVS)
+            self._withheld = withheld_logins(env)
+            self._refused.update(dict.fromkeys(self._withheld, "withheld under its 0.7 name"))
         self._env = dict(env)
         #: The people registered by invitation (`people.py`), opened on first use: most calls
         #: are answered by the environment map and never read the store.
@@ -143,19 +165,17 @@ class LocalIdentity:
         self._unreadable = str(exc).strip() or "the people store could not be read"
 
     def misconfiguration(self) -> str:
-        """One sentence naming the closing variables the credential store refuses — or `""`. The
+        """One sentence naming the closing variables the credential store refuses, and the logins
+        this process withheld under their 0.7 names with the names to set instead — or `""`. The
         registry refuses a provider that answers this (`identity.registry`), as it refuses an
         `oidc` row with no issuer, so the panel answers "cannot check" to everybody.
 
         NAMES ONLY, NOT THE STORE'S REASONS: the login route answers a caller nobody identified
         with this sentence, and a reason names a path. Each reason is in the log already — the
         store says every refusal as it reads — and `beeverforge doctor` says it with its repair."""
-        if not self._refused:
-            return ""
-        return (f"the credential store refuses {', '.join(sorted(self._refused))}, which this "
-                f"deployment configured to close the panel, so nobody can be checked and nobody "
-                f"is let in — `beeverforge doctor` says why, and the panel's log names each "
-                f"refusal")
+        store = sorted(set(self._refused) - set(self._withheld))
+        return "; and ".join(filter(None, (_refusal_sentence(store),
+                                           _withheld_sentence(self._withheld))))
 
     def unavailable(self) -> str:
         """`""`, or one sentence: an answer this provider gave was given WITHOUT the people store,
@@ -280,7 +300,7 @@ class LocalIdentity:
             log.error("BEEVERFORGE_IDENTITY_REFUSED the panel stays closed: %s",
                       self.misconfiguration())
             return False
-        if any(self._env.get(name, "").strip() for name in CLOSING_ENVS):
+        if closes_the_door(self._env, withheld=self._withheld):
             return False
         # A REGISTERED PERSON CLOSES THE DOOR TOO (#33) — and only a registered one: an invitation
         # nobody has redeemed yet must not lock the operator out of an open panel before the first
@@ -298,6 +318,58 @@ class LocalIdentity:
         except StoreUnreadable as exc:
             self._could_not_read(exc)
             return False
+
+
+def closes_the_door(held: Mapping[str, object], *, refused: Collection[str] = (),
+                    withheld: Mapping[str, str] | None = None) -> bool:
+    """Whether the closing variables close the panel: one that `held` sets, one the store
+    `refused`, or a login this process withheld under its 0.7 name whose new name `held` does
+    not answer (`withheld`, asked of `former_names` when not given) — configured, and unusable.
+
+    THE ONE RULE, asked by the panel (`open_to_everyone`), by the readiness report and by the
+    revocation of the last person, so the three never disagree about whether the panel is open
+    (#739): a copy that forgot the withheld logins called a closed panel open to everyone."""
+    withheld = withheld_logins(held) if withheld is None else withheld
+    if refused or withheld:
+        return True
+    return any(_is_set(held, name) for name in CLOSING_ENVS)
+
+
+def withheld_logins(held: Mapping[str, object]) -> dict[str, str]:
+    """`{old: new}` for each login this process withheld under its OpenFactory 0.7 name
+    (`former_names.withheld()`) whose `BEEVERFORGE_*` name `held` does not answer — names only.
+    One whose new name is set was never going to be read, carried or not, and closes nothing.
+    A BLANK VALUE IS NOT SET (the compose file's empty row): it cancels no withheld login, by the
+    rule the door reads every closing variable with (`_is_set`)."""
+    renamed = {old: former_names.PREFIX + old[len(former_names.FORMER_PREFIX):]
+               for old in former_names.withheld()}
+    return {old: new for old, new in renamed.items() if not _is_set(held, new)}
+
+
+def _is_set(held: Mapping[str, object], name: str) -> bool:
+    """Whether `held` sets `name` to a value: a blank or whitespace-only one is not set."""
+    return bool(str(held.get(name, "") or "").strip())
+
+
+def _refusal_sentence(refused: list[str]) -> str:
+    """The misconfiguration's part for the closing variables the store refuses; "" for none."""
+    if not refused:
+        return ""
+    return (f"the credential store refuses {', '.join(refused)}, which this deployment configured "
+            f"to close the panel, so nobody can be checked and nobody is let in — `beeverforge "
+            f"doctor` says why, and the panel's log names each refusal")
+
+
+def _withheld_sentence(withheld: dict[str, str]) -> str:
+    """The misconfiguration's part for the withheld logins: what was not read and what to set;
+    "" for none."""
+    if not withheld:
+        return ""
+    return (f"this process did not read {', '.join(sorted(withheld))}, OpenFactory 0.7's names "
+            f"for logins that close the panel, so nobody is let in until "
+            f"{', '.join(withheld[old] for old in sorted(withheld))} "
+            f"{'is' if len(withheld) == 1 else 'are'} set to this deployment's own — "
+            f"`beeverforge doctor` lists each")
 
 
 class _Person:

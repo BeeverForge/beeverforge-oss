@@ -1273,6 +1273,7 @@ const ACTS={
   decide:        d=>decide(d.p,d.i,d.k),
   mergeGate:     d=>mergeGate(d.p,d.i,d.k),
   actJob:        d=>actJob(d.p,d.i,d.k),
+  dismissJob:    d=>dismissJob(d.p,d.i),
   // `resume` WITH a choice — the decision options on a parked job's action strip.
   actJobChoice:  d=>actJob(d.p,d.i,"resume",d.k),
   answerQuestion:d=>answerQuestion(d.p,d.tok,d.k),
@@ -1305,7 +1306,7 @@ const ACTS={
   pvTab:         d=>pvTab(d.t),
   pvCardOpen:    d=>pvCardOpen(d.r),
   pvPendingCard: d=>{pvTab("board");pvCardOpen(d.r)},
-  pvPendingTalk: ()=>{const a=$("#prodAsk");if(a)a.focus()},
+  pvPendingTalk: d=>pvPendingTalk(d.w,d.s),
   pvCardBack:    ()=>pvCardBack(),
   pvSuggest:     d=>pvSuggest(d.q),
   boardOpenCandidate: d=>boardOpenCandidate(Number(d.i)),
@@ -1875,8 +1876,11 @@ function inboxOptions(it){
   if(it.kind=="approval")return`<button class="btn sm" data-act="openPromote" data-p="${esc(p)}" data-i="${esc(i)}">Review &amp; promote</button>`;
   if(it.kind=="rate_limit")return`<button class="btn sm" data-act="actJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="resume">Retry now</button> `+
     `<button class="btn sm ghost" data-act="actJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="skip">Skip</button>`;
+  // DISMISS (#653) — a held job whose workflow has ended and needs nobody. The core refuses it
+  // while the workflow still runs (`skip` is that one's), so the button is only a question.
+  const dismiss=it.state=="on_hold"?` <button class="btn sm plain" title="close this held job — its workflow has ended and nothing is left to do; the card is not moved" data-act="dismissJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="dismiss">Dismiss</button>`:"";
   return(it.options||[]).map(o=>
-    `<button class="btn sm${o.key=="resume"?"":" ghost"}" data-act="actJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="${esc(o.key)}">${esc(o.label)}</button>`).join(" ");
+    `<button class="btn sm${o.key=="resume"?"":" ghost"}" data-act="actJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="${esc(o.key)}">${esc(o.label)}</button>`).join(" ")+dismiss;
 }
 // WHAT THIS PLATFORM'S OWN REVIEWER FOUND, beside the buttons that act on it (#149). It was
 // computed at the REVIEW station and shown nowhere near the gate, so a pull request the review
@@ -2192,10 +2196,11 @@ function paintAgenda(){
     // #401: the chip and the date as the server wrote them, in the project's language
     const chip=esc(String(i.chip||`${owed?"owed":"awaited"} · ${i.to||""}`));
     // ADR-0055 D11: EACH ITEM OPENS WHERE IT IS ANSWERED — the card it is about, or the
-    // conversation, whose box is this page's own
+    // conversation it was asked in (#717): the room, or which of the person's own, as the server
+    // says (`agenda.Item.at`, `.session`)
     const go=i.opens==="card"&&i.card
       ?`<button class="btn sm ghost" data-act="pvPendingCard" data-r="${esc(String(i.card))}">#${esc(String(i.card))}</button>`
-      :`<button class="btn sm ghost" data-act="pvPendingTalk">${i.card?`#${esc(String(i.card))} · `:""}↩</button>`;
+      :`<button class="btn sm ghost" data-act="pvPendingTalk" data-w="${esc(String(i.at||""))}" data-s="${esc(String(i.session||""))}">${i.card?`#${esc(String(i.card))} · `:""}↩</button>`;
     const when=esc(String(i.when||`since ${String(i.since||"").slice(0,10)||"?"}${i.chased?` · reminded ${String(i.chased).slice(0,10)}`:""}`));
     if($("#pv")){
       // #335: WHAT IT IS ABOUT FIRST — the question or the requirement — and whose move it is under
@@ -3258,6 +3263,19 @@ function pvSid(sid){
   const s=String(sid||"");
   return /^[a-z0-9]{4,24}$/.test(s)?s:"";
 }
+//: A PENDING ITEM OPENS THE CONVERSATION IT WAS ASKED IN (#717), and puts the cursor in its box.
+//: It only focused the box of the conversation already open — the right one while a person had
+//: one (#335 gave them several) — so an item asked in another session opened nothing anybody
+//: could see. `at` is the server's: "room", "own" with `sid` naming which ("" is the first), or
+//: "" when its row cannot say, which keeps the open box. The one already open is not reopened:
+//: that clears the thread and resubscribes. On a narrow screen the tab lies over the conversation,
+//: so it is put away: a conversation opened under it is still one nobody can see.
+function pvPendingTalk(at,sid){
+  if(at==="room"){if(!_pc.room)setScope(true)}
+  else if(at==="own"){const s=pvSid(sid);if(_pc.room||String(_pc.session||"")!==s)pvOpen(s)}
+  pvToggle("sideopen",false);
+  const a=$("#prodAsk");if(a)a.focus();
+}
 function pvOpen(sid){
   _pc.room=false;_pc.session=pvSid(sid);
   try{localStorage.setItem("bf.prod.room","0");localStorage.setItem("bf.prod.session",_pc.session)}catch(e){}
@@ -3983,6 +4001,7 @@ async function loadCockpit(name){
       <div class="gauge"><span class="lbl">token pool</span><b>${f.tokens?`<span class="dots">${dots}</span> ${esc(t.count)} <small>(${esc(t.source||"")})</small>`:unknown}</b></div>
       ${f.region?`<div class="gauge"><span class="lbl">region</span><b>${esc(f.region)}</b></div>`:""}
     </div>
+    <div class="rowg" id="boardmap"><div class="gauge"><span class="lbl bm">board columns</span><b>reading…</b></div></div>
     <div class="links">
       ${jump(L.board,"Board")}${jump(L.temporal,"Engine",f.engine_ui_hint)}
       ${L.cloudwatch
@@ -4005,6 +4024,10 @@ async function loadCockpit(name){
           for one. It is passed to the harness verbatim (each CLI names models its own way,
           including a Bedrock inference-profile ARN). <b>agent default</b> above means nobody has
           chosen: the harness's own default is in force.</dd>
+        <dt>box image</dt><dd>${f.box_image?`now <code>${esc(f.box_image)}</code>`:"now the deployment's default"}:
+          <code>beeverforge project set-box-image ${esc(name)} &lt;image&gt;</code>
+          — an empty image goes back to the deployment's default. Changing it marks the box's
+          proof stale, so the next job or <code>box prove</code> proves it in the new image.</dd>
         <dt>the agents themselves — prompts, guidelines, TDD</dt>
           <dd>the role prompts are files:
           <code>beeverforge/org_defaults/roles/{executor,planner,sizer,techlead,coordinator,recovery,product}.md</code>.
@@ -4051,8 +4074,10 @@ async function loadCockpit(name){
           <dd>the project's registry entry — <code>beeverforge project add …</code> chose it, and
           the <b>board</b> pill opens it. <b>this panel holds one itself</b>, which needs no
           account anywhere${hostedBoards?`; ${esc(hostedBoards)} ${hb.length>1?"are":"is"} supported the same
-          way and render${hb.length>1?"":"s"} on the same screen`:""}. The factory only ever reads TO-DO and writes back
-          state.</dd>
+          way and render${hb.length>1?"":"s"} on the same screen`:""}. The factory only ever reads
+          the column that dispatches work and writes back state. Which column is which stage:
+          <code>beeverforge project set-board-columns ${esc(name)} todo=&lt;column&gt; …</code>
+          (without a mapping it shows the one above).</dd>
         <dt>token pool</dt><dd>deployment-level, in <code>.env.compose</code> —
           how many harness credentials this installation can rotate through. <b>region</b> shows
           up beside it only once this deployment has a cloud; a local one has none.</dd>
@@ -4061,6 +4086,23 @@ async function loadCockpit(name){
         walked in <code>docs/ONBOARDING.md</code> §11, and every surface above (logs, secrets,
         boxes) with its free answer in §12.</p>
     </details>`;
+  // THE BOARD'S MAPPING, read through the catalogue's own row (#585) and drawn after the cockpit, so
+  // a board that answers slowly never holds the rest of the settings back. A stage no column is
+  // reads "unmapped" — what the doctor's `board_columns` says — and a board that could not be read
+  // says so, never an empty strip that reads as "nothing is mapped".
+  const paintBoardMap=async()=>{
+    const slot=$("#boardmap"); if(!slot)return;
+    let out; try{out=await act("project_board_columns",{project:name})}
+    catch(e){out={ok:false,message:String(e&&e.message||e)}}
+    const now=$("#boardmap"); if(!now)return;
+    if(!out.ok){now.innerHTML=`<div class="gauge"><span class="lbl bm">board columns</span><b>${esc(out.message||"could not be read")}</b></div>`;return}
+    const d=out.data||{};
+    if(!d.board){now.innerHTML=`<div class="gauge"><span class="lbl bm">board columns</span><b>no board configured</b></div>`;return}
+    const stage=([k,v])=>`<div class="gauge"><span class="lbl bm">${esc(k)}</span><b>${v?esc(v):'<span style="opacity:.55">unmapped</span>'}</b></div>`;
+    now.innerHTML=Object.entries(d.mapping||{}).map(stage).join("")
+      +`<div class="gauge"><span class="lbl bm">pickup</span><b>${esc(d.pickup)}${d.pickup_on_board?"":' <small style="opacity:.7">(not a column of this board)</small>'}</b></div>`;
+  };
+  paintBoardMap();
 }
 // RECENT RUNS IS HISTORY, AND HISTORY BELONGS TO THE DURABLE RECORD (#131). This list was built
 // from the engine alone, and the engine forgets: the pilot opened his floor ~26h after shipping
@@ -5101,6 +5143,16 @@ async function mergeGate(project,issue,answer,instruction){
   setTimeout(loadEngine,800);setTimeout(loadInbox,800);
 }
 
+async function dismissJob(project,issue){
+  try{
+    const r=await mfetch(`/api/act/dismiss`,
+      {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({params:{project,issue}})});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok)toast("Dismissed",(d&&d.message)||`#${issue} dismissed`,"ok");
+    else toast("Could not dismiss",(d&&d.detail)||"the job did not accept that","err");
+  }catch(e){toast("Error","could not dismiss the job","err")}
+  setTimeout(loadEngine,800);setTimeout(loadInbox,800);
+}
 async function actJob(project,issue,action,choice){
   if(action=="skip" && !confirm(`Skip #${issue}? This frees the floor and leaves the ticket for its owner (Backlog).`))return;
   const fc=$("#floorCtl");if(fc)fc.innerHTML='<span class="pill b-run"><span class="spin"></span> '+esc(choice?("choice "+choice):action)+'…</span>';

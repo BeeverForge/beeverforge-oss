@@ -15,6 +15,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import Annotated
 
 import typer
 from dotenv import load_dotenv
@@ -293,6 +294,19 @@ def project_set_language(
     typer.echo("  A reply still follows whoever asked: someone who writes in English gets English.")
 
 
+@project_app.command("set-box-image")
+def project_set_box_image(
+    name: str,
+    image: str = typer.Argument(..., help="An image reference — ghcr.io/acme/box:1.2. Empty ('') "
+                                          "clears it back to the deployment's default"),
+) -> None:
+    """Which image this project's box runs — a registry value, changed here instead of by editing
+    YAML inside the worker. The image is checked the way `box prove` checks it before it starts,
+    and a changed one marks the box's proof stale, so the next job or `box prove` proves it."""
+    # A MAPPING ONTO THE `project_set_box_image` ROW (#569): the row validates, writes and marks.
+    _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
+
+
 @project_app.command("set-preview")
 def project_set_preview(
     name: str,
@@ -343,6 +357,41 @@ def project_set_preview(
     if outcome.data["dropped"]:
         typer.echo(f"  ! refused (a credential of the factory's own, or not a name): "
                    f"{', '.join(outcome.data['dropped'])}")
+
+
+@project_app.command("set-board-columns")
+def project_set_board_columns(
+    name: str,
+    mapping: Annotated[list[str] | None, typer.Argument(
+        help="stage=column, one per stage — todo=Ready in_progress=Doing done=Shipped")] = None,
+    pickup: str | None = typer.Option(
+        None, "--pickup", help="the column that dispatches work (it is the `todo` column)"),
+) -> None:
+    """Which column of this project's board is each stage — todo, in_progress, in_review, done and
+    the rest the core defines — and which column dispatches work. Merged into what the project
+    holds; a column the board does not have, a stage the core does not define and two stages on
+    one column are refused, naming the board's columns, and nothing is changed.
+
+    With no mapping it shows the board as it is read now, which stages no column is, and what
+    dispatches. The next doctor and the poller's next pass read the change; nothing restarts."""
+    # A MAPPING ONTO THE `project_set_board_columns` AND `project_board_columns` ROWS (#585): the
+    # rows validate against the board and write; what stays here is how a terminal shows them.
+    if mapping or pickup:
+        outcome = _perform("project_set_board_columns", project=name, columns=list(mapping or []),
+                           pickup=pickup or "")
+    else:
+        outcome = _perform("project_board_columns", project=name)
+    if not outcome.ok:
+        _refuse_the_row(outcome, name)
+    data = outcome.data
+    if data.get("board") is None and "mapping" in data and not data["mapping"]:
+        typer.echo(f"{name} has no board configured — its tickets are named directly")
+        return
+    typer.echo(f"✓ {outcome.message}" if mapping or pickup else outcome.message.split(";")[0])
+    for stage, column in data["mapping"].items():
+        typer.echo(f"  {stage:<13} {column if column else 'unmapped'}")
+    typer.echo(f"  {'pickup':<13} {data['pickup']}"
+               + ("" if data["pickup_on_board"] else "  (not a column of this board)"))
 
 
 @project_app.command("show")
@@ -501,6 +550,45 @@ def project_forget(
     if any(w.state in (forget.REFUSED, forget.FAILED) for w in went):
         typer.echo("✗ not everything was forgotten — the layers marked ✗ above say why")
         raise typer.Exit(1)
+
+
+@project_app.command("update")
+def project_update(
+    name: str,
+    repo_path: str = typer.Option(None, "--repo-path", help="Where the code is now: a local path "
+                                                            "or clone URL"),
+    provider: str = typer.Option(None, help="The tracker's kind, when the address cannot say it"),
+    repo: str = typer.Option(None, help="Repo/board ref, e.g. owner/name"),
+    board_owner: str = typer.Option(None, help="The board's owner, for a tracker that has one"),
+    board_number: str = typer.Option(None, help="The board's number, for a tracker that has one"),
+    organization: str = typer.Option(None, help="The tracker's organisation, when it has one"),
+    ado_project: str = typer.Option(None, "--ado-project",
+                                    help="The tracker's project, when it has one"),
+    repository: str = typer.Option(None, help="The repository's name in the tracker, "
+                                              "when it has one"),
+    work_item_type: str = typer.Option(None, "--work-item-type",
+                                       help="The kind of work item the factory writes, "
+                                            "when the tracker has kinds"),
+    token_env: str = typer.Option(None, help="Name of the env var holding THIS project's "
+                                             "credential"),
+    ci: str = typer.Option(None, help="The kind of CI, e.g. github_actions, or none"),
+) -> None:
+    """Change where a registered project's repository, tracker or CI is. Only what you name is
+    changed — its model, language, previews, `enabled` and attached board stay. The same refusals
+    as `project add` apply, and nothing is written when one does or when nothing differs."""
+    # A MAPPING ONTO THE `project_update` ROW (#527): the row decides and writes.
+    outcome = _perform("project_update", project=name, repo_path=repo_path or "",
+                       provider=provider or "", repo=repo or "", board_owner=board_owner or "",
+                       board_number=board_number or "", organization=organization or "",
+                       ado_project=ado_project or "", repository=repository or "",
+                       work_item_type=work_item_type or "", token_env=token_env or "",
+                       ci=ci or "")
+    if not outcome.ok:
+        _refuse_the_row(outcome, name)
+    if outcome.data["changed"]:
+        typer.echo(f"✓ {outcome.message}")
+    else:
+        typer.echo(f"· {outcome.message}")
 
 
 @project_app.command("remove")
@@ -1101,6 +1189,7 @@ def box_prove_cmd(
     from beeverforge.box_prove import (
         PROOF_DIR,
         PROVEN,
+        RUNNING,
         Finding,
         load,
         proving_here,
@@ -1137,7 +1226,7 @@ def box_prove_cmd(
     # THE `box_prove` ROW (#237): the row proves and records, in this shell's own process — this
     # command is the one caller that proves here, where its record is read — and what stays here
     # is how a terminal shows it, the box's live lines included
-    with watching(_stage), proving_here(project, record=_record):
+    with watching(_stage), proving_here(project, record=_record, name=name):
         outcome = _perform("box_prove", project=name, image=image or "",
                            sandbox=_box_kind(sandbox), repo=repo or "", ref=ref or "")
     if not outcome.ok:
@@ -1148,6 +1237,11 @@ def box_prove_cmd(
         typer.echo(outcome.message if bare else f"✗ {outcome.message}")
         raise typer.Exit(2 if outcome.code in (INVALID, NOT_FOUND) else 1)
     data = dict(outcome.data)
+    if data.get("state") == RUNNING:
+        # A STARTED PROOF HAS NO VERDICT: rendering it as one would print "NOT PROVEN" for a
+        # proof that has not ended. This command proves in its own process, so it never expects it
+        typer.echo(f"✗ {outcome.message}")
+        raise typer.Exit(1)
     proof_key = str(data.get("key") or name)
     findings = [Finding.from_dict(f) for f in (data.get("proof") or {}).get("findings", [])]
     proven = data.get("state") == PROVEN
@@ -2171,11 +2265,12 @@ def upgrade_from_openfactory_cmd(
 
     version = (os.environ.get("BEEVERFORGE_VERSION") or "").strip()
     chosen = image or (f"ghcr.io/beeverforge/beeverforge-cli:{version}" if version else "")
-    if not chosen and up.is_a_0_7_file(Path(env_file)):
-        typer.echo("✗ no image to copy with: pass --image, or set BEEVERFORGE_VERSION to the "
-                   "release being installed")
-        raise typer.Exit(2)
     try:
+        # the early check refuses as the carry does: a file that is not UTF-8 text is said here
+        if not chosen and up.is_a_0_7_file(Path(env_file)):
+            typer.echo("✗ no image to copy with: pass --image, or set BEEVERFORGE_VERSION to the "
+                       "release being installed")
+            raise typer.Exit(2)
         done = up.carry(Path(env_file), docker=docker, image=chosen)
     except up.Refused as exc:
         typer.echo(f"✗ {exc}")
@@ -2602,6 +2697,26 @@ def preview_login(
     typer.echo(f"✓ previews on this deployment can pull from {registry} as {username} — the "
                f"credential is in {docker_config()}, read only by the compose CLI that runs a "
                f"preview")
+
+
+# ── a held job, closed from a shell (#653) ───────────────────────────────────────────────────────
+
+job_app = typer.Typer(help="A job the factory ran.")
+app.add_typer(job_app, name="job")
+
+
+@job_app.command("dismiss")
+def job_dismiss(name: str = typer.Argument(..., help="the registered project"),
+                issue: str = typer.Argument(..., help="the card's number"),
+                why: str = typer.Option("", "--why", help="why it needs nobody (kept with it)")
+                ) -> None:
+    """Close a held job whose workflow has ended — `dismiss`, the panel's attention-row button.
+    The card is not moved; a workflow that still runs is `skip`'s."""
+    params = {"project": name, "issue": issue, **({"why": why} if why else {})}
+    outcome = _perform("dismiss", **params)
+    typer.echo(("✓ " if outcome.ok else f"✗ {outcome.code}: ") + outcome.message)
+    if not outcome.ok:
+        raise typer.Exit(1)
 
 
 # ── a preview on demand: the panel's buttons, from a shell (ADR-0050 D6) ─────────────────────────
@@ -3604,6 +3719,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
         BY_THE_ATTENDED_DRIVER,
         record_ending,
         record_job,
+        record_job_ending,
     )
 
     started = time.monotonic()
@@ -3615,6 +3731,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                wall_s=round(time.monotonic() - started, 1),
                total_cost_usd=result.total_cost_usd, pr_url=result.pr_url or "",
                knowledge=result.knowledge, agent_runs=result.agent_runs)
+    # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too
+    record_job_ending(project=view.name, issue=str(issue), state=state, pr_url=result.pr_url or "")
     # AND HOW IT ENDED, IN ITS JOURNAL (#551): the line `query.outcomes` reads a job's ending
     # from, written by the same function the workflow's `record_outcome` writes it with. Without
     # it every job this driver ran read as never ended, and a one-machine deployment's evidence
@@ -4745,6 +4863,86 @@ def product_name(name: str,
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2)
     typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else outcome.message)
+
+
+product_people_app = typer.Typer(help="Who may approve or act on a product.")
+product_app.add_typer(product_people_app, name="people")
+
+
+@product_people_app.command("set")
+def product_people_set(
+    name: str,
+    people: Annotated[list[str] | None, typer.Argument(
+        help="who, as person:role — the role is admin or engineer")] = None,
+    file: Annotated[Path | None, typer.Option(
+        "--file", help="a file with one person:role per line")] = None,
+    yes: Annotated[bool, typer.Option(
+        "--yes", help="write it; without it the change is only shown")] = False,
+) -> None:
+    """Set the WHOLE list of the product's people: a person left out is removed.
+
+    Shows what would change and writes only with --yes. Naming nobody is refused — it never
+    empties the lists (the `product_people_set` action does, with `[]`). The ids are the ones the
+    identity provider gives."""
+    # A MAPPING ONTO THE `product_people_set` ROW (#528): the row reads, decides and writes.
+    given = list(people or [])
+    if file is not None:
+        try:
+            given += [line for line in file.read_text(encoding="utf-8").splitlines()
+                      if line.strip() and not line.lstrip().startswith("#")]
+        except (UnicodeDecodeError, OSError) as exc:
+            typer.echo(f"✗ {file} could not be read: {exc}")
+            raise typer.Exit(2) from exc
+    if not given:
+        typer.echo("✗ nobody was named — give person:role arguments or --file; nothing was changed")
+        raise typer.Exit(2)
+    entries = []
+    for text in given:
+        who, _, role = text.rpartition(":")
+        if not who:
+            typer.echo(f"✗ {text!r} is not person:role; nothing was changed")
+            raise typer.Exit(2)
+        entries.append({"person": who, "role": role})
+    held = _perform("product_people_list", project=name)
+    if not held.ok:
+        typer.echo(f"✗ {held.code}: {held.message}")
+        raise typer.Exit(2)
+    if not yes:
+        from beeverforge.product import people as the_people
+
+        admins, engineers, why = the_people.read(entries)
+        if why:
+            typer.echo(f"✗ invalid: {why}. Nothing was changed")
+            raise typer.Exit(2)
+        for role, new in zip(("admin", "engineer"), (admins, engineers), strict=True):
+            now = [p["person"] for p in held.data["people"] if p["role"] == role]
+            said = the_people.moved(now, new)
+            typer.echo(f"  {role}: +{said['added']} -{said['removed']} ={len(said['unchanged'])}")
+        typer.echo("nothing was written — run it again with --yes to write it")
+        return
+    outcome = _perform("product_people_set", project=name, people=entries)
+    if not outcome.ok:
+        typer.echo(f"✗ {outcome.code}: {outcome.message}")
+        raise typer.Exit(2)
+    typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else outcome.message)
+    for role in ("admins", "engineers"):
+        said = outcome.data[role]
+        typer.echo(f"  {role}: +{len(said['added'])} -{len(said['removed'])} "
+                   f"={len(said['unchanged'])}")
+    typer.echo(f"  digest {outcome.data['digest']}")
+
+
+@product_people_app.command("list")
+def product_people_list(name: str) -> None:
+    """Who may approve or act on the product, with the digest `set` answers."""
+    outcome = _perform("product_people_list", project=name)
+    if not outcome.ok:
+        typer.echo(f"✗ {outcome.code}: {outcome.message}")
+        raise typer.Exit(2)
+    typer.echo(outcome.message)
+    for person in outcome.data["people"]:
+        typer.echo(f"  {person['role']:<9} {person['person']}")
+    typer.echo(f"  digest {outcome.data['digest']}")
 
 
 @product_app.command("declare")

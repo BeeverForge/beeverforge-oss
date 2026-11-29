@@ -3322,6 +3322,14 @@ async def record_outcome(inp: HoldSyncInput) -> str:
         return record_ending(ProjectRegistry().get(inp.project), inp.issue, inp.state,
                              by="the workflow", note=inp.note or "")
 
+    def _the_row() -> bool:
+        # AND ITS ROW IN THE METRICS (#609): the attended driver writes it through the same function
+        from beeverforge.observability.job_record import record_job_ending
+
+        return record_job_ending(project=inp.project, issue=inp.issue, state=inp.state,
+                                 pr_url=inp.pr_url)
+
+    await asyncio.to_thread(_the_row)     # never raises: telemetry is additive
     try:
         recorded = await asyncio.to_thread(_write)
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it
@@ -3886,30 +3894,46 @@ def _pickup_column(project) -> str:
     return got or CANONICAL_COLUMNS["todo"]
 
 
-@activity.defn
-async def available_slots() -> int:
+async def _free_slots(client) -> int:
     """Free slots on the floor = max_concurrent_jobs() minus the JobWorkflows currently RUNNING
-    (globally — the floor is a single shared agent token in v1). The poller starts at most this
-    many new tickets per tick, so a TO-DO batch is picked up ONE at a time in order, never all
-    at once. Excludes the deploy-watch children + the poller itself (WorkflowType filter): a
-    merged job that spawned a deploy-watch has ALREADY freed the floor (ADR-0005)."""
+    (globally — the floor is a single shared agent token in v1) and the box proofs: a proof pulls
+    an image and runs the client's whole suite, so it holds a slot while it runs (#614). Excludes
+    the deploy-watch children + the poller itself (WorkflowType filter): a merged job that
+    spawned a deploy-watch has ALREADY freed the floor (ADR-0005)."""
     from beeverforge.runtime.temporal import max_concurrent_jobs
 
-    # EVERY POLLER TICK runs this, and every tick used to open an engine client to count one
-    # list — see `engine_client`.
-    client = engine_client()
     running = 0
     async for _ in client.list_workflows(
-        'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'
+        'WorkflowType IN ("JobWorkflow", "BoxProveWorkflow") AND ExecutionStatus = "Running"'
     ):
         running += 1
     return max(0, max_concurrent_jobs() - running)
 
 
+async def _floor_free() -> int:
+    """The free slots on the floor, counted now through the worker's engine client."""
+    return await _free_slots(engine_client())
+
+
+@activity.defn
+async def available_slots() -> int:
+    """Free slots on the floor — the poller starts at most this many new tickets per tick, so a
+    TO-DO batch is picked up ONE at a time in order, never all at once. See `_free_slots`."""
+    # EVERY POLLER TICK runs this, and every tick used to open an engine client to count one
+    # list — see `engine_client`.
+    client = engine_client()
+    return await _free_slots(client)
+
+
 @activity.defn
 async def scan_todo(inp: ScanInput) -> list[str]:
     """Issue numbers currently in the board's pickup column (read-only)."""
-    from beeverforge.box_prove import announce_gate, clear_gate_announcement, gate_reason
+    from beeverforge.box_prove import (
+        announce_gate,
+        announce_reproven,
+        clear_gate_announcement,
+        gate_reason,
+    )
     from beeverforge.credentials import tracker_token_for
     from beeverforge.factory import bot_token_provider_for
 
@@ -3952,6 +3976,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     default_held = await _gate()
     if default_held:
         announce_gate(inp.project, default_held, registry_name=inp.project)
+        await _prove_an_expired_box(inp.project, "", inp.project, default_held)
         # BOTH CONTRACTS, precisely: the original gate never spent board quota on a project
         # that cannot run anything, and the per-repo contract says a proven foreign repo must
         # not wait on the default's paperwork. A foreign card is only ever admitted on a proof
@@ -3966,6 +3991,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         if not _bp.foreign_proofs_recorded(inp.project):
             return []
     else:
+        announce_reproven(inp.project, registry_name=inp.project)  # only if the worker proved it
         clear_gate_announcement(inp.project)  # so the NEXT breakage speaks
 
     tok = tracker_token_for(project)
@@ -4041,10 +4067,61 @@ async def scan_todo(inp: ScanInput) -> list[str]:
             # per-key marker so repos don't overwrite each other; the NOTIFIER is the
             # project's — a composite key is not a registry name
             announce_gate(key, held_by_repo[card_repo], registry_name=inp.project)
+            await _prove_an_expired_box(inp.project, card_repo, key, held_by_repo[card_repo])
             continue
+        announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
-    return admitted
+    return await _no_more_than_the_floor_has_free(admitted)
+
+
+async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
+    """The cards this scan admits, cut to the slots free NOW. The poller counted its slots before
+    it scanned, and a scan of another project may have started a box proof since (#614): a proof
+    holds a slot, and a box sized for N lanes never runs a proof beside N jobs. A floor that cannot
+    be counted leaves the poller's own count standing."""
+    if not admitted:
+        return admitted
+    try:
+        free = await _floor_free()
+    except Exception as exc:  # the poller's count stands; this only narrows it
+        activity.logger.info("the floor could not be counted after the box gate (%s)", exc)
+        return admitted
+    return admitted[:free]
+
+
+async def _prove_an_expired_box(project: str, repo: str, key: str, held: str) -> None:
+    """Start ONE box proof for an expired hold, on the worker, through the `box_prove` row (#614).
+
+    ONLY AN EXPIRY (`box_prove.Expired`): a box never proven, a proof that FAILED and a manifest
+    not yet merged are held for a person, and proving again would measure the same fault. ONCE PER
+    HOLD REASON, keyed as `announce_gate` keys it, so a failing proof is not a loop; the proof's
+    own lock and the row's single flight keep it to one at a time, and a proof already running is
+    not asked again. ONLY WITH A FREE SLOT: a proof pulls an image and runs the client's whole
+    suite, so it holds a slot while it runs (`_free_slots` counts it) and a tick with none waits.
+
+    NEVER RAISES — it runs on the poller's tick, and the hold it comes from already stands."""
+    from beeverforge import box_prove as bp
+
+    if not isinstance(held, bp.Expired) or not bp.reprove_enabled():
+        return
+    try:
+        if not bp.reprove_due(key, held) or bp.proof_running(key):
+            return
+        if await _floor_free() < 1:
+            return
+        from beeverforge.actions import SYSTEM, perform
+
+        outcome = await perform("box_prove", by=SYSTEM, project=project, repo=repo)
+        if not outcome.ok:
+            activity.logger.warning("the worker could not start the proof of %s's expired box "
+                                    "(%s) — retrying next tick", key, outcome.message)
+            return
+        bp.note_reprove_started(key, held)
+        activity.logger.info("BEEVERFORGE_BOX_REPROVE %s: %s — %s", key, held, outcome.message)
+    except Exception:  # the hold stands, and the next tick asks again
+        activity.logger.warning("the proof of %s's expired box could not be started", key,
+                                exc_info=True)
 
 
 def _taken_out_for_its_repository(project, tracker, board, ref: str) -> bool:
@@ -5126,6 +5203,27 @@ def _ref_in(text: str) -> str:
     return m.group(1).lstrip("#") if m else ""
 
 
+def _record_requests(dest: Path, wanted: list, *, project: str, repo: str) -> tuple[list, list]:
+    """Record the requested gaps `wanted` into the bundle at `dest`; return what was recorded and
+    the requests that may now be marked taken.
+
+    A MANIFEST THAT CANNOT BE READ TAKES NO REQUEST: nothing was recorded, so none is marked
+    taken — they stay pending for the round after the file is fixed."""
+    from beeverforge.knowledge.gaps import record_in_bundle
+    from beeverforge.knowledge.okf import ManifestUnreadable
+
+    try:
+        recorded = record_in_bundle(dest, wanted) if wanted else []
+    except ManifestUnreadable as exc:
+        activity.logger.warning("BEEVERFORGE_KNOWLEDGE_REQUESTS_NOT_RECORDED project=%s "
+                                "repo=%s %s", project, repo, exc)
+        recorded, wanted = [], []
+    if recorded:
+        activity.logger.info("BEEVERFORGE_KNOWLEDGE_REQUESTS_RECORDED project=%s repo=%s "
+                             "gaps=%d", project, repo, len(recorded))
+    return recorded, wanted
+
+
 def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     """The Knowledge Pipeline (§11), post-merge: regenerate the module map from the base branch's
     NEW state and publish it into the project's CONTEXT repository (D-2/D-3 — never the client's
@@ -5155,7 +5253,12 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     from beeverforge.adapters.forge.registry import clone_url_for
     from beeverforge.credentials import deployment_forge_token, forge_token_for
     from beeverforge.knowledge import build_bundle, write_bundle
-    from beeverforge.knowledge.bundle import BUNDLE_DIRNAME, MANIFEST_FILE, MODULES_FILE
+    from beeverforge.knowledge.bundle import (
+        BUNDLE_DIRNAME,
+        MANIFEST_FILE,
+        MODULES_FILE,
+        BundleOverCeiling,
+    )
     from beeverforge.knowledge.pipeline import (
         discard_fetched_bundle,
         fetch_published_bundle,
@@ -5246,7 +5349,13 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         commit = head.stdout.strip() if head.returncode == 0 else ""
         now = datetime.now(UTC).isoformat()
         bundle = build_bundle(Path(repo_path), commit=commit, generated_at=now)
-        map_changed = write_bundle(bundle, Path(repo_path)) is not None
+        try:
+            map_changed = write_bundle(bundle, Path(repo_path)) is not None
+        except BundleOverCeiling as exc:
+            # A map its own readers would refuse is not published: the one before it stays live,
+            # so this round counts it as unchanged (#543), said once, where the size is known.
+            activity.logger.warning("knowledge refresh for %s: %s", inp.project, exc)
+            map_changed = False
         # THE CONCEPTS MOVE WITH THE CODE (ADR-0045; `onboarding/renew.py`). The map above is
         # regenerated for free; a concept that the checker shows no longer matches this checkout is
         # re-authored here, under the project's budget, with the backfill's own harness — and the
@@ -5273,14 +5382,10 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         # gaps merged by key into the manifest this round publishes. Only into a bundle that was
         # published: the request was judged against one, and a source with none owes a backfill.
         from beeverforge.knowledge import requests as asked
-        from beeverforge.knowledge.gaps import record_in_bundle
 
         inbox = asked.inbox_for(project)
         wanted = asked.pending(inbox, repo) if published is not None else []
-        recorded = record_in_bundle(dest, wanted) if wanted else []
-        if recorded:
-            activity.logger.info("BEEVERFORGE_KNOWLEDGE_REQUESTS_RECORDED project=%s repo=%s "
-                                 "gaps=%d", inp.project, repo, len(recorded))
+        recorded, wanted = _record_requests(dest, wanted, project=inp.project, repo=repo)
         if not map_changed and not renewal.wrote and not recorded:
             # nothing new among them: each is in the manifest already, or described since
             asked.taken(inbox, repo, [g.key for g in wanted], at=now)

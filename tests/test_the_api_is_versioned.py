@@ -131,6 +131,7 @@ def test_the_command_writes_the_document(tmp_path):
     ("/api/v1/address", "floor"),
     ("/api/v1/coordinator/messages", "floor"),
     ("/api/v1/promote/x/1", "floor"),
+    ("/api/v1/preview/x/1", None),
 ])
 def test_a_versioned_path_is_in_its_aliases_area(path, area):
     from beeverforge.api.app import _scope_of_path
@@ -155,7 +156,7 @@ def test_every_registered_typed_read_is_mapped_to_its_alias():
     "/api/v1/",
     "/api/v1/factory/x",
     "/api/v1/jobs/x/1/events",
-    "/api/v1/preview/x/y",
+    "/api/v1/preview/x/y/extra",
 ])
 def test_an_unregistered_versioned_path_is_not_mapped(path):
     """Only a typed read registered under `/api/v1` borrows its alias's area: any other path keeps
@@ -189,6 +190,14 @@ def test_a_product_credential_is_refused_the_versioned_floor_and_reads_whoami(ga
     assert floor.json()["detail"].startswith("this credential is scoped to product")
     assert gated.get("/api/v1/whoami", headers=analyst).status_code == 200
     assert gated.get("/api/v1/floor").status_code == 401
+
+
+def test_versioned_preview_has_the_same_credential_gate_as_its_alias(gated, monkeypatch):
+    monkeypatch.delenv("BEEVERFORGE_PREVIEW_DOMAIN", raising=False)
+    analyst = {"Authorization": "Bearer the-analyst"}
+    for path in ("/api/preview/acme/12", "/api/v1/preview/acme/12"):
+        assert gated.get(path).status_code == 401
+        assert gated.get(path, headers=analyst).status_code == 200
 
 
 def test_the_product_owners_board_is_read_at_its_versioned_path(monkeypatch):

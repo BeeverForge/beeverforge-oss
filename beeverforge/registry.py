@@ -35,6 +35,7 @@ import logging
 import os
 import tempfile
 import threading
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -43,7 +44,7 @@ from pydantic import ValidationError
 
 from beeverforge.contracts import aliases
 from beeverforge.contracts.project import BoxConfig, Project
-from beeverforge.util import yaml_io
+from beeverforge.util import utf8, yaml_io
 
 log = logging.getLogger("beeverforge.registry")
 
@@ -271,6 +272,44 @@ def installation_scope_line(by_owner: dict[str, list[str]],
             f"(`beeverforge project remove <name>`)")
 
 
+def _refused_as_registered(others: list[dict], project: Project) -> None:
+    """Raise `ValueError` when `project` would not be a registry `others` can hold with it — two
+    GitHub organisations in one installation, two names one preview slug. ONE FUNCTION for `add`
+    and `update`, so a door that registers a project and a door that changes one cannot disagree
+    about what is refused. `others` are the entries of every OTHER project, as the file holds
+    them."""
+    # REFUSED HERE BECAUSE HERE IS WHERE THE MISTAKE IS MADE (#64). A human is in front of
+    # this — `beeverforge project add` or the panel's POST /api/projects, which already renders a
+    # ValueError as a 409 carrying the message — so the cost of refusing is one sentence at the
+    # moment it can still be acted on, rather than a 404 on a repo they can see in their browser,
+    # three layers away, minutes later.
+    #
+    # ASKED OF THE WHOLE REGISTRY AS IT WOULD BE, through the SAME function `list` warns with — one
+    # rule, one implementation. An earlier version compared the incoming project's orgs against
+    # the incumbents' and missed the case a test caught: a SINGLE project whose repo is in one org
+    # and whose board is in another spans two installations by itself, and no between-project
+    # comparison can see that.
+    would_be = [Project(**other) for other in others] + [project]
+    spanning = spanning_installations(would_be)
+    if spanning:
+        raise ValueError(spanning_message(spanning))
+    # ONE SLUG, ONE PROJECT (ADR-0050 D7). A preview's compose project, host names and cookie are
+    # built from the project's slug; two projects whose names slug alike (`Acme` and `acme`) would
+    # alias each other's previews on one daemon. Refused here, where a person is naming the
+    # project; `doctor` lists any that predate this.
+    from beeverforge.preview import slug
+
+    twin = next((o.name for o in would_be[:-1] if slug(o.name) == slug(project.name)), None)
+    if twin is not None:
+        raise ValueError(f"project {project.name!r} would share its short name "
+                         f"{slug(project.name)!r} with {twin!r} — previews, their hosts "
+                         "and their cookies are named by it; choose another name")
+
+
+#: What `set_people` is given: the held (admins, engineers) in, the pair to hold out.
+_PeopleChange = Callable[[list[str], list[str]], tuple[list[str], list[str]]]
+
+
 class ProjectRegistry:
     def __init__(self, path: Path | str | None = None) -> None:
         # env override lets the panel/tests point at an isolated registry
@@ -305,7 +344,7 @@ class ProjectRegistry:
         if not self.path.exists():
             return {}
         try:
-            data = yaml_io.load(self.path.read_text()) or {}
+            data = yaml_io.load(utf8.text_of(self.path, str(self.path))) or {}
         except yaml.YAMLError as exc:
             raise ValueError(f"{self.path} is not valid YAML: {exc}") from exc
         if not isinstance(data, dict):
@@ -545,37 +584,39 @@ class ProjectRegistry:
                     "repository — register it with its code (`beeverforge project add <name> "
                     "<repository>`) or start its product before the code with its context "
                     "repository (`beeverforge product start <name> <context-repository>`)")
-            # REFUSED HERE BECAUSE HERE IS WHERE THE MISTAKE IS MADE (#64). A human is in front of
-            # this — `beeverforge project add` or the panel's POST /api/projects, which already
-            # renders a
-            # ValueError as a 409 carrying the message — so the cost of refusing is one sentence
-            # at the moment it can still be acted on, rather than a 404 on a repo they can see in
-            # their browser, three layers away, minutes later.
-            #
-            # ASKED OF THE WHOLE REGISTRY AS IT WOULD BE, through the SAME function `list` warns
-            # with — one rule, one implementation. An earlier version compared the incoming
-            # project's orgs against the incumbents' and missed the case a test caught: a SINGLE
-            # project whose repo is in one org and whose board is in another spans two
-            # installations by itself, and no between-project comparison can see that.
-            would_be = [Project(**other) for other in raw.values()] + [project]
-            spanning = spanning_installations(would_be)
-            if spanning:
-                raise ValueError(spanning_message(spanning))
-            # ONE SLUG, ONE PROJECT (ADR-0050 D7). A preview's compose project, host names and
-            # cookie are built from the project's slug; two projects whose names slug alike
-            # (`Acme` and `acme`) would alias each other's previews on one daemon. Refused here,
-            # where a person is naming the project; `doctor` lists any that predate this.
-            from beeverforge.preview import slug
-
-            twin = next((o.name for o in would_be[:-1] if slug(o.name) == slug(project.name)),
-                        None)
-            if twin is not None:
-                raise ValueError(f"project {project.name!r} would share its short name "
-                                 f"{slug(project.name)!r} with {twin!r} — previews, their hosts "
-                                 "and their cookies are named by it; choose another name")
+            _refused_as_registered(list(raw.values()), project)
             raw[project.name] = project.model_dump(mode="json")
             self._save_raw(raw)
             self._warn_foreign_pointers(project)
+
+    def set_axes(self, name: str, change) -> tuple[str, ...]:
+        """Change a registered project's repository and its axes — `change(held)` answers the
+        `Project` fields to write (`repo_path`, `tracker`, `forge`, `ci`), read from the entry as
+        it is UNDER THE LOCK, so two calls on one project each build on the other's write. Returns
+        the fields that differ, and writes nothing — not even the same bytes again — when none do.
+
+        Everything else in the entry is kept as the file has it. RAISES `KeyError` for a name not
+        held, and `ValueError` for what `add` refuses for the same project (`change` may raise it
+        too, for what it cannot build); the registry is asked as it would be, minus this entry."""
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            held = Project(**raw[name])
+            fields = change(held)
+            wanted = {k: (v.model_dump(mode="json") if hasattr(v, "model_dump") else v)
+                      for k, v in fields.items()}
+            have = held.model_dump(mode="json")
+            differing = [k for k, v in wanted.items() if have.get(k) != v]
+            if not differing:
+                return ()
+            entry = {**raw[name], **{k: wanted[k] for k in differing}}
+            project = Project(**entry)
+            _refused_as_registered([o for key, o in raw.items() if key != name], project)
+            raw[name] = entry
+            self._save_raw(raw)
+            self._warn_foreign_pointers(project)
+            return tuple(differing)
 
     def _warn_foreign_pointers(self, project: Project) -> None:
         """The two pointers that may legitimately live in another org — warned, never refused.
@@ -641,6 +682,26 @@ class ProjectRegistry:
             options.update({"board_owner": board_owner, "board_number": str(board_number)})
             tracker["options"] = options
             raw[name]["tracker"] = tracker
+            self._save_raw(raw)
+
+    def set_tracker_options(self, name: str, options: dict[str, str]) -> None:
+        """Write `options` over a registered project's tracker options — the board's column
+        mapping is the caller (`project_set_board_columns`, #585).
+
+        Layered onto what is held, under the same lock as every other mutation and for
+        `attach_board`'s reason: an option this call does not name — the board's coordinates, a
+        credential variable — is not this call's to lose. The values are written as given, strings
+        as `ProviderRef.options` is; the project is validated whole before the file is."""
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            tracker = raw[name].setdefault("tracker", {}) or {}
+            held = dict(tracker.get("options") or {})
+            held.update({str(k): str(v) for k, v in options.items()})
+            tracker["options"] = held
+            raw[name]["tracker"] = tracker
+            Project(**raw[name])
             self._save_raw(raw)
 
     def set_model(self, name: str, model: str, *, role: str | None = None) -> None:
@@ -735,6 +796,46 @@ class ProjectRegistry:
             raw[name]["product"] = product
             self._save_raw(raw)
 
+    def people(self, name: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """`(product.admins, product.engineers)` as the file holds them. RAISES `KeyError` for a
+        name not held and `ValueError` for a project with no `product:` section."""
+        raw = self._load_raw()
+        if name not in raw:
+            raise KeyError(name)
+        product = raw[name].get("product")
+        if not isinstance(product, dict):
+            raise ValueError(f"{name} has no product module — declare its context repository "
+                             f"first (`beeverforge product declare`)")
+        return (tuple(str(x) for x in product.get("admins") or ()),
+                tuple(str(x) for x in product.get("engineers") or ()))
+
+    def set_people(self, name: str, change: _PeopleChange) -> bool:
+        """Replace the product's two lists of people in ONE write — `change(admins, engineers)`
+        answers the pair to hold, read from the entry as it is UNDER THE LOCK, so two calls each
+        leave one whole pair and never a mix. True when the file was written, False — and not
+        rewritten — when the pair is the one held. The rest of the entry is kept as it is.
+
+        RAISES `KeyError` for a name not held and `ValueError` for a project with no `product:`
+        section; `change` may raise its own refusal, and then nothing is written."""
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            if not isinstance(raw[name].get("product"), dict):
+                raise ValueError(f"{name} has no product module — declare its context "
+                                 f"repository first (`beeverforge product declare`)")
+            product = dict(raw[name]["product"])
+            have = ([str(x) for x in product.get("admins") or ()],
+                    [str(x) for x in product.get("engineers") or ()])
+            admins, engineers = change(*have)
+            if (sorted(set(admins)), sorted(set(engineers))) == \
+                    (sorted(set(have[0])), sorted(set(have[1]))):  # an order is not a change
+                return False
+            product["admins"], product["engineers"] = list(admins), list(engineers)
+            raw[name]["product"] = product
+            self._save_raw(raw)
+            return True
+
     def set_language(self, name: str, language: str) -> None:
         """Which language this project's UNPROMPTED messages are written in (#124).
 
@@ -761,6 +862,29 @@ class ProjectRegistry:
                 raise KeyError(name)
             raw[name]["language"] = wanted
             self._save_raw(raw)
+
+    def set_box_image(self, name: str, image: str) -> bool:
+        """Write this project's `box.image`; an empty `image` clears it back to the deployment's
+        default (#569). True when the file was written, False — and not rewritten — when the
+        image is the one held. The rest of the entry, `box:` included, is kept as it is.
+
+        RAISES `KeyError` for a name not held. What an image may be is `factory.image_refused`'s,
+        asked by the row before this."""
+        wanted = (image or "").strip()
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            box = dict(raw[name].get("box") or {})
+            if (box.get("image") or "") == wanted:
+                return False
+            if wanted:
+                box["image"] = wanted
+            else:
+                box.pop("image", None)
+            raw[name]["box"] = box
+            self._save_raw(raw)
+            return True
 
     def set_preview(self, name: str, policy: dict) -> None:
         """Replace one project's preview policy (`Project.preview`). The value is validated as a
@@ -889,7 +1013,8 @@ def seed_registry(*, seed: Path | str | None = None, live: Path | str | None = N
         existing = ProjectRegistry(live_path)._load_raw()
         if existing:
             return False
-        projects = (yaml_io.load(seed_path.read_text()) or {}).get("projects") or {}
+        seeded = yaml_io.load(utf8.text_of(seed_path, str(seed_path))) or {}
+        projects = seeded.get("projects") or {}
         if not projects:
             return False
         ProjectRegistry(live_path)._save_raw(projects)

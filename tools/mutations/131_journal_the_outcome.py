@@ -17,8 +17,8 @@ MUTATIONS = [
 
     ("the normal ending records a guess instead of the result",
      "beeverforge/runtime/temporal/workflow.py",
-     "        await self._journal_outcome(params, result.state.value, result.note or \"\")",
-     '        await self._journal_outcome(params, "done", result.note or "")'),
+     "        await self._journal_outcome(params, result.state.value, result.note or \"\",",
+     '        await self._journal_outcome(params, "done", result.note or "",'),
 
     ("the new command loses its replay gate",
      "beeverforge/runtime/temporal/workflow.py",
@@ -29,8 +29,8 @@ MUTATIONS = [
     # `job_record.record_ending`, which the attended driver and a stop write through too
     ("the reason is dropped and only the bare state survives",
      "beeverforge/observability/job_record.py",
-     '        data={"reason": (note or "").strip() or None, "by": by}))\n',
-     '        data={}))\n'),
+     '        data={"reason": (note or "").strip() or None, "by": by,\n',
+     '        data={"by": by,\n'),
 
     ("a journal that will not write takes the job down with it",
      "beeverforge/runtime/temporal/activities.py",

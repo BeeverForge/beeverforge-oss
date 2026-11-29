@@ -812,6 +812,15 @@ def _origin_of(repo_path) -> str | None:
     return os.path.normpath(os.path.join(str(repo_path), url))
 
 
+def _prompt_off(env: Mapping[str, str] | None) -> dict[str, str]:
+    """`env` with git's credential prompt off, merged last so neither the caller nor the process
+    turns it back on: a call with no credential would wait on `Username for ...` at the terminal,
+    and the worker until the timeout. A given `env` is the whole environment (the box's add
+    scrubs credentials from it), so it is never merged with `os.environ`."""
+    base = os.environ if env is None else env
+    return {**base, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
+
+
 def _run(cmd: list[str], *, cwd: Path | None = None, timeout: int = 120,
          env: Mapping[str, str] | None = None) -> tuple[int, str]:
     # `env=None` inherits the process environment, as every caller but the box's own add does.
@@ -819,6 +828,7 @@ def _run(cmd: list[str], *, cwd: Path | None = None, timeout: int = 120,
     # planted there would run here, on the host, with the host's credentials.
     if cmd[:1] == ["git"]:
         cmd = ["git", *gitpin.HOOKLESS, *cmd[1:]]
+        env = _prompt_off(env)
     p = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout, env=env)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
@@ -1168,13 +1178,14 @@ class WorktreeSandbox(SandboxAdapter):
         directory is removed only when `wt/.git` names THIS repository's `<common>/worktrees/` and
         the list, read, does not list `wt` (`_a_tree_this_repository_forgot`).
 
-        ANYTHING ELSE AT `wt` IS LEFT ALONE. The default root is `.beeverforge-worktrees` beside
-        the served checkouts, shared by every project the process serves, so `wt` can be another
-        repository's worktree of a branch with the same name, or a person's directory; `prepare`
-        refuses by name over it rather than this deleting it. A job's branch can meet that case;
-        a proof's no longer does, since each key proves on a branch of its own (`box_probes`),
-        and a second proof of one key, which would take the first one's live tree for its own
-        here, is refused before it reaches `prepare` (#745)."""
+        ANYTHING ELSE AT `wt` IS LEFT ALONE. The default root is `.beeverforge-worktrees` in the
+        repository cache, beside the served checkouts and the same root a job's box gets, shared by
+        every project the process serves, so `wt` can be another repository's worktree of a branch
+        with the same name, or a person's directory; `prepare` refuses by name over it rather than
+        this deleting it. A job's branch can meet that case; a proof's no longer does, since each
+        key proves on a branch of its own (`box_probes`), and a second proof of one key, which
+        would take the first one's live tree for its own here, is refused before it reaches
+        `prepare` (#745)."""
         if wt.is_symlink():
             # A LINK AT `wt` IS NEVER THE BOX'S OWN: git lists the real path and `_same_dir`
             # resolves through the link, and `worktree remove --force <link>` removes the linked
@@ -1556,10 +1567,24 @@ class WorktreeSandbox(SandboxAdapter):
         rc, _ = _run(["git", "-C", wp, "merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD"])
         if rc == 0:
             return "up_to_date"
-        rc, out = _run(["git", "-C", wp, "rebase", "FETCH_HEAD"])
+        # AS THE JOB'S BOT (#276): a rebase replays commits as their committer, and a host with no
+        # git identity refused it — which this reported as a conflict.
+        from beeverforge.credentials import bot_identity
+        bot = bot_identity()
+        as_the_bot = {**os.environ,
+                      "GIT_AUTHOR_NAME": bot.name, "GIT_AUTHOR_EMAIL": bot.email,
+                      "GIT_COMMITTER_NAME": bot.name, "GIT_COMMITTER_EMAIL": bot.email}
+        rc, out = _run(["git", "-C", wp, "rebase", "FETCH_HEAD"], env=as_the_bot)
         if rc != 0:
+            # A CONFLICT IS AN UNMERGED PATH, NOT A NONZERO EXIT (#276): a held `index.lock` or a
+            # full disk fails the same way, and a person asked to resolve a conflict that is not
+            # there finds nothing to resolve. The cause is read before the abort clears it.
+            unmerged_rc, unmerged = _run(
+                ["git", "-C", wp, "diff", "--name-only", "--diff-filter=U"])
             _run(["git", "-C", wp, "rebase", "--abort"])
-            return "conflict"
+            if unmerged_rc == 0 and unmerged.strip():
+                return "conflict"
+            raise RuntimeError(f"rebase failed: {_redact(out)}")
         return "rebased"
 
     def cleanup(self, *, workspace: Workspace) -> None:

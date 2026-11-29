@@ -298,6 +298,14 @@ factory still works, you just name tickets directly. On **Azure DevOps**, regist
 Boards ships with the project, so there is no board to create:
 [docs/setup/azure-devops.md](setup/azure-devops.md) §5 is that step.)
 
+A repository that moved, a different board or a different CI is not a new registration:
+`project add` refuses a name that is registered differently, and removing then adding drops the
+project's model, language, preview policy and attached board. `beeverforge project update <name>`
+changes only where the repository, tracker or CI is — `--repo-path`, `--board-owner`/`--board-number`,
+`--provider`, `--ci` — in one write, keeps everything else, and says `changed: false` when it was
+already so. It refuses what `project add` would refuse for the same input. It writes the registry
+only; it does not move the repository, its cards or its CI definition.
+
 **The board's columns are the platform's vocabulary**: seven on GitHub Projects
 (`Backlog · TO-DO · In progress · In review · Needs Review · Needs Action · Done` — created for
 you, in that order, by the command above; *Needs Review* is optional on a board you built
@@ -717,6 +725,18 @@ The result is a fact with a lifetime, not a checkbox: it expires when the world 
 against moves — your `setup:` or `validate:` change, the harness toolbox changes, or the box image
 changes **in a way your commands can feel**. `beeverforge box status myapp` says what changed, and
 the panel carries the same verdict beside every project.
+
+**An expired proof is proven again by the worker.** When the hold is an *expiry* — a proof that
+passed, against a world that has since moved — the worker starts one `box_prove` itself (the same
+row as above, so the same single flight and the same proof lock), once per hold reason, and only
+when the floor has a free job slot; it holds that slot while it runs, so a box sized for N lanes
+never runs a proof beside N jobs. When the proof passes, the next tick clears the hold, picks cards
+up, and tells the channel once that the box was proven again and why. When it fails, pickup stays
+held and the hold's sentence becomes the proof's own failure with its remedy; the worker does not
+prove that reason again, so run `beeverforge box prove myapp` once you have fixed it. A box that
+was *never* proven, or whose last proof *failed*, is never proven by the worker. To keep the proof
+by hand as before, set `BEEVERFORGE_BOX_REPROVE=off` (`0`, `false` and `no` say the same) on the
+worker; unset, it is on.
 
 > **Updating the platform does NOT expire your proof, and that is worth knowing before you update
 > often.** A local install builds its own box image, so every `up -d --build` gives it a new

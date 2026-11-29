@@ -16,6 +16,11 @@
 # nothing and cost everyone else the ability to build at all — both prospect stacks run x86
 # Linux. Left unpinned, Docker builds natively for whatever machine runs it, and an explicit
 # --platform still wins. (C-13)
+# The compose and buildx releases the worker carries (#753): global, so the stage that downloads
+# them and the stage that checks them read one value.
+ARG COMPOSE_VERSION=v5.8.1
+ARG BUILDX_VERSION=v0.39.1
+
 # ── the harness toolbox (ADR-0037 D2) ───────────────────────────────────────────────────────────
 #
 # A separate stage so ~800 MB of npm scratch never lands in the shipped layer: only the assembled
@@ -38,7 +43,14 @@
 # and `kimi` is an ESM bundle with no native at all. Measured, not assumed. Choosing per harness
 # would give a toolbox that works for two and silently not the third, so all three go through the
 # runtime that ships beside them — at ~50 MB it is noise next to the harnesses.
-FROM node:20-slim AS toolbox
+#
+# THAT RUNTIME IS THE PINNED RELEASE, NOT A NODE IMAGE (#754). The stage was `FROM node:20-slim`, a
+# floating tag carrying a second Node beside the worker's; `docker/install-node.sh` installs the one
+# pinned, checksum-verified release every image runs. Debian bookworm, as node:20-slim was, so
+# `rg` below is the same build and the toolbox asks no more of a client's libc than it did.
+# The node itself, measured with `objdump -T` (2026-11-29): v24.22.3 needs GLIBC_2.28 and
+# GLIBCXX_3.4.21, as v20.20.2 did, and CXXABI_1.3.11 (GCC 7's libstdc++) where v20 needed 1.3.9.
+FROM debian:bookworm-slim AS toolbox
 
 ARG HARNESS_CLAUDE=@anthropic-ai/claude-code@2.1.309
 ARG HARNESS_CODEX=@openai/codex@0.146.0
@@ -69,6 +81,9 @@ ARG HARNESS_OPENCODE=1.18.13
 #
 #     python:3.12-slim (npm from Debian's apt) → globalconfig /etc/npmrc
 #     node:20-slim     (the official image)    → globalconfig /usr/local/etc/npmrc
+#
+# (Measured before #754. Every image now runs the nodejs.org release under /usr/local, whose
+# globalconfig is /usr/local/etc/npmrc; `NODE_EXTRA_CA_CERTS` below does not depend on it.)
 #
 # The base image passed on a coincidence of layout rather than on the block being right, which is
 # the worst way for a fix to look correct. `pip` needs no such care: `/etc/pip.conf` IS its global
@@ -168,12 +183,19 @@ RUN set -eu; \
       echo "apt fetches from Debian's own mirror over http (set DEBIAN_MIRROR to change it)"; \
     fi
 
+# The pinned Node (#754): `curl` fetches it, and `rg` is opencode's one runtime dependency.
+ARG TARGETARCH
+ARG NODE_DIST=https://nodejs.org/dist
+COPY docker/install-node.sh /tmp/install-node.sh
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl ripgrep \
+    && rm -rf /var/lib/apt/lists/*
+RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
+
 RUN npm install -g --prefix /toolbox/pkg "$HARNESS_CLAUDE" "$HARNESS_CODEX" "$HARNESS_KIMI"
 
-# The Node runtime the wrappers below invoke by absolute path, and `rg`, which is opencode's one
-# runtime dependency. It lives here rather than being expected of the CLIENT's image for the same
-# reason the harnesses do — we do not control that image (ADR-0037 D1).
-RUN apt-get update && apt-get install -y --no-install-recommends ripgrep && rm -rf /var/lib/apt/lists/*
+# The Node runtime the wrappers below invoke by absolute path, and `rg`. They live here rather
+# than being expected of the CLIENT's image for the same reason the harnesses do — we do not
+# control that image (ADR-0037 D1).
 RUN mkdir -p /toolbox/runtime/bin \
  && cp "$(command -v node)" /toolbox/runtime/bin/node \
  && cp "$(command -v rg)" /toolbox/runtime/bin/rg
@@ -190,7 +212,6 @@ RUN mkdir -p /toolbox/runtime/bin \
 # builder would take the AVX2 binary and SIGILL on an older host, which the OSS `docker compose`
 # distribution makes a real target rather than a hypothetical one. Pinning `-baseline` on x64 costs
 # nothing measurable for a CLI that spends its life waiting on a model, and removes the coupling.
-ARG TARGETARCH
 RUN set -eu; \
     arch="${TARGETARCH:-$(uname -m)}"; \
     case "$arch" in \
@@ -218,13 +239,38 @@ RUN set -eu; \
     done
 
 
-# ── the compose plugin a preview runs through (ADR-0050, #265) ───────────────────────────────────
-# The SAME pinned plugin `docker/cli.Dockerfile` copies, and for the same reasons: a static binary
-# from an official, multi-arch image, so the copy follows the platform being built. PINNED because
-# a preview's shape is read by it (`docker compose config`) and admitted against the canonical form
-# THIS version writes — the fixtures under tests/fixtures/preview were recorded with it, and a newer
-# plugin's keys are refused until admission has a line for them.
-FROM docker/compose-bin:v2.32.4 AS compose-plugin
+# ── the compose plugin a preview runs through (ADR-0050, #265), and the buildx it builds with ────
+# PINNED because a preview's shape is read by it (`docker compose config`) and admitted against the
+# canonical form THIS version writes — the fixtures under tests/fixtures/preview were recorded with
+# it, and a newer plugin's keys are refused until admission has a line for them. The same compose
+# version `docker/cli.Dockerfile` copies.
+#
+# COMPOSE v5, AND BUILDX WITH IT (#753). v2.32.4 carried about 60 known high and critical findings
+# in its Go modules and runtime (grpc, the Go stdlib, containerd, buildkit, x/crypto…), and no v2
+# release fixes them all. v5 is the maintained line, and it removed compose's internal builder:
+# `up --build` hands the build to Docker Bake, which is the buildx plugin. So both come, and a
+# preview's `build:` now builds through buildx's `docker` driver on the same daemon. Re-recording
+# every fixture with v5.8.1 gave documents identical to v2.32.4's.
+#
+# THE OFFICIAL STATIC DOWNLOADS, EACH CHECKED AGAINST THE SHA-256 ITS RELEASE PUBLISHES
+# (`checksums.txt`), for both platforms: BuildKit refuses an `ADD --checksum` whose bytes differ.
+# Both platforms are fetched into this stage and the final stage copies its own `TARGETARCH`'s.
+# Bumping either is its version and its two digests.
+FROM scratch AS compose-plugin
+ARG COMPOSE_VERSION
+ARG BUILDX_VERSION
+ADD --chmod=0755 --checksum=sha256:cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359 \
+    https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64 \
+    /amd64/docker-compose
+ADD --chmod=0755 --checksum=sha256:e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce \
+    https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-aarch64 \
+    /arm64/docker-compose
+ADD --chmod=0755 --checksum=sha256:903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4 \
+    https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64 \
+    /amd64/docker-buildx
+ADD --chmod=0755 --checksum=sha256:05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8 \
+    https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-arm64 \
+    /arm64/docker-buildx
 
 
 FROM python:3.12-slim
@@ -259,6 +305,9 @@ COPY --from=toolbox /toolbox /opt/beeverforge-toolbox-src
 #
 #     python:3.12-slim (npm from Debian's apt) → globalconfig /etc/npmrc
 #     node:20-slim     (the official image)    → globalconfig /usr/local/etc/npmrc
+#
+# (Measured before #754. Every image now runs the nodejs.org release under /usr/local, whose
+# globalconfig is /usr/local/etc/npmrc; `NODE_EXTRA_CA_CERTS` below does not depend on it.)
 #
 # The base image passed on a coincidence of layout rather than on the block being right, which is
 # the worst way for a fix to look correct. `pip` needs no such care: `/etc/pip.conf` IS its global
@@ -371,8 +420,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends git curl ca-cer
     && chmod go+r /etc/apt/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
        > /etc/apt/sources.list.d/github-cli.list \
-    && apt-get update && apt-get install -y --no-install-recommends gh nodejs npm \
+    && apt-get update && apt-get install -y --no-install-recommends gh \
     && rm -rf /var/lib/apt/lists/*
+
+# NODE IS THE PINNED RELEASE, NOT DEBIAN'S (#754). Debian's `nodejs` and `npm` brought `libnode*`
+# and several hundred `node-*` modules, where a scan found many HIGH findings and one CRITICAL,
+# most with no fix published. The preflight `claude` below needs A Node and nothing of Debian's;
+# `docker/install-node.sh` installs the one release, checked against its pinned SHA-256, that the
+# toolbox above and the sandbox's base run too.
+ARG TARGETARCH
+ARG NODE_DIST=https://nodejs.org/dist
+COPY docker/install-node.sh /tmp/install-node.sh
+RUN sh /tmp/install-node.sh /usr/local && rm /tmp/install-node.sh
 
 # THE DOCKER CLIENT, and only the client. `ContainerSandbox` shells out to `docker` to start the
 # box as a SIBLING container on the host's daemon, through the mounted socket — so the worker needs
@@ -396,7 +455,25 @@ RUN install -m 0755 -d /etc/apt/keyrings \
 # own compose file, read and run through the reference implementation — `docker compose config` to
 # canonicalise it, `up`/`ps`/`exec`/`logs`/`down` to run it — on the host's daemon, through the same
 # socket the box uses. Without it every preview answers "the compose plugin is not usable".
-COPY --from=compose-plugin /docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+#
+# AND BUILDX, which compose v5 builds a `build:` section through (#753). The build fails here,
+# rather than at a preview's first build, unless both plugins answer the pinned versions.
+ARG TARGETARCH
+ARG COMPOSE_VERSION
+ARG BUILDX_VERSION
+COPY --from=compose-plugin /${TARGETARCH}/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+COPY --from=compose-plugin /${TARGETARCH}/docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx
+RUN set -eu; \
+    compose="v$(docker compose version --short)"; \
+    buildx="$(docker buildx version 2>&1)" || { \
+      echo "docker buildx is not usable: $buildx" >&2; exit 1; }; \
+    if [ "$compose" != "$COMPOSE_VERSION" ]; then \
+      echo "docker compose answers $compose, not the pinned $COMPOSE_VERSION" >&2; exit 1; fi; \
+    case "$buildx" in \
+      "github.com/docker/buildx $BUILDX_VERSION "*) ;; \
+      *) echo "docker buildx answers '$buildx', not the pinned $BUILDX_VERSION" >&2; exit 1 ;; \
+    esac; \
+    echo "compose $compose and buildx $BUILDX_VERSION, as pinned"
 
 # The pre-flight sizer (ADR-0013 D2) runs a READ-ONLY agent pass on the worker, over its
 # cached checkout — so the worker now carries the agent CLI. SAME pinned version as the

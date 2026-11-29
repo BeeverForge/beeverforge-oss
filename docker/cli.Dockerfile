@@ -41,7 +41,7 @@
 # without a `TARGETARCH` branch, and both are pinned — an unpinned client is the moving dependency
 # this project refuses everywhere else.
 FROM docker:28-cli AS docker-client
-FROM docker/compose-bin:v2.32.4 AS compose-plugin
+FROM docker/compose-bin:v5.8.1 AS compose-plugin
 
 FROM python:3.12-slim
 

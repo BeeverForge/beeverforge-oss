@@ -2,7 +2,7 @@
 
 THE PROBLEM THIS FILE GUARDS (ADR-0043). Until 2026-08-30 every service in this stack carried
 `build:` and nothing else, so the README's first command built three images from source —
-`docker/worker.Dockerfile` alone runs a `node:20-slim` stage that `npm install -g`s four agent CLIs
+`docker/worker.Dockerfile` alone runs a toolbox stage that `npm install -g`s four agent CLIs
 before Python is reached. Multi-minute and multi-GB, on the one command a stranger types first.
 Publishing the images fixes that only if the compose file can PULL them, and the obvious way to
 arrange that is a second "release" compose file — which is the defect this codebase names most

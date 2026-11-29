@@ -1748,11 +1748,12 @@ class JobWorkflow:
             await self._cleanup(params, shield=False)  # failed after retries → stop tasks
             await self._journal_outcome(params, JobState.FAILED.value, describe(exc, limit=200))
             raise
-        await self._journal_outcome(params, result.state.value, result.note or "")
+        await self._journal_outcome(params, result.state.value, result.note or "",
+                                    pr_url=result.pr_url or "")
         return result
 
     async def _journal_outcome(self, params: JobParams, state: str, note: str, *,
-                               shield: bool = False) -> None:
+                               shield: bool = False, pr_url: str = "") -> None:
         """Record how this job ENDED in the journal on disk — the record that outlives the engine.
 
         THE ONE EXIT, AND THAT IS THE WHOLE POINT (pilot, 2026-08-17). The journal is written by
@@ -1783,7 +1784,7 @@ class JobWorkflow:
         call = workflow.execute_activity(
             record_outcome,
             HoldSyncInput(project=params.project, issue=params.issue, state=state,
-                          note=(note or "")[:400]),
+                          note=(note or "")[:400], pr_url=pr_url),
             start_to_close_timeout=timedelta(minutes=2),
             retry_policy=_RETRY,
         )
@@ -2879,7 +2880,7 @@ class JobWorkflow:
     async def _preflight(self, params: JobParams) -> RunResult | None:
         """ADR-0013 D2/D3 — size the ticket on the worker BEFORE any Fargate. Returns:
         None → fit/degraded/error: run the job exactly as before;
-        DONE  → the ticket was SPLIT (children created, parent closed): complete, free floor;
+        SPLIT → the ticket was SPLIT (children created, parent closed): complete, free floor;
         NEEDS_REFINEMENT → unclear: a preformed result the caller parks (Resume re-runs after
         the human clarifies — preflight runs again then, judging the improved text)."""
         try:
@@ -2908,7 +2909,7 @@ class JobWorkflow:
                     start_to_close_timeout=timedelta(minutes=5),
                     retry_policy=RetryPolicy(maximum_attempts=2),  # idempotent (search-first)
                 )
-                return RunResult(ticket_id=params.issue, state=JobState.DONE, note=note)
+                return RunResult(ticket_id=params.issue, state=JobState.SPLIT, note=note)
             except Exception as exc:  # noqa: BLE001
                 workflow.logger.warning("#%s: the automatic split failed (%s) — parking with the "
                                         "proposal for a person to split by hand", params.issue, exc)
@@ -3138,7 +3139,7 @@ class JobWorkflow:
                 elif result is None and pre_pending:
                     pre_pending = False
                     result = await self._preflight(params)
-                    if result is not None and result.state == JobState.DONE:
+                    if result is not None and result.state == JobState.SPLIT:
                         return result  # split completed — children exist, the parent is closed
                     if result is not None and result.state == JobState.SKIPPED:
                         # ADR-0048 §5: the question is on the card and the card is parked in
