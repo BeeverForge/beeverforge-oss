@@ -16,6 +16,11 @@
 # nothing and cost everyone else the ability to build at all — both prospect stacks run x86
 # Linux. Left unpinned, Docker builds natively for whatever machine runs it, and an explicit
 # --platform still wins. (C-13)
+# The compose and buildx releases the worker carries (#753): global, so the stage that downloads
+# them and the stage that checks them read one value.
+ARG COMPOSE_VERSION=v5.8.1
+ARG BUILDX_VERSION=v0.39.1
+
 # ── the harness toolbox (ADR-0037 D2) ───────────────────────────────────────────────────────────
 #
 # A separate stage so ~800 MB of npm scratch never lands in the shipped layer: only the assembled
@@ -234,13 +239,38 @@ RUN set -eu; \
     done
 
 
-# ── the compose plugin a preview runs through (ADR-0050, #265) ───────────────────────────────────
-# The SAME pinned plugin `docker/cli.Dockerfile` copies, and for the same reasons: a static binary
-# from an official, multi-arch image, so the copy follows the platform being built. PINNED because
-# a preview's shape is read by it (`docker compose config`) and admitted against the canonical form
-# THIS version writes — the fixtures under tests/fixtures/preview were recorded with it, and a newer
-# plugin's keys are refused until admission has a line for them.
-FROM docker/compose-bin:v2.32.4 AS compose-plugin
+# ── the compose plugin a preview runs through (ADR-0050, #265), and the buildx it builds with ────
+# PINNED because a preview's shape is read by it (`docker compose config`) and admitted against the
+# canonical form THIS version writes — the fixtures under tests/fixtures/preview were recorded with
+# it, and a newer plugin's keys are refused until admission has a line for them. The same compose
+# version `docker/cli.Dockerfile` copies.
+#
+# COMPOSE v5, AND BUILDX WITH IT (#753). v2.32.4 carried about 60 known high and critical findings
+# in its Go modules and runtime (grpc, the Go stdlib, containerd, buildkit, x/crypto…), and no v2
+# release fixes them all. v5 is the maintained line, and it removed compose's internal builder:
+# `up --build` hands the build to Docker Bake, which is the buildx plugin. So both come, and a
+# preview's `build:` now builds through buildx's `docker` driver on the same daemon. Re-recording
+# every fixture with v5.8.1 gave documents identical to v2.32.4's.
+#
+# THE OFFICIAL STATIC DOWNLOADS, EACH CHECKED AGAINST THE SHA-256 ITS RELEASE PUBLISHES
+# (`checksums.txt`), for both platforms: BuildKit refuses an `ADD --checksum` whose bytes differ.
+# Both platforms are fetched into this stage and the final stage copies its own `TARGETARCH`'s.
+# Bumping either is its version and its two digests.
+FROM scratch AS compose-plugin
+ARG COMPOSE_VERSION
+ARG BUILDX_VERSION
+ADD --chmod=0755 --checksum=sha256:cf2713394ca63900da5d00e0be12045634cea93a504e1ab2f2ae24eed7f2d359 \
+    https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-x86_64 \
+    /amd64/docker-compose
+ADD --chmod=0755 --checksum=sha256:e169103deb35aa6633a78eca0a2a0658275d573dd689a33c839c71badfa00cce \
+    https://github.com/docker/compose/releases/download/${COMPOSE_VERSION}/docker-compose-linux-aarch64 \
+    /arm64/docker-compose
+ADD --chmod=0755 --checksum=sha256:903090816da68f8bc1a2ff5346dd163a5adacfce4548d003c75df42cd47a9bf4 \
+    https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-amd64 \
+    /amd64/docker-buildx
+ADD --chmod=0755 --checksum=sha256:05c88e0f9152825e609a1cdb391faf14d5f94d23d071eaecb87bae69d98da8b8 \
+    https://github.com/docker/buildx/releases/download/${BUILDX_VERSION}/buildx-${BUILDX_VERSION}.linux-arm64 \
+    /arm64/docker-buildx
 
 
 FROM python:3.12-slim
@@ -425,7 +455,25 @@ RUN install -m 0755 -d /etc/apt/keyrings \
 # own compose file, read and run through the reference implementation — `docker compose config` to
 # canonicalise it, `up`/`ps`/`exec`/`logs`/`down` to run it — on the host's daemon, through the same
 # socket the box uses. Without it every preview answers "the compose plugin is not usable".
-COPY --from=compose-plugin /docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+#
+# AND BUILDX, which compose v5 builds a `build:` section through (#753). The build fails here,
+# rather than at a preview's first build, unless both plugins answer the pinned versions.
+ARG TARGETARCH
+ARG COMPOSE_VERSION
+ARG BUILDX_VERSION
+COPY --from=compose-plugin /${TARGETARCH}/docker-compose /usr/local/lib/docker/cli-plugins/docker-compose
+COPY --from=compose-plugin /${TARGETARCH}/docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx
+RUN set -eu; \
+    compose="v$(docker compose version --short)"; \
+    buildx="$(docker buildx version 2>&1)" || { \
+      echo "docker buildx is not usable: $buildx" >&2; exit 1; }; \
+    if [ "$compose" != "$COMPOSE_VERSION" ]; then \
+      echo "docker compose answers $compose, not the pinned $COMPOSE_VERSION" >&2; exit 1; fi; \
+    case "$buildx" in \
+      "github.com/docker/buildx $BUILDX_VERSION "*) ;; \
+      *) echo "docker buildx answers '$buildx', not the pinned $BUILDX_VERSION" >&2; exit 1 ;; \
+    esac; \
+    echo "compose $compose and buildx $BUILDX_VERSION, as pinned"
 
 # The pre-flight sizer (ADR-0013 D2) runs a READ-ONLY agent pass on the worker, over its
 # cached checkout — so the worker now carries the agent CLI. SAME pinned version as the
