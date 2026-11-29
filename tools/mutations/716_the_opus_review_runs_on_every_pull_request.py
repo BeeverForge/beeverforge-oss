@@ -11,7 +11,9 @@ merge gate. The claims, each a group of rows:
   2. one review per pull request, and a replaced one publishes nothing;
   3. scope is set by whoever can write to the repository, and by the factory's own issue;
   4. only a pass is green, and what is published is the head that was reviewed, as plain text;
-  5. no pull request is left without a status, and filling a gap is bounded.
+  5. no pull request is left without a status, and filling a gap is bounded;
+  6. a pull request into another branch than the default one is reviewed against the issues its
+     body names with a closing keyword, and only those (#773).
 """
 
 TEST = "tests/test_the_opus_review_runs_on_every_pull_request.py"
@@ -146,4 +148,60 @@ MUTATIONS = [
      "github.event_name == 'workflow_dispatch' && "),
     ("a refusal in the run started for another pull request is an error", REVIEW,
      " && !inputs.started_by_workflow }}", " }}"),
+
+    # 6. a backport names its issues itself
+    ("#773'S DEFECT: a backport's body is not read, so it has no scope", REVIEW,
+     '          if [[ "$base" != "$DEFAULT_BRANCH" ]]; then\n', "          if false; then\n"),
+    ("the body is read into the default branch too, over GitHub's own list", REVIEW,
+     '          if [[ "$base" != "$DEFAULT_BRANCH" ]]; then\n', "          if true; then\n"),
+    ("a base that cannot be read is taken for the default branch's", REVIEW,
+     '          if [[ -z "$base" || -z "$DEFAULT_BRANCH" ]]; then\n', "          if false; then\n"),
+    ("a base that cannot be read is taken for a release branch, with no word", REVIEW,
+     '            echo "::error::The review cannot tell whether',
+     '            : "::error::The review cannot tell whether'),
+    ("the step is not told the default branch", REVIEW,
+     "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", ""),
+    ("the pull request's base is not asked for", REVIEW,
+     "closingIssuesReferences,baseRefName > context/pr.json",
+     "closingIssuesReferences > context/pr.json"),
+    ("a keyword in a code span names an issue", REVIEW,
+     '              | gsub("`[^`\\n]*`"; " ")\n', ""),
+    ("a keyword in a fenced block names an issue", REVIEW,
+     '              | gsub("```[\\\\s\\\\S]*?```|~~~[\\\\s\\\\S]*?~~~"; " ")\n'
+     '              | gsub("(```|~~~)[\\\\s\\\\S]*\\\\z"; " ")\n', ""),
+    ("a keyword in a block nobody closed names an issue", REVIEW,
+     '              | gsub("(```|~~~)[\\\\s\\\\S]*\\\\z"; " ")\n', ""),
+    ("a fenced block hides every keyword after it", REVIEW,
+     '              | gsub("```[\\\\s\\\\S]*?```|~~~[\\\\s\\\\S]*?~~~"; " ")\n', ""),
+    ("a keyword inside another word names an issue", REVIEW,
+     '[match("(?:^|[^\\\\w-])(?:close', '[match("(?:close'),
+    ("a keyword after a hyphen names an issue", REVIEW,
+     '[match("(?:^|[^\\\\w-])(?:close', '[match("(?:^|[^\\\\w])(?:close'),
+    ("one of GitHub's keywords is not read", REVIEW,
+     "|resolve[sd]?)", "|resolves?)"),
+    ("a keyword with a colon is not read", REVIEW,
+     "(?:[ \\\\t]*:)?[ \\\\t]+(?:#|", "[ \\\\t]+(?:#|"),
+    ("a keyword names the number on the next line", REVIEW,
+     "(?:[ \\\\t]*:)?[ \\\\t]+(?:#|", "(?:[ \\\\t]*:)?\\\\s+(?:#|"),
+    ("the start of a longer word is read as a number", REVIEW,
+     "(?<number>[1-9][0-9]{0,8})(?!\\\\w)", "(?<number>[1-9][0-9]{0,8})"),
+    ("another repository's issue is scope", REVIEW,
+     "                 | select(.repo == null or (.repo | ascii_downcase) == "
+     "($repo | ascii_downcase))\n", ""),
+    ("this repository's address in another case names nothing", REVIEW,
+     "(.repo | ascii_downcase) == ($repo | ascii_downcase)", ".repo == $repo"),
+    ("a body names any number of issues", REVIEW,
+     "            if (( count > 10 )); then\n", "            if (( count > 1000 )); then\n"),
+    ("the issues left out of a long list are dropped in silence", REVIEW,
+     '              echo "::warning::#$PR_NUMBER names $count issues',
+     '              : "::warning::#$PR_NUMBER names $count issues'),
+    ("an issue linked and named is read twice", REVIEW,
+     "              | unique_by(.number)[]')\"\n", "              | .[]')\"\n"),
+    ("a pull request named with a keyword is its own scope", REVIEW,
+     """              if jq -e 'has("pull_request")' "$RUNNER_TEMP/issue.json" """
+     "> /dev/null; then\n",
+     "              if false; then\n"),
+    ("an issue that cannot be read stops the review without saying which", REVIEW,
+     '                echo "::error::#$number, an issue of #$PR_NUMBER, could not be read',
+     '                : "::error::#$number, an issue of #$PR_NUMBER, could not be read'),
 ]

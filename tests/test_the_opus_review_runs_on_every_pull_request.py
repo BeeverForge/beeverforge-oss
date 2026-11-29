@@ -683,6 +683,7 @@ def test_into_the_default_branch_githubs_own_list_is_the_only_source(runner):
     "close #7", "Closes #7", "closed #7", "fix #7", "FIXES #7", "fixed #7", "resolve #7",
     "resolves #7", "Resolved #7", "Fixes: #7", "fixes\t#7", "(fixes #7)", "It fixes #7.",
     f"Fixes https://github.com/{REPO}/issues/7", f"fixes https://github.com/{REPO.upper()}/issues/7",
+    "```\nan example\n```\nFixes #7", "Run `make test`, which fixes #7",
 ])
 def test_every_closing_keyword_github_reads_names_the_issue(runner, body):
     _closing(runner, base="release/0.2", body=body)
@@ -695,13 +696,13 @@ def test_every_closing_keyword_github_reads_names_the_issue(runner, body):
 
 
 @pytest.mark.parametrize("body", [
-    "See #7.", "Backport of #7", "prefixes #7", "bug-fixes #7", "fixes #7a", "fixes #70",
+    "See #7.", "Backport of #7", "prefixes #7", "bug-fixes #7", "fixes #7a",
     "fixes 7", "fixes\n#7", "The check is `fixes #7`.", "```\nfixes #7\n```",
     "~~~\nfixes #7\n~~~", "```\nfixes #7, in a block nobody closed",
     "fixes https://github.com/stranger/forge/issues/7",
     f"fixes https://github.com/{REPO}/pull/7",
 ], ids=["a mention", "another word", "inside a word", "after a hyphen", "not a number",
-        "another number", "no hash", "on the next line", "a code span", "a fenced block",
+        "no hash", "on the next line", "a code span", "a fenced block",
         "a tilde block", "an unclosed block", "another repository", "a pull request's address"])
 def test_what_is_not_a_closing_keyword_for_the_issue_names_nothing(runner, body):
     """Issue 7 is there and would be read: nothing asks for it."""
