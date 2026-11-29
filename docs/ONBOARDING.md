@@ -195,6 +195,8 @@ and every job died on "image not found", one layer away from its cause).
 > git pull && docker compose --env-file .env.compose --profile build up -d --build
 > ```
 >
+> To restart the stack as it is, without rebuilding, run `docker compose --env-file .env.compose up -d`.
+>
 > Your registered projects, journals and proofs live in a named volume and survive it. To check
 > which code actually answered, `beeverforge doctor <project>` opens with the build it is
 > running and when that build was made.
