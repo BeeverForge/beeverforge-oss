@@ -21,6 +21,10 @@ MUTATIONS = [
     ("M2 a rebase is not read from rebase-merge", BOX,
      '    for state in ("rebase-merge", "rebase-apply"):',
      '    for state in ("rebase-apply",):'),
+    ("M2b a rebase is not read from rebase-apply (`git rebase --apply`)", BOX,
+     '    for state in ("rebase-merge", "rebase-apply"):',
+     '    for state in ("rebase-merge",):'),
+
     ("M3 a bisect is not read from BISECT_START", BOX,
      '    if _read_line(git_dir / "BISECT_START") == branch:',
      '    if False:'),

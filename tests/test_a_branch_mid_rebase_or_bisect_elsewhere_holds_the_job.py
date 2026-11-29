@@ -89,6 +89,23 @@ def test_a_rebase_stopped_in_another_worktree_holds_the_job_with_the_rebase_reme
     assert caught.value.branch == BRANCH
 
 
+def test_an_apply_rebase_stopped_in_another_worktree_holds_the_job_too(stage):
+    """`git rebase --apply` keeps its state under `rebase-apply/`, not `rebase-merge/`: a rebase
+    stopped that way holds the job with the same remedy."""
+    repo, other, box = stage
+    _git(other, "rebase", "--apply", "main", check=False)
+    assert (_git_dir(other) / "rebase-apply").is_dir()
+    assert not (_git_dir(other) / "rebase-merge").exists()
+
+    with pytest.raises(BranchHeldElsewhere) as held:
+        _prepare(box, repo)
+
+    said = str(held.value)
+    where = shlex.quote(str(other.resolve()))
+    assert f"git -C {where} rebase --abort" in said, said
+    assert held.value.path == str(other.resolve())
+
+
 def test_a_bisect_on_the_branch_in_another_worktree_holds_the_job_with_bisect_reset(stage):
     repo, other, box = stage
     _bisect(other)
