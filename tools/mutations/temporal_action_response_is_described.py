@@ -21,8 +21,8 @@ MUTATIONS = [
     (
         "a future success field is silently removed",
         APP,
-        '    model_config = ConfigDict(extra="allow")\n',
-        '    model_config = ConfigDict(extra="ignore")\n',
+        '    model_config = ConfigDict(extra="allow")\n\n    ok: Literal[True]\n    action:',
+        '    model_config = ConfigDict(extra="ignore")\n\n    ok: Literal[True]\n    action:',
         TEST + "::test_the_legacy_act_route_describes_its_actual_success_body",
     ),
     (
