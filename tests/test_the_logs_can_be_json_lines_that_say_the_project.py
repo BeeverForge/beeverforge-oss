@@ -203,6 +203,8 @@ OUTSIDE_THE_LOG = {
         "main": "`python -m beeverforge.api.openapi`, which writes the contract's document"},
     "beeverforge/api/events.py": {
         "main": "`python -m beeverforge.api.events`, which writes the event schema beside it"},
+    "beeverforge/api/vocabulary.py": {
+        "main": "`python -m beeverforge.api.vocabulary`, which writes the committed words"},
     "beeverforge/adapters/extract/pdf.py": {
         "main": "the extraction's child process, whose stdout is the pipe its parent reads"},
     "beeverforge/product/evaluation/__main__.py": {

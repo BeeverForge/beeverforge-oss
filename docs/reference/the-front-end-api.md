@@ -184,6 +184,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/promote/{project}/{issue}` | floor | what the production approval asks: the version, the bumps, the approvers |
 | GET | `/api/v1/temporal/jobs` | floor | the jobs, live, from the durable engine |
 | GET | `/api/v1/version` | floor | which version this deployment runs, and every add-on installed into it (below) |
+| GET | `/api/v1/vocabulary` | every credential | the words the server owns, and the name this deployment gives its panel (below) |
 | GET | `/api/v1/whoami` | every credential | who this credential is, and which areas it may act in |
 | GET | `/api/whoami` | every credential | deprecated alias of `/api/v1/whoami` |
 <!-- routes:end -->
@@ -212,6 +213,24 @@ person may open a card in, or move one to, a column keyed `backlog` or `todo`
 (`card_create`, `card_move`); every other column is refused. `pickup_column` is the column work is
 picked up from, which may be none of `columns` on a project that is not set up, and
 `backlog_column` is `null` on a board that has no backlog.
+
+**The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
+own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
+project does not have; every one of the `states` a job is reported in, with its `station` (`null`
+for a state that says nothing about where it is), the sentence for what it is doing `now`, whether
+it is `past_the_merge` and, for a run that `ended` in it, the word; the `needs`, the kinds of ask,
+with their labels; the `board_stages` that a board's `column_keys` name, each with its `meaning`
+and whether `person_moves` a card there; the `deploys` a job's `deploy` takes; the `gate_answers`
+of a pull request waiting for a person; the `attention` states, the `merge_wait` sentences and
+`stream_ended`, the event a stream ends with (section 4). Everything but `brand` is the same on
+every deployment of a version, and is committed as [`vocabulary.json`](vocabulary.json), which
+`python -m beeverforge.api.vocabulary` writes and a test holds to the code. A key a front end does
+not know is possible: this read only grows, so show it as it is.
+
+Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs a person, in
+`need` (a key of `needs`), and which choices are offered, in `options`, the same two
+`/api/v1/inbox` answers: `[]` where the ask carries no list, and both `null` on a job nobody is
+asked about.
 
 **The deliberately unversioned reads.** These JSON reads are not under `/api/v1/` and declare no
 model, each for the reason it gives; `tests/test_the_api_is_versioned.py` fails when a JSON read

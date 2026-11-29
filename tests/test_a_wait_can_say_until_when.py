@@ -114,13 +114,19 @@ def test_a_WEDGED_job_becomes_an_inbox_item():
 
 def test_it_offers_the_verb_THAT_EXISTS_and_says_what_it_costs():
     """No fake buttons. `stop` is a registered action (`actions/catalog.py`), and the consequence
-    is stated because ending a run sounds destructive and is not: the branch survives."""
+    is stated because ending a run sounds destructive and is not: the branch survives. The choice
+    itself is the floor's (`ladder.answers_offered`, #783), so it is asked there."""
+    from beeverforge.floor.ladder import answers_offered
+
     src = inspect.getsource(api.inbox)
     branch = src[src.index('elif j.get("wedged"):'):]
     branch = branch[:branch.index("elif state in tv.ATTENTION_STATES")]
     assert '"/api/act/stop"' in branch, "the item names no way to act on it"
-    assert '"key": "stop"' in branch
-    assert "untouched" in branch, "it does not say that the branch and commits survive"
+    assert '"options": offered' in branch, "the item offers none of the floor's choices"
+    [stop] = answers_offered({"state": "running", "wedged": True,
+                              "action": {"kind": "impediment"}})
+    assert stop["key"] == "stop"
+    assert "untouched" in stop["consequence"], "it does not say that the branch and commits survive"
 
     from beeverforge import actions
 

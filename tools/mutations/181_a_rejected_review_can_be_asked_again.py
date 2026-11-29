@@ -108,9 +108,10 @@ MUTATIONS = [
 
     # ── the surfaces ────────────────────────────────────────────────────────────────────────────
     ("the API publishes the option on every gate, including where it would be refused",
-     "beeverforge/api/app.py",
-     '            if act.get("can_review"):',
-     "            if True:"),
+     # re-pinned for #783: the offer is `floor.ladder.answers_offered`'s
+     "beeverforge/floor/ladder.py",
+     '    if act.get("can_review"):',
+     "    if True:"),
 
     ("the panel goes back to keeping its own list of what a gate accepts",
      "beeverforge/api/panel.html",

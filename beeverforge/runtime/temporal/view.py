@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from temporalio.client import Client, WorkflowExecutionStatus
 
 from beeverforge.contracts.state import JobState
+from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
 from beeverforge.listeners import ENGINE, ENGINE_UI
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.deadlines import read_deadline, unreachable_window
@@ -1244,6 +1245,12 @@ async def _enriched(client: Client, wf, namespace: str) -> dict | None:
     # use to raise the alarm. Two readings of "stuck" would disagree by next month, and the
     # one on the button is the one that matters.
     row["wedged"] = is_wedged(row, live=live)
+    # WHY IT NEEDS A PERSON, AND WITH WHAT IT IS ANSWERED (#783): the floor's two answers, which
+    # are the inbox's, on the row a front end draws before it has read the inbox. Both `None` on a
+    # job nobody is asked about; `options` is `[]` where the ask carries no list.
+    asked = waits_on_a_person(row)
+    row["need"] = need_kind(row) if asked else None
+    row["options"] = answers_offered(row) if asked else None
     # surface the post-merge deploy outcome (ADR-0005) so the watch isn't invisible when
     # no external notifier is configured — only merged jobs can have a deploy running.
     row["deploy"] = await _deploy_state(client, row["project"], row["issue"]) \
