@@ -1115,6 +1115,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     from beeverforge.observability.registry import journal_for
     from beeverforge.orchestrator.context import build_context
     from beeverforge.runtime.repo_cache import RepoCache, current_branch
+    from beeverforge.runtime.temporal.io import default_sandbox
     from beeverforge.techlead import voice as tl_voice
 
     project = ProjectRegistry().get(inp.project)
@@ -1234,7 +1235,17 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         repo_path = None  # text-only judgment — the sizer gets no checkout to explore
 
     try:
-        ctx = build_context(manifest, repo_path or Path(project.repo_path), ticket)
+        # THE JOB'S OWN CONTEXT (#82): the project's profile, resolved the way the job resolves
+        # it, so a baseline it waives never reaches the sizer; and the operator root where the
+        # job's box opens the operator directory, so the prompt budget leaves documents out as
+        # the job's brief does. Judging stays INVEST-only — this changes what the sizer reads.
+        from beeverforge.orchestrator.operator_guidelines import deployment_root
+        from beeverforge.policy.profiles import resolve_profile
+
+        context_root = repo_path or Path(project.repo_path)
+        ctx = build_context(manifest, context_root, ticket,
+                            profile=resolve_profile(manifest.profile, project_dir=context_root),
+                            operator_root=deployment_root(default_sandbox()))
         # Sizing is INVEST-only (owner decision): judge conceptual cohesion — one outcome or
         # several — NOT a file-count budget. So we give the sizer the repo to understand the
         # change, but no numeric budget to tally against.
