@@ -246,14 +246,14 @@ MUTATIONS = [
     ("the first review is handed the agent's account", MACHINE,
      "                    review_input=ReviewInput(\n"
      "                        ticket=ticket, diff=diff, validations=result.validations,\n"
-     "                        constraints=self._review_constraints(),\n"
+     "                        constraints=self._review_constraints(ticket, diff, result.validations),\n"
      "                    ),\n"
      "                )\n"
      "                self._count_review(result.review)\n",
      "                    review_input=ReviewInput(\n"
      "                        ticket=ticket.model_copy(update={\"context\": account}), diff=diff,\n"
      "                        validations=result.validations,\n"
-     "                        constraints=self._review_constraints(),\n"
+     "                        constraints=self._review_constraints(ticket, diff, result.validations),\n"
      "                    ),\n"
      "                )\n"
      "                self._count_review(result.review)\n",

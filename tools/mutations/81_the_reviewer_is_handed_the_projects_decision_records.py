@@ -4,7 +4,6 @@ TEST = "tests/test_the_reviewer_is_handed_the_projects_decision_records.py"
 
 _MACHINE = "beeverforge/orchestrator/machine.py"
 _CONTEXT = "beeverforge/orchestrator/context.py"
-_CALL = "constraints=self._review_constraints()"
 
 MUTATIONS = [
     ("`build_review_prompt` renders no records",
@@ -25,26 +24,27 @@ MUTATIONS = [
      '    nonce = "00000000"'),
     ("the first review of a job is handed no records",
      _MACHINE,
-     "                        ticket=ticket, diff=diff, validations=result.validations,\n"
-     "                        " + _CALL + ",",
-     "                        ticket=ticket, diff=diff, validations=result.validations,"),
+     "                        constraints=self._review_constraints(ticket, diff, result.validations),",
+     "                        constraints=[],"),
     ("the re-review after a review repair is handed no records",
      _MACHINE,
      "                            ticket=ticket, diff=diff, validations=result.validations,\n"
-     "                            " + _CALL + ",",
+     "                            constraints=self._review_constraints(ticket, diff,\n"
+     "                                                                 result.validations),",
      "                            ticket=ticket, diff=diff, validations=result.validations,"),
     ("the review after a CI repair is handed no records",
      _MACHINE,
-     "validations=validations,\n                                             " + _CALL + "),",
+     "validations=validations,\n"
+     "                                             constraints=self._review_constraints(\n"
+     "                                                 ticket, diff, validations)),",
      "validations=validations),"),
     ("the re-review of a pull request is handed no records",
      _MACHINE,
-     "validations=[],\n                                         " + _CALL + "),",
-     "validations=[]),"),
+     "constraints=self._review_constraints(ticket, diff, [])),",
+     "constraints=[]),"),
     ("the first-round review is handed no records",
      "beeverforge/onboarding/firstrun.py",
-     "                    constraints=review_constraints(self.p.manifest(), "
-     "Path(self.p.repo_path()))),",
+     "                    constraints=records),",
      "                    ),"),
     ("the records are read from the job's own worktree, which the agent edited",
      _MACHINE,
@@ -65,21 +65,35 @@ MUTATIONS = [
      "    texts = [d.text for i, d in enumerate(documents) if i in kept]",
      "    texts = [d.text for i, d in enumerate(documents) if i in kept][:1]"),
 
-    ("the records are not held to the budget", "beeverforge/orchestrator/context.py",
-     "        if used + size <= budget:\n",
-     "        if True:\n"),
-
+    # ── over the whole prompt (ADR-0056; the review of #796) ──
+    ("the records are not held to the budget", _CONTEXT,
+     "        if measure(chosen()) > budget:\n            kept.discard(i)\n",
+     ""),
     ("the oldest record is kept first, so a later one that amends it is the one left out",
-     "beeverforge/orchestrator/context.py",
-     "    for i in _fill_order(documents):\n        size = _size(documents[i].text)\n",
-     "    for i in range(len(documents)):\n        size = _size(documents[i].text)\n"),
-
-    ("a record left out is not named", "beeverforge/orchestrator/context.py",
-     "    if left_out:\n        texts.append(",
-     "    if False:\n        texts.append("),
-
+     _CONTEXT,
+     "    for i in _fill_order(documents):\n        kept.add(i)\n",
+     "    for i in range(len(documents)):\n        kept.add(i)\n"),
+    ("a record left out is not named", _CONTEXT,
+     "        return texts + [_not_shown(left_out)] if left_out else texts\n",
+     "        return texts\n"),
+    ("a record left out is named without its size", _CONTEXT,
+     '    named = ", ".join(f"{d.path} ({d.chars_on_disk:,} characters)" for d in left_out)',
+     '    named = ", ".join(d.path for d in left_out)'),
     ("the operator's budget is not read: every record is kept",
-     "beeverforge/orchestrator/context.py",
+     _CONTEXT,
      "    if budget is _THE_OPERATORS:\n        budget = prompt_budget()\n",
      "    if budget is _THE_OPERATORS:\n        budget = None\n"),
+    ("the budget bounds the records alone, not the reviewer's whole prompt",
+     "beeverforge/adapters/reviewer/fit.py",
+     "            measure=lambda texts: review_prompt_size(ri.model_copy(update={\"constraints\": texts})))",
+     "            measure=lambda texts: sum(len(t.encode()) for t in texts))"),
+    ("the prompt is measured by one builder only",
+     "beeverforge/adapters/reviewer/fit.py",
+     "    return max(_size(build_review_prompt(ri)), _size(ClaudeCodeReviewer()._prompt(ri)))",
+     "    return _size(build_review_prompt(ri))"),
+    ("onboarding reads the records inside the reviewer's try, so a budget nobody can read is "
+     "said as the reviewer raising",
+     "beeverforge/onboarding/firstrun.py",
+     "        except ReviewRecordsUnreadable as exc:\n",
+     "        except ImportError as exc:\n"),
 ]

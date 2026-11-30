@@ -194,9 +194,12 @@ def _commit_record_in(root: Path, text: str) -> None:
 # ── every place the job builds one ───────────────────────────────────────────────────────────────
 
 def _review_input_calls(path: str) -> list[ast.Call]:
+    """Every `ReviewInput(` HANDED TO A REVIEWER (`review_input=`); the bare ones the records are
+    measured against (`adapters.reviewer.fit`) are not reviews."""
     tree = parsed(path)
-    return [n for n in ast.walk(tree)
-            if isinstance(n, ast.Call) and getattr(n.func, "id", None) == "ReviewInput"]
+    return [k.value for k in ast.walk(tree)
+            if isinstance(k, ast.keyword) and k.arg == "review_input"
+            and isinstance(k.value, ast.Call) and getattr(k.value.func, "id", None) == "ReviewInput"]
 
 
 @pytest.mark.parametrize("path,count", [("beeverforge/orchestrator/machine.py", 4),
@@ -209,7 +212,7 @@ def test_every_review_input_the_job_builds_carries_the_constraints(path, count):
             f"{path}:{call.lineno} builds a ReviewInput with no constraints")
 
 
-# ── under the operator's prompt budget (ADR-0056) ────────────────────────────────────────────────
+# ── under the operator's prompt budget (ADR-0056), over the whole prompt ──────────────────────────
 
 def _three_records(where: Path) -> None:
     (where / "docs" / "adr").mkdir(parents=True)
@@ -217,22 +220,27 @@ def _three_records(where: Path) -> None:
         (where / "docs" / "adr" / name).write_text(name[5:8] + " " + "r" * 96)   # 100 bytes each
 
 
+def _records_only(texts: list[str]) -> int:
+    """A measure that counts the records and not the notice, so the arithmetic below is plain."""
+    return sum(len(t) for t in texts if t[:3] in ("old", "mid", "new"))
+
+
 def test_records_beyond_the_budget_are_left_out_newest_kept_and_named(tmp_path):
-    """The issue asks for the records under the same prompt budget as the job's own context; a
-    record left out is named by path, so the reviewer knows it was not shown (#81)."""
+    """A record left out is named by path and size, as the brief names one (ADR-0056)."""
     _three_records(tmp_path)
 
-    texts = review_constraints(_manifest(), tmp_path, budget=250)
+    texts = review_constraints(_manifest(), tmp_path, measure=_records_only, budget=250)
 
     assert [t[:3] for t in texts[:2]] == ["mid", "new"], texts
-    assert "docs/adr/0001-old.md" in texts[-1] and "BEEVERFORGE_PROMPT_BUDGET" in texts[-1]
+    assert "docs/adr/0001-old.md (100 characters)" in texts[-1], texts[-1]
+    assert "BEEVERFORGE_PROMPT_BUDGET" in texts[-1] and "base branch" in texts[-1]
     assert not any(t.startswith("old") for t in texts)
 
 
 def test_records_within_the_budget_are_all_kept_and_none_named(tmp_path):
     _three_records(tmp_path)
 
-    texts = review_constraints(_manifest(), tmp_path, budget=300)
+    texts = review_constraints(_manifest(), tmp_path, measure=_records_only, budget=300)
 
     assert [t[:3] for t in texts] == ["old", "mid", "new"]
 
@@ -247,6 +255,79 @@ def test_the_default_budget_is_the_operators(tmp_path, monkeypatch):
     _three_records(tmp_path)
     monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "150")
 
-    texts = review_constraints(_manifest(), tmp_path)
+    texts = review_constraints(_manifest(), tmp_path, measure=_records_only)
 
     assert [t[:3] for t in texts[:1]] == ["new"] and "0002-mid.md" in texts[-1]
+
+
+def test_the_reviewers_whole_prompt_holds_to_the_budget(tmp_path, monkeypatch):
+    """THE REVIEW REVIEW OF #796: the budget bounds the reviewer's whole prompt, not the records
+    alone. The card, the diff and the validations are counted first and the records fill what they
+    leave, in both prompt builders, so neither prompt passes the operator's bound."""
+    from beeverforge.adapters.reviewer.fit import records_for, review_prompt_size
+
+    _three_records(tmp_path)
+    bare = ReviewInput(ticket=_ticket(), diff="+" + "d" * 4000, validations=[])
+    every = [p.read_text() for p in sorted((tmp_path / "docs" / "adr").glob("*.md"))]
+    budget = review_prompt_size(bare.model_copy(update={"constraints": every})) - 1
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", str(budget))
+
+    records = records_for(_manifest(), tmp_path, bare)
+    ri = bare.model_copy(update={"constraints": records})
+
+    for build in BUILDERS:
+        assert len(build(ri).encode()) <= budget, build
+    assert records[-1].startswith("Not shown") and "0001-old.md" in records[-1], records
+    assert records[0].startswith("new") or records[0].startswith("mid"), records
+    assert "0003-new.md" not in records[-1], "the newest record was left out before an older one"
+
+
+def test_a_review_whose_card_and_diff_fill_the_budget_is_handed_no_record_and_told_so(
+        tmp_path, monkeypatch):
+    from beeverforge.adapters.reviewer.fit import records_for, review_prompt_size
+
+    _three_records(tmp_path)
+    bare = ReviewInput(ticket=_ticket(), diff="+" + "d" * 4000, validations=[])
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", str(review_prompt_size(bare) + 10))
+
+    records = records_for(_manifest(), tmp_path, bare)
+
+    assert len(records) == 1 and "0001-old.md" in records[0] and "0003-new.md" in records[0]
+
+
+def test_a_budget_nobody_can_read_is_said_as_that_not_as_the_reviewer(tmp_path, monkeypatch):
+    """The review of #796: onboarding read the records inside the reviewer's `try` and said "the
+    reviewer raised" for the operator's own setting."""
+    _commit_record_in(tmp_path, RECORD)
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "lots")
+    spy = _Spy()
+    probes = SimpleNamespace(measured_on=lambda: "here", reviewer=lambda: spy,
+                             manifest=_manifest, repo_path=lambda: tmp_path)
+    runner = firstrun._Runner(probes, consent=None, on_start=None, on_stage=None)
+    runner.box, runner.workspace, runner.ticket, runner.diff_text = object(), object(), _ticket(), "+x"
+
+    assert runner.review_stage() is False
+    said = str(runner.stages[-1])
+    assert not spy.inputs, "the reviewer ran over a budget nobody can read"
+    assert "BEEVERFORGE_PROMPT_BUDGET" in said and "reviewer raised" not in said, said
+
+
+def test_the_fit_holds_whichever_builder_renders_the_larger_prompt(tmp_path, monkeypatch):
+    """The review is rendered by whichever harness reviews, so the fit measures both builders and
+    holds to the larger: here the Claude Code prompt is the longer of the two."""
+    from beeverforge.adapters.reviewer import fit
+
+    (tmp_path / "docs" / "adr").mkdir(parents=True)
+    for name in ("0001-old.md", "0002-mid.md", "0003-new.md"):
+        (tmp_path / "docs" / "adr" / name).write_text(name[5:8] + " " + "r" * 996)  # 1,000 bytes
+    plain = ClaudeCodeReviewer._prompt
+    monkeypatch.setattr(ClaudeCodeReviewer, "_prompt",
+                        lambda self, ri: plain(self, ri) + "\n" + "p" * 600)
+    bare = ReviewInput(ticket=_ticket(), diff="+" + "d" * 4000, validations=[])
+    every = [p.read_text() for p in sorted((tmp_path / "docs" / "adr").glob("*.md"))]
+    budget = len(build_review_prompt(bare.model_copy(update={"constraints": every})).encode()) + 100
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", str(budget))
+
+    ri = bare.model_copy(update={"constraints": fit.records_for(_manifest(), tmp_path, bare)})
+
+    assert len(ClaudeCodeReviewer()._prompt(ri).encode()) <= budget

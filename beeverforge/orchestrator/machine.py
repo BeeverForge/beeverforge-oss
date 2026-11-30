@@ -72,7 +72,7 @@ from beeverforge.contracts.run import (
 )
 from beeverforge.contracts.state import PROGRESS_MARKS
 from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventSink, now_iso
-from beeverforge.orchestrator.context import build_context, review_constraints
+from beeverforge.orchestrator.context import build_context
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
 from beeverforge.orchestrator.merge_policy import (
     auto_but_for_the_look,
@@ -1835,11 +1835,15 @@ class JobRunner:
                       "comment saying what landed before the stop: %s", ticket.id,
                       str(exc)[:160], body[:160])
 
-    def _review_constraints(self) -> list[str]:
+    def _review_constraints(self, ticket: Ticket, diff: str, validations) -> list[str]:
         """The decision records every review of this job is handed (#81, ADR-0001 D-9): the ones
         `build_context` resolves, read from `repo_path` — the base the job started from — and not
-        from the worktree the agent edits."""
-        return review_constraints(self.manifest, self.repo_path)
+        from the worktree the agent edits, fitted to what this review's own prompt (its card, diff
+        and validations) leaves of the operator's prompt budget (`adapters.reviewer.fit`)."""
+        from beeverforge.adapters.reviewer.fit import records_for
+
+        return records_for(self.manifest, self.repo_path,
+                           ReviewInput(ticket=ticket, diff=diff, validations=list(validations)))
 
     def _review(self, *, sandbox, workspace, review_input: ReviewInput) -> ReviewResult:
         """The reviewer's verdict with its evidence checked against the gates that ran (#447).
@@ -2602,7 +2606,7 @@ class JobRunner:
                     workspace=ws,
                     review_input=ReviewInput(
                         ticket=ticket, diff=diff, validations=result.validations,
-                        constraints=self._review_constraints(),
+                        constraints=self._review_constraints(ticket, diff, result.validations),
                     ),
                 )
                 self._count_review(result.review)
@@ -2690,7 +2694,8 @@ class JobRunner:
                         sandbox=self.sandbox, workspace=ws,
                         review_input=ReviewInput(
                             ticket=ticket, diff=diff, validations=result.validations,
-                            constraints=self._review_constraints(),
+                            constraints=self._review_constraints(ticket, diff,
+                                                                 result.validations),
                         ),
                     )
                     # The RE-review too. Counting only the first would make the repair loop — the
@@ -3177,7 +3182,8 @@ class JobRunner:
                 review = self._review(
                     sandbox=self.sandbox, workspace=ws,
                     review_input=ReviewInput(ticket=ticket, diff=diff, validations=validations,
-                                             constraints=self._review_constraints()),
+                                             constraints=self._review_constraints(
+                                                 ticket, diff, validations)),
                 )
                 self._count_review(review)
                 self._emit(
@@ -3344,7 +3350,7 @@ class JobRunner:
             review = self._review(
                 sandbox=self.sandbox, workspace=ws,
                 review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],
-                                         constraints=self._review_constraints()),
+                                         constraints=self._review_constraints(ticket, diff, [])),
             )
             self._count_review(review)
             self._emit(

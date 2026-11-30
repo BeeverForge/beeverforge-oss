@@ -144,12 +144,14 @@ the forge credential; a local path is read where it is, which in compose means a
 is what makes any stack work, and it is the whole extent of the integration: there is no
 stack-specific intelligence beyond the presets' command tables.
 
-**The reviewer is handed no decision records.** A job's prompt is bounded by one budget
-(`BEEVERFORGE_PROMPT_BUDGET`, 160,000 bytes unless the operator sets another, or `off`) shared by
-the card, the plan, a repair's failure log and the documents; the project's guidelines are kept
-first, decision records newest first, and every document left out is named in the prompt by its
-path ([ADR-0056](adr/0056-a-prompt-has-one-budget-and-names-what-it-leaves-out.md)). Nothing fills
-the reviewer's `constraints` today.
+**The reviewer is handed the project's decision records under the same budget.** A job's prompt
+is bounded by one budget (`BEEVERFORGE_PROMPT_BUDGET`, 160,000 bytes unless the operator sets
+another, or `off`) shared by the card, the plan, a repair's failure log and the documents; the
+project's guidelines are kept first, decision records newest first, and every document left out is
+named in the prompt by its path
+([ADR-0056](adr/0056-a-prompt-has-one-budget-and-names-what-it-leaves-out.md)). Every review is
+handed the same decision records, read from the base the job started from, fitted to what the
+review's own card, diff and validations leave of that budget, and every record left out is named.
 
 **The knowledge layer is on by default, and the measurement behind that is not published.**
 `knowledge_map` defaults to `true` ([ADR-0035](adr/0035-knowledge-layer-on-by-default.md)); the map

@@ -472,7 +472,22 @@ def _constraint_documents(manifest: Manifest, repo_path: Path,
 _THE_OPERATORS = object()
 
 
+def _records_alone(texts: list[str]) -> int:
+    """`review_constraints`' default measure: the records' own bytes, nothing around them."""
+    return sum(_size(t) for t in texts)
+
+
+def _not_shown(left_out: list[InlinedDocument]) -> str:
+    """The last entry when the budget left records out: each by path and size, as the brief's notice
+    names a document it leaves out (ADR-0056), and read from the base, which the change's own
+    tree may not be."""
+    named = ", ".join(f"{d.path} ({d.chars_on_disk:,} characters)" for d in left_out)
+    return (f"Not shown, under the prompt budget ({PROMPT_BUDGET_VARIABLE}), as the base branch "
+            f"has them (the copy in the change's own tree may be edited by the change): {named}")
+
+
 def review_constraints(manifest: Manifest, repo_path: Path, *,
+                       measure: Callable[[list[str]], int] = _records_alone,
                        budget: int | None | object = _THE_OPERATORS) -> list[str]:
     """The decision records the reviewer checks the change against (#81, ADR-0001 D-9): the texts
     `build_context` resolves from `docs.constraints`, each cut the same way.
@@ -481,30 +496,31 @@ def review_constraints(manifest: Manifest, repo_path: Path, *,
     reads — and never from the job's own worktree, so a change cannot rewrite the record it is
     checked against. A project that declares none gets `[]`, and the review prompt it always had.
 
-    UNDER THE OPERATOR'S PROMPT BUDGET (ADR-0056, `BEEVERFORGE_PROMPT_BUDGET`), as the issue asks:
-    records are kept in the order the brief fills them (`_fill_order`: within one source the last
-    first, so a numbered record that amends an earlier one is the one kept), each while the
-    records' bytes still fit, and every one left out is NAMED by path in a last entry, so the
-    reviewer knows a record exists that it was not shown. A budget turned off keeps every record.
-    The brief measures its whole prompt; here the budget bounds the records, the part this adds."""
+    UNDER THE OPERATOR'S PROMPT BUDGET (ADR-0056, `BEEVERFORGE_PROMPT_BUDGET`), OVER THE WHOLE
+    PROMPT: `measure(texts)` is the size of the prompt that carries `texts` as its records — the
+    review's card, diff and validations already in it (`adapters.reviewer.fit.records_for`) — so
+    the fixed parts are counted first and the records fill what is left, as the brief does.
+    Records are tried in the order the brief fills them (`_fill_order`: within one source the last
+    first, so a numbered record that amends an earlier one is the one kept), each kept while the
+    whole still fits, the notice naming the rest included in every trial. A budget turned off
+    keeps every record."""
     documents = _constraint_documents(manifest, repo_path)
     if budget is _THE_OPERATORS:
         budget = prompt_budget()
     if budget is None:
         return [d.text for d in documents]
     kept: set[int] = set()
-    used = 0
+
+    def chosen() -> list[str]:
+        texts = [d.text for i, d in enumerate(documents) if i in kept]
+        left_out = [d for i, d in enumerate(documents) if i not in kept]
+        return texts + [_not_shown(left_out)] if left_out else texts
+
     for i in _fill_order(documents):
-        size = _size(documents[i].text)
-        if used + size <= budget:
-            kept.add(i)
-            used += size
-    texts = [d.text for i, d in enumerate(documents) if i in kept]
-    left_out = [d.path for i, d in enumerate(documents) if i not in kept]
-    if left_out:
-        texts.append(f"Not shown, under the prompt budget ({PROMPT_BUDGET_VARIABLE}): "
-                     + ", ".join(left_out))
-    return texts
+        kept.add(i)
+        if measure(chosen()) > budget:
+            kept.discard(i)
+    return chosen()
 
 
 def build_context(
