@@ -828,8 +828,8 @@ def test_only_a_pass_is_a_green_status(runner, result, verdict, state, title):
     posted = (runner.tmp / "runner-temp" / "review.md").read_text(encoding="utf-8")
     assert f"## Opus semantic review — {title}" in posted
     if result == "success" and title != "Review unavailable":
-        # the model's words are published as an indented block: no mention, link or heading lives
-        assert "\n    ## A heading\n    @someone see [this](http://x)" in posted
+        # The model's Markdown remains unindented, so GitHub renders the heading and link.
+        assert "\n## A heading\n@someone see [this](http://x)" in posted
 
 
 def test_a_review_of_a_head_the_pull_request_has_left_publishes_nothing(runner):

@@ -10,7 +10,7 @@ merge gate. The claims, each a group of rows:
   1. every pull request is reviewed, into any branch, and what is not reviewed is named;
   2. one review per pull request, and a replaced one publishes nothing;
   3. scope is set by whoever can write to the repository, and by the factory's own issue;
-  4. only a pass is green, and what is published is the head that was reviewed, as plain text;
+  4. only a pass is green, and what is published is the head that was reviewed, as Markdown;
   5. no pull request is left without a status, and filling a gap is bounded;
   6. a pull request into another branch than the default one is reviewed against the issues its
      body names with a closing keyword, and only those (#773).
@@ -101,8 +101,9 @@ MUTATIONS = [
     ("a review of an older head is published on the pull request", REVIEW,
      '            echo "A newer commit is available."\n            exit 1\n',
      '            echo "A newer commit is available."\n'),
-    ("the model's words are published as Markdown", REVIEW,
-     'map("    " + .)', "map(.)"),
+    ("the model's Markdown is indented into a code block", REVIEW,
+     'gsub("[\\u0000-\\u0008\\u000b-\\u001f]"; "")',
+     'gsub("[\\u0000-\\u0008\\u000b-\\u001f]"; "") | split("\\n") | map("    " + .) | join("\\n")'),
 
     # 5. no pull request is left without a status
     ("the last job starts nothing for a head with no status", REVIEW,
