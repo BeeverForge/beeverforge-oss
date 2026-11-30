@@ -435,22 +435,36 @@ def _cause(exc: BaseException) -> str:
     three, and the remedy is the stage's own field (`_remedy_for`), so it would be said twice."""
     from beeverforge import gitowner
 
-    if isinstance(exc, gitowner.Refused):
-        text = " — ".join(part for part in (exc.reason, exc.detail) if part) or str(exc)
-    else:
-        text = str(exc)
-    if len(text) <= CAUSE_LIMIT:
+    if isinstance(exc, gitowner.Refused) and exc.reason:
+        # THE REASON FIRST AND WHOLE, the detail after it with what room is left: a `Refused`'s
+        # reason can be git's whole output, longer than the head a middle cut keeps, and the
+        # detail (what was being done, often a path) is the part that can go.
+        reason = _bounded(exc.reason)
+        room = CAUSE_LIMIT - len(reason) - len(" — ")
+        if not exc.detail or room < 20:
+            return reason
+        return f"{reason} — {_bounded(exc.detail, room)}"
+    return _bounded(str(exc))
+
+
+def _bounded(text: str, limit: int = CAUSE_LIMIT) -> str:
+    """`text` within `limit` characters, its middle cut: the head and the tail are kept."""
+    if len(text) <= limit:
         return text
     marker = " … "
-    tail = CAUSE_LIMIT - _CAUSE_HEAD - len(marker)
-    return text[:_CAUSE_HEAD] + marker + text[-tail:]
+    head = min(_CAUSE_HEAD, limit // 3)
+    tail = limit - head - len(marker)
+    return text[:head] + marker + text[-tail:]
 
 
-#: What a git refusal whose cause `gitowner` did not identify is told. The rehearsal's own remedy
-#: names a leftover container, an image, a daemon or a remote box, and fits none of it.
-_GIT_REFUSED_REMEDY = ("this is git, run as the repository's owner, refusing — not the box: the "
-                       "reason above is git's own, and the repository's work tree and git "
-                       "directory need one owner who can enter them")
+#: What a box or workspace START refused by git, whose cause `gitowner` did not identify, is told.
+#: The rehearsal's own start remedy names a leftover container, an image, a daemon or a remote box,
+#: and fits none of it. NOT #331's `_GIT_REFUSED_REMEDY`, which is about git refusing the
+#: workspace INSIDE the box after the diff — at start no workspace exists yet.
+_START_REFUSED_BY_GIT_REMEDY = (
+    "this is git, run as the repository's owner, refusing — not the box: the reason above is "
+    "git's own, and the repository's work tree and git directory need one owner who can enter "
+    "them")
 
 
 def _remedy_for(exc: BaseException, own: str) -> str:
@@ -463,7 +477,7 @@ def _remedy_for(exc: BaseException, own: str) -> str:
     carried = getattr(exc, "remedy", "")
     if isinstance(carried, str) and carried.strip():
         return carried
-    return _GIT_REFUSED_REMEDY if isinstance(exc, gitowner.Refused) else own
+    return _START_REFUSED_BY_GIT_REMEDY if isinstance(exc, gitowner.Refused) else own
 
 
 def _fail(name: str, message: str, remedy: str, *, on: str, **kw) -> Stage:

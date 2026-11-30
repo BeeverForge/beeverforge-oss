@@ -48,7 +48,7 @@ MUTATIONS = [
 
     ("a very long error is kept whole, so the message is unbounded",
      FIRSTRUN,
-     "    if len(text) <= CAUSE_LIMIT:\n        return text\n",
+     "    if len(text) <= limit:\n        return text\n",
      "    return text\n"),
 
     ("an error's own remedy is replaced by the rehearsal's leftover-container one",
@@ -58,16 +58,28 @@ MUTATIONS = [
 
     ("any other error is left with no remedy of the rehearsal's own",
      FIRSTRUN,
-     "    return _GIT_REFUSED_REMEDY if isinstance(exc, gitowner.Refused) else own\n",
-     "    return _GIT_REFUSED_REMEDY\n"),
+     "    return _START_REFUSED_BY_GIT_REMEDY if isinstance(exc, gitowner.Refused) else own\n",
+     "    return _START_REFUSED_BY_GIT_REMEDY\n"),
 
     ("a refusal whose cause was not identified is given the leftover-container remedy",
      FIRSTRUN,
-     "    return _GIT_REFUSED_REMEDY if isinstance(exc, gitowner.Refused) else own\n",
+     "    return _START_REFUSED_BY_GIT_REMEDY if isinstance(exc, gitowner.Refused) else own\n",
      "    return own\n"),
 
     ("a refusal's remedy is said twice, in its message too",
      FIRSTRUN,
-     '        text = " — ".join(part for part in (exc.reason, exc.detail) if part) or str(exc)\n',
-     "        text = str(exc)\n"),
+     "    if isinstance(exc, gitowner.Refused) and exc.reason:\n",
+     "    if False:\n"),
+
+    ("a refusal's long reason is cut in its middle with its detail, losing the cause",
+     FIRSTRUN,
+     "        reason = _bounded(exc.reason)\n",
+     "        return _bounded(exc.reason + ' — ' + exc.detail)\n        reason = ''\n",
+     "tests/test_the_first_run_keeps_an_errors_cause_and_remedy.py::"
+     "test_a_refusals_long_reason_is_kept_before_its_detail"),
+
+    ("an unidentified refusal at start is given #331's in-the-box remedy",
+     FIRSTRUN,
+     "    return _START_REFUSED_BY_GIT_REMEDY if isinstance(exc, gitowner.Refused) else own\n",
+     "    return _GIT_REFUSED_REMEDY if isinstance(exc, gitowner.Refused) else own\n"),
 ]

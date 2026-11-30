@@ -164,7 +164,24 @@ def test_a_refusal_whose_cause_was_not_identified_is_told_it_is_gits(place):
         p.build_box = lambda: FakeBoxRaising(bare)
     stage = _stage(fr.rehearse(p, consent=APPROVED), "workspace")
     assert f"git refused {REASON}" in stage.message
-    assert stage.remedy == fr._GIT_REFUSED_REMEDY, stage.remedy
+    assert stage.remedy == fr._START_REFUSED_BY_GIT_REMEDY, stage.remedy
+    # its own words, not #331's remedy for git refusing the workspace inside the box after the diff
+    assert "not the box" in stage.remedy, stage.remedy
+    assert stage.remedy != fr._GIT_REFUSED_REMEDY
+    assert "make git usable on this workspace" not in stage.remedy
+
+
+def test_a_refusals_long_reason_is_kept_before_its_detail():
+    """`container.py` builds `Refused(words, detail=what)`, `words` being git's whole output. A
+    reason longer than a middle cut's head keeps its end, the cause, and the detail gives way."""
+    reason = ("git clone exited 128\nhint: " + "h" * 150 + "\n" + REASON)
+    said = fr._cause(gitowner.Refused(reason, "", LONG_PATH))
+    assert REASON in said, said
+    assert said.startswith("git clone exited 128"), said
+    assert len(said) <= fr.CAUSE_LIMIT, len(said)
+    short = fr._cause(gitowner.Refused(f"git refused {REASON}", "", LONG_PATH))
+    assert short.startswith(f"git refused {REASON} — "), short
+    assert len(short) <= fr.CAUSE_LIMIT, len(short)
 
 
 @pytest.mark.parametrize("place", ["box", "workspace"])
