@@ -429,8 +429,16 @@ _CAUSE_HEAD = 100
 
 def _cause(exc: BaseException) -> str:
     """An error's text, bounded to `CAUSE_LIMIT` characters by cutting its middle — the head says
-    what was being done and the tail says why it failed."""
-    text = str(exc)
+    what was being done and the tail says why it failed.
+
+    A `gitowner.Refused` is said by its reason and detail and NOT its remedy: its text joins all
+    three, and the remedy is the stage's own field (`_remedy_for`), so it would be said twice."""
+    from beeverforge import gitowner
+
+    if isinstance(exc, gitowner.Refused):
+        text = " — ".join(part for part in (exc.reason, exc.detail) if part) or str(exc)
+    else:
+        text = str(exc)
     if len(text) <= CAUSE_LIMIT:
         return text
     marker = " … "
@@ -438,12 +446,24 @@ def _cause(exc: BaseException) -> str:
     return text[:_CAUSE_HEAD] + marker + text[-tail:]
 
 
+#: What a git refusal whose cause `gitowner` did not identify is told. The rehearsal's own remedy
+#: names a leftover container, an image, a daemon or a remote box, and fits none of it.
+_GIT_REFUSED_REMEDY = ("this is git, run as the repository's owner, refusing — not the box: the "
+                       "reason above is git's own, and the repository's work tree and git "
+                       "directory need one owner who can enter them")
+
+
 def _remedy_for(exc: BaseException, own: str) -> str:
     """The remedy the error itself carries (a `gitowner.Refused`, or any exception with a non-empty
     `remedy`), else the rehearsal's `own`, which names a leftover container, an image, a daemon or
-    a remote box and fits none of a git refusal."""
+    a remote box and fits none of a git refusal — so a `Refused` that carries none is told it is
+    git's, never given `own`."""
+    from beeverforge import gitowner
+
     carried = getattr(exc, "remedy", "")
-    return carried if isinstance(carried, str) and carried.strip() else own
+    if isinstance(carried, str) and carried.strip():
+        return carried
+    return _GIT_REFUSED_REMEDY if isinstance(exc, gitowner.Refused) else own
 
 
 def _fail(name: str, message: str, remedy: str, *, on: str, **kw) -> Stage:

@@ -53,11 +53,21 @@ MUTATIONS = [
 
     ("an error's own remedy is replaced by the rehearsal's leftover-container one",
      FIRSTRUN,
-     "    return carried if isinstance(carried, str) and carried.strip() else own\n",
-     "    return own\n"),
+     "    if isinstance(carried, str) and carried.strip():\n        return carried\n",
+     ""),
 
     ("any other error is left with no remedy of the rehearsal's own",
      FIRSTRUN,
-     "    return carried if isinstance(carried, str) and carried.strip() else own\n",
-     "    return carried if isinstance(carried, str) else own\n"),
+     "    return _GIT_REFUSED_REMEDY if isinstance(exc, gitowner.Refused) else own\n",
+     "    return _GIT_REFUSED_REMEDY\n"),
+
+    ("a refusal whose cause was not identified is given the leftover-container remedy",
+     FIRSTRUN,
+     "    return _GIT_REFUSED_REMEDY if isinstance(exc, gitowner.Refused) else own\n",
+     "    return own\n"),
+
+    ("a refusal's remedy is said twice, in its message too",
+     FIRSTRUN,
+     '        text = " — ".join(part for part in (exc.reason, exc.detail) if part) or str(exc)\n',
+     "        text = str(exc)\n"),
 ]

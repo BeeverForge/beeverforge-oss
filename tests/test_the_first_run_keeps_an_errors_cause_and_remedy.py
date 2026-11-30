@@ -111,7 +111,7 @@ def test_a_long_path_leading_the_error_does_not_cut_its_cause(place, monkeypatch
 def test_a_very_long_error_is_still_bounded_and_cut_in_the_middle():
     long = "HEAD-" + "x" * 5000 + "-TAIL"
     said = fr._cause(RuntimeError(long))
-    assert len(said) <= fr.CAUSE_LIMIT + 200
+    assert len(said) <= fr.CAUSE_LIMIT, len(said)
     assert said.startswith("HEAD-") and said.endswith("-TAIL")
     assert fr._cause(RuntimeError("short")) == "short"
 
@@ -128,7 +128,25 @@ def test_a_refusal_that_carries_its_own_remedy_is_not_given_the_rehearsals(place
     stage = _stage(fr.rehearse(p, consent=APPROVED), "workspace")
     assert f"git refused {REASON}" in stage.message
     assert REMEDY in stage.remedy
+    assert REMEDY not in stage.message, stage.message      # said once, as the remedy
     assert "docker ps -a" not in stage.remedy and "leftover container" not in stage.remedy
+
+
+@pytest.mark.parametrize("place", ["box", "workspace"])
+def test_a_refusal_whose_cause_was_not_identified_is_told_it_is_gits(place):
+    """`Refused.remedy` is empty where `gitowner` did not identify the cause: that is still a git
+    refusal, and the leftover-container remedy fits it no better."""
+    bare = gitowner.Refused(f"git refused {REASON}", "", LONG_PATH)
+    p, _ = _probes(reviewer=FakeReviewer())
+    if place == "box":
+        def _explode():
+            raise bare
+        p.build_box = _explode
+    else:
+        p.build_box = lambda: FakeBoxRaising(bare)
+    stage = _stage(fr.rehearse(p, consent=APPROVED), "workspace")
+    assert f"git refused {REASON}" in stage.message
+    assert stage.remedy == fr._GIT_REFUSED_REMEDY, stage.remedy
 
 
 @pytest.mark.parametrize("place", ["box", "workspace"])
