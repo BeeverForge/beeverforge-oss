@@ -84,14 +84,25 @@ def test_a_marker_just_under_a_day_still_holds_the_served_tree(tmp_path, origin)
     assert rc == 0, said
 
 
-def test_the_markers_day_outlasts_the_longest_job_the_default_timeouts_allow():
-    """C5: the bound is longer than `ACTIVITY_CEILING` — the agent's wall plus the box's and the
-    orchestration's overheads, 4 h 30 min by default — so no job the default timeouts let run is
-    still running when its marker stops holding. Before the fix the bound did not exist
-    (`ImportError`), which is accepted: the property is about the new constant. An operator who
-    raises `BEEVERFORGE_AGENT_TIMEOUT` past the day is outside what this holds."""
-    from beeverforge.adapters.gitworktrees import JOB_MARKER_MAX_AGE
-    from beeverforge.adapters.sandbox.timeouts import ACTIVITY_CEILING
+def test_the_markers_day_outlasts_the_longest_job_the_default_timeouts_allow(monkeypatch):
+    """C5: the bound is longer than the CONFIGURED `ACTIVITY_CEILING` — the agent's wall plus the
+    box's and the orchestration's overheads — so no job the configured timeouts let run is still
+    running when its marker stops holding (#94). Held at the default (a day) and with the wall
+    raised to 30 h, where a fixed day would expire under the job."""
+    import importlib
 
-    assert JOB_MARKER_MAX_AGE == DAY
-    assert JOB_MARKER_MAX_AGE > ACTIVITY_CEILING, (JOB_MARKER_MAX_AGE, ACTIVITY_CEILING)
+    from beeverforge.adapters import gitworktrees
+    from beeverforge.adapters.sandbox import timeouts
+
+    try:
+        assert gitworktrees.JOB_MARKER_MAX_AGE == DAY
+        assert gitworktrees.JOB_MARKER_MAX_AGE > timeouts.ACTIVITY_CEILING
+        monkeypatch.setenv("BEEVERFORGE_AGENT_TIMEOUT", str(30 * 60 * 60))
+        importlib.reload(timeouts)
+        importlib.reload(gitworktrees)
+        assert gitworktrees.JOB_MARKER_MAX_AGE > timeouts.ACTIVITY_CEILING, (
+            gitworktrees.JOB_MARKER_MAX_AGE, timeouts.ACTIVITY_CEILING)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(timeouts)
+        importlib.reload(gitworktrees)
