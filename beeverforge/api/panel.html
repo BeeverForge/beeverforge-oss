@@ -4742,12 +4742,13 @@ function _renderDashShell(d){
     <button class="btn ghost" onclick="_dashReset()" style="align-self:end">clear</button>
   </div>
   <div class="tiles">
-    <div class="tile"><div class="k">total cost</div><div class="v" id="dTotal">—</div></div>
+    <div class="tile"><div class="k">total cost</div><div class="v" id="dTotal">—</div><div class="sub" id="dSplit"></div></div>
     <div class="tile"><div class="k">tasks</div><div class="v" id="dTasks">—</div></div>
     <div class="tile"><div class="k">average cost / task</div><div class="v" id="dAvg">—</div></div>
     <div class="tile"><div class="k">average time / task</div><div class="v" id="dTime">—</div></div>
   </div>
   <div class="auto" id="dAuto"></div>
+  <div class="chartbox" id="dProduct" style="overflow:auto;display:none"></div>
   <div id="chartStatus" class="sub" role="status">${window.Chart?"":"Loading charts — totals and task details are available below."}</div>
   <div class="charts">
     <div class="chartbox"><div class="k">cost per day</div><div style="position:relative;height:200px"><canvas id="cDay"></canvas></div></div>
@@ -4837,28 +4838,65 @@ function _mkChart(id,type,labels,data,color){
       scales:type=="doughnut"?{}:{x:{ticks:{color:"#888",font:{size:10}},grid:{color:"rgba(255,255,255,.05)"}},y:{ticks:{color:"#888"},grid:{color:"rgba(255,255,255,.05)"}}},
       responsive:true,maintainAspectRatio:false}});
 }
+// The filtered view of the cost data, split by the `kind` the server sent on each run (#605):
+// BOARD runs make the tasks, the product role's calls are counted apart. The page keeps no list of
+// what is which — the server decided it once. The map filter is about a task's arm, which a
+// product call does not have, so it narrows the board only.
+function _dashSplit(d,f){
+  const runs=d.runs.filter(r=>
+    (!f.model||r.model===f.model)&&(!f.harness||r.harness===f.harness)&&(!f.role||r.role===f.role)
+    &&(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to));
+  let board=runs.filter(r=>r.kind!=="product");
+  const product=runs.filter(r=>r.kind==="product");
+  let tasks=d.tasks.filter(t=>board.some(r=>r.ticket===t.ticket));
+  // "with map" is ONLY `injected` — the arm where the agent actually received it. `unavailable`
+  // means the project opted in but the map could not be trusted for that checkout, so the agent
+  // ran WITHOUT it: grouping it under "with" would count controls as treatment.
+  if(f.know){ tasks=tasks.filter(t=>_hasMap(t.knowledge)===(f.know==="with"));
+    board=board.filter(r=>tasks.some(t=>t.ticket===r.ticket)); }
+  const sum=xs=>xs.reduce((s,r)=>s+(r.cost_usd||0),0);
+  const boardCost=sum(board), productCost=sum(product);
+  return {runs:[...board,...product],board,product,tasks,boardCost,productCost,
+          cost:boardCost+productCost};
+}
+// The product role's calls: count by kind, cost, tokens, average cost per call. Hidden when the
+// filtered view holds none, so a project with no product activity renders as it always has.
+function _renderProduct(product,said){
+  const box=$("#dProduct"); if(!box)return;
+  if(!product.length){ box.style.display="none"; box.innerHTML=""; return; }
+  const L=(said&&said.labels)||{}, byKind={};
+  product.forEach(r=>{ const k=r.role||r.ticket, v=(byKind[k]=byKind[k]||{n:0,cost:0,tok:0});
+    v.n++; v.cost+=r.cost_usd||0; v.tok+=(r.input_tokens||0)+(r.output_tokens||0); });
+  const cost=product.reduce((s,r)=>s+(r.cost_usd||0),0);
+  const tok=Object.values(byKind).reduce((s,v)=>s+v.tok,0);
+  box.style.display="block";
+  box.innerHTML=`<div class="k">${esc(L.product||"")}</div>
+    <div class="tiles">
+      <div class="tile"><div class="k">${esc(L.product_calls||"")}</div><div class="v">${product.length}</div></div>
+      <div class="tile"><div class="k">${esc(L.product_cost||"")}</div><div class="v">$${cost.toFixed(2)}</div></div>
+      <div class="tile"><div class="k">${esc(L.product_tokens||"")}</div><div class="v">${esc(_fmtTok(tok))}</div></div>
+      <div class="tile"><div class="k">${esc(L.product_avg||"")}</div><div class="v">$${(cost/product.length).toFixed(2)}</div></div>
+    </div>
+    <table><thead><tr><th>${esc(L.product_kind||"")}</th><th class="num">${esc(L.product_calls||"")}</th>
+      <th class="num">${esc(L.product_cost||"")}</th><th class="num">${esc(L.product_tokens||"")}</th></tr></thead>
+      <tbody>${Object.keys(byKind).sort().map(k=>`<tr><td>${esc(k)}</td><td class="num">${byKind[k].n}</td>
+        <td class="num">$${byKind[k].cost.toFixed(2)}</td><td class="num">${esc(_fmtTok(byKind[k].tok))}</td></tr>`).join("")}</tbody></table>`;
+}
 function _dashApply(){
   if(!_DASH)return;
   const g=id=>($("#"+id)?$("#"+id).value:"");
   const f={model:g("fModel"),harness:g("fHarness"),role:g("fRole"),know:g("fKnow"),
            from:g("fFrom"),to:g("fTo")};
-  let runs=_DASH.data.runs.filter(r=>
-    (!f.model||r.model===f.model)&&(!f.harness||r.harness===f.harness)&&(!f.role||r.role===f.role)
-    &&(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to));
-  let tickets=[...new Set(runs.map(r=>r.ticket))];
-  let tasks=_DASH.data.tasks.filter(t=>tickets.includes(t.ticket));
-  // "with map" is ONLY `injected` — the arm where the agent actually received it. `unavailable`
-  // means the project opted in but the map could not be trusted for that checkout, so the agent
-  // ran WITHOUT it: grouping it under "with" would count controls as treatment.
-  if(f.know){ tasks=tasks.filter(t=>_hasMap(t.knowledge)===(f.know==="with"));
-    tickets=tasks.map(t=>t.ticket);
-    runs=runs.filter(r=>tickets.includes(r.ticket)); }
-  const cost=runs.reduce((s,r)=>s+(r.cost_usd||0),0);
+  const {runs,board,tasks,product,cost,boardCost,productCost}=_dashSplit(_DASH.data,f);
+  const tickets=[...new Set(board.map(r=>r.ticket))];
   const walls=tasks.map(t=>t.wall_s).filter(x=>x!=null&&x>0);
   $("#dTotal").textContent="$"+cost.toFixed(2);
+  const L=((_DASH.data.product||{}).said||{}).labels||{};
+  $("#dSplit").textContent=product.length?`${L.board||""} $${boardCost.toFixed(2)} · ${L.product||""} $${productCost.toFixed(2)}`:"";
   $("#dTasks").textContent=tickets.length;
-  $("#dAvg").textContent="$"+(tickets.length?cost/tickets.length:0).toFixed(2);
+  $("#dAvg").textContent="$"+(tickets.length?boardCost/tickets.length:0).toFixed(2);
   $("#dTime").textContent=_fmtDur(walls.length?walls.reduce((a,b)=>a+b,0)/walls.length:null);
+  _renderProduct(product,(_DASH.data.product||{}).said);
   const byDay={}; runs.forEach(r=>{byDay[r.date]=(byDay[r.date]||0)+(r.cost_usd||0)});
   const days=Object.keys(byDay).sort();
   _mkChart("cDay","line",days,days.map(x=>+byDay[x].toFixed(2)),"#f0a54a");
