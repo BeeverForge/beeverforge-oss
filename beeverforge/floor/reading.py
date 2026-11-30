@@ -404,7 +404,8 @@ _projects_read = _OneAtATime()
 
 #: HOW LONG A FLOOR READ WAITS FOR THE BOXES before reporting `projects` unread (#85).
 #:
-#: MEASURED, 2026-11-30: one box read on 19 projects with a 0.1 s git stand-in took 16.4 s, so
+#: MEASURED, 2026-10-18/19 (the bench #85 records): one box read on 19 projects with a 0.1 s
+#: git stand-in took 16.4 s, so
 #: twenty seconds is the healthy read of a deployment that size plus a little; a forge that hangs
 #: is answered at twenty seconds instead of the repo cache's 300 s per call. It is the wait a PERSON
 #: is behind, not a limit on the read. A deployment with more projects or a slower forge raises it,
@@ -441,13 +442,13 @@ async def _projects_cached() -> tuple[list[dict] | None, bool]:
     the next floor read joins the read still in flight instead of starting a second one. Nothing is
     stored: an answer that lands after its readers gave up is discarded.
     """
+    deadline = projects_deadline()   # read once: a bad value is warned about once per wait
     try:
         rows = await asyncio.wait_for(
-            _projects_read.shared(lambda flight: _read_projects()), projects_deadline())
+            _projects_read.shared(lambda flight: _read_projects()), deadline)
     except TimeoutError:
         log.warning("floor: the boxes were not read within %.1fs (BEEVERFORGE_PROJECTS_DEADLINE) — "
-                    "reporting the projects unread. The read itself is still running.",
-                    projects_deadline())
+                    "reporting the projects unread. The read itself is still running.", deadline)
         return None, True
     return copy.deepcopy(rows), False
 

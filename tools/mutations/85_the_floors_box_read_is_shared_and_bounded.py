@@ -11,11 +11,11 @@ LADDER = "beeverforge/floor/ladder.py"
 
 MUTATIONS = [
     ("nobody joins a box read in flight — ten floor reads are ten reads", READING,
-     "_projects_read.shared(lambda flight: _read_projects()), projects_deadline())",
-     "_read_projects(), projects_deadline())"),
+     "_projects_read.shared(lambda flight: _read_projects()), deadline)",
+     "_read_projects(), deadline)"),
 
     ("the wait is unbounded, so a forge that hangs holds the floor", READING,
-     "_projects_read.shared(lambda flight: _read_projects()), projects_deadline())",
+     "_projects_read.shared(lambda flight: _read_projects()), deadline)",
      "_projects_read.shared(lambda flight: _read_projects()), None)"),
 
     ("a box read that ran out of time claims there are no projects", READING,
@@ -34,4 +34,10 @@ MUTATIONS = [
     ("the ladder no longer says the boxes could not be read in time", LADDER,
      '"which projects exist, because their boxes could not be read in time"',
      '"which projects exist and whether their boxes are proven"'),
+
+    ("the deadline is read again for the warning, so a bad value is warned about twice",
+     "beeverforge/floor/reading.py",
+     '                    "reporting the projects unread. The read itself is still running.", deadline)',
+     '                    "reporting the projects unread. The read itself is still running.",\n'
+     '                    projects_deadline())'),
 ]

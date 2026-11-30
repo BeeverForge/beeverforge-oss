@@ -118,3 +118,32 @@ def test_the_ladder_says_the_boxes_were_not_read_in_time_and_not_that_there_are_
 
     assert "could not be read in time" in text
     assert "no projects" not in text.lower()
+
+
+async def test_a_read_after_a_timeout_joins_the_box_read_still_in_flight(read, monkeypatch):
+    """The waiter that gave up does not cancel the shared read (`_OneAtATime` waits through
+    `asyncio.shield`), so the next floor read joins it instead of starting a second git sweep, and
+    gets its rows when it lands (the review of #85)."""
+    read.holds = True
+    monkeypatch.setenv("BEEVERFORGE_PROJECTS_DEADLINE", "0.05")
+    first = await reading.gather(want=("projects",), now=T0)
+    assert first.projects is None and first.projects_timed_out
+
+    monkeypatch.setenv("BEEVERFORGE_PROJECTS_DEADLINE", "5")
+    second = asyncio.ensure_future(reading.gather(want=("projects",), now=T0))
+    await asyncio.sleep(0.01)
+    read.release.set()
+    got = await second
+
+    assert read.calls == 1, f"the second floor read started its own box read ({read.calls})"
+    assert got.projects == ROWS and not got.projects_timed_out
+
+
+def test_a_bad_deadline_is_warned_about_once_per_wait(read, monkeypatch, caplog):
+    read.holds = True
+    monkeypatch.setattr(reading, "_PROJECTS_DEADLINE_S", 0.05)
+    monkeypatch.setenv("BEEVERFORGE_PROJECTS_DEADLINE", "soon")
+    with caplog.at_level(logging.WARNING):
+        asyncio.run(reading.gather(want=("projects",), now=T0))
+    said = [r.getMessage() for r in caplog.records if "is not a number" in r.getMessage()]
+    assert len(said) == 1, said
