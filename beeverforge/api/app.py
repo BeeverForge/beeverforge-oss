@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import json
 import logging
 import os
 import re
+import threading
 import time
+from contextvars import ContextVar
 from dataclasses import dataclass
 from html import escape as _h
 from pathlib import Path, PurePosixPath
@@ -1417,6 +1420,85 @@ def _box_health(project) -> dict:
     return health(project)
 
 
+#: How long the stream keeps a project's box health (#86). A minute: the verdict changes when a proof
+#: is taken, a manifest moves or a project is registered or changed, and the first and last of those
+#: forget the entry in this process (`_forget_box`); what happens in another process (a worker's
+#: proof, an edit by `beeverforge` on the host) is seen within the window. Every two seconds cost
+#: each project a git sync through the repository cache and an image or harness check — 152 git calls
+#: and 7 to 21 seconds on 19 projects — so a tick never finished and each open panel kept a thread
+#: running git. Only the stream reads through it: `/api/projects` and the floor answer directly.
+_BOX_MEMO_WINDOW_S = 60.0
+
+#: Where the window is read from; a test replaces it with a fake clock.
+_box_clock = time.monotonic
+
+#: project name → (when it stops being served, the box health read then).
+_box_memo: dict[str, tuple[float, dict]] = {}
+_box_memo_lock = threading.Lock()
+
+#: Bumped by every forget, so a read that was in flight while a proof was taken or a project was
+#: edited does not store the verdict it began with: that would outlive the very event that forgot it.
+_box_forgets = 0
+
+#: Set around the stream's read of the projects, so `list_projects` — the handler the panel's
+#: `/api/projects` serves as well — reads through the memo only when the stream asks.
+_box_remembered: ContextVar[bool] = ContextVar("box_remembered", default=False)
+
+
+def _forget_box(project: str) -> None:
+    """The next tick reads this project's box again."""
+    global _box_forgets
+    with _box_memo_lock:
+        _box_forgets += 1
+        _box_memo.pop(project, None)
+
+
+def _forget_after(action: str, params: dict | None, name: str = "") -> None:
+    """Forget a project's entry after an action that can change its box, whatever came of it: a
+    refused or failed row may still have moved the registry or a proof, and a read is cheaper than
+    a stale verdict."""
+    if action in _BOX_ACTIONS or action.startswith("project_"):
+        project = name or str((params or {}).get("project") or "")
+        if project:
+            _forget_box(project)
+
+
+#: The rows beside `project_*` that prove a box, register a project or toggle it.
+_BOX_ACTIONS = frozenset({"box_prove", "enable", "product_start", "product_first_source"})
+
+
+def _stream_box_health(project) -> dict:
+    """`_box_health`, remembered for `_BOX_MEMO_WINDOW_S`. A read that raises is not remembered:
+    it is `unknown`, which is a statement about our reading, and the next tick tries again."""
+    now = _box_clock()
+    with _box_memo_lock:
+        held = _box_memo.get(project.name)
+        forgets = _box_forgets
+    if held is not None and now < held[0]:
+        return copy.deepcopy(held[1])   # every reader its own: a caller's edit never reaches the memo
+    try:
+        read = _box_health(project)
+    except Exception as exc:  # one project's box must not empty the stream
+        log.warning("stream: could not read the box of %s (%s)", project.name, str(exc)[:160])
+        return {"state": "unknown", "detail": "the box could not be read from here",
+                "gate": "", "image": "", "at": ""}
+    # AN UNKNOWN IS NOT REMEMBERED, returned or raised (the review of #800): it is a statement
+    # about our reading — a git or cache failure inside `health` — and the next tick asks again,
+    # as `floor.reading.intake_cached` does not keep an unknown either.
+    if (read or {}).get("state") == "unknown":
+        return read
+    with _box_memo_lock:
+        if forgets == _box_forgets:
+            _box_memo[project.name] = (now + _BOX_MEMO_WINDOW_S, copy.deepcopy(read))
+    return read
+
+
+def _forget_removed_boxes(present: set[str]) -> None:
+    with _box_memo_lock:
+        for name in [n for n in _box_memo if n not in present]:
+            del _box_memo[name]
+
+
 @_read("/api/floor", read_models.FloorRead)
 @_read("/api/floor/{project}", read_models.FloorRead)
 async def floor_state(project: str = "") -> dict:
@@ -1443,6 +1525,10 @@ async def floor_state(project: str = "") -> dict:
 
 @_read("/api/projects", read_models.ProjectsRead)
 def list_projects() -> list[dict]:
+    box_of = _stream_box_health if _box_remembered.get() else _box_health
+    projects = ProjectRegistry().list()
+    if _box_remembered.get():
+        _forget_removed_boxes({p.name for p in projects})
     return [
         {
             "name": p.name, "repo_path": p.repo_path,
@@ -1455,9 +1541,9 @@ def list_projects() -> list[dict]:
             # already here and the two are read together — "the poller includes this project" and
             # "the poller will refuse every card anyway" is one answer, and splitting it across two
             # requests is how a panel comes to show a green project with a dead queue.
-            "box": _box_health(p),
+            "box": box_of(p),
         }
-        for p in ProjectRegistry().list()
+        for p in projects
     ]
 
 
@@ -1474,6 +1560,7 @@ async def set_enabled(name: str, body: Toggle, request: Request) -> dict:
     two live defects the missing layer caused."""
     outcome = await actions.perform("enable", by=_actor(request), project=name,
                                     enabled=body.enabled)
+    _forget_box(name)
     _raise_unless_ok(outcome)
     return {"ok": True, "enabled": body.enabled, "message": outcome.message}
 
@@ -1549,6 +1636,7 @@ async def add_project(body: NewProject, request: Request) -> dict:
         "project_add", by=_actor(request), project=body.name, repo_path=body.repo_path,
         provider=body.provider or "", repo=body.repo or "", board_owner=body.board_owner or "",
         board_number=body.board_number or "")
+    _forget_box(body.name)
     if not outcome.ok:
         raise HTTPException(status_code=422 if outcome.code == actions.INVALID
                             else _STATUS.get(outcome.code, 500), detail=outcome.message)
@@ -2683,8 +2771,12 @@ async def coordinator_messages() -> list[dict]:
 # with a reason whenever it can.
 
 #: How often the watcher re-reads the store. Two seconds: fast enough that a reply feels immediate
-#: and slow enough that a dozen panels open on a laptop deployment cost nothing measurable. The
-#: read is a small file, not a query.
+#: and slow enough that a dozen panels open on a laptop deployment cost nothing measurable. A tick
+#: reads the registry and the chat store, which are small files, and each project's box health
+#: from the stream's memo (#86): a box is read again (a git sync through the repository cache and
+#: an image or harness check) at most once per `_BOX_MEMO_WINDOW_S`, or on the next tick after this
+#: process proves, registers, edits or toggles that project. It is not a git call per project per
+#: tick, which it was once box health joined the row: 152 git calls and 7 to 21 s on 19 projects.
 _STREAM_TICK = 2.0
 
 
@@ -2698,7 +2790,11 @@ def _stream_snapshot(project: str) -> dict:
     """
     out: dict = {}
     try:
-        out["projects"] = list_projects()
+        token = _box_remembered.set(True)
+        try:
+            out["projects"] = list_projects()
+        finally:
+            _box_remembered.reset(token)
     except Exception as exc:  # noqa: BLE001 — a broken registry read must not end the stream
         log.warning("stream: could not read the projects (%s)", str(exc)[:160])
         out["projects"] = None
@@ -3979,6 +4075,7 @@ async def act(name: str, body: ActRequest, request: Request) -> JSONResponse:
     from `code`, and `detail` mirroring `message` so the panel's existing error handling (which
     reads `d.detail`, the FastAPI convention) works unchanged."""
     outcome = await actions.perform(name, by=_actor(request), **(body.params or {}))
+    _forget_after((name or "").strip().lower(), body.params)
     payload: dict[str, object] = {"ok": outcome.ok, "message": outcome.message,
                                   "code": outcome.code, "data": dict(outcome.data)}
     if not outcome.ok:

@@ -388,6 +388,22 @@ def _the_suite_never_reads_the_operators_registry(monkeypatch, tmp_path_factory)
 
 
 @pytest.fixture(autouse=True)
+def _the_streams_box_memo_starts_empty() -> None:
+    """The panel stream's box-health memo (`api.app._box_memo`, #86) is module state: a stream test
+    that ticks leaves a project's verdict behind for a minute of the next test's fake clock, and
+    under random order that test is served a box it never read. Emptied before and after each."""
+    import sys
+
+    app = sys.modules.get("beeverforge.api.app")
+    if app is not None:
+        app._box_memo.clear()
+    yield
+    app = sys.modules.get("beeverforge.api.app")
+    if app is not None:
+        app._box_memo.clear()
+
+
+@pytest.fixture(autouse=True)
 def _no_tree_pollution_by_url_paths() -> None:
     """Fail the test that treats a clone URL as a filesystem path in the repository root.
 

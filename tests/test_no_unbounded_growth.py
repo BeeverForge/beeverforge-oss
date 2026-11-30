@@ -167,6 +167,10 @@ _CACHES = {
     ("beeverforge/api/app.py", "_SAID_NEITHER"):
         "one per value the environment has held for one setting — bounded by the environment, "
         "never by traffic",
+    # #86 — each project's box health as the stream last read it, so a tick costs no git
+    ("beeverforge/api/app.py", "_box_memo"):
+        "one per project in the registry — every stream read drops the entries of names the "
+        "registry no longer lists, so it is bounded by the registry, never by traffic",
     # #412 — the projects this process has said run on a store that cannot keep a card's record,
     # so the warning is one line per project
     ("beeverforge/lifecycle/card.py", "_UNRECORDED_SAID"):
