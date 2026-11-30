@@ -12,9 +12,9 @@ CATALOG = "beeverforge/actions/catalog.py"
 MUTATIONS = [
     # ── the add route ──
     ("the add route does not run the project-init steps", APP,
-     "        catalog._project_init_steps, body.name, repo_path=body.repo_path,",
-     "        lambda *a, **k: actions.Outcome(ok=True, message='', data={}), body.name,"
-     " repo_path=body.repo_path,"),
+     # re-pinned by #815's review: the route performs the `project_init` row
+     "        \"project_init\", by=by, project=body.name, repo_path=body.repo_path,",
+     "        \"project_status\", by=by, project=body.name, repo_path=body.repo_path,"),
 
     ("the add route schedules no rounds", APP,
      "        await schedule.schedule_project_rounds(body.name)\n",
@@ -25,8 +25,8 @@ MUTATIONS = [
      '    return {"ok": not failed, "changed": outcome.data["changed"], "failed": [],'),
 
     ("a failed step takes the registration with it", APP,
-     "    steps = await _converge_the_registered(body, outcome)\n",
-     "    steps = await _converge_the_registered(body, outcome)\n"
+     "    steps = await _converge_the_registered(body, outcome, by=_actor(request))\n",
+     "    steps = await _converge_the_registered(body, outcome, by=_actor(request))\n"
      "    if any(s['state'] == actions.STEP_FAILED for s in steps):\n"
      "        ProjectRegistry().remove(body.name)\n"),
 
@@ -47,4 +47,19 @@ MUTATIONS = [
     ("the board's sentence does not name project init", APP,
      "f\"`beeverforge project init {proj.name}` creates them\"}",
      "f\"it is empty\"}"),
+
+    # ── the review of #815 ──
+    ("the form says 'project registered' when a step is left", "beeverforge/api/panel.html",
+     '    else if(d&&(d.left||[]).length)toast(b.name,"registered, not set up — "+(d.message||""),"warn");\n',
+     ""),
+    ("a skip by design is reported as left", "beeverforge/api/app.py",
+     "            if s[\"state\"] == actions.STEP_FAILED or (s[\"state\"] == actions.STEP_SKIPPED\n"
+     "                                                     and s.get(\"left\"))]",
+     "            if s[\"state\"] in (actions.STEP_FAILED, actions.STEP_SKIPPED)]"),
+    ("a disabled project's rounds are not said", "beeverforge/api/app.py",
+     "            steps.append(actions.step(\"schedules\", actions.STEP_SKIPPED,\n",
+     "            (lambda *a: None)(actions.step(\"schedules\", actions.STEP_SKIPPED,\n"),
+    ("the unreachable checkout is not left to the person", "beeverforge/actions/catalog.py",
+     "                     left=True), \"main\"",
+     "                     ), \"main\""),
 ]

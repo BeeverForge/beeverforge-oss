@@ -5276,6 +5276,7 @@ async function submitRegister(){
   // door's sentence names it and the command that completes it — the toast says that, not "ok".
   if(r.ok){closeModal();projects=await api("/api/projects").catch(()=>projects);render();
     if(d&&d.ok===false)toast(b.name,"registered, not set up — "+(d.message||""),"err");
+    else if(d&&(d.left||[]).length)toast(b.name,"registered, not set up — "+(d.message||""),"warn");
     else toast(b.name,"project registered","ok")}
   // THE DOOR'S OWN SENTENCE. Every refusal used to read "not registered (duplicate?)" — including
   // the one about a credential for one system reaching another, which is the opposite of a

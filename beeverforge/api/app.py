@@ -1623,12 +1623,12 @@ def read_address(repo_path: str = "", repo: str = "", provider: str = "") -> dic
     return {"kind": kind, "coordinates": kind != "local", "refusal": ""}
 
 
-async def _converge_the_registered(body: NewProject, registered: actions.Outcome) -> list[dict]:
+async def _converge_the_registered(body: NewProject, registered: actions.Outcome, *,
+                                   by) -> list[dict]:
     """What `project init` does after registering, for the project just registered (#689): the
     catalogue's own steps (`catalog._project_init_steps`, not a second copy) and the project's
     rounds. EACH IS SAID AND NONE RAISES, so a step that fails leaves the project registered and
     the answer names it; each is idempotent, so a project that is set up is left as it is."""
-    from beeverforge.actions import catalog
     from beeverforge.util.causes import first_message
 
     try:
@@ -1644,15 +1644,22 @@ async def _converge_the_registered(body: NewProject, registered: actions.Outcome
         return [actions.step("project init", actions.STEP_FAILED,
                              f"project init: the registry could not be read "
                              f"({first_message(exc, limit=300)})")]
-    reached = await asyncio.to_thread(
-        catalog._project_init_steps, body.name, repo_path=body.repo_path, repo=body.repo or "",
-        board_owner=body.board_owner or "", language="", provider=body.provider or "",
-        reach_only=True)
+    # THROUGH THE ROW, NOT AROUND IT (the review of #815): `project_init` brings its own scope
+    # check and audit line, as every door's write does; `reach_only` keeps it from making a
+    # checkout this panel cannot see.
+    reached = await actions.perform(
+        "project_init", by=by, project=body.name, repo_path=body.repo_path, repo=body.repo or "",
+        board_owner=body.board_owner or "", provider=body.provider or "", reach_only="true")
     steps = [s for s in (reached.data or {}).get("steps", []) if s["step"] != "register"]
     if not steps:
         return [actions.step("project init", actions.STEP_FAILED, reached.message)]
     try:
         if not ProjectRegistry().get(body.name).enabled:
+            # SAID, NOT LEFT (the review of #815): a disabled project's rounds wait for it to be
+            # enabled, by design, and the enable schedules them
+            steps.append(actions.step("schedules", actions.STEP_SKIPPED,
+                                      f"schedules: {body.name} is disabled, so its rounds are "
+                                      f"scheduled when it is enabled"))
             return steps
         from beeverforge.runtime.temporal import schedule
 
@@ -1666,10 +1673,19 @@ async def _converge_the_registered(body: NewProject, registered: actions.Outcome
     return steps
 
 
+def _left(steps: list[dict]) -> list[dict]:
+    """The steps left to the person: one that failed, or one skipped that `project init` run where
+    the checkout is completes (`left`). A skip by design — a clone URL's manifest, a tracker that
+    brings its own board, a disabled project's rounds — is said and is not left (#815's review)."""
+    return [s for s in steps
+            if s["state"] == actions.STEP_FAILED or (s["state"] == actions.STEP_SKIPPED
+                                                     and s.get("left"))]
+
+
 def _what_the_add_came_to(name: str, registered: str, steps: list[dict]) -> str:
-    """The registration's sentence, then each step that did not finish, by name, and the one command
-    that completes it (#689)."""
-    left = [s["said"] for s in steps if s["state"] in (actions.STEP_FAILED, actions.STEP_SKIPPED)]
+    """The registration's sentence, then each step left to the person, by name, and the one
+    command that completes it (#689)."""
+    left = [s["said"] for s in _left(steps)]
     if not left:
         return registered
     return (f"{registered}; " + "; ".join(left)
@@ -1693,10 +1709,11 @@ async def add_project(body: NewProject, request: Request) -> dict:
     if not outcome.ok:
         raise HTTPException(status_code=422 if outcome.code == actions.INVALID
                             else _STATUS.get(outcome.code, 500), detail=outcome.message)
-    steps = await _converge_the_registered(body, outcome)
+    steps = await _converge_the_registered(body, outcome, by=_actor(request))
     failed = [s["step"] for s in steps if s["state"] == actions.STEP_FAILED]
     return {"ok": not failed, "changed": outcome.data["changed"], "failed": failed,
-            "steps": steps, "message": _what_the_add_came_to(body.name, outcome.message, steps)}
+            "left": [s["step"] for s in _left(steps)], "steps": steps,
+            "message": _what_the_add_came_to(body.name, outcome.message, steps)}
 
 
 @_read("/api/jobs", read_models.JournalJobs)

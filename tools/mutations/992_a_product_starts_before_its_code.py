@@ -199,8 +199,9 @@ MUTATIONS = [
     # for the code by its declaration — `perform` refuses it before its code, as the command's own
     # check did — so the cut is the row saying it does not need the code.
     ("project init scaffolds a manifest into the directory it stands in", CAT,
-     '            optional=("repo_path", "repo", "board_owner", "language", "provider"),\n',
-     '            optional=("repo_path", "repo", "board_owner", "language", "provider"),\n'
+     # re-pinned by #815's review: the row takes `reach_only` too
+     '            optional=("repo_path", "repo", "board_owner", "language", "provider", "reach_only"),\n',
+     '            optional=("repo_path", "repo", "board_owner", "language", "provider", "reach_only"),\n'
      '            needs_code=False,\n',
      T + "::test_a_verb_that_reads_the_code_refuses_it_and_writes_nothing_where_it_stands"
          "[verb3]"),

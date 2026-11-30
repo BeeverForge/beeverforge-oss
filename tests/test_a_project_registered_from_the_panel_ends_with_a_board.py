@@ -205,3 +205,66 @@ def test_a_board_with_columns_carries_no_sentence(panel, tmp_path):
     board = panel.get("/api/board/myapp").json()
 
     assert board["columns"][0] == "Backlog" and not board.get("why"), board
+
+
+# ── the review of #815 ──────────────────────────────────────────────────────────────────────────
+
+def test_the_add_route_performs_the_project_init_row_with_its_audit(panel, tmp_path, monkeypatch):
+    """Through the row, not around it: `project_init` brings its own scope check and audit line,
+    and the panel asks it not to make a checkout it cannot see."""
+    from beeverforge import actions
+
+    performed: list[tuple[str, dict]] = []
+    real = actions.perform
+
+    async def spy(name, **kw):
+        performed.append((name, kw))
+        return await real(name, **kw)
+
+    monkeypatch.setattr(actions, "perform", spy)
+
+    _register(panel, om.a_repository(tmp_path))
+
+    [(_, init)] = [(n, kw) for n, kw in performed if n == "project_init"]
+    assert init["project"] == "myapp" and init["reach_only"] == "true", init
+
+
+def test_a_step_left_to_the_person_is_named_in_left(panel, tmp_path):
+    answer = _register(panel, tmp_path / "not-mounted-here")
+
+    assert answer["left"] == ["manifest"], answer
+    assert answer["ok"] is True, "a skipped step is not a failure"
+
+
+def test_a_disabled_projects_rounds_are_said_and_not_left(panel, tmp_path, scheduled):
+    """A disabled project's rounds wait for its enable, by design: said, and never reported as
+    work `project init` would complete."""
+    repo = om.a_repository(tmp_path)
+    _register(panel, repo)
+    assert panel.post("/api/projects/myapp/enabled", json={"enabled": False}).status_code == 200
+
+    answer = _register(panel, repo)
+
+    schedules = _steps(answer)["schedules"]
+    assert schedules["state"] == "skipped" and "disabled" in schedules["said"], schedules
+    assert "schedules" not in answer["left"], answer
+    assert "completes what is left" not in answer["message"], answer["message"]
+
+
+def _panel_code() -> str:
+    import pathlib
+
+    return (pathlib.Path(__file__).parent.parent / "beeverforge/api/panel.html").read_text()
+
+
+def test_the_form_shows_the_sentence_when_a_step_is_left():
+    """The finding of #815's review: a skipped step left `ok` true and the toast read 'project
+    registered', so a panel that cannot see the checkout pointed nobody to `project init`."""
+    code = _panel_code()
+    handler = code[code.index('const r=await mfetch("/api/projects"'):code.index('"project registered","ok")')]
+    assert 'd.left' in handler and 'd.message' in handler.split("d.left", 1)[1], handler[-400:]
+
+
+def test_the_board_page_renders_the_columnless_sentence():
+    code = _panel_code()
+    assert "(d && d.why)" in code and "esc(d.why)" in code

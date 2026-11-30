@@ -9067,8 +9067,8 @@ def _the_manifest_step(project, *, local: bool,
     if reach_only and not Path(where).expanduser().is_dir():
         return _step("manifest", STEP_SKIPPED,
                      f"manifest: {where} is not reachable from here, so none was scaffolded — "
-                     f"`beeverforge project init {name}` run where the checkout is completes it"
-                     ), "main"
+                     f"`beeverforge project init {name}` run where the checkout is completes it",
+                     left=True), "main"
     base_branch = "main"
     try:
         # WHICH BRANCH THIS CHECKOUT IS ON: the manifest names it, and `git init` still yields
@@ -9159,7 +9159,7 @@ def _project_init_steps(name: str, *, repo_path: str, repo: str, board_owner: st
 
 async def _project_init(*, project: str, by: Actor, repo_path: object = "", repo: object = "",
                         board_owner: object = "", language: object = "",
-                        provider: object = "") -> Outcome:
+                        provider: object = "", reach_only: object = "") -> Outcome:
     """From nothing to a project that can move a ticket — everything an API can do, done.
 
     CONVERGES rather than performs a fixed script: each step runs only if its result is missing,
@@ -9173,7 +9173,8 @@ async def _project_init(*, project: str, by: Actor, repo_path: object = "", repo
 
     return await asyncio.to_thread(
         _project_init_steps, _given(project), repo_path=_given(repo_path), repo=_given(repo),
-        board_owner=_given(board_owner), language=_given(language), provider=_given(provider))
+        board_owner=_given(board_owner), language=_given(language), provider=_given(provider),
+        reach_only=str(_given(reach_only)).lower() in ("1", "true", "yes"))
 
 
 # ── onboarding a product's context repository: a row of several steps (#741) ────────────────────
@@ -10653,9 +10654,11 @@ CATALOG: dict[str, ActionSpec] = {
             run=_project_init,
             refuses=(INVALID, NOT_FOUND, CONFLICT, FAILED),
             required=("project",),
-            optional=("repo_path", "repo", "board_owner", "language", "provider"),
+            optional=("repo_path", "repo", "board_owner", "language", "provider", "reach_only"),
             installation=True,
             params={
+                "reach_only": "`true` from a door that cannot see the operator's paths (the panel, "
+                              "#689): a checkout that is not there is skipped and said, never made",
                 "project": "the project's name in this deployment's registry — or the name to "
                            "register it under, with `repo_path`",
                 "repo_path": "where the code is, a path on the machine the factory runs on or a "
