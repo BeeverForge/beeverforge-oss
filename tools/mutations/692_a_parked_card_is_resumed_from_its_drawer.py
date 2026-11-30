@@ -1,4 +1,4 @@
-"""#692: a card in Needs Action offers Resume and Retry from the top in its drawer.
+"""#692: a card in Needs Action offers the project page's Resume in its drawer.
 
 Each row undoes one part: the read saying a card is parked, the drawer offering the two answers,
 their being kept off a card that is not parked, and their going through the project page's own
@@ -18,12 +18,8 @@ MUTATIONS = [
      '"parked": True,'),
 
     ("the drawer offers no Resume", PANEL,
-     'title="you fixed the ticket — re-run it from the top">Resume</button>',
+     'title="you fixed the ticket — re-run it from the top">▶ Resume</button>',
      'title="you fixed the ticket — re-run it from the top" hidden></button>'),
-
-    ("the drawer offers no Retry from the top", PANEL,
-     're-run it from the top">Retry from the top</button>',
-     're-run it from the top" hidden></button>'),
 
     ("the drawer offers them on a card that is not parked", PANEL,
      'const parked = where === "board" && c.parked\n',

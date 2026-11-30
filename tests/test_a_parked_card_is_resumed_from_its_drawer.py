@@ -1,4 +1,4 @@
-"""#692: a card in Needs Action offers Resume and Retry from the top in its drawer.
+"""#692: a card in Needs Action offers the project page's Resume (re-run from the top) in its drawer.
 
 Both were only on the project page and the home page's "Needs you", so a person who opened the
 parked card on the board had to leave it to act on it. The drawer now offers the same two through
@@ -33,23 +33,24 @@ def _drawer(card: dict) -> dict:
              f"const CARD={json.dumps(card)};")
     return run("const html=_bcontrols(CARD,'board');"
                "const labels=[...html.matchAll(/<button[^>]*>([^<]*)<\\/button>/g)].map(m=>m[1]);"
-               "const clicks=[...html.matchAll(/onclick=\"([^\"]*)\"[^>]*>(Resume|Retry from the top)</g)]"
+               "const clicks=[...html.matchAll(/onclick=\"([^\"]*)\"[^>]*>(▶ Resume|Retry from the top)</g)]"
                ".map(m=>m[1]);"
                "for(const c of clicks){await eval(c);}"
                "return {labels,clicks,acts}",
                "_bcontrols", "boardCardResume", stubs=stubs)
 
 
-def test_a_parked_card_offers_resume_and_retry_from_the_top_through_the_project_pages_action():
+def test_a_parked_card_offers_the_project_pages_resume_once_through_its_action():
     got = _drawer(_card(parked=True))
-    assert "Resume" in got["labels"] and "Retry from the top" in got["labels"], got
-    assert got["acts"] == [["acme", "7", "resume"], ["acme", "7", "resume"]], got
+    resumes = [x for x in got["labels"] if "Resume" in x or "from the top" in x]
+    assert resumes == ["▶ Resume"], got     # one button: Resume IS re-run from the top
+    assert got["acts"] == [["acme", "7", "resume"]], got
 
 
 @pytest.mark.parametrize("more", [{"parked": False}, {}])
 def test_a_card_that_is_not_parked_offers_neither(more):
     got = _drawer(_card(**more))
-    assert "Resume" not in got["labels"] and "Retry from the top" not in got["labels"], got
+    assert not [x for x in got["labels"] if "Resume" in x or "from the top" in x], got
     assert got["acts"] == []
 
 
