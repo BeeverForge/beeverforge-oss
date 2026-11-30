@@ -948,16 +948,21 @@ def _proposal_summary(entry: dict, *, language: str = "pt-BR") -> str:
             parts.append(f"{label}: {value}")
     body = getattr(draft, "body", "") or getattr(draft, "statement", "")
     if body:
-        parts.append(f"{said['content']}: {str(body)[:800]}")
+        # THE WHOLE BODY (#305): it is what the person approves and what the token hashes, so a
+        # cut here hides the end of the text and lets two drafts that differ there share a button
+        parts.append(f"{said['content']}: {body}")
     elif entry.get("card"):
         # the card as the person was shown it, criteria included — long enough that two cards
         # differing only in a criterion near the end still read as two
         parts.append(f"{said['content']}: {str(entry['card'])[:4000]}")
     # the criteria distinguish two drafts that share a title — a redraft after a correction must
-    # not be approvable by the button posted for its predecessor
+    # not be approvable by the button posted for its predecessor. EVERY CRITERION, NUMBERED, ONE
+    # PER LINE (#305): a draft with 22 criteria showed only some of them, with nothing saying the
+    # list was cut, and two drafts that differed only past the cut shared one token
     criteria = list(getattr(draft, "must_be_true", None) or [])
     if criteria:
-        parts.append(f"{said['criteria']}: " + "; ".join(str(c) for c in criteria[:8]))
+        parts.append(f"{said['criteria']}:")
+        parts.extend(f"{n}. {c}" for n, c in enumerate(criteria, start=1))
     # ANOTHER PASS IS ITS WORDS AND ITS BAR (#448): two passes asked of one card with different
     # instructions, or different criteria, are different acts — the button posted for one must not
     # send the other. EVERY criterion, not the first eight: the one left out is the one that moved.
