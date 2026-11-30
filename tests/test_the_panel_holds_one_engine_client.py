@@ -26,7 +26,6 @@ prove nothing. And `TEMPORAL_ADDRESS` is declared in every case because the pool
 from __future__ import annotations
 
 import asyncio
-import traceback
 
 import pytest
 
