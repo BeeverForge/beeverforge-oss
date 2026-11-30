@@ -6,6 +6,8 @@ Claims, each held by a test in TEST:
   · each child waits for what the parent waited for (`depends_on`);
   · a later child waits for the earlier ones too, beside the parent's dependencies;
   · a fence larger than the limit leaves the carried block out;
+  · the fence counts toward the tracker's limit;
+  · a dependency written bare is one dependency;
   · any other front-matter key the parent has is kept as written;
   · a parent with no front matter gives children with none.
 """
@@ -32,12 +34,12 @@ MUTATIONS = [
      "yaml_io.dump({k: v for k, v in front.items() if k != 'depends_on'}, default_flow_style"),
 
     ("the split's own ordering is not merged", ACT,
-     "        waits = [*(front.get(\"depends_on\") or []), *(after or [])]",
-     "        waits = [*(front.get(\"depends_on\") or [])]"),
+     "        waits = [*theirs, *(after or [])]",
+     "        waits = [*theirs]"),
 
     ("the ordering replaces the parent's dependencies", ACT,
-     "        waits = [*(front.get(\"depends_on\") or []), *(after or [])]",
-     "        waits = [*(after or [])] or [*(front.get(\"depends_on\") or [])]"),
+     "        waits = [*theirs, *(after or [])]",
+     "        waits = [*(after or [])] or [*theirs]"),
 
     ("keys the parser does not read are dropped", ACT,
      "yaml_io.dump(front, default_flow_style",
@@ -47,4 +49,12 @@ MUTATIONS = [
     ("an empty fence is written for a parent with none", ACT,
      "    if front:\n        front = dict(front)",
      "    if True:\n        front = dict(front)"),
+
+    ("the fence is not counted toward the limit", ACT,
+     "        limit = max(limit - len(fence), 0)\n",
+     ""),
+
+    ("a dependency written bare is split into its characters", ACT,
+     "        theirs = [theirs] if isinstance(theirs, str) else list(theirs)\n",
+     "        theirs = list(theirs)\n"),
 ]

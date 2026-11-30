@@ -97,3 +97,27 @@ def test_a_parent_with_no_front_matter_gives_children_with_none(board):
     for kid in kids:
         assert not kid.raw.startswith("---")
         assert kid.base_branch is None and kid.depends_on == [] and kid.belongs_to is None
+
+
+def test_a_dependency_written_bare_is_one_dependency(board):
+    """`depends_on: '#7'` is one ref, never `#` and `7` (its own review of #62)."""
+    tracker = board()
+    parent, kids = _split(tracker, body="---\ndepends_on: '#7'\n---\n" + PARENT_BODY)
+    refs = tracker.children_of(parent)
+
+    for i, kid in enumerate(kids):
+        assert kid.depends_on == ["#7", *refs[:i]]
+
+
+def test_the_fence_counts_toward_the_trackers_limit():
+    """A body that fits the limit without a fence still fits it with one: the carried block is cut
+    to make room, never the limit overrun (its own review of #62)."""
+    child = {"title": "t", "objective": "o", "criteria": ["c"]}
+    carried = ("", [("Scope", "word " * 60)])
+    limit = len(acts._child_body(child, "#1", 1, 2, carried=carried, limit=100_000))
+
+    body = acts._child_body(child, "#1", 1, 2, carried=carried, limit=limit,
+                            front={"base_branch": "release/2.4"})
+
+    assert body.startswith("---\nbase_branch: release/2.4\n---\n")
+    assert len(body) <= limit, (len(body), limit)

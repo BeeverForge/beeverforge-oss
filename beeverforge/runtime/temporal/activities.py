@@ -1375,7 +1375,10 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
     fence = ""
     if front:
         front = dict(front)
-        waits = [*(front.get("depends_on") or []), *(after or [])]
+        theirs = front.get("depends_on") or []
+        # ONE REF WRITTEN BARE (`depends_on: '#7'`) IS ONE REF, never its characters.
+        theirs = [theirs] if isinstance(theirs, str) else list(theirs)
+        waits = [*theirs, *(after or [])]
         if waits:
             front["depends_on"] = list(dict.fromkeys(waits))
         fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
