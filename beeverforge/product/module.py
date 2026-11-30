@@ -1766,7 +1766,7 @@ class ProductModule:
         from beeverforge.adapters.sandbox.base import Workspace
         from beeverforge.adapters.sandbox.registry import judging_worktree
         from beeverforge.product.sources import NOT_CHECKED_OUT
-        from beeverforge.product.workspace import compose
+        from beeverforge.product.workspace import compose, hold_views
 
         docs = self.context().docs_path
         branch = getattr(getattr(self.project, "product", None), "docs_branch", "main")
@@ -1804,6 +1804,8 @@ class ProductModule:
                 ws = compose(docs_checkout=docs, sources=checkouts.placed, root=root)
                 mine = self._own_view(turns, docs=ws.docs, sources=dict(ws.sources),
                                       shared=str(ws.path))
+                # THE TURN HOLDS THE CHECKOUTS ITS VIEWS STAND ON (#92), from here to `release()`
+                self._held_views = hold_views(ws.sources.values())
         except Exception as exc:  # noqa: BLE001 — a workspace problem degrades, never raises
             # Documentation-only rather than nothing: a question about requirements is still
             # answerable, and `mounted()` will tell the prompt the code is not there.
@@ -1956,8 +1958,10 @@ class ProductModule:
 
         ONLY WHAT `_workspace` MADE ITSELF. A view somebody handed this module (a test's fixture, a
         caller that set `_combined`) is not its to delete, and is left exactly as it was."""
-        from beeverforge.product.workspace import release_turn_view
+        from beeverforge.product.workspace import release_turn_view, release_views
 
+        # the end of the turn, whatever else is left: the hold never outlives it (#92)
+        release_views(self.__dict__.pop("_held_views", ()))
         made = getattr(self, "_turn_view", None)
         if not made:
             return

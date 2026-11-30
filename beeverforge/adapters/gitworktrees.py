@@ -121,6 +121,17 @@ class JobMarks:
     stale: list[JobMark]
 
 
+def _admin_directory(worktree: Path) -> subprocess.CompletedProcess:
+    """What `git -C <worktree> rev-parse --absolute-git-dir` says; `OSError` when git hangs."""
+    try:
+        return subprocess.run(["git", *gitpin.HOOKLESS, "-C", str(worktree),
+                               "rev-parse", "--absolute-git-dir"],
+                              capture_output=True, text=True, timeout=60, check=False)
+    except subprocess.SubprocessError as exc:
+        # a hung git raises `TimeoutExpired`, not `OSError`: the caller catches only the latter
+        raise OSError(f"git did not name the admin directory of {worktree}: {exc}") from exc
+
+
 def mark_as_job(worktree: Path) -> None:
     """Write `JOB_MARKER` into the admin directory of the linked worktree at `worktree`.
 
@@ -133,19 +144,26 @@ def mark_as_job(worktree: Path) -> None:
     The content is for a person reading the directory: the worktree and the UTC time it was
     written. The age the cache reads is the file's mtime. Raises `OSError` when git cannot answer
     or the file cannot be written; the caller says so."""
-    try:
-        done = subprocess.run(["git", *gitpin.HOOKLESS, "-C", str(worktree),
-                               "rev-parse", "--absolute-git-dir"],
-                              capture_output=True, text=True, timeout=60, check=False)
-    except subprocess.SubprocessError as exc:
-        # a hung git raises `TimeoutExpired`, not `OSError`: the caller catches only the latter
-        raise OSError(f"git did not name the admin directory of {worktree}: {exc}") from exc
+    done = _admin_directory(worktree)
     admin = (done.stdout or "").strip()
     if done.returncode != 0 or not admin:
         raise OSError(f"git could not name the admin directory of {worktree} "
                       f"(exit {done.returncode}): {(done.stderr or '').strip()[:200]}")
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     (Path(admin) / JOB_MARKER).write_text(f"{worktree}\n{stamp}\n", encoding="utf-8")
+
+
+def unmark_as_job(worktree: Path) -> None:
+    """Remove `JOB_MARKER` from the admin directory of the linked worktree at `worktree`.
+
+    The admin directory is asked of git the way `mark_as_job` asks it. A marker already gone is not
+    an error, nor is a worktree git no longer knows (its admin directory went with it, marker
+    included). Raises `OSError` when git hangs or the file cannot be removed; the caller says so."""
+    done = _admin_directory(worktree)
+    admin = (done.stdout or "").strip()
+    if done.returncode != 0 or not admin:
+        return      # git does not know this worktree any more, and took its admin directory along
+    (Path(admin) / JOB_MARKER).unlink(missing_ok=True)
 
 
 def live_job_marks(repo: Path, *, now: float | None = None) -> JobMarks | None:

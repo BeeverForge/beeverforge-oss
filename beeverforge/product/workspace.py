@@ -377,6 +377,41 @@ def compose(
                             origins=origins)
 
 
+def hold_views(views) -> list[Path]:
+    """Mark each worktree in `views` as in use (#92), and answer the ones that were marked.
+
+    A view stands on a served checkout of the repository cache, and a sync that swaps that tree
+    leaves the view's git directory pointing at nothing. The cache keeps a tree while a marked
+    worktree stands on it (`gitworktrees.mark_as_job`), so the turn marks the views it uses —
+    added a moment ago or reused (`_already_at`) — and `release_views` takes the marks back when
+    the turn ends. A mark that cannot be written is said, and the turn goes on."""
+    from beeverforge.adapters import gitworktrees
+
+    held: list[Path] = []
+    for view in views:
+        try:
+            gitworktrees.mark_as_job(view)
+        except OSError as exc:
+            log.warning("could not mark %s as a product turn's view (%s) — a repository cache "
+                        "sync may swap the checkout it stands on while the turn runs", view, exc)
+        else:
+            held.append(view)
+    return held
+
+
+def release_views(held) -> None:
+    """The marks `hold_views` wrote, removed — one that cannot be removed is said, and the rest
+    still go, so a turn never leaves one source's refresh held for the day the mark lasts."""
+    from beeverforge.adapters import gitworktrees
+
+    for view in held:
+        try:
+            gitworktrees.unmark_as_job(view)
+        except OSError as exc:
+            log.warning("could not remove the mark of the product turn's view %s (%s) — it holds "
+                        "its source's refresh until it ages out", view, exc)
+
+
 # ── one turn's own view (#266 slice 2, ADR-0051 D11) ────────────────────────────────────────────
 
 #: What names a turn's view, and the parent it lives under — the IDENTITY a later removal checks

@@ -129,6 +129,10 @@ worktree it adds, and a sync keeps the served tree as it is while a marked workt
 for at most a day, logging `BEEVERFORGE_CACHE_HELD`. The decision stands; this is what a sync
 respects.
 
+**Amended (#92):** a product turn marks the worktrees of its views the same way, when it starts
+using them, and takes the marks back when it ends, well or not; a source's refresh is delayed by one
+turn at most, never by the day a mark would last for a view that stays on disk.
+
 ### D8 — A degraded gate must be LOUD (live lesson from #37)
 
 The gate is degrade-safe by design (D7-1) — any failure runs the ticket as before. But the
