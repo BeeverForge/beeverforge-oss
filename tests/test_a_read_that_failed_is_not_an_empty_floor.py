@@ -377,7 +377,7 @@ def _page(scenario: str, *, start: str | None = None) -> object:
         PRELUDE, f"let engine={start or boot.group(1)};",
         _const("esc"), _const("ENGINE_KEPT_IF_ABSENT"),
         *(_function(f) for f in ("since", "fmtDur", "applyEngineFrame", "jobsStaleLine",
-                                 "scanOffered", "_bevents", "paintPR")),
+                                 "scanOffered", "_bevents", "mdInline", "mdRender", "paintPR")),
         "console.log(JSON.stringify((()=>{" + scenario + "})()))"])
     done = subprocess.run([node, "-e", script], capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr[-1200:]
