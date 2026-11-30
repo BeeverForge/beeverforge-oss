@@ -552,7 +552,9 @@ def test_the_next_turn_clones_nothing_and_fetches_no_object(bed):
 
 
 def test_a_source_that_moved_is_up_to_date_on_the_next_turn_and_still_partial(bed):
-    bed.module()._workspace()
+    first = bed.module()
+    first._workspace()
+    first.release()         # the turn ends: a turn that stays open holds its sources (#92)
     tracking = bed.repos["harbourline-tracking"]
     eta = tracking / "tracking" / "eta.py"
     eta.write_text(eta.read_text().replace("hours=6", "hours=4"))

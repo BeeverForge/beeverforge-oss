@@ -66,8 +66,9 @@ MUTATIONS = [
      "JOB_MARKER_MAX_AGE = 24 * 60 * 60\n",
      "JOB_MARKER_MAX_AGE = 10 ** 12\n", DAY_TEST),
     ("M5 the day compared the wrong way: a young marker is stale and an old one holds", MARKS,
-     "(live if mark.age < JOB_MARKER_MAX_AGE else stale)",
-     "(live if mark.age > JOB_MARKER_MAX_AGE else stale)", DAY_TEST),
+     # re-pinned by #92: each marker is read against its own limit in `_youngest_marker`
+     "            found.append((age, age < limit))",
+     "            found.append((age, age > limit))", DAY_TEST),
 
     # M6 — the lines that say so
     ("M6a the hold is kept but not said", CACHE,

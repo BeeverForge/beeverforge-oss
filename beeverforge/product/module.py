@@ -1766,7 +1766,7 @@ class ProductModule:
         from beeverforge.adapters.sandbox.base import Workspace
         from beeverforge.adapters.sandbox.registry import judging_worktree
         from beeverforge.product.sources import NOT_CHECKED_OUT
-        from beeverforge.product.workspace import compose
+        from beeverforge.product.workspace import compose, hold_views
 
         docs = self.context().docs_path
         branch = getattr(getattr(self.project, "product", None), "docs_branch", "main")
@@ -1802,6 +1802,10 @@ class ProductModule:
             # never a fetch: every source was brought up before it.
             with _view_lock(root):
                 ws = compose(docs_checkout=docs, sources=checkouts.placed, root=root)
+                # THE TURN HOLDS THE CHECKOUTS ITS VIEWS STAND ON (#92), from the moment they are
+                # composed to `release()`, under a marker of its own (`_hold_token`)
+                self._held_views = [*getattr(self, "_held_views", ()),
+                                    *hold_views(ws.sources.values(), holder=self._hold_token())]
                 mine = self._own_view(turns, docs=ws.docs, sources=dict(ws.sources),
                                       shared=str(ws.path))
         except Exception as exc:  # noqa: BLE001 — a workspace problem degrades, never raises
@@ -1950,14 +1954,26 @@ class ProductModule:
         self._turn_view = str(made)
         return str(made)
 
+    def _hold_token(self) -> str:
+        """The name of this module's own marker on the views it holds (#92): one per module, so two
+        turns over the same views each hold, and let go of, only their own."""
+        token = self.__dict__.get("_hold_name")
+        if token is None:
+            import uuid
+
+            token = self.__dict__["_hold_name"] = uuid.uuid4().hex[:16]
+        return token
+
     def release(self) -> None:
         """The view this module made for its turn, removed — and forgotten, so a later read makes
         a fresh one rather than reading a directory that is gone.
 
         ONLY WHAT `_workspace` MADE ITSELF. A view somebody handed this module (a test's fixture, a
         caller that set `_combined`) is not its to delete, and is left exactly as it was."""
-        from beeverforge.product.workspace import release_turn_view
+        from beeverforge.product.workspace import release_turn_view, release_views
 
+        # the end of the turn, whatever else is left: the hold never outlives it (#92)
+        release_views(self.__dict__.pop("_held_views", ()), holder=self._hold_token())
         made = getattr(self, "_turn_view", None)
         if not made:
             return
