@@ -32,14 +32,17 @@ HOUR = 60 * 60
 
 @pytest.fixture
 def raised_timeout(monkeypatch):
-    """`BEEVERFORGE_AGENT_TIMEOUT` of 30 h, modules reloaded; restored afterwards."""
-    monkeypatch.setenv("BEEVERFORGE_AGENT_TIMEOUT", str(30 * HOUR))
-    importlib.reload(timeouts)
-    importlib.reload(gitworktrees)
-    yield
-    monkeypatch.undo()
-    importlib.reload(timeouts)
-    importlib.reload(gitworktrees)
+    """`BEEVERFORGE_AGENT_TIMEOUT` of 30 h, modules reloaded; restored afterwards. Only the
+    variable is undone, never the autouse fixtures' patches on the same `monkeypatch`."""
+    try:
+        with monkeypatch.context() as raised:
+            raised.setenv("BEEVERFORGE_AGENT_TIMEOUT", str(30 * HOUR))
+            importlib.reload(timeouts)
+            importlib.reload(gitworktrees)
+            yield
+    finally:
+        importlib.reload(timeouts)
+        importlib.reload(gitworktrees)
 
 
 def test_with_the_default_timeouts_the_job_markers_bound_is_one_day():

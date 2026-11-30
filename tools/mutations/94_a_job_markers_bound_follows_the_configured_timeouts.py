@@ -23,7 +23,7 @@ MUTATIONS = [
     ("M1, seen from the existing guard: a fixed day does not exceed the configured ceiling", MARKS,
      "JOB_MARKER_MAX_AGE = job_marker_max_age()\n",
      "JOB_MARKER_MAX_AGE = 24 * 60 * 60\n",
-     GUARD + "::test_the_markers_day_outlasts_the_longest_job_the_default_timeouts_allow"),
+     GUARD + "::test_the_markers_bound_outlasts_the_longest_job_the_configured_timeouts_allow"),
     ("M2 the ceiling plus the margin is the ceiling alone", TIMEOUTS,
      "max(24 * 60 * 60, ceiling + JOB_MARKER_MARGIN)",
      "max(24 * 60 * 60, ceiling)", TEST),

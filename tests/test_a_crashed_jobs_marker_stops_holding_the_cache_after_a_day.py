@@ -1,11 +1,12 @@
-"""A crashed job's marker stops holding the cache's served tree after a day (#747).
+"""A crashed job's marker stops holding the cache's served tree after a bounded time (#747, #94).
 
 A job that dies without `cleanup` — a killed worker, a host that rebooted — leaves its worktree
 directory and its marker on disk, and git never prunes a tree whose directory is still there. If
 the marker held for ever, that key's served tree, and the manifest and preflight code read from it,
-would never advance. So a marker older than `JOB_MARKER_MAX_AGE` (a day) no longer holds, and the
-sync says it passed one over ("bounds are logged when hit", engineering lessons). The day is longer
-than the longest job the default timeouts allow, so a live job is never stripped of its hold.
+would never advance. So a marker older than `JOB_MARKER_MAX_AGE` no longer holds, and the sync says
+it passed one over ("bounds are logged when hit", engineering lessons). The bound is a day, or the
+longest job the CONFIGURED timeouts allow plus a margin when that is longer (#94), so a live job is
+never stripped of its hold.
 
 The age is the marker file's mtime, set here with `os.utime`: no sleeping, and no patched clock the
 cache does not read.
@@ -84,7 +85,7 @@ def test_a_marker_just_under_a_day_still_holds_the_served_tree(tmp_path, origin)
     assert rc == 0, said
 
 
-def test_the_markers_day_outlasts_the_longest_job_the_default_timeouts_allow(monkeypatch):
+def test_the_markers_bound_outlasts_the_longest_job_the_configured_timeouts_allow(monkeypatch):
     """C5: the bound is longer than the CONFIGURED `ACTIVITY_CEILING` — the agent's wall plus the
     box's and the orchestration's overheads — so no job the configured timeouts let run is still
     running when its marker stops holding (#94). Held at the default (a day) and with the wall
@@ -94,15 +95,17 @@ def test_the_markers_day_outlasts_the_longest_job_the_default_timeouts_allow(mon
     from beeverforge.adapters import gitworktrees
     from beeverforge.adapters.sandbox import timeouts
 
+    assert gitworktrees.JOB_MARKER_MAX_AGE == DAY
+    assert gitworktrees.JOB_MARKER_MAX_AGE > timeouts.ACTIVITY_CEILING
+    # ONLY THE VARIABLE IS UNDONE (the review of #803): `monkeypatch.undo()` would also undo the
+    # autouse fixtures' patches on this same `monkeypatch`, before they tear down
     try:
-        assert gitworktrees.JOB_MARKER_MAX_AGE == DAY
-        assert gitworktrees.JOB_MARKER_MAX_AGE > timeouts.ACTIVITY_CEILING
-        monkeypatch.setenv("BEEVERFORGE_AGENT_TIMEOUT", str(30 * 60 * 60))
-        importlib.reload(timeouts)
-        importlib.reload(gitworktrees)
-        assert gitworktrees.JOB_MARKER_MAX_AGE > timeouts.ACTIVITY_CEILING, (
-            gitworktrees.JOB_MARKER_MAX_AGE, timeouts.ACTIVITY_CEILING)
+        with monkeypatch.context() as raised:
+            raised.setenv("BEEVERFORGE_AGENT_TIMEOUT", str(30 * 60 * 60))
+            importlib.reload(timeouts)
+            importlib.reload(gitworktrees)
+            assert gitworktrees.JOB_MARKER_MAX_AGE > timeouts.ACTIVITY_CEILING, (
+                gitworktrees.JOB_MARKER_MAX_AGE, timeouts.ACTIVITY_CEILING)
     finally:
-        monkeypatch.undo()
         importlib.reload(timeouts)
         importlib.reload(gitworktrees)
