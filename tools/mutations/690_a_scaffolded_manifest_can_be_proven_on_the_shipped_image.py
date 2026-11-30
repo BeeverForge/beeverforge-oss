@@ -66,18 +66,21 @@ MUTATIONS = [
 
     # ── the third review of #816 ──
     ("a test file unittest does not discover is taken as certain", "beeverforge/onboarding/starter.py",
-     "        if (not path.name.startswith(\"test\") or not _TESTCASE.search(text)\n",
-     "        if (False or not _TESTCASE.search(text)\n"),
+     "        if not path.name.startswith(\"test\") or not _TESTCASE.search(text):\n",
+     "        if False or not _TESTCASE.search(text):\n"),
     ("a file with no TestCase is taken as certain", "beeverforge/onboarding/starter.py",
-     "        if (not path.name.startswith(\"test\") or not _TESTCASE.search(text)\n",
-     "        if (not path.name.startswith(\"test\") or False\n"),
-    ("module-level test functions are taken as unittest's", "beeverforge/onboarding/starter.py",
-     "                or _MODULE_TEST.search(text)):\n",
-     "                or False):\n"),
-
-    # ── the fourth review of #816 ──
+     "        if not path.name.startswith(\"test\") or not _TESTCASE.search(text):\n",
+     "        if not path.name.startswith(\"test\") or False:\n"),
+    # RETIRED 2026-11-30: "module-level test functions are taken as unittest's" — the check it cut
+    # moved ahead of the unittest-only ones (the fifth review of #816); the row "a file of plain
+    # test functions that imports nothing is ignored" cuts it there.
     ("a file of plain test functions that imports nothing is ignored",
      "beeverforge/onboarding/starter.py",
-     "            if _MODULE_TEST.search(text):\n                return \"\"\n            continue\n",
-     "            continue\n"),
+     "        if _MODULE_TEST.search(text) or _PLAIN_TEST_CLASS.search(text):\n",
+     "        if _PLAIN_TEST_CLASS.search(text):\n"),
+
+    # ── the fifth review of #816 ──
+    ("a pytest-style Test class is taken as unittest's", "beeverforge/onboarding/starter.py",
+     "        if _MODULE_TEST.search(text) or _PLAIN_TEST_CLASS.search(text):\n",
+     "        if _MODULE_TEST.search(text):\n"),
 ]

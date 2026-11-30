@@ -89,6 +89,9 @@ def _read(path: Path) -> str:
 _TESTCASE = re.compile(r"^class\s+\w+\s*\([^)]*\bTestCase\b", re.M)
 #: A test function at module level, which pytest collects and unittest never does.
 _MODULE_TEST = re.compile(r"^def\s+test", re.M)
+#: A `Test…` class whose bases name no `TestCase` (or that has none), which pytest collects and
+#: unittest never does.
+_PLAIN_TEST_CLASS = re.compile(r"^class\s+Test\w*\s*(?::|\((?![^)]*\bTestCase\b)[^)]*\)\s*:)", re.M)
 
 
 def _unittest_discovery(root: Path) -> str:
@@ -105,18 +108,17 @@ def _unittest_discovery(root: Path) -> str:
     reached_somewhere, unreached = False, set()
     for path in _test_files(root):
         text = _read(path)
+        # TESTS unittest NEVER RUNS, WHATEVER THE FILE IMPORTS (the fourth and fifth reviews of
+        # #816): a module-level `def test`, or a `Test…` class that is no `TestCase` (pytest
+        # collects both). The command would pass the proof without them, so it is a guess.
+        if _MODULE_TEST.search(text) or _PLAIN_TEST_CLASS.search(text):
+            return ""
         if "import unittest" not in text and "from unittest" not in text:
-            # PLAIN TEST FUNCTIONS ARE TESTS unittest NEVER RUNS (the fourth review of #816),
-            # whatever the file imports: the command would pass the proof without them.
-            if _MODULE_TEST.search(text):
-                return ""
             continue
         # WHAT `python -m unittest` RUNS, OR NOTHING CERTAIN (the third review of #816): a file
-        # named `test*.py` that defines a `TestCase`. A `*_test.py` is not discovered, and a
-        # module-level `def test_` is never collected by unittest — either makes the command a
-        # guess that would run no tests, or only some.
-        if (not path.name.startswith("test") or not _TESTCASE.search(text)
-                or _MODULE_TEST.search(text)):
+        # named `test*.py` that defines a `TestCase`. A `*_test.py` is not discovered, and makes
+        # the command a guess that would run no tests, or only some.
+        if not path.name.startswith("test") or not _TESTCASE.search(text):
             return ""
         parts = path.relative_to(root).parts
         if len(parts) == 1 or all((root.joinpath(*parts[:i]) / "__init__.py").is_file()

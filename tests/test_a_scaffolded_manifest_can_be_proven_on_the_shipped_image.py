@@ -259,6 +259,10 @@ _FUNCTION_TESTS = "from unittest.mock import patch\n\n\ndef test_a():\n    asser
     {"tests/test_a.py": _UNITTEST_TEST + "\n\ndef test_b():\n    pass\n"},   # a class AND a function
     {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST,
      "tests/test_b.py": "def test_b():\n    assert True\n"},                 # plain functions, no import
+    {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST,
+     "tests/test_b.py": "class TestB:\n    def test_b(self):\n        assert True\n"},  # a pytest class
+    {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST,
+     "tests/test_b.py": "class TestB(object):\n    def test_b(self):\n        pass\n"},  # based, not TestCase
 ])
 def test_a_layout_unittest_would_not_run_whole_is_a_placeholder(tmp_path, files):
     text = scaffold_manifest(_repo(tmp_path, files))
@@ -275,3 +279,14 @@ def test_a_certain_unittest_command_runs_every_test_case(tmp_path):
 
     assert "placeholder" not in text.lower(), text
     assert "Ran 2 tests" in _run(repo, command).stderr
+
+
+def test_a_testcase_with_a_base_list_is_still_certain(tmp_path):
+    """`class TestA(mixins.Base, unittest.TestCase)` is a TestCase: certain, and run."""
+    case = ("import unittest\n\n\nclass Base:\n    pass\n\n\n"
+            "class TestA(Base, unittest.TestCase):\n    def test_a(self):\n        pass\n")
+    repo = _repo(tmp_path, {"tests/__init__.py": "", "tests/test_a.py": case})
+    text = scaffold_manifest(repo)
+
+    assert "placeholder" not in text.lower(), text
+    assert "Ran 1 test" in _run(repo, _declared(text)["validate"]["test"]).stderr
