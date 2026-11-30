@@ -143,7 +143,13 @@ def test_a_bad_deadline_is_warned_about_once_per_wait(read, monkeypatch, caplog)
     read.holds = True
     monkeypatch.setattr(reading, "_PROJECTS_DEADLINE_S", 0.05)
     monkeypatch.setenv("BEEVERFORGE_PROJECTS_DEADLINE", "soon")
+    async def once():
+        try:
+            return await reading.gather(want=("projects",), now=T0)
+        finally:
+            read.release.set()   # let the held read land, so `asyncio.run` does not wait for it
+
     with caplog.at_level(logging.WARNING):
-        asyncio.run(reading.gather(want=("projects",), now=T0))
+        asyncio.run(once())
     said = [r.getMessage() for r in caplog.records if "is not a number" in r.getMessage()]
     assert len(said) == 1, said
