@@ -73,3 +73,16 @@ def test_the_read_says_a_card_in_needs_action_is_parked_and_no_other_is(tmp_path
     for column, parked in (("Needs Action", True), ("TO-DO", False), ("In progress", False)):
         board.set_column(issue=ref, issue_url="", name=column)
         assert card_view(project, tracker, board, ref, opened_by="")["parked"] is parked, column
+
+
+def test_the_project_page_gives_resume_the_same_action_the_drawer_calls():
+    """The project page's Resume is `actJob` with `resume` — and it has no separate action for
+    "re-run it from the top": its own title says Resume IS that. The drawer's two buttons call
+    that one action, so there is nothing else for Retry from the top to call."""
+    import pathlib
+    import re
+
+    page = (pathlib.Path(__file__).resolve().parent.parent
+            / "beeverforge" / "api" / "panel.html").read_text(encoding="utf-8")
+    assert re.search(r'data-act="actJob"[^>]*data-k="resume" title="[^\n]*re-run it from the top',
+                     page), "the project page's Resume is no longer actJob/resume"
