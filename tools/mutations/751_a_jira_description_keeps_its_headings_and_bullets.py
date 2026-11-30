@@ -31,7 +31,7 @@ NEUTRAL = ("tests/test_tracker_is_vendor_neutral.py"
 JIRA = "beeverforge/adapters/tracker/jira.py"
 
 _PREFIX = 'prefix = ("#" * level + " ") if type(level) is int and 1 <= level <= 6 else ""'
-_ITEM_HEAD = 'out.append("- " + inline(child))'
+_ITEM_HEAD = 'out.append("- " + line)'
 _JOIN = 'return "".join(inline(child) for child in node)'
 _LIST_END = ("                if not nested:\n"
              "                    out.append(\"\")\n"

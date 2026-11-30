@@ -151,6 +151,29 @@ def _not_one_account(email: str, method: str, path: str, *, has_token: bool,
             f"revoked.")
 
 
+#: Inline nodes of Atlassian Document Format that carry their content in `attrs`, not in a `text`
+#: node, and the attrs that hold it, in the order they are tried (#97).
+_ATTR_INLINE = {"mention": ("text",), "inlineCard": ("url",), "emoji": ("text", "shortName"),
+                "date": ("timestamp",), "status": ("text",)}
+
+
+def _attr_text(kind: str, attrs: object) -> str:
+    """What an attrs-only inline node says; a missing or non-string attr says nothing (#97)."""
+    if not isinstance(attrs, dict):
+        return ""
+    for name in _ATTR_INLINE[kind]:
+        value = attrs.get(name)
+        if not isinstance(value, str) or value == "":
+            continue
+        if kind != "date":
+            return value
+        try:
+            return datetime.fromtimestamp(int(value) / 1000, UTC).strftime("%Y-%m-%d")
+        except (ValueError, OverflowError, OSError):
+            return ""
+    return ""
+
+
 def _jql_since(stamp: str) -> str:
     """An ISO-8601 timestamp as a JQL date literal — a RELATIVE one, `"-90m"`.
 
@@ -455,6 +478,8 @@ class JiraTracker:
                 return str(node.get("text", ""))
             if kind == "hardBreak":
                 return "\n"
+            if kind in _ATTR_INLINE:
+                return _attr_text(kind, node.get("attrs"))
             return inline(node.get("content") or [])
 
         def item(node) -> None:
@@ -467,7 +492,11 @@ class JiraTracker:
             for child in node.get("content") or []:
                 kind = child.get("type") if isinstance(child, dict) else None
                 if not opened and kind == "paragraph":
-                    out.append("- " + inline(child))
+                    line = inline(child)
+                    if line.strip() == "":
+                        # An item that renders empty is left out, never drawn as a bare `-` (#97).
+                        continue
+                    out.append("- " + line)
                     opened = True
                     continue
                 start = len(out)
