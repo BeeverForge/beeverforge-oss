@@ -1,0 +1,81 @@
+"""A card the pre-flight sizer splits keeps its front matter in every child (#62).
+
+`_child_body` carries the parent's sections (#624) but wrote no front matter, so a child lost the
+`base_branch`, `belongs_to`, `depends_on` and `relevant_docs` that `parse_ticket_body` reads from
+the fence: it ran on the default branch, outside its epic, without what the parent waited for and
+without the documents the parent named. Driven through the real `_do_split` over the real
+`LocalTracker`, the children read back through the real `get_ticket`.
+"""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from beeverforge.adapters.tracker.local import LocalTracker
+from beeverforge.adapters.tracker.parse import front_matter_of
+from beeverforge.runtime.temporal import activities as acts
+from tests.test_a_card_the_sizer_splits_keeps_what_its_author_wrote import (
+    CHILDREN,
+    PARENT_BODY,
+    _split,
+)
+
+
+@pytest.fixture
+def board(tmp_path, monkeypatch):
+    """One project on the local row, with the split's outside reads pointed at it."""
+    def _open():
+        tracker = LocalTracker("acme", db_path=tmp_path / "board.db")
+        monkeypatch.setattr(acts, "_tracker_for", lambda project: tracker)
+        monkeypatch.setattr(acts.ProjectRegistry, "get",
+                            lambda self, name: SimpleNamespace(name="acme", language="en"))
+        import beeverforge.loader
+        monkeypatch.setattr(beeverforge.loader, "load_manifest",
+                            lambda project: SimpleNamespace(split_to_todo=False))
+        return tracker
+    return _open
+
+
+FENCE = (
+    "---\n"
+    "base_branch: release/2.4\n"
+    "belongs_to: '#40'\n"
+    "depends_on: ['#7', '#9']\n"
+    "relevant_docs:\n  - docs/adr/0013-preflight-sizing-effort-budget-recovery.md\n"
+    "labels_seen: [garden]\n"
+    "---\n"
+)
+
+
+def test_every_child_runs_on_the_parents_base_branch_in_its_epic_with_its_documents(board):
+    _parent, kids = _split(board(), body=FENCE + PARENT_BODY)
+
+    assert len(kids) == len(CHILDREN)
+    for kid in kids:
+        assert kid.base_branch == "release/2.4"
+        assert kid.belongs_to == "#40"
+        assert kid.relevant_docs == ["docs/adr/0013-preflight-sizing-effort-budget-recovery.md"]
+
+
+def test_every_child_waits_for_what_the_parent_waited_for(board):
+    _parent, kids = _split(board(), body=FENCE + PARENT_BODY)
+
+    for kid in kids:
+        assert kid.depends_on == ["#7", "#9"]
+
+
+def test_a_front_matter_key_nothing_reads_is_kept_as_written(board):
+    _parent, kids = _split(board(), body=FENCE + PARENT_BODY)
+
+    for kid in kids:
+        assert front_matter_of(kid.raw)["labels_seen"] == ["garden"]
+
+
+def test_a_parent_with_no_front_matter_gives_children_with_none(board):
+    _parent, kids = _split(board())
+
+    for kid in kids:
+        assert not kid.raw.startswith("---")
+        assert kid.base_branch is None and kid.depends_on == [] and kid.belongs_to is None
