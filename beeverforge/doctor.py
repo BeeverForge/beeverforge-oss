@@ -569,6 +569,10 @@ class Probes:
     #: OpenFactory 0.7's names this deployment still uses (`former_in_use.StillInUse`), handed the
     #: checkout `diagnose` resolved once. None = an older Probes; the check is skipped.
     former_names: Callable[[pathlib.Path | None], list] | None = None
+    #: The sentence for a Jira project that declares `scope_jql` and no option that puts what the
+    #: factory creates inside it (#105), `""` for every other project. None = an older Probes; the
+    #: check is skipped.
+    jira_scope_create: Callable[[], str] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -661,6 +665,10 @@ def diagnose(probes: Probes) -> Report:
               else None)
     if former is not None and former.message:
         findings.append(former)
+    scoped = (_guarded("jira_scope_create", lambda: _jira_scope_create(probes))
+              if probes.jira_scope_create else None)
+    if scoped is not None and scoped.message:
+        findings.append(scoped)
     findings.append(_guarded("guidelines", lambda: _guidelines(probes)))
     if probes.operator_guidelines:
         findings.append(_guarded("operator_guidelines",
@@ -1459,6 +1467,33 @@ def _former_names(p: Probes) -> Finding:
         f"{'; '.join(f.sentence() for f in found)}",
         note="the former_names line lists OpenFactory 0.7 names this deployment still uses or "
              "left behind — do what each entry says, before the release that stops reading it")
+
+
+def jira_scope_create_line(project) -> str:
+    """The one line for a Jira project whose `scope_jql` has no create-side option, `""` when it
+    has one, declares no scope, or is not a Jira project (#105). Read off the registry row's
+    options, which is all that is declared."""
+    tracker = getattr(project, "tracker", None)
+    options = getattr(tracker, "options", None) or {}
+    if getattr(tracker, "kind", "") != "jira" or not str(options.get("scope_jql") or "").strip():
+        return ""
+    if str(options.get("scope_labels") or "").strip() or str(
+            options.get("scope_component") or "").strip():
+        return ""
+    return ("tracker.options.scope_jql is declared without scope_labels or scope_component, so "
+            "the tickets the factory creates fall outside the scope")
+
+
+def _jira_scope_create(p: Probes) -> Finding:
+    """A PASS WITH A NOTE, NOT A FAILURE: the factory runs, and its own tickets are the ones that
+    fall outside the slice (#105). An empty message is left out by `diagnose`."""
+    assert p.jira_scope_create is not None
+    said = p.jira_scope_create()
+    if not said:
+        return Finding("jira_scope_create", True, "")
+    return Finding("jira_scope_create", True, said,
+                   note="set tracker.options.scope_labels (a JSON list of labels) or "
+                        "scope_component to what scope_jql selects")
 
 
 def _guidelines(p: Probes) -> Finding:
@@ -3416,6 +3451,7 @@ def probes_for(project) -> Probes:
         checkout=_checkout,
         installation_scope=_installation_scope_probe,
         former_names=lambda checkout: _former_names_probe(project, checkout),
+        jira_scope_create=lambda: jira_scope_create_line(project),
     )
 
 

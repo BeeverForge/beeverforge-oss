@@ -258,6 +258,25 @@ def scope_named(scope: str) -> str:
     return f" within scope_jql {scope!r}" if scope else ""
 
 
+def _scope_labels(raw: list[str] | str | None) -> list[str]:
+    """`scope_labels` as a list of labels — `[]` when unset or blank — or a `ValueError` naming
+    the option (#105). Options are strings by contract, so the list arrives as JSON
+    (`'["of-api"]'`); a list handed straight to the constructor is read the same way."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        return []
+    try:
+        labels = json.loads(raw) if isinstance(raw, str) else raw
+    except ValueError:
+        labels = None
+    if (not isinstance(labels, list) or not labels
+            or not all(isinstance(x, str) and x.strip() for x in labels)):
+        raise ValueError(
+            f"scope_labels {raw!r} is not a list of non-empty strings, so it is refused — the "
+            f"tickets the factory creates could not be given the labels of the scope; write it "
+            f"as a JSON list in tracker.options.scope_labels, for example '[\"of-api\"]'")
+    return [x.strip() for x in labels]
+
+
 def unbalanced_at(scope: str) -> tuple[str, int] | None:
     """Where `scope` cannot be wrapped safely: `(")", at)` for the first `)` that closes a
     parenthesis it never opened, outside a quoted string; `(quote, at)` for the opening quote of a
@@ -313,7 +332,8 @@ class JiraTracker:
                  status_map: dict[str, str] | None = None, issue_type: str = "Task",
                  not_delivered_resolution: str = "", not_delivered_status: str = "",
                  intake_status: str = "", language: str | None = None,
-                 scope_jql: str = "", refused: str = "") -> None:
+                 scope_jql: str = "", scope_labels: list[str] | str | None = None,
+                 scope_component: str = "", refused: str = "") -> None:
         self.site = site.rstrip("/")
         self.project_key = project_key
         self.email = email
@@ -359,6 +379,14 @@ class JiraTracker:
                 f"a string it never closes — the quotes appended after it would close it and "
                 f"change what {project_key} reads, so it is refused; close that string or remove "
                 f"the {flaw[0]} in tracker.options.scope_jql")
+        #: WHAT A TICKET THIS ROW CREATES CARRIES TO LAND INSIDE `scope_jql` (#105): labels added
+        #: to `fields.labels` and a component added to `fields.components`. Without them a split's
+        #: children, the product role's cards and an impediment were outside the slice the
+        #: factory reads, and `find_ticket` did not find them, so a retry filed another. Both
+        #: empty = the create is what it was. The labels travel as a JSON list (options are
+        #: strings); anything but a list of non-empty strings is refused, naming the option.
+        self.scope_labels = _scope_labels(scope_labels)
+        self.scope_component = str(scope_component or "").strip()
         #: The PROJECT's language, for the one sentence this row writes to a person in its own
         #: name — the note on a card it could not record as not delivered. Everything else it
         #: posts was composed by its caller, already in that language.
@@ -820,14 +848,19 @@ class JiraTracker:
         return self.intake_status
 
     def create_ticket(self, *, title: str, body: str) -> str:
-        created = self._call("POST", "issue", {
-            "fields": {
-                "project": {"key": self.project_key},
-                "summary": title,
-                "description": self._adf(body),
-                "issuetype": {"name": self.issue_type},
-            },
-        })
+        fields: dict = {
+            "project": {"key": self.project_key},
+            "summary": title,
+            "description": self._adf(body),
+            "issuetype": {"name": self.issue_type},
+        }
+        # what the project's `scope_jql` selects, so the ticket is inside the slice the factory
+        # reads and `find_ticket` finds it again (#105)
+        if self.scope_labels:
+            fields["labels"] = list(self.scope_labels)
+        if self.scope_component:
+            fields["components"] = [{"name": self.scope_component}]
+        created = self._call("POST", "issue", {"fields": fields})
         return str(created.get("key") or "")
 
     def find_ticket(self, *, title: str) -> str | None:
