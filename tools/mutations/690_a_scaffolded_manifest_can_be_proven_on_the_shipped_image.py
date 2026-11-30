@@ -63,4 +63,15 @@ MUTATIONS = [
      "beeverforge/onboarding/starter.py",
      "        return setup, \"pytest -q\", \"\" if installs else _PLACEHOLDER",
      "        return setup, \"pytest -q\", \"\""),
+
+    # ── the third review of #816 ──
+    ("a test file unittest does not discover is taken as certain", "beeverforge/onboarding/starter.py",
+     "        if (not path.name.startswith(\"test\") or not _TESTCASE.search(text)\n",
+     "        if (False or not _TESTCASE.search(text)\n"),
+    ("a file with no TestCase is taken as certain", "beeverforge/onboarding/starter.py",
+     "        if (not path.name.startswith(\"test\") or not _TESTCASE.search(text)\n",
+     "        if (not path.name.startswith(\"test\") or False\n"),
+    ("module-level test functions are taken as unittest's", "beeverforge/onboarding/starter.py",
+     "                or _MODULE_TEST.search(text)):\n",
+     "                or False):\n"),
 ]

@@ -12,6 +12,7 @@ the repository holds where it can tell. Where it cannot, it writes a guess and s
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 _BEFORE = """\
@@ -84,6 +85,12 @@ def _read(path: Path) -> str:
         return ""
 
 
+#: A class that subclasses unittest's `TestCase`, as written in a test file.
+_TESTCASE = re.compile(r"^class\s+\w+\s*\([^)]*\bTestCase\b", re.M)
+#: A test function at module level, which pytest collects and unittest never does.
+_MODULE_TEST = re.compile(r"^def\s+test", re.M)
+
+
 def _unittest_discovery(root: Path) -> str:
     """The `unittest` command that DISCOVERS this repository's tests, or "" when one cannot be told
     (#690, the review of #816). Bare `python -m unittest` starts at the root and enters only
@@ -100,6 +107,13 @@ def _unittest_discovery(root: Path) -> str:
         text = _read(path)
         if "import unittest" not in text and "from unittest" not in text:
             continue
+        # WHAT `python -m unittest` RUNS, OR NOTHING CERTAIN (the third review of #816): a file
+        # named `test*.py` that defines a `TestCase`. A `*_test.py` is not discovered, and a
+        # module-level `def test_` is never collected by unittest — either makes the command a
+        # guess that would run no tests, or only some.
+        if (not path.name.startswith("test") or not _TESTCASE.search(text)
+                or _MODULE_TEST.search(text)):
+            return ""
         parts = path.relative_to(root).parts
         if len(parts) == 1 or all((root.joinpath(*parts[:i]) / "__init__.py").is_file()
                                   for i in range(1, len(parts))):

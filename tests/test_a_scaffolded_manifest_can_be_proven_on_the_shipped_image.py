@@ -242,3 +242,34 @@ def test_pytest_listed_in_requirements_is_certain(tmp_path):
                             "tests/test_a.py": "import pytest\n\ndef test_a():\n    pass\n"})
 
     assert "placeholder" not in scaffold_manifest(repo).lower()
+
+
+
+# ── the third review of #816: only what unittest runs is certain ────────────────────────────────
+
+_FUNCTION_TESTS = "from unittest.mock import patch\n\n\ndef test_a():\n    assert patch\n"
+
+
+@pytest.mark.parametrize("files", [
+    {"tests/__init__.py": "", "tests/foo_test.py": _UNITTEST_TEST},          # not test*.py
+    {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST,
+     "tests/b_test.py": _UNITTEST_TEST},                                     # one of two missed
+    {"tests/test_a.py": _FUNCTION_TESTS},                                    # functions, no class
+    {"tests/test_a.py": "import unittest\n\nHELPER = unittest.mock\n"},        # no TestCase at all
+    {"tests/test_a.py": _UNITTEST_TEST + "\n\ndef test_b():\n    pass\n"},   # a class AND a function
+])
+def test_a_layout_unittest_would_not_run_whole_is_a_placeholder(tmp_path, files):
+    text = scaffold_manifest(_repo(tmp_path, files))
+
+    assert "placeholder" in text.lower(), text
+
+
+def test_a_certain_unittest_command_runs_every_test_case(tmp_path):
+    """Two TestCase files discovery reaches: certain, and run, both of them run."""
+    repo = _repo(tmp_path, {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST,
+                            "tests/test_b.py": _UNITTEST_TEST})
+    text = scaffold_manifest(repo)
+    command = _declared(text)["validate"]["test"]
+
+    assert "placeholder" not in text.lower(), text
+    assert "Ran 2 tests" in _run(repo, command).stderr
