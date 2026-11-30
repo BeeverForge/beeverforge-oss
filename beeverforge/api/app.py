@@ -1435,6 +1435,10 @@ _box_clock = time.monotonic
 _box_memo: dict[str, tuple[float, dict]] = {}
 _box_memo_lock = threading.Lock()
 
+#: Bumped by every forget, so a read that was in flight while a proof was taken or a project was
+#: edited does not store the verdict it began with: that would outlive the very event that forgot it.
+_box_forgets = 0
+
 #: Set around the stream's read of the projects, so `list_projects` — the handler the panel's
 #: `/api/projects` serves as well — reads through the memo only when the stream asks.
 _box_remembered: ContextVar[bool] = ContextVar("box_remembered", default=False)
@@ -1442,7 +1446,9 @@ _box_remembered: ContextVar[bool] = ContextVar("box_remembered", default=False)
 
 def _forget_box(project: str) -> None:
     """The next tick reads this project's box again."""
+    global _box_forgets
     with _box_memo_lock:
+        _box_forgets += 1
         _box_memo.pop(project, None)
 
 
@@ -1466,6 +1472,7 @@ def _stream_box_health(project) -> dict:
     now = _box_clock()
     with _box_memo_lock:
         held = _box_memo.get(project.name)
+        forgets = _box_forgets
     if held is not None and now < held[0]:
         return held[1]
     try:
@@ -1475,7 +1482,8 @@ def _stream_box_health(project) -> dict:
         return {"state": "unknown", "detail": "the box could not be read from here",
                 "gate": "", "image": "", "at": ""}
     with _box_memo_lock:
-        _box_memo[project.name] = (now + _BOX_MEMO_WINDOW_S, read)
+        if forgets == _box_forgets:
+            _box_memo[project.name] = (now + _BOX_MEMO_WINDOW_S, read)
     return read
 
 

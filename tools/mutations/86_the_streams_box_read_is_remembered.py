@@ -21,6 +21,15 @@ MUTATIONS = [
      '    _forget_after((name or "").strip().lower(), body.params)\n',
      ""),
 
+    ("a proof through the generic route leaves the old verdict", APP,
+     '{"box_prove", ', '{'),
+
+    ("an edit through the generic route leaves the old verdict", APP,
+     'or action.startswith("project_")', 'or False'),
+
+    ("a read in flight when a project is forgotten is stored", APP,
+     "        if forgets == _box_forgets:\n", "        if True:\n"),
+
     ("a toggle leaves the old verdict", APP,
      "    _forget_box(name)\n    _raise_unless_ok(outcome)\n    return {\"ok\": True, \"enabled\"",
      "    _raise_unless_ok(outcome)\n    return {\"ok\": True, \"enabled\""),

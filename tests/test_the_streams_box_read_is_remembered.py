@@ -158,3 +158,24 @@ def test_a_box_read_that_raises_is_unknown_and_not_kept(world, monkeypatch):
     assert rows[0]["box"]["state"] == "unknown"
     tick()
     assert seen == ["a", "b", "a", "b"]
+
+
+def test_a_proof_taken_while_a_read_is_in_flight_is_not_overwritten_by_it(world, monkeypatch):
+    _, _, calls = world
+    first = {"state": "stale"}
+    landed = []
+
+    def box(project):
+        calls.append(project.name)
+        if not landed:
+            landed.append(True)
+            app_module._forget_box(project.name)  # the proof lands mid-read
+            return first
+        return {"state": "proven"}
+
+    monkeypatch.setattr(app_module, "_box_health", box)
+    tick()
+    calls.clear()
+    rows = {p["name"]: p["box"] for p in tick()}
+    assert "a" in calls
+    assert rows["a"] == {"state": "proven"}
