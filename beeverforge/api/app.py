@@ -1470,7 +1470,7 @@ def _stream_box_health(project) -> dict:
         return held[1]
     try:
         read = _box_health(project)
-    except Exception as exc:  # noqa: BLE001 — one project's box must not empty the stream
+    except Exception as exc:  # one project's box must not empty the stream
         log.warning("stream: could not read the box of %s (%s)", project.name, str(exc)[:160])
         return {"state": "unknown", "detail": "the box could not be read from here",
                 "gate": "", "image": "", "at": ""}
