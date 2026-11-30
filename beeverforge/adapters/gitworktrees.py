@@ -102,6 +102,27 @@ JOB_MARKER = "beeverforge-job"
 #: a stale cache, not a stale cache for ever.
 JOB_MARKER_MAX_AGE = 24 * 60 * 60
 
+#: A PRODUCT TURN'S HOLD, ONE MARKER PER TURN (#92). Two turns of one product share the views'
+#: worktrees, so a single marker would be removed by the first turn to end while the other still
+#: stands on the tree: each turn writes `<JOB_MARKER>.turn-<holder>` and removes only its own, and
+#: the tree is held while any marker is live.
+TURN_MARKER_PREFIX = f"{JOB_MARKER}.turn-"
+
+#: How long a turn's marker holds when nothing removes it — a caller that composed a view and never
+#: released it. Twice `runtime.temporal.conversation.TURN_CEILING` (15 min, the longest a product
+#: turn runs on the worker), so no running turn loses its hold, and a forgotten one costs its
+#: source half an hour of a stale cache, not the day a job's marker lasts.
+TURN_MARKER_MAX_AGE = 30 * 60
+
+
+def _marker_name(holder: str) -> str:
+    """The job's own marker, or a turn's (`holder` names the turn; letters, digits, `-`, `_`)."""
+    if not holder:
+        return JOB_MARKER
+    if not all(c.isalnum() or c in "-_" for c in holder):
+        raise ValueError(f"a holder names a file: {holder!r} is not one")
+    return TURN_MARKER_PREFIX + holder
+
 
 @dataclass(frozen=True)
 class JobMark:
@@ -132,8 +153,9 @@ def _admin_directory(worktree: Path) -> subprocess.CompletedProcess:
         raise OSError(f"git did not name the admin directory of {worktree}: {exc}") from exc
 
 
-def mark_as_job(worktree: Path) -> None:
-    """Write `JOB_MARKER` into the admin directory of the linked worktree at `worktree`.
+def mark_as_job(worktree: Path, *, holder: str = "") -> None:
+    """Write `JOB_MARKER` into the admin directory of the linked worktree at `worktree` — or, for
+    a product turn, that turn's own marker (`holder`, #92).
 
     THE WORKTREE'S OWN ADMIN DIRECTORY, asked of git: `git -C <wt> rev-parse --absolute-git-dir`
     answers `<repo>/.git/worktrees/<name>` for a linked worktree (git 2.43.0 and 2.34.1, measured
@@ -150,11 +172,12 @@ def mark_as_job(worktree: Path) -> None:
         raise OSError(f"git could not name the admin directory of {worktree} "
                       f"(exit {done.returncode}): {(done.stderr or '').strip()[:200]}")
     stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    (Path(admin) / JOB_MARKER).write_text(f"{worktree}\n{stamp}\n", encoding="utf-8")
+    (Path(admin) / _marker_name(holder)).write_text(f"{worktree}\n{stamp}\n", encoding="utf-8")
 
 
-def unmark_as_job(worktree: Path) -> None:
-    """Remove `JOB_MARKER` from the admin directory of the linked worktree at `worktree`.
+def unmark_as_job(worktree: Path, *, holder: str = "") -> None:
+    """Remove `JOB_MARKER` — or `holder`'s own turn marker, and only that one (#92) — from the
+    admin directory of the linked worktree at `worktree`.
 
     The admin directory is asked of git the way `mark_as_job` asks it. A marker already gone is not
     an error, nor is a worktree git no longer knows (its admin directory went with it, marker
@@ -163,7 +186,31 @@ def unmark_as_job(worktree: Path) -> None:
     admin = (done.stdout or "").strip()
     if done.returncode != 0 or not admin:
         return      # git does not know this worktree any more, and took its admin directory along
-    (Path(admin) / JOB_MARKER).unlink(missing_ok=True)
+    (Path(admin) / _marker_name(holder)).unlink(missing_ok=True)
+
+
+def _youngest_marker(admin: Path, now: float) -> tuple[float, bool] | None:
+    """`(age, live)` of the youngest marker in one admin directory — the job's, or any turn's
+    (#92) — or None when it holds none. `live` when ANY marker is younger than its own limit: a
+    job's lasts `JOB_MARKER_MAX_AGE`, a turn's `TURN_MARKER_MAX_AGE`. Raises `OSError` when the
+    directory cannot be read."""
+    found: list[tuple[float, bool]] = []
+    with os.scandir(admin) as entries:
+        for entry in entries:
+            if entry.name == JOB_MARKER:
+                limit = JOB_MARKER_MAX_AGE
+            elif entry.name.startswith(TURN_MARKER_PREFIX):
+                limit = TURN_MARKER_MAX_AGE
+            else:
+                continue
+            try:
+                age = max(0.0, now - entry.stat(follow_symlinks=False).st_mtime)
+            except FileNotFoundError:
+                continue    # its turn removed it while this looked
+            found.append((age, age < limit))
+    if not found:
+        return None
+    return min(age for age, _ in found), any(live for _, live in found)
 
 
 def live_job_marks(repo: Path, *, now: float | None = None) -> JobMarks | None:
@@ -194,10 +241,10 @@ def live_job_marks(repo: Path, *, now: float | None = None) -> JobMarks | None:
         except (FileNotFoundError, NotADirectoryError):
             return JobMarks([], [])     # no worktree was ever added here, or `.git` is a file
         for admin in admins:
-            try:
-                marked = (admin / JOB_MARKER).stat()
-            except FileNotFoundError:
+            youngest = _youngest_marker(admin, now)
+            if youngest is None:
                 continue
+            age, live_one = youngest
             try:
                 gitdir = (admin / "gitdir").read_text(encoding="utf-8").strip()
             except FileNotFoundError:
@@ -205,9 +252,8 @@ def live_job_marks(repo: Path, *, now: float | None = None) -> JobMarks | None:
             where = admin / gitdir  # the kernel follows a symlink before it applies `..` (#115)
             if not where.exists():
                 continue
-            mark = JobMark(worktree=str(where.resolve().parent),
-                           age=max(0.0, now - marked.st_mtime))
-            (live if mark.age < JOB_MARKER_MAX_AGE else stale).append(mark)
+            mark = JobMark(worktree=str(where.resolve().parent), age=age)
+            (live if live_one else stale).append(mark)
     except OSError:
         return None
     return JobMarks(live, stale)
