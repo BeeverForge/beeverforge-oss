@@ -494,6 +494,10 @@ another user, the box's clone, the repository cache, the job's push and the loca
 as that owner inside it, and a repository that cannot be reached that way is refused with the
 cause and the remedy.
 
+`project init` reads the branch a checkout is on as the checkout's owner, leaves the manifest and
+any directory it makes for it to that owner, and reports a read that is refused as a failed
+manifest step with the reason, instead of writing `main`.
+
 Where the durable engine already runs somewhere else (a hosted Temporal namespace, or one your
 platform team operates), the published `beeverforge-worker` image runs the worker **and** the
 panel in one long-lived container. The image's entry point is `tini -s --`, so the command is
