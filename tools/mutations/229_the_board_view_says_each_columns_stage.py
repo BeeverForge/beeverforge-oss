@@ -51,7 +51,8 @@ MUTATIONS = [
      '        log.warning("could not ask %s which column work is picked up from (%s)",\n'),
 
     ("the board's read leaves the three fields out", APP,
-     "        **column_view(proj, board, names),\n",
+     # RE-PINNED (#689): a board with no columns answers as one that could not be read
+     "        **column_view(proj, board, None if columnless else names),\n",
      ""),
 
     ("a project with no board is answered without the three fields", APP,

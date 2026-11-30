@@ -46,7 +46,8 @@ MUTATIONS = [
     # ── 1. one read, two ports ─────────────────────────────────────────────────────────────────
     ("an unreadable board reaches the page as an EMPTY one — the collapse the whole read side "
      "exists to prevent, one layer further out than it has ever been caught", APP,
-     "    if placed is not None and summaries is not None:",
+     # RE-PINNED (#689): a board with no columns places no card either
+     "    if placed is not None and summaries is not None and not columnless:",
      "    if True:", SLICE),
 
     ("a card the board does not place is dropped from the page, hiding work from the person "
