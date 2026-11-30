@@ -182,7 +182,7 @@ def _interrupt(slow: Slow, root: Path, shape: str, *, env: dict[str, str] | None
     """Run the box's own `prepare` (or, `plain_git`, a bare `git worktree add -b` as a release
     before this one or a person would) in a session of its own, and interrupt it as `shape` says.
     Kills only the process group it started; returns once every process of it has ended."""
-    wt = slow.tree(root)
+    wt = worktree_box.tree_path(root, slow.repo, BRANCH)
     if plain_git:
         root.mkdir(parents=True, exist_ok=True)
         # as the box's `prepare` did before it: the branch is deleted, then made by the add
