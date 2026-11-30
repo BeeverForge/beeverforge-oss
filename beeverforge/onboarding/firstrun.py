@@ -1332,12 +1332,26 @@ class _Runner:
                           "reviewer is configured for its harness", on=self.on))
             return True
         from beeverforge.adapters.reviewer.base import ReviewInput
+        from beeverforge.adapters.reviewer.fit import ReviewRecordsUnreadable, records_for
 
+        # THE RECORDS FIRST, AND A RECORD THAT CANNOT BE READ SAID AS THAT (#81): read inside the
+        # reviewer's `try`, it was reported as "the reviewer raised", blaming the harness for the
+        # project's documents or the operator's budget setting.
+        bare = ReviewInput(ticket=self.ticket, diff=self.diff_text,
+                           validations=list(self.validations))
+        try:
+            records = records_for(self.p.manifest(), self.p.repo_path(), bare)
+        except ReviewRecordsUnreadable as exc:
+            self.finish(_fail("review", str(exc)[:300],
+                              "check the paths `docs.constraints` names and the value of "
+                              "BEEVERFORGE_PROMPT_BUDGET", on=self.on), started)
+            return False
         try:
             result = reviewer.review(
                 sandbox=self.box, workspace=self.workspace,
-                review_input=ReviewInput(ticket=self.ticket, diff=self.diff_text,
-                                         validations=list(self.validations)),
+                review_input=ReviewInput(
+                    ticket=self.ticket, diff=self.diff_text, validations=list(self.validations),
+                    constraints=records),
             )
         except Exception as exc:  # noqa: BLE001
             self.finish(_fail("review", f"the reviewer raised: {str(exc)[:300]}",

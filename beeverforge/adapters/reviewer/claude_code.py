@@ -29,6 +29,7 @@ from beeverforge.adapters.reviewer.base import (
     ReviewerAdapter,
     ReviewInput,
     card_sections,
+    constraint_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import ReviewResult
@@ -216,8 +217,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
         if t.from_parent:
             parts.append(f"\n## From the parent card\n{t.from_parent}")
         parts.append(f"\n## Platform validation results\n{vals}")
-        if ri.constraints:
-            parts.append("\n## Constraints (ADRs)\n" + "\n\n".join(ri.constraints))
+        parts.extend(constraint_sections(ri.constraints))
         parts.append("\n## Diff\n```diff\n" + ri.diff + "\n```")
         parts.append("\n" + _SCHEMA)
         return "\n".join(parts)
