@@ -1346,7 +1346,7 @@ def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
 def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
                 carried: tuple[str, list[tuple[str, str]]] = ("", []),
                 limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "",
-                front: dict | None = None) -> str:
+                front: dict | None = None, after: list[str] | None = None) -> str:
     # The LLM's specific framing moves to the body (the title is deterministic) so the card
     # still shows WHAT this child covers — as a Focus line, plus the full objective/criteria.
     #
@@ -1368,11 +1368,18 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
     # `depends_on` and `relevant_docs` from the fence, so a child written without one ran on the
     # default branch, outside its epic, without what the parent waited for. `front` is the parent's
     # fence, written as it was (any other key too) ahead of everything; the fence is not part of
-    # the budget the carried block is cut to, so it is counted out of `limit` first.
+    # the budget the carried block is cut to, so it is counted out of `limit` first (never below
+    # zero: a fence that fills the limit leaves the carried block no room, and it is not carried).
+    # `after` is the split's own ordering — the earlier children — MERGED into the parent's
+    # `depends_on`, never replacing it.
     fence = ""
     if front:
+        front = dict(front)
+        waits = [*(front.get("depends_on") or []), *(after or [])]
+        if waits:
+            front["depends_on"] = list(dict.fromkeys(waits))
         fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
-        limit -= len(fence)
+        limit = max(limit - len(fence), 0)
     return fence + _child_sections(child, parent_ref, order, total, carried=carried, limit=limit,
                                    parent_url=parent_url, title=title)
 
@@ -1659,7 +1666,7 @@ def _do_split(inp: SplitInput) -> str:
         ref = tracker.find_ticket(title=title) or tracker.create_ticket(
             title=title, body=_child_body(child, parent_ref, i + 1, n, carried=carried,
                                           limit=limit, parent_url=parent_url, title=title,
-                                          front=front))
+                                          front=front, after=list(refs)))
         refs.append(ref)
         _link_safe(tracker, parent_ref, ref)  # native parent→child (traceability + decision idem)
         queued = False

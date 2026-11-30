@@ -4,6 +4,8 @@ Claims, each held by a test in TEST:
 
   · each child is written with the parent's `base_branch`, `belongs_to` and `relevant_docs`;
   · each child waits for what the parent waited for (`depends_on`);
+  · a later child waits for the earlier ones too, beside the parent's dependencies;
+  · a fence larger than the limit leaves the carried block out;
   · any other front-matter key the parent has is kept as written;
   · a parent with no front matter gives children with none.
 """
@@ -14,8 +16,8 @@ PARSE = "beeverforge/adapters/tracker/parse.py"
 
 MUTATIONS = [
     ("the split writes no front matter again", ACT,
-     "                                          front=front))",
-     "                                          front=None))"),
+     "front=front, after=list(refs)))",
+     "front=None, after=list(refs)))"),
 
     ("the parent's front matter is read as empty", PARSE,
      "    fm, _md = _split_front_matter(body or \"\")\n    return fm\n",
@@ -29,12 +31,20 @@ MUTATIONS = [
      "yaml_io.dump(front, default_flow_style",
      "yaml_io.dump({k: v for k, v in front.items() if k != 'depends_on'}, default_flow_style"),
 
+    ("the split's own ordering is not merged", ACT,
+     "        waits = [*(front.get(\"depends_on\") or []), *(after or [])]",
+     "        waits = [*(front.get(\"depends_on\") or [])]"),
+
+    ("the ordering replaces the parent's dependencies", ACT,
+     "        waits = [*(front.get(\"depends_on\") or []), *(after or [])]",
+     "        waits = [*(after or [])] or [*(front.get(\"depends_on\") or [])]"),
+
     ("keys the parser does not read are dropped", ACT,
      "yaml_io.dump(front, default_flow_style",
      "yaml_io.dump({k: v for k, v in front.items() if k in ('base_branch', 'belongs_to', "
      "'depends_on', 'relevant_docs')}, default_flow_style"),
 
     ("an empty fence is written for a parent with none", ACT,
-     "    if front:\n        fence =",
-     "    if True:\n        fence ="),
+     "    if front:\n        front = dict(front)",
+     "    if True:\n        front = dict(front)"),
 ]

@@ -63,7 +63,25 @@ def test_every_child_waits_for_what_the_parent_waited_for(board):
     _parent, kids = _split(board(), body=FENCE + PARENT_BODY)
 
     for kid in kids:
-        assert kid.depends_on == ["#7", "#9"]
+        assert kid.depends_on[:2] == ["#7", "#9"]
+
+
+def test_a_later_child_still_depends_on_the_earlier_ones_beside_the_parents_dependencies(board):
+    tracker = board()
+    parent, kids = _split(tracker, body=FENCE + PARENT_BODY)
+    refs = tracker.children_of(parent)
+
+    for i, kid in enumerate(kids):
+        assert kid.depends_on == ["#7", "#9", *refs[:i]]
+
+
+def test_a_fence_larger_than_the_limit_leaves_the_carried_block_out_without_failing():
+    body = acts._child_body({"title": "t", "objective": "o", "criteria": ["c"]}, "#1", 1, 2,
+                            carried=("", [("Scope", "word " * 50)]), limit=20,
+                            front={"base_branch": "release/2.4"})
+
+    assert body.startswith("---\nbase_branch: release/2.4\n---\n")
+    assert "From the parent card" not in body
 
 
 def test_a_front_matter_key_nothing_reads_is_kept_as_written(board):
