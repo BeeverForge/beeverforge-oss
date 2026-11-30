@@ -1924,8 +1924,9 @@ class ProductRole:
             f"is the board WHOLE — every card, every title, every state — {board}. "
             f"`{where}/loops.md` is what you are waiting on a "
             f"person for, with when and whether it was chased; `{where}/decisions.md` is the "
-            "register of every decision you asked somebody for, open or answered, with how it "
-            "ended.",
+            "register of every decision you asked somebody for. OPEN is still theirs to take; "
+            "REPLIED means they wrote again and NO decision is recorded, so it may be asked "
+            "again; ANSWERED means an answer is written down, in the place the line names.",
             "",
             "A file the README lists as a FAILED READ is not an absence: say the platform could "
             "not look, never that there was nothing. Open the file the question is about; do not "

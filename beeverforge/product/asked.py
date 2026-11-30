@@ -40,7 +40,7 @@ import re
 import unicodedata
 from dataclasses import dataclass
 
-from beeverforge.memory.ledger import DECISION, waiting
+from beeverforge.memory.ledger import ANSWERED, DECISION, OPEN, decision_ended, fold
 
 #: Words that carry no request. Both languages the clients write in, and the verbs of wanting —
 #: "quero", "gostaria", "preciso", "want", "need" — which every request contains and no title does.
@@ -141,12 +141,20 @@ def already_asked(text: str, *, cards=None, corpus=None, loops=(), found=(),
             matches.append(Match("requirement", f"REQ-{int(number):04d}", title, where,
                                  who=str(getattr(req, "asked_by", "") or ""), score=score,
                                  shared=shared))
-    for loop in waiting(list(loops), kind=DECISION):
+    for loop in fold(list(loops)):
+        # A DECISION THE PERSON ONLY REPLIED TO IS NOT SETTLED (#687): it is shown, said as such,
+        # and may be asked again. One with an answer written down is the requirement's to say.
+        ended = decision_ended(loop)
+        if loop.kind != DECISION or ended == ANSWERED:
+            continue
         asked = str((loop.context or {}).get("asked", "") or "").strip()
         shared, score = _best(query, tokens(asked), tokens(f"{asked} {loop.subject}"))
         if _plausible(shared, score):
             when = (loop.ts or "")[:10]
-            where = f"a decision still open, asked {when or 'at an unknown date'}"
+            where = (f"a decision still open, asked {when or 'at an unknown date'}"
+                     if ended == OPEN else
+                     f"a decision asked {when or 'at an unknown date'} that was replied to with "
+                     f"no decision recorded, so it may be asked again")
             if loop.about:
                 where += f" in {loop.about}"
             matches.append(Match("decision", loop.subject, asked or loop.subject, where,
