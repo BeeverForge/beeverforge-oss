@@ -1,0 +1,46 @@
+"""A scaffolded manifest can be proven on the shipped image (#690) — one cut per new check.
+
+ROW 1 IS THE SECURITY GATE WRITTEN BACK: the scaffold names semgrep, which the image lacks.
+ROW 2 IS A STANDARD-LIBRARY REPOSITORY SENT TO pytest: unittest tests are no longer recognised.
+ROW 3 IS THE PLACEHOLDER COMMENT DROPPED from a guess.
+ROW 4 IS AN ADVISORY GATE THAT COULD NOT RUN FAILING THE PROOF again.
+ROW 5 IS A REQUIRED GATE THAT COULD NOT RUN NOT SAYING SO.
+ROW 6 IS THE UNCOMMENTED COMMAND THE IMAGE LACKS going unseen: the Dockerfile reading finds nothing.
+"""
+
+TEST = "tests/test_a_scaffolded_manifest_can_be_proven_on_the_shipped_image.py"
+
+MUTATIONS = [
+    ("the scaffold writes the semgrep security gate uncommented again",
+     "beeverforge/onboarding/starter.py",
+     '  # security:\n  #   command: "semgrep --config=auto --error --quiet ."\n'
+     '  #   advisory: true\n  #   timeout_minutes: 20\n',
+     '  security:\n    command: "semgrep --config=auto --error --quiet ."\n'
+     '    advisory: true\n    timeout_minutes: 20\n'),
+
+    ("unittest tests are not recognised — every repository is sent to pytest",
+     "beeverforge/onboarding/starter.py",
+     '    if imports_unittest and not imports_pytest and not _pytest_configured(root):',
+     '    if False:'),
+
+    ("a guess is written without the placeholder comment",
+     "beeverforge/onboarding/starter.py",
+     '    test_block = (f"  {note}\\n" if note else "")',
+     '    test_block = ""'),
+
+    ("an advisory gate that could not run fails the proof again",
+     "beeverforge/box_prove.py",
+     "        if name in advisory:\n            advisory_gates_failed.append(line)",
+     "        if name in advisory and not _cannot_run(rc, out):\n"
+     "            advisory_gates_failed.append(line)"),
+
+    ("a gate that could not run is said as an exit code, not as could-not-run",
+     "beeverforge/box_prove.py",
+     "        if _cannot_run(rc, out) and not timed_out(rc, out):",
+     "        if False:"),
+
+    ("the Dockerfile reading finds no installed tool, so the image check proves nothing",
+     "tests/test_a_scaffolded_manifest_can_be_proven_on_the_shipped_image.py",
+     "            words.update(re.findall(r\"[A-Za-z0-9][A-Za-z0-9._+-]*\", run))",
+     "            words.update(re.findall(r\"[A-Za-z0-9][A-Za-z0-9._+-]*\", run) + ['semgrep'])"),
+]

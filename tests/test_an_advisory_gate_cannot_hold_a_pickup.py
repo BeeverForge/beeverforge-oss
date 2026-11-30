@@ -22,8 +22,8 @@ and this proof is a PRECONDITION OF PICKUP, so demanding green here would stop a
 from picking up any work at all. What is never legitimate is a command the box cannot execute."*
 
 An advisory gate is legitimately non-green by the project's own declaration. This is that
-principle, one station up — with the same exception, because a command the box cannot RUN is not
-advisory whatever the project declared.
+principle, one station up. (#690: a command the box cannot RUN is reported as one that could not
+run, and no longer holds an advisory gate's proof.)
 """
 
 from __future__ import annotations
@@ -122,16 +122,18 @@ def test_an_advisory_failure_does_not_cut_the_proof_short() -> None:
 
 # ── the exception, and it is the same one the station below already makes ────────────────────────
 
-def test_a_command_the_box_CANNOT_RUN_is_not_advisory() -> None:
-    """The flag says "a finding here should not stop the work". It cannot say "this image has the
-    tool" when the shell has just said it does not — that is a box which cannot run its own gates,
-    and `advisory: true` must not become a way to prove one."""
+def test_a_command_the_box_CANNOT_RUN_is_reported_and_does_not_hold_an_advisory_gate() -> None:
+    """#690 reverses the exception this file first drew. A scanner the image does not carry never
+    ran, so it produced no finding to hold a pickup over; it is said as `could not run`, with the
+    remedy, beside the other advisories — and a REQUIRED gate in that state still fails (see
+    `test_a_scaffolded_manifest_can_be_proven_on_the_shipped_image.py`)."""
     proof = _prove(run_in_box=lambda cmd: ((127, "sh: 1: scan: not found") if cmd == "scan"
                                            else (0, "")),
                    advisory_gates=lambda: frozenset({"security"}))
 
-    assert not proof.ok
-    assert proof.advisories() == []
+    assert proof.ok
+    (said,) = proof.advisories()
+    assert "could not run: scan is not in the box" in said.message
 
 
 # ── the flag has to survive the seam it was being lost at ────────────────────────────────────────

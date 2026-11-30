@@ -1,0 +1,160 @@
+"""A manifest `project init` scaffolds can be proven on the shipped sandbox image (#690).
+
+`project init` wrote `semgrep --config=auto --error --quiet .` as the `security` gate, `pip install
+-e '.[dev]'` as setup and `pytest -q` as the test, whatever the repository held. The sandbox image
+carries no scanner, so `box prove` of a fresh project said `FAIL validate security: … exited 127`
+about a gate declared advisory — and a standard-library repository with unittest tests was sent to
+install a package it does not have.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+from pathlib import Path
+
+import yaml
+
+from beeverforge.box_prove import Probes, prove
+from beeverforge.onboarding.starter import MANIFEST_TEMPLATE, scaffold_manifest
+
+ROOT = Path(__file__).resolve().parent.parent
+_UNITTEST_TEST = "import unittest\n\n\nclass T(unittest.TestCase):\n    def test_a(self):\n" \
+                 "        self.assertTrue(True)\n"
+
+
+def _repo(tmp_path: Path, files: dict[str, str]) -> Path:
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    return tmp_path
+
+
+def _declared(text: str) -> dict:
+    return yaml.safe_load(text)
+
+
+# ── what the scaffold writes follows what the repository holds ───────────────────────────────────
+
+def test_a_stdlib_repository_with_unittest_tests_gets_unittest_and_no_pip_install(tmp_path):
+    repo = _repo(tmp_path, {"tests/test_a.py": _UNITTEST_TEST})
+
+    declared = _declared(scaffold_manifest(repo))
+
+    assert declared["validate"]["test"] == "python -m unittest"
+    assert not any("pip install -e" in s for s in declared["setup"] or [])
+
+
+def test_a_pytest_configuration_keeps_pytest_even_when_the_tests_import_unittest(tmp_path):
+    repo = _repo(tmp_path, {"tests/test_a.py": _UNITTEST_TEST, "pytest.ini": "[pytest]\n",
+                            "pyproject.toml": "[project]\nname='x'\n"})
+
+    declared = _declared(scaffold_manifest(repo))
+
+    assert declared["validate"]["test"] == "pytest -q"
+    assert declared["setup"] == ["pip install -e '.[dev]'"]
+
+
+# ── no runnable security gate ───────────────────────────────────────────────────────────────────
+
+def test_the_scaffold_writes_no_runnable_security_gate_only_a_commented_example(tmp_path):
+    for text in (scaffold_manifest(_repo(tmp_path, {})), MANIFEST_TEMPLATE):
+        assert "security" not in _declared(text)["validate"]
+        assert "semgrep" not in "\n".join(
+            ln for ln in text.splitlines() if not ln.lstrip().startswith("#"))
+        commented = "\n".join(ln for ln in text.splitlines() if ln.lstrip().startswith("#"))
+        assert "semgrep" in commented
+        assert "installed in the box" in commented.replace("\n# ", " ")
+
+
+# ── a guess says it is one ───────────────────────────────────────────────────────────────────────
+
+def test_a_guess_carries_a_placeholder_comment_and_a_certain_answer_does_not(tmp_path):
+    unknown = scaffold_manifest(_repo(tmp_path / "a", {}))
+    known = scaffold_manifest(_repo(tmp_path / "b", {"tests/test_a.py": _UNITTEST_TEST}))
+
+    assert "placeholder" in unknown.lower() and "before proving" in unknown
+    assert "placeholder" not in known.lower()
+
+
+# ── the proof says a gate could not run ──────────────────────────────────────────────────────────
+
+def _probes(advisory: frozenset[str]) -> Probes:
+    return Probes(
+        resolve_digest=lambda image: "sha256:" + "a" * 64,
+        image_platform=lambda image: ("linux", "arm64", "glibc"),
+        toolbox_stamp=lambda: {"variant": "linux-arm64-glibc", "harnesses": ["claude"]},
+        contract=lambda image: {},
+        run_in_box=lambda cmd: (127, "sh: 1: semgrep: not found") if "semgrep" in cmd else (0, ""),
+        harness_reachable=lambda: (True, ""),
+        setup_commands=lambda: [],
+        validate_commands=lambda: {"test": "pytest -q", "security": "semgrep ."},
+        harness_name=lambda: "claude",
+        advisory_gates=lambda: advisory,
+    )
+
+
+def test_an_advisory_gate_that_could_not_run_says_so_and_does_not_fail_the_proof():
+    proof = prove("p", "img", _probes(frozenset({"security"})))
+
+    assert proof.ok, [f.message for f in proof.findings if not f.ok and not f.advisory]
+    (said,) = [f for f in proof.findings if f.advisory]
+    assert "could not run: semgrep is not in the box; install it in the box or remove the gate" \
+        in said.message
+    assert "FAIL" not in said.message and "exited 127" not in said.message
+
+
+def test_a_required_gate_that_could_not_run_still_fails_the_proof_and_says_so():
+    proof = prove("p", "img", _probes(frozenset()))
+
+    assert not proof.ok
+    (bad,) = [f for f in proof.findings if not f.ok]
+    assert "could not run: semgrep is not in the box; install it in the box or remove the gate" \
+        in bad.message
+
+
+# ── what the scaffold names, the image has ───────────────────────────────────────────────────────
+
+def _image_installs() -> set[str]:
+    """Words the image's own Dockerfiles install or ship, read from the files (no Docker)."""
+    words: set[str] = set()
+    for name in ("base-python.Dockerfile", "sandbox.Dockerfile"):
+        text = (ROOT / "docker" / name).read_text()
+        text = re.sub(r"(?m)^\s*#.*$", "", text).replace("\\\n", " ")
+        for run in re.findall(r"(?m)^RUN (.*)$", text):
+            words.update(re.findall(r"[A-Za-z0-9][A-Za-z0-9._+-]*", run))
+    # the python base image ships the interpreter and pip
+    base = (ROOT / "docker" / "base-python.Dockerfile").read_text()
+    if re.search(r"(?m)^FROM python:", base):
+        words.update({"python", "pip"})
+    return words
+
+
+def _uncommented_commands(text: str) -> list[tuple[str, bool]]:
+    """(command, is_setup) for every command the scaffold writes uncommented."""
+    declared = _declared(text)
+    out = [(c, True) for c in declared.get("setup") or []]
+    out += [(c if isinstance(c, str) else c["command"], False)
+            for c in (declared.get("validate") or {}).values()]
+    return out
+
+
+def test_every_command_the_scaffold_writes_is_available_in_the_sandbox_image(tmp_path):
+    have = _image_installs()
+    assert {"python", "pip"} <= have, "the reading of the Dockerfile found no python"
+    scaffolds = [MANIFEST_TEMPLATE,
+                 scaffold_manifest(_repo(tmp_path / "a", {"tests/test_a.py": _UNITTEST_TEST})),
+                 scaffold_manifest(_repo(tmp_path / "b", {}))]
+    for text in scaffolds:
+        commands = _uncommented_commands(text)
+        installs_deps = any(shlex.split(c)[:2] == ["pip", "install"] for c, s in commands if s)
+        for command, _ in commands:
+            head = shlex.split(command)[0]
+            # a tool a `pip install` setup line brings (pytest) is the repository's own to install
+            assert head in have or (installs_deps and head == "pytest"), (
+                f"the scaffold writes `{command}` uncommented, and the sandbox image installs no "
+                f"`{head}` — `box prove` of a fresh project would fail on it")
+
+
+def test_the_image_reading_turns_red_for_a_scanner_the_image_lacks():
+    assert "semgrep" not in _image_installs()

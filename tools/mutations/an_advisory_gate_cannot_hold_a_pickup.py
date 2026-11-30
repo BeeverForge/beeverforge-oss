@@ -40,7 +40,7 @@ MUTATIONS = [
     ("the station stops separating them, so an advisory gate lands in the blocking list and the "
      "flag reaches `box prove` as nothing at all, which is where it was",
      "beeverforge/box_prove.py",
-     "        if name in advisory and not _cannot_run(rc, out):",
+     "        if name in advisory:",
      "        if False:"),
 
     ("the flag is lost at the seam it was always lost at: `advisory_gates` reports none, so every "
@@ -56,12 +56,8 @@ MUTATIONS = [
      "            advisory_gates_failed.append(line)\n            continue",
      "            advisory_gates_failed.append(line)\n            return proof"),
 
-    # ── the exception ───────────────────────────────────────────────────────────────────────────
-    ("a command the box CANNOT RUN becomes advisory too, so `advisory: true` turns into a way to "
-     "prove a box that cannot execute its own gates — the failure the whole proof exists to catch",
-     "beeverforge/box_prove.py",
-     "        if name in advisory and not _cannot_run(rc, out):",
-     "        if name in advisory:"),
+    # RETIRED 2026-11-30 (#690): the exception row — a command the box cannot run is no longer
+    # held against an advisory gate; the new test file's plan carries the could-not-run claims.
 
     # ── what the reader is told ─────────────────────────────────────────────────────────────────
     ("the advisory finding carries no remedy, which this file's own contract forbids: a finding "
