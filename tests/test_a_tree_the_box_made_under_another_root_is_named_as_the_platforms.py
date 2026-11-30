@@ -26,8 +26,11 @@ import pytest
 from beeverforge.adapters import gitworktrees
 from beeverforge.adapters.sandbox.base import BranchHeldElsewhere
 from beeverforge.adapters.sandbox.worktree import WorktreeSandbox
+from tests import the_git_bed
+from tests.the_git_bed import a_card_repository
 
-BRANCH = "beeverforge/631"
+BRANCH = the_git_bed.CARD_BRANCH
+git_bed = the_git_bed.git_bed
 PLATFORMS = "a tree the platform made for an earlier job"
 
 
@@ -38,15 +41,9 @@ def _git(cwd: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path) -> Path:
-    where = tmp_path / "myapp"
-    subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True, check=True)
-    (where / "README.md").write_text("# app\n")
-    _git(where, "add", "-A")
-    _git(where, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false",
-         "commit", "-q", "-m", "base")
-    _git(where, "branch", BRANCH)
-    return where
+def repo(tmp_path, git_bed) -> Path:
+    """`main` and the card's branch, from the bed (CONTRIBUTING: no bare `git init` in a test)."""
+    return a_card_repository(git_bed, tmp_path / "myapp")
 
 
 def _resume(box: WorktreeSandbox, repo: Path):
