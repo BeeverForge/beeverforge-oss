@@ -588,6 +588,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--amber);box-shadow:0 0
 #boardview .mdr :is(h1,h2,h3,h4){margin:12px 0 6px;font-size:var(--t-sm);font-weight:600}
 #boardview .mdr p,#boardview .mdr ul,#boardview .mdr ol{margin:0 0 8px}
 #boardview .mdr pre{margin:0 0 8px;overflow:auto;white-space:pre}
+#boardview .mdr blockquote{margin:0 0 8px;padding-left:10px;border-left:2px solid var(--line)}
 #boardview .cm.bot .au{color:var(--amber)}
 #boardview .avatar{width:22px;height:22px;border-radius:50%;background:var(--avatar-a);
   color:var(--avatar-txt);font-size:var(--t-xs);font-weight:700;display:grid;place-items:center;
@@ -6076,7 +6077,10 @@ function mdInline(raw){
   const kept=[];
   const keep=h=>"\u0000"+(kept.push(h)-1)+"\u0000";
   const emph=t=>t.replace(/\*\*(?=\S)([^*\n]+?)\*\*/g,"<b>$1</b>").replace(/\*(?=\S)([^*\n]+?)\*/g,"<i>$1</i>");
-  let t=esc(String(raw).replace(/\u0000/g,""));
+  // `&#8203;` IS GITHUB'S, NOT THE READER'S (#691, the review of #817): the platform writes an
+  // agent's `$` as `&#8203;\$` so GitHub renders no math; here the entity is dropped and the
+  // escaped `$` that follows reads as `$`.
+  let t=esc(String(raw).replace(/\u0000/g,"").replace(/&#8203;/g,""));
   t=t.replace(/\\(&(?:amp|lt|gt|quot|#39);|[\\`*_{}\[\]()#+\-.!|~^$])|`([^`\n]+)`|(!\[[^\]\n]*\]\([^)\n]*\))|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
     (m,lit,code,img,label,url)=>{
       if(lit) return keep(lit);
@@ -6105,6 +6109,16 @@ function mdRender(src){
       while(i<lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
       i++;
       out.push("<pre><code>"+esc(body.join("\n"))+"</code></pre>");
+      continue;
+    }
+    // A QUOTE IS ITS OWN BLOCK (the review of #817): the agent's account is written as `> ` rows,
+    // an empty one as `>`, and read as prose they ran into one paragraph with every `>` showing.
+    // Consecutive quote rows are rendered as what they hold, inside one <blockquote>.
+    if(/^\s*>/.test(line)){
+      flush();
+      const quoted=[line.replace(/^\s*> ?/,"")];
+      while(i<lines.length && /^\s*>/.test(lines[i])) quoted.push(lines[i++].replace(/^\s*> ?/,""));
+      out.push("<blockquote>"+mdRender(quoted.join("\n"))+"</blockquote>");
       continue;
     }
     const head=line.match(/^(#{1,4})\s+(.*?)\s*#*\s*$/);

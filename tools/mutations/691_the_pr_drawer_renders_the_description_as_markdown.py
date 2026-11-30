@@ -18,7 +18,8 @@ MUTATIONS = [
      "if(lit) return keep(lit);", "if(lit) return keep(m);"),
 
     ("the text is not escaped before it is rendered", PANEL,
-     'let t=esc(String(raw).replace(/\\u0000/g,""));', 'let t=String(raw).replace(/\\u0000/g,"");'),
+     'let t=esc(String(raw).replace(/\\u0000/g,"").replace(/&#8203;/g,""));',
+     'let t=String(raw).replace(/\\u0000/g,"").replace(/&#8203;/g,"");'),
 
     ("a fenced block's content is no longer escaped", PANEL,
      'out.push("<pre><code>"+esc(body.join("\\n"))+"</code></pre>");',
@@ -30,4 +31,12 @@ MUTATIONS = [
 
     ("an image's Markdown is rendered as a link instead of kept as text", PANEL,
      "if(img) return keep(img);", 'if(img) return keep("<img src=x>");'),
+
+    # ── the review of #817 ──
+    ("the agent's quote rows are read as prose, every > showing", "beeverforge/api/panel.html",
+     "    if(/^\\s*>/.test(line)){\n",
+     "    if(false){\n"),
+    ("GitHub's &#8203; guard before an agent's $ shows in the drawer", "beeverforge/api/panel.html",
+     '.replace(/&#8203;/g,""));',
+     ");"),
 ]

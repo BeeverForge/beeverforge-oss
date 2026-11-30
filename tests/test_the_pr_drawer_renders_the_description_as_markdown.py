@@ -61,3 +61,29 @@ def test_the_drawer_renders_the_description_through_the_renderer():
     drawer = _function("paintPR")
     assert re.search(r"mdRender\(\s*p\.body", drawer)
     assert "esc(p.body" not in drawer
+
+
+
+# ── the account as the platform writes it (the review of #817) ──────────────────────────────────
+
+def _account(text: str) -> str:
+    """A description's agent account, written by the platform's own producer (`machine._quoted`),
+    not by hand: `> ` rows, `>` for an empty one, every `$` as GitHub's `&#8203;\\$`."""
+    from beeverforge.orchestrator.machine import _quoted
+
+    return "## What the agent says it did\n" + "\n".join(_quoted(text)) + "\n"
+
+
+def test_the_agents_account_renders_as_a_quote_with_its_breaks_and_list():
+    html = _render(_account("Fixed the parser.\n\nRoot cause: the `x` row.\n- one\n- two"))
+
+    assert "<blockquote>" in html and "</blockquote>" in html, html
+    quote = html[html.index("<blockquote>"):html.index("</blockquote>")]
+    assert "&gt;" not in quote, quote
+    assert "<p>Fixed the parser.</p>" in quote and "<ul><li>one</li><li>two</li></ul>" in quote
+
+
+def test_a_dollar_in_the_agents_account_reads_as_a_dollar():
+    html = _render(_account("It costs $5 a month."))
+
+    assert "costs $5" in html and "8203" not in html, html
