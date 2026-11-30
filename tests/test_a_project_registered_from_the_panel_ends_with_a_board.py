@@ -14,15 +14,12 @@ own directory and the scheduler is a fake. No Docker, no network.
 from __future__ import annotations
 
 import sqlite3
-import sys
 
 import pytest
 from fastapi.testclient import TestClient
 
-sys.path.insert(0, "tests")
-import one_machine as om  # noqa: E402
-
-from beeverforge.registry import ProjectRegistry  # noqa: E402
+from beeverforge.registry import ProjectRegistry
+from tests import one_machine as om
 
 
 @pytest.fixture
@@ -58,8 +55,12 @@ def _register(panel, repo) -> dict:
 
 def _columns(root) -> list[str]:
     with sqlite3.connect(root / "board.db") as db:
-        return [name for (name,) in db.execute(
-            "SELECT name FROM columns WHERE project = 'myapp' ORDER BY position")]
+        return [
+            name
+            for (name,) in db.execute(
+                "SELECT name FROM columns WHERE project = 'myapp' ORDER BY position"
+            )
+        ]
 
 
 def _steps(answer: dict) -> dict[str, dict]:
@@ -67,7 +68,8 @@ def _steps(answer: dict) -> dict[str, dict]:
 
 
 def test_a_registered_local_project_has_the_platforms_columns_a_manifest_and_its_schedules(
-        panel, tmp_path, scheduled):
+    panel, tmp_path, scheduled
+):
     repo = om.a_repository(tmp_path)
 
     answer = _register(panel, repo)
@@ -83,8 +85,16 @@ def test_a_card_filed_right_after_lands_in_backlog(panel, tmp_path):
     repo = om.a_repository(tmp_path)
     _register(panel, repo)
 
-    code, out = om.cli("act", "card_create", "-p", "myapp", "-P", "title=First card",
-                       "-P", "body=filed right after the form")
+    code, out = om.cli(
+        "act",
+        "card_create",
+        "-p",
+        "myapp",
+        "-P",
+        "title=First card",
+        "-P",
+        "body=filed right after the form",
+    )
     assert code == 0, out
     assert "Not everything landed" not in out, out
 
@@ -109,8 +119,9 @@ def test_the_add_route_runs_the_catalogues_own_project_init_steps(panel, tmp_pat
     assert ran == ["myapp"], "the add route did not reach the catalogue's project-init steps"
 
 
-def test_a_step_that_fails_is_named_and_the_project_stays_registered(panel, tmp_path, scheduled,
-                                                                     monkeypatch):
+def test_a_step_that_fails_is_named_and_the_project_stays_registered(
+    panel, tmp_path, scheduled, monkeypatch
+):
     from beeverforge.runtime.temporal import schedule
 
     async def refuse(name: str) -> list[str]:
@@ -142,7 +153,8 @@ def test_a_board_step_that_fails_is_named_too(panel, tmp_path, monkeypatch):
     assert answer["failed"] == ["board"], answer
     assert ProjectRegistry().get("myapp") is not None
     assert (tmp_path / "myapp" / ".beeverforge" / "project.yaml").exists(), (
-        "the steps after the failed one did not run")
+        "the steps after the failed one did not run"
+    )
 
 
 def test_a_checkout_the_panel_cannot_reach_says_what_is_missing(panel, tmp_path):
@@ -158,7 +170,8 @@ def test_a_checkout_the_panel_cannot_reach_says_what_is_missing(panel, tmp_path)
 
 
 def test_a_project_that_has_a_board_a_manifest_and_schedules_is_left_as_it_is(
-        panel, tmp_path, scheduled):
+    panel, tmp_path, scheduled
+):
     repo = om.a_repository(tmp_path)
     _register(panel, repo)
     manifest = repo / ".beeverforge" / "project.yaml"
@@ -169,8 +182,10 @@ def test_a_project_that_has_a_board_a_manifest_and_schedules_is_left_as_it_is(
 
     assert (manifest.read_text(), _columns(tmp_path), ProjectRegistry().get("myapp")) == held
     assert answer["changed"] is False
-    assert {k: v["state"] for k, v in _steps(answer).items()
-            if k in ("board", "manifest")} == {"board": "already", "manifest": "already"}
+    assert {k: v["state"] for k, v in _steps(answer).items() if k in ("board", "manifest")} == {
+        "board": "already",
+        "manifest": "already",
+    }
 
 
 def test_a_board_with_no_columns_answers_a_sentence_naming_project_init(panel, tmp_path):
