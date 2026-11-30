@@ -533,7 +533,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--amber);box-shadow:0 0
   min-height:90px;scrollbar-color:var(--scroll) transparent}
 #boardview .list::-webkit-scrollbar{width:8px}
 #boardview .list::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:var(--radius-full)}
-#boardview .list.over{background:var(--amber-wash);border-radius:var(--radius)}
+#boardview .col.over .list{background:var(--amber-wash);border-radius:var(--radius)}
 /* "read fine — nothing on it": a STATED emptiness, because the alternative reads identically to
    an unreadable board, which is the one confusion the board contract forbids. */
 #boardview .none{font-size:var(--t-xs);color:var(--dim);text-align:center;padding:18px 8px;
@@ -1689,7 +1689,8 @@ function paintFloor(){
   // A REMEDIATION COMMAND arrives backtick-quoted from `gate_reason` (server text) — escape the
   // WHOLE sentence first, then wrap the backticked span, so nothing in it can inject markup.
   let html=esc(line).replace(/`([^`]+)`/g,'<span class="cmd">$1</span>');
-  if(fs.cmd) html+=` <span class="cmd">${esc(fs.cmd)}</span>`;
+  // The sentence may already carry the command it was sent with (#692): said once, not twice.
+  if(fs.cmd && !String(line).includes(fs.cmd)) html+=` <span class="cmd">${esc(fs.cmd)}</span>`;
   if(fs.censusLine) html+=` <span class="sub" style="font-weight:500">${esc(fs.censusLine)}</span>`;
   $("#floorTxt").innerHTML=html;
   paintAlso(fs);
@@ -5576,9 +5577,14 @@ function _bwire(){
     k.addEventListener("click", ()=>boardOpenCard(k.dataset.ref));
     k.addEventListener("keydown", e=>_bkey(e, k.dataset.ref));
   });
-  view.querySelectorAll(".list").forEach(list=>{
+  // THE WHOLE COLUMN, header included (#692): a drop on the header moved nothing when the handler
+  // sat on the body alone.
+  view.querySelectorAll(".col").forEach(list=>{
     list.addEventListener("dragover", e=>{ e.preventDefault(); list.classList.add("over"); });
-    list.addEventListener("dragleave", ()=>list.classList.remove("over"));
+    // Leaving for one of the column's own children is not leaving the column: without this the
+    // highlight flickers off and on as the pointer crosses the header and the cards.
+    list.addEventListener("dragleave", e=>{
+      if(!(e.relatedTarget && list.contains(e.relatedTarget))) list.classList.remove("over"); });
     list.addEventListener("drop", e=>{
       e.preventDefault(); list.classList.remove("over");
       // CLEARED HERE AND NOT ONLY ON `dragend`, because `boardMove` ends by refreshing and the
@@ -6038,7 +6044,18 @@ function _bcontrols(c, where){
         <button class="btn" onclick="${on.close}()">${esc(w.confirm||"Confirm")}</button>
         <button class="btn ghost" onclick="${on.cancel}()">${esc(w.cancel||"Cancel")}</button></div>
     </div>` : "";
-  return `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${edit}
+  // WHAT THE CARD'S JOB IS WAITING FOR, ANSWERED FROM ITS DRAWER (#692, the review of #819).
+  // Never decided from the column: a card in Needs Action may hold a job at the merge gate, one
+  // asking a decision, one waiting for a production approval, a wedged one, or one that ended,
+  // and each takes different answers or none. The drawer finds the card's own item in the
+  // "Needs you" inbox — the server's list, its answers `floor.ladder.answers_offered`'s — and
+  // renders it with the inbox's own `inboxOptions`, so it offers exactly what the home page and
+  // the project page offer for that job, through the same actions, and nothing when nothing waits.
+  const mine = where === "board" ? (inbox||[]).find(it =>
+    it.project === _bd.project && String(it.issue).replace(/^#/,"") === String(c.ref).replace(/^#/,"")) : null;
+  const parked = mine
+    ? `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${inboxOptions(mine)}</div>` : "";
+  return `${parked}<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${edit}
       <button class="btn" onclick="${on.ask}('close')">${esc(w.close||"Close card")}</button>
       ${c.started ? "" : `<button class="btn" onclick="${on.ask}('remove')">${esc(w.remove||"Remove from the board")}</button>`}
     </div>${note}${confirm}${where === "product" ? pvQueueBlock(c) + pvAcceptBlock(c) + pvAdjustBlock(c) : ""}`;

@@ -673,6 +673,10 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
                              f"the {who} round is paused — cards still start, nobody reviews "
                              f"between runs" + (f" ({w['note']})" if w.get("note") else ""),
                              kind="needs", project=project, pinned=True))
+        elif w.get("state") == "not_created" and w.get("command"):
+            out.append(Cause(10, "watcher_dark",
+                             f"the {who} round is not created — `{w['command']}` creates it",
+                             kind="unknown", project=project, pinned=True))
         elif w.get("known") is False:
             out.append(Cause(10, "watcher_dark",
                              f"it could not read whether the {who} round is running",

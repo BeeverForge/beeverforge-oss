@@ -273,6 +273,6 @@ def test_the_floors_drawer_is_unchanged():
     card = {"ref": "7", "readable": True, "state": "open", "started": False,
             "opened_by_product": "", "words": WORDS, "queue": OFFERED}
     got = run(f"return {{html:_bcontrols({json.dumps(card)},'board')}}", "_bcontrols",
-              "pvQueueBlock", stubs="let _bd={ask:null},_pv={ask:null};")
+              "pvQueueBlock", stubs="let _bd={ask:null},_pv={ask:null},inbox=null;")
 
     assert "Queue it" not in got["html"] and "pvQueueSend" not in got["html"], got["html"]

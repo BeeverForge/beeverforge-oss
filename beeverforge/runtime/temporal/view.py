@@ -1122,6 +1122,13 @@ async def intake(client: Client) -> dict:
             state = desc.schedule.state
         except Exception as exc:  # noqa: BLE001 — the panel degrades, it never 500s
             log.warning("could not read the schedule %s (%s)", schedule_id, str(exc)[:120])
+            # A SCHEDULE THAT WAS NEVER CREATED IS NOT AN ENGINE THAT COULD NOT BE READ (#692).
+            # The engine answers `workflow not found for ID: temporal-sys-scheduler:<id>` — it was
+            # asked and it said no. Said apart, with the command that creates the project's rounds.
+            project = _unscheduled_watch_project(schedule_id, exc)
+            if project:
+                return {"known": False, "on": None, "note": "", "state": "not_created",
+                        "command": f"beeverforge act enable -p {project}", **unread}
             return {"known": False, "on": None, "note": "", **unread}
         # THE SWITCH IS THE PART THAT MUST NEVER FAIL; the cadence is the part that is allowed to
         # be unknown. An older Temporal server, and every test double in this suite, exposes
@@ -1147,6 +1154,28 @@ async def intake(client: Client) -> dict:
     # exactly which loop is dark.
     out["watchers"] = {sid: await _one(sid) for sid in _watcher_schedule_ids()}
     return out
+
+
+def _unscheduled_watch_project(schedule_id: str, exc: BaseException) -> str:
+    """The project whose tech-lead round has no schedule, or "" when this is anything else (#692).
+
+    Only the engine's own NOT_FOUND counts, read by its status code and never by the error's text,
+    and not a NOT_FOUND about the NAMESPACE (`actions.catalog._running`'s rule): then the engine is
+    not the one we meant to ask, and creating the rounds would not help. A timeout or a refused
+    connection proves nothing about whether the schedule exists either; all of those stay
+    unreadable."""
+    from temporalio.api.errordetails.v1 import NamespaceNotFoundFailure
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from beeverforge.runtime.temporal.schedule import WATCH_SCHEDULE_PREFIX
+
+    prefix = f"{WATCH_SCHEDULE_PREFIX}-"
+    if (not schedule_id.startswith(prefix) or not isinstance(exc, RPCError)
+            or exc.status != RPCStatusCode.NOT_FOUND):
+        return ""
+    if any(d.Is(NamespaceNotFoundFailure.DESCRIPTOR) for d in exc.grpc_status.details):
+        return ""
+    return schedule_id.removeprefix(prefix)
 
 
 def _cadence(info, spec, unread: dict) -> dict:
