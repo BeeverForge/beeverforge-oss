@@ -857,6 +857,13 @@ def prove(project: str, image: str, p: Probes, *,
         if rc == 0:
             continue
         line = f"{name}: `{cmd}` exited {rc}\n{_tail(out)}"
+        if _cannot_run(rc, out) and not timed_out(rc, out):
+            # #690: SAID AS WHAT IT IS. A gate whose command is not in the box did not fail, it did
+            # not run — the scanner's own verdict was never read, so "FAIL … exited 127" blamed the
+            # wrong party. The name is the one the shell said, as the remedy below reads it.
+            missing = _missing_binary(out) or (cmd.split() or ["?"])[0]
+            line = (f"{name}: could not run: {missing} is not in the box; install it in the box "
+                    f"or remove the gate\n{_tail(out)}")
         if timed_out(rc, out):
             # THE LIMIT IS NAMED IN THE LINE, because the box writes it at the HEAD of the output
             # and `_tail` keeps the end: a long suite stopped at its limit read as a plain
@@ -870,7 +877,8 @@ def prove(project: str, image: str, p: Probes, *,
         # flag says "a finding here should not stop the work"; it cannot say "this image has the
         # tool" when the shell just said it does not. That is the same asymmetry the per-component
         # station below draws, and it is what keeps `advisory: true` from becoming a way to prove
-        # a box that cannot run its own gates.
+        # a box that cannot run its own gates. Since #690 the failure SAYS so (`could not run`,
+        # with its remedy), and the scaffold writes no gate the shipped box cannot run.
         if name in advisory and not _cannot_run(rc, out):
             advisory_gates_failed.append(line)
             continue

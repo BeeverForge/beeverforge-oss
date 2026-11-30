@@ -9056,7 +9056,7 @@ def _the_manifest_step(project, *, local: bool,
     init` run where the checkout is makes the manifest. Without it a missing directory is made."""
     import subprocess
 
-    from beeverforge.onboarding.starter import MANIFEST_TEMPLATE
+    from beeverforge.onboarding.starter import scaffold_manifest
     from beeverforge.util.causes import first_message
 
     name, where = project.name, project.repo_path
@@ -9087,7 +9087,8 @@ def _the_manifest_step(project, *, local: bool,
             return _step("manifest", STEP_ALREADY, f"manifest already exists: {dest}",
                          path=str(dest)), base_branch
         dest.parent.mkdir(parents=True, exist_ok=True)
-        scaffold = MANIFEST_TEMPLATE.replace("base_branch: main", f"base_branch: {base_branch}")
+        scaffold = scaffold_manifest(Path(where).expanduser()).replace(
+            "base_branch: main", f"base_branch: {base_branch}")
         if local:
             # THE SOURCE SAYS WHOSE CONTEXT IT IS: the product module reads the pair from both
             # ends, and on this runtime both are ours to write.
