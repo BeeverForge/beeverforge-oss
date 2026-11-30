@@ -56,10 +56,30 @@ MUTATIONS = [
      "                                      review_input=review_input)"),
     ("a record is not cut at the context's limit",
      _CONTEXT,
-     "    return [d.text for d in _constraint_documents(manifest, repo_path)]",
-     "    return [p.read_text() for p in _md_files(repo_path, manifest.docs.constraints)]"),
+     # re-pinned by hand: the records are now held to the prompt budget before they are answered
+     "    texts = [d.text for i, d in enumerate(documents) if i in kept]",
+     "    texts = [(repo_path / d.path).read_text() for i, d in enumerate(documents)"
+     " if i in kept]"),
     ("the reviewer's records are not the context's records",
      _CONTEXT,
-     "    return [d.text for d in _constraint_documents(manifest, repo_path)]",
-     "    return [d.text for d in _constraint_documents(manifest, repo_path)][:1]"),
+     "    texts = [d.text for i, d in enumerate(documents) if i in kept]",
+     "    texts = [d.text for i, d in enumerate(documents) if i in kept][:1]"),
+
+    ("the records are not held to the budget", "beeverforge/orchestrator/context.py",
+     "        if used + size <= budget:\n",
+     "        if True:\n"),
+
+    ("the oldest record is kept first, so a later one that amends it is the one left out",
+     "beeverforge/orchestrator/context.py",
+     "    for i in _fill_order(documents):\n        size = _size(documents[i].text)\n",
+     "    for i in range(len(documents)):\n        size = _size(documents[i].text)\n"),
+
+    ("a record left out is not named", "beeverforge/orchestrator/context.py",
+     "    if left_out:\n        texts.append(",
+     "    if False:\n        texts.append("),
+
+    ("the operator's budget is not read: every record is kept",
+     "beeverforge/orchestrator/context.py",
+     "    if budget is _THE_OPERATORS:\n        budget = prompt_budget()\n",
+     "    if budget is _THE_OPERATORS:\n        budget = None\n"),
 ]

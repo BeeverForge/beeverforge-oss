@@ -207,3 +207,46 @@ def test_every_review_input_the_job_builds_carries_the_constraints(path, count):
     for call in calls:
         assert "constraints" in {k.arg for k in call.keywords}, (
             f"{path}:{call.lineno} builds a ReviewInput with no constraints")
+
+
+# ── under the operator's prompt budget (ADR-0056) ────────────────────────────────────────────────
+
+def _three_records(where: Path) -> None:
+    (where / "docs" / "adr").mkdir(parents=True)
+    for name in ("0001-old.md", "0002-mid.md", "0003-new.md"):
+        (where / "docs" / "adr" / name).write_text(name[5:8] + " " + "r" * 96)   # 100 bytes each
+
+
+def test_records_beyond_the_budget_are_left_out_newest_kept_and_named(tmp_path):
+    """The issue asks for the records under the same prompt budget as the job's own context; a
+    record left out is named by path, so the reviewer knows it was not shown (#81)."""
+    _three_records(tmp_path)
+
+    texts = review_constraints(_manifest(), tmp_path, budget=250)
+
+    assert [t[:3] for t in texts[:2]] == ["mid", "new"], texts
+    assert "docs/adr/0001-old.md" in texts[-1] and "BEEVERFORGE_PROMPT_BUDGET" in texts[-1]
+    assert not any(t.startswith("old") for t in texts)
+
+
+def test_records_within_the_budget_are_all_kept_and_none_named(tmp_path):
+    _three_records(tmp_path)
+
+    texts = review_constraints(_manifest(), tmp_path, budget=300)
+
+    assert [t[:3] for t in texts] == ["old", "mid", "new"]
+
+
+def test_a_budget_turned_off_keeps_every_record(tmp_path):
+    _three_records(tmp_path)
+
+    assert len(review_constraints(_manifest(), tmp_path, budget=None)) == 3
+
+
+def test_the_default_budget_is_the_operators(tmp_path, monkeypatch):
+    _three_records(tmp_path)
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "150")
+
+    texts = review_constraints(_manifest(), tmp_path)
+
+    assert [t[:3] for t in texts[:1]] == ["new"] and "0002-mid.md" in texts[-1]

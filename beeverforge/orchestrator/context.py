@@ -27,6 +27,8 @@ from beeverforge.adapters.agent.base import (
     AgentContext,
     DocumentFit,
     InlinedDocument,
+    _fill_order,
+    _size,
 )
 from beeverforge.contracts import Manifest, Ticket
 from beeverforge.knowledge import load_agent_knowledge
@@ -466,14 +468,43 @@ def _constraint_documents(manifest: Manifest, repo_path: Path,
     return documents
 
 
-def review_constraints(manifest: Manifest, repo_path: Path) -> list[str]:
+#: `review_constraints`' default: the budget is the operator's, read as the brief reads it.
+_THE_OPERATORS = object()
+
+
+def review_constraints(manifest: Manifest, repo_path: Path, *,
+                       budget: int | None | object = _THE_OPERATORS) -> list[str]:
     """The decision records the reviewer checks the change against (#81, ADR-0001 D-9): the texts
     `build_context` resolves from `docs.constraints`, each cut the same way.
 
     Read from `repo_path` — the base clone the job started from, which is what `build_context`
     reads — and never from the job's own worktree, so a change cannot rewrite the record it is
-    checked against. A project that declares none gets `[]`, and the review prompt it always had."""
-    return [d.text for d in _constraint_documents(manifest, repo_path)]
+    checked against. A project that declares none gets `[]`, and the review prompt it always had.
+
+    UNDER THE OPERATOR'S PROMPT BUDGET (ADR-0056, `BEEVERFORGE_PROMPT_BUDGET`), as the issue asks:
+    records are kept in the order the brief fills them (`_fill_order`: within one source the last
+    first, so a numbered record that amends an earlier one is the one kept), each while the
+    records' bytes still fit, and every one left out is NAMED by path in a last entry, so the
+    reviewer knows a record exists that it was not shown. A budget turned off keeps every record.
+    The brief measures its whole prompt; here the budget bounds the records, the part this adds."""
+    documents = _constraint_documents(manifest, repo_path)
+    if budget is _THE_OPERATORS:
+        budget = prompt_budget()
+    if budget is None:
+        return [d.text for d in documents]
+    kept: set[int] = set()
+    used = 0
+    for i in _fill_order(documents):
+        size = _size(documents[i].text)
+        if used + size <= budget:
+            kept.add(i)
+            used += size
+    texts = [d.text for i, d in enumerate(documents) if i in kept]
+    left_out = [d.path for i, d in enumerate(documents) if i not in kept]
+    if left_out:
+        texts.append(f"Not shown, under the prompt budget ({PROMPT_BUDGET_VARIABLE}): "
+                     + ", ".join(left_out))
+    return texts
 
 
 def build_context(
