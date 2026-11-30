@@ -31,6 +31,7 @@ from beeverforge.adapters.reviewer.base import (
     WRITTEN_ANSWER_RULE,
     ReviewerAdapter,
     ReviewInput,
+    card_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import ReviewResult
@@ -77,6 +78,7 @@ def build_review_prompt(ri: ReviewInput) -> str:
         _INSTRUCTIONS + " " + EVIDENCE_RULE + " " + WRITTEN_ANSWER_RULE,
         f"\n# Ticket {t.id}: {t.title}\n## Objective\n{t.objective}",
         f"\n## Acceptance criteria\n{crits}",
+        *card_sections(t),
     ]
     # A SPLIT CHILD'S PARENT IS CLOSED (#624): what its author wrote beside the objective and the
     # criteria — the Scope the change is judged against — reaches the reviewer only here. The

@@ -28,6 +28,7 @@ from beeverforge.adapters.reviewer.base import (
     WRITTEN_ANSWER_RULE,
     ReviewerAdapter,
     ReviewInput,
+    card_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import ReviewResult
@@ -208,6 +209,7 @@ class ClaudeCodeReviewer(ReviewerAdapter):
             + EVIDENCE_RULE + " " + WRITTEN_ANSWER_RULE,
             f"\n# Ticket {t.id}: {t.title}\n## Objective\n{t.objective}",
             f"\n## Acceptance criteria\n{crits}",
+            *card_sections(t),
         ]
         # See `harness.build_review_prompt`: a split child's parent is closed, and its Scope
         # reaches the reviewer only here (#624).
