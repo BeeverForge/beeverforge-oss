@@ -55,6 +55,20 @@ _ORCHESTRATION_OVERHEAD = 15 * 60  # clone + setup, before the box starts
 LAUNCHER_TIMEOUT = AGENT_TIMEOUT + _BOX_OVERHEAD
 ACTIVITY_CEILING = LAUNCHER_TIMEOUT + _ORCHESTRATION_OVERHEAD
 
+# HOW LONG A RUNNING JOB'S WORKTREE MARKER HOLDS THE REPOSITORY CACHE (#94). It must outlast the
+# longest job the CONFIGURED timeouts let run, which is `ACTIVITY_CEILING`, and that moves with
+# `BEEVERFORGE_AGENT_TIMEOUT`; a fixed day expired under a job whose operator raised the wall past
+# about 23.5 h. A day is the floor, so a crashed job still stops holding after a bounded time, and
+# above it the bound is the ceiling plus a margin for the clock between the marker's write and the
+# activity's start. It lives here, where the timeouts are known: this module imports nothing of
+# ours, so `adapters.gitworktrees` can read it without a cycle.
+JOB_MARKER_MARGIN = 60 * 60
+
+
+def job_marker_max_age(ceiling: int = ACTIVITY_CEILING) -> int:
+    """The larger of a day and `ceiling` plus `JOB_MARKER_MARGIN`, in seconds."""
+    return max(24 * 60 * 60, ceiling + JOB_MARKER_MARGIN)
+
 
 def timed_out(exit_code: int, output: str) -> bool:
     """Whether a sandbox result is our converted timeout (and not a command that happens to exit

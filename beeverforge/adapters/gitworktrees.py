@@ -33,6 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from beeverforge import gitpin
+from beeverforge.adapters.sandbox.timeouts import job_marker_max_age
 
 
 @dataclass(frozen=True)
@@ -97,10 +98,11 @@ JOB_MARKER = "beeverforge-job"
 
 #: How long a marker holds. A job killed without `cleanup` leaves its directory, and git prunes no
 #: tree whose directory is still there, so a marker that held for ever would freeze its key's
-#: served tree for good. A day is longer than the longest job the default timeouts let run
-#: (`sandbox.timeouts.ACTIVITY_CEILING`, 4 h 30 min), and short enough that a crash costs a day of
-#: a stale cache, not a stale cache for ever.
-JOB_MARKER_MAX_AGE = 24 * 60 * 60
+#: served tree for good. It is derived from the configured ceiling (#94): a day, or the longest job
+#: the timeouts let run (`sandbox.timeouts.ACTIVITY_CEILING`, which follows
+#: `BEEVERFORGE_AGENT_TIMEOUT`) plus a margin, whichever is larger. With the defaults that is a
+#: day, and a crash costs a day of a stale cache, not a stale cache for ever.
+JOB_MARKER_MAX_AGE = job_marker_max_age()
 
 #: A PRODUCT TURN'S HOLD, ONE MARKER PER TURN (#92). Two turns of one product share the views'
 #: worktrees, so a single marker would be removed by the first turn to end while the other still

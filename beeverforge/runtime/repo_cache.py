@@ -27,7 +27,8 @@ repository: <root>/<key>/.git/worktrees/<name>`, its push included (82500f9, git
 box marks the worktree it adds (`gitworktrees.mark_as_job`), and a sync that would replace the
 served tree keeps it as it is while a marked worktree still stands on disk, saying so as
 `BEEVERFORGE_CACHE_HELD`. Git deletes the marker with the admin directory on `worktree remove` and
-`prune`, and a marker older than a day (`gitworktrees.JOB_MARKER_MAX_AGE`) stops holding, said as
+`prune`, and a marker older than its bound (`gitworktrees.JOB_MARKER_MAX_AGE`: a day, or the
+configured job ceiling plus a margin when that is longer) stops holding, said as
 `BEEVERFORGE_CACHE_HOLD_EXPIRED`. A held key is served at its old commit until then.
 
 THE CREDENTIAL NEVER RESTS IN THE CHECKOUT. `git clone <url-with-token>` persists that URL in
@@ -415,7 +416,8 @@ class RepoCache:
         and every git command in the job then exited 128, `fatal: not a git repository:
         <root>/<key>/.git/worktrees/<name>`, its push included (82500f9, git 2.43.0). The box
         marks the worktree it adds (`gitworktrees.mark_as_job`); git deletes the marker with the
-        admin directory on `worktree remove` and `prune`; a marker older than a day stops holding.
+        admin directory on `worktree remove` and `prune`; a marker older than its bound
+        stops holding.
 
         UNREADABLE HOLDS (engineering lessons §2): a `.git/worktrees` that cannot be listed may
         hold a job, and the destructive act is the one that waits."""

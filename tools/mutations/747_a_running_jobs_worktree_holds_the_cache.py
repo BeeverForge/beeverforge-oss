@@ -63,7 +63,7 @@ MUTATIONS = [
 
     # M4, M5 — the day
     ("M4 the day is gone: a marker holds for ever", MARKS,
-     "JOB_MARKER_MAX_AGE = 24 * 60 * 60\n",
+     "JOB_MARKER_MAX_AGE = job_marker_max_age()\n",
      "JOB_MARKER_MAX_AGE = 10 ** 12\n", DAY_TEST),
     ("M5 the day compared the wrong way: a young marker is stale and an old one holds", MARKS,
      # re-pinned by #92: each marker is read against its own limit in `_youngest_marker`
