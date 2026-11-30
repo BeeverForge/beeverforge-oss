@@ -46,4 +46,9 @@ MUTATIONS = [
      '                "gate": "", "image": "", "at": ""}\n    with _box_memo_lock:',
      '        read = {"state": "unknown", "detail": "the box could not be read from here",\n'
      '                "gate": "", "image": "", "at": ""}\n    with _box_memo_lock:'),
+
+    ("every reader is handed the remembered verdict itself, so one caller's edit reaches the rest",
+     "beeverforge/api/app.py",
+     "        return copy.deepcopy(held[1])   # every reader its own: a caller's edit never reaches the memo",
+     "        return held[1]"),
 ]

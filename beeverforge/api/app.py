@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import copy
 import json
 import logging
 import os
@@ -1474,7 +1475,7 @@ def _stream_box_health(project) -> dict:
         held = _box_memo.get(project.name)
         forgets = _box_forgets
     if held is not None and now < held[0]:
-        return held[1]
+        return copy.deepcopy(held[1])   # every reader its own: a caller's edit never reaches the memo
     try:
         read = _box_health(project)
     except Exception as exc:  # one project's box must not empty the stream
@@ -1483,7 +1484,7 @@ def _stream_box_health(project) -> dict:
                 "gate": "", "image": "", "at": ""}
     with _box_memo_lock:
         if forgets == _box_forgets:
-            _box_memo[project.name] = (now + _BOX_MEMO_WINDOW_S, read)
+            _box_memo[project.name] = (now + _BOX_MEMO_WINDOW_S, copy.deepcopy(read))
     return read
 
 
@@ -2765,8 +2766,12 @@ async def coordinator_messages() -> list[dict]:
 # with a reason whenever it can.
 
 #: How often the watcher re-reads the store. Two seconds: fast enough that a reply feels immediate
-#: and slow enough that a dozen panels open on a laptop deployment cost nothing measurable. The
-#: read is a small file, not a query.
+#: and slow enough that a dozen panels open on a laptop deployment cost nothing measurable. A tick
+#: reads the registry and the chat store, which are small files, and each project's box health
+#: from the stream's memo (#86): a box is read again (a git sync through the repository cache and
+#: an image or harness check) at most once per `_BOX_MEMO_WINDOW_S`, or on the next tick after this
+#: process proves, registers, edits or toggles that project. It is not a git call per project per
+#: tick, which it was once box health joined the row: 152 git calls and 7 to 21 s on 19 projects.
 _STREAM_TICK = 2.0
 
 

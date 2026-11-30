@@ -5,6 +5,7 @@ for the git and the image check. A proof taken, a project registered, edited or 
 process, makes the next tick read that project again; a project that is gone is not served.
 """
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -179,3 +180,35 @@ def test_a_proof_taken_while_a_read_is_in_flight_is_not_overwritten_by_it(world,
     rows = {p["name"]: p["box"] for p in tick()}
     assert "a" in calls
     assert rows["a"] == {"state": "proven"}
+
+
+def test_a_reader_that_edits_its_row_does_not_change_what_the_next_tick_is_served(monkeypatch):
+    """Each reader gets its own copy of a remembered verdict (the review of #86): a caller that
+    writes into a project's `box` row cannot corrupt the entry for the rest of the window."""
+    reads = []
+
+    def read(project):
+        reads.append(project.name)
+        return {"state": "proven", "detail": "", "gate": "", "image": "", "at": ""}
+
+    monkeypatch.setattr(app_module, "_box_health", read)
+    monkeypatch.setattr(app_module, "_box_clock", lambda: 100.0)
+    project = SimpleNamespace(name="books")
+    first = app_module._stream_box_health(project)       # read, and remembered
+    first["state"] = "edited by the first caller"
+    served = app_module._stream_box_health(project)      # served from the memo
+    served["state"] = "edited by the second caller"
+
+    again = app_module._stream_box_health(project)
+
+    assert again["state"] == "proven", again
+    assert reads == ["books"]
+
+
+def test_the_tick_comment_says_what_a_tick_costs():
+    import inspect
+
+    source = inspect.getsource(app_module)
+    above = source[:source.index("_STREAM_TICK = 2.0")].rsplit("\n\n", 1)[-1]
+    assert "small file, not a query" not in above
+    assert "_BOX_MEMO_WINDOW_S" in above
