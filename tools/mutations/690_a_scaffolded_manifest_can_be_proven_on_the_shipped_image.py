@@ -28,12 +28,9 @@ MUTATIONS = [
      '    test_block = (f"  {note}\\n" if note else "")',
      '    test_block = ""'),
 
-    ("an advisory gate that could not run fails the proof again",
-     "beeverforge/box_prove.py",
-     "        if name in advisory:\n            advisory_gates_failed.append(line)",
-     "        if name in advisory and not _cannot_run(rc, out):\n"
-     "            advisory_gates_failed.append(line)"),
-
+    # RETIRED 2026-11-30: "an advisory gate that could not run fails the proof again" — it does,
+    # by the rule kept from `an_advisory_gate_cannot_hold_a_pickup` (a command the box cannot run
+    # is not advisory), which that plan's exception row holds.
     ("a gate that could not run is said as an exit code, not as could-not-run",
      "beeverforge/box_prove.py",
      "        if _cannot_run(rc, out) and not timed_out(rc, out):",

@@ -94,14 +94,18 @@ def _probes(advisory: frozenset[str]) -> Probes:
     )
 
 
-def test_an_advisory_gate_that_could_not_run_says_so_and_does_not_fail_the_proof():
+def test_an_advisory_gate_that_could_not_run_says_so_and_still_fails_the_proof():
+    """`advisory` says a FINDING should not stop the work; it cannot say the box has the tool when
+    the shell said it does not, so the proof still fails (`test_an_advisory_gate_cannot_hold_a_
+    pickup`'s rule), and since #690 it says what is missing and the remedy, not `FAIL … exited 127`.
+    The scaffold writes no gate the shipped box cannot run, so a fresh project proves."""
     proof = prove("p", "img", _probes(frozenset({"security"})))
 
-    assert proof.ok, [f.message for f in proof.findings if not f.ok and not f.advisory]
-    (said,) = [f for f in proof.findings if f.advisory]
+    assert not proof.ok
+    said = " ".join(f.message for f in proof.findings if not f.ok)
     assert "could not run: semgrep is not in the box; install it in the box or remove the gate" \
-        in said.message
-    assert "FAIL" not in said.message and "exited 127" not in said.message
+        in said, said
+    assert "exited 127" not in said
 
 
 def test_a_required_gate_that_could_not_run_still_fails_the_proof_and_says_so():

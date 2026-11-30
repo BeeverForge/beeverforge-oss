@@ -66,9 +66,9 @@ MUTATIONS += [
 
     ("an advisory gate that ran out of time re-words the blocking failure's remedy beside it",
      SRC,
-     "        if name in advisory:\n"
+     "        if name in advisory and not _cannot_run(rc, out):\n"
      "            advisory_gates_failed.append(line)\n",
-     "        if name in advisory:\n"
+     "        if name in advisory and not _cannot_run(rc, out):\n"
      "            advisory_gates_failed.append(line)\n"
      "            if timed_out(rc, out):\n"
      "                stopped.append(name)\n"),

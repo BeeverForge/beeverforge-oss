@@ -873,11 +873,13 @@ def prove(project: str, image: str, p: Probes, *,
                         "no gate is declared for it, so it ran with the box's own limit")
             line = (f"{name}: `{cmd}` was stopped at its limit of {stopped_at}s "
                     f"(exit {rc}); {raise_it}\n{_tail(out)}")
-        # AN ADVISORY GATE THE BOX COULD NOT RUN DOES NOT HOLD THE PROOF (#690). It is reported
-        # as one that could not run, with its remedy, and a REQUIRED gate in the same state still
-        # fails below: `advisory` says "a finding here should not stop the work", and a scanner
-        # that never ran produced no finding.
-        if name in advisory:
+        # A COMMAND THE BOX CANNOT EXECUTE IS NOT ADVISORY, whatever the project declared. The
+        # flag says "a finding here should not stop the work"; it cannot say "this image has the
+        # tool" when the shell just said it does not. That is the same asymmetry the per-component
+        # station below draws, and it is what keeps `advisory: true` from becoming a way to prove
+        # a box that cannot run its own gates. Since #690 the failure SAYS so (`could not run`,
+        # with its remedy), and the scaffold writes no gate the shipped box cannot run.
+        if name in advisory and not _cannot_run(rc, out):
             advisory_gates_failed.append(line)
             continue
         failed_gates.append(line)
