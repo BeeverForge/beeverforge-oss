@@ -2503,7 +2503,7 @@ def test_a_message_she_reads_closes_only_the_decisions_she_asked_of_its_speaker_
 
     assert still_open() == ["qual banco entra primeiro"]
     [closed] = [x for x in fold(ledger) if x.kind == DECISION and not x.waiting]
-    assert (closed.about, closed.outcome) == (ROOM, "answered")
+    assert (closed.about, closed.outcome) == (ROOM, "replied")
 
 
 # ── the intake ──────────────────────────────────────────────────────────────────────────────────

@@ -468,6 +468,31 @@ def _confirm_reorder(project, entry, *, module, user, lang) -> str:
     return out
 
 
+def _answer_written(project, module, *, place: str, text: str, user: str, channel: str) -> None:
+    """The decisions this write answers become ANSWERED, naming `place` (#687) — the only thing
+    that does. Bookkeeping: a ledger that cannot be written never costs the person their write,
+    and a module that predates the verb is left as it was."""
+    close = getattr(module, "close_decisions_written", None)
+    if close is None:
+        return
+    try:
+        close(place=place, text=text, channel=channel, person=user)
+    except Exception:  # the write is done; this is its record in the ledger
+        log.warning("[%s] could not record where a decision was answered",
+                    getattr(project, "name", "?"), exc_info=True)
+
+
+def _requirement_title(module, number) -> str:
+    """The title of requirement `number` as the module reads it, or "" — which answers no decision:
+    a written answer that cannot be tied to a question is not shown as one's answer."""
+    try:
+        req = module.context().corpus.by_number(int(number))
+        return str(getattr(req, "title", "") or "")
+    except Exception:  # a double, or a product not readable right now
+        log.warning("could not read the title of REQ-%s", number, exc_info=True)
+        return ""
+
+
 def _confirm_accept(project, entry, *, module, user, lang) -> str:
     """the act that creates a promise."""
     # the RAW id, like every other actor this handler passes: `module.accept` re-checks
@@ -479,6 +504,9 @@ def _confirm_accept(project, entry, *, module, user, lang) -> str:
         return _refused(result, lang, project=project)
     from beeverforge.product.voice import accepted
 
+    _answer_written(project, module, place=f"the accepted requirement REQ-{entry['number']:04d}",
+                    text=_requirement_title(module, entry["number"]), user=user,
+                    channel=entry.get("channel", ""))
     cfg = getattr(project, "product", None)
     head = accepted(number=entry["number"], language=lang,
                     agent_name=getattr(cfg, "agent_name", "") or "")
@@ -535,6 +563,8 @@ def _confirm_decision(project, entry, *, module, user, lang) -> str:
         return _refused(result, lang, project=project)
     from beeverforge.product.voice import decision_recorded
 
+    _answer_written(project, module, place=f"the decision register of REQ-{entry['number']:04d}",
+                    text=entry.get("decision", ""), user=user, channel=entry.get("channel", ""))
     cfg = getattr(project, "product", None)
     return decision_recorded(number=entry["number"], existed=result.existed, language=lang,
                              agent_name=getattr(cfg, "agent_name", "") or "")
@@ -679,6 +709,9 @@ def _confirm_fact(project, entry, *, module, user, lang) -> str:
         return _refused(result, lang, project=project)
     from beeverforge.product.voice import fact_noted
 
+    _answer_written(project, module, place=f"the fact `{entry['term']}`",
+                    text=f"{entry['term']} {entry['body']}", user=user,
+                    channel=entry.get("channel", ""))
     return fact_noted(term=entry["term"], language=lang)
 
 

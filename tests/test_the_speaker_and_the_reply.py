@@ -402,7 +402,7 @@ def test_one_person_s_message_does_not_close_another_person_s_decision(table, le
 
     assert asked() == []
     [closed] = [x for x in fold(ledger) if x.kind == DECISION]
-    assert closed.outcome == "answered"
+    assert closed.outcome == "replied"
 
 
 def _open_decisions(ledger) -> list:

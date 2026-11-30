@@ -2479,7 +2479,7 @@ class ProductModule:
         — on a message in its own room. A caller that names nobody closes the old way, too.
         """
         from beeverforge.memory import store as loop_store
-        from beeverforge.memory.ledger import DECISION, close_by_observation, waiting
+        from beeverforge.memory.ledger import DECISION, REPLIED, close_by_observation, waiting
         from beeverforge.product.followup import OWNER
 
         try:
@@ -2498,7 +2498,58 @@ class ProductModule:
         # same decision in one room hold loops that share `(kind, subject, about)`, and a close
         # keyed by that triple over the whole ledger would answer both
         rows = close_by_observation(
-            live, {(DECISION, x.subject, x.about): "answered" for x in live})
+            live, {(DECISION, x.subject, x.about): REPLIED for x in live})
+        if rows:
+            loop_store.write(self.project.name, rows)
+        return len(rows)
+
+    def close_decisions_written(self, *, place: str, text: str, channel: str = "",
+                                person: str = "") -> int:
+        """An answer was WRITTEN DOWN (#687) — the one thing that makes a decision ANSWERED.
+
+        `place` is where: a requirement's decision register, an accepted requirement, a fact. It
+        answers the decisions asked of `person` (their digest; a loop that records nobody, of
+        `channel`'s room) that `text` is about — the question and the written words share at least
+        what `asked.already_asked` calls a lead — and that are still open or were only REPLIED to.
+        A written answer to something else answers nothing: marking it would be the defect again.
+        Appended as a newer row of the same loop, never an edit of the old one."""
+        from dataclasses import replace
+
+        from beeverforge.memory import store as loop_store
+        from beeverforge.memory.ledger import (
+            ANSWERED,
+            ANSWERED_IN,
+            CLOSED,
+            DECISION,
+            decision_ended,
+        )
+        from beeverforge.memory.ledger import fold as fold_loops
+        from beeverforge.product.asked import _plausible, overlap, tokens
+        from beeverforge.product.followup import OWNER
+        from beeverforge.product.speaker import sealed
+
+        place = " ".join(str(place or "").split())[:200]
+        if not place:
+            return 0
+        try:
+            ledger = loop_store.read(self.project.name)
+        except Exception:  # bookkeeping: a ledger that cannot be read answers nothing
+            log.warning("could not read the ledger to record a written answer", exc_info=True)
+            return 0
+        written = tokens(text)
+        rows = []
+        for loop in fold_loops(ledger):
+            if loop.kind != DECISION or loop.owner != OWNER or decision_ended(loop) == ANSWERED:
+                continue
+            scope = _scope_of(loop)
+            theirs = scope["asked_of"] == sealed(person) if scope else loop.about == channel
+            if not theirs:
+                continue
+            asked = str((loop.context or {}).get("asked", "") or "")
+            if not _plausible(*overlap(tokens(asked), written)):
+                continue
+            rows.append(replace(loop, state=CLOSED, outcome=ANSWERED,
+                                context={**(loop.context or {}), ANSWERED_IN: place}))
         if rows:
             loop_store.write(self.project.name, rows)
         return len(rows)

@@ -53,6 +53,13 @@ ACCEPTANCE = "acceptance"
 #: would ever be chased about it. Its own kind is what keeps it out of that rule.
 DECISION = "decision"
 
+#: HOW A DECISION ENDS (#687). `REPLIED`: the person wrote again, which stops the reminder and says
+#: nothing about what was decided — a change of subject, "I do not know". `ANSWERED`: an answer was
+#: WRITTEN DOWN (a requirement's decision row, an accepted requirement, a fact), and the row's
+#: context names where in `ANSWERED_IN`. Rows closed on a reply before this were written `answered`
+#: with no place; the reader (`decision_ended`) reads them as replied and nothing is rewritten.
+REPLIED, ANSWERED, ANSWERED_IN = "replied", "answered", "answered_in"
+
 #: A question the BACKFILL asks about a codebase — a module nothing describes, a stack the map
 #: cannot read, a directory the walk could not open (`onboarding/questions.py`). Its closing
 #: observation is a LATER SURVEY that no longer earns it: the module now has a description, the
@@ -131,6 +138,19 @@ class Loop:
     @property
     def waiting(self) -> bool:
         return self.state in (OPEN, CHASED)
+
+
+def decision_ended(loop: Loop) -> str:
+    """`"open"`, `"replied"` or `"answered"` — how a decision loop stands, as it may be SHOWN.
+
+    `answered` only when the row says where the answer was written; an `answered` outcome with no
+    place is a reply-close from before #687 and reads as replied, as does any other closing. The
+    stored row is never changed: this is the reading."""
+    if loop.waiting:
+        return OPEN
+    if loop.outcome == ANSWERED and (loop.context or {}).get(ANSWERED_IN):
+        return ANSWERED
+    return REPLIED
 
 
 def open_loop(kind: str, subject: str, *, owner: str, ts: str, about: str = "",
