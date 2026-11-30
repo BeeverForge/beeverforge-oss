@@ -19,6 +19,8 @@ import subprocess
 
 import pytest
 
+from beeverforge.adapters.sandbox.worktree import tree_path
+
 
 def _git(where, *args) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True,
@@ -105,7 +107,7 @@ def test_a_branch_that_really_is_gone_still_degrades_to_a_fresh_start(box, repo,
     that is this repository."""
     box.prepare(repo_path=repo, base_branch="main", branch="beeverforge/1",
                 checkout_existing=False, remote_url=str(repo))
-    _git(repo, "worktree", "remove", "--force", str(pathlib.Path(box.root) / "beeverforge-1"))
+    _git(repo, "worktree", "remove", "--force", str(tree_path(box.root, repo, "beeverforge/1")))
     _git(repo, "branch", "-D", "beeverforge/1")
 
     fresh = box.prepare(repo_path=repo, base_branch="main", branch="beeverforge/1",

@@ -5,10 +5,10 @@ orchestrator tests and local debugging without Docker; real jobs run in
 ContainerSandbox. Same Protocol, so the orchestrator is identical against both.
 
 IT WORKS IN THE PERSON'S REPOSITORY, SO IT NEVER REMOVES, PRUNES OR FORCES A WORKTREE IT DID NOT
-CREATE (#623). Its own is exactly `root / <branch>`, compared resolved. A card's branch out in any
-other working tree (a review tree, or the person's own checkout) is refused before anything is
-written, with `BranchHeldElsewhere`, read from `git worktree list --porcelain` and not from git's
-sentence, which changes with git's version and the locale.
+CREATE (#623). Its own is exactly `root / <repository key> / <branch>` (#79), compared resolved.
+A card's branch out in any other working tree (a review tree, or the person's own checkout) is
+refused before anything is written, with `BranchHeldElsewhere`, read from `git worktree list
+--porcelain` and not from git's sentence, which changes with git's version and the locale.
 
 ITS OWN INCLUDES WHAT A RE-RUN FINDS LEFT OF IT (#746): its tree that git has forgotten is
 recognised by the `.git` file naming this repository, its own `worktree add` that was interrupted
@@ -24,6 +24,7 @@ and git removes it with the worktree.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import os
 import re
@@ -468,6 +469,49 @@ def _remove_if_empty(wt: Path) -> None:
         os.rmdir(wt)
     except OSError:
         pass
+
+
+def _repository_key(repo_path) -> str:
+    """One path component naming the repository the box serves (#79): its directory name, for a
+    person to read, and a hash of its resolved path, so two repositories of one name are two keys
+    and one repository is the same key every time. A served cache checkout lives at
+    `<cache>/<key>`, so its path is as stable as the cache's own key."""
+    try:
+        where = str(Path(repo_path).resolve())
+    except (OSError, RuntimeError):
+        where = str(repo_path)
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", Path(where).name).lstrip(".") or "repository"
+    return f"{name}-{hashlib.sha256(os.fsencode(where)).hexdigest()[:16]}"
+
+
+def _this_repositorys_tree(root, repo_path, branch: str) -> Path:
+    """The path `prepare` works the card's branch at: `tree_path`, unless THIS repository's own
+    worktree list shows the branch out at the path an earlier version used, `root / <branch>`.
+
+    A JOB IN FLIGHT ACROSS THE UPGRADE (#79, its own review). Its tree is at the old path and holds
+    the card's branch, so at the new path `_holder` would name it and refuse the card with
+    `BranchHeldElsewhere` until a person removed it. It is this repository's — its own list says so,
+    which another repository's tree at that path never is — so the box goes on working it where
+    it is, exactly as the earlier version would, and the next card's tree is at the new path."""
+    new = tree_path(root, repo_path, branch)
+    old = Path(root) / branch.replace("/", "-")
+    # Read here, not through `_holder`, whose one call per decision the holder's tests count.
+    trees = _working_trees(repo_path)
+    held = None if trees is None else gitworktrees.holder_of(trees, branch)
+    if held is not None and _where(Path(held.path)) == _where(old):
+        log.info("%s is out at %s, where an earlier version put it; working it there", branch, old)
+        return old
+    return new
+
+
+def tree_path(root, repo_path, branch: str) -> Path:
+    """Where the box puts `branch`'s working tree for `repo_path` (#79): `root / <repository key>
+    / <branch>`. THE ONE PLACE A TREE'S PATH IS DERIVED FROM A BRANCH: `prepare` and `prepare_tip`
+    ask it, and the mark (`_add_mark`) and the job's `TMPDIR` sit beside the path it answers. The
+    root is shared by every repository the process serves, so the repository is in the path; a
+    tree an earlier version left at `root / <branch>` is not at this path, so it is neither
+    removed nor taken for this repository's."""
+    return Path(root) / _repository_key(repo_path) / branch.replace("/", "-")
 
 
 def _add_mark(wt: Path) -> Path:
@@ -993,8 +1037,8 @@ class WorktreeSandbox(SandboxAdapter):
         self._repo_root = repo_path
         self._origin = _origin_of(repo_path)
         self._git_dir = _common_dir(repo_path)
-        self.root.mkdir(parents=True, exist_ok=True)
-        wt = self.root / branch.replace("/", "-")
+        wt = _this_repositorys_tree(self.root, repo_path, branch)
+        wt.parent.mkdir(parents=True, exist_ok=True)
         # Re-running the same ticket must start clean, so the box's OWN worktree of this branch
         # goes first — and only that one. "Ours" is exactly `wt`, compared resolved: every other
         # `worktree add` in the package is `--detach`, so this is the only platform worktree that
@@ -1211,8 +1255,8 @@ class WorktreeSandbox(SandboxAdapter):
         self._repo_root = repo_path
         self._origin = _origin_of(repo_path)
         self._git_dir = _common_dir(repo_path)
-        self.root.mkdir(parents=True, exist_ok=True)
-        tip = self.root / branch.replace("/", "-")
+        tip = tree_path(self.root, repo_path, branch)
+        tip.parent.mkdir(parents=True, exist_ok=True)
         trees = self._clear_our_own(repo_path, tip)
         taken = _what_is_at(tip) if trees is not None else None
         if taken is not None:
