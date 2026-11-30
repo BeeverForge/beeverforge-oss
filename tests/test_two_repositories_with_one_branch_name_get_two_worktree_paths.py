@@ -5,11 +5,14 @@ working tree, and neither is refused because the other's stands.
 Before this the path was `root / <branch>`: the second repository's card was refused as
 `path_taken` while the first's tree stood. Every path derived from a branch goes through
 `worktree.tree_path`; a tree an earlier version left at `root / <branch>` is neither deleted nor
-adopted (it is the very thing `path_taken` refuses at the old path, and the new path is free).
+adopted (it is the very thing `path_taken` refuses at the old path, and the new path is free),
+except the one tree this repository's own list has the card's branch out in there: a job in
+flight across the upgrade, worked where it is.
 """
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from beeverforge.adapters.sandbox import worktree as worktree_box
@@ -70,3 +73,38 @@ def test_the_key_names_the_repository_and_is_one_path_component(tmp_path):
     assert ta != tb
     assert ta.parent.parent == tmp_path and ta.name == "beeverforge-28"
     assert ta.parent.name.startswith("app-")
+
+
+def _an_earlier_versions_tree(repo: Path, root: Path) -> Path:
+    """What an earlier version left for a job in flight across the upgrade: the card's branch out
+    in a worktree of `repo` at the old path, `root / <branch>`."""
+    old = root / BRANCH.replace("/", "-")
+    old.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["git", "-C", str(repo), "worktree", "add", "-q", str(old), BRANCH],
+                   capture_output=True, check=True)
+    return old
+
+
+def test_a_job_in_flight_across_the_upgrade_is_worked_where_its_tree_is(tmp_path, git_bed):
+    """Its tree holds the card's branch at the old path; at the new one the card would be refused
+    as held elsewhere until a person removed it (its own review of #79)."""
+    root = tmp_path / "boxes"
+    repo = a_card_repository(git_bed, tmp_path / "app")
+    old = _an_earlier_versions_tree(repo, root)
+
+    ws = WorktreeSandbox(root=root).prepare(repo_path=repo, base_branch="main", branch=BRANCH)
+
+    assert ws.path.resolve() == old.resolve()
+
+
+def test_another_repositorys_tree_at_the_old_path_is_not_worked(tmp_path, git_bed):
+    """The old path is worked only when THIS repository's list has the branch out there."""
+    root = tmp_path / "boxes"
+    one = a_card_repository(git_bed, tmp_path / "one" / "app")
+    two = a_card_repository(git_bed, tmp_path / "two" / "app")
+    old = _an_earlier_versions_tree(one, root)
+
+    ws = WorktreeSandbox(root=root).prepare(repo_path=two, base_branch="main", branch=BRANCH)
+
+    assert ws.path == worktree_box.tree_path(root, two, BRANCH)
+    assert (old / ".git").is_file()

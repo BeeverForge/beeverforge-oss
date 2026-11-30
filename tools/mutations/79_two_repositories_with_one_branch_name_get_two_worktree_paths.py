@@ -11,6 +11,9 @@ THE CLAIMS, each held by a row:
   6. **The mark sits beside the tree it proves**, in the repository's own directory.
   7. **A tree an earlier version left at `root / <branch>` is not at the new path**, so it is
      neither removed nor adopted (the key never answers the old path).
+  8. **A job in flight across the upgrade is worked where its tree is**: this repository's own
+     list has the card's branch out at the old path, so the box works it there instead of
+     refusing the card as held elsewhere; 9. **only then**, never another repository's tree.
 """
 
 TEST = "tests/test_two_repositories_with_one_branch_name_get_two_worktree_paths.py"
@@ -28,8 +31,9 @@ MUTATIONS = [
      "    return f\"{name}-{hashlib.sha256(os.fsencode(where)).hexdigest()[:16]}\"",
      "    return f\"{name}-{os.urandom(8).hex()}\""),
     ("M4 prepare derives the path from the branch itself", BOX,
-     "        wt = tree_path(self.root, repo_path, branch)\n",
-     "        wt = self.root / branch.replace(\"/\", \"-\")\n"),
+     # re-pinned by hand: `prepare` asks `_this_repositorys_tree`, which asks `tree_path`
+     "    new = tree_path(root, repo_path, branch)\n",
+     "    new = Path(root) / branch.replace(\"/\", \"-\")\n"),
     ("M5 prepare_tip derives the path from the branch itself", BOX,
      "        tip = tree_path(self.root, repo_path, branch)\n",
      "        tip = self.root / branch.replace(\"/\", \"-\")\n"),
@@ -40,4 +44,14 @@ MUTATIONS = [
      "    return f\"{name}-{hashlib.sha256(os.fsencode(where)).hexdigest()[:16]}\"",
      "    return \"\"",
      f"{TEST}::test_a_tree_at_the_old_path_is_left_and_not_adopted"),
+
+    ("a job in flight across the upgrade is moved to the new path, where its branch is held",
+     "beeverforge/adapters/sandbox/worktree.py",
+     "    if held is not None and _where(Path(held.path)) == _where(old):\n",
+     "    if False:\n"),
+
+    ("any tree at the old path is worked, another repository's too",
+     "beeverforge/adapters/sandbox/worktree.py",
+     "    if held is not None and _where(Path(held.path)) == _where(old):\n",
+     "    if old.is_dir():\n"),
 ]

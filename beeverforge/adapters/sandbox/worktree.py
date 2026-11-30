@@ -484,6 +484,26 @@ def _repository_key(repo_path) -> str:
     return f"{name}-{hashlib.sha256(os.fsencode(where)).hexdigest()[:16]}"
 
 
+def _this_repositorys_tree(root, repo_path, branch: str) -> Path:
+    """The path `prepare` works the card's branch at: `tree_path`, unless THIS repository's own
+    worktree list shows the branch out at the path an earlier version used, `root / <branch>`.
+
+    A JOB IN FLIGHT ACROSS THE UPGRADE (#79, its own review). Its tree is at the old path and holds
+    the card's branch, so at the new path `_holder` would name it and refuse the card with
+    `BranchHeldElsewhere` until a person removed it. It is this repository's — its own list says so,
+    which another repository's tree at that path never is — so the box goes on working it where
+    it is, exactly as the earlier version would, and the next card's tree is at the new path."""
+    new = tree_path(root, repo_path, branch)
+    old = Path(root) / branch.replace("/", "-")
+    # Read here, not through `_holder`, whose one call per decision the holder's tests count.
+    trees = _working_trees(repo_path)
+    held = None if trees is None else gitworktrees.holder_of(trees, branch)
+    if held is not None and _where(Path(held.path)) == _where(old):
+        log.info("%s is out at %s, where an earlier version put it; working it there", branch, old)
+        return old
+    return new
+
+
 def tree_path(root, repo_path, branch: str) -> Path:
     """Where the box puts `branch`'s working tree for `repo_path` (#79): `root / <repository key>
     / <branch>`. THE ONE PLACE A TREE'S PATH IS DERIVED FROM A BRANCH: `prepare` and `prepare_tip`
@@ -1017,7 +1037,7 @@ class WorktreeSandbox(SandboxAdapter):
         self._repo_root = repo_path
         self._origin = _origin_of(repo_path)
         self._git_dir = _common_dir(repo_path)
-        wt = tree_path(self.root, repo_path, branch)
+        wt = _this_repositorys_tree(self.root, repo_path, branch)
         wt.parent.mkdir(parents=True, exist_ok=True)
         # Re-running the same ticket must start clean, so the box's OWN worktree of this branch
         # goes first — and only that one. "Ours" is exactly `wt`, compared resolved: every other

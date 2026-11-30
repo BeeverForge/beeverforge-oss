@@ -521,3 +521,19 @@ def test_an_interrupted_add_whose_unlock_failed_is_still_the_box_s_own_on_the_ne
         _again(root, slow)
     monkeypatch.undo()
     _assert_started_clean(_again(root, slow), wt, slow, root)
+
+
+def test_a_mark_another_repository_wrote_at_this_path_is_not_this_repository_s(tmp_path):
+    """Since #79 two repositories' adds never share a path, so no re-run meets the other's mark; the
+    mark still names its repository, and a mark at this path naming another one is not ours (an
+    earlier version's shared root, or a directory copied across). Held directly, so the comparison
+    is not decoration (plan 746's row "the mark's repository is not compared")."""
+    ours = Slow(tmp_path / "ours")
+    theirs = Slow(tmp_path / "theirs")
+    wt = ours.tree(tmp_path / "boxes")
+    wt.parent.mkdir(parents=True)
+    their_common = worktree_box._common_dir(theirs.repo)
+    worktree_box._add_mark(wt).write_bytes(worktree_box._mark_bytes(their_common, wt))
+
+    assert not worktree_box._a_mark_of(ours.repo, wt)
+    assert worktree_box._a_mark_of(theirs.repo, wt)
