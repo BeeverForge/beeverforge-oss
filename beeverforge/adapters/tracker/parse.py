@@ -172,6 +172,14 @@ def carried_sections(body: str) -> tuple[str, list[tuple[str, str]]]:
     return "\n".join(preamble).strip(), kept
 
 
+def front_matter_of(body: str) -> dict:
+    """The keys of the YAML fence `body` opens with (#62), as written; `{}` when it has none or
+    it does not parse. What a split child inherits, so `parse_ticket_body` reads the same
+    `base_branch`, `belongs_to`, `depends_on` and `relevant_docs` from it as from its parent."""
+    fm, _md = _split_front_matter(body or "")
+    return fm
+
+
 def section_names(body: str) -> list[str]:
     """The headings a ticket actually carries, AS WRITTEN, in order.
 

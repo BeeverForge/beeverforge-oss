@@ -95,6 +95,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
 )
+from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
     from beeverforge.runtime.boxed_job import BoxConfig
@@ -1344,7 +1345,8 @@ def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
 
 def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
                 carried: tuple[str, list[tuple[str, str]]] = ("", []),
-                limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "") -> str:
+                limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "",
+                front: dict | None = None, after: list[str] | None = None) -> str:
     # The LLM's specific framing moves to the body (the title is deterministic) so the card
     # still shows WHAT this child covers — as a Focus line, plus the full objective/criteria.
     #
@@ -1361,6 +1363,33 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
     # cut: when it leaves no room for the header and the cut line, nothing is carried and the
     # body is the one written before this change — and if it alone exceeds the limit, the create
     # fails as it did then.
+    #
+    # …AND ITS FRONT MATTER (#62). `parse_ticket_body` reads `base_branch`, `belongs_to`,
+    # `depends_on` and `relevant_docs` from the fence, so a child written without one ran on the
+    # default branch, outside its epic, without what the parent waited for. `front` is the parent's
+    # fence, written as it was (any other key too) ahead of everything; the fence is not part of
+    # the budget the carried block is cut to, so it is counted out of `limit` first (never below
+    # zero: a fence that fills the limit leaves the carried block no room, and it is not carried).
+    # `after` is the split's own ordering — the earlier children — MERGED into the parent's
+    # `depends_on`, never replacing it.
+    fence = ""
+    if front:
+        front = dict(front)
+        theirs = front.get("depends_on") or []
+        # ONE REF WRITTEN BARE (`depends_on: '#7'`) IS ONE REF, never its characters.
+        theirs = [theirs] if isinstance(theirs, str) else list(theirs)
+        waits = [*theirs, *(after or [])]
+        if waits:
+            front["depends_on"] = list(dict.fromkeys(waits))
+        fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
+        limit = max(limit - len(fence), 0)
+    return fence + _child_sections(child, parent_ref, order, total, carried=carried, limit=limit,
+                                   parent_url=parent_url, title=title)
+
+
+def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
+                    carried: tuple[str, list[tuple[str, str]]], limit: int, parent_url: str,
+                    title: str) -> str:
     from beeverforge.adapters.tracker.parse import FROM_THE_PARENT
 
     focus = str(child.get("title", "")).strip()
@@ -1588,9 +1617,10 @@ def _do_split(inp: SplitInput) -> str:
     # WHAT EACH CHILD CARRIES OF ITS PARENT (#624), read once: the sections its author wrote beside
     # the objective and the criteria the sizer rewrote, the tracker's own body limit, and the link
     # a cut line points at. `raw == ""` (a double that does not fill it) carries nothing.
-    from beeverforge.adapters.tracker.parse import carried_sections
+    from beeverforge.adapters.tracker.parse import carried_sections, front_matter_of
 
     carried = carried_sections(getattr(parent, "raw", "") or "")
+    front = front_matter_of(getattr(parent, "raw", "") or "")
     limit = getattr(tracker, "body_limit", None) or CARD_BODY_LIMIT
     try:
         parent_url = tracker.ticket_url(parent_ref) or ""
@@ -1638,7 +1668,8 @@ def _do_split(inp: SplitInput) -> str:
         title = _child_title(parent.title, i, parent_ref)
         ref = tracker.find_ticket(title=title) or tracker.create_ticket(
             title=title, body=_child_body(child, parent_ref, i + 1, n, carried=carried,
-                                          limit=limit, parent_url=parent_url, title=title))
+                                          limit=limit, parent_url=parent_url, title=title,
+                                          front=front, after=list(refs)))
         refs.append(ref)
         _link_safe(tracker, parent_ref, ref)  # native parent→child (traceability + decision idem)
         queued = False
