@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 import time
 from datetime import UTC, datetime
@@ -153,3 +154,69 @@ def test_a_bad_deadline_is_warned_about_once_per_wait(read, monkeypatch, caplog)
         asyncio.run(once())
     said = [r.getMessage() for r in caplog.records if "is not a number" in r.getMessage()]
     assert len(said) == 1, said
+
+
+# --- #87: the box reads never fill the loop's default executor ---------------------------------
+
+def _default_workers() -> int:
+    """The loop's default executor size, `ThreadPoolExecutor`'s default: `os.cpu_count()` on 3.12;
+    3.13 uses `os.process_cpu_count()`, which is never larger, so `+ 8` readers still fill it."""
+    return min(32, (os.cpu_count() or 1) + 4)
+
+
+@pytest.fixture
+def budget(monkeypatch):
+    """A budget read that answers at once; the memo and its slot are emptied around the test."""
+    reading.forget_budget()
+    monkeypatch.setattr(reading, "_budget", lambda: {"state": "ok"})
+    yield
+    reading.forget_budget()
+
+
+async def _many_floor_reads_with_the_box_read_held(read, monkeypatch) -> tuple[object, set, list]:
+    """More floor reads than the default executor has workers, the box read held on its thread,
+    and a budget read made among them: `(the budget's floor read, the box read's threads, readers)`.
+    """
+    monkeypatch.setenv("BEEVERFORGE_PROJECTS_DEADLINE", "10")
+    monkeypatch.setenv("BEEVERFORGE_BUDGET_DEADLINE", "1")
+    threads: set[int] = set()
+    inner = read.__call__
+
+    def noting():
+        threads.add(threading.get_ident())
+        return inner()
+
+    monkeypatch.setattr(reading, "_projects", noting)
+    read.holds = True
+    readers = [asyncio.ensure_future(reading.gather(want=("projects",), now=T0))
+               for _ in range(_default_workers() + 8)]
+    for _ in range(100):
+        if read.started.is_set():
+            break
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.05)
+
+    got = await reading.gather(want=("budget",), now=T0)
+    read.release.set()
+    await asyncio.gather(*readers)
+    return got, threads, readers
+
+
+async def test_a_budget_read_due_among_many_floor_reads_is_answered_in_time(
+        read, budget, monkeypatch):
+    """#87: a budget read falling due among more floor reads than the default executor has workers
+    answers — not `unread`. THIS TEST ASSERTS THE BUDGET AND NOTHING ELSE, so plan 87's row (each
+    floor read runs its own box read) can turn it red only by starving the budget read: the
+    executor fills, the budget's `to_thread` queues, and its one-second deadline passes."""
+    got, _threads, _readers = await _many_floor_reads_with_the_box_read_held(read, monkeypatch)
+
+    assert got.budget == {"state": "ok"}, f"the budget read starved: {got.budget}"
+
+
+async def test_many_floor_reads_hold_one_executor_thread_for_their_box_read(
+        read, budget, monkeypatch):
+    """…because the box read they share runs once, on one thread, not one per floor read."""
+    _got, threads, readers = await _many_floor_reads_with_the_box_read_held(read, monkeypatch)
+
+    assert read.calls == 1 and len(threads) == 1, (
+        f"{read.calls} box reads on {len(threads)} threads for {len(readers)} floor reads")
