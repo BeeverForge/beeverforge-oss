@@ -26,6 +26,7 @@ prove nothing. And `TEMPORAL_ADDRESS` is declared in every case because the pool
 from __future__ import annotations
 
 import asyncio
+import traceback
 
 import pytest
 
@@ -297,16 +298,18 @@ async def test_callers_QUEUED_behind_a_failing_connect_SHARE_its_failure(engine,
         raise RuntimeError("the engine did not answer")
 
     monkeypatch.setattr(connection, "connect", refuse)
-    refused = []
+    refused, started = [], []
 
     async def one():
+        started.append(1)
         with pytest.raises(RuntimeError, match="the engine did not answer"):
             await tv.connect()
         refused.append(1)
 
     callers = [asyncio.ensure_future(one()) for _ in range(6)]
-    for _ in range(50):
+    while len(started) < len(callers):      # every caller has run up to its wait on the pool
         await asyncio.sleep(0)
+    await asyncio.sleep(0)
     assert not refused, "a caller returned before the attempt had refused"
     release.set()
     await asyncio.wait_for(asyncio.gather(*callers), timeout=30)
@@ -315,3 +318,203 @@ async def test_callers_QUEUED_behind_a_failing_connect_SHARE_its_failure(engine,
         f"six concurrent callers made {len(calls)} attempts and {len(refused)} got the refusal — a "
         f"failure that is not shared turns an engine outage into a queue every read-side request "
         f"joins")
+
+
+async def test_a_caller_arriving_AFTER_a_failed_attempt_tries_again(engine, monkeypatch):
+    """The other half, and without it the fix above would be a cached failure wearing a new name: a
+    caller that was not present for the failed attempt has no reason to inherit it, which is what
+    lets a recovered engine be picked up without restarting the panel."""
+    calls = []
+
+    async def refuse():
+        calls.append(1)
+        await asyncio.sleep(0)
+        raise RuntimeError("the engine did not answer")
+
+    monkeypatch.setattr(connection, "connect", refuse)
+
+    with pytest.raises(RuntimeError, match="the engine did not answer"):
+        await tv.connect()
+    with pytest.raises(RuntimeError, match="the engine did not answer"):
+        await tv.connect()
+
+    assert len(calls) == 2, (
+        f"a caller arriving after the outage inherited an earlier failure ({len(calls)} attempts "
+        f"for two sequential calls) — the engine is asked again, or a blip outlives itself")
+
+    monkeypatch.setattr(connection, "connect", engine)
+    got = await tv.connect()
+
+    assert isinstance(got, _Sentinel), (
+        f"the engine came back and the pool still answered {got!r} — a shared failure must not "
+        f"outlive the attempt that produced it")
+
+
+# ── 11b. …and the failure it retained is let go once the engine answers ─────────────────────────
+
+async def test_the_retained_failure_is_RELEASED_once_the_engine_ANSWERS(engine, monkeypatch):
+    """The pool keeps the last failure so it can be shared; once a client exists nothing can read
+    it again, because the sharing branch is reachable only while `client is None`.
+
+    MEASURED BY #145's REVIEWER, 2026-09-15: one failed connect followed by a successful one left
+    the entry holding the exception and its 3 traceback frames for the life of the process. One
+    object, so never a leak — which is why this rides here rather than in
+    `test_no_unbounded_growth.py`: it is an exception nothing will read, held with its frames,
+    and the line that drops it costs nothing.
+    """
+    async def refuse():
+        await asyncio.sleep(0)
+        raise RuntimeError("the engine did not answer")
+
+    monkeypatch.setattr(connection, "connect", refuse)
+    with pytest.raises(RuntimeError):
+        await tv.connect()
+
+    entry = next(iter(tv._CLIENTS.values()))
+    assert entry.error is not None, "the failure was not retained, so it cannot have been shared"
+
+    monkeypatch.setattr(connection, "connect", engine)
+    got = await tv.connect()
+
+    assert isinstance(got, _Sentinel), f"the engine came back and the pool answered {got!r}"
+    entry = next(iter(tv._CLIENTS.values()))
+    assert entry.error is None, (
+        f"the engine answered and the entry still holds {entry.error!r} with its traceback — "
+        f"nothing can read it once a client exists, so it is held for the life of the process")
+
+
+# ── 12. …and the one retained exception object does not grow a traceback ───────────────────────
+
+async def test_the_SHARED_failure_does_not_grow_a_traceback(engine, monkeypatch):
+    """The pool retains ONE exception object for the length of an outage, and every waiter it is
+    re-raised to appends a frame to that object's traceback unless the traceback is cleared.
+
+    Measured through this pool on 2026-09-15, counting `traceback.extract_tb` on the retained
+    object after 1 / 10 / 1000 re-raises: a bare `raise entry.error` gives 5 / 23 / 2003 frames and
+    keeps going; `raise entry.error.with_traceback(None)` gives 2 / 2 / 2, message unchanged. This
+    repository has a `tests/test_no_unbounded_growth.py` for exactly this shape — a module-level
+    object that grows with traffic — and an outage is when the growth is fastest.
+
+    IT RAISES THROUGH THE POOL rather than asserting about the source, which is the house rule: a
+    guard that grepped `view.py` for `with_traceback` would be satisfied by this docstring.
+    """
+    async def refuse():
+        await asyncio.sleep(0.02)   # slow enough that everyone queues behind this ONE attempt
+        raise RuntimeError("the engine did not answer")
+
+    monkeypatch.setattr(connection, "connect", refuse)
+
+    async def one():
+        with pytest.raises(RuntimeError):
+            await tv.connect()
+
+    frames = []
+    for waiters in (2, 40):
+        tv.reset_clients()
+        await asyncio.gather(*(one() for _ in range(waiters)))
+        entry = next(iter(tv._CLIENTS.values()))
+        assert entry.error is not None, "the pool kept no failure to share"
+        frames.append(len(traceback.extract_tb(entry.error.__traceback__)))
+        assert str(entry.error) == "the engine did not answer", (
+            f"clearing the traceback changed the message: {str(entry.error)!r}")
+
+    assert frames[0] == frames[1], (
+        f"the retained failure's traceback grew from {frames[0]} to {frames[1]} frames between 2 "
+        f"and 40 waiters — one object, re-raised once per queued caller, growing for as long as "
+        f"the engine is down")
+
+
+# ── 13. a cert rewritten IN PLACE is picked up ─────────────────────────────────────────────────
+
+async def test_a_cert_REWRITTEN_IN_PLACE_is_picked_up(monkeypatch, tmp_path):
+    """`fingerprint()` digests the TLS files' CONTENTS, not their paths, and this is why.
+
+    Before the pool the panel connected on every request, so `_auth()` re-read both files every
+    time; reuse silently dropped that re-read, and a deployment whose cert is rewritten at an
+    unchanged path kept the old cert until the process restarted. The reviewer of #145 measured it
+    on 2026-09-15 by rewriting the file at `TEMPORAL_TLS_CERT` between two `view.connect()` calls,
+    with `Client.connect` faked to record the bytes it was handed:
+
+        da669de:      first b'CERT-BEFORE' | second b'CERT-ROTATED-IN-PLACE'
+        on paths:     first b'CERT-BEFORE' | second b'CERT-BEFORE'
+
+    DRIVEN THROUGH THE REAL `connection.connect`, not the counting fake, because the bytes this
+    asserts on are ones `_auth()` reads — the fake would never touch the files. `Client.connect` is
+    the seam `tests/conftest.py::_no_live_durable_engine` already holds, so faking it here is
+    replacing a refusal with a recorder, not opening a door.
+    """
+    from temporalio.client import Client
+
+    cert, key = tmp_path / "client.pem", tmp_path / "client.key"
+    cert.write_bytes(b"CERT-BEFORE")
+    key.write_bytes(b"KEY")
+    monkeypatch.setenv("TEMPORAL_ADDRESS", "engine.example:7233")
+    monkeypatch.delenv("TEMPORAL_ENDPOINT", raising=False)
+    monkeypatch.delenv("TEMPORAL_API_KEY", raising=False)
+    monkeypatch.setenv("TEMPORAL_TLS_CERT", str(cert))
+    monkeypatch.setenv("TEMPORAL_TLS_KEY", str(key))
+    tv.reset_clients()
+
+    handed = []
+
+    async def record(*_args, **kwargs):
+        await asyncio.sleep(0)
+        handed.append(getattr(kwargs.get("tls"), "client_cert", None))
+        return _Sentinel(len(handed))
+
+    monkeypatch.setattr(Client, "connect", record)
+
+    await tv.connect()
+    cert.write_bytes(b"CERT-ROTATED-IN-PLACE")     # same path, new bytes
+    await tv.connect()
+
+    assert handed == [b"CERT-BEFORE", b"CERT-ROTATED-IN-PLACE"], (
+        f"the cert was rotated in place and the pool handed the engine {handed!r} — a client "
+        f"holding a superseded client certificate until somebody restarts the panel")
+
+
+async def test_an_UNREADABLE_tls_file_does_not_raise_out_of_the_key(engine, monkeypatch, tmp_path):
+    """The honest sentence about a missing cert belongs to `_auth()`, inside the connect attempt
+    where a caller is already degrading — not to a key computation that has nothing to say."""
+    monkeypatch.setenv("TEMPORAL_TLS_CERT", str(tmp_path / "there-is-no-such-file.pem"))
+    monkeypatch.setenv("TEMPORAL_TLS_KEY", str(tmp_path / "nor-this-one.key"))
+
+    address, namespace, digest = connection.fingerprint()   # must not raise
+
+    assert (address, namespace) == ("engine.example:7233", "default")
+    assert digest, "an unreadable TLS file left the key without an auth digest"
+
+
+# ── 14. the pool holds ONE entry, whichever way the target changes ─────────────────────────────
+
+async def test_the_pool_holds_ONE_entry_when_the_target_MOVES(engine, monkeypatch, tmp_path):
+    """`fingerprint()` reads process-wide environment, so a process has exactly one engine target
+    at a time — and a target that CHANGES yields a different key. Keeping the old entry beside the
+    new one retains its client for the life of the process, which is #134's leak again on a
+    deployment's clock. Case 6 above only covers a re-keyed entry under the SAME key (a closed
+    loop); these are the three ways the KEY itself changes, and the cert one is the path the
+    contents digest opens.
+    """
+    cert, key = tmp_path / "client.pem", tmp_path / "client.key"
+    cert.write_bytes(b"CERT-BEFORE")
+    key.write_bytes(b"KEY")
+
+    await tv.connect()
+    monkeypatch.setenv("TEMPORAL_ADDRESS", "moved.example:7233")          # the address moved
+    await tv.connect()
+    monkeypatch.setenv("TEMPORAL_API_KEY", "key-after-the-rotation")      # the credential rotated
+    await tv.connect()
+    monkeypatch.delenv("TEMPORAL_API_KEY")
+    monkeypatch.setenv("TEMPORAL_TLS_CERT", str(cert))
+    monkeypatch.setenv("TEMPORAL_TLS_KEY", str(key))
+    await tv.connect()
+    cert.write_bytes(b"CERT-ROTATED-IN-PLACE")                            # rewritten in place
+    await tv.connect()
+
+    assert engine.calls == 5, (
+        f"five distinct engine targets opened {engine.calls} clients — each of these is a "
+        f"deployment the panel must not keep reading through the previous client")
+    assert len(tv._CLIENTS) == 1, (
+        f"the target changed four times and the pool holds {len(tv._CLIENTS)} entries: "
+        f"{tv._CLIENTS!r} — every stale entry is a retained gRPC client, which is issue #134 "
+        f"arriving through the key instead of through the request")
