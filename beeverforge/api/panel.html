@@ -1689,7 +1689,8 @@ function paintFloor(){
   // A REMEDIATION COMMAND arrives backtick-quoted from `gate_reason` (server text) — escape the
   // WHOLE sentence first, then wrap the backticked span, so nothing in it can inject markup.
   let html=esc(line).replace(/`([^`]+)`/g,'<span class="cmd">$1</span>');
-  if(fs.cmd) html+=` <span class="cmd">${esc(fs.cmd)}</span>`;
+  // The sentence may already carry the command it was sent with (#692): said once, not twice.
+  if(fs.cmd && !String(line).includes(fs.cmd)) html+=` <span class="cmd">${esc(fs.cmd)}</span>`;
   if(fs.censusLine) html+=` <span class="sub" style="font-weight:500">${esc(fs.censusLine)}</span>`;
   $("#floorTxt").innerHTML=html;
   paintAlso(fs);
