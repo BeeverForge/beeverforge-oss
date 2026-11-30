@@ -40,4 +40,14 @@ MUTATIONS = [
      "tests/test_a_scaffolded_manifest_can_be_proven_on_the_shipped_image.py",
      "            words.update(re.findall(r\"[A-Za-z0-9][A-Za-z0-9._+-]*\", run))",
      "            words.update(re.findall(r\"[A-Za-z0-9][A-Za-z0-9._+-]*\", run) + ['semgrep'])"),
+
+    # ── the review of #816 ──
+    ("unittest is run bare wherever the tests are, so a tests/ with no __init__.py runs none",
+     "beeverforge/onboarding/starter.py",
+     "        return (setup, found, \"\") if found else (setup, \"python -m unittest\", _PLACEHOLDER)",
+     "        return setup, \"python -m unittest\", \"\""),
+    ("tests in directories discovery does not reach are said to be reached",
+     "beeverforge/onboarding/starter.py",
+     "        if not reached:\n",
+     "        if False:\n"),
 ]

@@ -9,10 +9,14 @@ install a package it does not have.
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
+import subprocess
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 from beeverforge.box_prove import Probes, prove
@@ -41,7 +45,7 @@ def test_a_stdlib_repository_with_unittest_tests_gets_unittest_and_no_pip_instal
 
     declared = _declared(scaffold_manifest(repo))
 
-    assert declared["validate"]["test"] == "python -m unittest"
+    assert declared["validate"]["test"] == "python -m unittest discover -s tests"
     assert not any("pip install -e" in s for s in declared["setup"] or [])
 
 
@@ -162,3 +166,38 @@ def test_every_command_the_scaffold_writes_is_available_in_the_sandbox_image(tmp
 
 def test_the_image_reading_turns_red_for_a_scanner_the_image_lacks():
     assert "semgrep" not in _image_installs()
+
+
+# ── the command it writes RUNS the tests (the review of #816) ────────────────────────────────────
+
+def _run(repo: Path, command: str) -> subprocess.CompletedProcess:
+    """The scaffolded test command, run in `repo` with this interpreter for `python`."""
+    argv = command.split()
+    assert argv[0] == "python", command
+    return subprocess.run([sys.executable, *argv[1:]], cwd=repo, capture_output=True, text=True,
+                          timeout=60, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
+
+
+@pytest.mark.parametrize("files", [
+    {"tests/test_a.py": _UNITTEST_TEST},                                   # no __init__.py
+    {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST},          # a package
+    {"test_a.py": _UNITTEST_TEST},                                         # at the root
+])
+def test_the_scaffolded_unittest_command_runs_the_tests(tmp_path, files):
+    """Bare `python -m unittest` found nothing in a `tests/` with no `__init__.py`, and the proof
+    failed with exit 5 (no tests ran) on the issue's own repository."""
+    repo = _repo(tmp_path, files)
+    command = _declared(scaffold_manifest(repo))["validate"]["test"]
+
+    done = _run(repo, command)
+
+    assert done.returncode == 0, (command, done.stderr[-600:])
+    assert "Ran 1 test" in done.stderr, (command, done.stderr[-600:])
+
+
+def test_tests_in_two_directories_discovery_does_not_reach_are_a_placeholder(tmp_path):
+    repo = _repo(tmp_path, {"tests/test_a.py": _UNITTEST_TEST, "checks/test_b.py": _UNITTEST_TEST})
+
+    text = scaffold_manifest(repo)
+
+    assert "placeholder" in text.lower(), text

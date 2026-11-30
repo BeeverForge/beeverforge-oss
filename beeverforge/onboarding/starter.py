@@ -84,6 +84,30 @@ def _read(path: Path) -> str:
         return ""
 
 
+def _unittest_discovery(root: Path) -> str:
+    """The `unittest` command that DISCOVERS this repository's tests, or "" when one cannot be told
+    (#690, the review of #816). Bare `python -m unittest` starts at the root and enters only
+    directories with an `__init__.py` (3.11 dropped namespace-package discovery), so tests under a
+    `tests/` that has none were never found and the proof failed with exit 5 (no tests ran):
+    tests at the root, or in directories discovery reaches, keep the bare command; tests in ONE
+    directory it does not reach are started there (`discover -s <dir>`); anything else is a
+    guess."""
+    unreached: set[str] = set()
+    for path in _test_files(root):
+        parts = path.relative_to(root).parts
+        if len(parts) == 1:
+            continue
+        reached = all((root.joinpath(*parts[:i]) / "__init__.py").is_file()
+                      for i in range(1, len(parts)))
+        if not reached:
+            unreached.add(parts[0] if len(parts) == 2 else "/".join(parts[:-1]))
+    if not unreached:
+        return "python -m unittest"
+    if len(unreached) == 1:
+        return f"python -m unittest discover -s {next(iter(unreached))}"
+    return ""
+
+
 def _pytest_configured(root: Path) -> bool:
     if any((root / n).is_file() for n in ("pytest.ini", "conftest.py", "tests/conftest.py")):
         return True
@@ -105,7 +129,8 @@ def _commands(root: Path | None) -> tuple[list[str], str, str]:
     imports_unittest = any("import unittest" in t or "from unittest" in t for t in tests)
     imports_pytest = any("import pytest" in t or "from pytest" in t for t in tests)
     if imports_unittest and not imports_pytest and not _pytest_configured(root):
-        return setup, "python -m unittest", ""
+        found = _unittest_discovery(root)
+        return (setup, found, "") if found else (setup, "python -m unittest", _PLACEHOLDER)
     if (imports_pytest or _pytest_configured(root)) and setup:
         return setup, "pytest -q", ""
     if has_pyproject:
