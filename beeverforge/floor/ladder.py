@@ -92,6 +92,9 @@ class FloorInputs:
     connected: bool | None = None             # could the engine be reached at all
     engine_error: str = ""                    # raw, for a detail line — never a headline
     engine_address: str = ""
+    #: `projects` is None because the box read did not return within its deadline (#85), not
+    #: because the registry could not be read: the ladder says which.
+    projects_timed_out: bool = False
     now: datetime | None = None               # injected so a test states a moment
     #: HOW MANY JOBS THE DEPLOYMENT RUNS AT ONCE — `max_concurrent_jobs()`, the number the poller
     #: subtracts the running jobs from (#660). A setting, not an engine read, so `None` is "the
@@ -626,7 +629,9 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     if ev["verdict"] == "no-interval":
         unread.append("how often the poller ticks, so it cannot say whether it is late")
     if inputs.projects is None:
-        unread.append("which projects exist and whether their boxes are proven")
+        unread.append("which projects exist, because their boxes could not be read in time"
+                      if inputs.projects_timed_out else
+                      "which projects exist and whether their boxes are proven")
     # THE INBOX IS NOT A SEPARATE FACT — it is a RENDERING of the same job rows, with executable
     # options attached. So a missing inbox only leaves us blind when the jobs are missing too;
     # with them in hand the engine's own `attention` flag answers the same question, and calling
