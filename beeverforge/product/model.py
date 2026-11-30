@@ -149,7 +149,8 @@ EXCLUDED: tuple[Exclusion, ...] = (
     Exclusion(
         what="an operator's controls — a command to type on the host, the buttons a screen "
              "draws, whether a page may merge by itself, how often a page may re-read the board, "
-             "and a card's close, remove and resume controls: their words, and whether each is offered",
+             "and a card's close, remove and resume controls: their words, and whether each "
+             "is offered",
         why="a screen's wiring, not a fact about the product: the role never hands a client an "
             "operator's command, and the fact behind each control (the cause, the gate, the "
             "state) is carried in its own field — a card's column and state are, and whether it "
