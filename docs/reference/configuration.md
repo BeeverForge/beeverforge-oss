@@ -269,16 +269,27 @@ cannot parse otherwise — an `ORDER BY` inside it — is answered `400`
 empty, the pickup queue picks up nothing, and the warning names the `scope_jql` it searched with.
 A condition that parses but selects nothing is an empty queue, and nothing says so yet.
 
-**The factory's own new tickets must match the scope.** Its create writes only the project, the
-summary, the description and the issue type, so a split's children, the product role's cards and
-an impediment it files carry no label of yours. Outside the scope, the poller never picks them up,
-the panel and the product role do not see them, and the search for an earlier filing does not
-find them, so each retry files another. Scope by something every new issue of this project
-receives on create — a label or a component that a Jira automation rule sets on each issue the
-project's own account creates (one `email` and `token_env` per project, so the rule can tell them
-apart) — rather than by a label nobody writes. This is the Jira counterpart of
-the team area paths an Azure Boards board reads (`docs/setup/azure-devops.md`); there, what the
-factory creates is put in the area, so it stays inside what it reads.
+**The factory's own new tickets land inside the scope with `scope_labels` and `scope_component`.**
+Its create writes the project, the summary, the description and the issue type, and nothing the
+scope selects — so a split's children, the product role's cards and an impediment it files would
+carry no label of yours, and outside the scope the poller never picks them up, the panel and the
+product role do not see them, and the search for an earlier filing does not find them, so each
+retry files another. Two tracker options say what a created ticket carries:
+
+```yaml
+scope_jql: 'labels = "bf-api"'
+scope_labels: '["bf-api"]'     # a JSON list of labels, written to `fields.labels` on create
+scope_component: "API"         # a component, written to `fields.components` on create
+```
+
+Declare the ones your `scope_jql` selects by: `scope_labels` for a label scope, `scope_component`
+for a component scope. Options are strings, so the labels are a JSON list, single-quoted in YAML.
+A value that is not a list of non-empty strings is refused when the tracker is built, naming the
+option. Unset, the create is what it was, and `beeverforge doctor` says in one line that a project
+declares `scope_jql` without either option. This is the Jira counterpart of the area path an Azure
+Boards create writes (`docs/setup/azure-devops.md`). A scope that selects by something else — a
+field a Jira automation rule sets, say — still needs that rule, since the factory writes only
+labels and a component.
 
 **The queue needs a status of its own.** Jira creates a new issue in its workflow's first status,
 and its create cannot be told another — so where `todo` names that status (`To Do`, `A Fazer`, on

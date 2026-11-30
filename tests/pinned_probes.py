@@ -184,6 +184,9 @@ GREEN_ANSWERS: dict[str, Any] = {
     # nothing here reads this machine's home, environment or add-ons. A test about an upgraded
     # deployment names what it still uses.
     "former_names": lambda checkout: [],
+    # No Jira scope without a create-side option (#105), so no `jira_scope_create` line. A test
+    # about that line names its own sentence.
+    "jira_scope_create": lambda: "",
 }
 
 

@@ -137,6 +137,12 @@ def _jira(project, **kw):
         # whole Jira project, as before. Single-quoted in YAML, because JQL quotes with `"`.
         #   scope_jql: 'labels = "bf-api"'
         scope_jql=options.get("scope_jql", ""),
+        # …and what a ticket the factory CREATES carries to land inside that slice (#105): labels
+        # as a JSON list, and a component. Unset, the create is what it was.
+        #   scope_labels: '["bf-api"]'
+        #   scope_component: "API"
+        scope_labels=options.get("scope_labels"),
+        scope_component=options.get("scope_component", ""),
         # for the one note the row writes in its own name — see `JiraTracker.language`
         language=getattr(project, "language", None),
     )
