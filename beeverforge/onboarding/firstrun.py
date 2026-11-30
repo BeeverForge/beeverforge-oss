@@ -420,6 +420,32 @@ def _ok(name: str, message: str, *, on: str, **kw) -> Stage:
     return Stage(name=name, ok=True, message=message, measured_on=on, **kw)
 
 
+#: How much of an error's text a stage's message keeps. Past it the MIDDLE is cut (#704): a long
+#: path leads many errors and git's reason ends them, so cutting the end kept the path and lost
+#: the cause.
+CAUSE_LIMIT = 300
+_CAUSE_HEAD = 100
+
+
+def _cause(exc: BaseException) -> str:
+    """An error's text, bounded to `CAUSE_LIMIT` characters by cutting its middle — the head says
+    what was being done and the tail says why it failed."""
+    text = str(exc)
+    if len(text) <= CAUSE_LIMIT:
+        return text
+    marker = " … "
+    tail = CAUSE_LIMIT - _CAUSE_HEAD - len(marker)
+    return text[:_CAUSE_HEAD] + marker + text[-tail:]
+
+
+def _remedy_for(exc: BaseException, own: str) -> str:
+    """The remedy the error itself carries (a `gitowner.Refused`, or any exception with a non-empty
+    `remedy`), else the rehearsal's `own`, which names a leftover container, an image, a daemon or
+    a remote box and fits none of a git refusal."""
+    carried = getattr(exc, "remedy", "")
+    return carried if isinstance(carried, str) and carried.strip() else own
+
+
 def _fail(name: str, message: str, remedy: str, *, on: str, **kw) -> Stage:
     """A failing station, and `remedy` is positional and required — `readiness._fail`'s rule.
 
@@ -851,11 +877,12 @@ class _Runner:
             # box that cannot be built at all. A guard placed before it would answer the remote box
             # with a sentence about images and lose the only accurate thing said about fargate.
             self.finish(_fail(
-                "workspace", f"the {kind} box could not be started: {str(exc)[:300]}",
-                "this is the box itself, before any of your commands ran — a leftover container "
-                "from a crashed run, an image that cannot keep alive, a daemon that refused, or a "
-                "box kind this process cannot drive directly (a remote one). `docker ps -a` and "
-                f"remove anything named {self.rehearsal_box_prefix()}*",
+                "workspace", f"the {kind} box could not be started: {_cause(exc)}",
+                _remedy_for(exc,
+                    "this is the box itself, before any of your commands ran — a leftover "
+                    "container from a crashed run, an image that cannot keep alive, a daemon that "
+                    "refused, or a box kind this process cannot drive directly (a remote one). "
+                    f"`docker ps -a` and remove anything named {self.rehearsal_box_prefix()}*"),
                 on=self.on), started)
             return False
         if refusal := _box_cannot_answer_this_question(kind):
@@ -873,11 +900,12 @@ class _Runner:
             )
         except Exception as exc:  # noqa: BLE001 — an unstartable workspace IS the finding
             self.finish(_fail(
-                "workspace", f"the {kind} box could not make a workspace: {str(exc)[:300]}",
-                "this is the clone itself, before any of your commands ran — an unreadable "
-                "repository path, a base branch that does not exist in it, or a daemon that "
-                f"refused. `docker ps -a` and remove anything named "
-                f"{self.rehearsal_box_prefix()}*",
+                "workspace", f"the {kind} box could not make a workspace: {_cause(exc)}",
+                _remedy_for(exc,
+                    "this is the clone itself, before any of your commands ran — an unreadable "
+                    "repository path, a base branch that does not exist in it, or a daemon that "
+                    f"refused. `docker ps -a` and remove anything named "
+                    f"{self.rehearsal_box_prefix()}*"),
                 on=self.on), started)
             return False
         if not self._owns_its_checkout(started):
@@ -1091,7 +1119,7 @@ class _Runner:
                               on=self.on), started)
             return False
         except Exception as exc:  # noqa: BLE001
-            self.finish(_fail("agent", f"the executor raised: {str(exc)[:300]}",
+            self.finish(_fail("agent", f"the executor raised: {_cause(exc)}",
                               "this is the harness itself, not your code — check the box's "
                               "harness binary and auth route (`beeverforge box prove` covers "
                               "both)",
@@ -1267,7 +1295,7 @@ class _Runner:
         try:
             results = JobRunner._run_validations(host, self.workspace, self.touched, self.ticket)
         except Exception as exc:  # noqa: BLE001
-            self.finish(_fail("gates", f"the gate loop raised: {str(exc)[:300]}",
+            self.finish(_fail("gates", f"the gate loop raised: {_cause(exc)}",
                               "this is the platform's own validation runner, not your commands — "
                               "the raw error above is the thing to read",
                               on=self.on), started)
@@ -1342,7 +1370,7 @@ class _Runner:
         try:
             records = records_for(self.p.manifest(), self.p.repo_path(), bare)
         except ReviewRecordsUnreadable as exc:
-            self.finish(_fail("review", str(exc)[:300],
+            self.finish(_fail("review", _cause(exc),
                               "check the paths `docs.constraints` names and the value of "
                               "BEEVERFORGE_PROMPT_BUDGET", on=self.on), started)
             return False
@@ -1354,7 +1382,7 @@ class _Runner:
                     constraints=records),
             )
         except Exception as exc:  # noqa: BLE001
-            self.finish(_fail("review", f"the reviewer raised: {str(exc)[:300]}",
+            self.finish(_fail("review", f"the reviewer raised: {_cause(exc)}",
                               "the reviewer is its own harness pass — check its auth route and "
                               "the harness binary in the box",
                               on=self.on), started)
