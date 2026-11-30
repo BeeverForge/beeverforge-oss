@@ -533,7 +533,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--amber);box-shadow:0 0
   min-height:90px;scrollbar-color:var(--scroll) transparent}
 #boardview .list::-webkit-scrollbar{width:8px}
 #boardview .list::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:var(--radius-full)}
-#boardview .list.over{background:var(--amber-wash);border-radius:var(--radius)}
+#boardview .col.over .list{background:var(--amber-wash);border-radius:var(--radius)}
 /* "read fine — nothing on it": a STATED emptiness, because the alternative reads identically to
    an unreadable board, which is the one confusion the board contract forbids. */
 #boardview .none{font-size:var(--t-xs);color:var(--dim);text-align:center;padding:18px 8px;
@@ -5577,7 +5577,9 @@ function _bwire(){
     k.addEventListener("click", ()=>boardOpenCard(k.dataset.ref));
     k.addEventListener("keydown", e=>_bkey(e, k.dataset.ref));
   });
-  view.querySelectorAll(".list").forEach(list=>{
+  // THE WHOLE COLUMN, header included (#692): a drop on the header moved nothing when the handler
+  // sat on the body alone.
+  view.querySelectorAll(".col").forEach(list=>{
     list.addEventListener("dragover", e=>{ e.preventDefault(); list.classList.add("over"); });
     list.addEventListener("dragleave", ()=>list.classList.remove("over"));
     list.addEventListener("drop", e=>{
