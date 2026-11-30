@@ -446,7 +446,7 @@ Put your root certificate in `docker/extra-ca/` and build normally:
 
 ```bash
 cp /path/to/your-corporate-root.crt docker/extra-ca/
-docker compose --env-file .env.compose up -d --build
+docker compose --env-file .env.compose --profile build up -d --build
 ```
 
 Every image that fetches copies what it finds there into the system trust store and points `npm`
@@ -486,7 +486,7 @@ The compose stack runs the durable engine, its database, the worker and the pane
 own container:
 
 ```bash
-docker compose --env-file .env.compose up -d --build
+docker compose --env-file .env.compose --profile build up -d --build
 ```
 
 The worker and the panel run as root there, so where a local-forge project's repository belongs to

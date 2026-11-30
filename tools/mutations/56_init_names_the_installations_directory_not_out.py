@@ -52,10 +52,10 @@ MUTATIONS = [
 
     # the closing line (the issue's comment of 2026-10-18)
     ("the closing line names the file from the container's working directory again", CLI,
-     '        return f"`docker compose --env-file {_named_as_passed(out)} up -d{build}`"\n'
+     '        return f"`docker compose --env-file {_named_as_passed(out)}{profile} up -d{build}`"\n'
      '    host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()\n',
-     '        return f"`docker compose --env-file {_named_as_passed(out)} up -d{build}`"\n'
-     '    return f"`docker compose --env-file {_named_as_passed(out)} up -d{build}`"\n'
+     '        return f"`docker compose --env-file {_named_as_passed(out)}{profile} up -d{build}`"\n'
+     '    return f"`docker compose --env-file {_named_as_passed(out)}{profile} up -d{build}`"\n'
      '    host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()\n'),
 
     ("the closing line never names the host directory it was given", CLI,

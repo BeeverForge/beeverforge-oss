@@ -1726,7 +1726,7 @@ function paintBuildSplit(){
     +`Replace ALL of them, with no service name after it. An installation from published images: `
     +`<code>docker compose --env-file .env.compose pull</code>, then `
     +`<code>docker compose --env-file .env.compose up -d</code>. A checkout, to rebuild from its own `
-    +`source: <code>docker compose --env-file .env.compose up -d --build</code>. Then reload.`;
+    +`source: <code>docker compose --env-file .env.compose --profile build up -d --build</code>. Then reload.`;
 }
 
 function applyEngine(){
@@ -4041,7 +4041,7 @@ async function loadCockpit(name){
           <code>docker compose --env-file .env.compose pull</code>, then
           <code>docker compose --env-file .env.compose up -d</code> (a release carries the new
           prompts); a checkout rebuilds from its own source with
-          <code>docker compose --env-file .env.compose up -d --build</code>.</dd>
+          <code>docker compose --env-file .env.compose --profile build up -d --build</code>.</dd>
         <dt>harness &amp; auth</dt><dd>the harness is the project's registry entry
           (<code>beeverforge project add … --harness</code>, or <code>harness:</code> in the
           registry); the route and its credential come from the deployment's environment

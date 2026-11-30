@@ -460,7 +460,8 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
                          cmd="docker compose --env-file .env.compose pull && "
                              "docker compose --env-file .env.compose up -d",
                          detail="from a checkout, rebuild from its own source instead: "
-                                "docker compose --env-file .env.compose up -d --build"))
+                                "docker compose --env-file .env.compose "
+                                "--profile build up -d --build"))
 
     # ── 3. the engine is not answering ──────────────────────────────────────────────────────────
     if inputs.connected is False:
