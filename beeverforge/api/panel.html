@@ -584,6 +584,11 @@ input:focus,select:focus,textarea:focus{border-color:var(--amber);box-shadow:0 0
 #boardview .cm .au{font-size:var(--t-xs);font-weight:700}
 #boardview .cm .ts{font-family:var(--mono);font-size:var(--t-xs);color:var(--dim);margin-left:auto}
 #boardview .cm .md{font-size:var(--t-sm);line-height:1.6;white-space:pre-wrap;word-break:break-word}
+#boardview .cm .mdr{white-space:normal}
+#boardview .mdr :is(h1,h2,h3,h4){margin:12px 0 6px;font-size:var(--t-sm);font-weight:600}
+#boardview .mdr p,#boardview .mdr ul,#boardview .mdr ol{margin:0 0 8px}
+#boardview .mdr pre{margin:0 0 8px;overflow:auto;white-space:pre}
+#boardview .mdr blockquote{margin:0 0 8px;padding-left:10px;border-left:2px solid var(--line)}
 #boardview .cm.bot .au{color:var(--amber)}
 #boardview .avatar{width:22px;height:22px;border-radius:50%;background:var(--avatar-a);
   color:var(--avatar-txt);font-size:var(--t-xs);font-weight:700;display:grid;place-items:center;
@@ -6061,6 +6066,79 @@ function _bthread(c){
     </div>`).join("");
 }
 
+// ── a pull request's description, as Markdown (#691) ────────────────────────────────────────
+//
+// A FIXED SUBSET, written here because the panel takes no dependency and loads nothing from a
+// CDN. Every piece of text goes through `esc` BEFORE any markup is made from it, so nothing in a
+// description becomes an element; the markup below is only what this code writes. A link is made
+// only for an `http(s)://` target; images, raw HTML, alerts and math are never rendered, their
+// source stays visible as the escaped text it is.
+function mdInline(raw){
+  const kept=[];
+  const keep=h=>"\u0000"+(kept.push(h)-1)+"\u0000";
+  const emph=t=>t.replace(/\*\*(?=\S)([^*\n]+?)\*\*/g,"<b>$1</b>").replace(/\*(?=\S)([^*\n]+?)\*/g,"<i>$1</i>");
+  // `&#8203;` IS GITHUB'S, NOT THE READER'S (#691, the review of #817): the platform writes an
+  // agent's `$` as `&#8203;\$` so GitHub renders no math; here the entity is dropped and the
+  // escaped `$` that follows reads as `$`.
+  let t=esc(String(raw).replace(/\u0000/g,"").replace(/&#8203;/g,""));
+  t=t.replace(/\\(&(?:amp|lt|gt|quot|#39);|[\\`*_{}\[\]()#+\-.!|~^$])|`([^`\n]+)`|(!\[[^\]\n]*\]\([^)\n]*\))|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    (m,lit,code,img,label,url)=>{
+      if(lit) return keep(lit);
+      if(code) return keep("<code>"+code+"</code>");
+      if(img) return keep(img);
+      return keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">${emph(label)}</a>`)});
+  t=emph(t);
+  const back=s=>s.replace(/\u0000(\d+)\u0000/g,(m,i)=>back(kept[+i]));
+  return back(t);
+}
+
+function mdRender(src){
+  const lines=String(src==null?"":src).split(/\r?\n/);
+  const out=[];
+  let prose=[], list=null, i=0;
+  const flush=()=>{
+    if(prose.length){ out.push("<p>"+mdInline(prose.join(" "))+"</p>"); prose=[]; }
+    if(list){ out.push(`<${list.tag}>`+list.items.map(x=>"<li>"+mdInline(x)+"</li>").join("")+`</${list.tag}>`); list=null; }
+  };
+  while(i<lines.length){
+    const line=lines[i++];
+    const fence=line.match(/^\s*(```|~~~)/);
+    if(fence){
+      flush();
+      const body=[];
+      while(i<lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
+      i++;
+      out.push("<pre><code>"+esc(body.join("\n"))+"</code></pre>");
+      continue;
+    }
+    // A QUOTE IS ITS OWN BLOCK (the review of #817): the agent's account is written as `> ` rows,
+    // an empty one as `>`, and read as prose they ran into one paragraph with every `>` showing.
+    // Consecutive quote rows are rendered as what they hold, inside one <blockquote>.
+    if(/^\s*>/.test(line)){
+      flush();
+      const quoted=[line.replace(/^\s*> ?/,"")];
+      while(i<lines.length && /^\s*>/.test(lines[i])) quoted.push(lines[i++].replace(/^\s*> ?/,""));
+      out.push("<blockquote>"+mdRender(quoted.join("\n"))+"</blockquote>");
+      continue;
+    }
+    const head=line.match(/^(#{1,4})\s+(.*?)\s*#*\s*$/);
+    if(head){ flush(); out.push(`<h${head[1].length}>`+mdInline(head[2])+`</h${head[1].length}>`); continue; }
+    const item=line.match(/^\s*([-*]|\d+\.)\s+(.*)$/);
+    if(item){
+      const tag=/\d/.test(item[1])?"ol":"ul";
+      if(prose.length || (list && list.tag!==tag)) flush();
+      if(!list) list={tag:tag,items:[]};
+      list.items.push(item[2]);
+      continue;
+    }
+    if(!line.trim()){ flush(); continue; }
+    if(list) flush();
+    prose.push(line.trim());
+  }
+  flush();
+  return out.join("");
+}
+
 // ── one pull request ─────────────────────────────────────────────────────────────────────────
 //
 // THE SAME DRAWER, because a pull request is read one at a time exactly as a card is, and a
@@ -6110,9 +6188,9 @@ function paintPR(){
           These are the forge's own words, not this platform's summary of them. Clear what they
           name and answer the gate again.</p></div>` : ""}
       <div><div class="sechead">Description</div>
-        <div class="cm"><div class="md">${p.body === null
+        <div class="cm"><div class="md mdr">${p.body === null
           ? "<i>the description could not be read — not the same as one nobody wrote</i>"
-          : (esc(p.body||"") || "<i>nothing written</i>")}</div></div>
+          : (mdRender(p.body||"") || "<i>nothing written</i>")}</div></div>
       </div>
       <div><div class="sechead">Review</div>${_bevents(p)}</div>
       <div><div class="sechead">Change</div>${diff}</div>
