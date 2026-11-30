@@ -212,3 +212,27 @@ def test_the_tick_comment_says_what_a_tick_costs():
     above = source[:source.index("_STREAM_TICK = 2.0")].rsplit("\n\n", 1)[-1]
     assert "small file, not a query" not in above
     assert "_BOX_MEMO_WINDOW_S" in above
+
+
+def test_an_unknown_the_box_read_returns_is_asked_again_on_the_next_tick(monkeypatch):
+    """Not only a read that raises: a `state: unknown` that `health` returns (a transient git or
+    cache failure) is not kept for the window (the review of #800)."""
+    reads = []
+
+    def read(project):
+        reads.append(project.name)
+        return {"state": "unknown", "detail": "git failed", "gate": "", "image": "", "at": ""}
+
+    monkeypatch.setattr(app_module, "_box_health", read)
+    monkeypatch.setattr(app_module, "_box_clock", lambda: 100.0)
+    project = SimpleNamespace(name="books")
+
+    app_module._stream_box_health(project)
+    app_module._stream_box_health(project)
+
+    assert reads == ["books", "books"]
+
+
+def test_the_memo_starts_empty_in_every_test():
+    """conftest empties it: a previous test's verdict is never served to this one."""
+    assert app_module._box_memo == {}

@@ -1482,6 +1482,11 @@ def _stream_box_health(project) -> dict:
         log.warning("stream: could not read the box of %s (%s)", project.name, str(exc)[:160])
         return {"state": "unknown", "detail": "the box could not be read from here",
                 "gate": "", "image": "", "at": ""}
+    # AN UNKNOWN IS NOT REMEMBERED, returned or raised (the review of #800): it is a statement
+    # about our reading — a git or cache failure inside `health` — and the next tick asks again,
+    # as `floor.reading.intake_cached` does not keep an unknown either.
+    if (read or {}).get("state") == "unknown":
+        return read
     with _box_memo_lock:
         if forgets == _box_forgets:
             _box_memo[project.name] = (now + _BOX_MEMO_WINDOW_S, copy.deepcopy(read))

@@ -41,14 +41,15 @@ MUTATIONS = [
      "    if _box_remembered.get():\n        _forget_removed_boxes({p.name for p in projects})\n",
      "    if False:\n        _forget_removed_boxes({p.name for p in projects})\n"),
 
-    ("a failed read is kept for the window", APP,
-     '        return {"state": "unknown", "detail": "the box could not be read from here",\n'
-     '                "gate": "", "image": "", "at": ""}\n    with _box_memo_lock:',
-     '        read = {"state": "unknown", "detail": "the box could not be read from here",\n'
-     '                "gate": "", "image": "", "at": ""}\n    with _box_memo_lock:'),
+    # "a failed read is kept for the window" is retired (the review of #800): a read that raises is
+    # an `unknown`, and no unknown is stored any more, returned or raised — the row below holds it.
 
     ("every reader is handed the remembered verdict itself, so one caller's edit reaches the rest",
      "beeverforge/api/app.py",
      "        return copy.deepcopy(held[1])   # every reader its own: a caller's edit never reaches the memo",
      "        return held[1]"),
+
+    ("an unknown the box read returns is kept for the window", "beeverforge/api/app.py",
+     '    if (read or {}).get("state") == "unknown":\n        return read\n',
+     ""),
 ]
