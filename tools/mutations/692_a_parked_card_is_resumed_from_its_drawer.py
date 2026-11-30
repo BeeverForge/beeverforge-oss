@@ -25,4 +25,10 @@ MUTATIONS = [
      '  const parked = mine\n',
      '  const parked = (mine || (c.column === "Needs Action" && (mine = {project:_bd.project,'
      ' issue:c.ref, options:[{key:"resume",label:"Retry from the top"}]})))\n'),
+
+    ("the drawer's answers are drawn but nothing handles a press of them", PANEL,
+     '${inboxOptions(mine)}</div>` : "";',
+     '${inboxOptions(mine).replace(/data-act=/g, "data-was=")}</div>` : "";',
+     "tests/test_a_parked_card_is_resumed_from_its_drawer.py::"
+     "test_pressing_the_drawers_first_answer_reaches_the_action_the_inbox_calls"),
 ]

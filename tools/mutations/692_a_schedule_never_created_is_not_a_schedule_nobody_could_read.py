@@ -28,4 +28,9 @@ MUTATIONS = [
     ("the ladder reads a not-created schedule as unreadable", LADDER,
      '        elif w.get("state") == "not_created" and w.get("command"):',
      '        elif False:'),
+
+    ("a NOT_FOUND about the namespace is called a schedule never created", VIEW,
+     '    if any(d.Is(NamespaceNotFoundFailure.DESCRIPTOR) for d in exc.grpc_status.details):\n'
+     '        return ""',
+     '    if False:\n        return ""'),
 ]

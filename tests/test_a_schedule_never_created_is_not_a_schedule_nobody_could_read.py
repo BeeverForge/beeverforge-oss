@@ -67,6 +67,28 @@ def test_the_words_not_found_under_another_status_are_still_unreadable():
     assert got.get("state") != "not_created", got
 
 
+def test_a_missing_namespace_is_not_a_schedule_never_created():
+    """NOT_FOUND about the namespace means the engine is not the one meant, and `act enable` would
+    not help: still unreadable, as `actions.catalog._running` reads it."""
+    from temporalio.api.common.v1 import GrpcStatus
+    from temporalio.api.errordetails.v1 import NamespaceNotFoundFailure
+
+    status = GrpcStatus()
+    status.details.add().Pack(NamespaceNotFoundFailure(namespace="nope"))
+
+    class _Gone(_Raises):
+        def get_schedule_handle(self, _id):
+            async def describe():
+                raise RPCError("namespace nope is not found", RPCStatusCode.NOT_FOUND,
+                               status.SerializeToString())
+
+            return type("H", (), {"describe": staticmethod(describe)})()
+
+    got = asyncio.run(tv.intake(_Gone("")))["watchers"][SID]
+    assert got.get("state") != "not_created", got
+    assert not got.get("command"), got
+
+
 def test_an_engine_that_cannot_be_read_is_still_unreadable():
     got = _read("connection refused")["watchers"][SID]
     assert got["known"] is False

@@ -15,6 +15,8 @@ from __future__ import annotations
 import json
 import re
 
+import pytest
+
 from beeverforge.floor.ladder import answers_offered, need_kind
 from tests.test_a_refusal_is_not_an_answer import run
 
@@ -99,3 +101,51 @@ def test_the_answers_are_the_ladders_for_each_job():
     assert [o["key"] for o in answers_offered(PARKED)] == ["resume", "skip"]
     assert "merge" in [o["key"] for o in answers_offered(MERGE)]
     assert re.search("decision", need_kind(DECISION))
+
+
+def _page_source() -> str:
+    from pathlib import Path
+
+    return Path(__file__).resolve().parents[1].joinpath("beeverforge/api/panel.html").read_text()
+
+
+def _the_pages_click_handling() -> str:
+    """The page's own delegated click handling, verbatim: the `ACTS` table and the `document`
+    listener that dispatches every `data-act` button. Not a function, so it is cut from the page
+    by its first and last lines; a page that moved them fails here, not silently."""
+    page = _page_source()
+    start = page.index("const ACTS={")
+    end = page.index("  run(el.dataset,el);\n});", start) + len("  run(el.dataset,el);\n});")
+    return page[start:end]
+
+
+@pytest.mark.parametrize(("job", "want"), [
+    (PARKED, ["actJob", "acme", "7", "resume"]),
+    (MERGE, ["mergeGate", "acme", "7", "merge"]),
+])
+def test_pressing_the_drawers_first_answer_reaches_the_action_the_inbox_calls(job, want):
+    """A click on the drawer's first answer goes through the page's own `document` listener and
+    `ACTS`, as a click in Needs you does, and reaches the action with the card's project, number
+    and key: the buttons carry them themselves, so the drawer's wrapper needs none."""
+    stubs = (f"let _bd={{project:'acme',card:'7',ask:null,data:{{}}}};let _pv={{ask:null}};"
+             f"let inbox={json.dumps([_item(job)])};const CARD={json.dumps(_card())};"
+             "const pressed=[];let listener=null;"
+             "document.addEventListener=(n,f)=>{if(n==='click')listener=f};"
+             "async function actJob(p,i,a){pressed.push(['actJob',p,i,a])}"
+             "async function mergeGate(p,i,k){pressed.push(['mergeGate',p,i,k])}"
+             + "".join(f"function {f}(){{}}" for f in (
+                 "decide", "dismissJob", "answerQuestion", "openPromote", "submitPromote",
+                 "scanNow", "go", "acceptRequirement", "breakDownRequirement", "pvPendingTalk",
+                 "pvCardBack", "pvSuggest", "boardOpenCandidate"))
+             + _the_pages_click_handling())
+    got = run("const html=_bcontrols(CARD,'board');"
+              "const b=html.match(/<button[^>]*data-act=[^>]*>/)[0];"
+              "const dataset={};for(const m of b.matchAll(/data-([a-z]+)=\"([^\"]*)\"/g))"
+              "dataset[m[1]]=m[2].replace(/&quot;/g,'\"').replace(/&amp;/g,'&');"
+              "const button={dataset};"
+              "listener({target:{closest:s=>s==='[data-act]'?button:null}});"
+              "await new Promise(r=>setTimeout(r,0));"
+              "return {pressed}",
+              "_bcontrols", "inboxOptions", stubs=stubs)
+
+    assert got["pressed"] == [want], got
