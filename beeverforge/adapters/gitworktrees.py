@@ -215,6 +215,18 @@ def _youngest_marker(admin: Path, now: float) -> tuple[float, bool] | None:
     return min(age for age, _ in found), any(live for _, live in found)
 
 
+def carries_job_marker(admin: Path) -> bool:
+    """True when the admin directory `admin` holds the job's own marker (`JOB_MARKER`, #631),
+    whatever its age: a tree the box added and left is still the box's. A turn's marker (#92) is
+    not the job's. Read from the filesystem alone. A directory that cannot be listed is False:
+    "could not see" is never taken as the platform's."""
+    try:
+        with os.scandir(admin) as entries:
+            return any(entry.name == JOB_MARKER for entry in entries)
+    except OSError:
+        return False
+
+
 def live_job_marks(repo: Path, *, now: float | None = None) -> JobMarks | None:
     """The marked worktrees of the repository at `repo` whose directories are still on disk, read
     from the filesystem alone — no git process, so asking costs no more than a directory listing.

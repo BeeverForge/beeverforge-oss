@@ -154,7 +154,8 @@ def path_not_made(branch: str, path: str, *, error: OSError) -> str:
 
 
 def branch_held(branch: str, path: str, *, main: bool, locked: bool, repo: str = "",
-                gone: bool = False, rebuilt: bool = False, ours: bool = False) -> str:
+                gone: bool = False, rebuilt: bool = False, ours: bool = False,
+                made_by_box: bool = False) -> str:
     """The refusal for a card's branch somebody else has out (#623): one sentence naming the
     branch, the working tree that holds it, and what frees it.
 
@@ -223,7 +224,9 @@ def branch_held(branch: str, path: str, *, main: bool, locked: bool, repo: str =
              "git worktree add that was interrupted, and the box could not tell which, so it "
              "was left as it is" if ours and locked else
              ", the job's own from an earlier pass, which could not be removed, so it was left "
-             "as it is" if ours else "")
+             "as it is" if ours else
+             ", a tree the platform made for an earlier job, which the box does not remove, so it "
+             "was left as it is" if made_by_box else "")
     head = (f"{branch} is checked out in another working tree, at {path}{whose}, and {once}, and "
             f"nothing in that tree was touched.")
     if rebuilt and ours:
@@ -775,6 +778,15 @@ def _not_there(path: Path) -> bool:
     return False
 
 
+def _made_by_box(tree: gitworktrees.WorkingTree) -> bool:
+    """True when the linked tree's admin directory carries the job's marker (#631); anything the
+    box cannot read is not the platform's."""
+    if tree.main:
+        return False
+    admin = _gitdir_named_by(Path(tree.path))
+    return admin is not None and gitworktrees.carries_job_marker(admin)
+
+
 def _branch_held_elsewhere(branch: str, tree: gitworktrees.WorkingTree, *, repo_path,
                            rebuilt: bool, ours: Path) -> BranchHeldElsewhere:
     # asked of the filesystem, not of git's `prunable`, which a locked tree whose directory is gone
@@ -782,7 +794,8 @@ def _branch_held_elsewhere(branch: str, tree: gitworktrees.WorkingTree, *, repo_
     gone = not tree.main and _not_there(Path(tree.path))
     return BranchHeldElsewhere(
         branch_held(branch, tree.path, main=tree.main, locked=tree.locked, repo=str(repo_path),
-                    gone=gone, rebuilt=rebuilt, ours=_same_dir(tree.path, ours)),
+                    gone=gone, rebuilt=rebuilt, ours=_same_dir(tree.path, ours),
+                    made_by_box=_made_by_box(tree)),
         branch=branch, path=tree.path, main=tree.main, locked=tree.locked)
 
 # A job clones/pushes over git and talks to GitHub — it never needs AWS. But a Fargate
