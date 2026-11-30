@@ -257,6 +257,8 @@ _FUNCTION_TESTS = "from unittest.mock import patch\n\n\ndef test_a():\n    asser
     {"tests/test_a.py": _FUNCTION_TESTS},                                    # functions, no class
     {"tests/test_a.py": "import unittest\n\nHELPER = unittest.mock\n"},        # no TestCase at all
     {"tests/test_a.py": _UNITTEST_TEST + "\n\ndef test_b():\n    pass\n"},   # a class AND a function
+    {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST,
+     "tests/test_b.py": "def test_b():\n    assert True\n"},                 # plain functions, no import
 ])
 def test_a_layout_unittest_would_not_run_whole_is_a_placeholder(tmp_path, files):
     text = scaffold_manifest(_repo(tmp_path, files))

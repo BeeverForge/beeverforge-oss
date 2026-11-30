@@ -57,8 +57,8 @@ MUTATIONS = [
      "    if len(unreached) == 1 and not reached_somewhere:\n",
      "    if len(unreached) == 1:\n"),
     ("any test-named file is taken for a unittest test", "beeverforge/onboarding/starter.py",
-     "        if \"import unittest\" not in text and \"from unittest\" not in text:\n            continue\n",
-     ""),
+     "        if \"import unittest\" not in text and \"from unittest\" not in text:\n",
+     "        if False:\n"),
     ("pytest from a requirements file that does not install it is written as certain",
      "beeverforge/onboarding/starter.py",
      "        return setup, \"pytest -q\", \"\" if installs else _PLACEHOLDER",
@@ -74,4 +74,10 @@ MUTATIONS = [
     ("module-level test functions are taken as unittest's", "beeverforge/onboarding/starter.py",
      "                or _MODULE_TEST.search(text)):\n",
      "                or False):\n"),
+
+    # ── the fourth review of #816 ──
+    ("a file of plain test functions that imports nothing is ignored",
+     "beeverforge/onboarding/starter.py",
+     "            if _MODULE_TEST.search(text):\n                return \"\"\n            continue\n",
+     "            continue\n"),
 ]

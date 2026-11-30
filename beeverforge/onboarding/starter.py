@@ -106,6 +106,10 @@ def _unittest_discovery(root: Path) -> str:
     for path in _test_files(root):
         text = _read(path)
         if "import unittest" not in text and "from unittest" not in text:
+            # PLAIN TEST FUNCTIONS ARE TESTS unittest NEVER RUNS (the fourth review of #816),
+            # whatever the file imports: the command would pass the proof without them.
+            if _MODULE_TEST.search(text):
+                return ""
             continue
         # WHAT `python -m unittest` RUNS, OR NOTHING CERTAIN (the third review of #816): a file
         # named `test*.py` that defines a `TestCase`. A `*_test.py` is not discovered, and a
