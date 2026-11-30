@@ -12,6 +12,8 @@ The claims, each held by a test this plan cuts under:
 
 TEST = "tests/test_a_ticket_the_factory_creates_on_a_scoped_jira_project_lands_inside_its_scope.py"
 JIRA = "beeverforge/adapters/tracker/jira.py"
+#: the one rule for a valid `scope_labels`, read by the adapter and by the doctor (core)
+SCOPE_OPTIONS = "beeverforge/adapters/tracker/scope_options.py"
 REGISTRY = "beeverforge/adapters/tracker/registry.py"
 DOCTOR = "beeverforge/doctor.py"
 
@@ -41,26 +43,54 @@ MUTATIONS = [
      "        if True:\n",
      f"{TEST}::test_a_project_without_the_options_creates_exactly_as_before"),
 
-    ("a scope_labels that is not a list of strings is accepted", JIRA,
-     "            or not all(isinstance(x, str) and x.strip() for x in labels)):",
+    ("a scope_labels that is not a list of strings is accepted", SCOPE_OPTIONS,
+     "            or not all(isinstance(x, str) and x.strip() and not any(c.isspace() for c in x.strip())\n"
+     "                       for x in labels)):",
      "            ):",
      f"{TEST}::test_scope_labels_that_are_not_a_list_of_non_empty_strings_are_refused"),
 
-    ("the refusal no longer names the option", JIRA,
+    ("the refusal no longer names the option", SCOPE_OPTIONS,
      'f"scope_labels {raw!r} is not a list',
      'f"{raw!r} is not a list',
      f"{TEST}::test_scope_labels_that_are_not_a_list_of_non_empty_strings_are_refused"),
 
     ("the doctor says nothing about a scope with no create-side option", DOCTOR,
-     '    if getattr(tracker, "kind", "") != "jira" or '
-     'not str(options.get("scope_jql") or "").strip():\n',
+     '    if getattr(tracker, "kind", "") != "jira" or not jql:\n',
      "    if True:\n",
      f"{TEST}::test_the_doctor_warns_in_one_line_when_a_scope_has_no_create_side_option"),
 
-    ("the doctor warns although the project declares the labels", DOCTOR,
-     "    if str(options.get(\"scope_labels\") or \"\").strip() or str(\n"
-     "            options.get(\"scope_component\") or \"\").strip():\n"
-     "        return \"\"\n",
+    ("the doctor warns although the scope selects what is created", DOCTOR,
+     "    if selected:\n        return \"\"\n",
      "",
-     f"{TEST}::test_the_doctor_says_nothing_otherwise"),
+     f"{TEST}::test_the_doctor_says_nothing_when_the_scope_selects_what_is_created"),
+
+    # ── the review of #809: the scope is compared with what is created ──
+    ("the doctor stops at a declared option, whatever the scope selects",
+     "beeverforge/doctor.py",
+     "    selected = scope_selects(jql, labels, component)\n",
+     "    selected = True\n"),
+    ("a label the scope names is not looked for among the created ones",
+     "beeverforge/doctor.py",
+     "                every = every and any(v in labels for v in values)\n",
+     "                every = every and True\n"),
+    ("a component the scope names is not compared with the created one",
+     "beeverforge/doctor.py",
+     "                every = every and bool(component) and any(\n",
+     "                every = every or bool(component) and any(\n"),
+    ("a clause the doctor cannot read is taken as selecting",
+     "beeverforge/doctor.py",
+     "            if values is None:\n                return None\n",
+     "            if values is None:\n                continue\n"),
+    ("labels the tracker refuses silence the doctor",
+     "beeverforge/doctor.py",
+     "        return f\"tracker.options.{str(exc)}\"\n",
+     "        return \"\"\n"),
+    ("the real doctor never asks the scope",
+     "beeverforge/doctor.py",
+     "        jira_scope_create=lambda: jira_scope_create_line(project),\n",
+     ""),
+    ("a label with a space is accepted, and every filing of the project is refused by Jira",
+     SCOPE_OPTIONS,
+     " and not any(c.isspace() for c in x.strip())",
+     ""),
 ]

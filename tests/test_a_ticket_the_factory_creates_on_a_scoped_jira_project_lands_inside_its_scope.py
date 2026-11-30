@@ -128,7 +128,7 @@ def test_a_project_without_the_options_creates_exactly_as_before(site, tmp_path)
 
 
 @pytest.mark.parametrize("value", ["[]", '[" "]', '["ok", ""]', '"of-api"', "[1]", "not json",
-                                   '{"a": "b"}'])
+                                   '{"a": "b"}', '["of api"]'])
 def test_scope_labels_that_are_not_a_list_of_non_empty_strings_are_refused(tmp_path, value):
     with pytest.raises(ValueError) as refused:
         _tracker(tmp_path, scope_labels=value)
@@ -154,6 +154,40 @@ def test_the_doctor_warns_in_one_line_when_a_scope_has_no_create_side_option(tmp
 
 @pytest.mark.parametrize("options", [
     {}, {"scope_jql": SCOPE, "scope_labels": '["of-api"]'},
-    {"scope_jql": SCOPE, "scope_component": "API"}])
-def test_the_doctor_says_nothing_otherwise(tmp_path, options):
+    {"scope_jql": 'component = "API"', "scope_component": "API"},
+    {"scope_jql": 'project = BF AND labels in ("of-api", "of-web")', "scope_labels": '["of-web"]'}])
+def test_the_doctor_says_nothing_when_the_scope_selects_what_is_created(tmp_path, options):
     assert _line(_project(tmp_path, **options)) == []
+
+
+# THE REVIEW OF #809: the issue asks the doctor to check that `scope_jql` SELECTS what is created,
+# not that an option is declared — a label copied from a sibling project is the likely mistake.
+
+@pytest.mark.parametrize("options", [
+    {"scope_jql": SCOPE, "scope_labels": '["of-web"]'},
+    {"scope_jql": 'component = "API"', "scope_labels": '["of-api"]'},
+    {"scope_jql": 'labels = "of-api" AND component = "API"', "scope_labels": '["of-api"]'}])
+def test_the_doctor_says_when_the_scope_does_not_select_what_is_created(tmp_path, options):
+    [finding] = _line(_project(tmp_path, **options))
+
+    assert "does not select" in finding.message and "\n" not in finding.message
+
+
+def test_the_doctor_says_when_it_cannot_read_the_scope(tmp_path):
+    [finding] = _line(_project(tmp_path, scope_jql='labels != "of-web"', scope_labels='["of-api"]'))
+
+    assert "cannot tell" in finding.message
+
+
+def test_the_doctor_says_when_the_tracker_will_refuse_the_labels(tmp_path):
+    [finding] = _line(_project(tmp_path, scope_jql=SCOPE, scope_labels="[]"))
+
+    assert "scope_labels" in finding.message and "refused" in finding.message
+
+
+def test_the_real_doctor_asks_the_scope_of_the_project_it_diagnoses(tmp_path):
+    """`probes_for` wires the line: built only through `a_fully_pinned_probe_set`, the check would
+    be tested and reached by nothing (the review of #809)."""
+    probes = doctor.probes_for(_project(tmp_path, scope_jql=SCOPE, scope_labels='["of-web"]'))
+
+    assert "does not select" in probes.jira_scope_create()

@@ -68,6 +68,7 @@ import urllib.request
 from datetime import UTC, datetime
 
 from beeverforge.adapters.credential.registry import SHIPPED_ENV
+from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
 from beeverforge.contracts import JobState, Ticket
 
 log = logging.getLogger("beeverforge.tracker.jira")
@@ -256,25 +257,6 @@ def scope_named(scope: str) -> str:
     scope in the sentence the person sees "could not search DAR" and looks at the credential.
     `scope` is the stripped `JiraTracker.scope_jql`, as for `within_scope`."""
     return f" within scope_jql {scope!r}" if scope else ""
-
-
-def _scope_labels(raw: list[str] | str | None) -> list[str]:
-    """`scope_labels` as a list of labels — `[]` when unset or blank — or a `ValueError` naming
-    the option (#105). Options are strings by contract, so the list arrives as JSON
-    (`'["of-api"]'`); a list handed straight to the constructor is read the same way."""
-    if raw is None or (isinstance(raw, str) and not raw.strip()):
-        return []
-    try:
-        labels = json.loads(raw) if isinstance(raw, str) else raw
-    except ValueError:
-        labels = None
-    if (not isinstance(labels, list) or not labels
-            or not all(isinstance(x, str) and x.strip() for x in labels)):
-        raise ValueError(
-            f"scope_labels {raw!r} is not a list of non-empty strings, so it is refused — the "
-            f"tickets the factory creates could not be given the labels of the scope; write it "
-            f"as a JSON list in tracker.options.scope_labels, for example '[\"of-api\"]'")
-    return [x.strip() for x in labels]
 
 
 def unbalanced_at(scope: str) -> tuple[str, int] | None:
