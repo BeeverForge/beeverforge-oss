@@ -1230,11 +1230,30 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     if manifest.e2e_workflow and manifest.e2e_label.lower() in ticket.labels:
         return degrade("e2e ticket")
 
+    # THE CHECKOUT THE CONTEXT IS READ FROM, whether or not the sizer may explore it (#82, its
+    # review): the job resolves its profile and reads its documents from the synced checkout, so
+    # the sizer does too. `project.repo_path` is the registry's value, which on a worker is not a
+    # checkout (above) — a profile the project keeps in its repository was not found there.
+    checkout = repo_path
     if not manifest.preflight.code_check:
         repo_path = None  # text-only judgment — the sizer gets no checkout to explore
 
     try:
-        ctx = build_context(manifest, repo_path or Path(project.repo_path), ticket)
+        # THE JOB'S OWN CONTEXT (#82): the project's profile, resolved the way the job resolves
+        # it, so a baseline it waives never reaches the sizer; and the operator root where THE
+        # SIZER'S OWN BOX opens the operator directory — the box this pass runs in, asked as the
+        # job asks its own (`guidelines_root`), so a document the budget leaves out is named at a
+        # path the sizer can open (ADR-0056). Judging stays INVEST-only — this changes what the
+        # sizer reads, not how it judges.
+        from beeverforge.orchestrator import operator_guidelines
+        from beeverforge.policy.profiles import resolve_profile
+
+        sandbox = judging_worktree(
+            project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
+        ctx = build_context(manifest, checkout, ticket,
+                            profile=resolve_profile(manifest.profile, project_dir=checkout),
+                            operator_root=operator_guidelines.guidelines_root(
+                                sandbox, operator_guidelines.gather()))
         # Sizing is INVEST-only (owner decision): judge conceptual cohesion — one outcome or
         # several — NOT a file-count budget. So we give the sizer the repo to understand the
         # change, but no numeric budget to tally against.
@@ -1252,8 +1271,6 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # "no code checkout was provided" and its tools are read-only Read/Grep/Glob anyway.
         ws = Workspace(path=repo_path or Path(tempfile.gettempdir()), branch=manifest.base_branch,
                        base_branch=manifest.base_branch)
-        sandbox = judging_worktree(
-            project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
         res = agent.size(sandbox=sandbox, workspace=ws, context=ctx)
         if not res.ok and res.pause_reason:
             return degrade(f"agent paused: {res.pause_reason}")
