@@ -167,6 +167,15 @@ class _Writes:
     def note_fact(self, **_):
         return SimpleNamespace(ok=True, existed=False)
 
+    def accept(self, number, **_):
+        return SimpleNamespace(ok=True, existed=False)
+
+    def context(self):
+        """A corpus double with the real `by_number` shape (`corpus.Corpus.by_number`)."""
+        title = QUESTION
+        return SimpleNamespace(corpus=SimpleNamespace(
+            by_number=lambda n: SimpleNamespace(title=title) if n == 12 else None))
+
     def close_decisions_written(self, **kw):
         return ProductModule.close_decisions_written(self, **kw)
 
@@ -204,3 +213,40 @@ def test_a_written_answer_answers_only_what_was_asked_of_the_one_who_wrote_it(le
 
     assert _written(module, "the fact `x`", QUESTION, person=BIA) == 0
     assert "ANSWERED" not in _line(render_decisions(ledger))
+
+
+def test_accepting_a_requirement_answers_the_question_and_names_the_requirement(ledger):
+    """The review of #813: the accepted-requirement path, driven with a corpus double whose
+    `by_number` is the real API's shape."""
+    from beeverforge.product.confirm import _confirm_accept
+
+    module = _Writes()
+    _ask(module)
+    _reply(module)
+
+    _confirm_accept(module.project, {"number": 12, "channel": ROOM}, module=module, user=ANA,
+                    lang="en")
+
+    assert "the accepted requirement REQ-0012" in _line(render_decisions(ledger))
+
+
+def test_the_corpus_reads_a_requirement_by_its_number():
+    """`_requirement_title` asks `corpus.by_number`; the real corpus has it."""
+    from beeverforge.product.corpus import Corpus
+
+    assert callable(getattr(Corpus, "by_number", None))
+
+
+@pytest.mark.parametrize("entry", [{"number": "7", "decision": QUESTION, "channel": ROOM},
+                                   {"number": "not a number", "decision": QUESTION}])
+def test_a_malformed_entry_never_costs_the_person_the_write_it_records(ledger, entry):
+    """The review of #813: the place is built inside the guard, so a number that is a string, or
+    one that is not a number at all, is bookkeeping that fails quietly after the write — never an
+    error for a write that succeeded."""
+    from beeverforge.product.confirm import _confirm_decision
+
+    module = _Writes()
+    said = _confirm_decision(module.project, entry, module=module, user=ANA, lang="en")
+
+    assert said
+

@@ -61,12 +61,23 @@ MUTATIONS = [
      "R means they wrote again and NO decision is recorded"),
 
     ("a confirmed decision row no longer records which question it answered", CONFIRM,
-     "    _answer_written(project, module, place=f\"the decision register of REQ-"
-     "{entry['number']:04d}\",\n",
-     "    (lambda *a, **k: None)(project, module, place=f\"the decision register of REQ-"
-     "{entry['number']:04d}\",\n"),
+     "    _answer_written(project, module, where=lambda: (\n"
+     "        f\"the decision register of REQ-",
+     "    (lambda *a, **k: None)(project, module, where=lambda: (\n"
+     "        f\"the decision register of REQ-"),
 
     ("a confirmed fact no longer records which question it answered", CONFIRM,
-     "    _answer_written(project, module, place=f\"the fact `{entry['term']}`\",\n",
-     "    (lambda *a, **k: None)(project, module, place=f\"the fact `{entry['term']}`\",\n"),
+     "    _answer_written(project, module, where=lambda: (\n"
+     "        f\"the fact `",
+     "    (lambda *a, **k: None)(project, module, where=lambda: (\n"
+     "        f\"the fact `"),
+
+    # ── the review of #813 ──
+    ("accepting a requirement answers nothing", "beeverforge/product/confirm.py",
+     "        _requirement_title(module, entry[\"number\"])), user=user, channel=entry.get(\"channel\", \"\"))",
+     "        \"\"), user=user, channel=entry.get(\"channel\", \"\"))"),
+    ("the place is built outside the guard, so a malformed entry raises after the write",
+     "beeverforge/product/confirm.py",
+     "    try:\n        place, text = where()\n        close(",
+     "    place, text = where()\n    try:\n        close("),
 ]
