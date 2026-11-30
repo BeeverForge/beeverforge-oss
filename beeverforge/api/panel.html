@@ -5272,7 +5272,11 @@ async function submitRegister(){
   if(!b.name||!b.repo_path){toast("Missing","name and repo path","err");return}
   const r=await mfetch("/api/projects",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)});
   const d=await r.json().catch(()=>({}));
-  if(r.ok){closeModal();projects=await api("/api/projects").catch(()=>projects);render();toast(b.name,"project registered","ok")}
+  // REGISTERED IS NOT SET UP (#689): a step that did not finish is the answer's `failed`, and the
+  // door's sentence names it and the command that completes it — the toast says that, not "ok".
+  if(r.ok){closeModal();projects=await api("/api/projects").catch(()=>projects);render();
+    if(d&&d.ok===false)toast(b.name,"registered, not set up — "+(d.message||""),"err");
+    else toast(b.name,"project registered","ok")}
   // THE DOOR'S OWN SENTENCE. Every refusal used to read "not registered (duplicate?)" — including
   // the one about a credential for one system reaching another, which is the opposite of a
   // duplicate and the only one that tells the person what to do next.
@@ -5490,7 +5494,9 @@ function paintBoard(){
   // COULD NOT READ IS ITS OWN ANSWER. Not an error page and not an empty board — a stated
   // absence of knowledge, which is why `columns()` has three answers and not two.
   if(!d || d.board === false || d.columns === null || d.cards === null){
-    const why = (!d && _bd.why)
+    const why = (d && d.why)
+      ? esc(d.why)
+      : (!d && _bd.why)
       ? `the panel did not answer the read (${esc(_bd.why)}). Nothing is queued <em>as far as
          this screen knows</em>.`
       : (!d || d.board !== false)

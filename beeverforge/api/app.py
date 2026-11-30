@@ -1623,6 +1623,59 @@ def read_address(repo_path: str = "", repo: str = "", provider: str = "") -> dic
     return {"kind": kind, "coordinates": kind != "local", "refusal": ""}
 
 
+async def _converge_the_registered(body: NewProject, registered: actions.Outcome) -> list[dict]:
+    """What `project init` does after registering, for the project just registered (#689): the
+    catalogue's own steps (`catalog._project_init_steps`, not a second copy) and the project's
+    rounds. EACH IS SAID AND NONE RAISES, so a step that fails leaves the project registered and
+    the answer names it; each is idempotent, so a project that is set up is left as it is."""
+    from beeverforge.actions import catalog
+    from beeverforge.util.causes import first_message
+
+    try:
+        ProjectRegistry().get(body.name)
+    except KeyError:
+        # NEVER REGISTERS: the steps below register a name nobody holds, and this door's one
+        # registration is the row's.
+        return [actions.step("project init", actions.STEP_FAILED,
+                             f"{body.name} is not registered, so nothing was set up")]
+    except Exception as exc:  # a registry that cannot be read: said, and the registration stands
+        log.warning("could not read the registry to set up %s (%s)", body.name,
+                    first_message(exc, limit=300))
+        return [actions.step("project init", actions.STEP_FAILED,
+                             f"project init: the registry could not be read "
+                             f"({first_message(exc, limit=300)})")]
+    reached = await asyncio.to_thread(
+        catalog._project_init_steps, body.name, repo_path=body.repo_path, repo=body.repo or "",
+        board_owner=body.board_owner or "", language="", provider=body.provider or "",
+        reach_only=True)
+    steps = [s for s in (reached.data or {}).get("steps", []) if s["step"] != "register"]
+    if not steps:
+        return [actions.step("project init", actions.STEP_FAILED, reached.message)]
+    try:
+        if not ProjectRegistry().get(body.name).enabled:
+            return steps
+        from beeverforge.runtime.temporal import schedule
+
+        await schedule.schedule_project_rounds(body.name)
+        steps.append(actions.step("schedules", actions.STEP_DONE,
+                                  "the tech-lead, knowledge and card-question rounds are scheduled"))
+    except Exception as exc:  # registered and set up: the round is said, and the boot reconciles
+        log.warning("could not schedule %s's rounds (%s)", body.name, first_message(exc, limit=300))
+        steps.append(actions.step("schedules", actions.STEP_FAILED,
+                                  f"schedules: the engine said {first_message(exc, limit=300)}"))
+    return steps
+
+
+def _what_the_add_came_to(name: str, registered: str, steps: list[dict]) -> str:
+    """The registration's sentence, then each step that did not finish, by name, and the one command
+    that completes it (#689)."""
+    left = [s["said"] for s in steps if s["state"] in (actions.STEP_FAILED, actions.STEP_SKIPPED)]
+    if not left:
+        return registered
+    return (f"{registered}; " + "; ".join(left)
+            + f". `beeverforge project init {name}` completes what is left.")
+
+
 # A MAPPING ONTO THE `project_add` ACTION (#741), and held to it: the row asks whose host the
 # address is (#162), decides every axis (ADR-0049 D2) and writes the registry, and it is the
 # installation's, so a credential scoped to the board or the product is refused it here as at
@@ -1640,7 +1693,10 @@ async def add_project(body: NewProject, request: Request) -> dict:
     if not outcome.ok:
         raise HTTPException(status_code=422 if outcome.code == actions.INVALID
                             else _STATUS.get(outcome.code, 500), detail=outcome.message)
-    return {"ok": True, "changed": outcome.data["changed"], "message": outcome.message}
+    steps = await _converge_the_registered(body, outcome)
+    failed = [s["step"] for s in steps if s["state"] == actions.STEP_FAILED]
+    return {"ok": not failed, "changed": outcome.data["changed"], "failed": failed,
+            "steps": steps, "message": _what_the_add_came_to(body.name, outcome.message, steps)}
 
 
 @_read("/api/jobs", read_models.JournalJobs)
@@ -2243,8 +2299,12 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
     names = board.column_names()
     summaries = tracker.list_tickets(state="open")
 
+    # A BOARD READ THAT FOUND NO COLUMNS IS NOT AN EMPTY BOARD (#689): nothing can be placed on it,
+    # and a page that drew it drew nothing to say why. It answers as a board that could not be
+    # read does — `columns`/`cards` `None` — with the sentence that says what makes the columns.
+    columnless = names == []
     cards = None
-    if placed is not None and summaries is not None:
+    if placed is not None and summaries is not None and not columnless:
         # THE BOARD SAYS WHERE, THE TRACKER SAYS WHAT. Two ports, one row on the page, and the seam
         # stays visible: a card the board does not place is still listed, with no column, because
         # dropping it would hide work from the person looking for it.
@@ -2272,8 +2332,8 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
 
     return {
         "project": proj.name,
-        "columns": names,
-        **column_view(proj, board, names),
+        "columns": None if columnless else names,
+        **column_view(proj, board, None if columnless else names),
         "cards": cards,
         # The row's own answer, or nothing. `getattr` is not used here: the protocol is the
         # question, and `isinstance` is how a row answers it.
@@ -2281,6 +2341,8 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
         "board": True,
         "card": detail,
         "pr": proposal,
+        **({"why": f"{proj.name}'s board has no columns, so no card can be placed on it — "
+                   f"`beeverforge project init {proj.name}` creates them"} if columnless else {}),
     }
 
 

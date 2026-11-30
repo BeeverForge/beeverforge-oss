@@ -9046,9 +9046,14 @@ def _the_context_step(name: str) -> dict | None:
                                        f"for the product role — {where}")
 
 
-def _the_manifest_step(project, *, local: bool) -> tuple[dict, str]:
+def _the_manifest_step(project, *, local: bool,
+                       reach_only: bool = False) -> tuple[dict, str]:
     """The manifest scaffolded into the project's checkout — `(step, base_branch)`. Skipped for a
-    project registered by its clone URL, which has no checkout here to write into."""
+    project registered by its clone URL, which has no checkout here to write into.
+
+    `reach_only` (the panel's add route, #689) writes into a checkout that is THERE and skips one
+    that is not, saying so: a panel in a container does not see the operator's path, and `project
+    init` run where the checkout is makes the manifest. Without it a missing directory is made."""
     import subprocess
 
     from beeverforge.onboarding.starter import MANIFEST_TEMPLATE
@@ -9059,6 +9064,11 @@ def _the_manifest_step(project, *, local: bool) -> tuple[dict, str]:
         return _step("manifest", STEP_SKIPPED, f"{name} is registered by its clone URL — the "
                                                f"factory fetches the code itself, so there is no "
                                                f"checkout here to write a manifest into"), "main"
+    if reach_only and not Path(where).expanduser().is_dir():
+        return _step("manifest", STEP_SKIPPED,
+                     f"manifest: {where} is not reachable from here, so none was scaffolded — "
+                     f"`beeverforge project init {name}` run where the checkout is completes it"
+                     ), "main"
     base_branch = "main"
     try:
         # WHICH BRANCH THIS CHECKOUT IS ON: the manifest names it, and `git init` still yields
@@ -9100,9 +9110,10 @@ def _the_manifest_step(project, *, local: bool) -> tuple[dict, str]:
 
 
 def _project_init_steps(name: str, *, repo_path: str, repo: str, board_owner: str,
-                        language: str, provider: str) -> Outcome:
+                        language: str, provider: str, reach_only: bool = False) -> Outcome:
     """`project_init`'s steps, in order, off the loop that called it. NONE RAISES: each says what
-    it came to, a failure included, so the answer names every step that ran."""
+    it came to, a failure included, so the answer names every step that ran. `reach_only` is the
+    manifest step's (#689): the panel's add route does not make a checkout it cannot see."""
     from beeverforge.registry import ProjectRegistry
     from beeverforge.util.causes import first_message
 
@@ -9141,7 +9152,7 @@ def _project_init_steps(name: str, *, repo_path: str, repo: str, board_owner: st
              or getattr(getattr(found, "tracker", None), "kind", "")) == "local"
     if local and (context := _the_context_step(name)) is not None:
         steps.append(context)
-    manifest, base_branch = _the_manifest_step(found, local=local)
+    manifest, base_branch = _the_manifest_step(found, local=local, reach_only=reach_only)
     steps.append(manifest)
     return _the_steps_came_to(name, steps, local=local, base_branch=base_branch)
 
