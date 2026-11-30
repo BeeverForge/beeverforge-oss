@@ -1331,13 +1331,17 @@ class _Runner:
                 "review", "this project reviews with nothing — `review_mode` is off, or no "
                           "reviewer is configured for its harness", on=self.on))
             return True
+        from pathlib import Path
+
         from beeverforge.adapters.reviewer.base import ReviewInput
+        from beeverforge.orchestrator.context import review_constraints
 
         try:
             result = reviewer.review(
                 sandbox=self.box, workspace=self.workspace,
-                review_input=ReviewInput(ticket=self.ticket, diff=self.diff_text,
-                                         validations=list(self.validations)),
+                review_input=ReviewInput(
+                    ticket=self.ticket, diff=self.diff_text, validations=list(self.validations),
+                    constraints=review_constraints(self.p.manifest(), Path(self.p.repo_path()))),
             )
         except Exception as exc:  # noqa: BLE001
             self.finish(_fail("review", f"the reviewer raised: {str(exc)[:300]}",
