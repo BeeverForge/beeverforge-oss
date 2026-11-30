@@ -5581,7 +5581,10 @@ function _bwire(){
   // sat on the body alone.
   view.querySelectorAll(".col").forEach(list=>{
     list.addEventListener("dragover", e=>{ e.preventDefault(); list.classList.add("over"); });
-    list.addEventListener("dragleave", ()=>list.classList.remove("over"));
+    // Leaving for one of the column's own children is not leaving the column: without this the
+    // highlight flickers off and on as the pointer crosses the header and the cards.
+    list.addEventListener("dragleave", e=>{
+      if(!(e.relatedTarget && list.contains(e.relatedTarget))) list.classList.remove("over"); });
     list.addEventListener("drop", e=>{
       e.preventDefault(); list.classList.remove("over");
       // CLEARED HERE AND NOT ONLY ON `dragend`, because `boardMove` ends by refreshing and the
@@ -6041,22 +6044,21 @@ function _bcontrols(c, where){
         <button class="btn" onclick="${on.close}()">${esc(w.confirm||"Confirm")}</button>
         <button class="btn ghost" onclick="${on.cancel}()">${esc(w.cancel||"Cancel")}</button></div>
     </div>` : "";
-  // A PARKED CARD'S ANSWER, FROM THE TOP OF ITS DRAWER (#692) — the project page's own Resume,
-  // `actJob` with `resume` through `boardCardResume`, never a path of the drawer's own. ONE
-  // BUTTON, as the project page has: its Resume IS "re-run it from the top", and a second button
-  // calling the same action would offer a choice that is not one.
-  const parked = where === "board" && c.parked
-    ? `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">
-         <button class="btn" onclick="boardCardResume()" title="you fixed the ticket — re-run it from the top">▶ Resume</button></div>` : "";
+  // WHAT THE CARD'S JOB IS WAITING FOR, ANSWERED FROM ITS DRAWER (#692, the review of #819).
+  // Never decided from the column: a card in Needs Action may hold a job at the merge gate, one
+  // asking a decision, one waiting for a production approval, a wedged one, or one that ended,
+  // and each takes different answers or none. The drawer finds the card's own item in the
+  // "Needs you" inbox — the server's list, its answers `floor.ladder.answers_offered`'s — and
+  // renders it with the inbox's own `inboxOptions`, so it offers exactly what the home page and
+  // the project page offer for that job, through the same actions, and nothing when nothing waits.
+  const mine = where === "board" ? (inbox||[]).find(it =>
+    it.project === _bd.project && String(it.issue).replace(/^#/,"") === String(c.ref).replace(/^#/,"")) : null;
+  const parked = mine
+    ? `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${inboxOptions(mine)}</div>` : "";
   return `${parked}<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${edit}
       <button class="btn" onclick="${on.ask}('close')">${esc(w.close||"Close card")}</button>
       ${c.started ? "" : `<button class="btn" onclick="${on.ask}('remove')">${esc(w.remove||"Remove from the board")}</button>`}
     </div>${note}${confirm}${where === "product" ? pvQueueBlock(c) + pvAcceptBlock(c) + pvAdjustBlock(c) : ""}`;
-}
-
-async function boardCardResume(){
-  await actJob(_bd.project, _bd.card, "resume");
-  await refreshBoard();
 }
 
 function _bthread(c){

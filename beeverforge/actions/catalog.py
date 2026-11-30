@@ -6038,9 +6038,6 @@ def card_view(proj, tracker, board, ref: str, *, opened_by: str, column: str | N
     started, finished = has_started(key), has_finished(key)
     can_remove = removes(tracker)
     return {"started": started, "finished": finished, "removes": can_remove,
-            # PARKED (#692): the card sits in the column a person is the blocker of, so its drawer
-            # offers the two answers the project page gives a parked job
-            "parked": key == "needs_action",
             "open": (state or "open") == "open",
             # `finished` is the same reading `_card_close` decides `delivered` with, so the control
             # says the word the close will record (#534)

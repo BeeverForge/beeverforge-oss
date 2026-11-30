@@ -1,31 +1,28 @@
-"""#692: a card in Needs Action offers the project page's Resume in its drawer.
+"""#692: a card whose job waits on a person offers its answers in its drawer, the inbox's own.
 
-Each row undoes one part: the read saying a card is parked, the drawer offering the two answers,
-their being kept off a card that is not parked, and their going through the project page's own
-`actJob` with the card's own project and number.
+Each row undoes one part: the drawer rendering the card's inbox item through the inbox's own
+`inboxOptions`, finding the item by the card's own project and number, and offering nothing when
+no item is there (never deciding from the column).
 """
 
 TEST = "tests/test_a_parked_card_is_resumed_from_its_drawer.py"
 PANEL = "beeverforge/api/panel.html"
 
 MUTATIONS = [
-    ("the read never says a card is parked", "beeverforge/actions/catalog.py",
-     '"parked": key == "needs_action",',
-     '"parked": False,'),
+    ("the drawer renders no answer", PANEL,
+     '    ? `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${inboxOptions(mine)}</div>` : "";',
+     '    ? "" : "";'),
 
-    ("the read says every card is parked", "beeverforge/actions/catalog.py",
-     '"parked": key == "needs_action",',
-     '"parked": True,'),
+    ("the drawer offers a fixed Resume, whatever the job waits for", PANEL,
+     '${inboxOptions(mine)}</div>` : "";',
+     '<button class="btn" data-act="actJob" data-k="resume">▶ Resume</button></div>` : "";'),
 
-    ("the drawer offers no Resume", PANEL,
-     'title="you fixed the ticket — re-run it from the top">▶ Resume</button>',
-     'title="you fixed the ticket — re-run it from the top" hidden></button>'),
+    ("the drawer takes another project's job of the same number", PANEL,
+     '    it.project === _bd.project && String(it.issue)',
+     '    String(it.issue)'),
 
-    ("the drawer offers them on a card that is not parked", PANEL,
-     'const parked = where === "board" && c.parked\n',
-     'const parked = where === "board"\n'),
-
-    ("the drawer acts through a path of its own, not actJob", PANEL,
-     '  await actJob(_bd.project, _bd.card, "resume");\n',
-     '  await act("card_move", {project:_bd.project, issue:_bd.card, column:"TO-DO"});\n'),
+    ("the drawer decides from the column when nothing waits", PANEL,
+     '  const parked = mine\n',
+     '  const parked = (mine || (c.column === "Needs Action" && (mine = {project:_bd.project,'
+     ' issue:c.ref, options:[{key:"resume",label:"Retry from the top"}]})))\n'),
 ]

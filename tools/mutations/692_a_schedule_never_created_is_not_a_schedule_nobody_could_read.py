@@ -9,13 +9,17 @@ VIEW = "beeverforge/runtime/temporal/view.py"
 LADDER = "beeverforge/floor/ladder.py"
 
 MUTATIONS = [
-    ("a 'workflow not found' answer is read as an unreadable engine", VIEW,
-     '"workflow not found" not in str(exc).lower()',
-     'True'),
+    ("the engine's NOT_FOUND is read as an unreadable engine", VIEW,
+     '            or exc.status != RPCStatusCode.NOT_FOUND):',
+     '            or True):'),
 
-    ("any failure of the read is called a schedule never created", VIEW,
-     '    if not schedule_id.startswith(prefix) or "workflow not found" not in str(exc).lower():',
-     '    if not schedule_id.startswith(prefix):'),
+    ("any engine error is called a schedule never created", VIEW,
+     '            or exc.status != RPCStatusCode.NOT_FOUND):',
+     '            or False):'),
+
+    ("the words 'not found' decide instead of the status code", VIEW,
+     '            or exc.status != RPCStatusCode.NOT_FOUND):',
+     '            and "not found" not in str(exc).lower()):'),
 
     ("the not-created state carries no command", VIEW,
      '"command": f"beeverforge act enable -p {project}", **unread}',

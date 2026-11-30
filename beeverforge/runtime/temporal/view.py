@@ -1159,12 +1159,16 @@ async def intake(client: Client) -> dict:
 def _unscheduled_watch_project(schedule_id: str, exc: BaseException) -> str:
     """The project whose tech-lead round has no schedule, or "" when this is anything else (#692).
 
-    Only the engine's own "not found" answer counts: a timeout or a refused connection proves
-    nothing about whether the schedule exists, so those stay unreadable."""
+    Only the engine's own NOT_FOUND counts, read by its status code and never by the error's text
+    (`actions.catalog._running`'s rule): a timeout or a refused connection proves nothing about
+    whether the schedule exists, so those stay unreadable."""
+    from temporalio.service import RPCError, RPCStatusCode
+
     from beeverforge.runtime.temporal.schedule import WATCH_SCHEDULE_PREFIX
 
     prefix = f"{WATCH_SCHEDULE_PREFIX}-"
-    if not schedule_id.startswith(prefix) or "workflow not found" not in str(exc).lower():
+    if (not schedule_id.startswith(prefix) or not isinstance(exc, RPCError)
+            or exc.status != RPCStatusCode.NOT_FOUND):
         return ""
     return schedule_id.removeprefix(prefix)
 
