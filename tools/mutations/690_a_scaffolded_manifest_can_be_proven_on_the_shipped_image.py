@@ -48,6 +48,19 @@ MUTATIONS = [
      "        return setup, \"python -m unittest\", \"\""),
     ("tests in directories discovery does not reach are said to be reached",
      "beeverforge/onboarding/starter.py",
-     "        if not reached:\n",
-     "        if False:\n"),
+     "            unreached.add(\"/\".join(parts[:-1]))\n",
+     "            reached_somewhere = True\n"),
+
+    # ── the second review of #816 ──
+    ("one unreached directory is discovered alone though other tests are reached",
+     "beeverforge/onboarding/starter.py",
+     "    if len(unreached) == 1 and not reached_somewhere:\n",
+     "    if len(unreached) == 1:\n"),
+    ("any test-named file is taken for a unittest test", "beeverforge/onboarding/starter.py",
+     "        if \"import unittest\" not in text and \"from unittest\" not in text:\n            continue\n",
+     ""),
+    ("pytest from a requirements file that does not install it is written as certain",
+     "beeverforge/onboarding/starter.py",
+     "        return setup, \"pytest -q\", \"\" if installs else _PLACEHOLDER",
+     "        return setup, \"pytest -q\", \"\""),
 ]

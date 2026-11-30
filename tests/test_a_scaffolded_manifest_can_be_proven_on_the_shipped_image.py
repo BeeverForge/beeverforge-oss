@@ -201,3 +201,44 @@ def test_tests_in_two_directories_discovery_does_not_reach_are_a_placeholder(tmp
     text = scaffold_manifest(repo)
 
     assert "placeholder" in text.lower(), text
+
+
+
+# ── the second review of #816 ───────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("files", [
+    {"test_x.py": _UNITTEST_TEST, "tests/test_a.py": _UNITTEST_TEST},        # root + unreached
+    {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST,
+     "checks/test_b.py": _UNITTEST_TEST},                                  # package + unreached
+])
+def test_discover_from_one_directory_is_never_written_when_it_would_skip_a_test(tmp_path, files):
+    text = scaffold_manifest(_repo(tmp_path, files))
+
+    assert "discover -s" not in text and "placeholder" in text.lower(), text
+
+
+def test_a_helper_named_like_a_test_is_not_taken_for_the_suite(tmp_path):
+    """`tools/test_data.py` holds no unittest test: discovery is not pointed at it."""
+    repo = _repo(tmp_path, {"tests/__init__.py": "", "tests/test_a.py": _UNITTEST_TEST,
+                            "tools/test_data.py": "ROWS = [1, 2]\n"})
+    text = scaffold_manifest(repo)
+    command = _declared(text)["validate"]["test"]
+
+    assert command == "python -m unittest" and "placeholder" not in text.lower(), text
+    assert "Ran 1 test" in _run(repo, command).stderr
+
+
+def test_pytest_from_a_requirements_file_without_it_is_a_placeholder(tmp_path):
+    repo = _repo(tmp_path, {"requirements.txt": "requests\n", "conftest.py": "",
+                            "tests/test_a.py": "import pytest\n\ndef test_a():\n    pass\n"})
+
+    text = scaffold_manifest(repo)
+
+    assert "pytest -q" in text and "placeholder" in text.lower(), text
+
+
+def test_pytest_listed_in_requirements_is_certain(tmp_path):
+    repo = _repo(tmp_path, {"requirements.txt": "pytest==8.0\n", "conftest.py": "",
+                            "tests/test_a.py": "import pytest\n\ndef test_a():\n    pass\n"})
+
+    assert "placeholder" not in scaffold_manifest(repo).lower()

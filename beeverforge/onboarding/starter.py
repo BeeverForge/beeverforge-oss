@@ -92,18 +92,23 @@ def _unittest_discovery(root: Path) -> str:
     tests at the root, or in directories discovery reaches, keep the bare command; tests in ONE
     directory it does not reach are started there (`discover -s <dir>`); anything else is a
     guess."""
-    unreached: set[str] = set()
+    # ONLY FILES THAT ARE UNITTEST TESTS, and EVERY ONE OF THEM (the second review of #816): a
+    # helper named `test_*.py` is not a suite, and `discover -s <dir>` is certain only when it
+    # reaches every test — a test at the root or in a package beside it would never run.
+    reached_somewhere, unreached = False, set()
     for path in _test_files(root):
-        parts = path.relative_to(root).parts
-        if len(parts) == 1:
+        text = _read(path)
+        if "import unittest" not in text and "from unittest" not in text:
             continue
-        reached = all((root.joinpath(*parts[:i]) / "__init__.py").is_file()
-                      for i in range(1, len(parts)))
-        if not reached:
-            unreached.add(parts[0] if len(parts) == 2 else "/".join(parts[:-1]))
+        parts = path.relative_to(root).parts
+        if len(parts) == 1 or all((root.joinpath(*parts[:i]) / "__init__.py").is_file()
+                                  for i in range(1, len(parts))):
+            reached_somewhere = True
+        else:
+            unreached.add("/".join(parts[:-1]))
     if not unreached:
         return "python -m unittest"
-    if len(unreached) == 1:
+    if len(unreached) == 1 and not reached_somewhere:
         return f"python -m unittest discover -s {next(iter(unreached))}"
     return ""
 
@@ -132,7 +137,10 @@ def _commands(root: Path | None) -> tuple[list[str], str, str]:
         found = _unittest_discovery(root)
         return (setup, found, "") if found else (setup, "python -m unittest", _PLACEHOLDER)
     if (imports_pytest or _pytest_configured(root)) and setup:
-        return setup, "pytest -q", ""
+        # CERTAIN ONLY WHEN THE SETUP INSTALLS PYTEST (the second review of #816): a
+        # `requirements.txt` of runtime dependencies leaves `pytest` not found in the box.
+        installs = has_pyproject or "pytest" in _read(root / "requirements.txt").lower()
+        return setup, "pytest -q", "" if installs else _PLACEHOLDER
     if has_pyproject:
         return setup, "pytest -q", _PLACEHOLDER
     return setup, "python -m unittest", _PLACEHOLDER
