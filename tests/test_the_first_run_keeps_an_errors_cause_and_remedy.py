@@ -128,8 +128,26 @@ def test_a_refusal_that_carries_its_own_remedy_is_not_given_the_rehearsals(place
     stage = _stage(fr.rehearse(p, consent=APPROVED), "workspace")
     assert f"git refused {REASON}" in stage.message
     assert REMEDY in stage.remedy
-    assert REMEDY not in stage.message, stage.message      # said once, as the remedy
+
     assert "docker ps -a" not in stage.remedy and "leftover container" not in stage.remedy
+
+
+@pytest.mark.parametrize("place", ["box", "workspace"])
+def test_a_refusals_remedy_is_said_once_as_the_remedy(place):
+    """`str(Refused)` joins reason, remedy and detail. Short here, so no cut hides a second copy:
+    the message carries the reason and the detail, and the remedy is the stage's own field."""
+    short = gitowner.Refused(f"git refused {REASON}", REMEDY, "cloning /srv/repo")
+    p, _ = _probes(reviewer=FakeReviewer())
+    if place == "box":
+        def _explode():
+            raise short
+        p.build_box = _explode
+    else:
+        p.build_box = lambda: FakeBoxRaising(short)
+    stage = _stage(fr.rehearse(p, consent=APPROVED), "workspace")
+    assert f"git refused {REASON}" in stage.message and "cloning /srv/repo" in stage.message
+    assert REMEDY not in stage.message, stage.message
+    assert stage.remedy == REMEDY, stage.remedy
 
 
 @pytest.mark.parametrize("place", ["box", "workspace"])
