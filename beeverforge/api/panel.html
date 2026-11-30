@@ -6041,10 +6041,21 @@ function _bcontrols(c, where){
         <button class="btn" onclick="${on.close}()">${esc(w.confirm||"Confirm")}</button>
         <button class="btn ghost" onclick="${on.cancel}()">${esc(w.cancel||"Cancel")}</button></div>
     </div>` : "";
-  return `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${edit}
+  // A PARKED CARD'S TWO ANSWERS, FROM THE TOP OF ITS DRAWER (#692) — the project page's own
+  // `actJob` through `boardCardResume`, never a path of the drawer's own.
+  const parked = where === "board" && c.parked
+    ? `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">
+         <button class="btn" onclick="boardCardResume()" title="you fixed the ticket — re-run it from the top">Resume</button>
+         <button class="btn" onclick="boardCardResume()" title="re-run it from the top">Retry from the top</button></div>` : "";
+  return `${parked}<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${edit}
       <button class="btn" onclick="${on.ask}('close')">${esc(w.close||"Close card")}</button>
       ${c.started ? "" : `<button class="btn" onclick="${on.ask}('remove')">${esc(w.remove||"Remove from the board")}</button>`}
     </div>${note}${confirm}${where === "product" ? pvQueueBlock(c) + pvAcceptBlock(c) + pvAdjustBlock(c) : ""}`;
+}
+
+async function boardCardResume(){
+  await actJob(_bd.project, _bd.card, "resume");
+  await refreshBoard();
 }
 
 function _bthread(c){
