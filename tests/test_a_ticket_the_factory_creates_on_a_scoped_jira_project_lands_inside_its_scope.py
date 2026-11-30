@@ -54,7 +54,7 @@ class _Site:
     def __init__(self) -> None:
         self.created: list[dict] = []
 
-    def urlopen(self, req, timeout=0):  # noqa: ARG002 — urllib's own signature
+    def urlopen(self, req, timeout=0):
         route = req.full_url.split("/rest/api/3/", 1)[1].split("?", 1)[0]
         if (req.get_method(), route) == ("POST", "issue"):
             fields = json.loads(req.data)["fields"]
