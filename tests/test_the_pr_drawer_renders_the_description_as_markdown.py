@@ -87,3 +87,49 @@ def test_a_dollar_in_the_agents_account_reads_as_a_dollar():
     html = _render(_account("It costs $5 a month."))
 
     assert "costs $5" in html and "8203" not in html, html
+
+
+
+# ── the drawer itself, painting a description the platform wrote (the second review of #817) ────
+
+def _a_description_the_platform_wrote() -> str:
+    """`JobRunner._pr_body`'s own output, its agent account holding bold, a code span and a `$`."""
+    from types import SimpleNamespace
+
+    import test_the_pull_request_says_what_the_card_says as card_says
+    import test_walking_skeleton as spine
+
+    from beeverforge.contracts import Manifest, RunResult, ValidationResult
+    from beeverforge.orchestrator.machine import JobRunner
+
+    account = "Fixed **the parser** in `parse.py`.\n\nIt costs $5 a month.\n- one\n- two"
+    result = RunResult(
+        ticket_id="#9", state="validating", branch="beeverforge/9",
+        validations=[ValidationResult(name="test", command="true", exit_code=0, passed=True)],
+        review=card_says.REJECTED, total_cost_usd=0.05,
+        agent_account=account, agent_account_chars=len(account))
+    holder = SimpleNamespace(manifest=Manifest(validate={"test": "true"}), _profile=None)
+    return JobRunner._pr_body(holder, spine._sizing_ticket_id("#9"), result)
+
+
+def test_the_drawer_paints_a_description_the_platform_wrote_rendered():
+    """The issue's acceptance, run in the panel's own drawer (`paintPR`) under node, with the body
+    `_pr_body` writes: headings rendered, the agent's account a quote, no literal escapes and no
+    GitHub-only guard showing. (Playwright tests belong in the new panel's repository, ADR-0059
+    D6; this drives the page's own functions, as the panel's other tests do.)"""
+    from tests.test_a_read_that_failed_is_not_an_empty_floor import _page
+
+    body = _a_description_the_platform_wrote()
+    html = _page(f"""
+      const drawer={{innerHTML:"",classList:{{add(){{}},remove(){{}}}},setAttribute(){{}}}};
+      globalThis.$=s=>s==="#boardview .drawer"?drawer:{{classList:{{add(){{}},remove(){{}}}}}};
+      globalThis._bd={{data:{{pr:{{ref:"7",state:"open",diff:"",events:[],body:{json.dumps(body)}}}}}}};
+      paintPR();return drawer.innerHTML""")
+
+    assert "<h2>Objective</h2>" in html and "<h2>What the agent says it did</h2>" in html, html
+    quote = html[html.index("<blockquote>"):html.index("</blockquote>")]
+    # the agent's own markup stays its characters — the platform keeps it inert on purpose — and
+    # reads as typed, not as backslashes
+    assert "Fixed **the parser** in `parse.py`." in quote, quote
+    assert "costs $5" in quote and "<ul><li>one</li><li>two</li></ul>" in quote
+    assert "\\`" not in html and "\\*\\*" not in html and "8203" not in html
