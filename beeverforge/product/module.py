@@ -1016,6 +1016,8 @@ def _hand_the_role_its_parked(role, module, *, register: str) -> None:
 
     role.parked_register = register or CLIENT
     diagnosed = role.parked_register == ENGINEER
+    # declared on `ProductModule`; a stand-in module the role is built for (the tests' namespaces)
+    # gets its own here
     read = vars(module).setdefault("_parked_read", {})
     if diagnosed not in read:
         read[diagnosed] = _parked_for_the_role(module.project, diagnosed=diagnosed)
@@ -1686,6 +1688,13 @@ class ProductModule:
         #: judges on the reviewer's axis (`cards.build_judge`).
         self._handed_card_judge = card_judge
         self._board_tickets: list = []
+        #: THE TURN'S REGISTER FOR ITS PARKED CARDS (#482), set by the turn's setup from who speaks
+        #: (`parked.register_of`); empty until then, which `_hand_the_role_its_parked` reads as a
+        #: client's
+        self._parked_register: str = ""
+        #: THE PARKED CARDS READ THIS TURN (#482), by whether the diagnosis was read: the role is
+        #: built more than once per turn, and each build re-reading them spent the tracker's quota
+        self._parked_read: dict[bool, dict | None] = {}
 
     @property
     def token(self) -> str | None:

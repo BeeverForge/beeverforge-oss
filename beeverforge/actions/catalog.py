@@ -2867,15 +2867,19 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
                 measured_on=_measured_on(by))
 
 
-def _answers_parks(proj, by: Actor) -> bool:
-    """Whether `by` answers a parked card — an operator this row vouches for, or a product admin
-    (`may_act`, as `ProductModule.may_resume_parked` asks, #482): "#n needs you" is said to them
-    alone."""
-    from beeverforge.product.module import may_act
+def _vouched(by: Actor) -> bool:
+    """Whether this row vouches for `by` as an operator: an admin who may enter the floor."""
+    return bool(by.admin) and by.may_enter(FLOOR)
 
-    if bool(by.admin) and by.may_enter(FLOOR):
-        return True
-    return may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+
+def _answers_parks(proj, by: Actor) -> bool:
+    """Whether `by` answers a parked card, asked of the module's own decision
+    (`ProductModule.may_resume_parked`, #482), so the wording and the act cannot drift: "#n needs
+    you" is said to them alone. Building the module reads nothing; it only holds the project."""
+    from beeverforge.product.module import ProductModule
+
+    module = ProductModule(proj, via=getattr(by, "via", "") or "api")
+    return module.may_resume_parked(by.id, vouched=_vouched(by))
 
 
 def _parked_rows(proj, *, admin: bool) -> list[dict]:
@@ -4933,7 +4937,7 @@ def _parked_on_the_card(module, proj, ref: str, by: Actor) -> dict | None:
     if found is None:
         return None
     language = getattr(proj, "language", None)
-    vouched = bool(by.admin) and by.may_enter(FLOOR)
+    vouched = _vouched(by)
     view = module.parked_view(ref, actor=by.id, vouched=vouched, asks=found.asks)
     line = parked_said("means", ref=ref, language=language)
     if view.get("offered"):
@@ -5085,7 +5089,7 @@ async def _product_resume_parked(*, project: str, number: str, by: Actor, instru
     if not ref:
         return refused(INVALID, "say which card.")
     bar = [line.strip().lstrip("-*").strip() for line in str(criteria or "").splitlines()]
-    vouched = bool(by.admin) and by.may_enter(FLOOR)
+    vouched = _vouched(by)
     result = await asyncio.to_thread(
         lambda: module.resume_parked(ref, actor=by.id, instruction=str(instruction or ""),
                                      criteria=[c for c in bar if c], vouched=vouched))
