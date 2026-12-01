@@ -1745,8 +1745,26 @@ def _executable_binaries(sandbox: SandboxAdapter, ws: Workspace, names: list[str
         '"$(head -c 8000 < "$f" | tr -d \'\\000\' | wc -c)" ]; then printf \'%s\\0\' "$f"; fi; '
         "done"
     )
-    rc, out = sandbox.run(workspace=ws, command=probe, timeout=60)
+    rc, out = _ask_the_box(sandbox, ws, probe, "probe the untracked root files for binaries")
     return set(out.split("\0")) & set(names) if rc == 0 else set()
+
+
+def _ask_the_box(
+        sandbox: SandboxAdapter, ws: Workspace, command: str, what: str) -> tuple[int, str]:
+    """One of `left_out_binaries`' questions to the box, best effort like
+    `_note_stripped_workflows`: a check meant to keep files out of the commit must never stop the
+    commit (#801). A box that raises (the container sandbox's `DaemonTimedOut`) or exits non-zero
+    is logged, and read as nothing found."""
+    try:
+        rc, out = sandbox.run(workspace=ws, command=command, timeout=60)
+    except Exception as exc:  # the check is advisory; the commit goes on as before
+        log.warning("could not %s (%s), so no downloaded binary it would find is left out of "
+                    "this commit", what, exc)
+        return -1, ""
+    if rc != 0:
+        log.warning("could not %s (exit %s), so no downloaded binary it would find is left out "
+                    "of this commit", what, rc)
+    return rc, out
 
 
 def _card_texts(ticket: Ticket) -> str:
@@ -1766,11 +1784,9 @@ def left_out_binaries(sandbox: SandboxAdapter, ws: Workspace, ticket: Ticket) ->
     committed as before. A FUNCTION, NOT A METHOD, because `_commit` is exercised on stub holders
     that carry only a sandbox and a bot. A listing that fails leaves nothing out: the commit goes
     on as it did, and a warning says the check could not run."""
-    rc, out = sandbox.run(
-        workspace=ws, command="git ls-files -z --others --exclude-standard", timeout=60)
+    rc, out = _ask_the_box(sandbox, ws, "git ls-files -z --others --exclude-standard",
+                           "list the untracked files")
     if rc != 0:
-        log.warning("could not list the untracked files (exit %s), so no downloaded binary is "
-                    "left out of this commit", rc)
         return []
     root = _untracked_root_names(out)
     archives = [n for n in root if n.endswith(_LEFT_OUT_SUFFIXES)]
@@ -1779,17 +1795,21 @@ def left_out_binaries(sandbox: SandboxAdapter, ws: Workspace, ticket: Ticket) ->
     return sorted(n for n in {*archives, *binaries} if n not in named)
 
 
-def _add_leaving_out(runner: JobRunner, ws: Workspace, ticket: Ticket) -> str:
-    """`_commit`'s `git add`, excluding what `left_out_binaries` names (#801) and noting it on
-    `runner`. With nothing to leave out it is `git add -A`, byte for byte as before. Each name is
-    a literal exclude pathspec, so a name with a glob character is not expanded. A function of
-    the runner, like `card_reference_for`, because `_commit` is exercised on stub holders."""
-    left_out = left_out_binaries(runner.sandbox, ws, ticket)
+def _add_leaving_out(left_out: list[str]) -> str:
+    """`_commit`'s `git add`, excluding the names `left_out_binaries` gave (#801). With nothing to
+    leave out it is `git add -A`, byte for byte as before. Each name is a literal exclude
+    pathspec, so a name with a glob character is not expanded."""
     if not left_out:
         return "git add -A"
-    runner._note_left_out_binaries(ticket, left_out)
     return "git add -A -- . " + " ".join(
         shlex.quote(f":(exclude,literal){name}") for name in left_out)
+
+
+def _note_left_out(runner: JobRunner, ticket: Ticket, left_out: list[str]) -> None:
+    """Note on `runner` the files a commit git has taken left out (#801). Reached on stub holders
+    that carry no note method, so it asks for one only when there is something to note."""
+    if left_out:
+        runner._note_left_out_binaries(ticket, left_out)
 
 
 def _dropped_from_the_commit(runner: object) -> list[str]:
@@ -4778,19 +4798,23 @@ class JobRunner:
         # NOR A BINARY NOBODY ASKED FOR (#801). A new, untracked binary or archive at the root that
         # the card does not name (a wheel the agent downloaded while looking into a gate) is
         # excluded from the add, left on disk, and named in the journal and the pull request.
-        add = _add_leaving_out(self, ws, ticket)
+        # The left-out files are noted only once git has taken the commit (or found nothing to
+        # commit), so the notes never name files left out of a commit that did not happen.
+        left_out = left_out_binaries(self.sandbox, ws, ticket)
+        add = _add_leaving_out(left_out)
         rc, out = self.sandbox.run(
             workspace=ws,
             command=f"{strip_workflows}{add} && {author}git commit -m {msg}",
             timeout=120,
         )
-        if rc == 0:
-            return
         if rc == 1:
             staged_rc, _ = self.sandbox.run(
                 workspace=ws, command="git diff --cached --quiet", timeout=60)
             if staged_rc == 0:
-                return
+                rc = 0
+        if rc == 0:
+            _note_left_out(self, ticket, left_out)
+            return
         words = " ".join((out or "").split())[:300] or "no output"
         raise RuntimeError(
             f"git refused to commit the job's work in the box (exit {rc}: {words}), so nothing "

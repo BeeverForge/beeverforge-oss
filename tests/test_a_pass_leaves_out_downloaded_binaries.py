@@ -193,3 +193,108 @@ def test_a_nested_wheel_is_committed(repo):
     _runner(repo)._commit(_ws(repo), _ticket())
 
     assert nested in _committed(repo)
+
+
+def test_a_non_executable_binary_at_the_root_is_committed(repo):
+    """Only an EXECUTABLE binary reads as a downloaded tool: a data file the pass wrote is work."""
+    (repo / "data").write_bytes(b"\x00\x01\x02 table")
+
+    _runner(repo)._commit(_ws(repo), _ticket())
+
+    assert "data" in _committed(repo)
+
+
+def test_a_name_with_glob_characters_leaves_out_only_itself(repo):
+    """`x[1].whl` read as a glob would match `x1.whl` too, which the card names."""
+    _a_pass_with_a_wheel(repo, "x[1].whl")
+    (repo / "x1.whl").write_bytes(b"PK\x03\x04\x00named")
+
+    _runner(repo)._commit(_ws(repo), _ticket(in_scope=["vendor `x1.whl`"]))
+
+    files = _committed(repo)
+    assert "x1.whl" in files, f"the wheel the card names was left out: {files}"
+    assert "x[1].whl" not in files, files
+
+
+# ── 4. the check is advisory: it never stops a commit, and says when it could not run ──────────
+
+class _Failing(_RealSandbox):
+    """The box, except that the commands starting with `starts` time out, as the container
+    sandbox's do, or exit non-zero."""
+
+    def __init__(self, repo: Path, starts: str, exit_code: int | None = None) -> None:
+        super().__init__(repo)
+        self.starts, self.exit_code = starts, exit_code
+
+    def run(self, *, command: str, **kw):
+        from beeverforge.adapters.sandbox.base import DaemonTimedOut
+
+        if not command.startswith(self.starts):
+            return super().run(command=command, **kw)
+        if self.exit_code is None:
+            raise DaemonTimedOut("the box did not answer", name="box")
+        return self.exit_code, "sh: broken"
+
+
+def _a_pass_with_a_tool(repo: Path) -> None:
+    (repo / "app.py").write_text("APP = 1\n")
+    (repo / "bandit").write_bytes(b"\x7fELF\x00binary")
+    (repo / "bandit").chmod(0o755)
+
+
+@pytest.mark.parametrize("starts", ["git ls-files", "for f in"])
+def test_a_check_that_times_out_does_not_stop_the_commit(repo, starts, caplog):
+    _a_pass_with_a_tool(repo)
+    r = _runner(repo)
+    r.sandbox = _Failing(repo, starts)
+
+    with caplog.at_level("WARNING", logger="beeverforge.orchestrator"):
+        r._commit(_ws(repo), _ticket())
+
+    assert "app.py" in _committed(repo)
+    assert "the box did not answer" in caplog.text, caplog.text
+
+
+def test_a_probe_that_fails_says_so(repo, caplog):
+    _a_pass_with_a_tool(repo)
+    r = _runner(repo)
+    r.sandbox = _Failing(repo, "for f in", exit_code=2)
+
+    with caplog.at_level("WARNING", logger="beeverforge.orchestrator"):
+        r._commit(_ws(repo), _ticket())
+
+    assert "app.py" in _committed(repo)
+    assert "exit 2" in caplog.text, caplog.text
+
+
+def test_a_commit_git_refuses_notes_nothing_as_left_out(repo):
+    _a_pass_with_a_wheel(repo)
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(parents=True, exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    r = _runner(repo)
+
+    with pytest.raises(RuntimeError):
+        r._commit(_ws(repo), _ticket())
+
+    assert not [e for e in r.events.events if e.kind == "warning"], \
+        "the files were noted as left out of a commit that never happened"
+    assert not getattr(r, "_left_out_binaries", set())
+
+
+# ── 5. the recorded sample is what git writes ───────────────────────────────────────────────────
+
+def test_the_recorded_sample_is_what_git_writes(repo):
+    """The sample (see `tests/fixtures/git/README.md`) against the git this suite runs: the same
+    three files in a clean repository give the same bytes."""
+    (repo / WHEEL).write_bytes(b"PK\x03\x04\x00\x00wheel")
+    (repo / "a name.tar.gz").write_bytes(b"\x1f\x8b\x00archive")
+    (repo / "pkg").mkdir()
+    (repo / "pkg" / "nested.py").write_text("N = 1\n")
+
+    listed = subprocess.run(["git", "ls-files", "-z", "--others", "--exclude-standard"],
+                            cwd=repo, capture_output=True, check=True,
+                            env={**os.environ, "HOME": str(repo)}).stdout
+
+    assert listed == LISTING.read_bytes(), listed

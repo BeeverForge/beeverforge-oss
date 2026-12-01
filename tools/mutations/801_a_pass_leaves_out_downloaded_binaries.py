@@ -21,6 +21,11 @@ NOTES = _T + "test_the_left_out_files_are_in_the_journal_and_the_pr_body"
 NAMED = _T + "test_a_wheel_the_card_names_is_committed"
 SCRIPT = _T + "test_an_executable_text_script_is_committed"
 NESTED = _T + "test_a_nested_wheel_is_committed"
+NOT_EXECUTABLE = _T + "test_a_non_executable_binary_at_the_root_is_committed"
+GLOB = _T + "test_a_name_with_glob_characters_leaves_out_only_itself"
+TIMEOUT = _T + "test_a_check_that_times_out_does_not_stop_the_commit"
+PROBE_FAILS = _T + "test_a_probe_that_fails_says_so"
+REFUSED = _T + "test_a_commit_git_refuses_notes_nothing_as_left_out"
 
 MUTATIONS = [
     ("a wheel in a directory is read as a root file, and left out of the commit", MACHINE,
@@ -38,6 +43,15 @@ MUTATIONS = [
     ("every executable reads as binary, so a text script the pass wrote is left out", MACHINE,
      '\'if [ -f "$f" ] && [ -x "$f" ] && [ "$(head',
      '\'if [ -f "$f" ] && [ -x "$f" ] && [ 1 ] || [ "$(head', SCRIPT),
+
+    ("a binary that is not executable is left out too, so a data file the pass wrote is lost",
+     MACHINE,
+     '\'if [ -f "$f" ] && [ -x "$f" ] && [ "$(head',
+     '\'if [ -f "$f" ] && [ "$(head', NOT_EXECUTABLE),
+
+    ("a left-out name is a glob, so a wheel the card names is left out with it", MACHINE,
+     '        shlex.quote(f":(exclude,literal){name}") for name in left_out)',
+     '        shlex.quote(f":(exclude){name}") for name in left_out)', GLOB),
 
     ("a binary the card names is left out all the same", MACHINE,
      "    return sorted(n for n in {*archives, *binaries} if n not in named)",
@@ -58,4 +72,18 @@ MUTATIONS = [
     ("the pull request does not list the files left out of its commit", MACHINE,
      '        lines += [f"- `{n}`" for n in left_out]',
      "        pass", NOTES),
+
+    ("a box that times out during the check stops the commit", MACHINE,
+     "    except Exception as exc:  # the check is advisory; the commit goes on as before",
+     "    except ValueError as exc:  # the check is advisory; the commit goes on as before",
+     TIMEOUT),
+
+    ("a probe that exits non-zero is read as no binary, and nobody is told", MACHINE,
+     '    if rc != 0:\n        log.warning("could not %s (exit %s)',
+     '    if False:\n        log.warning("could not %s (exit %s)', PROBE_FAILS),
+
+    ("the files are noted as left out before git has taken the commit", MACHINE,
+     "        add = _add_leaving_out(left_out)\n",
+     "        add = _add_leaving_out(left_out)\n"
+     "        self._note_left_out_binaries(ticket, left_out)\n", REFUSED),
 ]
