@@ -79,8 +79,10 @@ interesting surface is well-defined:
   workload running as that user can already read. On both doors the push borrows the job's
   objects directory, and refuses it when it carries an `info/alternates` or `info/http-alternates`
   that names anything (one that is a regular file of at most 4 KiB holding only whitespace names
-  nothing, and is accepted), an `alternates` or `http-alternates` anywhere else under `objects`, a
-  symlink anywhere under `objects` (`objects` itself included), or an entry that is neither a
+  nothing, and is accepted), an `alternates` or `http-alternates` anywhere else under `objects`
+  (its name compared after Unicode NFC and case folding, so `Info/Alternates` on a
+  case-insensitive filesystem is caught too), a directory directly under `objects` whose name is
+  only whitespace (where git goes for a blank alternates line), a symlink anywhere under `objects` (`objects` itself included), or an entry that is neither a
   regular file nor a directory. The check runs once, just before the push. On the container box
   the container is paused (`docker pause`) from before the check until the push's git calls are
   done, and nothing is pushed if it cannot be paused, so nothing the job left running can plant

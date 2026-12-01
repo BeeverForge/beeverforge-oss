@@ -49,7 +49,10 @@ Before #386, and with the fetch, git followed all of them. One that names nothin
 a regular file of a few KB at most holding only whitespace borrows nothing. Git does not trim an
 alternates line, though: it reads a blank one as the relative path `objects/<blank>` and follows
 THAT directory's own alternates, so an alternates file anywhere under `objects` but `info` is
-refused, or a blank line would reach another project's objects again.
+refused, or a blank line would reach another project's objects again; so is a directory directly
+under `objects` whose name is only whitespace, where a blank line leads. The alternates names are
+compared after Unicode NFC and `casefold()`, since a case-insensitive filesystem (macOS APFS, a
+Docker Desktop bind mount) opens `objects/ /Info/Alternates` as `objects/ /info/alternates`.
 
 THE WALK RUNS ONCE, so what holds it still differs by box (review of #403). The container box
 pauses its container (`docker pause`) before the ref is read and the walk runs, and unpauses it
@@ -101,6 +104,7 @@ import re
 import shutil
 import stat
 import tempfile
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
@@ -130,7 +134,9 @@ _MOST_ALTERNATES = 4 * 1024
 #: or a UTF-8 non-breaking space is refused (#741).
 _BLANK = frozenset(b" \t\n\r\v\f")
 
-#: The names git reads as alternates, wherever they sit.
+#: The names git reads as alternates, wherever they sit, as `_folded` gives them: a
+#: case-insensitive filesystem (macOS APFS, a Docker Desktop bind mount) opens `Alternates` as
+#: `alternates`, so an entry is matched on its folded name (#741).
 _ALTERNATES = ("alternates", "http-alternates")
 
 
@@ -311,7 +317,10 @@ def _borrows_nothing(git_dir: Path) -> None:
       * an `alternates` or `http-alternates` anywhere under `objects` but `info`. Git reads a
         blank alternates line as the relative path `objects/<blank>` and then reads that
         directory's own `info/alternates`, so accepting whitespace would otherwise chain the push
-        to another directory's objects (#741).
+        to another directory's objects (#741). The name is matched folded (`_folded`), as a
+        case-insensitive filesystem opens it;
+      * a directory directly under `objects` whose name is only whitespace: where git goes for
+        a blank alternates line (#741).
 
     ONCE, JUST BEFORE THE PUSH: on the container box the container is paused around it and the
     push (`ContainerSandbox.publish_branch`); on the worktree box a process the job left running
@@ -344,8 +353,10 @@ def _borrows_nothing(git_dir: Path) -> None:
 
 def _walk(objects: Path) -> None:
     """Every entry under `objects`, by `lstat` alone, refusing what `_borrows_nothing` lists for
-    the walk: a symlink, an entry neither a file nor a directory, and an alternates file outside
-    `objects/info` (#741)."""
+    the walk: a symlink, an entry neither a file nor a directory, a whitespace-named directory
+    directly under `objects`, and an alternates file (by its folded name) outside
+    `objects/info` (#741). `objects/info` itself is exempt by its exact name: a case variant of it
+    is not the directory git made, so an alternates file in one is refused."""
     pending = [objects]
     while pending:
         where = pending.pop()
@@ -360,13 +371,15 @@ def _walk(objects: Path) -> None:
             if entry.is_symlink():
                 raise _a_link(path)
             if entry.is_dir(follow_symlinks=False):
+                if where == objects and not entry.name.strip():
+                    raise _a_blank_directory(path)
                 pending.append(path)
             elif not entry.is_file(follow_symlinks=False):
                 raise RuntimeError(
                     f"push failed: {path} in the job's repository is neither a file nor a "
                     "directory, and git would open it — remove it (or run the job again), then "
                     "publish again")
-            if entry.name in _ALTERNATES and where != objects / "info":
+            if _folded(entry.name) in _ALTERNATES and where != objects / "info":
                 raise _a_nested_alternates(path)
 
 
@@ -391,6 +404,19 @@ def _names_nothing(path: Path) -> bool:
     if len(data) > _MOST_ALTERNATES:
         return False
     return set(data) <= _BLANK
+
+
+def _folded(name: str) -> str:
+    """`name` as a case-insensitive filesystem matches it: Unicode NFC, then `casefold()`, so
+    `Alternates` or `HTTP-Alternates` is the alternates file git would open there (#741)."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def _a_blank_directory(path: Path) -> RuntimeError:
+    return RuntimeError(
+        f"push failed: {path} in the job's repository is a directory directly under `objects` "
+        "whose name is only whitespace, where a blank line in `objects/info/alternates` would "
+        "send git to borrow objects — remove it (or run the job again), then publish again")
 
 
 def _a_nested_alternates(path: Path) -> RuntimeError:

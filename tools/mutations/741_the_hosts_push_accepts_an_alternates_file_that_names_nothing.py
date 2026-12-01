@@ -10,7 +10,10 @@ THE CLAIMS, each held by a row:
      (even of whitespace), and one naming anything at all.
   3. **An alternates file below `objects` but outside `objects/info` is refused**, because git
      reads a blank line as the relative path `objects/<blank>` and follows that directory's own
-     alternates in turn.
+     alternates in turn. Its name is compared after NFC and `casefold()`, since a
+     case-insensitive filesystem opens `Info/Alternates` as `info/alternates`.
+  4. **A directory directly under `objects` whose name is only whitespace is refused**: it is
+     where git goes for a blank alternates line.
 
 The walk refuses a symlink before the helper runs, so rows 1 to 3 of the helper are killed by
 tests calling it directly. The guard is real git: a bare forge, the job's clone and a decoy.
@@ -43,8 +46,18 @@ MUTATIONS = [
      "    return True\n"),
 
     ("an alternates file nested below `objects` is followed through a blank line", PUSH,
-     "            if entry.name in _ALTERNATES and where != objects / \"info\":\n",
+     "            if _folded(entry.name) in _ALTERNATES and where != objects / \"info\":\n",
      "            if False:\n"),
+
+    ("a mixed-case `Info/Alternates`, the same file on a case-insensitive filesystem, is "
+     "compared exactly and passes", PUSH,
+     "    return unicodedata.normalize(\"NFC\", name).casefold()\n",
+     "    return name\n"),
+
+    ("a whitespace-named directory under `objects`, where a blank alternates line leads, is "
+     "walked into", PUSH,
+     "                if where == objects and not entry.name.strip():\n",
+     "                if False:\n"),
 
     ("the fix reverted: an alternates file that names nothing is refused for being there", PUSH,
      "        if _names_nothing(borrowed):\n            continue\n",

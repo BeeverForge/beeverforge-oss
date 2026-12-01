@@ -197,22 +197,26 @@ def test_an_alternates_symlink_to_an_empty_file_is_still_refused(scene, worktree
 
 # ── refused: an alternates file below `objects` but not in `objects/info` ───────────────────────
 
-def _a_nested_alternates(scene, objects: Path) -> tuple[Path, str]:
-    """`objects/ /info/alternates` naming the decoy's objects: where git goes for a line of one
-    space in `objects/info/alternates`. Returns the planted file and the decoy's commit."""
+def _a_nested_alternates(scene, objects: Path, under: str = " ", info: str = "info",
+                         name: str = "alternates") -> tuple[Path, str]:
+    """`objects/<under>/<info>/<name>` naming the decoy's objects; by default `objects/ /info/
+    alternates`, where git goes for a line of one space in `objects/info/alternates`. Returns the
+    planted file and the decoy's commit."""
     theirs = _the_decoys_commit(scene)
-    nested = objects / " " / "info"
-    nested.mkdir(parents=True)
-    planted = nested / "alternates"
+    nested = objects / under / info
+    nested.mkdir(parents=True, exist_ok=True)
+    planted = nested / name
     planted.write_text(f"{scene['decoy'] / '.git' / 'objects'}\n")
     return planted, theirs
 
 
 def test_an_alternates_file_below_objects_but_not_in_info_is_refused(scene, worktree_box,
                                                                      own_tmp):
+    """Planted under `objects/pack`, so the refusal is the nested-alternates one and not the
+    whitespace-named directory's."""
     box, ws, objects = worktree_box
     _commit(Path(ws.path), "print('two')\n")
-    planted, _ = _a_nested_alternates(scene, objects)
+    planted, _ = _a_nested_alternates(scene, objects, under="pack")
 
     with pytest.raises(RuntimeError) as refused:
         box.publish_branch(workspace=ws, remote_url=str(scene["forge"]))
@@ -242,7 +246,60 @@ def test_a_whitespace_alternates_cannot_chain_through_a_nested_directory(scene, 
     assert not _the_forge_has(scene, "sdlc/1")
 
 
-# ── the helper itself, where the walk masks it ──────────────────────────────────────────────────
+# ── refused: what a case-insensitive filesystem or a blank alternates line reaches ─────────────
+#
+# On macOS APFS or a Docker Desktop bind mount, `Info/Alternates` IS `info/alternates`, so a name
+# compared exactly would let a whitespace-only `objects/info/alternates` plus a planted
+# `objects/ /Info/Alternates` reach another project's objects (the #403 escape, review of #741).
+
+def _refused_at(box, ws, scene, path: Path) -> str:
+    with pytest.raises(RuntimeError) as refused:
+        box.publish_branch(workspace=ws, remote_url=str(scene["forge"]))
+    said = str(refused.value)
+    assert said.startswith(f"push failed: {path} in the job's repository"), said
+    assert "then publish again" in said, said
+    assert not _the_forge_has(scene, "sdlc/1")
+    return said
+
+
+def test_a_mixed_case_alternates_under_a_whitespace_directory_is_refused(scene, worktree_box,
+                                                                         own_tmp):
+    box, ws, objects = worktree_box
+    _commit(Path(ws.path), "print('two')\n")
+    _, theirs = _a_nested_alternates(scene, objects, info="Info", name="Alternates")
+    (objects / "info" / "alternates").write_text(" \n")
+    (objects.parent / "refs" / "heads" / "sdlc" / "1").write_text(f"{theirs}\n")
+
+    _refused_at(box, ws, scene, objects / " ")
+    assert not _the_forge_holds(scene, theirs)
+    assert list(own_tmp.iterdir()) == []
+
+
+@pytest.mark.parametrize("name", ["Alternates", "HTTP-Alternates", "ALTERNATES"])
+def test_a_mixed_case_alternates_below_objects_is_refused(scene, worktree_box, own_tmp, name):
+    """Under `objects/pack`, so only the folded name comparison refuses it."""
+    box, ws, objects = worktree_box
+    _commit(Path(ws.path), "print('two')\n")
+    planted, _ = _a_nested_alternates(scene, objects, under="pack", info="Info", name=name)
+
+    said = _refused_at(box, ws, scene, planted)
+    assert "alternates file" in said, said
+
+
+@pytest.mark.parametrize("blank", [" ", "\t", "  "], ids=["space", "tab", "two-spaces"])
+def test_a_whitespace_named_directory_under_objects_is_refused(scene, worktree_box, own_tmp,
+                                                               blank):
+    """Where git would go for a blank line in `objects/info/alternates`, whatever it holds."""
+    box, ws, objects = worktree_box
+    _commit(Path(ws.path), "print('two')\n")
+    (objects / blank).mkdir()
+
+    said = _refused_at(box, ws, scene, objects / blank)
+    assert "whitespace" in said, said
+    assert list(own_tmp.iterdir()) == []
+
+
+# ── the helper itself, where the walk masks it──────────────────────────────────────────────────
 
 def test_names_nothing_refuses_a_symlink_to_an_empty_file(tmp_path):
     from beeverforge.adapters.sandbox.host_push import _names_nothing
