@@ -271,6 +271,19 @@ SENTENCES = {
     "f'could not push '": "NOT_REFUSED",
     "f'nothing to commit: '": "NOT_REFUSED",
     "f'the repository does not take a direct commit ('": "NOT_REFUSED",
+    # a parked card answered from the product page (#482): who may, what was given, the park the
+    # engine reports, and a resume it could not be asked for or no longer took
+    "parked_said('not_yours')": "NOT_YOURS",
+    "parked_said('empty')": "NOT_VALID",
+    "parked_said('too_long')": "NOT_VALID",
+    "parked_said('bar')": "NOT_VALID",
+    "parked_said('not_found')": "NOT_FOUND",
+    "parked_said('not_parked')": "NOT_WAITING",
+    "parked_said('decision')": "NOT_WAITING",
+    "parked_said('not_parked_written')": "NOT_WAITING",
+    "parked_said('decision_written')": "NOT_WAITING",
+    "parked_said('unreadable')": "NOT_REFUSED",
+    "parked_said('unreachable_written')": "NOT_REFUSED",
 }
 
 #: Where the sentence does not decide the word — a parameter the helper was handed, or a helper

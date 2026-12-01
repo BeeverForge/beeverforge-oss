@@ -1310,7 +1310,7 @@ const ACTS={
   pvDiscardYes:  d=>pvDiscardYes(d.i),
   pvTab:         d=>pvTab(d.t),
   pvCardOpen:    d=>pvCardOpen(d.r),
-  pvPendingCard: d=>{pvTab("board");pvCardOpen(d.r)},
+  pvPendingCard: d=>pvPendingCard(d.r),
   pvPendingTalk: d=>pvPendingTalk(d.w,d.s),
   pvCardBack:    ()=>pvCardBack(),
   pvSuggest:     d=>pvSuggest(d.q),
@@ -2082,7 +2082,7 @@ let _pv={sessions:null,roomLast:null,sessMsg:"",side:true,tab:"reqs",menu:null,e
 function hideFloorChrome(){for(const id of ["#floor","#costs","#board"]){const el=$(id); if(el)el.style.display="none"}}
 
 //: Whether the board on screen is the product owner's read of it (#562): no new card, nothing
-//: moves, and a card opens on their own page, where what they may do to it is. Set at boot only.
+//: moves, and a card opens in place, read only (#482). Set at boot only.
 let _boardReadOnly=false;
 
 async function bootBoardRead(name){
@@ -2213,7 +2213,8 @@ function paintAgenda(){
     if($("#pv")){
       // #335: WHAT IT IS ABOUT FIRST — the question or the requirement — and whose move it is under
       // it; a subject that is a slug of the question says nothing the question does not
-      const ref=/^#?\d+$/.test(String(i.subject||""))?`#${String(i.subject).replace(/^#/,"")} · `:"";
+      // a parked card's line names its card already (#482)
+      const ref=i.kind!=="parked"&&/^#?\d+$/.test(String(i.subject||""))?`#${String(i.subject).replace(/^#/,"")} · `:"";
       return `<div class="row">
       <div class="grow"><b style="color:var(--txt)">${esc(String(i.what||i.said||""))}</b>
         <div class="sub">${esc(ref)}${esc(String(i.said||""))} · ${when}</div></div>
@@ -2493,7 +2494,7 @@ function pvSystemPaint(){
   ].join("");
 }
 async function pvCardOpen(ref){
-  _pv.ask=null;_pv.said=null;_pv.adjusting=null;
+  _pv.ask=null;_pv.said=null;_pv.adjusting=null;_pv.resuming=null;
   await pvCardRead(ref);
 }
 async function pvCardRead(ref){
@@ -2502,7 +2503,57 @@ async function pvCardRead(ref){
   if(out&&out.ok&&out.data)_pv.board=out.data.cards;
   paintPvBoard();
 }
-function pvCardBack(){_pv.card=null;_pv.ask=null;_pv.said=null;_pv.adjusting=null;paintPvBoard()}
+function pvCardBack(){_pv.card=null;_pv.ask=null;_pv.said=null;_pv.adjusting=null;_pv.resuming=null;paintPvBoard()}
+// THE PENDING TAB'S CARD (ADR-0055 D11), and where the side pane is a closed drawer (<=1180 px) it
+// is opened too (#482): the card opened behind it, and the person saw nothing happen.
+function pvPendingCard(ref){
+  pvTab("board");
+  if(typeof window!=="undefined"&&window.innerWidth<=1180)pvToggle("sideopen",true);
+  return pvCardOpen(ref);
+}
+// A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): why, in the tech-lead's recommendation, and
+// — where the SERVER offers them to this viewer (`c.parked.offered`, `ProductModule.parked_view`) —
+// the two answers a product admin gives from here: send it back with an instruction for the next
+// attempt, or narrow what it must meet (only where the product role may move its bar,
+// `c.parked.corrects`). Anybody else: the server's sentence of who may, and no button.
+function pvParkedBlock(c){
+  const p=c.parked;if(!p)return "";
+  const w=p.words||{},ask=_pv.resuming;
+  const line=p.line?`<p class="pv-note" data-parked>${esc(p.line)}</p>`:"";
+  if(!p.offered)return line+(p.note?`<p class="pv-note" data-parked-note>${esc(p.note)}</p>`:"");
+  if(!ask)return `<div data-parked style="margin-top:9px">${line}<div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" onclick="pvParkedAsk('instruction')">${esc(w.send_back||"Send it back with an instruction")}</button>
+      ${p.corrects?`<button class="btn" onclick="pvParkedAsk('narrow')">${esc(w.narrow||"Narrow it")}</button>`:""}</div></div>`;
+  const narrowing=ask.how==="narrow";
+  return `<div class="cm" data-parked style="margin-top:9px;flex-direction:column;gap:8px">
+      <div class="md">${esc((narrowing?w.ask_narrow:w.ask_instruction)||"")}</div>
+      <textarea id="pv_parked_instruction" rows="3" maxlength="2000" placeholder="${esc(w.instruction||"")}"
+        aria-label="${esc(w.instruction||"")}" oninput="_pv.resuming.instruction=this.value">${esc(ask.instruction||"")}</textarea>
+      ${narrowing?`<textarea id="pv_parked_criteria" rows="4" placeholder="${esc(w.criteria||"")}"
+        aria-label="${esc(w.criteria||"")}" oninput="_pv.resuming.criteria=this.value">${esc(ask.criteria||"")}</textarea>`:""}
+      <div style="display:flex;gap:8px">
+        <button class="btn" onclick="pvParkedSend()">${esc(w.send||"Send")}</button>
+        <button class="btn ghost" onclick="pvParkedCancel()">${esc(w.cancel||"Cancel")}</button></div>
+    </div>`;
+}
+function pvParkedAsk(how){
+  const c=_pv.card;if(!c)return;
+  _pv.resuming={how,instruction:"",criteria:how==="narrow"?((c.parked||{}).criteria||[]).join("\n"):""};
+  _pv.said=null;paintPvBoard();const b=$("#pv_parked_instruction");if(b)b.focus();
+}
+function pvParkedCancel(){_pv.resuming=null;paintPvBoard()}
+async function pvParkedSend(){
+  const ask=_pv.resuming,c=_pv.card;if(!ask||!c)return;
+  const params={project:_prod.project,number:c.ref,instruction:(ask.instruction||"").trim()};
+  // THE BAR TRAVELS ONLY WHEN THE PERSON NARROWS IT, and only where the server offered that
+  if(ask.how==="narrow"&&(c.parked||{}).corrects)params.criteria=ask.criteria||"";
+  if(!params.instruction&&!(params.criteria||"").trim()){const b=$("#pv_parked_instruction");if(b)b.focus();return}
+  const out=await act("product_resume_parked",params).catch(()=>null);
+  const ok=!!(out&&out.ok);
+  _pv.resuming=ok?null:ask;
+  _pv.said={ok,how:"resume",message:(out&&out.message)||"I could not do that just now."};
+  await pvCardRead(c.ref);
+}
 // ANOTHER PASS, FROM THE CARD (#448). The person who asked for the card tried its change and says
 // what is still wrong, where they are looking. Drawn only when the SERVER says this viewer may send
 // it back (`c.adjust.offered`, `ProductModule.adjust_view`); the card's own criteria come to edit
@@ -2614,6 +2665,7 @@ function paintPvBoard(){
       <div class="pv-note">${esc(c.column||"")}${c.state==="closed"?" · closed":""}</div>
       <div class="pv-md" style="max-height:220px;overflow:auto">${esc(c.body||"")}</div>
       ${c.owed?`<div class="pv-note" data-owed>${esc(c.owed)}</div>`:""}
+      ${c.parked?pvParkedBlock(c):""}${c.comments!==undefined?`<h5 style="margin:12px 0 4px">Comments</h5>${cardComments(c)}`:""}
       ${_bcontrols(c,"product")}${said}`;
     return;
   }
@@ -5559,10 +5611,11 @@ function _bcard(c){
 function _bwire(){
   const view = $("#boardview");
   if(_boardReadOnly){
-    // READ ONLY (#562): nothing is dragged or moved by a key, and a card opens on the product
-    // owner's own page — the card link the role sends, which their boot already reads (#444)
+    // READ ONLY (#562): nothing is dragged or moved by a key. A card opens IN PLACE (#482), in the
+    // board's own drawer, read only: it went to the product page's home, whose side pane is a
+    // closed drawer at <=1180 px, so a click showed nothing at all
     view.querySelectorAll(".k").forEach(k=>{
-      const open=()=>{location.href=`/p/${encodeURIComponent(_bd.project)}/card/${encodeURIComponent(k.dataset.ref)}`};
+      const open=()=>boardReadCard(k.dataset.ref);
       k.addEventListener("click", open);
       k.addEventListener("keydown", e=>{ if(e.key==="Enter"){ e.preventDefault(); open(); } });
     });
@@ -5947,6 +6000,45 @@ async function boardOpenCard(ref){
     const path = boardCardPath(ref);
     if(location.pathname !== path) history.pushState({}, "", path);
   }
+}
+
+// THE READ-ONLY BOARD'S CARD (#482): the product owner's view of one card, in the board's drawer —
+// what it says, where it is, why its work stopped and the latest comments, the tech-lead's triage
+// first. NO CONTROLS, no comment box and no address of its own: what they may do to a card is on
+// their own page (`product_board`'s view, `pvParkedBlock`), and the address stays the board's.
+async function boardReadCard(ref){
+  const drawer=$("#boardview .drawer"),r=String(ref||"");if(!drawer)return;
+  drawer.innerHTML=`<header><span class="ref">${esc(r)}</span>
+    <button class="x" onclick="boardCloseCard()" aria-label="Close">✕</button></header>
+    <div class="inner">loading…</div>`;
+  drawer.classList.add("on");drawer.setAttribute("aria-hidden","false");
+  const scrim=$("#boardview .scrim");if(scrim)scrim.classList.add("on");
+  const out=await act("product_board",{project:_bd.project,card:r}).catch(()=>null);
+  drawer.innerHTML=boardReadPaint((out&&out.ok&&out.data&&out.data.card)||{ref:r,readable:false});
+}
+function boardReadPaint(c){
+  const head=`<header><span class="ref">${esc(c.ref)}</span>
+    <button class="x" onclick="boardCloseCard()" aria-label="Close">✕</button></header>`;
+  if(!c.readable)return `${head}<div class="inner"><div class="dark"><div class="d"></div>
+    <h3>This card could not be read</h3><p>The tracker refused or does not hold <code>${esc(c.ref)}</code>.</p></div></div>`;
+  const parked=c.parked&&c.parked.line?`<div class="cm" data-parked><div class="md">${esc(c.parked.line)}</div></div>`:"";
+  return `${head}<div class="inner"><h3>${esc(c.title||"")}</h3>
+    <div class="sechead">${esc(c.column||"")}${c.state==="closed"?" · closed":""}</div>${parked}
+    <div><div class="sechead">Description</div>
+      <div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div></div>
+    <div><div class="sechead">Comments</div>${cardComments(c)}</div></div>`;
+}
+// A CARD'S LATEST COMMENTS, AS THE SERVER ORDERED THEM (#482): the tech-lead's triage first, marked,
+// then the others newest first. THREE ANSWERS, AS THREE THINGS: unreadable, none, and the list.
+function cardComments(c){
+  if(c.comments===null)return `<div class="pv-note err" data-comments>The comments could not be read — nobody can say whether this was discussed.</div>`;
+  if(!Array.isArray(c.comments))return "";
+  if(!c.comments.length)return `<div class="pv-note" data-comments>Nobody has commented.</div>`;
+  return `<div data-comments>${c.comments.map(m=>`<div class="cm"${m.triage?" data-triage":""}>
+      <div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:8px">
+        <span class="au">${m.triage?"Tech-lead triage · ":""}${m.author?esc(m.author):"unattributed"}</span>
+        <span class="ts">${esc(m.created_at||"")}</span></div>
+      <div class="md">${esc(m.body||"")}</div></div></div>`).join("")}</div>`;
 }
 
 function boardCardPath(ref){

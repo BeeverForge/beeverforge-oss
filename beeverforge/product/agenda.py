@@ -287,6 +287,35 @@ def from_the_import(review, viewer: Viewer, *, language: str | None = None) -> l
     return out
 
 
+#: The kind of an item a parked card is (#482) — not a loop of the ledger either: the engine's job
+#: list says which cards wait on a person now (`product/parked.py`), and the job resuming closes it.
+PARKED = "parked"
+
+
+def from_the_parked(parked, viewer: Viewer, *, language: str | None = None) -> list[Item]:
+    """A card whose work stopped and waits on a person, as `viewer` may see it (#482): one item per
+    parked card, the ROOM'S — the card is the product's, and who answers it is the product admins'
+    to decide — saying "#n needs you: <title>", with the tech-lead's recommendation as what, and
+    opening the card, where it is answered. `parked` is `parked.read`'s answer: `None` (unread) and
+    `{}` add nothing, and the reader logged which. PURE; no name is in an item."""
+    from beeverforge.product.voice import agenda_chip, agenda_when, parked_said
+
+    if not parked or not viewer.may_read_room:
+        return []
+    out: list[Item] = []
+    for found in sorted(parked.values(), key=lambda p: (p.since, p.ref)):
+        key = "agenda" if found.title.strip() else "agenda_untitled"
+        out.append(Item(kind=PARKED, subject=found.ref, direction=AWAITED,
+                        said=parked_said(key, ref=found.ref, title=found.title.strip(),
+                                         language=language),
+                        what=found.recommendation.strip()[:_WHAT_CHARS], since=found.since,
+                        chased="", yours=False, to="the room",
+                        chip=agenda_chip(AWAITED, yours=False, language=language),
+                        when=agenda_when(found.since, language=language),
+                        card=found.ref, opens="card", at=ROOM))
+    return out
+
+
 def _asked_at(loop: Loop, *, room: str) -> tuple[str, str]:
     """`(where, session)` — which conversation an item opens (#717), read from what `audience`
     reads: the room, one of the owner's own (its session id, `""` for their first), or `("", "")`
@@ -359,5 +388,6 @@ def render(found: list[Item], *, language: str | None = None) -> str:
     return "\n".join(lines)
 
 
-__all__ = ["AWAITED", "IMPORT", "OWED", "OWN", "ROOM", "Audience", "Item", "Viewer", "audience",
-           "from_the_import", "items", "owed_on", "pending", "render", "sees", "visible"]
+__all__ = ["AWAITED", "IMPORT", "OWED", "OWN", "PARKED", "ROOM", "Audience", "Item", "Viewer",
+           "audience", "from_the_import", "from_the_parked", "items", "owed_on", "pending",
+           "render", "sees", "visible"]

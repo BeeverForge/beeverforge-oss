@@ -940,6 +940,18 @@ _BREAKDOWN_COLUMN = (
     "description, so the door that files it can see which requirement it is for.")
 
 
+#: What `ProductRole.parked` defaults to (#482): nobody asked which cards are parked — distinct
+#: from `None`, which is an engine that was asked and could not say.
+NOT_ASKED: object = object()
+
+#: How the board section marks a parked card, whatever column the board read it in (#482).
+_PARKED_MARK = " (parked — its job stopped and waits on a person; the tech-lead recommends: {})"
+_PARKED_PENDING = " (parked — its job stopped and waits on a person; tech-lead diagnosis pending)"
+_PARKED_UNREAD = ("Whether any card is parked — its job stopped and waiting on a person — could "
+                  "not be read for this message: a card's column alone does not say it is moving, "
+                  "so do not claim it is.")
+
+
 class ProductRole:
     """The PO/BA/delivery role, over whichever harness a project configured for it.
 
@@ -1890,6 +1902,11 @@ class ProductRole:
     #: `Done` is exempt and stays counted-only: 190 finished titles answer no question anybody asks.
     _TITLES_PER_COLUMN = 120
 
+    #: Which cards are parked on a person, `{ref: the tech-lead's recommendation}` (#482), set by
+    #: the module once it has read them (`ProductModule._role`) — `None` when they could not be
+    #: read, and the board section says so; `NOT_ASKED` when nobody asked, and nothing is said.
+    parked: dict[str, str] | None | object = NOT_ASKED
+
     def _agency_section(self) -> list[str]:
         """WHAT THIS TURN CAN AND CANNOT DO — the block whose absence produced the worst defect yet.
 
@@ -2087,6 +2104,7 @@ class ProductRole:
                  f"This is the board AS READ FOR THIS MESSAGE — {len(self.cards)} cards. A card "
                  f"absent from it is absent from this reading, which is not the same as absent "
                  f"from the product: say the first, never the second."]
+        lines += self._parked_unread()
         for column, cards in sorted(by_column.items(), key=lambda kv: -len(kv[1])):
             lines.append(f"\n## {column} ({len(cards)})")
             done_col = column.lower().startswith("done") or column.lower() in _DONE_COLUMNS
@@ -2098,11 +2116,12 @@ class ProductRole:
                 lines.append("(titles left out to save space; the numbers stay. Unmarked means "
                              "finished and delivered — only what contradicts that is marked.)")
                 lines.append("- " + " · ".join(
-                    f"#{c.number}{self._outcome(c, in_done=True)}" for c in cards))
+                    f"#{c.number}{self._outcome(c, in_done=True)}{self._parked(c)}"
+                    for c in cards))
                 continue
             for c in cards[:self._TITLES_PER_COLUMN]:
                 title = (c.title or "").strip()
-                lines.append(f"- #{c.number}{self._outcome(c)}"
+                lines.append(f"- #{c.number}{self._outcome(c)}{self._parked(c)}"
                              + (f" — {title}" if title else ""))
             if len(cards) > self._TITLES_PER_COLUMN:
                 # SAY WHY IT IS CUT, AND CUT ONLY THE TITLE. The old line was "(+12 outros nesta
@@ -2115,8 +2134,24 @@ class ProductRole:
                     f"- (+{len(rest)} more in this column with the title left out for this "
                     f"prompt's budget, NOT for lack of access — their numbers follow and you can "
                     f"talk about them: "
-                    + " · ".join(f"#{c.number}{self._outcome(c)}" for c in rest) + ")")
+                    + " · ".join(f"#{c.number}{self._outcome(c)}{self._parked(c)}"
+                                 for c in rest) + ")")
         return lines
+
+    def _parked_unread(self) -> list[str]:
+        """The line saying the parked cards could not be read — none when they were, or when
+        nobody asked (#482)."""
+        return [_PARKED_UNREAD] if self.parked is None else []
+
+    def _parked(self, card) -> str:
+        """The parked mark of `card` (#482) — `""` unless its job is parked on a person. WHATEVER
+        ITS COLUMN SAYS: the board reads a parked card where its job left it, "In progress", and
+        the role then told the person it was being built. The recommendation only, never the raw
+        diagnosis (ADR-0052 D10); the budget never cuts it, as it never cuts a number."""
+        if not isinstance(self.parked, dict) or str(card.number) not in self.parked:
+            return ""
+        said = " ".join(str(self.parked[str(card.number)] or "").split())
+        return _PARKED_MARK.format(said) if said else _PARKED_PENDING
 
     @staticmethod
     def _outcome(card, *, in_done: bool = False) -> str:
