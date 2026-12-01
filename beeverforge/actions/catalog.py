@@ -4876,19 +4876,19 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                                       board=board))
     # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
     # viewer may do about it — the module says (`ProductModule.parked_view`)
-    await asyncio.to_thread(lambda: _with_its_park(module, proj, shown, by))
+    read["card"] = await asyncio.to_thread(_with_its_park, module, proj, shown, by)
     count ="could not be read" if read["cards"] is None else f"{len(read['cards'])} open"
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
 
 
-def _with_its_park(module, proj, shown: dict | None, by: Actor) -> None:
-    """`shown["parked"]` for an open card whose job is parked on a person (#482) — nothing for any
-    other card, or when whether it is parked could not be read."""
+def _with_its_park(module, proj, shown: dict | None, by: Actor) -> dict | None:
+    """A copy of the card view `shown` with `parked` for an open card whose job is parked on a
+    person (#482) — `shown` itself, untouched, for any other card or when whether it is parked
+    could not be read."""
     if not (shown and shown.get("readable") and shown.get("open")):
-        return
+        return shown
     stopped = _parked_on_the_card(module, proj, shown["ref"], by)
-    if stopped is not None:
-        shown["parked"] = stopped
+    return shown if stopped is None else {**shown, "parked": stopped}
 
 
 def _parked_on_the_card(module, proj, ref: str, by: Actor) -> dict | None:
