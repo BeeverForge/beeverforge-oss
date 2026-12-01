@@ -16,10 +16,10 @@ validate	Set up job	2026-11-28T14:02:14.7283938Z Getting action download info
 validate	Set up job	2026-11-28T14:02:15.8518505Z Download action repository 'actions/checkout@v4' (SHA:11bd71901bbe5b1630ceea73d27597364c9af683)
 validate	Set up job	2026-11-28T14:02:16.9753072Z Complete job name: validate
 validate	UNKNOWN STEP	2026-11-28T14:02:17.0987639Z ##[group]Run case "$GITHUB_HEAD_REF" in
-validate	UNKNOWN STEP	2026-11-28T14:02:18.2222206Z \x1b[36;1mcase "$GITHUB_HEAD_REF" in\x1b[0m
-validate	UNKNOWN STEP	2026-11-28T14:02:19.3456773Z \x1b[36;1m  issue-*|release/*|hotfix/*) ;;\x1b[0m
-validate	UNKNOWN STEP	2026-11-28T14:02:20.4691340Z \x1b[36;1m  *) echo "::error::branch name $GITHUB_HEAD_REF does not match issue-*"; exit 255 ;;\x1b[0m
-validate	UNKNOWN STEP	2026-11-28T14:02:21.5925907Z \x1b[36;1mesac\x1b[0m
+validate	UNKNOWN STEP	2026-11-28T14:02:18.2222206Z ^[[36;1mcase "$GITHUB_HEAD_REF" in^[[0m
+validate	UNKNOWN STEP	2026-11-28T14:02:19.3456773Z ^[[36;1m  issue-*|release/*|hotfix/*) ;;^[[0m
+validate	UNKNOWN STEP	2026-11-28T14:02:20.4691340Z ^[[36;1m  *) echo "::error::branch name $GITHUB_HEAD_REF does not match issue-*"; exit 255 ;;^[[0m
+validate	UNKNOWN STEP	2026-11-28T14:02:21.5925907Z ^[[36;1mesac^[[0m
 validate	UNKNOWN STEP	2026-11-28T14:02:22.7160474Z shell: /usr/bin/bash -e {0}
 validate	UNKNOWN STEP	2026-11-28T14:02:23.8395041Z env:
 validate	UNKNOWN STEP	2026-11-28T14:02:24.9629608Z   GITHUB_HEAD_REF: feature/quick-fix

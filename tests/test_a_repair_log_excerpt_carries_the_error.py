@@ -69,9 +69,9 @@ def test_github_a_long_failing_log_keeps_its_error_line(monkeypatch):
 
 
 def test_github_the_recorded_sample_keeps_its_error(monkeypatch):
-    # The sample keeps gh's colour codes as the text `\x1b`, so the diff stays printable (a raw
-    # ESC byte makes `gh pr diff` refuse); they are turned back into the real byte here.
-    sample = GH_SAMPLE.read_text().replace("\\x1b", "\x1b").rstrip("\n").split("\n")
+    # gh prints colour codes as the text `^[` (measured: `runtime/repairable.py`'s `_COLOUR`), so
+    # the sample keeps them that way — and a raw ESC byte would stop `gh pr diff` printing the diff.
+    sample = GH_SAMPLE.read_text().rstrip("\n").split("\n")
     errors = [line for line in sample if "##[error]" in line]
     cleanup = [line for line in sample if "\tPost Run " in line]
     assert errors and cleanup, "premise: the sample holds an error and post-job cleanup"
@@ -255,3 +255,16 @@ def test_the_excerpt_opens_with_the_cut_marker():
     assert repairable.log_names_the_change(got, ["x/y.py"]) is True
     header = got.split("\n", 1)[0].replace(base.LOG_CUT_MARKER, "")
     assert not repairable.log_names_the_change(header, ["a/b.py", "x.ts", "README.md"])
+
+
+def test_the_header_says_its_end_only_when_the_end_is_shown():
+    """The review of #849: when the error lines and their context take the whole budget, nothing
+    of the log's end is shown, and the header must not say it is."""
+    from beeverforge.adapters.forge.base import error_anchored_excerpt
+
+    ends_on_its_error = "\n".join(f"setup {i}" for i in range(400)) + "\n##[error]boom"
+    shown = error_anchored_excerpt(ends_on_its_error, max_chars=1200)
+    assert "then its end" not in shown.split("\n", 1)[0], shown.split("\n", 1)[0]
+    roomy = error_anchored_excerpt("noise\n##[error]boom\n" + "\n".join(
+        f"cleanup {i}" for i in range(400)), max_chars=1200)
+    assert "then its end" in roomy.split("\n", 1)[0], roomy.split("\n", 1)[0]

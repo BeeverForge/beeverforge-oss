@@ -82,4 +82,10 @@ MUTATIONS = [
      '    return (f"{LOG_CUT_MARKER} {total} characters in total; shown are',
      '    return (f"[... {total} characters in total; shown are',
      _one("test_the_excerpt_opens_with_the_cut_marker")),
+
+    ("the header says 'then its end' when no end is shown", "beeverforge/adapters/forge/base.py",
+     '        return _excerpt_header(total, left_out, end=False) + "\\n" + "\\n".join(body)',
+     '        return _excerpt_header(total, left_out) + "\\n" + "\\n".join(body)',
+     "tests/test_a_repair_log_excerpt_carries_the_error.py::"
+     "test_the_header_says_its_end_only_when_the_end_is_shown"),
 ]

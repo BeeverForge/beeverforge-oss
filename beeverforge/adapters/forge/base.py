@@ -72,12 +72,14 @@ _EXCERPT_GAP = "[...]"
 _EXCERPT_TAIL = "[... the end of the log:]"
 
 
-def _excerpt_header(total: int, left_out: int) -> str:
+def _excerpt_header(total: int, left_out: int, *, end: bool = True) -> str:
     """The marker line an error-anchored excerpt opens with. It names no file, so the relatedness
-    rule reads only `LOG_CUT_MARKER` in it."""
+    rule reads only `LOG_CUT_MARKER` in it. It says "then its end" only when the end is shown:
+    the errors and their context can take the whole budget (the review of #849)."""
     dropped = f"; {left_out} {ERROR_TOKEN} lines were left out" if left_out else ""
+    then = ", then its end" if end else ""
     return (f"{LOG_CUT_MARKER} {total} characters in total; shown are its {ERROR_TOKEN} lines "
-            f"with up to {CONTEXT_BEFORE} lines before each, then its end{dropped}. "
+            f"with up to {CONTEXT_BEFORE} lines before each{then}{dropped}. "
             f"It is NOT the whole log.]")
 
 
@@ -144,8 +146,8 @@ class _Excerpt:
         rest = "\n".join(self.lines[last + 1:])
         room = self.max_chars - len(out) - len(_EXCERPT_TAIL) - 2
         if rest and room > 0:
-            out += "\n" + _EXCERPT_TAIL + "\n" + rest[-room:]
-        return out
+            return out + "\n" + _EXCERPT_TAIL + "\n" + rest[-room:]
+        return _excerpt_header(total, left_out, end=False) + "\n" + "\n".join(body)
 
 
 def error_anchored_excerpt(text: str, max_chars: int, *,
