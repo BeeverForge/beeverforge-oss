@@ -157,10 +157,11 @@ def test_turns_the_prompts_budget_leaves_out_are_named(store):
     said = _read_back(arrival)
     absent = [t for t in older if t not in said]
     assert absent, "nothing was left out; the test does not reach the budget"
-    line = transcript.LEFT_OUT_LINE.format(turns=len(absent),
+    read = len(older) + 1  # the older turns and the role's reply; the arrival is taken out
+    line = transcript.LEFT_OUT_LINE.format(kept=read - len(absent), of=read, turns=len(absent),
                                            chars=sum(len(t) for t in absent))
     assert said.split("\n")[1] == line, f"the block does not name what it leaves out:\n{said}"
-    assert "5" in line and "5,000" in line
+    assert len(said.split("\n")[2:]) == read - len(absent), "the line's kept count is not the block's"
 
 
 def test_a_conversation_that_fits_names_nothing_left_out(store):

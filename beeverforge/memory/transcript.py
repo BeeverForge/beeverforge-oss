@@ -110,9 +110,11 @@ CUT_MARK = "cut"
 #: saying that the turn was cut at this point and how much of it was kept.
 CUT_MARKER = "[… cut here when stored: kept {kept:,} of {of:,} characters]"
 
-#: The line under a rendered conversation's heading naming what its budget left out (ADR-0056).
-LEFT_OUT_LINE = ("[Left out of this block for its budget: {turns} earlier turn(s), "
-                 "{chars:,} characters]")
+#: The line under a rendered conversation's heading naming what its budget left out, in
+#: ADR-0056's "kept N of M" form: how many turns it kept of how many, and the earlier turns and
+#: characters it left out.
+LEFT_OUT_LINE = ("[Kept {kept} of {of} turns for this block's budget; left out {turns} earlier "
+                 "turn(s), {chars:,} characters]")
 
 
 @dataclass(frozen=True)
@@ -399,7 +401,7 @@ class Window:
     """What a budgeted read of one conversation kept, and what it left out (#713, ADR-0056): the
     turns, and how many earlier turns with how many characters the budget did not take."""
 
-    turns: list
+    turns: list[Turn]
     left_out_turns: int = 0
     left_out_chars: int = 0
 
@@ -786,10 +788,12 @@ def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
     lines = [f"{when(t)}{me}: {t.text}" if t.role == "agent" else
              f"{when(t)}{t.actor or other}: {t.text}" for t in turns]
     return (heading or "## The conversation so far (oldest first)") + "\n" + "\n".join(
-        _left_out_lines(left_out) + lines)
+        _left_out_lines(len(lines), left_out) + lines)
 
 
-def _left_out_lines(left_out: tuple[int, int]) -> list[str]:
-    """The one line naming what the budget left out (ADR-0056, #713), or none when it left none."""
+def _left_out_lines(kept: int, left_out: tuple[int, int]) -> list[str]:
+    """The one line naming what the budget left out (ADR-0056, #713) — `kept` turns of all it
+    read — or none when it left none."""
     turns, chars = left_out
-    return [LEFT_OUT_LINE.format(turns=turns, chars=chars)] if turns else []
+    return [LEFT_OUT_LINE.format(kept=kept, of=kept + turns, turns=turns, chars=chars)
+            ] if turns else []
