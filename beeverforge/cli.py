@@ -4751,8 +4751,11 @@ def product_pending_cmd(
     typer.echo(outcome.message if outcome.ok else f"{outcome.code}: {outcome.message}")
     for row in (outcome.data.get("pending") or []):
         number = row.get("number")
+        # A ROW'S LINES SIT UNDER THE ROW (#825), at the token's indentation: printed at column 0,
+        # its criteria read as if they belonged to no row
+        text = str(row.get("text", "")).replace("\n", "\n             ")
         typer.echo(f"  {row.get('kind',''):<10} {('#' + str(number)) if number else '':<7} "
-                   f"{row.get('text','')}")
+                   f"{text}")
         # THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed:
         # it identifies the proposal that was SHOWN, and a reply naming a position in this list
         # would land on its replacement.

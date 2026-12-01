@@ -52,10 +52,11 @@ def _changed(index: int, text: str) -> list[str]:
     return criteria
 
 
-def _missing_numbered(text: str) -> list[int]:
-    """Which of criteria 1..22 has no line of its own reading `N. text` exactly."""
+def _missing_numbered(text: str, *, indent: str = "") -> list[int]:
+    """Which of criteria 1..22 has no line of its own reading `N. text` exactly. `indent` is the
+    leading whitespace a reader that nests the lines under a row allows (#825)."""
     return [i for i, c in enumerate(CRITERIA, start=1)
-            if not re.search(rf"^{i}\. {re.escape(c)}$", text, re.MULTILINE)]
+            if not re.search(rf"^{indent}{i}\. {re.escape(c)}$", text, re.MULTILINE)]
 
 
 @pytest.fixture(autouse=True)
@@ -123,8 +124,9 @@ def test_the_product_pending_verb_prints_every_criterion(resolvable_product):
     result = CliRunner().invoke(cli, ["product", "pending", "books"])
 
     assert result.exit_code == 0, result.output
-    assert not _missing_numbered(result.output), (
-        f"criteria {_missing_numbered(result.output)} missing:\n{result.output}")
+    # `product pending` indents a row's lines under the row (#825)
+    missing = _missing_numbered(result.output, indent=r"\s*")
+    assert not missing, f"criteria {missing} missing:\n{result.output}"
 
 
 def test_act_product_pending_json_text_holds_every_criterion(resolvable_product):
