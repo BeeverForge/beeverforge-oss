@@ -52,7 +52,7 @@ MUTATIONS = [
      "    if text and isinstance(cut, dict):\n", "    if False:\n", CUT),
 
     ("the block does not name the turns its budget left out", TRANSCRIPT,
-     "    if left_out[0]:\n", "    if False:\n", LEFT_OUT),
+     "if turns else []\n", "if False else []\n", LEFT_OUT),
 
     ("the read-back does not hand what its window left out to the block", ENGINE,
      "        left_out=(window.left_out_turns, window.left_out_chars))",

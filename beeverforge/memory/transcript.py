@@ -785,6 +785,11 @@ def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
 
     lines = [f"{when(t)}{me}: {t.text}" if t.role == "agent" else
              f"{when(t)}{t.actor or other}: {t.text}" for t in turns]
-    if left_out[0]:
-        lines.insert(0, LEFT_OUT_LINE.format(turns=left_out[0], chars=left_out[1]))
-    return (heading or "## The conversation so far (oldest first)") + "\n" + "\n".join(lines)
+    return (heading or "## The conversation so far (oldest first)") + "\n" + "\n".join(
+        _left_out_lines(left_out) + lines)
+
+
+def _left_out_lines(left_out: tuple[int, int]) -> list[str]:
+    """The one line naming what the budget left out (ADR-0056, #713), or none when it left none."""
+    turns, chars = left_out
+    return [LEFT_OUT_LINE.format(turns=turns, chars=chars)] if turns else []
