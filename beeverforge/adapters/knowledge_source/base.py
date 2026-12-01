@@ -104,7 +104,10 @@ class Found:
 
 @runtime_checkable
 class KnowledgeSource(Protocol):
-    """One row: `search` yields what it found as it finds it, or raises `NotAsked` with why."""
+    """One row: `search` yields what it found as it finds it, or raises `NotAsked` with why. A row
+    whose `search` takes `stop` (a `threading.Event`) is handed one, set when the turn stops
+    waiting: it ends its read there and closes what it opened. One that does not is called
+    without it, and its reader ends when its own search does."""
 
     def search(self, query: str, *, product: str = "",
                excluding: tuple[Place, ...] = ()) -> Iterator[Found]: ...

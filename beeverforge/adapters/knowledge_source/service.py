@@ -38,6 +38,7 @@ import json
 import logging
 import math
 import os
+import threading
 import time
 import uuid
 from collections.abc import Iterator
@@ -72,6 +73,13 @@ HITS, ACROSS, LICENCE_ENDED = "hits", "across", "licence.ended"
 MAX_QUERY_CHARS = 4000
 #: A search is a few dozen passages, twice; anything larger is not one.
 MAX_STREAM_BYTES = 4_000_000
+#: How many of a search's hits are read, and how many of the languages it says it is still
+#: searching: the core hands eight passages, and a stream of thousands of small hits, or of a
+#: language list the size of the stream, is read no further than this.
+MAX_HITS = 64
+MAX_PENDING = 8
+#: How much of a refusal's body is read for its reason.
+REFUSAL_BYTES = 4096
 #: A `Retry-After` at most this long is waited for, once.
 SHORT_WAIT_SECONDS = 2.0
 #: Hosts a token may be sent to over plain http: this machine's own.
@@ -113,6 +121,14 @@ def _variable(reference: str) -> tuple[str, str]:
     return ("" if store == "env" else store, name)
 
 
+def _the_secret(reference: str) -> tuple[str, str]:
+    """Which secret `reference` reads: the reference that answers for it now (`file:x`, `env:X`),
+    so `X` and `file:X` under a file store are one secret — or, when nothing answers, its
+    spelling, so two references to nothing are told apart by what they name."""
+    answering = credential_store.source(reference)
+    return ("answers", answering) if answering else _variable(reference)
+
+
 def token_variables() -> frozenset[str]:
     """The NAMES of the variables the registry's projects say hold their roles' tokens — a bare name
     or an `env:` reference; a reference to another store names no variable. What a worktree box
@@ -135,7 +151,7 @@ def _shared_with(project, token_env: str) -> str:
     from beeverforge.product.key import product_key
     from beeverforge.registry import ProjectRegistry
 
-    mine = _variable(token_env)
+    mine = _the_secret(token_env)
     try:
         own = product_key(project)
         others = ProjectRegistry().each_that_builds().items()
@@ -143,7 +159,8 @@ def _shared_with(project, token_env: str) -> str:
         log.debug("the registry could not be read for the knowledge tokens", exc_info=True)
         return ""
     for name, other in others:
-        if _variable(registry.token_env_of(other)) == mine and product_key(other) != own:
+        theirs = registry.token_env_of(other)
+        if theirs and _the_secret(theirs) == mine and product_key(other) != own:
             return name
     return ""
 
@@ -194,8 +211,11 @@ class KnowledgeService:
                            "platform's log says which): each product's role has its own token")
         return cls(url=url, token_env=token_env, timeout=registry.bound())
 
-    def search(self, query: str, *, product: str = "",
-               excluding: tuple[Place, ...] = ()) -> Iterator[Found]:
+    def search(self, query: str, *, product: str = "", excluding: tuple[Place, ...] = (),
+               stop: threading.Event | None = None) -> Iterator[Found]:
+        """What the service finds, as it finds it. `stop`, once set, ends the read at the next
+        thing the stream sends and closes the connection: a turn that stopped waiting at its bound
+        leaves no reader behind it, however long the service keeps the stream open."""
         body = _request(query, product, excluding)
         for attempt in (1, 2):
             try:
@@ -213,7 +233,7 @@ class KnowledgeService:
                         elif response.status_code == 429:
                             raise NotAsked("it asked to be asked again later (HTTP 429), twice")
                         else:
-                            yield from _events(query, response)
+                            yield from _events(query, response, stop=stop)
                             return
             except httpx.TimeoutException:
                 raise Unreachable(f"it did not answer within {self.timeout:g} seconds") from None
@@ -256,18 +276,40 @@ def _retry_after(said: str | None) -> float | None:
 #: What each refusal is said as. Anything else that is not 200 is "answered HTTP <n>".
 _REFUSALS = {
     401: "refused the token this product names (HTTP 401)",
-    403: "refused the token this product names (HTTP 403)",
+    # THE SERVICE ANSWERS 403 FOR TWO THINGS: a token it will not take, and every door once its
+    # licence's term has ended (its body's `reason` says which, `_refused`)
+    403: "refused (HTTP 403: the token this product names, or the service's licence has ended)",
 }
+#: The reason the service's 403 gives when its licence's term has ended.
+LICENCE_ENDED_REASON = "licence_ended"
 
 
-def _events(query: str, response: httpx.Response) -> Iterator[Found]:
+def _refused(response: httpx.Response) -> str:
+    """Why the service did not search, in one sentence: its reason when its body says one we know,
+    else the status's own words. The body is read no further than `REFUSAL_BYTES`."""
+    if response.status_code == 403:
+        read = b""
+        try:
+            for chunk in response.iter_bytes():
+                read += chunk
+                if len(read) >= REFUSAL_BYTES:
+                    break
+            reason = json.loads(read[:REFUSAL_BYTES]).get("reason")
+        except (ValueError, AttributeError, httpx.HTTPError):
+            reason = None
+        if reason == LICENCE_ENDED_REASON:
+            return "its licence term has ended (HTTP 403)"
+    return _REFUSALS.get(response.status_code, f"answered HTTP {response.status_code}")
+
+
+def _events(query: str, response: httpx.Response, *,
+            stop: threading.Event | None = None) -> Iterator[Found]:
     """Each search the stream says, as it says it; `NotAsked` for a refusal, for a stream that is
-    not a search, and for one that said nothing."""
+    not a search, and for one that said nothing. Ends quietly once `stop` is set."""
     if response.status_code != 200:
-        said = _REFUSALS.get(response.status_code, f"answered HTTP {response.status_code}")
-        raise NotAsked(f"it {said}")
+        raise NotAsked(f"it {_refused(response)}")
     said_any = False
-    for event, data in _server_sent(response):
+    for event, data in _server_sent(response, stop=stop):
         if event == LICENCE_ENDED:
             if said_any:
                 return
@@ -284,11 +326,15 @@ def _events(query: str, response: httpx.Response) -> Iterator[Found]:
         raise NotAsked("it sent back no search")
 
 
-def _server_sent(response: httpx.Response) -> Iterator[tuple[str, str]]:
+def _server_sent(response: httpx.Response, *,
+                 stop: threading.Event | None = None) -> Iterator[tuple[str, str]]:
     """`(event, data)` for each server-sent event, read within `MAX_STREAM_BYTES` — split by hand
-    from the bytes, so one line without an end is bounded too."""
+    from the bytes, so one line without an end is bounded too — and no further once `stop` is
+    set: a keepalive keeps a stream from ever going silent, so only this ends its reader."""
     read, buffer, event, data = 0, b"", "message", []
     for chunk in response.iter_bytes():
+        if stop is not None and stop.is_set():
+            return
         read += len(chunk)
         if read > MAX_STREAM_BYTES:
             raise NotAsked(f"it sent back more than a search is (over {MAX_STREAM_BYTES} bytes)")
@@ -322,10 +368,10 @@ def _found(query: str, body: dict, *, pending: bool) -> Found:
     read_as = said.get("read_as")
     excluded = said.get("excluded") if isinstance(said.get("excluded"), dict) else {}
     return Found(
-        query=query, passages=tuple(_passage(hit) for hit in said["hits"]),
+        query=query, passages=tuple(_passage(hit) for hit in said["hits"][:MAX_HITS]),
         read_as=read_as["role"] if isinstance(read_as, dict) and isinstance(
             read_as.get("role"), str) else "",
-        pending=tuple(_texts(said.get("searching_also_in"))) if pending else (),
+        pending=tuple(_texts(said.get("searching_also_in"))[:MAX_PENDING]) if pending else (),
         left_out=_number(excluded.get("places_matched")) or 0)
 
 

@@ -16,6 +16,7 @@ from pydantic import (
     PrivateAttr,
     ValidationError,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -153,6 +154,17 @@ class ProductConfig(BaseModel):
         for one minor version, the new spelling winning, never merged. The registry names each one
         it finds."""
         return aliases.fold(data, aliases.PRODUCT_KEYS)[0]
+
+    @model_serializer(mode="wrap")
+    def _knowledge_only_when_bound(self, handler):
+        """The section as written, without `knowledge` when the product is not bound to the
+        knowledge source: a registry the platform writes for a deployment that never used the
+        add-on is the file it wrote before the add-on existed, byte for byte
+        (`tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`)."""
+        written = handler(self)
+        if isinstance(written, dict) and written.get("knowledge", "") is None:
+            written.pop("knowledge")
+        return written
 
 
 def _inside(path: str, what: str) -> str:

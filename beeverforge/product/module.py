@@ -511,23 +511,26 @@ def _the_knowledge_found(module) -> tuple[dict[str, str], list[str]]:
     the same places out, and a passage that slipped through is dropped here and counted."""
     if "_known_before" not in vars(module):
         asked = _the_knowledge_search(module)
-        module._known_before = (asked.found(_read_natively_this_turn(module))
+        # THE NET IS READ ONLY WHEN THERE ARE PASSAGES TO WEIGH: a source off, paused or not
+        # configured here costs the turn no read of the index
+        module._known_before = (asked.found(lambda: _read_natively_this_turn(module))
                                 if asked is not None else ({}, []))
     return module._known_before
 
 
 def _read_natively_this_turn(module):
     """What the role reads natively this turn, for the safety net: the context repository, the
-    board's cards, every document path the product's own index holds, the texts of what its search
-    handed this turn, and the standing of the product's requirements.
+    board's cards, the paths and texts of what the product's own search handed, the paths its
+    index holds and their texts — asked only for the tails of the addresses weighed — the
+    standing of the product's requirements, and the product's own repositories.
 
-    THE PATHS ARE THE INDEX'S, THE TEXTS ARE THE TURN'S. A path is one row of a query the index
-    answers at once, and a document's text is read only for a path a passage's address ends in —
-    and a path alone never drops a passage (`knowledge_found.Native`). A near copy of another
-    path is compared with the hits handed this turn: comparing every passage with every item the
-    index holds would cost each turn a read of the whole product. The source's own leaving-out
-    already removes the context repository and its copies; this net catches what slipped through
-    where the role would read it twice."""
+    THE PATHS ARE THE INDEX'S, THE TEXTS ARE THE TURN'S. A path is looked up in the index by the
+    tails of the passages' addresses, in one question, and a document's text is read only for a
+    path one ends in — and a path alone never drops a passage (`knowledge_found.Native`). A near
+    copy of another path is compared with the hits handed this turn: comparing every passage with
+    every item the index holds would cost each turn a read of the whole product. The source's own
+    leaving-out already removes the context repository and its copies; this net catches what
+    slipped through where the role would read it twice."""
     from beeverforge.product.index.items import CARD
     from beeverforge.product.knowledge_found import Native, place_of
 
@@ -546,32 +549,63 @@ def _read_natively_this_turn(module):
         repositories=frozenset(place_of(each) for each in repositories if each),
         cards=frozenset(f"{place_of(tracker)}/issues/{str(card.number).lstrip('#')}"
                         for card in cards if tracker and getattr(card, "number", "")),
-        paths=frozenset({str(hit.source).lower() for hit in hits if hit.kind != CARD}
-                        | _documents_the_index_holds(module.project)),
+        paths=frozenset(str(hit.source).lower() for hit in hits if hit.kind != CARD),
         texts=tuple(str(hit.text) for hit in hits),
         requirements=_requirements_standing(module),
-        text_at=functools.partial(_text_the_index_holds, module.project))
+        text_at=functools.partial(_text_the_index_holds, module.project),
+        index_paths=functools.partial(_paths_the_index_holds, module.project),
+        own=frozenset(place_of(each) for each in _the_products_own(module) if each))
 
 
-def _documents_the_index_holds(project) -> frozenset[str]:
-    """The path of every document, decision and requirement the product's index holds — empty when
-    it has none yet, or cannot be read: never an index created by asking."""
+def _the_products_own(module) -> set[str]:
+    """The product's own repositories, `owner/name`: this project's, and every source its context
+    repository declares — {} when neither can be said."""
+    own: set[str] = set()
+    try:
+        from beeverforge.adapters.forge.registry import repo_of
+
+        own.add(str(repo_of(module.project) or ""))
+    except Exception:  # noqa: BLE001 — a project shape with no repository names none
+        log.debug("this project names no repository of its own", exc_info=True)
+    try:
+        docs = getattr(module.context(), "docs", None)
+        own.update(str(each) for each in (getattr(docs, "sources", None) or []))
+    except Exception:  # noqa: BLE001 — the project's own still stands
+        log.debug("the product's sources could not be read", exc_info=True)
+    return own
+
+
+#: How many paths one question to the index names: SQLite's bound on a statement's parameters.
+_PATHS_PER_QUESTION = 500
+
+
+def _paths_the_index_holds(project, paths: frozenset[str]) -> frozenset[str]:
+    """Which of `paths` the product's index holds a document, decision or requirement at — asked
+    for those alone, never the whole index; empty when it has none yet, or cannot be read: never
+    an index created by asking."""
     from beeverforge.product.index.items import DECISION, DOCUMENT, REQUIREMENT
     from beeverforge.product.index.store import Index
     from beeverforge.product.key import product_key
 
+    asked = sorted(paths)
+    held: set[str] = set()
     try:
         index = Index(product_key(project))
-        if not index.path.is_file():
+        if not asked or not index.path.is_file():
             return frozenset()
         with index.open() as con:
-            rows = con.execute("SELECT DISTINCT source FROM items WHERE kind IN (?, ?, ?)",
-                               (DOCUMENT, DECISION, REQUIREMENT)).fetchall()
+            for at in range(0, len(asked), _PATHS_PER_QUESTION):
+                part = asked[at:at + _PATHS_PER_QUESTION]
+                rows = con.execute(
+                    f"SELECT DISTINCT lower(source) AS source FROM items WHERE kind IN (?, ?, ?) "
+                    f"AND lower(source) IN ({', '.join('?' * len(part))})",
+                    (DOCUMENT, DECISION, REQUIREMENT, *part)).fetchall()
+                held.update(str(row["source"]) for row in rows)
     except Exception:  # noqa: BLE001 — the hits handed this turn still stand
         log.debug("the product's index could not be read for the knowledge source's safety net",
                   exc_info=True)
         return frozenset()
-    return frozenset(str(row["source"]).lower() for row in rows if row["source"])
+    return frozenset(held)
 
 
 def _text_the_index_holds(project, path: str) -> str:

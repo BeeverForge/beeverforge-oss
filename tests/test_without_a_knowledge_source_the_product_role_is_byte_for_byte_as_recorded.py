@@ -6,8 +6,9 @@ WHY RECORDED, AND NOT COMPARED WITH A RUN THAT PATCHES THE STEP OUT. A compariso
 holds only what the patch takes out: a change that alters the pack or a prompt for everyone, and
 the step with it, passes it. The files were written by the core before the axis was added
 (2026-12-01, on the `main` the axis was built on), so this test says what that change must never
-alter: the pack of a turn (every file, its manifest among them) and the prompts of an answer, a
-draft, a breakdown into issues and a survey.
+alter: the pack of a turn (every file, its manifest among them), the prompts of an answer, a
+draft, a breakdown into issues and a survey, and the registry the platform writes for a project
+that never named the source (a user's file: off, it gains no key).
 
 WHAT "OFF" IS. `BEEVERFORGE_KNOWLEDGE_SOURCE` unset, empty, `none`, or ` NONE `; the service's
 address, its time bound and a project's own token configured, with the row itself not named; and
@@ -35,6 +36,7 @@ from tests.the_product_role_as_recorded import (
     same,
     the_pack,
     the_prompts,
+    the_registry,
 )
 
 #: Set to `1` to write the recorded files again from this tree (see the module's docstring).
@@ -82,7 +84,8 @@ def test_off_the_pack_and_the_prompts_are_the_recorded_ones(how, tmp_path, monke
         monkeypatch.setenv(name, value)
 
     now = {**the_pack(tmp_path / "pack", knowledge=knowledge),
-           **the_prompts(tmp_path / "prompts", knowledge=knowledge)}
+           **the_prompts(tmp_path / "prompts", knowledge=knowledge),
+           **the_registry(tmp_path / "registry")}
 
     if os.environ.get(RECORD) == "1" and how == "unset":
         record(now)

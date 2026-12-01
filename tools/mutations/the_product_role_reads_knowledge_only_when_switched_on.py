@@ -1,13 +1,13 @@
 """ADR-0052 D15, proven by breaking it — a knowledge source beside the product's own, off by default.
 
-SEVEN CLAIMS:
+EIGHT CLAIMS:
 
   1. **Off is the core as it was.** Unset or `none` — or on, for a product not bound to it —
      nothing is searched and the role's prompt names no file of it (the pack and the prompts are
      also held to recorded files, byte for byte, by
      `tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`).
-  2. **On, one file of passages under the core's labels.** Each passage's text fenced; never more
-     than the engine's own search hands.
+  2. **On, one file of passages under the core's labels.** Everything the service sent of a
+     passage fenced, its text and its fields alike; never more than the engine's own search hands.
   3. **One search, beside the product's own, as this product's role.** The engine's query, the
      product, the places read natively left out, this product's token, no person; once a turn; a
      redirect is not followed.
@@ -21,6 +21,9 @@ SEVEN CLAIMS:
   7. **Superseded is history, never current.** A passage the source marks superseded is only ever
      listed under the end of its chain among the cards handed, else left out and counted; one
      whose requirements of this product all no longer hold is marked as history.
+  8. **The reader ends with the turn's wait, and weighs little.** A stream that never ends is
+     closed at the bound; a few times eight passages are weighed, the index asked once a turn and
+     not at all for a search that found nothing (review of eab49b8).
 
 The guard under test is `tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py`,
 whose service is real HTTP on this machine.
@@ -65,10 +68,22 @@ MUTATIONS = [
      "        found = {**found, **attached, **known}\n",
      "        found = {**found, **attached}\n"),
 
-    # re-pinned 2026-12-01: a card's text passes the excerpt's cap, and the cards are arranged
-    ("an excerpt is written without its fence", FOUND,
-     '                  MATERIAL, *_fenced(_excerpt(passage.excerpt)), ""]',
-     '                  MATERIAL, _excerpt(passage.excerpt), ""]'),
+    # re-pinned 2026-12-01: the fence holds the passage's fields with its text (review of eab49b8)
+    ("a passage is written without its fence", FOUND,
+     '        lines += [MATERIAL, *_fenced(_block(card.passage, name)), ""]',
+     '        lines += [MATERIAL, _block(card.passage, name), ""]'),
+
+    ("a passage's fields are written outside its fence, as the file's own lines", FOUND,
+     '        lines += [MATERIAL, *_fenced(_block(card.passage, name)), ""]',
+     '        lines += [*_about(card.passage, name), MATERIAL, *_fenced(card.passage.excerpt), ""]'),
+
+    ("the languages still searched are read however many", SERVICE,
+     '        pending=tuple(_texts(said.get("searching_also_in"))[:MAX_PENDING]) if pending else (),',
+     '        pending=tuple(_texts(said.get("searching_also_in"))) if pending else (),'),
+
+    ("the languages still searched are one line however long", FOUND,
+     "            *([f\"still searching in: {_line(', '.join(found.pending))}\"] if found.pending",
+     "            *([f\"still searching in: {', '.join(found.pending)}\"] if found.pending"),
 
     ("every passage found is handed, however many", FOUND,
      "                 for n, passage in enumerate(current[:HANDED], start=1)), left_out",
@@ -151,9 +166,18 @@ MUTATIONS = [
     ("a token another product names too is sent", SERVICE,
      "        if other := _shared_with(project, token_env):\n", '        if other := "":\n'),
 
+    # re-pinned 2026-12-01: a refusal's words are read off its status and its body's reason
     ("a refusal carries the token", SERVICE,
-     '        raise NotAsked(f"it {said}")\n',
-     '        raise NotAsked(f"it {said} ({response.request.headers.get(\'authorization\')})")\n'),
+     '        raise NotAsked(f"it {_refused(response)}")\n',
+     '        raise NotAsked(f"it {_refused(response)} '
+     '({response.request.headers.get(\'authorization\')})")\n'),
+
+    ("a 403 is always the token's, never the licence's end", SERVICE,
+     "        if reason == LICENCE_ENDED_REASON:\n", "        if False:\n"),
+
+    ("a token read under two spellings is two tokens", SERVICE,
+     '    return ("answers", answering) if answering else _variable(reference)\n',
+     "    return _variable(reference)\n"),
 
     ("a workload in a worktree box reads a product's token", WORKTREE,
      "    for var in withheld:\n        env.pop(var, None)\n",
@@ -163,8 +187,9 @@ MUTATIONS = [
      " - set(_PANEL_SECRET_VARS) - withheld):", " - set(_PANEL_SECRET_VARS)):"),
 
     # ── 6. nothing is handed twice ──────────────────────────────────────────────────────────────
+    # re-pinned 2026-12-01: the repository test is one function, `_in`
     ("a passage of the context repository is handed", FOUND,
-     "                return CONTEXT\n", '                return ""\n'),
+     "            return CONTEXT\n", '            return ""\n'),
 
     ("a card of the board is handed", FOUND,
      "            return CARD\n", '            return ""\n'),
@@ -175,17 +200,71 @@ MUTATIONS = [
     ("a near copy of a native hit is handed", FOUND,
      "            return COPY\n", '            return ""\n'),
 
+    # re-pinned 2026-12-01: the index is asked for the addresses' tails alone (review of eab49b8)
     ("a document the index holds but this turn did not hand is handed", MODULE,
-     "                        | _documents_the_index_holds(module.project)),",
-     "                        ),"),
+     "        index_paths=functools.partial(_paths_the_index_holds, module.project),",
+     "        index_paths=lambda _paths: frozenset(),"),
 
     ("a path alone drops a passage, whatever its text", FOUND,
-     "        if url and runs and any(_copied(runs, self.text_at(path))\n",
-     "        if url and runs and any(True\n"),
+     "        if any(_copied(runs, self.text_at(path)) for path in sorted(held & tails)):\n",
+     "        if any(True for path in sorted(held & tails)):\n"),
 
     ("the index's text of a document never reaches the net", MODULE,
-     "        text_at=functools.partial(_text_the_index_holds, module.project))",
-     '        text_at=lambda _path: "")'),
+     "        text_at=functools.partial(_text_the_index_holds, module.project),",
+     '        text_at=lambda _path: "",'),
+
+    ("the index is asked once for each passage, not once a turn", FOUND,
+     "            why = self.why_dropped(passage, held=held)\n",
+     "            why = self.why_dropped(passage)\n"),
+
+    ("every passage found is weighed, however many", FOUND,
+     "        kept, self.dropped = native.sieve(latest.passages[:WEIGHED])\n",
+     "        kept, self.dropped = native.sieve(latest.passages)\n"),
+
+    ("every hit of a stream is read, however many", SERVICE,
+     '        query=query, passages=tuple(_passage(hit) for hit in said["hits"][:MAX_HITS]),',
+     '        query=query, passages=tuple(_passage(hit) for hit in said["hits"]),'),
+
+    ("the index is read for a search that found nothing to weigh", MODULE,
+     "        module._known_before = (asked.found(lambda: _read_natively_this_turn(module))",
+     "        module._known_before = (asked.found(_read_natively_this_turn(module))"),
+
+    ("the reader keeps reading a stream after the turn stopped waiting", SERVICE,
+     "        if stop is not None and stop.is_set():\n            return\n",
+     "        if False:\n            return\n"),
+
+    ("the row is never handed the turn's stop", FOUND,
+     '        stop = {"stop": self._stop} if _takes(source.search, "stop") else {}\n',
+     "        stop = {}\n"),
+
+    ("the turn reads what the search found before whether it is done", FOUND,
+     "        done = self._done.is_set()\n        latest, failed = self._latest, self._failed\n",
+     "        latest, failed = self._latest, self._failed\n        done = self._done.is_set()\n"),
+
+    ("a container box is handed a product's token through box.env",
+     "beeverforge/adapters/sandbox/container.py",
+     "            if var not in seen and var not in withheld and (value := lookup(var).value):",
+     "            if var not in seen and (value := lookup(var).value):"),
+
+    ("another product's page is read against this product's requirements", FOUND,
+     '                      standing_of(passage, requirements or {}) if ours(passage) else "")',
+     "                      standing_of(passage, requirements or {}))"),
+
+    ("the product's own repositories never reach the net", MODULE,
+     "        own=frozenset(place_of(each) for each in _the_products_own(module) if each))",
+     "        own=frozenset())"),
+
+    ("a registry written with the source off gains a knowledge key",
+     "beeverforge/contracts/product.py",
+     '            written.pop("knowledge")\n', "            pass\n", OFF),
+
+    ("the certify pack keeps the value of a product's knowledge token",
+     "beeverforge/certify/pack.py",
+     "        named.update(_knowledge_token(p))\n", ""),
+
+    ("the certify pack keeps the name of a product's knowledge token",
+     "beeverforge/certify/pack.py",
+     "        names.update(_knowledge_token(p))\n", ""),
 
     # ── 7. superseded, never handed as current ──────────────────────────────────────────────────
     ("a superseded passage is handed as a card of its own", FOUND,
@@ -213,6 +292,6 @@ MUTATIONS = [
      "    if len(said) <= EXCERPT_CHARS:\n", "    if True:\n"),
 
     ("the drops are counted after the cut", FOUND,
-     "        kept, self.dropped = native.sieve(latest.passages)\n",
+     "        kept, self.dropped = native.sieve(latest.passages[:WEIGHED])\n",
      "        kept, self.dropped = native.sieve(latest.passages[:HANDED])\n"),
 ]

@@ -85,6 +85,16 @@ def the_pack(tmp_path, *, knowledge: dict | None = None) -> dict[str, bytes]:
     return pack_of(a_module(tmp_path, built(tmp_path, project)))
 
 
+def the_registry(tmp_path) -> dict[str, bytes]:
+    """The registry the platform writes for the fixture's project — one that never named the
+    knowledge source — at a fixed place, so the file is the same on every machine."""
+    from beeverforge.registry import ProjectRegistry
+
+    written = tmp_path / "registry.yaml"
+    ProjectRegistry(written).add(bed.project(Path("/srv/products")))
+    return {"registry/registry.yaml": written.read_bytes()}
+
+
 class _Recorded:
     """A harness that records the prompt it is handed and answers nothing."""
 

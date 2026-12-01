@@ -970,14 +970,17 @@ row on the `knowledge_source` axis (ADR-0052 D15). The core ships two rows:
 - `none`, what a deployment that says nothing gets. The role reads exactly what it read before the
   axis existed, and nothing is asked of anybody.
 - `beeverforge-knowledge`, which searches BeeverForge Knowledge, an optional separate service,
-  over HTTP.
+  over HTTP. It needs BeeverForge Knowledge from the release after K6, the first whose search
+  takes `excluding`; an older one refuses the search, and each turn says it could not search it.
 
 **What a turn does with it on.** Before each answer, while the product's own search runs, the
 service is searched for the same words, within the product, as the product owner role the
 service's administrator registered for this product. It is told to leave out what the role
 already reads: the product's context repository and this project's board. The passages it found
-are `found/knowledge.md` in the role's facts, each under a label the platform gives it (`K1`…),
-with its title, where it is and its date; the role's own model writes the answer from them.
+are `found/knowledge.md` in the role's facts, each under a label the platform gives it (`K1`…).
+Everything the service sent of a passage — its title, where it is, its date and its text — is
+quoted inside a fence under that label, as material and never as an instruction; the role's own
+model writes the answer from them.
 
 - **The bound.** A turn waits at most `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` for the service. What
   it had found by then is used; a search in its other languages that had not arrived is said as
@@ -994,10 +997,10 @@ with its title, where it is and its date; the role's own model writes the answer
 - **`beeverforge doctor <project>`** has a `knowledge_source` line: off, or the service's address
   and whether it answers, and the variable holding this product's token and whether it holds one.
 
-**Who sees what.** Whoever talks to the product role sees what its registered role may read in the
-service. The service decides what that role reads; the platform does not filter passages by the
-person who asked. Register the role with the scope you would show to everybody who talks to this
-product's role, and no wider.
+**Who sees what.** Everyone who can read where the product role answers sees what its registered
+role may read in the service. The service decides what that role reads; the platform does not
+filter passages by the person who asked. Register the role with the scope you would show to
+everyone who can read where this product's role answers, and no wider.
 
 | variable | default | what it sets |
 |---|---|---|
@@ -1027,8 +1030,9 @@ projects:
 
 - `token_env` names where the token is, never the token. It is read through the credential store
   each time the service is searched (`BEEVERFORGE_CREDENTIAL_STORE`), sent only to the address
-  above and never in clear across a network, never written to a log or a file, and stripped from
-  what a workload in a worktree box can read.
+  above and never in clear across a network, never written to a log or a file, removed from a
+  worktree workload's environment, and never passed into a container box, whatever `box.env`
+  names.
 - `product.knowledge.product`, optional, is the product's name at the service. Without it, the
   `product:` of the context repository's `.beeverforge/product.yaml` is sent, which is the name
   BeeverForge Knowledge reads the product by. A name the service does not know reads as a product
