@@ -472,6 +472,52 @@ def _takes(fn, name: str) -> bool:
                                  for p in params.values())
 
 
+def _breakdown_inputs(module, issues_for, carrying) -> dict:
+    """The keywords the decomposition is handed beyond the requirement — each only when its
+    `issues_for` takes it, so a role or double written before it is called as before: the cards
+    that already execute the requirement (#563) and what each source repository decided and must
+    pass (#486)."""
+    out = {"carrying": carrying} if _takes(issues_for, "carrying") else {}
+    if _takes(issues_for, "rules"):
+        out["rules"] = _sizing_rules(module)
+    return out
+
+
+#: What a source reads as when the reader itself broke; why is in the operator's log (#486).
+_SIZING_READER_BROKE = ("the platform's reader failed (the operator's log names why), so it was "
+                        "not read")
+
+
+def _sizing_rules(module) -> list:
+    """What each source repository decided and must pass, for the breakdown's prompt (#486): its
+    ADRs and declared gates, read from the checkout `_workspace()` mounted for this turn.
+
+    NEVER A STOPPED BREAKDOWN: a source not mounted reads as unread with why; and a reader that
+    fails anyway gives every source an unread reason, logs the failure, and the breakdown still
+    drafts and files."""
+    from beeverforge.product import sizing
+
+    sources = module._sources()
+    try:
+        from beeverforge.product.config import repo_match
+
+        mounted = getattr(module, "_mounted_sources", None) or {}
+        missing = getattr(module, "_missing_sources", None) or {}
+
+        def _of(table: dict, repo: str):
+            if repo in table:       # the spelling `sources:` declares, then the same repo
+                return table[repo]  # written another way (an Azure URL beside a bare name)
+            return next((v for k, v in table.items() if k and repo_match(k, repo)), None)
+
+        return [sizing.read_rules(repo, _of(mounted, repo), _of(missing, repo) or "")
+                for repo in sources]
+    except Exception:  # whatever broke, the breakdown sizes without it
+        log.warning("BEEVERFORGE_PRODUCT_SIZING_UNREAD project=%s — the sources' ADRs and gates "
+                    "could not be read, so the breakdown sizes without them",
+                    getattr(module.project, "name", "?"), exc_info=True)
+        return [sizing.unread(repo, _SIZING_READER_BROKE) for repo in sources]
+
+
 def _the_view_s_gap(module) -> list[str]:
     """The manifest's word on what this turn's view leaves out (#269 slice 3): a count, never a
     name — "could not be shown" never becomes "is not there" (ADR-0041)."""
@@ -3196,7 +3242,7 @@ class ProductModule:
         issues_for = self._role().issues_for
         drafts = issues_for(
             sandbox=sandbox, workspace=ws, requirement=requirement, sources=self._sources(),
-            **({"carrying": carrying} if _takes(issues_for, "carrying") else {}))
+            **_breakdown_inputs(self, issues_for, carrying))
         if not drafts.ok:
             # the ROLE's own words about its harness, and they used to be the client's sentence
             return [_could_not(breakdown_said("unbroken", language=lang),
