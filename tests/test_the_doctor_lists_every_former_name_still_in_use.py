@@ -179,6 +179,7 @@ def test_the_names_a_process_carried_or_ignored_are_found(monkeypatch):
     monkeypatch.setattr(former_names, "_REPORTED", set())
     monkeypatch.setattr(former_names, "_IGNORED", set())
     monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
+    monkeypatch.setattr(former_names, "_SAID_ASIDE", set(), raising=False)
     env = {"OPENFACTORY_A": "1", "OPENFACTORY_B": "2", "BEEVERFORGE_B": "3"}
 
     former_names.warn(former_names.carry_over(env))
@@ -191,6 +192,7 @@ def test_the_probe_reads_this_process_and_this_machine(home, tmp_path, monkeypat
     monkeypatch.setattr(former_names, "_REPORTED", {"OPENFACTORY_FORGE_TOKEN", "OPENFACTORY_X"})
     monkeypatch.setattr(former_names, "_IGNORED", {"OPENFACTORY_X"})
     monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
+    monkeypatch.setattr(former_names, "_SAID_ASIDE", set(), raising=False)
     monkeypatch.setattr(plugins, "on_the_former_group",
                         lambda: [{"distribution": "someone-forge", "name": "forge.someone"}])
     monkeypatch.setitem(sys.modules, "openfactory", sys.modules["beeverforge"])
@@ -214,6 +216,7 @@ def test_the_probe_on_a_new_deployment_finds_nothing(home, tmp_path, monkeypatch
     monkeypatch.setattr(former_names, "_REPORTED", set())
     monkeypatch.setattr(former_names, "_IGNORED", set())
     monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
+    monkeypatch.setattr(former_names, "_SAID_ASIDE", set(), raising=False)
     monkeypatch.setattr(plugins, "on_the_former_group", lambda: [])
     monkeypatch.delitem(sys.modules, "openfactory", raising=False)
     monkeypatch.setattr(sys, "argv", ["/usr/local/bin/beeverforge", "doctor", "someone-app"])
@@ -231,6 +234,7 @@ def test_the_probe_lists_the_logins_this_process_withheld_and_no_value(home, mon
     monkeypatch.setattr(former_names, "_REPORTED", set())
     monkeypatch.setattr(former_names, "_IGNORED", set())
     monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
+    monkeypatch.setattr(former_names, "_SAID_ASIDE", set(), raising=False)
     monkeypatch.setattr(plugins, "on_the_former_group", lambda: [])
     monkeypatch.delitem(sys.modules, "openfactory", raising=False)
     monkeypatch.setattr(sys, "argv", ["/usr/local/bin/beeverforge", "doctor", "someone-app"])
@@ -340,6 +344,7 @@ def test_no_value_of_a_former_variable_reaches_the_line_or_the_document(home, mo
     monkeypatch.setattr(former_names, "_REPORTED", set())
     monkeypatch.setattr(former_names, "_IGNORED", set())
     monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
+    monkeypatch.setattr(former_names, "_SAID_ASIDE", set(), raising=False)
     monkeypatch.setattr(plugins, "on_the_former_group", lambda: [])
     monkeypatch.delitem(sys.modules, "openfactory", raising=False)
     monkeypatch.setattr(sys, "argv", ["/usr/local/bin/beeverforge", "doctor", "someone-app"])

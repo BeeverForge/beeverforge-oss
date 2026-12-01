@@ -34,7 +34,10 @@ the name to set. Until the `BEEVERFORGE_*` name is set to a value that is not bl
 row such as `BEEVERFORGE_PANEL_TOKEN=` counts as not set), the panel stays closed: it refuses every
 request, and its log names the `OPENFACTORY_*` name it did not read and the `BEEVERFORGE_*` name to
 set, never a value. The readiness report says the panel is closed the same way, and the last
-person registered can be revoked, because the panel does not open behind them. The compose
+person registered can be revoked, because the panel does not open behind them. Under single
+sign-on (`BEEVERFORGE_IDENTITY=oidc`) the panel never reads the local logins, so a withheld 0.7
+login does not close it and the readiness report does not count it; the warning and the doctor's
+`former_names` line still name it. The compose
 installer's rewrite of `.env.compose` (below) renames these rows as it renames the rest, so a
 compose deployment keeps its logins.
 

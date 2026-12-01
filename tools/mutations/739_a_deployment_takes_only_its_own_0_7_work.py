@@ -89,11 +89,12 @@ MUTATIONS = [
      "        pass\n", ENVIRONMENT),
 
     ("`warn` records a mapping of its own's logins as this process's", FORMER_NAMES,
-     "    _REPORTED.update(new.withheld)\n",
-     "    _REPORTED.update(new.withheld)\n    _WITHHELD.update(new.withheld)\n", ENVIRONMENT),
+     "    _said_logins(done).update(new.withheld)\n",
+     "    _said_logins(done).update(new.withheld)\n    _WITHHELD.update(new.withheld)\n",
+     ENVIRONMENT),
 
     ("`warn` says a withheld login again each time it is carried", FORMER_NAMES,
-     "    _REPORTED.update(new.withheld)\n", "", ENVIRONMENT),
+     "    _said_logins(done).update(new.withheld)\n", "", ENVIRONMENT),
 
     ("the doctor lists no withheld login", IN_USE,
      "            for name in sorted(set(withheld))]\n", "            for name in ()]\n", DOCTOR),
