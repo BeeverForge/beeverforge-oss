@@ -554,6 +554,27 @@ def changed_sections(before: str, after: str) -> list[str]:
     return changed
 
 
+def _depends_on(fm: dict, card_id: str) -> list[str]:
+    """`depends_on` as the fence wrote it, read by its shape (#792).
+
+    A bare string is ONE ref: `depends_on: '#7'` read through `list(...)` became `['#', '7']`.
+    A list reads as it always did. Any other shape (`depends_on: 7`, a mapping) is read as no
+    dependency, with a warning naming the card and the value, never raised: `list(7)` raised
+    inside the parser and made the whole card unreadable, from `scan_todo` to the breakdown.
+    The value is bounded in the log, like `_split_front_matter`'s first line."""
+    deps = fm.get("depends_on")
+    if not deps:
+        return []
+    if isinstance(deps, str):
+        return [deps]
+    if isinstance(deps, list):
+        return list(deps)
+    log.warning("the card %s writes depends_on as %s, neither one ref nor a list of refs: "
+                "reading it as no dependency — write one ref (depends_on: \"#7\") or a list "
+                "(depends_on: [\"#7\", \"#8\"])", card_id, repr(deps)[:120])
+    return []
+
+
 def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
     fm, md = _split_front_matter(body)
     s = _split_sections(md)
@@ -570,7 +591,7 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
         acceptance_criteria=[
             AcceptanceCriterion(text=t) for t in _criteria_items(s.get("acceptance criteria", ""))
         ],
-        depends_on=list(fm.get("depends_on", []) or []),
+        depends_on=_depends_on(fm, id),
         relevant_docs=list(fm.get("relevant_docs", []) or []),
         repo=repo,
         base_branch=fm.get("base_branch"),

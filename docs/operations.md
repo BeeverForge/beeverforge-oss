@@ -388,7 +388,8 @@ No acceptance criteria → the SPEC_VALIDATION gate bounces it to refinement.
   against another base instead (#354). Absent, the manifest's `base_branch` is used.
 - **`depends_on`** is parsed and **not enforced**: nothing orders or holds a ticket by it yet
   (ADR-0010). Stack the work with `base_branch`, and move the next card when its predecessor
-  merges.
+  merges. One ref may be written bare (`depends_on: "#7"`) or as a list; any other shape (a bare
+  number, a mapping) is read as no dependency, with a warning naming the card.
 
 A criterion can also be a Gherkin scenario, and **one scenario is one criterion**, which reaches
 the agent and the reviewer whole. Its steps can be plain lines or one `- ` per step, in English
