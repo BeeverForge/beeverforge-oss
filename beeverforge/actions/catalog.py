@@ -4983,9 +4983,12 @@ def _parked_on_the_card(module, proj, ref: str, by: Actor) -> dict | None:
         return None
     vouched = _vouched(by)
     view = module.parked_view(ref, actor=by.id, vouched=vouched, asks=found.asks)
-    line = _parked_line(module, proj, ref, view, admin=module.may_resume_parked(by.id,
-                                                                                vouched=vouched),
-                        asks=found.asks)
+    admin = module.may_resume_parked(by.id, vouched=vouched)
+    line = _parked_line(module, proj, ref, view, admin=admin, asks=found.asks)
+    if not admin and not found.asks:
+        # THE LINE NAMES WHOM IT WAITS ON: the `not_yours` note would name them twice, and its
+        # "Nothing changed" answers an attempt this person never made
+        view = {k: v for k, v in view.items() if k != "note"}
     return {"since": found.since, "asks": list(found.asks), "line": line, **view}
 
 

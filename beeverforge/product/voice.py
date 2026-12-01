@@ -363,6 +363,15 @@ def actor(who: str, *, language: str | None = None) -> str:
     return _pick(named, language)[0] if named else who
 
 
+def door_note_forms() -> tuple[str, ...]:
+    """Every note the door writes on a card, as catalogued, in every language, with its
+    placeholders (#482): a reader telling the platform's comments from people's matches these,
+    so the catalogue stays the one place the notes are worded."""
+    tables = (_CARD_EDIT_NOTE, _CARD_CLOSE_NOTE, _CARD_REOPEN_NOTE, _PARKED_NOTE)
+    forms = [form for table in tables for form in table.values()]
+    return tuple(forms + [form for by_event in _CARD_NOTE.values() for form in by_event.values()])
+
+
 def by_actor(who: str, *, language: str | None = None) -> str:
     """Who caused a change, as the AGENT, with its preposition — "por Ana", "pela fábrica"."""
     named = _PLATFORM_ACTORS.get((who or "").strip())
@@ -1899,6 +1908,12 @@ _SIGNATURE = {
     "pt-BR": {"named": "**{name} (produto):**", "role": "**Produto:**"},
     "en": {"named": "**{name} (product):**", "role": "**Product:**"},
 }
+
+
+def signature_forms() -> tuple[str, ...]:
+    """How the product role signs on a card, every form in every language, with its `{name}`
+    placeholder (#482) — read by whoever tells its comments from people's."""
+    return tuple(form for by_form in _SIGNATURE.values() for form in by_form.values())
 
 
 def signature(agent_name: str = "", *, language: str | None = None) -> str:

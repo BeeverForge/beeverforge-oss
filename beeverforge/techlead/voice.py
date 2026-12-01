@@ -67,6 +67,13 @@ def say(table: dict[str, dict[str, str]], key: str, language: str | None, **para
         return pick(entry, language)
 
 
+
+def hold_verbs() -> frozenset[str]:
+    """Every verb the job's hold comment opens its frame with (`job.hold`, `job.on-hold`), in every
+    language (#482) — read by whoever tells the platform's comments from people's."""
+    return frozenset(said for key, by_lang in NARRATION.items() if key.startswith("job.verb.")
+                     for said in by_lang.values())
+
 # ── what a failure IS, in the taxonomy's own terms (`Verdict.detail`) ────────────────────────────
 #
 # Short noun phrases: they are interpolated into a sentence ("Isso é {detail} e passa sozinho"),

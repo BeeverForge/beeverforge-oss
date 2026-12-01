@@ -49,6 +49,7 @@ call — whichever process wrote, whatever it wrote, including a writer nobody h
 
 from __future__ import annotations
 
+import functools
 import logging
 import re
 import threading
@@ -584,33 +585,51 @@ def is_diagnosis(body: str) -> bool:
     return first.startswith("#") and any(m in first.lower() for m in _DIAGNOSIS_MARKERS)
 
 
-#: How the platform's own comments OPEN, for a row whose posting identity is not known (a hosted
-#: tracker written through a person's token, with no `BEEVERFORGE_BOT_LOGIN`): the door's note, an
-#: italic sentence (`_Sent back for another attempt by …_`, `_Closed by …_`); the gather's question
-#: (`knowledge.gather.MARKER`). The product role's signature (`_signature_opening`) and the job's
-#: hold comment (`_hold_frame`) are read from their own catalogues.
-_PLATFORM_OPENING = re.compile(r"^(?:_[^_\n]+_|\[beeverforge:[a-z-]+\])")
+#: A catalogued sentence's `{placeholder}`, which any text on its line may fill.
+_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+#: The italic sentence a door note opens with (`_Closed {by_who}._`): up to its closing `_`, a
+#: placeholder's own underscores (`{by_who}`) not closing it.
+_ITALIC_OPENING = re.compile(r"_(?:\{[a-z_]+\}|[^_{])+_")
 
 
+def _as_pattern(form: str) -> str:
+    """A catalogued sentence as a pattern: its words as written, each placeholder any text."""
+    return r"[^\n]+?".join(re.escape(part) for part in _PLACEHOLDER.split(form))
+
+
+@functools.cache
+def _platform_opening() -> re.Pattern[str]:
+    """How the platform's own notes OPEN, for a row whose posting identity is not known (a hosted
+    tracker written through a person's token, with no `BEEVERFORGE_BOT_LOGIN`): the door's notes,
+    each by its catalogued italic sentence (`voice.door_note_forms`) and not by any italic
+    opening — a person who opens with emphasis is a person — and the gather's question
+    (`knowledge.gather.MARKER`). Compiled once: the catalogues do not change while it runs."""
+    from beeverforge.knowledge.gather import MARKER
+    from beeverforge.product.voice import door_note_forms
+
+    openings = {m.group(0) for m in map(_ITALIC_OPENING.match, door_note_forms()) if m}
+    forms = [_as_pattern(o) for o in sorted(openings)] + [re.escape(MARKER)]
+    return re.compile("^(?:" + "|".join(forms) + ")")
+
+
+@functools.cache
 def _signature_opening() -> re.Pattern[str]:
     """The product role's signature on a card, in every language it signs in (`voice.signature`:
-    `**Product:**`, `**Nina (product):**`), read from its catalogue."""
-    from beeverforge.product.voice import _SIGNATURE
+    `**Product:**`, `**Nina (product):**`), read from its catalogue (`voice.signature_forms`)."""
+    from beeverforge.product.voice import signature_forms
 
-    forms = [re.escape(form).replace(re.escape("{name}"), r"[^*\n]+")
-             for by_form in _SIGNATURE.values() for form in by_form.values()]
+    forms = [_as_pattern(form) for form in signature_forms()]
     return re.compile("^(?:" + "|".join(forms) + ")", re.IGNORECASE)
 
 
+@functools.cache
 def _hold_frame() -> re.Pattern[str]:
     """The job's hold comment, `{mention}{verb} — {reason}` in every language it is said in
-    (`techlead/voice.py` `job.hold`, `job.on-hold`): the verbs read from that catalogue, so a
-    new language's hold is matched without a word here."""
-    from beeverforge.techlead.voice import NARRATION
+    (`techlead/voice.py` `job.hold`, `job.on-hold`): the verbs read from that catalogue
+    (`hold_verbs`), so a new language's hold is matched without a word here."""
+    from beeverforge.techlead.voice import hold_verbs
 
-    verbs = {said for key, by_lang in NARRATION.items() if key.startswith("job.verb.")
-             for said in by_lang.values()}
-    alternation = "|".join(sorted((re.escape(v) for v in verbs), key=len, reverse=True))
+    alternation = "|".join(sorted((re.escape(v) for v in hold_verbs()), key=len, reverse=True))
     return re.compile(rf"^(?:@\S+\s+)?(?:{alternation}) — ", re.IGNORECASE)
 
 
@@ -635,7 +654,7 @@ def by_the_platform(author: str, body: str) -> bool:
     if any(m in who for m in _DIAGNOSIS_MARKERS):
         return True
     first = (body or "").lstrip()
-    return (is_diagnosis(first) or bool(_PLATFORM_OPENING.match(first))
+    return (is_diagnosis(first) or bool(_platform_opening().match(first))
             or bool(_signature_opening().match(first))
             or bool(_hold_frame().match(first)))
 

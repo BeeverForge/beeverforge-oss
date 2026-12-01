@@ -454,7 +454,7 @@ def test_a_non_admin_is_told_who_may_resume_a_parked_card(
     out = _act("product_resume_parked", who=ASKER, project="acme", number=ref.lstrip("#"),
                instruction="Try again")
 
-    assert shown["offered"] is False and ADMIN in shown["note"], shown
+    assert shown["offered"] is False and ADMIN in shown["line"], shown
     assert not out.ok and out.data["reason"] == "denied", out
     assert ADMIN in out.message, out.message
     assert sent == [] and _body(tracker, ref) == before
@@ -1191,3 +1191,58 @@ def test_the_role_offers_a_product_admin_narrowing_only_where_it_is_allowed():
 
     assert "send it back" in lines["#7"] and "narrow" in lines["#7"], lines["#7"]
     assert "send it back" in lines["#8"] and "narrow" not in lines["#8"], lines["#8"]
+
+
+# ── the polish of the final change pass on PR #837 ──────────────────────────────────────────────
+
+
+def test_a_non_admin_reads_whom_a_parked_card_waits_on_once(
+        deployment, tracker, board, monkeypatch):
+    """The card's line already names the product admins it waits on: the `not_yours` note would
+    name them a second time, and its "Nothing changed" answers an attempt never made."""
+    ref = _card(tracker, board)
+    _engine(monkeypatch, _job(ref))
+
+    shown = _opened(ASKER, ref)["parked"]
+
+    assert shown["offered"] is False and "note" not in shown, shown
+    assert shown["line"].count(ADMIN) == 1, shown["line"]
+
+
+def test_a_decision_park_keeps_its_note_for_a_non_admin(deployment, tracker, board, monkeypatch):
+    """A park that asks a question says nothing of whom it waits on in its line, so the note that
+    says who may is kept."""
+    ref = _card(tracker, board)
+    _engine(monkeypatch, _job(ref, options=("retry", "drop")))
+
+    shown = _opened(ASKER, ref)["parked"]
+
+    assert ADMIN in shown["note"], shown
+
+
+def test_a_persons_comment_that_opens_with_emphasis_is_a_persons():
+    """The door's notes are known by their catalogued forms, in every language they are written
+    in, not by any italic opening: a person who opens with emphasis is shown."""
+    from beeverforge.adapters.tracker.base import TicketComment
+    from beeverforge.product.board import said_by_people
+    from beeverforge.product.voice import (
+        card_close_note,
+        card_edit_note,
+        card_note,
+        card_reopen_note,
+        parked_note,
+    )
+
+    ops, person = "acme-ops", "_Update_: the CSV is fine now"
+    door = [card_note(event, who=who, why="it was wrong", language=lang)
+            for lang in ("en", "pt-BR") for who in (ADMIN, "po_admin_12")
+            for event in ("skipped", "resumed", "accepted", "stage_rejected", "parked")]
+    door += [card_close_note(who="po_admin_12", reason="done", language="pt-BR"),
+             card_reopen_note(who=ADMIN, language="en"),
+             card_edit_note(who=ADMIN, parts=["title"], language="en"),
+             parked_note(who=ADMIN, language="pt-BR")]
+    thread = [TicketComment(author=ops, body=body, created_at="") for body in (*door, person)]
+
+    said = said_by_people(thread, limit=len(thread))
+
+    assert [c["body"] for c in said] == [person], said

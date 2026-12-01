@@ -45,6 +45,10 @@ test node that holds it, so a softened check makes exactly its own cut survive:
     diagnosis is not one (C1-C9); an engine that could not be read is said in Pending and in "what
     is waiting on me", never "nothing parked" (U1-U4); the role offers narrowing only where a card
     may be narrowed (O5).
+  - W3-W4, C10-C12. The polish of that pass: a non-admin's card names whom it waits on once, its
+    line, while a decision park keeps the note that says who may (W3-W4); the door's notes are
+    known by their catalogued forms, so a person's comment that opens with emphasis is shown
+    (C10-C12).
 """
 
 TEST = "tests/test_a_parked_card_reaches_the_product_page.py"
@@ -74,6 +78,7 @@ PLATFORM_WROTE = _node(
     "test_a_comment_the_platform_wrote_is_left_out_by_its_identity_or_its_marker")
 NOT_A_DIAGNOSIS = _node("test_a_persons_comment_that_mentions_a_diagnosis_is_not_a_diagnosis")
 UNREAD = _node("test_pending_says_the_parked_cards_could_not_be_read_never_nothing_parked")
+EMPHASIS = _node("test_a_persons_comment_that_opens_with_emphasis_is_a_persons")
 ENGINEER_IN_PRIVATE = _node(
     "test_an_engineer_in_a_private_conversation_gets_the_diagnosis_and_nobody_else")
 
@@ -333,11 +338,11 @@ MUTATIONS = [
      '    return {a.strip().lower() for a in (BOT_AUTHOR,) if a.strip()}\n',
      PLATFORM_WROTE),
     ("C4 the tech-lead's triage, under a person's token, is shown", BOARD,
-     '    return (is_diagnosis(first) or bool(_PLATFORM_OPENING.match(first))\n',
-     '    return (False or bool(_PLATFORM_OPENING.match(first))\n',
+     '    return (is_diagnosis(first) or bool(_platform_opening().match(first))\n',
+     '    return (False or bool(_platform_opening().match(first))\n',
      PLATFORM_WROTE),
     ("C5 the door's note and the gather's question are shown", BOARD,
-     '    return (is_diagnosis(first) or bool(_PLATFORM_OPENING.match(first))\n',
+     '    return (is_diagnosis(first) or bool(_platform_opening().match(first))\n',
      '    return (is_diagnosis(first) or False\n',
      PLATFORM_WROTE),
     ("C6 the job's hold comment, with its raw reason, is shown", BOARD,
@@ -383,4 +388,26 @@ MUTATIONS = [
      '            return _PARKED_ADMIN if self._may_narrow(ref) else _PARKED_ADMIN_INSTRUCTION\n',
      '            return _PARKED_ADMIN\n',
      _node("test_the_role_offers_a_product_admin_narrowing_only_where_it_is_allowed")),
+
+    # ── the polish of the final change pass on PR #837 ────────────────────────────────────────
+    ("W3 a non-admin's card names whom it waits on twice, with the `not_yours` note", CATALOG,
+     '    if not admin and not found.asks:\n',
+     '    if False:\n',
+     _node("test_a_non_admin_reads_whom_a_parked_card_waits_on_once")),
+    ("W4 a decision park loses the note that says who may", CATALOG,
+     '    if not admin and not found.asks:\n',
+     '    if not admin:\n',
+     _node("test_a_decision_park_keeps_its_note_for_a_non_admin")),
+    ("C10 any italic opening is read as the door's note", BOARD,
+     '    return re.compile("^(?:" + "|".join(forms) + ")")\n',
+     '    return re.compile(r"^(?:_[^_\\n]+_|\\[beeverforge:[a-z-]+\\])")\n',
+     EMPHASIS),
+    ("C11 a catalogued note's placeholder is matched as its literal name", BOARD,
+     '    return r"[^\\n]+?".join(re.escape(part) for part in _PLACEHOLDER.split(form))\n',
+     '    return re.escape(form)\n',
+     EMPHASIS),
+    ("C12 a door note's italic sentence ends inside its `{by_who}` placeholder", BOARD,
+     '_ITALIC_OPENING = re.compile(r"_(?:\\{[a-z_]+\\}|[^_{])+_")\n',
+     '_ITALIC_OPENING = re.compile(r"_[^_]+_")\n',
+     EMPHASIS),
 ]

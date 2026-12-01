@@ -139,7 +139,8 @@ the read-only drawer say what the stop means for the product — and, to a produ
 needed from them — and carry the card's latest comments written by people: every comment the
 platform itself wrote is left out — the triage, the job's hold comment with its technical reason,
 the door's notes — known by its posting identity (the local board's, `BEEVERFORGE_BOT_LOGIN`, an
-app's `…[bot]`) or by its own marks. The drawer also says what the viewer may do about it — a product admin acts
+app's `…[bot]`) or by its own marks, each by its catalogued wording (a person's comment that
+opens with emphasis is still a person's). The drawer also says what the viewer may do about it — a product admin acts
 on the card on the product page, anybody else is told whom to ask — and links to that card. On a parked card a product admin may send it back with an instruction for
 the next attempt, or narrow what it must meet on a card the role opened from a request or a defect
 (`product_resume_parked`): both are written on the card, under `## Instruction for the next
