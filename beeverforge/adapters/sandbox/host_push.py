@@ -43,8 +43,13 @@ project's cache) could make the push send that directory's objects to this proje
 before anything is borrowed the push walks the job's `objects` with `lstat`, following no link,
 and refuses a symlink anywhere in it (`objects` itself, `info`, `pack`, a fan-out directory, an
 object file), any entry that is neither a regular file nor a directory, and an
-`info/alternates` or `info/http-alternates`. No box makes any of these. Before #386, and with
-the fetch, git followed all of them.
+`info/alternates` or `info/http-alternates` that names anything. No box makes any of these.
+Before #386, and with the fetch, git followed all of them. One that names nothing is accepted
+(#741): Claude Code's scrub mode writes an empty `info/alternates` over the job's repository, and
+a regular file of a few KB at most holding only whitespace borrows nothing. Git does not trim an
+alternates line, though: it reads a blank one as the relative path `objects/<blank>` and follows
+THAT directory's own alternates, so an alternates file anywhere under `objects` but `info` is
+refused, or a blank line would reach another project's objects again.
 
 THE WALK RUNS ONCE, so what holds it still differs by box (review of #403). The container box
 pauses its container (`docker pause`) before the ref is read and the walk runs, and unpauses it
@@ -94,6 +99,7 @@ import errno
 import os
 import re
 import shutil
+import stat
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -115,6 +121,17 @@ _HOOKLESS = ("-c", "core.hooksPath=/dev/null")
 #: The longest ref file this reads, as data. A ref is one line; a packed-refs file of a
 #: very large repository is megabytes, never this.
 _MOST = 64 * 1024 * 1024
+
+#: The largest `objects/info/alternates` (or `http-alternates`) accepted as naming nothing (#741).
+#: Claude Code's scrub mode writes an empty one; a few KB of whitespace is all such a file is.
+_MOST_ALTERNATES = 4 * 1024
+
+#: What an alternates file that names nothing may hold: ASCII whitespace, read as bytes, so a NUL
+#: or a UTF-8 non-breaking space is refused (#741).
+_BLANK = frozenset(b" \t\n\r\v\f")
+
+#: The names git reads as alternates, wherever they sit.
+_ALTERNATES = ("alternates", "http-alternates")
 
 
 def push_from_the_hosts_own_repository(*, git_dir: Path, branch: str, target: str, run: Runner,
@@ -284,10 +301,17 @@ def _borrows_nothing(git_dir: Path) -> None:
         #403). The walk uses `lstat` alone and follows no link;
       * an entry that is neither a regular file nor a directory (a FIFO, a device, a socket),
         which git would open;
-      * `info/alternates` or `info/http-alternates` present. Git follows an alternates chain
-        recursively, so a job that wrote one could make the push send objects from any object
-        directory on the host, another project's cache included. No box makes one (neither the
-        cache, the worktree box nor the container clone, which is `--no-local`).
+      * `info/alternates` or `info/http-alternates` that names anything. Git follows an
+        alternates chain recursively, so a job that wrote one could make the push send objects
+        from any object directory on the host, another project's cache included. No box makes
+        one (neither the cache, the worktree box nor the container clone, which is
+        `--no-local`). One that names nothing (`_names_nothing`: a regular file, at most
+        `_MOST_ALTERNATES` bytes, only whitespace) is accepted, as Claude Code's scrub mode
+        writes it (#741);
+      * an `alternates` or `http-alternates` anywhere under `objects` but `info`. Git reads a
+        blank alternates line as the relative path `objects/<blank>` and then reads that
+        directory's own `info/alternates`, so accepting whitespace would otherwise chain the push
+        to another directory's objects (#741).
 
     ONCE, JUST BEFORE THE PUSH: on the container box the container is paused around it and the
     push (`ContainerSandbox.publish_branch`); on the worktree box a process the job left running
@@ -302,6 +326,26 @@ def _borrows_nothing(git_dir: Path) -> None:
     objects = git_dir / "objects"
     if objects.is_symlink():
         raise _a_link(objects)
+    _walk(objects)
+    for name in _ALTERNATES:
+        borrowed = objects / "info" / name
+        try:
+            os.lstat(borrowed)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        if _names_nothing(borrowed):
+            continue
+        raise RuntimeError(
+            f"push failed: the job's repository {git_dir} borrows objects from elsewhere "
+            f"({borrowed}), which the host's push never follows — make the repository hold its "
+            f"own objects (`git repack -a -d`, then remove {borrowed}), or run the job again, "
+            "then publish again")
+
+
+def _walk(objects: Path) -> None:
+    """Every entry under `objects`, by `lstat` alone, refusing what `_borrows_nothing` lists for
+    the walk: a symlink, an entry neither a file nor a directory, and an alternates file outside
+    `objects/info` (#741)."""
     pending = [objects]
     while pending:
         where = pending.pop()
@@ -322,17 +366,37 @@ def _borrows_nothing(git_dir: Path) -> None:
                     f"push failed: {path} in the job's repository is neither a file nor a "
                     "directory, and git would open it — remove it (or run the job again), then "
                     "publish again")
-    for name in ("alternates", "http-alternates"):
-        borrowed = objects / "info" / name
-        try:
-            os.lstat(borrowed)
-        except (FileNotFoundError, NotADirectoryError):
-            continue
-        raise RuntimeError(
-            f"push failed: the job's repository {git_dir} borrows objects from elsewhere "
-            f"({borrowed}), which the host's push never follows — make the repository hold its "
-            f"own objects (`git repack -a -d`, then remove {borrowed}), or run the job again, "
-            "then publish again")
+            if entry.name in _ALTERNATES and where != objects / "info":
+                raise _a_nested_alternates(path)
+
+
+def _names_nothing(path: Path) -> bool:
+    """True when `path` is an alternates file that borrows nothing (#741): opened without
+    following a link at its last component, a regular file, at most `_MOST_ALTERNATES` bytes, and
+    nothing but ASCII whitespace (empty included), as Claude Code's scrub mode leaves it. Anything
+    else, a file that cannot be opened included, is False, and the caller refuses it. The size is
+    judged on what is read (one byte past the cap), so a file that grew after the walk is held to
+    the cap too."""
+    try:
+        fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return False
+        data = os.read(fd, _MOST_ALTERNATES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > _MOST_ALTERNATES:
+        return False
+    return set(data) <= _BLANK
+
+
+def _a_nested_alternates(path: Path) -> RuntimeError:
+    return RuntimeError(
+        f"push failed: {path} in the job's repository is an alternates file below `objects` but "
+        "outside `objects/info`, which a blank line in `objects/info/alternates` would reach to "
+        "borrow objects from elsewhere — remove it (or run the job again), then publish again")
 
 
 def _a_link(path: Path) -> RuntimeError:
