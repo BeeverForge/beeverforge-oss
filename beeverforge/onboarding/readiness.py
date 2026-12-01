@@ -527,20 +527,19 @@ def _closed_to_everybody(refused: Mapping[str, str], withheld: Mapping[str, str]
     return None
 
 
-def _local_logins_closing(sso: bool, refusal: Callable[[str], str],
+def _local_logins_closing(refusal: Callable[[str], str],
                           held: Mapping[str, object]) -> tuple[dict[str, str], dict[str, str]]:
     """The local provider's closing variables the store refuses, and its logins withheld under
-    their 0.7 names, as `(refused, withheld)` — none under single sign-on (#769), whose provider
-    never reads `CLOSING_ENVS`.
+    their 0.7 names, as `(refused, withheld)`. Asked only of a deployment without single sign-on
+    (#769): its caller skips it there, as the OIDC provider never reads `CLOSING_ENVS`.
 
     A REFUSED ONE CLOSES THE PANEL TO EVERYBODY (#822), the client included: said as itself. SO
     DOES A LOGIN WITHHELD UNDER ITS 0.7 NAME (#739) whose new name is not set: the panel counts it
     as configured and unusable, and admits nobody until that name is set."""
     from beeverforge.identity.local import CLOSING_ENVS, withheld_logins
 
-    refused = {} if sso else {n: why for n in CLOSING_ENVS if (why := refusal(n))}
-    withheld = {} if sso else withheld_logins(held)
-    return refused, withheld
+    refused = {n: why for n in CLOSING_ENVS if (why := refusal(n))}
+    return refused, withheld_logins(held)
 
 
 def _product_role(p: Probes, on: str) -> tuple[Finding, str]:
@@ -609,7 +608,7 @@ def _product_role(p: Probes, on: str) -> tuple[Finding, str]:
     sso = identity_kind(dict(env)) == oidc.KIND
 
     held = _held(env, stored, CLOSING_ENVS)
-    refused, withheld = _local_logins_closing(sso, refusal, held)
+    refused, withheld = ({}, {}) if sso else _local_logins_closing(refusal, held)
     closed = _closed_to_everybody(refused, withheld, on)
     if closed:
         return closed, ""
