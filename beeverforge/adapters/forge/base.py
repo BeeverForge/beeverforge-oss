@@ -123,11 +123,14 @@ class _Excerpt:
                 self.add(h)
 
     def keep_context(self) -> None:
-        """Nearest lines first, round the errors, so the budget drops the farthest first."""
+        """Nearest lines first, round the errors, so the budget drops the farthest first. A line
+        that does not fit ends the context after its own distance, so one long line near one
+        error does not cost the other errors their lines at that distance."""
         for d in range(1, CONTEXT_BEFORE + 1):
-            for i in (e - d for e in self.errors):
-                if i >= 0 and i not in self.kept and not self.add(i):
-                    return
+            ring = [e - d for e in self.errors if e - d >= 0 and e - d not in self.kept]
+            fitted = [self.add(i) for i in ring]  # every line of the ring is tried
+            if not all(fitted):
+                return
 
     def render(self, total: int, left_out: int) -> str:
         body: list[str] = []
@@ -158,9 +161,12 @@ def error_anchored_excerpt(text: str, max_chars: int, *,
     says how many error lines were left out. `heading` names a step's opening line (Azure's
     `### <record>`), kept for each error whose window does not reach it.
 
-    The WHOLE string, markers included, is at most `max_chars`. A log with no `##[error]` line, or
-    one that fits, is exactly `truncated_tail`. The header opens with `LOG_CUT_MARKER`, so the
-    relatedness rule still reads the excerpt as cut. Pass text already redacted."""
+    The WHOLE string, markers included, is at most `max_chars` whenever `max_chars` holds the
+    header (about 150 characters; the callers pass 6,000). Below that it is the header and a
+    newline, as `truncated_tail`'s marker also comes on top of a tiny `max_chars`. A log with no
+    `##[error]` line, or one that fits, is exactly `truncated_tail`. The header opens with
+    `LOG_CUT_MARKER`, so the relatedness rule still reads the excerpt as cut. Pass text already
+    redacted."""
     lines = text.split("\n")
     errors = [i for i, line in enumerate(lines) if ERROR_TOKEN in line]
     if not errors or len(text) <= max_chars:

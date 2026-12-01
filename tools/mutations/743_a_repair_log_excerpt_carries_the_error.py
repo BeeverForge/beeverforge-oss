@@ -47,6 +47,13 @@ MUTATIONS = [
      "CONTEXT_BEFORE = 40", "CONTEXT_BEFORE = 0",
      _one("test_context_before_is_forty_lines")),
 
+    ("one context line that does not fit stops the other errors' lines at the same distance",
+     BASE,
+     "            fitted = [self.add(i) for i in ring]  # every line of the ring is tried\n"
+     "            if not all(fitted):\n",
+     "            if not all(self.add(i) for i in ring):\n",
+     _one("test_a_long_context_line_does_not_stop_shorter_ones_at_the_same_distance")),
+
     ("the end of the log no longer fills the rest of the budget", BASE,
      "        if rest and room > 0:", "        if False:",
      _one("test_the_tail_fills_the_rest_of_the_budget")),

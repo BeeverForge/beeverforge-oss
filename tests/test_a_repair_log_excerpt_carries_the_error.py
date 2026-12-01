@@ -221,6 +221,20 @@ def test_the_tail_fills_the_rest_of_the_budget():
     assert 3000 - 20 <= len(got) <= 3000, f"the end does not fill the budget: {len(got)}"
 
 
+def test_a_long_context_line_does_not_stop_shorter_ones_at_the_same_distance():
+    from beeverforge.adapters.forge.base import error_anchored_excerpt
+
+    lines = _numbered("line", 3000)
+    lines[99] = "long " + "y" * 3000
+    lines[100] = "##[error] first"
+    lines[199] = "short context of the second"
+    lines[200] = "##[error] second"
+    got = error_anchored_excerpt("\n".join(lines), 1000)
+    assert len(got) <= 1000
+    assert "short context of the second" in got, "one long line stopped every other window"
+    assert lines[98] not in got, "context past the distance that did not fit was kept"
+
+
 def test_a_heading_outside_the_window_is_kept():
     from beeverforge.adapters.forge.base import error_anchored_excerpt
 
