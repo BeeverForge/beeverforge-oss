@@ -2984,9 +2984,14 @@ def probes_for(project) -> Probes:
         with no board pays nothing: `build_board` returns None before anything is resolved.
         """
         from beeverforge.adapters.board.factory import build_board
-        from beeverforge.credentials import axis_refusal
+        from beeverforge.credentials import axis_refusal, tracker_token_for
 
-        board = build_board(project, token_provider=_board_credential(project))
+        # THE TOKEN TOO, NOT ONLY THE PROVIDER (#737): the Jira row refuses a caller's provider
+        # (tracker/registry.py) and reads `token=`, so a project's `token_env` reached it only
+        # this way — as the poller and `cli.py` already pass it. None leaves every row as it was.
+        columns_token = tracker_token_for(project)
+        board = build_board(project, token=columns_token,
+                            token_provider=_board_credential(project))
         if board is None:
             return None  # no board configured — a legitimate setup, and the ONLY meaning of None
         # A REFUSED TRACKER CREDENTIAL IS WHY, AND SAID SO (review of #822): the read would fail
@@ -3008,8 +3013,11 @@ def probes_for(project) -> Probes:
         connection — it reads the registry row — so a second construction costs nothing and keeps
         the two probes independent, which is what lets a test exercise either alone."""
         from beeverforge.adapters.board.factory import build_board
+        from beeverforge.credentials import tracker_token_for
 
-        board = build_board(project, token_provider=_board_credential(project))
+        pickup_token = tracker_token_for(project)  # `_columns` says why (#737)
+        board = build_board(project, token=pickup_token,
+                            token_provider=_board_credential(project))
         return board.pickup_column() if board is not None else ""
 
     def _intake() -> object:
@@ -3022,11 +3030,15 @@ def probes_for(project) -> Probes:
         from beeverforge.adapters.board.base import intake
         from beeverforge.adapters.board.factory import build_board
         from beeverforge.adapters.tracker.registry import build_tracker
+        from beeverforge.credentials import tracker_token_for
 
-        board = build_board(project, token_provider=_board_credential(project))
+        intake_token = tracker_token_for(project)  # `_columns` says why (#737)
+        board = build_board(project, token=intake_token,
+                            token_provider=_board_credential(project))
         if board is None or not callable(getattr(board, "intake_column", None)):
             return None
-        born = intake(build_tracker(project, token_provider=_board_credential(project)), board)
+        born = intake(build_tracker(project, token=intake_token,
+                                    token_provider=_board_credential(project)), board)
         # A BOARD READ THAT COULD NOT SAY is not an unread one (`Intake.unknown`, #543): it is
         # this check's own FAIL, with the declaration that answers it — never `board_columns`'s.
         if born is not None and born.column is None and not born.unknown:
@@ -3041,8 +3053,11 @@ def probes_for(project) -> Probes:
         port's None as `BoardUnreadable`, and the map otherwise."""
         from beeverforge.adapters.board.base import stage_key, stage_option
         from beeverforge.adapters.board.factory import build_board
+        from beeverforge.credentials import tracker_token_for
 
-        board = build_board(project, token_provider=_board_credential(project))
+        stages_token = tracker_token_for(project)  # `_columns` says why (#737)
+        board = build_board(project, token=stages_token,
+                            token_provider=_board_credential(project))
         if board is None:
             return None
         names = board.column_names()
@@ -3239,9 +3254,12 @@ def probes_for(project) -> Probes:
         """
         from beeverforge.adapters.tracker.base import BudgetUnreadable
         from beeverforge.adapters.tracker.registry import build_tracker
+        from beeverforge.credentials import tracker_token_for
 
         try:
-            return build_tracker(project, token_provider=_board_credential(project)).budget()
+            budget_token = tracker_token_for(project)  # `_columns` says why (#737)
+            return build_tracker(project, token=budget_token,
+                                 token_provider=_board_credential(project)).budget()
         except BudgetUnreadable as exc:
             log.info("could not read the API budget for %s (%s)",
                      getattr(project, "name", "?"), str(exc)[:120])
