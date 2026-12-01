@@ -47,3 +47,19 @@ def test_the_owner_tests_own_environment_leaves_none_of_the_runners_git_config(m
     _only_this_environment(monkeypatch)
 
     assert _left() == [], _left()
+
+
+def test_the_session_isolation_itself_leaves_none_of_the_runners_git_config(monkeypatch):
+    """The isolation every git test runs under is the session fixture, not the helper alone (the
+    review of #831): driven here as `test_a_test_leaves_the_environment_as_it_found_it` drives its
+    fixture, so removing the helper's call from it turns this red."""
+    from tests import conftest
+
+    _plant(monkeypatch)
+    fixture = conftest._git_asks_this_suite_who_it_is.__wrapped__()
+    next(fixture)
+    try:
+        assert _left() == [], _left()
+    finally:
+        for _ in fixture:
+            pass
