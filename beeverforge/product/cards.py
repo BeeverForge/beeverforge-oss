@@ -1156,11 +1156,12 @@ def _refused_why(feedback: list[str], said: Ruling | None, language: str | None)
     """Why `vet_issue` refused, as a person is told it — and, when the last draft's floor said its
     title is over `TITLE_LIMIT`, a `Problem` of kind `title_too_long` carrying the length, the limit
     and that draft's title WHOLE (#476), so the breakdown names the front and the cause instead of
-    a generic "did not pass the review". The text is the same sentence either way."""
+    a generic "did not pass the review". The text is the same sentence either way. Only when the
+    length is ALL the floor found: with other gaps beside it, the plain refusal names every gap,
+    never only "ask for a shorter title" (review of #476)."""
     why = "; ".join(review_said(feedback, said, language))
-    over = next((p for p in feedback
-                 if isinstance(p, Problem) and p.kind == "title_too_long"), None)
-    if over is None:
+    [over] = feedback if len(feedback) == 1 else [None]
+    if not (isinstance(over, Problem) and over.kind == "title_too_long"):
         return why
     return Problem(why, "title_too_long", **over.fields)
 

@@ -2753,13 +2753,27 @@ class _Unsaid(dict):
         return ""
 
 
+#: The values a breakdown sentence may be handed: any other is a misspelling at the call site, and
+#: is refused rather than said as nothing (review of #476).
+_BREAKDOWN_VALUES = frozenset({"title", "why", "number", "target", "home", "base", "length",
+                               "limit"})
+
+
+def _only_known(values: dict) -> None:
+    unknown = sorted(set(values) - _BREAKDOWN_VALUES)
+    if unknown:
+        raise TypeError(f"breakdown_said() got unexpected values: {', '.join(unknown)}")
+
+
 def breakdown_said(reason: str, *, ref: object = "", default: str = "",
                    language: str | None = None, **values: object) -> str:
     """What filing a requirement's cards answers for itself (#513). `default` is the repository a
     card was filed in, said in backticks — or, when the product names none, in words. `values`
     are the sentence's own: `title`, `why`, `number`, `target`, `home`, `base` (the front a held
     one builds on, #576), and `length` and `limit` (a front's title length and the bound it is
-    over, #476); one not handed is said as nothing."""
+    over, #476); one not handed is said as nothing, and one it does not know is refused
+    (`TypeError`)."""
+    _only_known(values)
     where = f"`{default}`" if default else _pick(_BREAKDOWN_SAID["the_default"], language)
     return _pick(_BREAKDOWN_SAID[reason], language).format_map(
         _Unsaid(values, ref=ref_label(ref), default=where))

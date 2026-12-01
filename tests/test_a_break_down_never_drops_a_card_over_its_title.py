@@ -176,6 +176,32 @@ def test_the_breakdown_outcome_names_the_front_left_without_a_card(tmp_path, mon
     assert LONG in text and str(TITLE_LIMIT) in text and str(len(LONG)) in text, text
 
 
+def test_a_front_over_the_limit_with_other_gaps_is_told_every_gap(tmp_path, monkeypatch):
+    """The length is not the only thing missing: the person is told the other gaps too, never only
+    to ask again for a shorter title (review of #476)."""
+    undone = {**FRONT, "acceptance_criteria": []}
+
+    results, tracker, _ = _break_down(tmp_path, monkeypatch, [undone], None)
+
+    [result] = results
+    assert not result.ok and result.refusal == NOT_VALID
+    assert LONG in result.detail, result.detail
+    assert str(len(LONG)) in result.detail and str(TITLE_LIMIT) in result.detail, result.detail
+    assert "nada diz quando o trabalho estará pronto" in result.detail, result.detail
+    assert tracker.created == []
+
+
+def test_a_sentence_handed_a_value_it_does_not_say_refuses_it():
+    """A misspelled value is a mistake at the call site, never a sentence that silently loses the
+    front's name (review of #476)."""
+    import pytest
+
+    from beeverforge.product.voice import breakdown_said
+
+    with pytest.raises(TypeError, match="titel"):
+        breakdown_said("not_vetted", titel=LONG, why="w", language="en")
+
+
 # ── 3. a title is never cut ──────────────────────────────────────────────────────────────────────
 
 def test_a_held_front_names_the_front_it_waits_on_whole(tmp_path, monkeypatch):
