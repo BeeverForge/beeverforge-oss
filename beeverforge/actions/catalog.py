@@ -9056,8 +9056,10 @@ def _the_manifest_step(project, *, local: bool,
     init` run where the checkout is makes the manifest. Without it a missing directory is made.
 
     ON THE COMPOSE STACK THE PROCESS IS ROOT and the checkout is a person's (#732): the branch is
-    read as the checkout's owner, what is written is left to that owner, and a read git or
-    gitowner refuses is a failed step with its reason, never a quiet `main`."""
+    read, and the manifest WRITTEN, as the checkout's owner — never written by root and handed
+    over, which would follow a link the person made to a path only root can write. A manifest
+    already there is already there whatever the read says; a read git or gitowner refuses when
+    one is to be written is a failed step with its reason, never a quiet `main`."""
     from beeverforge.onboarding.starter import scaffold_manifest
     from beeverforge.util.causes import first_message
 
@@ -9074,18 +9076,22 @@ def _the_manifest_step(project, *, local: bool,
     base_branch = "main"
     checkout = str(Path(where).expanduser())
     try:
+        # THE ONE READER DECIDES WHETHER THIS CHECKOUT HAS A MANIFEST: a checkout still on the
+        # directory's retired name is refused with what to rename, and nothing is written beside
+        # the manifest it has (review, 2026-08-25). ASKED BEFORE THE BRANCH IS READ (#732): a
+        # manifest already there is a step already done, as every step asks first, and a read
+        # that fails then costs nothing — it was `main`, quietly, before #732.
+        dest = namespace.resolve(Path(where).expanduser(), project.manifest_path, project=name)
+        if dest.exists():
+            try:
+                unread, base_branch = _the_branch_the_checkout_is_on(checkout)
+            except gitowner.Refused:
+                unread = "refused"
+            return _step("manifest", STEP_ALREADY, f"manifest already exists: {dest}",
+                         path=str(dest)), ("main" if unread else base_branch)
         unread, base_branch = _the_branch_the_checkout_is_on(checkout)
         if unread:
             return _step("manifest", STEP_FAILED, unread), "main"
-        # THE ONE READER DECIDES WHETHER THIS CHECKOUT HAS A MANIFEST: a checkout still on the
-        # directory's retired name is refused with what to rename, and nothing is written beside
-        # the manifest it has (review, 2026-08-25).
-        dest = namespace.resolve(Path(where).expanduser(), project.manifest_path, project=name)
-        if dest.exists():
-            return _step("manifest", STEP_ALREADY, f"manifest already exists: {dest}",
-                         path=str(dest)), base_branch
-        made = _directories_to_make(dest.parent, Path(checkout))
-        dest.parent.mkdir(parents=True, exist_ok=True)
         scaffold = scaffold_manifest(Path(where).expanduser()).replace(
             "base_branch: main", f"base_branch: {base_branch}")
         if local:
@@ -9093,11 +9099,11 @@ def _the_manifest_step(project, *, local: bool,
             # ends, and on this runtime both are ours to write.
             scaffold += "\n# The product role's context repository (created for you).\n"
             scaffold += f"docs_repo: {name}-context\n"
-        dest.write_text(scaffold)
-        # WHAT ROOT WROTE INTO A PERSON'S CHECKOUT IS THEIRS (#732): the file and every directory
-        # made for it, never one that was already there. Nothing changes where git is not switched.
-        for path in (dest, *made):
-            gitowner.hand_to_the_owner_of(checkout, str(path))
+        if gitowner.is_switched(checkout):
+            _write_as_the_owner(checkout, dest, scaffold)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(scaffold)
     except gitowner.Refused as exc:
         # WHOLE, cause and remedy: the broad branch below cuts at 300 characters (#704).
         return _step("manifest", STEP_FAILED, f"manifest: {exc}"), base_branch
@@ -9142,13 +9148,23 @@ def _the_branch_the_checkout_is_on(checkout: str) -> tuple[str, str]:
             f"{checkout} and run `beeverforge project init` again"), "main"
 
 
-def _directories_to_make(directory: Path, checkout: Path) -> list[Path]:
-    """The directories under `checkout` that `directory.mkdir(parents=True)` will make (#732)."""
-    missing: list[Path] = []
-    while checkout in directory.parents and not directory.exists():
-        missing.append(directory)
-        directory = directory.parent
-    return missing
+def _write_as_the_owner(checkout: str, dest: Path, text: str) -> None:
+    """Make `dest`'s directory and write `text` to it AS THE CHECKOUT'S OWNER (#732), the user git
+    runs as there (`gitowner`). Root writes nothing in the person's checkout: written by root and
+    then handed over, a `.beeverforge` or `project.yaml` the person had made a link would have had
+    root create, and then give them, a file anywhere root can write. As the owner, a link reaches
+    only what the owner could already write. Refused as `gitowner` refuses; a write the owner
+    cannot make raises with the shell's own words."""
+    import subprocess
+
+    with gitowner.running_as_owner(checkout) as (_at, how):
+        done = subprocess.run(
+            ["sh", "-c", 'umask 022 && mkdir -p -- "$1" && cat > "$2"', "sh",
+             str(dest.parent), str(dest)],
+            input=text, capture_output=True, text=True, check=False, **how)
+    if done.returncode != 0:
+        raise OSError(f"{dest} could not be written as the checkout's owner: "
+                      f"{(done.stderr or '').strip() or f'exit {done.returncode}'}")
 
 
 def _project_init_steps(name: str, *, repo_path: str, repo: str, board_owner: str,

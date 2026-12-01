@@ -55,14 +55,24 @@ MUTATIONS = [
     ("a detached HEAD is a failed step", STEP,
      "    if head.returncode in (0, 1) or not gitowner.is_repository(checkout):",
      "    if head.returncode == 0 or not gitowner.is_repository(checkout):"),
-    # 4. the hand-over
-    ("the file is left to root", STEP,
-     "        for path in (dest, *made):", "        for path in made:"),
-    ("the directories made are left to root", STEP,
-     "        for path in (dest, *made):", "        for path in (dest,):"),
-    ("a directory that was already there is handed over too", STEP,
-     "    while checkout in directory.parents and not directory.exists():",
-     "    while checkout in directory.parents:"),
+    # 4. the write is the owner's (the review of #826: root writing and handing over followed a
+    #    link the person made)
+    ("the manifest is written by root, as before", STEP,
+     "        if gitowner.is_switched(checkout):\n"
+     "            _write_as_the_owner(checkout, dest, scaffold)\n",
+     "        if False:\n"
+     "            _write_as_the_owner(checkout, dest, scaffold)\n"),
+    ("the owner's write runs as root", STEP,
+     "            input=text, capture_output=True, text=True, check=False, **how)",
+     "            input=text, capture_output=True, text=True, check=False)"),
+    # 5. a manifest already there (the review of #826)
+    ("a manifest already there is failed by a branch read git refuses", STEP,
+     '            return _step("manifest", STEP_ALREADY, f"manifest already exists: {dest}",\n',
+     '            if unread:\n'
+     '                return _step("manifest", STEP_FAILED, unread), "main"\n'
+     '            return _step("manifest", STEP_ALREADY, f"manifest already exists: {dest}",\n',
+     "tests/test_project_init_writes_the_manifest_as_the_checkouts_owner.py::"
+     "test_a_manifest_already_there_is_already_there_whatever_the_read_says"),
 
     ("the unread branch says git's cause and no remedy", STEP,
      'f"{checkout} and run `beeverforge project init` again"), "main"',

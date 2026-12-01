@@ -105,6 +105,11 @@ def _reads(calls) -> list[tuple[list[str], dict]]:
     return [(argv, kw) for argv, kw in calls if "symbolic-ref" in argv]
 
 
+def _writes(calls) -> list[tuple[list[str], dict]]:
+    """The processes that wrote the manifest: the shell that makes its directory and file."""
+    return [(argv, kw) for argv, kw in calls if argv[:2] == ["sh", "-c"] and "cat >" in argv[2]]
+
+
 def _under(checkout: Path, chowns) -> set[tuple[str, int, int]]:
     """The changes of owner inside the checkout: the call's own empty HOME is elsewhere."""
     top = os.path.realpath(checkout) + os.sep
@@ -129,26 +134,49 @@ def test_as_root_the_branch_is_read_and_the_manifest_left_to_the_checkouts_owner
     (argv, kw), = _reads(calls)
     assert (kw.get("user"), kw.get("group")) == (UID, GID), "the branch was read as root"
     assert argv[argv.index("-C") + 1] == os.path.realpath(checkout)
-    top = os.path.realpath(checkout)
-    assert _under(checkout, chowns) == {
-        (os.path.join(top, ".beeverforge", "project.yaml"), UID, GID),
-        (os.path.join(top, ".beeverforge"), UID, GID)}
+    (argv, kw), = _writes(calls)
+    assert (kw.get("user"), kw.get("group")) == (UID, GID), "the manifest was written as root"
+    assert _under(checkout, chowns) == set(), "root wrote the manifest and handed it over"
 
 
-def test_as_root_a_directory_already_there_is_not_handed_over(monkeypatch, tmp_path, git_bed,
-                                                              chowns, calls):
+def test_as_root_a_linked_manifest_directory_is_written_only_by_the_owner(
+        monkeypatch, tmp_path, git_bed, chowns, calls):
+    """The review of #826: `.beeverforge` made a link to a directory only root may write. Root
+    writing and handing over would have created, and then given the person, a file there. The
+    write is the owner's, so the link reaches only what the owner could write already."""
     from beeverforge.actions.base import STEP_DONE
 
     checkout = _a_checkout(git_bed, tmp_path / "acme")
-    (checkout / ".beeverforge").mkdir()
+    roots = tmp_path / "roots-only"
+    roots.mkdir()
+    (checkout / ".beeverforge").symlink_to(roots)
     _root_and_the_owner(monkeypatch, checkout)
 
     step, _ = _the_step(checkout)
 
     assert step["state"] == STEP_DONE, step
-    top = os.path.realpath(checkout)
-    assert _under(checkout, chowns) == {
-        (os.path.join(top, ".beeverforge", "project.yaml"), UID, GID)}
+    (argv, kw), = _writes(calls)
+    assert (kw.get("user"), kw.get("group")) == (UID, GID), "root wrote through the link"
+    assert chowns == [] or all(not os.path.realpath(p).startswith(os.path.realpath(roots))
+                               for p, _u, _g in chowns), "root handed over a file outside"
+
+
+def test_a_manifest_already_there_is_already_there_whatever_the_read_says(
+        monkeypatch, tmp_path, git_bed):
+    """The review of #826: every step asks first whether its result is there. A re-run on a
+    committed manifest whose branch read git refuses is `already`, as it was before #732."""
+    from beeverforge.actions.base import STEP_ALREADY
+
+    checkout = _a_checkout(git_bed, tmp_path / "acme")
+    (checkout / ".beeverforge").mkdir()
+    (checkout / MANIFEST).write_text("base_branch: master\n")
+    _git_refuses_the_read(monkeypatch, "fatal: detected dubious ownership in repository")
+
+    step, base_branch = _the_step(checkout)
+
+    assert step["state"] == STEP_ALREADY, step
+    assert base_branch == "main"
+    assert (checkout / MANIFEST).read_text() == "base_branch: master\n"
 
 
 def _detached(bed, where: Path) -> Path:
