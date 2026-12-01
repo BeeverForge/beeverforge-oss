@@ -39,6 +39,7 @@ import logging
 import math
 import os
 import time
+import uuid
 from collections.abc import Iterator
 from urllib.parse import urlsplit
 
@@ -331,14 +332,14 @@ def _found(query: str, body: dict, *, pending: bool) -> Found:
 def _passage(hit: dict) -> Passage:
     superseded = hit.get("superseded_by")
     return Passage(
-        document_id=_text(hit["document_id"]), version=_number(hit.get("document_version")),
+        document_id=_identity(hit["document_id"]), version=_number(hit.get("document_version")),
         title=_text(hit.get("title") or ""), url=_link(hit.get("url")),
         excerpt=_text(hit["excerpt"]), section=tuple(_texts(hit.get("section_path"))),
         place=tuple(_texts(hit.get("place"))), source_kind=_text(hit.get("source_kind") or ""),
         scope=_text(hit.get("scope") or ""), observed_at=_text(hit.get("observed_at") or ""),
         classification=_text(hit.get("classification") or ""),
         deprecated=hit.get("deprecated") is True,
-        superseded_by=Elsewhere(document_id=_text(superseded["document_id"]),
+        superseded_by=Elsewhere(document_id=_identity(superseded["document_id"]),
                                 title=_text(superseded.get("title") or ""),
                                 url=_link(superseded.get("url")))
         if isinstance(superseded, dict) else None)
@@ -358,8 +359,19 @@ def _texts(value) -> list[str]:
     return [_text(each) for each in value]
 
 
+def _identity(value) -> str:
+    """A document's id as the service gives every one: a UUID, or the search is not one — an id
+    is written into the role's file, and one the service did not shape is a line nobody wrote."""
+    return str(uuid.UUID(_text(value)))
+
+
 def _link(value) -> str | None:
-    return value if isinstance(value, str) and value else None
+    """An address a person opens — `http(s)://` and nothing that ends a line — or None, said as
+    "no address given": a `javascript:` link or one carrying a line break is no address."""
+    if not isinstance(value, str) or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return None
+    parts = urlsplit(value)
+    return value if parts.scheme in ("http", "https") and parts.netloc else None
 
 
 def _number(value) -> int | None:

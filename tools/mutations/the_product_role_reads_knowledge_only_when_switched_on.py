@@ -49,8 +49,8 @@ MUTATIONS = [
      "        found = {**found, **attached}\n"),
 
     ("an excerpt is written without its fence", FOUND,
-     '                  *_about(passage, name), "", *_fenced(passage.excerpt), ""]',
-     '                  *_about(passage, name), "", passage.excerpt, ""]'),
+     '                  *_about(passage, name), "", MATERIAL, *_fenced(passage.excerpt), ""]',
+     '                  *_about(passage, name), "", MATERIAL, passage.excerpt, ""]'),
 
     ("every passage found is handed, however many", FOUND,
      "                            for n, passage in enumerate(kept[:HANDED], start=1))",
