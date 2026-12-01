@@ -159,9 +159,11 @@ def error_anchored_excerpt(text: str, max_chars: int, *,
     saw its `##[error]` line and both of its passes changed nothing. So every `##[error]` line is
     kept with up to `CONTEXT_BEFORE` lines before it, overlapping windows merged, and the rest of
     the budget is the log's end, never repeating a line a window shows. Under a tight budget the
-    farthest context goes first, then the end, then the error lines from the last back; the header
-    says how many error lines were left out. `heading` names a step's opening line (Azure's
-    `### <record>`), kept for each error whose window does not reach it.
+    end goes first, then the farthest context, then the error lines from the last back (the
+    maintainer's scope on #743): the error lines are kept first, their headings and nearest
+    context next, and the end is given only what is left; the header says how many error lines
+    were left out, and names the end only when it is shown. `heading` names a step's opening
+    line (Azure's `### <record>`), kept for each error whose window does not reach it.
 
     The WHOLE string, markers included, is at most `max_chars` whenever `max_chars` holds the
     header (about 150 characters; the callers pass 6,000). Below that it is the header and a

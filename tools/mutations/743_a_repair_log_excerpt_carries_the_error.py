@@ -83,9 +83,13 @@ MUTATIONS = [
      '    return (f"[... {total} characters in total; shown are',
      _one("test_the_excerpt_opens_with_the_cut_marker")),
 
-    ("the header says 'then its end' when no end is shown", "beeverforge/adapters/forge/base.py",
+    ("the header says 'then its end' when no end is shown", BASE,
      '        return _excerpt_header(total, left_out, end=False) + "\\n" + "\\n".join(body)',
      '        return _excerpt_header(total, left_out) + "\\n" + "\\n".join(body)',
-     "tests/test_a_repair_log_excerpt_carries_the_error.py::"
-     "test_the_header_says_its_end_only_when_the_end_is_shown"),
+     _one("test_the_header_says_its_end_only_when_the_end_is_shown")),
+
+    ("the end is given its share before the error's context", BASE,
+     "    excerpt.keep_context()\n    left_out",
+     "    left_out",
+     _one("test_under_a_tight_budget_the_end_goes_before_the_errors_nearest_context")),
 ]

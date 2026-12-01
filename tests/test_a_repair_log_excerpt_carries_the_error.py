@@ -268,3 +268,20 @@ def test_the_header_says_its_end_only_when_the_end_is_shown():
     roomy = error_anchored_excerpt("noise\n##[error]boom\n" + "\n".join(
         f"cleanup {i}" for i in range(400)), max_chars=1200)
     assert "then its end" in roomy.split("\n", 1)[0], roomy.split("\n", 1)[0]
+
+
+def test_under_a_tight_budget_the_end_goes_before_the_errors_nearest_context():
+    """The maintainer's scope on #743: the end goes first, then context, then the error lines. Here
+    the error and part of its context fit and the whole end does not: the nearest context is kept,
+    the farthest is dropped, and the end is given only the scraps the context could not use — less
+    than one more context line would need (the review of #849)."""
+    from beeverforge.adapters.forge.base import error_anchored_excerpt
+
+    setup = [f"setup line {i:02d} " + "s" * 30 for i in range(45)]
+    log = "\n".join([*setup, "##[error]the step failed", *(f"cleanup {i}" for i in range(4000))])
+    got = error_anchored_excerpt(log, max_chars=1000)
+    assert "##[error]the step failed" in got, got
+    assert setup[-1] in got and setup[-2] in got, got  # the nearest context is kept
+    assert setup[0] not in got, got  # the farthest went first
+    end = got.split("[... the end of the log:]", 1)[1] if "[... the end of the log:]" in got else ""
+    assert len(end.strip()) < len(setup[0]), end  # the end had only what context could not use

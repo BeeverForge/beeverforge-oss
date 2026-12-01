@@ -11,7 +11,6 @@ codes before or after it do not stop the match; one that split the token itself 
 colour codes sit around `##[error]` in real `--log-failed` output is not confirmed here: replace
 this file with a recorded one, naming the gh version and the command, when one is at hand.
 
-The colour codes are stored as the four characters `\x1b` (not the ESC byte), and the test turns them
-back into ESC when it reads the file: a raw ESC byte in a diff makes `gh pr diff` refuse to print it,
-which the repository's own review reads.
-\nThe colour codes are written the way `gh run view --log-failed` prints them: as the text `^[`, not\nthe ESC byte (measured, see `runtime/repairable.py`'s `_COLOUR`). A raw ESC byte would also stop\n`gh pr diff` printing the pull request's diff, which the repository's review reads.\n
+The colour codes are written the way `gh run view --log-failed` prints them: as the text `^[`, not
+the ESC byte (measured, see `runtime/repairable.py`'s `_COLOUR`). A raw ESC byte would also stop
+`gh pr diff` printing the pull request's diff, which the repository's review reads.
