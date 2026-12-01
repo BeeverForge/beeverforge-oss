@@ -177,7 +177,7 @@ that matters:
 | `board_setup` | `builder()` | a `BoardCreator` |
 | `role` | `builder()` | a `RoleSpec` (a value, not a client) |
 | `preview` | `builder()` | a `(PreviewTraits, factory)` row; `factory(**kw)` → a `PreviewRuntime` (§3b) |
-| `knowledge_source` | `builder(project=None)` | a `KnowledgeSource`: `search(query, *, product, excluding)` yields a `Found` (the passages so far, best first) each time it knows more, or raises `NotAsked` with one sentence saying why |
+| `knowledge_source` | `builder(project=None)` | a `KnowledgeSource`: `search(query, *, product, excluding)` yields a `Found` (the passages so far, best first) each time it knows more, or raises `NotAsked` with one sentence saying why; a `search` that also takes `stop` is handed a `threading.Event` the turn sets when it stops waiting, and closes what it opened there |
 
 The safe shape is **accept what your axis passes, then `**_kw`** — a keyword the core grows
 later then arrives as ignorable instead of as a `TypeError` on a live path.
