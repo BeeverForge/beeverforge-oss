@@ -103,7 +103,7 @@ def test_an_order_of_keys_said_in_the_conversation_is_staged_confirmed_and_writt
     asked = str(chat_turn(project, text="coloca nessa ordem: DAR-11, DAR-9", user=ADMIN,
                           thread=KEY, module=talk))
 
-    staged = pc.find_waiting(KEY, KEY)[1]
+    staged = pc.find_waiting(KEY, KEY, project=project)[1]
     assert staged and staged["kind"] == "reorder", (staged, asked)
     assert staged["numbers"] == ["DAR-11", "DAR-9"], staged
     # READ BACK AS JIRA SPELLS THEM, the marker never reaching the person, and nothing written yet
@@ -114,7 +114,7 @@ def test_an_order_of_keys_said_in_the_conversation_is_staged_confirmed_and_writt
 
     assert board.items_in_status(BACKLOG) == ["DAR-11", "DAR-9", "DAR-10"]
     assert reordered(["DAR-11", "DAR-9"], language="pt-BR", agent_name="Nina") in done, done
-    assert pc.find_waiting(KEY, KEY)[1] is None, "the order is still waiting after the yes"
+    assert pc.find_waiting(KEY, KEY, project=project)[1] is None, "the order is still waiting after the yes"
 
 
 # ── the marker ───────────────────────────────────────────────────────────────────────────────────

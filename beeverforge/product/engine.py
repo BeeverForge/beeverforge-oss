@@ -1729,7 +1729,7 @@ def offer(project, key: str, text: str) -> Reply | str:
     transport renders them its own way (ADR-0038 D2) — `channel.deliver` with buttons where the
     chat surface has them, the panel with its own, anything else as the sentence, which always
     asks in words."""
-    entry = pending_for(key)
+    entry = pending_for(key, project=project)
     if entry is None:
         return text
     from beeverforge.product.voice import confirm_labels, or_just_reply

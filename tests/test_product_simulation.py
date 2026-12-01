@@ -158,7 +158,7 @@ def test_a_question_is_answered_and_nothing_is_staged(nina, project):
                       user=CLIENT, thread="t1", module=mod)
     assert "requisito 7" in reply
     assert jargon_in(reply) == []
-    assert pc.pending_for("t1") is None
+    assert pc.pending_for("t1", project=project) is None
 
 
 # ── a request, with the conflict it creates ─────────────────────────────────────────────────────
@@ -184,7 +184,7 @@ def test_a_request_becomes_a_draft_and_the_CONFLICT_comes_first(nina, project):
     assert reply.index("requisito 7") < reply.index("Entendi certo")
     assert "mudança de ideia" in reply
     assert jargon_in(reply) == []
-    assert pc.pending_for(_CLIENTS) is not None
+    assert pc.pending_for(_CLIENTS, project=project) is not None
 
 
 def test_the_asker_is_carried_into_the_draft_as_provenance(nina, project):
@@ -208,7 +208,7 @@ def test_an_outsider_cannot_confirm_and_the_draft_SURVIVES(nina, project):
     mod = _staged(nina, project)
     reply = chat_turn(project, text="sim", user=CLIENT, thread="t1", module=mod)
     assert "aprova" in reply.lower()
-    assert pc.pending_for(_CLIENTS) is not None
+    assert pc.pending_for(_CLIENTS, project=project) is not None
 
 
 @pytest.mark.parametrize("qualified", [
@@ -220,7 +220,7 @@ def test_a_QUALIFIED_reply_is_treated_as_conversation_not_consent(nina, project,
     mod = _staged(nina, project)
     mod._agent.script["product_answer"] = "Boa pergunta."
     chat_turn(project, text=qualified, user=APPROVER, thread="t1", module=mod)
-    assert pc.pending_for(_CLIENTS) is not None   # still waiting: nobody confirmed anything
+    assert pc.pending_for(_CLIENTS, project=project) is not None   # still waiting: nobody confirmed anything
 
 
 def test_an_approver_records_it_and_hears_it_in_their_own_terms(nina, project, monkeypatch):
@@ -246,7 +246,7 @@ def test_an_approver_records_it_and_hears_it_in_their_own_terms(nina, project, m
     assert "http" not in reply, "a link of any kind reached the client (ADR-0032)"
     assert "Nada está sendo construído ainda" in reply
     assert jargon_in(reply) == []
-    assert pc.find_waiting("t1") == (None, None)
+    assert pc.find_waiting("t1", project=project) == (None, None)
 
 
 # ── the module speaks for itself when it cannot work ────────────────────────────────────────────
@@ -426,7 +426,7 @@ def test_scenario_a_VAGUE_request_is_refused_while_the_person_is_still_there(nin
                       answer=f"Preciso entender melhor.\n{REQUEST_MARKER}",
                       draft=json.dumps({"title": "Melhorar relatórios", "must_be_true": []}))
     assert "Preciso entender melhor" in reply
-    assert pc.pending_for("t") is None       # nothing was staged for approval
+    assert pc.pending_for("t", project=project) is None       # nothing was staged for approval
 
 
 def test_scenario_an_IDLE_factory_with_a_full_backlog_is_the_headline(nina, project, monkeypatch):

@@ -113,7 +113,7 @@ def test_a_staged_defect_with_no_requirement_does_not_claim_one(_earlier_turns):
 
     asked = str(chat_turn(_project(), text=REPORT, user=ADMIN, thread=KEY, module=world))
 
-    assert pc.find_waiting(KEY, KEY)[1]["kind"] == "defect"
+    assert pc.find_waiting(KEY, KEY, project=_project())[1]["kind"] == "defect"
     frame = asked.split("\n\n", 1)[1]      # after the role's own words
     assert "não está funcionando como deveria" in frame
     assert "prometemos" not in frame and "prometeu" not in frame and "requisito" not in frame

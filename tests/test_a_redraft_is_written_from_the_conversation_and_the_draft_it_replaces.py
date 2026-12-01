@@ -106,7 +106,7 @@ def _adjust(drafter: str, verdict: str) -> _Drafting:
     gesture, _known_by = DRAFTERS[drafter]
     world = _Drafting(gesture, verdict)
     chat_turn(_project(), text=ASKED, user=ADMIN, thread=KEY, module=world)
-    assert pc.find_waiting(KEY, KEY, person=ADMIN)[1] is not None, "nothing was staged first"
+    assert pc.find_waiting(KEY, KEY, person=ADMIN, project=_project())[1] is not None, "nothing was staged first"
     chat_turn(_project(), text=ADJUSTED, user=ADMIN, thread=KEY, module=world)
     return world
 

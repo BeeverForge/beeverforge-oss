@@ -444,7 +444,7 @@ def _stage_a_draft() -> str:
 
     engine.offer_draft(_staged_project(), request="quero editar conciliado", user="U0CLIENT",
                        thread="t1", module=_Drafting())
-    entry = pc.pending_for("t1")
+    entry = pc.pending_for("t1", project=_staged_project())
     assert entry is not None
     return pc.proposal_token("t1", entry)
 
@@ -495,7 +495,7 @@ def test_answer_staged_names_its_outcomes_for_a_second_caller():
     code, sentence = pc.answer_staged(_staged_project(), token=token, approved=True,
                                       user="U0INTRUSO")
     assert (code, bool(sentence)) == ("unauthorized", True)
-    assert pc.pending_for("t1") is not None, "an unauthorized answer destroyed the proposal"
+    assert pc.pending_for("t1", project=_staged_project()) is not None, "an unauthorized answer destroyed the proposal"
 
     stale = token.partition("|")[0] + "|000000000000"
     code, _ = pc.answer_staged(_staged_project(), token=stale, approved=True, user="U0APPROVER")
@@ -571,7 +571,7 @@ def _stage_in_the_worker(sink) -> str:
 
     engine.offer_draft(_staged_project(), request="quero editar conciliado", user="U0CLIENT",
                        thread="t1", module=_Drafting())
-    entry = pc.pending_for("t1")
+    entry = pc.pending_for("t1", project=_staged_project())
     assert entry is not None
     return pc.proposal_token("t1", entry)
 
@@ -583,7 +583,7 @@ def test_the_fingerprint_survives_the_freeze_thaw_round_trip(sink):
     from beeverforge.product import channel as pc
 
     token = _stage_in_the_worker(sink)
-    entry = pc.pending_for("t1")
+    entry = pc.pending_for("t1", project=_staged_project())
 
     thawed = pc._thaw(pc._freeze(entry))
 
@@ -614,7 +614,7 @@ def test_the_OTHER_surface_cannot_double_run_a_decided_proposal(sink):
     from beeverforge.product import channel as pc
 
     token = _stage_in_the_worker(sink)
-    worker_entry = pc.pending_for("t1")
+    worker_entry = pc.pending_for("t1", project=_staged_project())
 
     # the panel decides first, in its own process
     panel = dict(_PENDING_SNAPSHOT := {})  # noqa: F841 — explicitness over cleverness

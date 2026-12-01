@@ -45,7 +45,7 @@ def _stage(person: str = "ana", conversation: str = ROOM) -> str:
     entry = {"kind": "defect", "title": "Toolbar cut off", "restated": "Toolbar cut off",
              "requester": person, "conversation": conversation}
     staging.remember(key, entry, lang="en", project=PROJECT, person=person)
-    return staging.proposal_token(key, staging.pending_for(key))
+    return staging.proposal_token(key, staging.pending_for(key, project=PROJECT))
 
 
 # ── the server: what waits is the store's to say ────────────────────────────────────────────────
@@ -60,7 +60,7 @@ def test_a_proposal_answered_BY_A_TYPED_YES_elsewhere_is_named_no_more():
     """The typed "sim" answered the row in the worker; this process still holds its own thawed
     copy in `_PENDING` — which is exactly what the page must not be told."""
     token = _stage()
-    assert staging.pending_for(staging.key_for(ROOM, "ana")) is not None, "setup: a local copy"
+    assert staging.pending_for(staging.key_for(ROOM, "ana"), project=PROJECT) is not None, "setup: a local copy"
     messages.answer("books", token=token, answer="approve", by="ana")
     assert staging.waiting_in(PROJECT, ROOM, "ana") is None, (
         "a proposal the store says is answered was still named — the page draws its buttons")

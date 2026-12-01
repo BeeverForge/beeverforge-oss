@@ -299,7 +299,7 @@ def _waiting():
     """What is staged in the conversation "C1", whoever staged it — the engine's own lookup. Since
     #266 slice 4 each person's proposal waits under a key of its own (`staging.key_for`), so the
     conversation's name alone is no longer where it is."""
-    return pc.find_waiting("C1", "C1")[1]
+    return pc.find_waiting("C1", "C1", project=_Project())[1]
 
 
 @pytest.fixture(autouse=True)
@@ -949,7 +949,7 @@ def test_a_confirmation_BY_CLICK_is_acknowledged_too():
     project, module = _Project(), _Module(_Req(6, "accepted"))
     chat_turn(project, text="alinha o #288 ao requisito 6", user="UADM", thread="C1",
               channel="C1", module=module)
-    token = pc.proposal_token(*pc.find_waiting("C1", "C1"))
+    token = pc.proposal_token(*pc.find_waiting("C1", "C1", project=_Project()))
     said: list[str] = []
 
     pc.confirm_by_click(project, people=AS_NAMED, via=CHAT,

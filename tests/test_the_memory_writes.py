@@ -1255,17 +1255,17 @@ def test_a_yes_the_semaphore_refused_is_staged_again_and_the_next_yes_writes_it(
     monkeypatch.setattr(semaphore, "check_and_write", busy)
     first = ProductModule(project, token="", context=ctx)
     first._clone_url = lambda repo: str(base)
-    said = confirm_module.confirm(project, key=key, entry=staging.pending_for(key),
+    said = confirm_module.confirm(project, key=key, entry=staging.pending_for(key, project=project),
                                   module=first, user="helena")
     assert "Nada" in said or "Nothing" in said
-    assert staging.pending_for(key) is not None, "the refused yes waits for the next one"
+    assert staging.pending_for(key, project=project) is not None, "the refused yes waits for the next one"
 
     monkeypatch.setattr(semaphore, "check_and_write", real)
     second = ProductModule(project, token="", context=ctx)
     second._clone_url = lambda repo: str(base)
-    confirm_module.confirm(project, key=key, entry=staging.pending_for(key), module=second,
+    confirm_module.confirm(project, key=key, entry=staging.pending_for(key, project=project), module=second,
                            user="helena")
-    assert staging.pending_for(key) is None
+    assert staging.pending_for(key, project=project) is None
     assert "numbers never restart" in _file(base, "requirements/0009-one-invoice-sequence.md")
 
 

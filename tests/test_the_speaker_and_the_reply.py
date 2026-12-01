@@ -125,6 +125,8 @@ def _proposed(module) -> list[tuple[str, str, str]]:
 
 
 def _staged(who: str, where: str = ROOM, **kw):
+    # read on the room's product's page: a proposal is staged for its product (#471)
+    kw.setdefault("project", _project())
     return staging.pending_for(staging.key_for(where, who), **kw)
 
 
