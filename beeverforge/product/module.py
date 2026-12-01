@@ -990,6 +990,40 @@ def _loops_seen_in(project, conversation: str, name: str) -> list:
                           room=events.room_of(project))
 
 
+def _parked_for_the_role(project, *, diagnosed: bool) -> dict | None:
+    """`{ref: parked.Parked}` for every parked card of `project` (#482) — `None` when that could
+    not be read, which the role's prompt says rather than reading the board's column as the
+    truth. Each carries the park's `asks`, so the role tells how a park that asks a decision is
+    answered (with one of its options), as `parked_view` does. The tech-lead's recommendation is
+    read only when `diagnosed` — an engineer, in a private conversation (ADR-0052 D10); every
+    other turn's map carries `""` for it."""
+    from beeverforge.product import parked
+
+    found = parked.read(project, diagnosed=diagnosed)
+    return None if found is None else dict(found)
+
+
+def _hand_the_role_its_parked(role, module, *, register: str) -> None:
+    """The role's parked cards (#482), SAID IN THE TURN'S REGISTER (ADR-0052 D10): the tech-lead's
+    recommendation is read for an engineer in private alone; a turn nobody's register is known for
+    is a client's.
+
+    READ ONCE PER MODULE, which is once per turn (`_the_read_model`'s rule): the role is built more
+    than once inside one, and each build read the engine's list and every parked card's thread
+    again — the tracker's quota (#478). Kept by whether the diagnosis was read, so a turn's two
+    registers never share a map."""
+    from beeverforge.product.speaker import CLIENT, ENGINEER
+
+    role.parked_register = register or CLIENT
+    diagnosed = role.parked_register == ENGINEER
+    # declared on `ProductModule`; a stand-in module the role is built for (the tests' namespaces)
+    # gets its own here
+    read = vars(module).setdefault("_parked_read", {})
+    if diagnosed not in read:
+        read[diagnosed] = _parked_for_the_role(module.project, diagnosed=diagnosed)
+    role.parked = read[diagnosed]
+
+
 def may_act(project, user_id: str, *, via: str = "api") -> bool:
     """Whether this PERSON may make the product role WRITE (a requirement PR, an issue).
 
@@ -1654,6 +1688,13 @@ class ProductModule:
         #: judges on the reviewer's axis (`cards.build_judge`).
         self._handed_card_judge = card_judge
         self._board_tickets: list = []
+        #: THE TURN'S REGISTER FOR ITS PARKED CARDS (#482), set by the turn's setup from who speaks
+        #: (`parked.register_of`); empty until then, which `_hand_the_role_its_parked` reads as a
+        #: client's
+        self._parked_register: str = ""
+        #: THE PARKED CARDS READ THIS TURN (#482), by whether the diagnosis was read: the role is
+        #: built more than once per turn, and each build re-reading them spent the tracker's quota
+        self._parked_read: dict[bool, dict | None] = {}
 
     @property
     def token(self) -> str | None:
@@ -1868,7 +1909,7 @@ class ProductModule:
         # THE FACTS, AS FILES, BEFORE THE PROMPT DESCRIBES THE WORKSPACE (#33): written here so
         # `mounted()` below can report the door only when it is really on disk.
         self._facts_dir = self._write_facts()
-        return ProductRole(agent, corpus=self.context().corpus,
+        role = ProductRole(agent, corpus=self.context().corpus,
                            project_name=getattr(self.project, "name", "") or "",
                            language=getattr(self.project, "language", "") or "",
                            pending_proposal=pending,
@@ -1907,6 +1948,10 @@ class ProductModule:
                            # an answer whose facts pack is on disk, where its hits are written
                            search=(getattr(self, "_search_for_the_role", None)
                                    if _may_search(self) else None))
+        # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
+        # progress"
+        _hand_the_role_its_parked(role, self, register=getattr(self, "_parked_register", ""))
+        return role
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
         """The role's `[[BUSCA: …]]` searches of one round (#269 slice 2): run with the turn's
@@ -2550,6 +2595,10 @@ class ProductModule:
         from beeverforge.product.briefing import raw_for
 
         self._raw_diagnosis = raw_for(speaker, private=private)
+        # …AND A PARKED CARD IN THEIRS (#482): diagnosis, need or meaning
+        from beeverforge.product.parked import register_of
+
+        self._parked_register = register_of(speaker, private=private)
         # AND WHAT THE ENGINE SEARCHES THE PRODUCT'S MEMORY FOR BEFORE THE TURN (#269 slice 2): the
         # message, and the lines before it when it is too short to carry its subject
         self._question = question
@@ -6246,6 +6295,179 @@ class ProductModule:
                 "criteria": criteria,
                 "words": adjust_controls(left=gate.left, passes=gate.passes, language=lang)}
 
+    # ---- a card whose work stopped and waits on a person (#482) --------------------------------
+
+    def may_resume_parked(self, actor: str, *, vouched: bool = False) -> bool:
+        """WHO MAY answer a parked card from the product page: a product admin (`may_act`) or an
+        operator a row vouches for. The requester alone does not count (`may_send_back` would):
+        restarting stopped work is the product's decision, which is the admins' (#482)."""
+        return vouched or may_act(self.project, actor, via=self._via)
+
+    def _card_body(self, number: str) -> str | None:
+        try:
+            return getattr(self._tracker().get_ticket(f"#{number}"), "raw", "") or ""
+        except Exception as exc:  # a card that cannot be read is said, never guessed
+            log.info("could not read #%s for its parked acts (%s)", number, exc)
+            return None
+
+    def parked_view(self, number: str, *, actor: str, vouched: bool = False,
+                    asks: tuple[str, ...] | list[str] = ()) -> dict:
+        """What the product page's acts on a parked card need (#482): whether they are offered to
+        THIS person, whether the card's bar may be narrowed, its criteria to edit and the words —
+        or, when nothing is offered, the sentence saying why (`adjust_view`'s shape). `asks` is the
+        park's options: a park that asks a question is answered with one of them, on the floor."""
+        from beeverforge.adapters.tracker.parse import parse_ticket_body
+        from beeverforge.product.voice import parked_controls, parked_said
+
+        number = canonical_ref(number)
+        lang = getattr(self.project, "language", None)
+        # WHERE THEY ARE ANSWERED (#482): the read-only board's drawer says it, and links there
+        where = {"open": parked_said("open", ref=number, language=lang)}
+        if not self.may_resume_parked(actor, vouched=vouched):
+            approvers = approvers_of(self.project)
+            return {**where, "offered": False,
+                    "note": parked_said("not_yours", ref=number, language=lang,
+                                        approvers=approvers),
+                    "may": parked_said("may_ask", ref=number, language=lang, approvers=approvers)}
+        if asks:
+            note = parked_said("decision", ref=number, options=asks, language=lang)
+            return {**where, "offered": False, "note": note, "may": note}
+        body = self._card_body(number) or ""
+        return {**where, "offered": True,
+                "may": parked_said("may_here", ref=number, language=lang),
+                "corrects": may_narrow(body),
+                "criteria": [c.text for c in parse_ticket_body(id="", title="", body=body,
+                                                               repo="").acceptance_criteria],
+                "words": parked_controls(lang)}
+
+    def _resume_refused(self, number: str, *, actor: str, said: str, bar: list[str],
+                        vouched: bool) -> WriteResult | None:
+        """Who may, then what was given — the cheap refusals, before the engine is asked."""
+        from beeverforge.product import adjust
+        from beeverforge.product.voice import parked_said
+
+        lang, limit = getattr(self.project, "language", None), adjust.INSTRUCTION_LIMIT
+        if not self.may_resume_parked(actor, vouched=vouched):
+            return WriteResult(ok=False, refusal=NOT_YOURS, ref=f"#{number}", detail=parked_said(
+                "not_yours", ref=number, language=lang, approvers=approvers_of(self.project)))
+        if not said and not bar:
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}",
+                               detail=parked_said("empty", ref=number, language=lang))
+        if len(said) > limit:
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}", detail=parked_said(
+                "too_long", ref=number, length=len(said), limit=limit, language=lang))
+        return None
+
+    def _the_park_refused(self, number: str) -> WriteResult | None:
+        """The engine's word on the card: parked on a person, and not on a question."""
+        from beeverforge.product import parked
+        from beeverforge.product.voice import parked_said
+
+        lang = getattr(self.project, "language", None)
+        found = parked.read(self.project, tracker=self._tracker(), only=number)
+        if found is None:
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
+                               detail=parked_said("unreadable", ref=number, language=lang))
+        if number not in found:
+            return WriteResult(ok=False, refusal=NOT_WAITING, ref=f"#{number}",
+                               detail=parked_said("not_parked", ref=number, language=lang))
+        if found[number].asks:
+            # A DECISION PARK TAKES ONE OF ITS OPTIONS, never an instruction: a bare resume would
+            # re-park on the same question after a whole pass (`view.act_job`)
+            return WriteResult(ok=False, refusal=NOT_WAITING, ref=f"#{number}", detail=parked_said(
+                "decision", ref=number, options=found[number].asks, language=lang))
+        return None
+
+    def resume_parked(self, number: str, *, actor: str, instruction: str = "",
+                      criteria: list[str] | tuple[str, ...] = (),
+                      vouched: bool = False) -> WriteResult:
+        """Send a card whose work stopped and waits on a person back to work from the product page
+        (#482): the instruction for the next attempt and/or the narrower criteria written on the
+        card, then the job resumed.
+
+        IN THIS ORDER, AND EACH STEP IS WHY THE NEXT IS SAFE:
+
+            who may      a product admin, or a vouched operator (`may_resume_parked`);
+            the park     the ENGINE's word that the job on this card is parked on a person, and
+                         not on a question with its own options (`parked.read`);
+            the bar      narrowed only where `correct_card` may move it — a card this role opened
+                         from a request or a defect;
+            the card     the instruction (`_with_the_instruction`) and the bar (`_with_the_bar`):
+                         `resume` carries no text, and the resumed run reads the card again;
+            the resume   `parked.resume`, through the seam every surface's resume crosses.
+
+        THROUGH THE CARD'S DOOR (ADR-0055): `resumed`, whose act is the write and the resume. A
+        resume refused after the card was written says both: what the person wrote stands, and
+        what is left is to restart the work."""
+        number = canonical_ref(number)
+        said = (instruction or "").strip()
+        bar = [str(c).strip() for c in criteria or () if str(c).strip()]
+        refused = (self._resume_refused(number, actor=actor, said=said, bar=bar, vouched=vouched)
+                   or self._the_park_refused(number))
+        if refused is not None:
+            return refused
+        body = self._card_body(number)
+        refused = self._the_body_refused(number, body, bar)
+        if refused is not None:
+            return refused
+        return self._resumed_through_the_door(number, body or "", said=said, bar=bar,
+                                              actor=actor)
+
+    def _the_body_refused(self, number: str, body: str | None,
+                          bar: list[str]) -> WriteResult | None:
+        """The card as the tracker holds it: readable, and narrowed only where its bar may move."""
+        from beeverforge.product.voice import parked_said
+
+        lang = getattr(self.project, "language", None)
+        if body is None:
+            return WriteResult(ok=False, refusal=NOT_FOUND, ref=f"#{number}",
+                               detail=parked_said("not_found", ref=number, language=lang))
+        if bar and not may_narrow(body):
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}",
+                               detail=parked_said("bar", ref=number, language=lang))
+        return None
+
+    def _resumed_through_the_door(self, number: str, body: str, *, said: str, bar: list[str],
+                                  actor: str) -> WriteResult:
+        """`resumed` through the card's door (ADR-0055), whose act writes the card and resumes."""
+        from beeverforge.lifecycle import CardEvent, transition
+        from beeverforge.product.voice import parked_note, parked_said
+
+        lang = getattr(self.project, "language", None)
+        moved = transition(self.project, f"#{number}", CardEvent.RESUMED,
+                           by=actor, why=" ".join(said.split())[:280],
+                           facts={"gate": "park", "note": parked_note(who=actor, language=lang)},
+                           act=lambda: self._written_and_resumed(number, body, said=said, bar=bar,
+                                                                 actor=actor),
+                           tracker=self._tracker())
+        if isinstance(moved.answer, WriteResult):
+            return moved.answer
+        if moved.refused:
+            return _the_door_said(moved, ref=f"#{number}")
+        return WriteResult(ok=True, ref=f"#{number}",
+                           detail=parked_said("sent", ref=number, language=lang))
+
+    def _written_and_resumed(self, number: str, body: str, *, said: str, bar: list[str],
+                             actor: str) -> WriteResult | None:
+        """The door's act (#482): the card, then the resume. Its refusal is the person's answer,
+        and nothing is recorded."""
+        from beeverforge.product import parked
+        from beeverforge.product.board import forget_board
+        from beeverforge.product.voice import correction_refused
+
+        lang = getattr(self.project, "language", None)
+        after = _with_the_bar(body, bar)[0] if bar else body
+        after = _with_the_instruction(after, said) if said else after
+        try:
+            self._tracker().update_body(f"#{number}", after)
+        except Exception as exc:  # a press must not see a traceback
+            return _could_not(correction_refused("failed", number=number, language=lang),
+                              act=f"write the next attempt on #{number}", cause=exc,
+                              ref=f"#{number}")
+        forget_board(getattr(self.project, "name", ""))     # what we cached is now wrong
+        why = parked.resume(self.project, number, by=actor)
+        return _resume_not_sent(number, why, language=lang) if why else None
+
     # ---- "that's it": the requester accepts the change they tried (#448 slice 3) ---------------
 
     def prepare_acceptance(self, number: str, *, actor: str, language: str | None = None):
@@ -6783,6 +7005,13 @@ def _without_section(body: str, heading: str) -> str:
 #: the conversation's language, so a correction finds it in whichever one the card was written in.
 _WHAT_WAS_ASKED = {"request": "What was asked", "defect": "What is happening"}
 
+
+def may_narrow(body: str) -> bool:
+    """Whether a parked card's bar may be narrowed from the product page (#482): only a card this
+    role opened from a request or a defect — never one a person wrote, nor a requirement's copy.
+    The one answer `parked_view`, `resume_parked` and the role's prompt share."""
+    return filed_by_the_product_role(body) in _WHAT_WAS_ASKED
+
 #: The sections `_with_criteria` appends when `refine` writes criteria from a card's own text.
 _REFINED_FROM_THE_TEXT = ("Acceptance criteria", "Out of scope", "Open questions")
 
@@ -6829,6 +7058,36 @@ def _with_the_bar(body: str, criteria: list[str]) -> tuple[str, list[str]]:
     named = old.split("\n", 1)[0].lstrip("#").strip() if old else "Acceptance criteria"
     listed = "\n".join(f"- {c}" for c in criteria)
     return _with_section(body, "Acceptance criteria", f"## {named}\n\n{listed}"), before
+
+
+def _resume_not_sent(number: str, why: str, *, language: str | None) -> WriteResult:
+    """A resume the engine did not take AFTER the card was written (#482) — said whole: why, and
+    that what the person wrote stays on the card. An engine that could not be asked is a failure;
+    a job no longer parked, or parked on a question, is a refusal."""
+    from beeverforge.product import parked
+    from beeverforge.product.voice import parked_said
+
+    if why == parked.UNREACHABLE:
+        return WriteResult(ok=False, refusal=NOT_REFUSED, ref=f"#{number}", detail=parked_said(
+            "unreachable_written", ref=number, language=language))
+    return WriteResult(ok=False, refusal=NOT_WAITING, ref=f"#{number}", detail=parked_said(
+        "decision_written" if why == parked.DECISION else "not_parked_written", ref=number,
+        language=language))
+
+
+#: The section a parked card's instruction for the next attempt is written under (#482). A heading
+#: the ticket parser names no field for, so the agent's brief carries it as written
+#: (`parse.unnamed_text`, `agent.base._also_written`): `resume` carries no text, and the resumed
+#: run reads the card again.
+_NEXT_ATTEMPT = "Instruction for the next attempt"
+
+
+def _with_the_instruction(body: str, text: str) -> str:
+    """`body` with its instruction for the next attempt replaced by `text`, added when it has none
+    (#482). One instruction at a time: the next attempt is told what to do now, not every past
+    answer. Headings inside `text` are flattened, so it can never open a section of its own."""
+    said = "\n".join(re.sub(r"^\s*#+\s*", "", line) for line in (text or "").strip().splitlines())
+    return _with_section(body, _NEXT_ATTEMPT, f"## {_NEXT_ATTEMPT}\n\n{said}")
 
 
 def _rewritten(body: str, canonical: str, headings: tuple[str, ...]) -> str:

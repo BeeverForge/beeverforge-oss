@@ -354,6 +354,9 @@ OWNED = {
                      "product_adjust/"
                      # #448 slice 3: the requester's "that's it" from the card, the same seam
                      "product_accept_change/"
+                     # #482: a parked card sent back to work from the card, the same seam — the
+                     # module decides who may
+                     "product_resume_parked/"
                      "product_record_decision/product_note_fact/product_file_defect/product_file_ticket/"
                      "product_reorder/product_say/"
                      # `product_pending` LISTS rather than acts, and is here for the gate rather

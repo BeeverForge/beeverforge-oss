@@ -363,6 +363,15 @@ def actor(who: str, *, language: str | None = None) -> str:
     return _pick(named, language)[0] if named else who
 
 
+def door_note_forms() -> tuple[str, ...]:
+    """Every note the door writes on a card, as catalogued, in every language, with its
+    placeholders (#482): a reader telling the platform's comments from people's matches these,
+    so the catalogue stays the one place the notes are worded."""
+    tables = (_CARD_EDIT_NOTE, _CARD_CLOSE_NOTE, _CARD_REOPEN_NOTE, _PARKED_NOTE)
+    forms = [form for table in tables for form in table.values()]
+    return tuple(forms + [form for by_event in _CARD_NOTE.values() for form in by_event.values()])
+
+
 def by_actor(who: str, *, language: str | None = None) -> str:
     """Who caused a change, as the AGENT, with its preposition — "por Ana", "pela fábrica"."""
     named = _PLATFORM_ACTORS.get((who or "").strip())
@@ -1901,6 +1910,12 @@ _SIGNATURE = {
 }
 
 
+def signature_forms() -> tuple[str, ...]:
+    """How the product role signs on a card, every form in every language, with its `{name}`
+    placeholder (#482) — read by whoever tells its comments from people's."""
+    return tuple(form for by_form in _SIGNATURE.values() for form in by_form.values())
+
+
 def signature(agent_name: str = "", *, language: str | None = None) -> str:
     """How the agent signs what it writes on a ticket.
 
@@ -2020,6 +2035,21 @@ _WAITING_SOME = {
 }
 
 
+#: …and the parked cards among it (#482): work that stopped and waits on a person, answered on
+#: the card rather than with a yes.
+_WAITING_PARKED = {
+    "pt-BR": "{n} cartão(ões) parado(s) esperando por você.",
+    "en": "{n} card(s) stopped and waiting on you.",
+}
+#: …and when whether any card stopped could not be read (#482, ADR-0041): said, never "nothing".
+_WAITING_PARKED_UNREAD = {
+    "pt-BR": ("Não consegui ler agora se algum cartão parou esperando por você — isso não quer "
+              "dizer que nenhum parou; tente de novo em instantes."),
+    "en": ("Whether any card stopped and waits on you could not be read just now — that does not "
+           "mean none did; try again in a moment."),
+}
+
+
 def waiting_on_you(*, count: int, language: str | None = None) -> str:
     """What is staged and waiting, in the client's own language.
 
@@ -2031,6 +2061,21 @@ def waiting_on_you(*, count: int, language: str | None = None) -> str:
     if count <= 0:
         return _pick(_WAITING_NONE, language)
     return _pick(_WAITING_SOME, language).format(n=count)
+
+
+def waiting_with_the_parked(*, count: int, parked: int, language: str | None = None) -> str:
+    """`waiting_on_you`, and the cards whose work stopped and wait on the person — a product admin,
+    the only reader they are counted for (#482)."""
+    if parked <= 0:
+        return waiting_on_you(count=count, language=language)
+    stopped = _pick(_WAITING_PARKED, language).format(n=parked)
+    return f"{_pick(_WAITING_SOME, language).format(n=count)} {stopped}" if count > 0 else stopped
+
+
+def parked_unread(language: str | None = None) -> str:
+    """What Pending and "what is waiting on me" say when the parked cards could not be read
+    (#482, ADR-0041) — never "nothing is parked"."""
+    return _pick(_WAITING_PARKED_UNREAD, language)
 
 
 def needs_action_report(review, *, language: str | None = None, agent_name: str = "") -> str:
@@ -4399,6 +4444,171 @@ def adjust_controls(*, left: int | None = None, passes: int | None = None,
     if left is not None and passes is not None:
         words["note"] += tail.format(left=left, of=passes)
     return words
+
+
+# ── a parked card, on the product side (#482) ──────────────────────────────────────────────────
+#
+# A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON: the Pending tab's line, what the stop means and
+# what is needed from a product admin (ADR-0052 D10 — never the tech-lead's triage), what a product
+# admin may do about it, and — never a bare refusal — why nothing was done. Held to
+# `CLIENT_JARGON`: "the work stopped", never the engine's `on_hold`.
+
+_PARKED_SAID = {
+    "agenda": {"pt-BR": "{ref} precisa de você: {title}", "en": "{ref} needs you: {title}"},
+    "agenda_untitled": {"pt-BR": "{ref} precisa de você", "en": "{ref} needs you"},
+    # WHAT THE STOP MEANS, AND WHAT IS NEEDED FROM A PRODUCT ADMIN (ADR-0052 D10): the product
+    # side's registers. Never the tech-lead's triage: that is an engineer's, in private.
+    "means": {
+        "pt-BR": ("O trabalho no {ref} parou e espera a decisão de uma pessoa: ele não anda até "
+                  "alguém com permissão para aprovar mandá-lo de volta ao trabalho."),
+        "en": ("The work on {ref} stopped and waits on a person's decision: it does not move "
+               "until someone with permission to approve sends it back to work.")},
+    "needed": {
+        "pt-BR": ("O que precisa de você: mande-o de volta com uma instrução para a próxima "
+                  "tentativa, ou estreite o que ele precisa cumprir."),
+        "en": ("What is needed from you: send it back with an instruction for the next attempt, "
+               "or narrow what it must meet.")},
+    # …AND, ON THE CARD, TO A PERSON WHO CANNOT ACT ON IT: whom it waits on, named
+    "waits_on": {"pt-BR": "Ele espera um administrador do produto: {names}.",
+                 "en": "It waits on a product admin: {names}."},
+    "needed_instruction": {
+        "pt-BR": ("O que precisa de você: mande-o de volta com uma instrução para a próxima "
+                  "tentativa."),
+        "en": "What is needed from you: send it back with an instruction for the next attempt."},
+    # WHAT THIS VIEWER MAY DO ABOUT IT, AND WHERE (the read-only board's drawer, #482): a product
+    # admin acts on the card on the product page; anybody else is told whom to ask
+    "may_here": {
+        "pt-BR": "Você faz isso no {ref}, na página do produto.",
+        "en": "You can do that from {ref} on the product page."},
+    "may_ask": {
+        "pt-BR": ("O que você pode fazer: pedir a {names} — quem pode mandá-lo de volta ao "
+                  "trabalho no {ref}, na página do produto."),
+        "en": ("What you can do: ask {names}, who can send it back to work from {ref} on the "
+               "product page.")},
+    "open": {"pt-BR": "Abrir o {ref} na página do produto",
+             "en": "Open {ref} on the product page"},
+    "not_yours": {
+        "pt-BR": ("só alguém com permissão para aprovar pode mandar o {ref} de volta ou "
+                  "estreitá-lo enquanto o trabalho dele está parado. Nada mudou — peça a "
+                  "{names}."),
+        "en": ("only someone with permission to approve can send {ref} back or narrow it while "
+               "its work is stopped. Nothing changed — ask {names}.")},
+    "not_parked": {
+        "pt-BR": ("o trabalho no {ref} não está parado esperando uma pessoa, então não há o que "
+                  "mandar de volta daqui. Se algo está errado nele, me diga na conversa."),
+        "en": ("the work on {ref} is not stopped waiting on a person, so there is nothing to send "
+               "back from here. If something is wrong with it, tell me in the conversation.")},
+    "unreadable": {
+        "pt-BR": ("não consegui ler agora se o trabalho no {ref} está parado. Nada mudou — tente "
+                  "de novo em instantes."),
+        "en": ("whether the work on {ref} is stopped could not be read just now. Nothing changed "
+               "— try again in a moment.")},
+    "decision": {
+        "pt-BR": ("o trabalho no {ref} parou numa pergunta com opções próprias ({options}), e "
+                  "ela é respondida na pergunta da fábrica, não com uma instrução. Nada mudou — "
+                  "peça a quem cuida da fábrica para escolher uma."),
+        "en": ("the work on {ref} stopped on a question with options of its own ({options}), "
+               "and it is answered on the factory's question, not with an instruction. Nothing "
+               "changed — ask whoever runs the factory to pick one.")},
+    "empty": {
+        "pt-BR": ("diga o que a próxima tentativa precisa fazer diferente, ou o que ela precisa "
+                  "cumprir agora. Nada mudou."),
+        "en": ("say what the next attempt must do differently, or what it must meet now. "
+               "Nothing changed.")},
+    "too_long": {
+        "pt-BR": ("a instrução tem {length} caracteres; o máximo é {limit}. Nada mudou."),
+        "en": ("the instruction is {length} characters; it may be at most {limit}. Nothing "
+               "changed.")},
+    "bar": {
+        "pt-BR": ("o que o {ref} precisa cumprir continua como está: só um cartão que eu abri "
+                  "de um pedido ou de um problema pode ser estreitado daqui. Mande-o de volta "
+                  "com uma instrução."),
+        "en": ("what {ref} must meet stays as it is: only a card I opened from a request or a "
+               "problem can be narrowed from here. Send it back with an instruction instead.")},
+    "not_found": {
+        "pt-BR": "não consegui ler o {ref} agora. Nada mudou — tente de novo em instantes.",
+        "en": "{ref} could not be read just now. Nothing changed — try again in a moment."},
+    # A RESUME NOT TAKEN AFTER THE CARD WAS WRITTEN: why, and that what was written stays
+    "unreachable_written": {
+        "pt-BR": ("não consegui falar com a fábrica para retomar o {ref} agora. O que você "
+                  "escreveu está no cartão e fica lá; o que falta é retomar o trabalho — tente de "
+                  "novo em instantes, ou me diga na conversa."),
+        "en": ("I could not reach the factory to restart {ref} just now. What you wrote is on the "
+               "card and stays there; what is left is to restart the work — try again in a "
+               "moment, or tell me in the conversation.")},
+    "not_parked_written": {
+        "pt-BR": ("o trabalho no {ref} já não estava parado quando fui retomá-lo. O que você "
+                  "escreveu está no cartão e fica lá, e a próxima tentativa o lê."),
+        "en": ("the work on {ref} was no longer stopped when I went to restart it. What you "
+               "wrote is on the card and stays there, and the next attempt reads it.")},
+    "decision_written": {
+        "pt-BR": ("o trabalho no {ref} parou numa pergunta com opções próprias, respondida na "
+                  "pergunta da fábrica. O que você escreveu está no cartão e fica lá; o que falta "
+                  "é escolher uma opção — peça a quem cuida da fábrica."),
+        "en": ("the work on {ref} stopped on a question with options of its own, answered on the "
+               "factory's question. What you wrote is on the card and stays there; what is left "
+               "is to pick an option — ask whoever runs the factory.")},
+    "sent": {
+        "pt-BR": ("O {ref} voltou ao trabalho: a próxima tentativa lê o que você escreveu no "
+                  "cartão."),
+        "en": "{ref} is back at work: the next attempt reads what you wrote on the card."},
+}
+#: The door's comment on the card when a parked card is sent back from the product page.
+_PARKED_NOTE = {
+    "pt-BR": ("_Mandado de volta para mais uma tentativa {by_who}, com o que mudou escrito no "
+              "cartão._"),
+    "en": "_Sent back for another attempt {by_who}, with what changed written on the card._",
+}
+#: The product page's two acts on a parked card, and their words.
+_PARKED_CONTROLS: dict[str, dict[str, str]] = {
+    "pt-BR": {"send_back": "Mandar de volta com uma instrução", "narrow": "Estreitar",
+              "instruction": "O que a próxima tentativa precisa fazer diferente?",
+              "criteria": "O que precisa ser verdade para estar pronto — um por linha",
+              "ask_instruction": ("Escreva o que a próxima tentativa precisa fazer diferente: "
+                                  "vai para o cartão, e o trabalho recomeça a partir dele."),
+              "ask_narrow": ("Deixe só o que precisa ser verdade agora: o cartão é corrigido, e o "
+                             "trabalho recomeça a partir dele."),
+              "send": "Mandar", "cancel": "Cancelar"},
+    "en": {"send_back": "Send it back with an instruction", "narrow": "Narrow it",
+           "instruction": "What must the next attempt do differently?",
+           "criteria": "What must be true for it to be done — one per line",
+           "ask_instruction": ("Write what the next attempt must do differently: it goes on the "
+                               "card, and the work restarts from it."),
+           "ask_narrow": ("Keep only what must be true now: the card is corrected, and the work "
+                          "restarts from it."),
+           "send": "Send", "cancel": "Cancel"},
+}
+
+
+def parked_said(key: str, *, ref: str, language: str | None = None,
+                approvers: list[str] | None = None, **fields) -> str:
+    """One sentence about a parked card (#482), in the person's language — `key` is one of
+    `_PARKED_SAID`'s; `fields` fills the rest: `title`, `options` (the park's option keys),
+    `length` and `limit`."""
+    said = {"title": "", "length": 0, "limit": 0, **fields}
+    said["options"] = ", ".join(fields.get("options") or ())
+    return _naming(_pick(_PARKED_SAID[key], language), approvers, language, ref=ref_label(ref),
+                   **said)
+
+
+def parked_agenda(ref: str, title: str, *, language: str | None = None) -> str:
+    """A parked card's line in Pending and "what is waiting on me" (#482): "#n needs you: <title>"
+    — listed to a product admin alone, who answers it."""
+    title = (title or "").strip()
+    return parked_said("agenda" if title else "agenda_untitled", ref=ref, title=title,
+                       language=language)
+
+
+def parked_note(*, who: str, language: str | None = None) -> str:
+    """The door's comment on a parked card sent back from the product page (#482)."""
+    return _pick(_PARKED_NOTE, language).format(by_who=by_actor(who, language=language))
+
+
+def parked_controls(language: str | None = None) -> dict[str, str]:
+    """The words of the product page's acts on a parked card (#482), `_pick`'s fallbacks."""
+    lang = (language or DEFAULT_LANGUAGE).strip()
+    return dict(_PARKED_CONTROLS.get(lang) or _PARKED_CONTROLS.get(DEFAULT_LANGUAGE)
+                or _PARKED_CONTROLS["en"])
 
 
 # ── "that's it": the requester accepts the change they tried (#448 slice 3) ─────────────────────

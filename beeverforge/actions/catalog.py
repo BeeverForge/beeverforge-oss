@@ -2851,15 +2851,70 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
             "thread": q.token.partition("|")[0],
         })
 
+    # AND THE CARDS WHOSE WORK STOPPED AND WAIT ON THIS PERSON (#482): a product admin's alone —
+    # answered on the card, so they carry no token, and counted in their own words; `None` when
+    # they could not be read, which is said (ADR-0041)
+    stopped = await asyncio.to_thread(_parked_rows, proj, by)
     # THE CLIENT'S LANGUAGE, AND NO INTERNAL SLUGS. This answered "2 proposal(s) waiting on a
     # person (accept, draft)" — English, in a thread whose every other line is the product's
     # Portuguese voice, listing routing keys nobody outside this codebase has a meaning for. The
     # kinds still travel in `pending` for a surface that wants to group by them.
-    from beeverforge.product.voice import waiting_on_you
+    said, unread, stopped = _waiting_said(proj, staged=len(rows), stopped=stopped)
+    return done(said, project=proj.name, pending=rows + stopped,
+                count=len(rows) + len(stopped), unread=unread, measured_on=_measured_on(by))
 
-    return done(waiting_on_you(count=len(rows), language=getattr(proj, "language", None)),
-                project=proj.name, pending=rows, count=len(rows),
-                measured_on=_measured_on(by))
+
+def _waiting_said(proj, *, staged: int,
+                  stopped: list[dict] | None) -> tuple[str, str, list[dict]]:
+    """`product_pending`'s sentence, the one saying the parked cards could not be read (`""` when
+    they were) — which it carries too, never "nothing is parked" (#482, ADR-0041) — and the parked
+    rows it counted."""
+    from beeverforge.product.voice import parked_unread, waiting_with_the_parked
+
+    language = getattr(proj, "language", None)
+    unread = parked_unread(language) if stopped is None else ""
+    if unread and not staged:
+        # NOTHING IS KNOWN TO BE WAITING, SO NOTHING IS SAID TO BE (ADR-0041, the review of #837):
+        # "nothing waiting on you right now" before "could not be read" is the empty answer the
+        # rule forbids. The Pending tab already says the unread sentence alone.
+        return unread, unread, []
+    said = waiting_with_the_parked(count=staged, parked=len(stopped or []), language=language)
+    return f"{said} {unread}".strip(), unread, stopped or []
+
+
+def _vouched(by: Actor) -> bool:
+    """Whether this row vouches for `by` as an operator: an admin who may enter the floor."""
+    return bool(by.admin) and by.may_enter(FLOOR)
+
+
+def _answers_parks(proj, by: Actor) -> bool:
+    """Whether `by` answers a parked card, asked of the module's own decision
+    (`ProductModule.may_resume_parked`, #482), so the wording and the act cannot drift: "#n needs
+    you" is said to them alone. Building the module reads nothing; it only holds the project."""
+    from beeverforge.product.module import ProductModule
+
+    module = ProductModule(proj, via=getattr(by, "via", "") or "api")
+    return module.may_resume_parked(by.id, vouched=_vouched(by))
+
+
+def _parked_rows(proj, by: Actor) -> list[dict] | None:
+    """`product_pending`'s row for each parked card waiting on `by` (#482) — `None` when they could
+    not be read, which is said, never "nothing is parked" (ADR-0041).
+
+    A PRODUCT ADMIN'S ALONE (the maintainer's decision on #482): a parked card waits on whoever can
+    act on it, and Pending is what is waited on from you (ADR-0052); anybody else reads that it is
+    stopped on the card itself."""
+    from beeverforge.product.voice import parked_agenda, parked_said
+
+    found = _parked_for(proj, by)
+    if found is None:
+        return None
+    language = getattr(proj, "language", None)
+    return [{"kind": "parked", "number": p.ref, "card": p.ref, "since": p.since,
+             # WHAT THE STOP MEANS, never the tech-lead's triage (ADR-0052 D10)
+             "means": parked_said("means", ref=p.ref, language=language),
+             "text": parked_agenda(p.ref, p.title, language=language)}
+            for p in found.values()]
 
 
 #: How a staged proposal may be answered, and the third thing is never accepted. Named here rather
@@ -3591,11 +3646,42 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     language = getattr(proj, "language", None)
     found = [*agenda.pending(rows, viewer, room=events.room_of(proj), language=language),
              *agenda.from_the_import(review, viewer, language=language)]
+    # AND EVERY CARD WHOSE WORK STOPPED AND WAITS ON THIS PERSON (#482), read from the engine now
+    # — a product admin's alone; `None` when it could not be read, which is said (ADR-0041)
+    stopped = await asyncio.to_thread(_parked_for, proj, by)
+    found += agenda.from_the_parked(stopped, viewer, language=language)
+    unread = _parked_unread(stopped, language=language)
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
-    return done(agenda.render(found, language=language), project=proj.name,
+    return done(_agenda_said(found, unread, language=language), project=proj.name,
                 measured_on=_measured_on(by), items=[item.as_dict() for item in found],
                 about=agenda_about(agent_name=agent, language=language),
-                empty=agenda_empty(language))
+                empty=agenda_empty(language), unread=unread)
+
+
+def _parked_for(proj, by: Actor):
+    """The parked cards that wait on `by` (#482): `parked.read`'s answer for a product admin —
+    `None` when it could not be read — and `{}` for anybody else, whose Pending they are not
+    (ADR-0052), so the engine is not asked for them."""
+    from beeverforge.product import parked
+
+    return parked.read(proj) if _answers_parks(proj, by) else {}
+
+
+def _parked_unread(stopped, *, language: str | None) -> str:
+    """The sentence saying the parked cards could not be read — `""` when they were (#482)."""
+    from beeverforge.product.voice import parked_unread
+
+    return parked_unread(language) if stopped is None else ""
+
+
+def _agenda_said(found: list, unread: str, *, language: str | None) -> str:
+    """The agenda as text, and the sentence saying the parked cards could not be read — in place
+    of "nothing is waiting", never beside it (#482, ADR-0041)."""
+    from beeverforge.product import agenda
+
+    if unread and not found:
+        return unread
+    return f"{agenda.render(found, language=language)}\n{unread}".strip()
 
 
 async def _product_cases(*, project: str, by: Actor, thread: str = "") -> Outcome:
@@ -4826,6 +4912,7 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
                           "owed": _owed_line(proj, by, wanted, column=column or "", board=board),
+                          "comments": _people_comments(tracker, wanted),
                           **card_view(proj, tracker, board, wanted, opened_by=opened,
                                       column=column, state=state)}
         return {"cards": cards, "card": detail}
@@ -4852,8 +4939,80 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         shown["queue"] = await asyncio.to_thread(
             lambda: module.queue_view(shown["ref"], actor=by.id, column=shown.get("column", ""),
                                       board=board))
+    # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
+    # viewer may do about it — the module says (`ProductModule.parked_view`)
+    read["card"] = await asyncio.to_thread(_with_its_park, module, proj, shown, by)
     count ="could not be read" if read["cards"] is None else f"{len(read['cards'])} open"
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
+
+
+def _people_comments(tracker, ref: str) -> list[dict] | None:
+    """The card's latest comments written by people (#482), the tech-lead's triage left out
+    (`board.said_by_people`) — `None` when its thread could not be read."""
+    from beeverforge.product.board import said_by_people
+
+    try:
+        thread = tracker.comments(ref)
+    except Exception:  # the card stands without its thread, and says it was not read
+        log.info("the product view could not read the thread of card %r", ref, exc_info=True)
+        return None
+    return said_by_people(thread)
+
+
+def _with_its_park(module, proj, shown: dict | None, by: Actor) -> dict | None:
+    """A copy of the card view `shown` with `parked` for an open card whose job is parked on a
+    person (#482) — `shown` itself, untouched, for any other card or when whether it is parked
+    could not be read."""
+    if not (shown and shown.get("readable") and shown.get("open")):
+        return shown
+    stopped = _parked_on_the_card(module, proj, shown["ref"], by)
+    return shown if stopped is None else {**shown, "parked": stopped}
+
+
+def _parked_on_the_card(module, proj, ref: str, by: Actor) -> dict | None:
+    """The card's park (#482) — what the stop means, what is needed from this viewer and what they
+    may do about it — or `None` when it is not parked or that could not be read.
+
+    NEVER THE TECH-LEAD'S TRIAGE (ADR-0052 D10): a raw diagnosis goes only to an engineer, in a
+    private conversation, and the product page is shared — so no recommendation is read here
+    (`parked.of_card`), and the card's comments leave the triage out (`_people_comments`). A client
+    is told what the stop means; a product admin also what is needed from them to move it.
+
+    EVERYONE READS IT HERE (the maintainer's decision on #482): a parked card is in a product
+    admin's Pending alone, so a person who cannot act on it reads on the card that it waits on a
+    product admin, named — unless it asks a question of its own, answered on the factory's."""
+    from beeverforge.product import parked
+
+    found = parked.of_card(proj, ref)
+    if found is None:
+        return None
+    vouched = _vouched(by)
+    view = module.parked_view(ref, actor=by.id, vouched=vouched, asks=found.asks)
+    admin = module.may_resume_parked(by.id, vouched=vouched)
+    line = _parked_line(module, proj, ref, view, admin=admin, asks=found.asks)
+    if not admin and not found.asks:
+        # THE LINE NAMES WHOM IT WAITS ON: the `not_yours` note would name them twice, and its
+        # "Nothing changed" answers an attempt this person never made
+        view = {k: v for k, v in view.items() if k != "note"}
+    return {"since": found.since, "asks": list(found.asks), "line": line, **view}
+
+
+def _parked_line(module, proj, ref: str, view: dict, *, admin: bool, asks) -> str:
+    """What the stop means, then what is needed from a product admin who may act (`view`'s
+    offer), or whom it waits on for a person who may not."""
+    from beeverforge.product.module import approvers_of
+    from beeverforge.product.voice import parked_said
+
+    language = getattr(proj, "language", None)
+    line = parked_said("means", ref=ref, language=language)
+    if view.get("offered"):
+        needed = "needed" if view.get("corrects") else "needed_instruction"
+        return f"{line} {parked_said(needed, ref=ref, language=language)}"
+    if not admin and not asks:
+        waits = parked_said("waits_on", ref=ref, language=language,
+                            approvers=approvers_of(module.project))
+        return f"{line} {waits}"
+    return line
 
 
 def _owed_line(proj, by: Actor, card: str, *, column: str, board) -> str:
@@ -4978,6 +5137,33 @@ async def _product_adjust(*, project: str, number: str, instruction: str, by: Ac
     return done("\n\n".join(filter(None, [said, str(result.detail or "")])), project=project,
                 issue=ref, through="product", pass_number=result.pass_number,
                 passes=result.passes, corrected=result.corrected)
+
+
+async def _product_resume_parked(*, project: str, number: str, by: Actor, instruction: str = "",
+                                 criteria: str = "") -> Outcome:
+    """Send a card whose work stopped and waits on a person back to work, with an instruction for
+    the next attempt or narrower criteria — from the card on the product view (#482).
+
+    THE PRODUCT PAGE'S ANSWER TO A PARK. The floor's `resume`/`skip` are the operator's, and the
+    tech-lead's triage told the product person to reply `resume #n` somewhere they could not. WHO
+    MAY is the module's answer (`resume_parked`) — a product admin, or an operator this row vouches
+    for — so no `needs_admin`. `criteria` is the card's bar as the person narrowed it, one per line;
+    the module writes both onto the card through its door, then resumes the job."""
+    import asyncio
+
+    module, _proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(number or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card.")
+    bar = [line.strip().lstrip("-*").strip() for line in str(criteria or "").splitlines()]
+    vouched = _vouched(by)
+    result = await asyncio.to_thread(
+        lambda: module.resume_parked(ref, actor=by.id, instruction=str(instruction or ""),
+                                     criteria=[c for c in bar if c], vouched=vouched))
+    return _write_outcome(result, did=f"send #{ref} back to work", project=project, issue=ref,
+                          through="product")
 
 
 async def _product_accept_change(*, project: str, number: str, by: Actor,
@@ -10284,6 +10470,24 @@ CATALOG: dict[str, ActionSpec] = {
                         "is still wrong, from the card on the product view — the conversation "
                         "stages the same act for its yes, and the floor's `adjust` is the "
                         "operator's",
+        ),
+        ActionSpec(
+            name="product_resume_parked",
+            scope=PRODUCT,
+            summary="send a card whose work stopped and waits on a person back to work, with an "
+                    "instruction for the next attempt or narrower criteria written on the card",
+            run=_product_resume_parked,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "number"),
+            optional=("instruction", "criteria"),
+            params={"criteria": "what the card must meet now, one per line — only on a card the "
+                                "product role opened from a request or a defect"},
+            # THE MODULE DECIDES WHO (#482): a product admin, or an operator this row vouches for
+            needs_admin=False,
+            choose_when="when a product person answers a parked card from the card on the "
+                        "product view — the floor's `resume` and `skip` are the operator's, and "
+                        "a park that asks a question is answered with one of its options there; "
+                        "the conversation can say the same",
         ),
         ActionSpec(
             name="product_accept_change",

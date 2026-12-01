@@ -4738,6 +4738,26 @@ def product_requirements_cmd(
         raise typer.Exit(1)
 
 
+def _echo_under_a_pending_row(row: dict) -> None:
+    """The line `product pending` prints under a row — none when it has nothing to say.
+
+    THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed: it
+    identifies the proposal that was SHOWN, and a reply naming a position in this list would land
+    on its replacement. A PARKED CARD CARRIES NONE (#482): it is answered on the card, so the line
+    under it is what the stop means, never an empty token."""
+    under = row.get("token") or row.get("means") or ""
+    if under:
+        typer.echo(f"             {under}")
+
+
+def _without_its_ref(text: str, ref: str) -> str:
+    """A pending row's text without the card's ref it opens with — the ref has its own column, and
+    a parked card's line says "#7 needs you: …" (#482), which printed `#7  #7 needs you`."""
+    if ref and text.startswith(ref) and text[len(ref):len(ref) + 1] in (" ", ":"):
+        return text[len(ref):].lstrip(" :")
+    return text
+
+
 @product_app.command("pending")
 def product_pending_cmd(
     name: str = typer.Argument(..., help="A registered project"),
@@ -4751,15 +4771,12 @@ def product_pending_cmd(
     typer.echo(outcome.message if outcome.ok else f"{outcome.code}: {outcome.message}")
     for row in (outcome.data.get("pending") or []):
         number = row.get("number")
+        ref = f"#{number}" if number else ""
         # A ROW'S LINES SIT UNDER THE ROW (#825), at the token's indentation: printed at column 0,
         # its criteria read as if they belonged to no row
         text = str(row.get("text", "")).replace("\n", "\n             ")
-        typer.echo(f"  {row.get('kind',''):<10} {('#' + str(number)) if number else '':<7} "
-                   f"{text}")
-        # THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed:
-        # it identifies the proposal that was SHOWN, and a reply naming a position in this list
-        # would land on its replacement.
-        typer.echo(f"             {row.get('token','')}")
+        typer.echo(f"  {row.get('kind',''):<10} {ref:<7} {_without_its_ref(text, ref)}")
+        _echo_under_a_pending_row(row)
     if not outcome.ok:
         raise typer.Exit(1)
 
