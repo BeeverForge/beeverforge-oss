@@ -266,7 +266,7 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
         problems.append(_problem(
             "title_too_long", f"the title has {len(draft.title)} characters; the limit is "
             f"{TITLE_LIMIT} — write a shorter one, never a cut one",
-            length=len(draft.title), limit=TITLE_LIMIT))
+            length=len(draft.title), limit=TITLE_LIMIT, title=draft.title))
     description = _said(draft.description)
     if not described:
         # A CARD OF A REQUIREMENT CARRIES NO DESCRIPTION OF ITS OWN (#392): its objective and its
@@ -1149,7 +1149,20 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
         fields = {**fields, **{k: again[k] for k in
                                ("title", "objective", "acceptance_criteria", "out_of_scope")
                                if k in again}}
-    return None, "; ".join(review_said(feedback, said, language))
+    return None, _refused_why(feedback, said, language)
+
+
+def _refused_why(feedback: list[str], said: Ruling | None, language: str | None) -> str:
+    """Why `vet_issue` refused, as a person is told it — and, when the last draft's floor said its
+    title is over `TITLE_LIMIT`, a `Problem` of kind `title_too_long` carrying the length, the limit
+    and that draft's title WHOLE (#476), so the breakdown names the front and the cause instead of
+    a generic "did not pass the review". The text is the same sentence either way."""
+    why = "; ".join(review_said(feedback, said, language))
+    over = next((p for p in feedback
+                 if isinstance(p, Problem) and p.kind == "title_too_long"), None)
+    if over is None:
+        return why
+    return Problem(why, "title_too_long", **over.fields)
 
 
 def _record_verdict(project_name: str, attempt: int, rubric: Rubric, *,
