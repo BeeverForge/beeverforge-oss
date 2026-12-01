@@ -1,0 +1,39 @@
+validate	Set up job	2026-11-28T14:02:00.0000000Z Current runner version: '2.329.0'
+validate	Set up job	2026-11-28T14:02:01.1234567Z Operating System
+validate	Set up job	2026-11-28T14:02:02.2469134Z   Ubuntu
+validate	Set up job	2026-11-28T14:02:03.3703701Z   24.04.3
+validate	Set up job	2026-11-28T14:02:04.4938268Z   LTS
+validate	Set up job	2026-11-28T14:02:05.6172835Z Runner Image
+validate	Set up job	2026-11-28T14:02:06.7407402Z   Image: ubuntu-24.04
+validate	Set up job	2026-11-28T14:02:07.8641969Z   Version: 20251124.1.0
+validate	Set up job	2026-11-28T14:02:08.9876536Z GITHUB_TOKEN Permissions
+validate	Set up job	2026-11-28T14:02:09.1111103Z   Contents: read
+validate	Set up job	2026-11-28T14:02:10.2345670Z   Metadata: read
+validate	Set up job	2026-11-28T14:02:11.3580237Z Secret source: Actions
+validate	Set up job	2026-11-28T14:02:12.4814804Z Prepare workflow directory
+validate	Set up job	2026-11-28T14:02:13.6049371Z Prepare all required actions
+validate	Set up job	2026-11-28T14:02:14.7283938Z Getting action download info
+validate	Set up job	2026-11-28T14:02:15.8518505Z Download action repository 'actions/checkout@v4' (SHA:11bd71901bbe5b1630ceea73d27597364c9af683)
+validate	Set up job	2026-11-28T14:02:16.9753072Z Complete job name: validate
+validate	UNKNOWN STEP	2026-11-28T14:02:17.0987639Z ##[group]Run case "$GITHUB_HEAD_REF" in
+validate	UNKNOWN STEP	2026-11-28T14:02:18.2222206Z [36;1mcase "$GITHUB_HEAD_REF" in[0m
+validate	UNKNOWN STEP	2026-11-28T14:02:19.3456773Z [36;1m  issue-*|release/*|hotfix/*) ;;[0m
+validate	UNKNOWN STEP	2026-11-28T14:02:20.4691340Z [36;1m  *) echo "::error::branch name $GITHUB_HEAD_REF does not match issue-*"; exit 255 ;;[0m
+validate	UNKNOWN STEP	2026-11-28T14:02:21.5925907Z [36;1mesac[0m
+validate	UNKNOWN STEP	2026-11-28T14:02:22.7160474Z shell: /usr/bin/bash -e {0}
+validate	UNKNOWN STEP	2026-11-28T14:02:23.8395041Z env:
+validate	UNKNOWN STEP	2026-11-28T14:02:24.9629608Z   GITHUB_HEAD_REF: feature/quick-fix
+validate	UNKNOWN STEP	2026-11-28T14:02:25.0864175Z ##[endgroup]
+validate	UNKNOWN STEP	2026-11-28T14:02:26.2098742Z ##[error]branch name feature/quick-fix does not match issue-*
+validate	UNKNOWN STEP	2026-11-28T14:02:27.3333309Z ##[error]Process completed with exit code 255.
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:28.4567876Z Post job cleanup.
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:29.5802443Z [command]/usr/bin/git version
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:30.7037010Z git version 2.52.0
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:31.8271577Z Temporarily overriding HOME='/home/runner/work/_temp/5b0f' before making global git config changes
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:32.9506144Z Adding repository directory to the temporary git global config as a safe directory
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:33.0740711Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/x/x
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:34.1975278Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:35.3209845Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:36.4444412Z http.https://github.com/.extraheader
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:37.5678979Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+validate	Post Run actions/checkout@v4	2026-11-28T14:02:38.6913546Z Cleaning up orphan processes

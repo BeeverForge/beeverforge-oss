@@ -21,7 +21,7 @@ from beeverforge.adapters.forge.base import (
     Reran,
     ReviewComment,
     ReviewEvent,
-    truncated_tail,
+    error_anchored_excerpt,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
 from beeverforge.adapters.github_cli import (
@@ -1215,7 +1215,7 @@ class GitHubForge(ForgeAdapter):
             text, _why_not = self._failing_log(repo, rid)
             if text:
                 chunks.append(text)
-        return truncated_tail(_redact("\n".join(chunks)), max_chars)
+        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars)
 
     def _failing_log(self, repo: str, rid: str) -> tuple[str, str]:
         """`(the failing log of run rid, "")` when it reads, else `("", why not)`: one definition
