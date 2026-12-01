@@ -123,6 +123,8 @@ Break the requirement below into issues. Each must be ONE cohesive, independent,
 
 FIRST READ THE BOARD ABOVE. Some of this requirement is usually already carded — a breakdown that files what exists costs the client a duplicate and costs you a broken promise, because you will have said the work is being organised while what you actually did was file the same thing twice. For every front you would create, look for an open card that already delivers that outcome and set `already_on_board` to its number instead. Compare OUTCOMES, not titles: the two cards that collided last time said the same thing in two languages. If the board section above says it could not be read, then you do not know what exists — file what the requirement needs and claim nothing about novelty.
 
+SIZE EVERY CARD BEFORE YOU FILE IT. One card is one change that can pass every declared gate of the repository it lands in — if one change could not pass them all, the card is too big. Split along the ADRs' boundaries: a front that would cross a boundary one of the listed ADRs draws, or that conflicts with one, is split along that ADR's boundary rather than filed whole. A new dependency that needs cross-language tests gets its own card. UI and backend are split when both are large.
+
 # Requirements index (where to look — open the files that matter)
 | req | status | title | affects | file |
 |---|---|---|---|---|
@@ -204,6 +206,8 @@ tax authority rules ask for one unbroken sequence per issuer.
 
 ## Source repositories for this product
 - tidewater/tidewater
+
+The source repositories' ADRs and declared gates were not read for this breakdown; size by the rules above alone.
 
 Return ONLY a JSON object (no prose, no code fences):
 {"issues": [{"title": str, "objective": str, "acceptance_criteria": [str],
