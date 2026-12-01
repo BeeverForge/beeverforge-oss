@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from beeverforge import gitpin, namespace
+from beeverforge import gitowner, gitpin, namespace
 from beeverforge.actions.base import (
     CONFLICT,
     DENIED,
@@ -9188,9 +9188,13 @@ def _the_manifest_step(project, *, local: bool,
 
     `reach_only` (the panel's add route, #689) writes into a checkout that is THERE and skips one
     that is not, saying so: a panel in a container does not see the operator's path, and `project
-    init` run where the checkout is makes the manifest. Without it a missing directory is made."""
-    import subprocess
+    init` run where the checkout is makes the manifest. Without it a missing directory is made.
 
+    ON THE COMPOSE STACK THE PROCESS IS ROOT and the checkout is a person's (#732): the branch is
+    read, and the manifest WRITTEN, as the checkout's owner — never written by root and handed
+    over, which would follow a link the person made to a path only root can write. A manifest
+    already there is already there whatever the read says; a read git or gitowner refuses when
+    one is to be written is a failed step with its reason, never a quiet `main`."""
     from beeverforge.onboarding.starter import scaffold_manifest
     from beeverforge.util.causes import first_message
 
@@ -9205,23 +9209,24 @@ def _the_manifest_step(project, *, local: bool,
                      f"`beeverforge project init {name}` run where the checkout is completes it",
                      left=True), "main"
     base_branch = "main"
+    checkout = str(Path(where).expanduser())
     try:
-        # WHICH BRANCH THIS CHECKOUT IS ON: the manifest names it, and `git init` still yields
-        # `master` on plenty of machines — a manifest naming a branch that does not exist made the
-        # pickup gate hold every card with nothing saying why. `symbolic-ref --short HEAD` answers
-        # on an unborn branch too, where `rev-parse --abbrev-ref HEAD` exits 128.
-        head = subprocess.run(["git", "-C", str(Path(where).expanduser()), "symbolic-ref",
-                               "--short", "HEAD"], capture_output=True, text=True, check=False)
-        named = (head.stdout or "").strip()
-        base_branch = named if head.returncode == 0 and named else "main"
         # THE ONE READER DECIDES WHETHER THIS CHECKOUT HAS A MANIFEST: a checkout still on the
         # directory's retired name is refused with what to rename, and nothing is written beside
-        # the manifest it has (review, 2026-08-25).
+        # the manifest it has (review, 2026-08-25). ASKED BEFORE THE BRANCH IS READ (#732): a
+        # manifest already there is a step already done, as every step asks first, and a read
+        # that fails then costs nothing — it was `main`, quietly, before #732.
         dest = namespace.resolve(Path(where).expanduser(), project.manifest_path, project=name)
         if dest.exists():
+            try:
+                unread, base_branch = _the_branch_the_checkout_is_on(checkout)
+            except gitowner.Refused:
+                unread = "refused"
             return _step("manifest", STEP_ALREADY, f"manifest already exists: {dest}",
-                         path=str(dest)), base_branch
-        dest.parent.mkdir(parents=True, exist_ok=True)
+                         path=str(dest)), ("main" if unread else base_branch)
+        unread, base_branch = _the_branch_the_checkout_is_on(checkout)
+        if unread:
+            return _step("manifest", STEP_FAILED, unread), "main"
         scaffold = scaffold_manifest(Path(where).expanduser()).replace(
             "base_branch: main", f"base_branch: {base_branch}")
         if local:
@@ -9229,7 +9234,14 @@ def _the_manifest_step(project, *, local: bool,
             # ends, and on this runtime both are ours to write.
             scaffold += "\n# The product role's context repository (created for you).\n"
             scaffold += f"docs_repo: {name}-context\n"
-        dest.write_text(scaffold)
+        if gitowner.is_switched(checkout):
+            _write_as_the_owner(checkout, dest, scaffold)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(scaffold)
+    except gitowner.Refused as exc:
+        # WHOLE, cause and remedy: the broad branch below cuts at 300 characters (#704).
+        return _step("manifest", STEP_FAILED, f"manifest: {exc}"), base_branch
     except namespace.RetiredNamespace as exc:
         return _step("manifest", STEP_FAILED, str(exc)), base_branch
     except Exception as exc:  # noqa: BLE001 — a checkout that cannot be written is a failed step
@@ -9243,6 +9255,58 @@ def _the_manifest_step(project, *, local: bool,
     return _step("manifest", STEP_DONE, f"wrote {dest}" + (
         f" (base_branch: {base_branch})" if base_branch != "main" else ""),
         path=str(dest)), base_branch
+
+
+def _the_branch_the_checkout_is_on(checkout: str) -> tuple[str, str]:
+    """`("", branch)`, or `(why, "main")` when git could not read it in a repository (#732).
+
+    WHICH BRANCH THIS CHECKOUT IS ON: the manifest names it, and `git init` still yields `master`
+    on plenty of machines — a manifest naming a branch that does not exist made the pickup gate
+    hold every card with nothing saying why. `symbolic-ref` answers on an unborn branch too, where
+    `rev-parse --abbrev-ref HEAD` exits 128; `--quiet` makes a detached HEAD exit 1, which is
+    `main` as before. Read as the checkout's owner: root is refused there for dubious ownership.
+    A directory that is no repository is `main`, as it always was. Raises `gitowner.Refused`."""
+    import subprocess
+
+    with gitowner.running_as_owner(checkout) as (at, how):
+        head = subprocess.run(["git", "-C", at, "symbolic-ref", "--quiet", "--short", "HEAD"],
+                              capture_output=True, text=True, check=False, **how)
+    named = (head.stdout or "").strip()
+    if head.returncode == 0 and named:
+        return "", named
+    if head.returncode in (0, 1) or not gitowner.is_repository(checkout):
+        return "", "main"
+    # A REFUSAL SAYS ITS CAUSE AND ITS REMEDY: git's words are the cause, and the remedy is to
+    # mend what they name and run init again, never to accept a manifest naming a guessed `main`
+    return (f"manifest: the branch the checkout is on could not be read "
+            f"(git: {(head.stderr or '').strip()}) — nothing was written; mend what git names in "
+            f"{checkout} and run `beeverforge project init` again"), "main"
+
+
+def _write_as_the_owner(checkout: str, dest: Path, text: str) -> None:
+    """Make `dest`'s directory and write `text` to it AS THE CHECKOUT'S OWNER (#732), the user git
+    runs as there (`gitowner`). Root writes nothing in the person's checkout: written by root and
+    then handed over, a `.beeverforge` or `project.yaml` the person had made a link would have had
+    root create, and then give them, a file anywhere root can write. As the owner, a link reaches
+    only what the owner could already write. Refused as `gitowner` refuses; a write the owner
+    cannot make raises with the shell's own words."""
+    import subprocess
+
+    with gitowner.running_as_owner(checkout) as (_at, how):
+        done = subprocess.run(
+            ["sh", "-c", 'umask 022 && mkdir -p -- "$1" && cat > "$2"', "sh",
+             str(dest.parent), str(dest)],
+            input=text, capture_output=True, text=True, check=False, **how)
+    if done.returncode != 0:
+        # SAID WHOLE, WITH ITS REMEDY (a `Refused`, not the broad branch's 300 characters): the
+        # likely cause is an entry an earlier release wrote there as root, which the owner cannot
+        # write into, and giving it back to the owner is the way out (the review of #826).
+        owner = f"{how.get('user')}:{how.get('group')}" if how else "the checkout's owner"
+        raise gitowner.Refused(
+            f"{dest} could not be written as the checkout's owner: "
+            f"{(done.stderr or '').strip() or f'exit {done.returncode}'}",
+            f"give what is already there back to the owner (`chown -R {owner} "
+            f"{dest.parent}`) and run `beeverforge project init` again")
 
 
 def _project_init_steps(name: str, *, repo_path: str, repo: str, board_owner: str,

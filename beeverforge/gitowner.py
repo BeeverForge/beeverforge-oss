@@ -101,6 +101,22 @@ def is_switched(path: object) -> bool:
         return True
 
 
+def is_repository(path: object) -> bool:
+    """Whether `path` is a repository's top, by the rule `owner_of` uses (a `.git` directory or
+    file, or a bare repository), whose git directory git itself would recognise: a `HEAD`, and
+    `objects/` and `refs/` or the `commondir` of a linked worktree. A `.git` holding only a `HEAD`
+    is what git calls no repository. A path that cannot be read is none (#732)."""
+    try:
+        found = _repository_at(str(path)) if path else None
+        if found is None:
+            return False
+        git_dir = found[1]
+        return (git_dir / "HEAD").is_file() and ((git_dir / "commondir").is_file() or (
+            (git_dir / "objects").is_dir() and (git_dir / "refs").is_dir()))
+    except OSError:
+        return False
+
+
 def _repository_at(path: str) -> tuple[Path, Path] | None:
     """The resolved work tree and git directory of `path`, or None when it is no repository's top.
     A bare repository is its own git directory."""
