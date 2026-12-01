@@ -1061,13 +1061,10 @@ async def connect() -> Client:
                 # as no attempt at all and the next waiter tries for itself.
                 entry.error, entry.failures = exc, entry.failures + 1
                 raise
-            # AND RELEASED THE MOMENT THE ENGINE ANSWERS. `entry.error` holds the last failure and
-            # its traceback, and a recovered engine has no use for either: measured by #145's
-            # reviewer on 2026-09-15, one failed connect followed by a successful one left the
-            # entry still holding the exception and its 3 traceback frames until the process
-            # restarted. One object, so not a leak — but a retained one nothing can read, since
-            # the branch above is reachable only while `client is None`.
-            entry.error = None
+            # NO SECOND CLEAR HERE (#793): the clear before the attempt already left `entry.error`
+            # empty, and a success writes nothing to it, so a recovered engine holds no failure and
+            # no traceback (#145's measurement on 2026-09-15). The clear that stood here was dead:
+            # the mutation row cutting it alone survived, 10/11.
         return entry.client
 
 
