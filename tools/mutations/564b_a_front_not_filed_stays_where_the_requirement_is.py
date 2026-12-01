@@ -51,8 +51,8 @@ MUTATIONS = [
     ("the requirements read drops what was left out", CATALOG,
      "    counts = {n: len(fronts) for n, fronts in left_out.items()}", "    counts = {}"),
     ("a ledger that cannot be read costs the whole list", CATALOG,
-     "    except Exception:  # noqa: BLE001 — the list stands without it, and the log says why",
-     "    except ArithmeticError:  # noqa: BLE001"),
+     "    except Exception:  # the list stands without the not-filed counts, and the log says why",
+     "    except ArithmeticError:  # the mutant: a ledger error now escapes"),
 
     # 4. shown on the row
     ("the row shows nothing left out", PAGE,

@@ -2657,7 +2657,7 @@ async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
 
     try:
         left_out = await asyncio.to_thread(unfiled.open_fronts, proj)
-    except Exception:  # noqa: BLE001 — the list stands without it, and the log says why
+    except Exception:  # the list stands without the not-filed counts, and the log says why
         log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
         left_out = {}
     try:
