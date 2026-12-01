@@ -123,16 +123,18 @@ the place of the budgeted board section in an answer; `board.md` holds every car
 `BEEVERFORGE_PRODUCT_BRIEFING=off` turns it off and brings the board section back — the "without"
 arm of a measurement with the evaluation battery ([configuration](../configuration.md)).
 
-**A parked card reaches the product page (#482).** A card whose job is parked on a person
-(`on_hold` — its work stopped, for example after its repair attempts ran out) is read from the
-engine's job list (`beeverforge/product/parked.py`). It is listed in the Pending tab as "#n needs
-you: …" with what the stop means, and the item opens the card (on a narrow screen, the side pane
-opens with it); "what is waiting on me" (`product_pending`) counts it. A card clicked on the
-read-only board opens in place, in the board's drawer, read only. **The product side never shows
-the tech-lead's triage** (ADR-0052 D10, the maintainer's decision on #482): the card view
-(`product_board` with `card=`) and the read-only drawer say what the stop means for the product —
-and, to a product admin, what is needed from them — and carry neither the triage nor any comment
-of the card's thread. The drawer also says what the viewer may do about it — a product admin acts
+**A parked card reaches the product page (#482).** A card whose job is parked on a person (a
+state the briefing calls parked, `on_hold` or `needs_refinement` — its work stopped, for example
+after its repair attempts ran out) is read from the engine's job list
+(`beeverforge/product/parked.py`). It is listed in the Pending tab with what the stop means — "#n
+needs you: …" to a product admin, "#n waits on a product admin: …" to anybody else — and the item
+opens the card (on a narrow screen, the side pane opens with it); "what is waiting on me"
+(`product_pending`) counts it, in the same words. A card clicked on the read-only board opens in
+place, in the board's drawer, read only. **The product side never shows the tech-lead's triage**
+(ADR-0052 D10, the maintainer's scope on #482): the card view (`product_board` with `card=`) and
+the read-only drawer say what the stop means for the product — and, to a product admin, what is
+needed from them — and carry the card's latest comments written by people, with the triage and
+every comment carrying a diagnosis marker left out. The drawer also says what the viewer may do about it — a product admin acts
 on the card on the product page, anybody else is told whom to ask — and links to that card. On a parked card a product admin may send it back with an instruction for
 the next attempt, or narrow what it must meet on a card the role opened from a request or a defect
 (`product_resume_parked`): both are written on the card, under `## Instruction for the next
@@ -141,11 +143,12 @@ that asks a question with options of its own is answered with one of them on the
 question, and is refused here, naming them. The role's board section (briefing off) marks a parked
 card as parked whatever column the board read it in, in the turn's register: the tech-lead's
 recommendation to an engineer in a private conversation alone, what the stop means to a client,
-and to a product admin also what is needed from them; it says when whether a card is parked could
-not be read. With the briefing on (the default), where the briefing takes the board section's
+and to a product admin also what is needed from them — for a park that asks a decision, that it is
+answered with one of its options on the factory's question; it says when whether a card is parked
+could not be read. With the briefing on (the default), where the briefing takes the board section's
 place, the same parked marks ride with the briefing. A turn reads the engine's job list and each
-parked card's thread once, however often the role is built in it; the product page reads no
-thread. `beeverforge product pending` lists a parked card with what the stop means under it.
+parked card's thread once, however often the role is built in it; the product page's lists read
+no thread, and a card's view reads its own. `beeverforge product pending` lists a parked card with what the stop means under it.
 
 **It checks the map against the code, and says where the map is thin (#268).** On every turn
 each concept of each source's bundle is re-checked against the code mounted for that source

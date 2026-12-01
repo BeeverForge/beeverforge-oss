@@ -49,28 +49,32 @@ from tests.test_a_refusal_is_not_an_answer import run
 #: The product admin, and the person who asked for the card (no approver).
 ADMIN, ASKER = "po-admin-12", "ana-asked-77"
 RECOMMENDATION = "Resume once the flaky export test is fixed on the base branch."
-#: An engineer's comment on the card, in their own name — a tracker author's raw text.
+#: An engineer's comment on the card, in their own name, and the requester's — people's comments,
+#: which the product side shows (the maintainer's scope on #482).
 ENGINEER_ID, REMARK = "eng-bruno-31", "The CSV writer leaks a file handle on retry."
+ASKED = "Could the CSV part ship first?"
 #: What the stop means (a client's register), and what is needed from a product admin (D10).
 MEANS = ("The work on #{n} stopped and waits on a person's decision: it does not move until "
          "someone with permission to approve sends it back to work.")
 NEEDED = ("What is needed from you: send it back with an instruction for the next attempt, or "
           "narrow what it must meet.")
-#: What never reaches the product side: the triage, its markers, and a tracker author's text.
-RAW = (RECOMMENDATION, "Tech-lead triage", "export test failed", "resume #1", ENGINEER_ID, REMARK)
+#: What never reaches the product side: the tech-lead's triage and what it says (ADR-0052 D10).
+RAW = (RECOMMENDATION, "Tech-lead triage", "export test failed", "resume #1")
 
 
 def _no_raw(seen) -> None:
-    """A test fails if anything of the triage or a tracker author's comment is in `seen`."""
+    """A test fails if anything of the tech-lead's triage is in `seen`."""
     text = seen if isinstance(seen, str) else json.dumps(seen, ensure_ascii=False)
     for raw in RAW:
         assert raw not in text, f"{raw!r} reached the product side: {text}"
 
 
 def _thread(tracker, ref: str) -> None:
-    """The card's thread as the issue saw it: the tech-lead's triage, then an engineer's remark."""
+    """The card's thread as the issue saw it: the tech-lead's triage, an engineer's remark, then
+    the requester's question."""
     tracker.comment(ref, TRIAGE)
     tracker.say(ref, REMARK, author=ENGINEER_ID)
+    tracker.say(ref, ASKED, author=ASKER)
 TRIAGE = ("### Tech-lead triage — validations failed after 2 repair attempts\n\n"
           "**What happened.** The export test failed twice.\n\n"
           f"**Recommendation.** {RECOMMENDATION}\n\n"
@@ -312,9 +316,12 @@ def test_the_pending_item_opens_the_side_pane_where_it_is_a_closed_drawer():
 
 def test_a_parked_card_read_as_a_client_or_admin_never_carries_the_triage(
         deployment, tracker, board, monkeypatch):
-    """The maintainer's decision: the product page is shared, so a parked card read there says
-    what the stop means — and, to a product admin, what is needed from them — and carries neither
-    the tech-lead's triage nor a tracker author's comment."""
+    """The maintainer's scope on #482: the product page is shared, so a parked card read there says
+    what the stop means — and, to a product admin, what is needed from them — and carries the
+    card's latest comments written by people, with the tech-lead's triage left out of them and no
+    diagnosis marker in any (ADR-0052 D10)."""
+    from beeverforge.product.board import is_diagnosis
+
     ref = _card(tracker, board)
     _thread(tracker, ref)
     _engine(monkeypatch, _job(ref))
@@ -325,16 +332,18 @@ def test_a_parked_card_read_as_a_client_or_admin_never_carries_the_triage(
     assert as_admin["parked"]["line"] == f"{means} {NEEDED}", as_admin["parked"]
     assert as_client["parked"]["line"] == means, as_client["parked"]
     for card in (as_admin, as_client):
-        assert "comments" not in card, card
+        said = [(c["author"], c["body"]) for c in card["comments"]]
+        assert said == [(ENGINEER_ID, REMARK), (ASKER, ASKED)], card["comments"]
+        assert not any(is_diagnosis(c["body"]) or is_diagnosis(c["author"])
+                       for c in card["comments"]), card["comments"]
         _no_raw(card)
 
 
 def test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls():
-    """In place, read only — and never the thread, even were a server to send one (D10)."""
+    """In place, read only, with the people's comments the server sends — never a control."""
     card = {"ref": "7", "readable": True, "title": "A monthly report", "column": "Needs Action",
             "body": "the body", "state": "open",
-            "comments": [{"author": "tech-lead", "body": TRIAGE, "created_at": "2026-11-30"},
-                         {"author": ENGINEER_ID, "body": REMARK, "created_at": "2026-11-29"}],
+            "comments": [{"author": ENGINEER_ID, "body": REMARK, "created_at": "2026-11-29"}],
             "parked": {"line": MEANS.format(n=7), "offered": True, "corrects": True,
                        "words": {}}}
     stubs = ("let _bd={project:'acme'};const acted=[];"
@@ -347,10 +356,12 @@ def test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls():
     got = run("await boardReadCard('7');const d=nodes['#boardview .drawer'];"
               "return {html:d.innerHTML,on:[...d.classList.o],hidden:d.attrs['aria-hidden'],"
               "scrim:[...nodes['#boardview .scrim'].classList.o],acted,href:location.href||''}",
-              "boardReadCard", "boardReadPaint", "boardReadParkedMay", stubs=stubs)
+              "boardReadCard", "boardReadPaint", "boardReadParkedMay", "cardPeopleSaid",
+              stubs=stubs)
 
     html = got["html"]
     assert got["on"] == ["on"] and got["hidden"] == "false" and got["scrim"] == ["on"], got
+    assert REMARK in html and ENGINEER_ID in html, html
     assert got["acted"] == [["product_board", {"project": "acme", "card": "7"}]], got
     assert "A monthly report" in html and "data-parked" in html, html
     assert "The work on #7 stopped and waits on a person" in html, html
@@ -744,6 +755,7 @@ def test_the_read_only_drawer_says_what_the_viewer_may_do_and_links_to_the_card(
                        "may": "What you can do: ask po-admin-12.",
                        "open": "Open #7 on the product page"}}
     got = run("return {html:boardReadPaint(card)}", "boardReadPaint", "boardReadParkedMay",
+              "cardPeopleSaid",
               stubs=f"let _bd={{project:'acme'}};const card={json.dumps(card)};")
 
     html = got["html"]
@@ -851,11 +863,12 @@ def test_a_parked_read_that_reached_its_limit_says_the_list_was_cut(
     assert "BEEVERFORGE_PARKED_LIST_CUT" in caplog.text, caplog.text
 
 
-def test_one_turn_reads_each_parked_cards_thread_once_and_the_pages_read_none(
+def test_one_turn_reads_each_parked_cards_thread_once_and_the_lists_read_none(
         deployment, tracker, board, monkeypatch):
     """The tracker's quota (#478): the role is built more than once in a turn, and each build read
     the engine's list and every parked card's thread again. One turn reads each once; the product
-    page's reads (the agenda, "what is waiting on me", the card) read no thread at all (D10)."""
+    page's lists (the agenda, "what is waiting on me") read no thread at all, and the card reads
+    its own one, for its people's comments."""
     from beeverforge.contracts.refs import canonical_ref
     from beeverforge.product import parked
     from beeverforge.product.module import ProductModule
@@ -879,8 +892,9 @@ def test_one_turn_reads_each_parked_cards_thread_once_and_the_pages_read_none(
     threads.clear()
     for row in ("product_agenda", "product_pending"):
         assert _act(row, who=ADMIN, project="acme").ok
-    _opened(ADMIN, ref)
     assert threads == [], threads
+    _opened(ADMIN, ref)
+    assert threads == [canonical_ref(ref)], threads
 
 
 def test_a_parks_resume_goes_through_the_doors_rows_and_is_no_step_of_the_requesters_loop():
@@ -918,3 +932,97 @@ def test_product_pending_in_a_terminal_prints_the_cards_ref_once(
     line = next(line for line in result.output.splitlines() if line.lstrip().startswith("parked"))
     assert line.split().count(f"#{ref.lstrip('#')}") == 1, line
     assert line.rstrip().endswith("needs you: A monthly report"), line
+
+
+# ── the maintainer's scope on #482, second round of the review of PR #837 ───────────────────────
+
+@pytest.mark.parametrize("register", ["admin", "engineer"])
+def test_the_role_tells_how_a_decision_park_is_answered(
+        deployment, tracker, board, monkeypatch, register):
+    """A park that asks a decision with its own options is answered with one of them, never by
+    sending it back with an instruction — what `parked_view` and `resume_parked` say; the role's
+    prompt says the same, from the asks the module carries into its parked map."""
+    from beeverforge.product.module import ProductModule
+    from beeverforge.product.speaker import ADMIN as ADMIN_ROLE
+    from beeverforge.product.speaker import ENGINEER
+
+    ref = _card(tracker, board, column="In progress")
+    _engine(monkeypatch, _job(ref, options=("retry", "drop")))
+    module = ProductModule(deployment, agent=_Agent())
+    module._parked_register = ADMIN_ROLE if register == "admin" else ENGINEER
+
+    role = module._role()
+    line = next(line for line in role._board_section() if line.startswith(f"- #{ref.lstrip('#')}"))
+
+    assert "parked" in line and "retry, drop" in line, line
+    assert "send it back" not in line, line
+
+
+def test_a_card_parked_for_refinement_in_the_briefing_is_parked_on_the_product_page(
+        deployment, tracker, board, monkeypatch):
+    """The briefing's parked states and the product page's read the same set: a card the briefing
+    says is parked (`needs_refinement` too) is in Pending and parked on its card view."""
+    from beeverforge.product import briefing, parked
+
+    ref = _card(tracker, board)
+    _engine(monkeypatch, _job(ref, state="needs_refinement"))
+    number = ref.lstrip("#")
+
+    assert "needs_refinement" in briefing.PARKED
+    assert sorted(parked.read(deployment) or {}) == [number]
+    pending = _act("product_pending", who=ADMIN, project="acme").data["pending"]
+    assert [r["card"] for r in pending if r["kind"] == "parked"] == [number], pending
+    assert _opened(ADMIN, ref).get("parked"), "the card view does not read it as parked"
+
+
+def test_a_client_is_not_told_a_parked_card_needs_them(deployment, tracker, board, monkeypatch):
+    """"#n needs you" and "waiting on you" are said to whom they apply, the product admins; a
+    client who cannot act is told whom the card waits on."""
+    ref = _card(tracker, board)
+    _engine(monkeypatch, _job(ref))
+    number = ref.lstrip("#")
+
+    said = {}
+    for who in (ADMIN, ASKER):
+        agenda = _act("product_agenda", who=who, project="acme")
+        pending = _act("product_pending", who=who, project="acme")
+        item = next(i for i in agenda.data["items"] if i["kind"] == "parked")
+        row = next(r for r in pending.data["pending"] if r["kind"] == "parked")
+        said[who] = (item["said"], row["text"], pending.message)
+
+    assert said[ADMIN][0] == f"#{number} needs you: A monthly report", said[ADMIN]
+    assert "waiting on you" in said[ADMIN][2], said[ADMIN]
+    for line in said[ASKER]:
+        assert "needs you" not in line and "waiting on you" not in line, said[ASKER]
+    assert said[ASKER][0] == f"#{number} waits on a product admin: A monthly report", said[ASKER]
+    assert "waiting on a product admin" in said[ASKER][2], said[ASKER]
+
+
+def test_the_product_card_shows_its_latest_comments_by_people():
+    """The product page's card draws the people's comments the server sends (`cardPeopleSaid`),
+    the same as the read-only drawer."""
+    card = {"ref": "7", "readable": True, "title": "A monthly report", "body": "the body",
+            "state": "open", "column": "Needs Action",
+            "comments": [{"author": ENGINEER_ID, "body": REMARK, "created_at": "2026-11-29"}]}
+    stubs = f"let _prod={{project:'acme'}},_bd={{}};let _pv={{card:{json.dumps(card)},said:null}};"
+    got = run("nodes['#pvBoard']=node();paintPvBoard();return {html:nodes['#pvBoard'].innerHTML}",
+              "paintPvBoard", "_bcontrols", "pvAdjustBlock", "pvAcceptBlock", "pvQueueBlock",
+              "cardPeopleSaid", stubs=stubs)
+
+    assert REMARK in got["html"] and ENGINEER_ID in got["html"], got["html"]
+
+
+def test_a_comment_whose_author_carries_a_diagnosis_marker_is_left_out():
+    """No diagnosis marker is ever shown on the product side: a comment the tech-lead signs, whatever
+    its text, is left out with the triage; people's comments stay, the newest last, bounded."""
+    from beeverforge.adapters.tracker.base import TicketComment
+    from beeverforge.product.board import PEOPLE_SAID, said_by_people
+
+    thread = [TicketComment(author=ASKER, body=f"note {n}", created_at="") for n in range(9)]
+    thread += [TicketComment(author="beeverforge-tech-lead", body="Resumed.", created_at=""),
+               TicketComment(author="", body=TRIAGE, created_at="")]
+
+    said = said_by_people(thread)
+
+    assert [c["body"] for c in said] == [f"note {n}" for n in range(9 - PEOPLE_SAID, 9)], said
+    assert said_by_people(None) is None

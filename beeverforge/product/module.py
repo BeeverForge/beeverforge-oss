@@ -990,15 +990,17 @@ def _loops_seen_in(project, conversation: str, name: str) -> list:
                           room=events.room_of(project))
 
 
-def _parked_for_the_role(project, *, diagnosed: bool) -> dict[str, str] | None:
-    """`{ref: recommendation}` for every parked card of `project` (#482) — `None` when that could
+def _parked_for_the_role(project, *, diagnosed: bool) -> dict | None:
+    """`{ref: parked.Parked}` for every parked card of `project` (#482) — `None` when that could
     not be read, which the role's prompt says rather than reading the board's column as the
-    truth. The tech-lead's recommendation is read only when `diagnosed` — an engineer, in a private
-    conversation (ADR-0052 D10); every other turn's map carries `""` for each card."""
+    truth. Each carries the park's `asks`, so the role tells how a park that asks a decision is
+    answered (with one of its options), as `parked_view` does. The tech-lead's recommendation is
+    read only when `diagnosed` — an engineer, in a private conversation (ADR-0052 D10); every
+    other turn's map carries `""` for it."""
     from beeverforge.product import parked
 
     found = parked.read(project, diagnosed=diagnosed)
-    return None if found is None else {ref: p.recommendation for ref, p in found.items()}
+    return None if found is None else dict(found)
 
 
 def _hand_the_role_its_parked(role, module, *, register: str) -> None:

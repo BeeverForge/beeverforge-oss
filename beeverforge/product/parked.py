@@ -39,8 +39,8 @@ from dataclasses import dataclass
 
 log = logging.getLogger("beeverforge.product.parked")
 
-#: The job's domain state when it is parked on a person, and its status while it is live.
-ON_HOLD, LIVE = "on_hold", "running"
+#: A job's status while it is live.
+LIVE = "running"
 
 #: The engine's filter for the jobs still running: a park is a live job, so a card parked long ago
 #: is read however many newer jobs closed since — the newest-jobs page would drop it (#482).
@@ -116,18 +116,21 @@ def _asks(action) -> tuple[str, ...]:
 
 def parked_of(rows: Iterable[dict], project: str,
               thread_of: Callable[[str], object] | None = None) -> dict[str, Parked]:
-    """The cards of `project` whose job is parked on a person, by canonical ref — from the
-    engine's job list (newest first), each with what the tech-lead recommends on its thread
-    (`thread_of(ref)`, asked of the parked ones alone) when there is a `thread_of`, else none.
-    PURE but for `thread_of`.
+    """The cards of `project` whose job is parked on a person (a state of `briefing.PARKED`), by
+    canonical ref — from the engine's job list (newest first), each with what the tech-lead
+    recommends on its thread (`thread_of(ref)`, asked of the parked ones alone) when there is a
+    `thread_of`, else none. PURE but for `thread_of`.
 
     LIVE, NOT REMEMBERED: a closed run keeps the state it ended in, and a card whose job was
     stopped while parked is not waiting on anybody (`view._enriched` stamps it `closed`)."""
+    # THE BRIEFING'S PARKED STATES, not a set of this module's own (#482): a card the role is told
+    # is parked (`on_hold`, `needs_refinement`) is in Pending and parked on its card view too
     from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.product.briefing import PARKED
 
     out: dict[str, Parked] = {}
     for row in rows:
-        if row.get("project") != project or row.get("state") != ON_HOLD:
+        if row.get("project") != project or row.get("state") not in PARKED:
             continue
         if row.get("status") != LIVE:
             continue

@@ -2667,6 +2667,7 @@ function paintPvBoard(){
       <div class="pv-md" style="max-height:220px;overflow:auto">${esc(c.body||"")}</div>
       ${c.owed?`<div class="pv-note" data-owed>${esc(c.owed)}</div>`:""}
       ${c.parked?pvParkedBlock(c):""}
+      ${c.comments!==undefined?cardPeopleSaid(c):""}
       ${_bcontrols(c,"product")}${said}`;
     return;
   }
@@ -6003,9 +6004,19 @@ async function boardOpenCard(ref){
   }
 }
 
+// A CARD'S LATEST COMMENTS WRITTEN BY PEOPLE, on the product side (#482): the server leaves the
+// tech-lead's triage out of them (`board.said_by_people`, ADR-0052 D10). `null` is a thread that
+// could not be read, said as such; a card the server sent none for draws nothing.
+function cardPeopleSaid(c){
+  const list=c.comments;
+  if(list===undefined||(Array.isArray(list)&&!list.length))return "";
+  if(!Array.isArray(list))return `<p class="pv-note" data-comments>Its comments could not be read just now.</p>`;
+  return `<div data-comments><div class="sechead">Comments</div>${list.map(m=>`<div class="cm"><div class="md"><b>${esc(m.author||"")}</b> ${esc(m.body||"")}</div></div>`).join("")}</div>`;
+}
 // THE READ-ONLY BOARD'S CARD (#482): the product owner's view of one card, in the board's drawer —
-// what it says, where it is and, when its work stopped, what that means (the server's line). NEVER
-// THE THREAD: a raw diagnosis goes only to an engineer, in private (ADR-0052 D10). NO CONTROLS,
+// what it says, where it is, its latest comments by people and, when its work stopped, what that
+// means (the server's line). NEVER THE TRIAGE: a raw diagnosis goes only to an engineer, in private
+// (ADR-0052 D10), and the server leaves it out of the comments. NO CONTROLS,
 // no comment box and no address of its own: what they may do to a card is on their own page
 // (`product_board`'s view, `pvParkedBlock`), and the address stays the board's.
 async function boardReadCard(ref){
@@ -6035,7 +6046,7 @@ function boardReadPaint(c){
   return `${head}<div class="inner"><h3>${esc(c.title||"")}</h3>
     <div class="sechead">${esc(c.column||"")}${c.state==="closed"?" · closed":""}</div>${parked}
     <div><div class="sechead">Description</div>
-      <div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div></div></div>`;
+      <div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div></div>${cardPeopleSaid(c)}</div>`;
 }
 
 function boardCardPath(ref){

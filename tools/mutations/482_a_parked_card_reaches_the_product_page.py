@@ -32,6 +32,11 @@ test node that holds it, so a softened check makes exactly its own cut survive:
     is no step of the requester's loop; `product pending` prints a parked card's ref once.
   - V10-V11. The review's polish: the parked read lists the running jobs alone, so a card parked
     behind a page of newer closed jobs stays parked, and a read that reached its limit says so.
+  - S1-S13. The second round of the review of PR #837, scoped by the maintainer's comment on #482:
+    the product side shows a card's latest comments by people again, the triage and every
+    diagnosis marker left out (S1-S5); the role tells how a decision park is answered (S6-S8); the
+    parked read and the briefing read the same parked states (S9); "needs you" / "waiting on you"
+    are said to a product admin alone (S10-S13).
 """
 
 TEST = "tests/test_a_parked_card_reaches_the_product_page.py"
@@ -49,18 +54,21 @@ PANEL = "beeverforge/api/panel.html"
 AGENDA = "beeverforge/product/agenda.py"
 CLI = "beeverforge/cli.py"
 VOICE = "beeverforge/product/voice.py"
+BOARD = "beeverforge/product/board.py"
 VIEW = "beeverforge/runtime/temporal/view.py"
 READING = "beeverforge/lifecycle/reading.py"
 
 LIVE_ONLY = _node("test_only_a_live_on_hold_job_of_this_project_is_parked")
 ADMIN_OR_CLIENT = _node("test_a_parked_card_read_as_a_client_or_admin_never_carries_the_triage")
+DECISION_ROLE = _node("test_the_role_tells_how_a_decision_park_is_answered")
+CLIENT_NOT_TOLD = _node("test_a_client_is_not_told_a_parked_card_needs_them")
 ENGINEER_IN_PRIVATE = _node(
     "test_an_engineer_in_a_private_conversation_gets_the_diagnosis_and_nobody_else")
 
 MUTATIONS = [
     # ── P: which cards are parked ─────────────────────────────────────────────────────────────
-    ("P1 the parked read keeps a job whatever its state, not only on_hold", PARKED,
-     '        if row.get("project") != project or row.get("state") != ON_HOLD:\n',
+    ("P1 the parked read keeps a job whatever its state, not only a parked one", PARKED,
+     '        if row.get("project") != project or row.get("state") not in PARKED:\n',
      '        if row.get("project") != project:\n',
      LIVE_ONLY),
     ("P2 the parked read keeps a closed run that ended on hold", PARKED,
@@ -74,11 +82,11 @@ MUTATIONS = [
 
     # ── A: the Pending tab, and "what is waiting on me" ───────────────────────────────────────
     ("A1 the agenda leaves the parked cards out", CATALOG,
-     '    found += agenda.from_the_parked(stopped, viewer, language=language)\n',
-     '',
+     '    found += agenda.from_the_parked(stopped, viewer, language=language,\n',
+     '    found += [] and dict(language=language,\n',
      _node("test_a_parked_card_is_an_item_of_the_pending_tab_that_opens_it")),
     ("A2 product_pending leaves the parked cards out", CATALOG,
-     '    stopped = await asyncio.to_thread(_parked_rows, proj)\n',
+     '    stopped = await asyncio.to_thread(_parked_rows, proj, admin=admin)\n',
      '    stopped = []\n',
      _node("test_product_pending_lists_a_parked_card_with_what_the_stop_means")),
     ("A3 the Pending item shows the tech-lead's recommendation instead of what the stop means",
@@ -93,23 +101,16 @@ MUTATIONS = [
      '    return parked_of(rows, name, _thread_reader(project, tracker) if diagnosed else None)\n',
      '    return parked_of(rows, name, _thread_reader(project, tracker))\n',
      _node("test_the_triage_is_read_only_when_the_diagnosis_is_asked_for")),
-    ("D2 the product page's card view carries the card's thread again", CATALOG,
-     '                          "owed": _owed_line(proj, by, wanted, column=column or "", '
-     'board=board),\n',
-     '                          "owed": _owed_line(proj, by, wanted, column=column or "", '
-     'board=board),\n'
-     '                          "comments": [c.body for c in tracker.comments(wanted)],\n',
+    ("D2 the product page's card view carries the tech-lead's triage among its comments", BOARD,
+     '    kept = [c for c in thread if not is_diagnosis(str(getattr(c, "body", "") or ""))\n',
+     '    kept = [c for c in thread if True\n',
      ADMIN_OR_CLIENT),
     ("D3 the card view tells a product admin nothing of what is needed from them", CATALOG,
      '    if view.get("offered"):\n',
      '    if False:\n',
      ADMIN_OR_CLIENT),
-    ("D4 the read-only drawer draws the card's thread", PANEL,
-     '<div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div>'
-     '</div></div>`;\n',
-     '<div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div>'
-     '</div>${(c.comments||[]).map(m=>esc(m.body)).join("")}</div>`;\n',
-     _node("test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls")),
+    # D4 RETIRED (the maintainer's scope on #482): the read-only drawer draws the people's
+    # comments the server sends, which leave the triage out — S3 holds that it draws them.
     ("D5 the role's board names the recommendation in every register", ROLE,
      '        if self.parked_register != ENGINEER_REGISTER:\n',
      '        if False:\n',
@@ -190,8 +191,8 @@ MUTATIONS = [
 
     # ── O: the role ───────────────────────────────────────────────────────────────────────────
     ("O1 the role's board section stops marking a parked card", ROLE,
-     '        return _PARKED_MARK.format(said) if said else _PARKED_PENDING\n',
-     '        return ""\n',
+     '        mark = _PARKED_MARK.format(said) if said else _PARKED_PENDING\n',
+     '        mark = ""\n',
      _node("test_the_roles_board_names_a_parked_card_as_parked_in_the_turns_register")),
     ("O2 the role's board section says nothing when the parked cards could not be read", ROLE,
      '        return [_PARKED_UNREAD] if self.parked is None else []\n',
@@ -234,7 +235,7 @@ MUTATIONS = [
     ("V7 every build of the role in one turn reads the engine and the threads again", MODULE,
      '    if diagnosed not in read:\n',
      '    if True:\n',
-     _node("test_one_turn_reads_each_parked_cards_thread_once_and_the_pages_read_none")),
+     _node("test_one_turn_reads_each_parked_cards_thread_once_and_the_lists_read_none")),
     ("V8 a park sent back to work reads as the requester's \"adjusting\"", READING,
      '    if event == "resumed" and facts.get("gate") == "park":\n',
      '    if False:\n',
@@ -253,4 +254,59 @@ MUTATIONS = [
      "    if len(rows) >= RUNNING_LIMIT:\n",
      "    if False:\n",
      _node("test_a_parked_read_that_reached_its_limit_says_the_list_was_cut")),
+
+    # ── S: the second round of the review of PR #837, the maintainer's scope on #482 ──────────
+    ("S1 the card view carries no comments by people", CATALOG,
+     '                          "comments": _people_comments(tracker, wanted),\n',
+     '',
+     ADMIN_OR_CLIENT),
+    ("S2 a comment the tech-lead signs is shown, with the marker in its author", BOARD,
+     '            and not is_diagnosis(str(getattr(c, "author", "") or ""))]\n',
+     '            and True]\n',
+     _node("test_a_comment_whose_author_carries_a_diagnosis_marker_is_left_out")),
+    ("S3 the read-only drawer drops the people's comments", PANEL,
+     '</div></div></div>${cardPeopleSaid(c)}</div>`;\n',
+     '</div></div></div></div>`;\n',
+     _node("test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls")),
+    ("S4 the product page's card drops the people's comments", PANEL,
+     '      ${c.comments!==undefined?cardPeopleSaid(c):""}\n',
+     '',
+     _node("test_the_product_card_shows_its_latest_comments_by_people")),
+    ("S5 the card view carries a card's whole thread, not its latest comments", BOARD,
+     '            for c in kept[-limit:]] if limit > 0 else []\n',
+     '            for c in kept] if limit > 0 else []\n',
+     _node("test_a_comment_whose_author_carries_a_diagnosis_marker_is_left_out")),
+    ("S6 the module drops the park's asks from the role's map", MODULE,
+     '    return None if found is None else dict(found)\n',
+     '    return None if found is None else {ref: p.recommendation for ref, p in found.items()}\n',
+     DECISION_ROLE + "[admin]"),
+    ("S7 the role tells a product admin to send a decision park back with an instruction", ROLE,
+     '            return _PARKED_DECISION_ADMIN.format(asks) if asks else _PARKED_ADMIN\n',
+     '            return _PARKED_ADMIN\n',
+     DECISION_ROLE + "[admin]"),
+    ("S8 the role tells an engineer nothing of a decision park's options", ROLE,
+     '        return mark + (_PARKED_DECISION.format(asks) if asks else "")\n',
+     '        return mark\n',
+     DECISION_ROLE + "[engineer]"),
+    ("S9 the parked read keeps on_hold alone, not the briefing's other parked state", PARKED,
+     '    from beeverforge.product.briefing import PARKED\n',
+     '    PARKED = ("on_hold",)\n',
+     _node("test_a_card_parked_for_refinement_in_the_briefing_is_parked_on_the_product_page")),
+    ("S10 Pending tells every reader a parked card needs them", CATALOG,
+     '                                    admin=await asyncio.to_thread(_answers_parks, proj, '
+     'by))\n',
+     '                                    admin=True)\n',
+     CLIENT_NOT_TOLD),
+    ("S11 \"what is waiting on me\" tells every reader a parked card needs them", CATALOG,
+     '    admin = await asyncio.to_thread(_answers_parks, proj, by)\n',
+     '    admin = True\n',
+     CLIENT_NOT_TOLD),
+    ("S12 a parked card's line says \"needs you\" to a client", VOICE,
+     '    key = ("agenda" if admin else "agenda_others") + ("" if title else "_untitled")\n',
+     '    key = "agenda" + ("" if title else "_untitled")\n',
+     CLIENT_NOT_TOLD),
+    ("S13 the count says \"waiting on you\" to a client", VOICE,
+     '    stopped = _pick(_WAITING_PARKED if admin else _WAITING_PARKED_OTHERS,\n',
+     '    stopped = _pick(_WAITING_PARKED,\n',
+     CLIENT_NOT_TOLD),
 ]

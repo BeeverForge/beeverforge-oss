@@ -959,6 +959,13 @@ _PARKED_ADMIN = (" (parked — its work stopped and waits on a person's decision
                  "moving; what is needed from this product admin: send it back with an "
                  "instruction for the next attempt, or narrow what it must meet, from the card on "
                  "the product page)")
+#: …and a park that asks a decision with options of its own (#482): it is answered with one of
+#: them on the factory's question, never by sending it back with an instruction — what
+#: `ProductModule.parked_view` and `resume_parked` say.
+_PARKED_DECISION_ADMIN = (" (parked — its work stopped on a question with options of its own "
+                          "({}); it is answered with one of them on the factory's question, not "
+                          "from the product page, so ask whoever runs the factory to pick one)")
+_PARKED_DECISION = " (asks a decision, answered with one of its options: {})"
 _PARKED_UNREAD = ("Whether any card is parked — its job stopped and waiting on a person — could "
                   "not be read for this message: a card's column alone does not say it is moving, "
                   "so do not claim it is.")
@@ -1919,10 +1926,11 @@ class ProductRole:
     #: `Done` is exempt and stays counted-only: 190 finished titles answer no question anybody asks.
     _TITLES_PER_COLUMN = 120
 
-    #: Which cards are parked on a person, `{ref: the tech-lead's recommendation}` (#482), set by
-    #: the module once it has read them (`ProductModule._role`) — `None` when they could not be
-    #: read, and the board section says so; `NOT_ASKED` when nobody asked, and nothing is said.
-    parked: dict[str, str] | None | object = NOT_ASKED
+    #: Which cards are parked on a person, `{ref: parked.Parked}` (#482) — or the tech-lead's
+    #: recommendation alone — set by the module once it has read them (`ProductModule._role`);
+    #: `None` when they could not be read, and the board section says so; `NOT_ASKED` when nobody
+    #: asked, and nothing is said.
+    parked: dict | None | object = NOT_ASKED
     #: The register a parked card is said in (`parked.register_of`, ADR-0052 D10) — a client's,
     #: the default, unless the module says the turn is an admin's or an engineer's in private.
     parked_register: str = CLIENT_REGISTER
@@ -2172,13 +2180,20 @@ class ProductRole:
         return self._parked_mark(str(card.number))
 
     def _parked_mark(self, ref: str) -> str:
-        """`_parked`, by the card's number."""
+        """`_parked`, by the card's number. A park that asks a decision (`asks`) is answered with
+        one of its options, never by sending it back (#482): an admin is told so, and an engineer
+        reads its options beside the diagnosis."""
         if not isinstance(self.parked, dict) or ref not in self.parked:
             return ""
+        found = self.parked[ref]
+        asks = ", ".join(getattr(found, "asks", ()) or ())
         if self.parked_register != ENGINEER_REGISTER:
-            return _PARKED_ADMIN if self.parked_register == ADMIN_REGISTER else _PARKED_CLIENT
-        said = " ".join(str(self.parked[ref] or "").split())
-        return _PARKED_MARK.format(said) if said else _PARKED_PENDING
+            if self.parked_register != ADMIN_REGISTER:
+                return _PARKED_CLIENT
+            return _PARKED_DECISION_ADMIN.format(asks) if asks else _PARKED_ADMIN
+        said = " ".join(str(getattr(found, "recommendation", found) or "").split())
+        mark = _PARKED_MARK.format(said) if said else _PARKED_PENDING
+        return mark + (_PARKED_DECISION.format(asks) if asks else "")
 
     def _parked_briefed(self) -> list[str]:
         """The parked cards, WHERE THE BRIEFING TOOK THE BOARD SECTION'S PLACE (#482) — the

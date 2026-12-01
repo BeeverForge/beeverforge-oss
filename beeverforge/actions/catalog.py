@@ -2852,31 +2852,43 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
         })
 
     # AND THE CARDS WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): answered on the card, so they
-    # carry no token, and counted in their own words
-    stopped = await asyncio.to_thread(_parked_rows, proj)
+    # carry no token, and counted in their own words — "waiting on you" to a product admin alone
+    admin = await asyncio.to_thread(_answers_parks, proj, by)
+    stopped = await asyncio.to_thread(_parked_rows, proj, admin=admin)
     # THE CLIENT'S LANGUAGE, AND NO INTERNAL SLUGS. This answered "2 proposal(s) waiting on a
     # person (accept, draft)" — English, in a thread whose every other line is the product's
     # Portuguese voice, listing routing keys nobody outside this codebase has a meaning for. The
     # kinds still travel in `pending` for a surface that wants to group by them.
     from beeverforge.product.voice import waiting_with_the_parked
 
-    return done(waiting_with_the_parked(count=len(rows), parked=len(stopped),
+    return done(waiting_with_the_parked(count=len(rows), parked=len(stopped), admin=admin,
                                         language=getattr(proj, "language", None)),
                 project=proj.name, pending=rows + stopped, count=len(rows) + len(stopped),
                 measured_on=_measured_on(by))
 
 
-def _parked_rows(proj) -> list[dict]:
-    """`product_pending`'s row for each parked card (#482) — none when they could not be read."""
+def _answers_parks(proj, by: Actor) -> bool:
+    """Whether `by` answers a parked card — an operator this row vouches for, or a product admin
+    (`may_act`, as `ProductModule.may_resume_parked` asks, #482): "#n needs you" is said to them
+    alone."""
+    from beeverforge.product.module import may_act
+
+    if bool(by.admin) and by.may_enter(FLOOR):
+        return True
+    return may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+
+
+def _parked_rows(proj, *, admin: bool) -> list[dict]:
+    """`product_pending`'s row for each parked card (#482) — none when they could not be read.
+    "#n needs you" to a person who answers it (`admin`), whom it waits on to anybody else."""
     from beeverforge.product import parked
-    from beeverforge.product.voice import parked_said
+    from beeverforge.product.voice import parked_agenda, parked_said
 
     language = getattr(proj, "language", None)
     return [{"kind": "parked", "number": found.ref, "card": found.ref, "since": found.since,
              # WHAT THE STOP MEANS, never the tech-lead's triage (ADR-0052 D10)
              "means": parked_said("means", ref=found.ref, language=language),
-             "text": parked_said("agenda" if found.title.strip() else "agenda_untitled",
-                                 ref=found.ref, title=found.title.strip(), language=language)}
+             "text": parked_agenda(found.ref, found.title, admin=admin, language=language)}
             for found in (parked.read(proj) or {}).values()]
 
 
@@ -3612,7 +3624,8 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
              *agenda.from_the_import(review, viewer, language=language)]
     # AND EVERY CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482), read from the engine now
     stopped = await asyncio.to_thread(parked.read, proj)
-    found += agenda.from_the_parked(stopped, viewer, language=language)
+    found += agenda.from_the_parked(stopped, viewer, language=language,
+                                    admin=await asyncio.to_thread(_answers_parks, proj, by))
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
     return done(agenda.render(found, language=language), project=proj.name,
                 measured_on=_measured_on(by), items=[item.as_dict() for item in found],
@@ -4848,6 +4861,7 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
                           "owed": _owed_line(proj, by, wanted, column=column or "", board=board),
+                          "comments": _people_comments(tracker, wanted),
                           **card_view(proj, tracker, board, wanted, opened_by=opened,
                                       column=column, state=state)}
         return {"cards": cards, "card": detail}
@@ -4881,6 +4895,19 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
 
 
+def _people_comments(tracker, ref: str) -> list[dict] | None:
+    """The card's latest comments written by people (#482), the tech-lead's triage left out
+    (`board.said_by_people`) — `None` when its thread could not be read."""
+    from beeverforge.product.board import said_by_people
+
+    try:
+        thread = tracker.comments(ref)
+    except Exception:  # the card stands without its thread, and says it was not read
+        log.info("the product view could not read the thread of card %r", ref, exc_info=True)
+        return None
+    return said_by_people(thread)
+
+
 def _with_its_park(module, proj, shown: dict | None, by: Actor) -> dict | None:
     """A copy of the card view `shown` with `parked` for an open card whose job is parked on a
     person (#482) — `shown` itself, untouched, for any other card or when whether it is parked
@@ -4896,9 +4923,9 @@ def _parked_on_the_card(module, proj, ref: str, by: Actor) -> dict | None:
     may do about it — or `None` when it is not parked or that could not be read.
 
     NEVER THE TECH-LEAD'S TRIAGE (ADR-0052 D10): a raw diagnosis goes only to an engineer, in a
-    private conversation, and the product page is shared — so the thread is not even read here
-    (`parked.of_card`). A client is told what the stop means; a product admin also what is needed
-    from them to move it."""
+    private conversation, and the product page is shared — so no recommendation is read here
+    (`parked.of_card`), and the card's comments leave the triage out (`_people_comments`). A client
+    is told what the stop means; a product admin also what is needed from them to move it."""
     from beeverforge.product import parked
     from beeverforge.product.voice import parked_said
 

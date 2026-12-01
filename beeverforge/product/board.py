@@ -577,6 +577,30 @@ def is_diagnosis(body: str) -> bool:
     return any(m in (body or "").lower() for m in _DIAGNOSIS_MARKERS)
 
 
+#: How many of a card's latest comments written by people its product-side view carries (#482).
+PEOPLE_SAID = 5
+
+
+def said_by_people(thread, *, limit: int = PEOPLE_SAID) -> list[dict] | None:
+    """A card's latest comments written by people, oldest first, for the product side (#482) —
+    `None` when the thread could not be read (never "nobody commented").
+
+    THE TECH-LEAD'S TRIAGE IS LEFT OUT (ADR-0052 D10, the maintainer's scope on #482): a raw
+    diagnosis goes only to an engineer, in a private conversation, and the product page is shared.
+    A comment whose text or author carries a diagnosis marker (`is_diagnosis`) is not listed, so no
+    marker is ever shown; what people said is, credentials withheld. PURE."""
+    from beeverforge.product.model import scrub_credentials
+
+    if thread is None:
+        return None
+    kept = [c for c in thread if not is_diagnosis(str(getattr(c, "body", "") or ""))
+            and not is_diagnosis(str(getattr(c, "author", "") or ""))]
+    return [{"author": str(getattr(c, "author", "") or ""),
+             "body": scrub_credentials(str(getattr(c, "body", "") or "")),
+             "created_at": str(getattr(c, "created_at", "") or "")}
+            for c in kept[-limit:]] if limit > 0 else []
+
+
 #: What the classifier is told when the ticket's history could NOT be read.
 #:
 #: NOT "" AND NOT SILENCE, and this is the sentence the whole `None` vs `[]` rule buys on this path.
