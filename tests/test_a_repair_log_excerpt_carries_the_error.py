@@ -69,7 +69,9 @@ def test_github_a_long_failing_log_keeps_its_error_line(monkeypatch):
 
 
 def test_github_the_recorded_sample_keeps_its_error(monkeypatch):
-    sample = GH_SAMPLE.read_text().rstrip("\n").split("\n")
+    # The sample keeps gh's colour codes as the text `\x1b`, so the diff stays printable (a raw
+    # ESC byte makes `gh pr diff` refuse); they are turned back into the real byte here.
+    sample = GH_SAMPLE.read_text().replace("\\x1b", "\x1b").rstrip("\n").split("\n")
     errors = [line for line in sample if "##[error]" in line]
     cleanup = [line for line in sample if "\tPost Run " in line]
     assert errors and cleanup, "premise: the sample holds an error and post-job cleanup"
