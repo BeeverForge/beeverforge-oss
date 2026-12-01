@@ -911,6 +911,18 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     # never kept, whatever `box.env` says: no harness authenticates with the preview key
     for var in _PANEL_SECRET_VARS:
         env.pop(var, None)
+    # …NOR WITH A PRODUCT'S BEEVERFORGE KNOWLEDGE TOKEN (ADR-0052 D15), stripped from the day they
+    # exist: each product names the variable holding its own role's token in the registry, the
+    # framework searches the service before the role runs and writes what it found as a file, so
+    # nothing the agent does needs one — and a workload of one product holding another's could read
+    # that product as its role (`adapters/knowledge_source/service.py::withheld_from`), and every
+    # name one could be when the registry cannot say which
+    from beeverforge.adapters.knowledge_source.service import withheld_from
+    from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS as _HARNESS_LOGIN
+
+    withheld = withheld_from(env, spare=_HARNESS_LOGIN, declared=kept)
+    for var in withheld:
+        env.pop(var, None)
     # A NAME `box.env` DECLARES IS A DEPLOYMENT CREDENTIAL (#742): one held in a mounted file
     # reaches the workload exactly as the container box hands it over, read through the store.
     # With no store declared this is the variable already in `env`, so nothing moves.
@@ -922,7 +934,7 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS
 
     if kept or deployment_store() != "env":
-        for var in sorted((kept | set(_AUTH_ENV_VARS)) - set(_PANEL_SECRET_VARS)):
+        for var in sorted((kept | set(_AUTH_ENV_VARS)) - set(_PANEL_SECRET_VARS) - withheld):
             found = lookup(var)
             if found.refused:
                 env.pop(var, None)

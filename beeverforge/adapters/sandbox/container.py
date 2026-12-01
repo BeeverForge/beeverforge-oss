@@ -630,8 +630,15 @@ class ContainerSandbox(SandboxAdapter):
             # is and the sweep over the package holds every other read to the declared store.
             if value := look(f"{ENV}:{var}").value or found.value:
                 seen[var] = value
+        # A PRODUCT'S BEEVERFORGE KNOWLEDGE TOKEN NEVER CROSSES (ADR-0052 D15), whatever `box.env`
+        # names: the framework searches the service before the role runs, so nothing in a box
+        # needs one, and a box of one product holding another's could read that product as its
+        # role — the worktree box withholds the same names (`worktree._scrubbed_env`)
+        from beeverforge.adapters.knowledge_source.service import withheld_from
+
+        withheld = withheld_from(self.extra_env, declared=self.extra_env)
         for var in self.extra_env:
-            if var not in seen and (value := lookup(var).value):
+            if var not in seen and var not in withheld and (value := lookup(var).value):
                 seen[var] = value
         return seen
 

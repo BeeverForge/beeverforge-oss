@@ -150,9 +150,10 @@ MUTATIONS = [
      "        return {**os.environ, **passing}",
      "        return dict(os.environ)"),
     # re-pinned 2026-10-19 (#822): the names are looked up as `Answer`s
+    # re-pinned 2026-12-01: a product's knowledge token is withheld beside it (ADR-0052 D15)
     ("the container box reads a `box.env` name from the environment alone", CONTAINER,
-     "            if var not in seen and (value := lookup(var).value):",
-     "            if var not in seen and (value := os.environ.get(var)):"),
+     "            if var not in seen and var not in withheld and (value := lookup(var).value):",
+     "            if var not in seen and var not in withheld and (value := os.environ.get(var)):"),
     # re-pinned 2026-10-19 (#822): the process's own value is its `env:` reference
     ("a file undoes the token the pool rotated to", CONTAINER,
      '            if value := look(f"{ENV}:{var}").value or found.value:',
