@@ -520,6 +520,8 @@ def _read_natively_this_turn(module):
     try:
         cards = module._board_cards() or []
     except Exception:  # noqa: BLE001 — the other checks still stand
+        log.debug("the board could not be read for the knowledge source's safety net",
+                  exc_info=True)
         cards = []
     hits = list(getattr(module, "_found_before_hits", None) or [])
     return Native(

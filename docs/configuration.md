@@ -1012,16 +1012,16 @@ projects:
       docs_repo: acme/shop-context
       knowledge:
         token_env: SHOP_KNOWLEDGE_TOKEN   # the variable, or a credential-store reference (file:shop-knowledge)
-        product: shop                     # optional: the product's name at the service
 ```
 
 - `token_env` names where the token is, never the token. It is read through the credential store
   each time the service is searched (`BEEVERFORGE_CREDENTIAL_STORE`), sent only to the address
   above and never in clear across a network, never written to a log or a file, and stripped from
   what a workload in a worktree box can read.
-- `product` is the product's name at the service. Without it, the `product:` of the context
-  repository's `.beeverforge/product.yaml` is sent, which is the name BeeverForge Knowledge reads
-  the product by. A name the service does not know reads as a product with nothing in it.
+- `product.knowledge.product`, optional, is the product's name at the service. Without it, the
+  `product:` of the context repository's `.beeverforge/product.yaml` is sent, which is the name
+  BeeverForge Knowledge reads the product by. A name the service does not know reads as a product
+  with nothing in it.
 
 ### Harness
 
