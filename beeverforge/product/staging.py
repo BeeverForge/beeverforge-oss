@@ -143,6 +143,87 @@ def conversation_of(key: str, entry: dict | None) -> str:
     return str((entry or {}).get("conversation") or key or "")
 
 
+def _product_of(project) -> str:
+    """The product a caller stages and reads for (`key.product_key`), "" for a caller with none.
+
+    ONE PERSON'S KEY IS THE SAME ON EVERY PRODUCT'S PAGE (#471): `key_for` is the conversation
+    and the person, and a person's own conversation is one on every page — so the product is what
+    keeps two products' proposals apart in `_PENDING`, as the durable mirror is kept per project.
+    Never raises: a project-like stand-in with no product section is a product of its own name,
+    spelled as `product_key` spells one."""
+    if project is None:
+        return ""
+    from beeverforge.product.key import product_key
+
+    try:
+        return product_key(project)
+    except (AttributeError, TypeError) as exc:
+        log.debug("a project with no readable product section stages as its own name: %s", exc)
+        return f"project:{getattr(project, 'name', '') or ''}"
+
+
+def _belongs(entry: dict | None, product: str) -> bool:
+    """Whether a staged entry is this product's to read, take or replace (#471).
+
+    An entry stamped for another product is not there at all for this caller: B's proposal read,
+    confirmed and performed with A's module on A's page is the defect. An unstamped entry — staged
+    with no project, or a row mirrored before the stamp, which already sits in its own project's
+    store — is seen by every caller; a caller with no product sees ONLY those, so it never reads or
+    consumes a product's entry."""
+    stamp = str((entry or {}).get("product") or "")
+    return not stamp or stamp == product
+
+
+def _stamp(entry: dict, project) -> dict:
+    """`entry` with the product it is staged for (#471) — unchanged for a caller with none."""
+    product = _product_of(project)
+    if product:
+        entry["product"] = product
+    return entry
+
+
+def _displaces(previous: dict | None, entry: dict) -> bool:
+    """Whether staging `entry` sets `previous` aside: another kind, of the same product (#471) —
+    another product's proposal waits on its own page, in its own product's store."""
+    return (previous is not None and previous.get("kind") != entry.get("kind")
+            and _belongs(previous, str(entry.get("product") or "")))
+
+
+def _own_copy(thread: str, project) -> tuple[dict | None, bool]:
+    """Under the lock: the slot's copy when it is this product's, and whether the slot is this
+    product's to touch — empty, or holding its own (#471). Another product's copy is not here."""
+    local = _PENDING.get(thread)
+    own = local is None or _belongs(local, _product_of(project))
+    return (local if own else None), own
+
+
+def _pop_if(key: str, verified: dict) -> None:
+    """Under the lock: pop `key` only while it still holds `verified` — never a copy staged since,
+    nor another product's copy left in the slot when `verified` came from the store (#471)."""
+    if _PENDING.get(key) is verified:
+        _PENDING.pop(key, None)
+
+
+def _own_copies(project) -> list[tuple[str, dict]]:
+    """This process's copies that are this product's (#471), taken under the lock."""
+    product = _product_of(project)
+    with _PENDING_LOCK:
+        return [(k, e) for k, e in _PENDING.items() if _belongs(e, product)]
+
+
+def _settle_slot(thread: str, entry: dict | None, own: bool) -> None:
+    """What a read leaves in `_PENDING[thread]`, under the lock: the entry it believed, or nothing.
+
+    A READ NEVER TOUCHES ANOTHER PRODUCT'S COPY (#471): A's page reading A's proposal back from
+    A's store must not overwrite, or age out, the copy B's page staged under the same key."""
+    if not own:
+        return
+    if entry is None:
+        _PENDING.pop(thread, None)
+    else:
+        _PENDING[thread] = entry
+
+
 def _stem(key: str, person: str) -> str:
     """The conversation `key` was made from for `person` — the key itself when it is not theirs.
 
@@ -205,15 +286,16 @@ def pending_for(thread: str, *, project=None) -> dict | None:
     """
     stored = _latest_ask(thread, project)
     with _PENDING_LOCK:
-        entry = _believed(thread, _PENDING.get(thread), stored)
+        # ANOTHER PRODUCT'S COPY IS NOT HERE (#471): the caller's own store decides instead
+        local, own = _own_copy(thread, project)
+        entry = _believed(thread, local, stored)
+        # a copy the store says is decided, or replaced, is not kept to be believed later
+        _settle_slot(thread, entry, own)
         if entry is None:
-            # a copy the store says is decided, or replaced, is not kept to be believed later
-            _PENDING.pop(thread, None)
             return None
-        _PENDING[thread] = entry
         staged = entry.get("staged_at")
         if staged is not None and (time.time() - float(staged)) > PROPOSAL_TTL_SECONDS:
-            _PENDING.pop(thread, None)
+            _settle_slot(thread, None, own)
             # the tombstone is what lets a late "sim" (or a late click) hear "that expired"
             # instead of a polite conversational answer to a confirmation of nothing
             _EXPIRED_TOMBSTONES[thread] = time.time()
@@ -562,7 +644,9 @@ def remember(thread: str, entry: dict, *, lang=None, project=None, person: str =
     in ANOTHER conversation, the line that says so without a name (`_sequenced`) — every staging
     site says it because every staging site already says what this returns.
     """
-    entry = {**entry, "staged_at": time.time()}
+    # THE PRODUCT IT WAS STAGED FOR (#471), before the sequence and the mirror's freeze, so the
+    # durable row carries it too; the summary, and so the token, never reads it
+    entry = _stamp({**entry, "staged_at": time.time()}, project)
     if person:
         entry["requester"] = str(person)
         entry["conversation"] = _stem(thread, person)
@@ -577,7 +661,7 @@ def remember(thread: str, entry: dict, *, lang=None, project=None, person: str =
     displaced = None
     with _PENDING_LOCK:
         previous = _PENDING.get(thread)
-        if previous is not None and previous.get("kind") != entry.get("kind"):
+        if _displaces(previous, entry):
             displaced = previous
         if thread not in _PENDING and len(_PENDING) >= _MAX_PENDING:
             _PENDING.pop(next(iter(_PENDING)), None)
@@ -721,13 +805,14 @@ def consume(key: str, verified: dict | None, *, fingerprint: str = "",
                             "answered on "
                             "another surface; nothing was performed", key)
                 with _PENDING_LOCK:
-                    if _PENDING.get(key) is verified:
-                        _PENDING.pop(key, None)
+                    _pop_if(key, verified)
                 return None
         except Exception:  # noqa: BLE001 — an unreadable store must not block a local decision
             log.info("could not check the durable store before consuming", exc_info=True)
     with _PENDING_LOCK:
-        current = _PENDING.get(key)
+        # ANOTHER PRODUCT'S COPY IS NOT THERE FOR THIS YES (#471): only this product's store can
+        # vouch for what it is asked to take
+        current, _own = _own_copy(key, project)
         if current is None and project is not None:
             # THIS process never staged it (the panel's process, or a restarted worker) — OR the
             # other consumer just popped it. Only the durable store can tell the two apart: a
@@ -755,7 +840,9 @@ def consume(key: str, verified: dict | None, *, fingerprint: str = "",
                         "changed "
                         "between being read and being written from; nothing was performed", key)
             return None
-        _PENDING.pop(key, None)
+        # taken from the store while another product's copy holds the slot (#471): that copy
+        # stays, for its own page's yes
+        _pop_if(key, verified)
     # NO LONGER A DRAFT WAITING IN ITS CONVERSATION (#266 slice 3): another conversation asking
     # for the same thing must stop hearing that something close is staged, and the write this
     # answer leads to bumps the sequence on its own
@@ -845,8 +932,8 @@ def _staged_here(thread: str, channel: str, project) -> list[tuple[str, dict]]:
         return ((bool(channel) and entry.get("channel") == channel)
                 or conversation_of(key, entry) == thread)
 
-    with _PENDING_LOCK:
-        found = {k: e for k, e in _PENDING.items() if here(k, e)}
+    # only this product's copies (#471); its own store's entries are added below
+    found = {k: e for k, e in _own_copies(project) if here(k, e)}
     for key, entry in _stored(project):
         if key not in found and here(key, entry):
             found[key] = entry

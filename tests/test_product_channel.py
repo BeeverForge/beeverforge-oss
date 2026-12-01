@@ -165,7 +165,7 @@ def test_a_draft_is_shown_for_confirmation_in_the_clients_words():
     assert "Entendi certo" in reply
     assert "um administrador pode corrigir" in reply
     assert jargon_in(reply) == []
-    assert pc.pending_for("t1") is not None
+    assert pc.pending_for("t1", project=_project()) is not None
 
 
 def test_a_conflict_is_shown_BEFORE_the_confirmation_is_asked_for():
@@ -189,7 +189,7 @@ def test_a_yes_records_the_requirement_and_says_so_without_mechanics():
     assert "https://x/pull/1" not in reply, "a code-forge link reached the client (ADR-0032)"
     assert "guardei em segurança" in reply and "não entrou na base" in reply, reply
     assert jargon_in(reply) == []
-    assert pc.pending_for("t1") is None          # consumed
+    assert pc.pending_for("t1", project=_project()) is None          # consumed
 
 
 def test_the_confirmation_carries_who_asked_as_provenance():
@@ -198,7 +198,7 @@ def test_the_confirmation_carries_who_asked_as_provenance():
     mod = _Module(draft=_draft_answer())
     engine.offer_draft(_project(), request="x", user=CLIENT, thread="t1", module=mod)
     chat_turn(_project(), text="sim", user=APPROVER, thread="t1", module=mod)
-    assert pc.pending_for("t1") is None
+    assert pc.pending_for("t1", project=_project()) is None
 
 
 # ── authority ───────────────────────────────────────────────────────────────────────────────────
@@ -212,7 +212,7 @@ def test_an_unauthorised_yes_does_NOT_consume_the_draft():
     reply = chat_turn(_project(), text="sim", user=CLIENT, thread="t1", module=mod)
     assert mod.proposed == []
     assert reply and "aprova" in reply.lower()
-    assert pc.pending_for("t1") is not None      # still there
+    assert pc.pending_for("t1", project=_project()) is not None      # still there
 
     chat_turn(_project(), text="sim", user=APPROVER, thread="t1", module=mod)
     assert mod.proposed
@@ -245,7 +245,7 @@ def test_a_no_clears_the_draft_so_a_later_yes_cannot_resurrect_it():
     mod = _Module(draft=_draft_answer())
     engine.offer_draft(_project(), request="x", user=CLIENT, thread="t1", module=mod)
     chat_turn(_project(), text="não, não é isso", user=CLIENT, thread="t1", module=mod)
-    assert pc.pending_for("t1") is None
+    assert pc.pending_for("t1", project=_project()) is None
 
     chat_turn(_project(), text="sim", user=APPROVER, thread="t1", module=mod)
     assert mod.proposed == []
@@ -299,7 +299,7 @@ def test_a_REQUEST_turns_into_a_draft_and_asks_for_confirmation():
     assert "Entendi certo" in reply
     assert "Hoje não dá pra editar" in reply     # the answer is kept, not replaced
     # staged for the person who asked, in their conversation (#266 slice 4)
-    assert pc.pending_for(staging.key_for("t1", CLIENT)) is not None
+    assert pc.pending_for(staging.key_for("t1", CLIENT), project=_project()) is not None
 
 
 def test_a_QUESTION_is_answered_and_nothing_is_staged():
@@ -307,7 +307,7 @@ def test_a_QUESTION_is_answered_and_nothing_is_staged():
     reply = chat_turn(_project(), text="posso editar conciliado?", user=CLIENT,
                       thread="t1", module=mod)
     assert "requisito 7" in reply
-    assert pc.find_waiting("t1") == (None, None)
+    assert pc.find_waiting("t1", project=_project()) == (None, None)
 
 
 def test_a_request_the_role_could_not_draft_still_gets_its_answer():
@@ -316,7 +316,7 @@ def test_a_request_the_role_could_not_draft_still_gets_its_answer():
     reply = chat_turn(_project(), text="melhora os relatórios", user=CLIENT,
                       thread="t1", module=mod)
     assert "Hoje não dá pra editar" in reply
-    assert pc.find_waiting("t1") == (None, None)
+    assert pc.find_waiting("t1", project=_project()) == (None, None)
 
 
 def test_the_marker_never_reaches_a_person():

@@ -776,7 +776,8 @@ def test_the_fast_path_answers_a_read_WITHOUT_a_turn_and_touches_nothing_staged(
         assert replies[-1].text == voice.corpus_state(available=True, requirements=0,
                                                       promises=0, language=LANG)
         assert replies[-1].addressed_to == BOB and replies[-1].conversation == "sala"
-        assert staging.pending_for("sala") is not None, "the read touched the staged proposal"
+        assert staging.pending_for("sala", project=project) is not None, \
+            "the read touched the staged proposal"
         assert recorded == [("person", "status"), ("agent", replies[-1].text)]
         assert module.released == 1
     finally:
