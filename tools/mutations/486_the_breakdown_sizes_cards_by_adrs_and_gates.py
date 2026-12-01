@@ -49,7 +49,8 @@ MUTATIONS = [
      "        pass\n", COMPONENT),
 
     ("the module never hands the role what it read", MODULE,
-     '        out["rules"] = _sizing_rules(module)\n', "        pass\n", HANDED),
+     '        out["rules"] = _sizing_rules(\n', '        out["rules"] = None and _sizing_rules(\n',
+     HANDED),
 
     ("a mounted source is never found, so every source reads as not checked out", MODULE,
      "        return [sizing.read_rules(repo, _of(mounted, repo), _of(missing, repo) or \"\")",

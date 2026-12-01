@@ -479,7 +479,10 @@ def _breakdown_inputs(module, issues_for, carrying) -> dict:
     pass (#486)."""
     out = {"carrying": carrying} if _takes(issues_for, "carrying") else {}
     if _takes(issues_for, "rules"):
-        out["rules"] = _sizing_rules(module)
+        out["rules"] = _sizing_rules(
+            module._sources(), getattr(module, "_mounted_sources", None) or {},
+            getattr(module, "_missing_sources", None) or {},
+            project=getattr(getattr(module, "project", None), "name", "?"))
     return out
 
 
@@ -488,21 +491,18 @@ _SIZING_READER_BROKE = ("the platform's reader failed (the operator's log names 
                         "not read")
 
 
-def _sizing_rules(module) -> list:
+def _sizing_rules(sources: list, mounted: dict, missing: dict, *, project: str) -> list:
     """What each source repository decided and must pass, for the breakdown's prompt (#486): its
-    ADRs and declared gates, read from the checkout `_workspace()` mounted for this turn.
+    ADRs and declared gates, read from the checkout `_workspace()` mounted for this turn
+    (`mounted`, repo to path) or unread with why it was not mounted (`missing`, repo to reason).
 
     NEVER A STOPPED BREAKDOWN: a source not mounted reads as unread with why; and a reader that
     fails anyway gives every source an unread reason, logs the failure, and the breakdown still
     drafts and files."""
     from beeverforge.product import sizing
 
-    sources = module._sources()
     try:
         from beeverforge.product.config import repo_match
-
-        mounted = getattr(module, "_mounted_sources", None) or {}
-        missing = getattr(module, "_missing_sources", None) or {}
 
         def _of(table: dict, repo: str):
             if repo in table:       # the spelling `sources:` declares, then the same repo
@@ -514,7 +514,7 @@ def _sizing_rules(module) -> list:
     except Exception:  # whatever broke, the breakdown sizes without it
         log.warning("BEEVERFORGE_PRODUCT_SIZING_UNREAD project=%s — the sources' ADRs and gates "
                     "could not be read, so the breakdown sizes without them",
-                    getattr(module.project, "name", "?"), exc_info=True)
+                    project, exc_info=True)
         return [sizing.unread(repo, _SIZING_READER_BROKE) for repo in sources]
 
 

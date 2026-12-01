@@ -153,19 +153,23 @@ def test_a_component_s_gates_are_listed_after_the_repository_s(tmp_path):
 # ── 2. the sizing rules ─────────────────────────────────────────────────────────────────────────
 
 def test_the_prompt_states_every_sizing_rule(tmp_path):
+    """Each rule is pinned as the sentence the model reads, on the built prompt, so a reword that
+    keeps a few words and weakens the instruction fails here."""
     from beeverforge.product import sizing
-    from beeverforge.product.role import BREAKDOWN_SIZING_RULES
 
-    rules = BREAKDOWN_SIZING_RULES
-    assert "one change that can pass every declared gate" in rules, rules
-    assert "boundar" in rules and "ADR" in rules, rules
-    assert "new dependency" in rules and "cross-language tests" in rules, rules
-    assert "its own card" in rules, rules
-    assert "UI and backend" in rules and "both are large" in rules, rules
+    every_rule = (
+        "One card is one change that can pass every declared gate of the repository it lands in",
+        "if one change could not pass them all, the card is too big",
+        "Split along the ADRs' boundaries",
+        "is split along that ADR's boundary rather than filed whole",
+        "A new dependency that needs cross-language tests gets its own card.",
+        "UI and backend are split when both are large.",
+    )
     read = [sizing.read_rules("acme/app", _checkout(tmp_path), "")]
     for handed in (None, read):
         said = _prompt_of(handed)
-        assert BREAKDOWN_SIZING_RULES in said, (handed, said)
+        for rule in every_rule:
+            assert rule in said, (handed, rule, said)
     assert "were not read for this breakdown" in _prompt_of(None)
 
 
