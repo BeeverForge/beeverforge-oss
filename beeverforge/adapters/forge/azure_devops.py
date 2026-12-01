@@ -1344,7 +1344,8 @@ class AzureReposForge(ForgeAdapter):
         it cannot be read (#766). Not on the port: it only names the person in a job's note."""
         try:
             data = self._pr(pr)
-        except Exception:  # noqa: BLE001 — a name is a courtesy; the ending does not wait on it
+        except Exception as exc:  # noqa: BLE001 — a name is a courtesy; the ending waits on none
+            log.info("who ended PR %s is not known: %s", pr, str(exc)[:160])
             return ""
         if str(data.get("status") or "").lower() not in ("completed", "abandoned"):
             return ""
