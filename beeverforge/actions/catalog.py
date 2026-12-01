@@ -247,32 +247,26 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     park whose card was closed or removed by hand (or whose tracker changed) is the orphan this row
     exists for: the door refuses to move a card that is not there, so the engine is signalled
     without it and the answer says nothing was moved. Closed for any reason counts, "completed"
-    included; a card still OPEN in a Done column is on the board and goes through the door. A card
-    the door cannot read is not one that left — it goes through the door, which refuses it.
+    included. A card the door cannot read is not one that left — it goes through the door, which
+    refuses it.
 
-    NOR DOES A CARD THE DOOR WOULD NOT MOVE (#766): one in Done because its pull request was
-    merged outside the job, or dragged back to the backlog. The job is still parked and still holds
-    the lane, so it is ended the same way, and the answer says where the card was left."""
+    NOR DOES A CARD THE DOOR WOULD NOT MOVE (#766): one still open in Done because its pull
+    request was merged outside the job, or dragged back to the backlog. The job is still parked and
+    still holds the lane, so it is ended the same way, and the answer says where the card was
+    left."""
     import asyncio
 
-    from beeverforge.lifecycle import CardEvent, State
+    from beeverforge.lifecycle import CardEvent
     from beeverforge.lifecycle.ports import Ports
 
     proj, tracker, board, bad = _board_pair(project)
     if bad:
         return bad
     seen = await asyncio.to_thread(Ports(proj, tracker=tracker, board=board).seen, issue)
-    # GONE: absent from the tracker, or closed there for any reason — "completed", GitHub's
-    # default close, reads as DELIVERED, and a person closing a card by hand closes it that way
-    gone_from_the_board = seen.state is State.REMOVED or (
-        not seen.open and seen.state in (State.CLOSED, State.DELIVERED))
-    if not seen.cannot_tell and gone_from_the_board:
-        gone = await _signal_parked(project=project, issue=issue, by=by, action="skip")
-        if not gone.ok:
-            return gone
-        return Outcome(
-            ok=True, data=gone.data, code=gone.code,
-            message=f"{gone.message} #{issue} is not on the board, so nothing was moved on it.")
+    # GONE OR WHERE A SKIP DOES NOT MOVE IT: absent from the tracker, closed there for any reason
+    # ("completed", GitHub's default close, reads as DELIVERED, and a person closing a card by hand
+    # closes it that way), in Done, or back in the backlog — the table refuses `skipped` in every
+    # one of them, so this one test is #46's and #766's both
     if _the_door_does_not_take(seen, CardEvent.SKIPPED):
         ended = await _signal_parked(project=project, issue=issue, by=by, action="skip")
         if not ended.ok:

@@ -322,7 +322,9 @@ async def test_a_SECOND_park_that_is_not_a_merge_refusal_goes_back_to_the_agent(
             await env.sleep(timedelta(minutes=1))
         else:
             raise AssertionError("the watch never parked on the checks it could not repair")
-        _RED[0] = False
+        # THE CHECKS STAY RED: a resume sent back into the watch parks on them again, and the
+        # park's deadline ends the run, so a flag left set fails this test instead of hanging it
+        # on a gate nobody answers for the ten-year merge deadline
 
         await h.signal(JobWorkflow.act_on_impediment, args=["resume", ""])
         result = await h.result()
