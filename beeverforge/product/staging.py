@@ -973,6 +973,7 @@ _SUMMARY_LABELS = {
         "items": "itens", "content": "conteúdo", "criteria": "critérios",
         "instruction": "instrução", "head": "versão experimentada", "linked": "ligado a",
         "waiting": "proposta aguardando confirmação",
+        "why": "por quê", "out_of_scope": "fora do escopo",
     },
     "en": {
         "kind": "kind", "requirement_kind": "requirement", "title": "title", "number": "number",
@@ -981,6 +982,7 @@ _SUMMARY_LABELS = {
         "items": "items", "content": "content", "criteria": "criteria",
         "instruction": "instruction", "head": "version tried", "linked": "linked to",
         "waiting": "proposal waiting for confirmation",
+        "why": "why", "out_of_scope": "out of scope",
     },
 }
 
@@ -989,6 +991,38 @@ def _labels(language: str | None) -> dict:
     from beeverforge.product.voice import _pick
 
     return _pick(_SUMMARY_LABELS, language)
+
+
+def _one_line(item) -> str:
+    """One listed item as one line (#825): a line break inside a criterion spread it over several
+    lines of the numbered list, and its second half read as an entry of its own."""
+    return re.sub(r"\s*[\r\n]+\s*", " ", str(item))
+
+
+def _draft_lines(draft, said: dict) -> list[str]:
+    """A draft's why, criteria and out-of-scope as the summary shows them (#305, #825). Read with
+    `getattr`: a card entry has no draft, and stand-in drafts lack some of the fields."""
+    parts: list[str] = []
+    # WHY THE REQUIREMENT EXISTS (#825): the person approves it, so they read it, and the token
+    # hashes it, so two drafts that differ only in their reason never share a button
+    why = getattr(draft, "why", "")
+    if why:
+        parts.append(f"{said['why']}: {why}")
+    # the criteria distinguish two drafts that share a title — a redraft after a correction must
+    # not be approvable by the button posted for its predecessor. EVERY CRITERION, NUMBERED, ONE
+    # PER LINE (#305): a draft with 22 criteria showed only some of them, with nothing saying the
+    # list was cut, and two drafts that differed only past the cut shared one token
+    criteria = [_one_line(c) for c in getattr(draft, "must_be_true", None) or []]
+    if criteria:
+        parts.append(f"{said['criteria']}:")
+        parts.extend(f"{n}. {c}" for n, c in enumerate(criteria, start=1))
+    # WHAT IT LEAVES OUT (#825), numbered like the criteria: approved unread, it was the part of
+    # the requirement a person could not have disagreed with
+    left_out = [_one_line(o) for o in getattr(draft, "out_of_scope", None) or []]
+    if left_out:
+        parts.append(f"{said['out_of_scope']}:")
+        parts.extend(f"{n}. {o}" for n, o in enumerate(left_out, start=1))
+    return parts
 
 
 def _proposal_summary(entry: dict, *, language: str = "pt-BR") -> str:
@@ -1042,14 +1076,7 @@ def _proposal_summary(entry: dict, *, language: str = "pt-BR") -> str:
         # the card as the person was shown it, criteria included — long enough that two cards
         # differing only in a criterion near the end still read as two
         parts.append(f"{said['content']}: {str(entry['card'])[:4000]}")
-    # the criteria distinguish two drafts that share a title — a redraft after a correction must
-    # not be approvable by the button posted for its predecessor. EVERY CRITERION, NUMBERED, ONE
-    # PER LINE (#305): a draft with 22 criteria showed only some of them, with nothing saying the
-    # list was cut, and two drafts that differed only past the cut shared one token
-    criteria = list(getattr(draft, "must_be_true", None) or [])
-    if criteria:
-        parts.append(f"{said['criteria']}:")
-        parts.extend(f"{n}. {c}" for n, c in enumerate(criteria, start=1))
+    parts.extend(_draft_lines(draft, said))
     # ANOTHER PASS IS ITS WORDS AND ITS BAR (#448): two passes asked of one card with different
     # instructions, or different criteria, are different acts — the button posted for one must not
     # send the other. EVERY criterion, not the first eight: the one left out is the one that moved.
