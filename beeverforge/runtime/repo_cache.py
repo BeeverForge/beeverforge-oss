@@ -54,7 +54,7 @@ import time
 import uuid
 from pathlib import Path
 
-from beeverforge import gitowner, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters import gitworktrees
 from beeverforge.util.filelock import FileLock
 
@@ -250,7 +250,7 @@ def _the_remotes_head(clone_url: str) -> tuple[int, str]:
     try:
         with gitowner.upload_pack(clone_url) as served:
             rc, out = _git(gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url,
-                                          "HEAD"]))
+                                          "HEAD"]), env=_no_helper(clone_url))
     except gitowner.Refused as exc:
         return 128, str(exc)
     return rc, out
@@ -364,7 +364,8 @@ class RepoCache:
                 # copied file by file while the source's own maintenance repacks it.
                 rc, out = _git(gitpin.pinned(["clone", "--no-local", *read,
                                               *(["--branch", base_branch] if base_branch else []),
-                                              "--", clone_url, str(master)]))
+                                              "--", clone_url, str(master)]),
+                               env=_no_helper(clone_url))
             if rc != 0:
                 # GIT'S WHOLE SENTENCE (#592): the last 160 characters cut inside the object's path,
                 # and the words before it, what git was doing when the file was not there, were
@@ -541,11 +542,12 @@ class RepoCache:
         with gitowner.upload_pack(clone_url) as served:
             fetch = (gitpin.pinned(["fetch", *served, "--", clone_url, spec]) if clone_url
                      else gitpin.pinned(["fetch", "--", "origin", base_branch]))
-            for args in (fetch,
-                         ["checkout", "-f", base_branch],
-                         ["reset", "--hard", f"origin/{base_branch}"],
-                         ["clean", "-fdx"]):
-                rc, _ = _git(args, cwd=path)
+            steps = ((fetch, _no_helper(clone_url)),
+                     (["checkout", "-f", base_branch], None),
+                     (["reset", "--hard", f"origin/{base_branch}"], None),
+                     (["clean", "-fdx"], None))
+            for args, env in steps:
+                rc, _ = _git(args, cwd=path, env=env)
                 if rc != 0:
                     return False
         # a checkout cloned before this was fixed still holds a token in .git/config
@@ -681,7 +683,19 @@ def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
         env.update({"GIT_CONFIG_COUNT": str(n + 1),
                     f"GIT_CONFIG_KEY_{n}": f"url.{clone_url}.insteadOf",
                     f"GIT_CONFIG_VALUE_{n}": public})
+        # AFTER `insteadOf`, counted over it: no helper is asked to get, store or erase the
+        # token, on this call or on the lazy fetches that inherit this environment (#744)
+        env.update(gitcredential.helper_cleared({**os.environ, **env}))
     return public, env
+
+
+def _no_helper(clone_url: str) -> dict[str, str]:
+    """The entries that keep a call with `clone_url` from asking any credential helper, when the
+    URL carries the platform's credential (#744); none for a URL that carries nothing, which keeps
+    the person's own configuration."""
+    if gitcredential.carries_credential(clone_url):
+        return gitcredential.helper_cleared(os.environ)
+    return {}
 
 
 def _git_out(args: list[str], cwd: Path | None, env: dict[str, str],

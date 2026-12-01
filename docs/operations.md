@@ -276,6 +276,34 @@ This is the first slice of #143. The core's local git calls (`add`, `commit`, `r
 and the shell-string git commands the core sends into the box are later slices of #143 and
 are not pinned yet.
 
+### Which git calls ask no credential helper
+
+A git call the core makes on the host with the deployment's own forge credential runs with
+git's credential helper list cleared (`credential.helper` set to empty, appended through
+`GIT_CONFIG_COUNT`, built in `beeverforge/gitcredential.py`). These calls are:
+
+- the repository cache's `ls-remote`, `clone` and `fetch`, and every git process of the sparse
+  cache, including the blob fetches a partial clone makes later;
+- the worktree box's and the container box's fetches from the forge URL (the base, a resumed or
+  reviewed branch, and the rebase).
+
+A call is treated this way when its URL carries the credential (`https://<user>:<token>@…`, as
+both the GitHub and the Azure DevOps forge hand it to git). A URL with no credential, such as a
+`forge: local` path, keeps the machine's configuration.
+
+A helper set in the machine's system or user git config (macOS's Command Line Tools set
+`osxkeychain`) is then never asked to store, return or erase the deployment's token, so the token
+does not reach the operator's keychain and no helper can hand git a credential the deployment did
+not choose. A `credential.helper` a deployment sets itself through `GIT_CONFIG_COUNT` is
+overridden on these calls too; its other entries are kept.
+
+The push to the person's own `origin` (no forge URL) keeps the person's helper, since that is
+their own credential. The push with the forge URL reads no system or user config at all.
+
+Known gap: other host git calls that carry a forge token (the product role's authoring and
+import, the knowledge pipeline, onboarding, the tech lead's conversation and diagnosis, the boxed
+job, previews and the actions catalogue) do not clear the helper list yet.
+
 ### PR posture (merge policy)
 
 Default `merge_policy: human` — the bot opens the PR, posts the reviewer's verdict
