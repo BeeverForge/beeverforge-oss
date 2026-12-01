@@ -432,7 +432,8 @@ def _cause(exc: BaseException) -> str:
     what was being done and the tail says why it failed.
 
     A `gitowner.Refused` is said by its reason and detail and NOT its remedy: its text joins all
-    three, and the remedy is the stage's own field (`_remedy_for`), so it would be said twice."""
+    three, and the remedy is the stage's own field (`_remedy_for`), so it would be said twice. Any
+    other error that carries a remedy its text also says leaves it out the same way (#823)."""
     from beeverforge import gitowner
 
     if isinstance(exc, gitowner.Refused) and exc.reason:
@@ -444,7 +445,22 @@ def _cause(exc: BaseException) -> str:
         if not exc.detail or room < 20:
             return reason
         return f"{reason} — {_bounded(exc.detail, room)}"
-    return _bounded(str(exc))
+    return _bounded(_without_its_remedy(str(exc), _carried_remedy(exc)))
+
+
+def _without_its_remedy(text: str, remedy: str) -> str:
+    """`text` with one occurrence of `remedy` and one ` — ` beside it taken out (#823): the remedy
+    is the stage's own field (`_remedy_for`). The text whole when it does not say the remedy, or
+    when nothing else would be left — the cause is never lost."""
+    if not remedy or remedy not in text:
+        return text
+    before, _, after = text.partition(remedy)
+    before, after = before.rstrip(), after.lstrip()
+    if before.endswith("—"):
+        before = before[:-1].rstrip()
+    elif after.startswith("—"):
+        after = after[1:].lstrip()
+    return f"{before} {after}".strip() or text
 
 
 def _bounded(text: str, limit: int = CAUSE_LIMIT) -> str:
@@ -467,6 +483,15 @@ _START_REFUSED_BY_GIT_REMEDY = (
     "them")
 
 
+def _carried_remedy(exc: BaseException) -> str:
+    """The remedy an error carries — a non-blank `str` `remedy` attribute — else "". One rule for
+    `_remedy_for`, which says it, and `_cause`, which then leaves it out of the message (#823)."""
+    carried = getattr(exc, "remedy", "")
+    if isinstance(carried, str) and carried.strip():
+        return carried
+    return ""
+
+
 def _remedy_for(exc: BaseException, own: str) -> str:
     """The remedy the error itself carries (a `gitowner.Refused`, or any exception with a non-empty
     `remedy`), else the rehearsal's `own`, which names a leftover container, an image, a daemon or
@@ -474,8 +499,8 @@ def _remedy_for(exc: BaseException, own: str) -> str:
     git's, never given `own`."""
     from beeverforge import gitowner
 
-    carried = getattr(exc, "remedy", "")
-    if isinstance(carried, str) and carried.strip():
+    carried = _carried_remedy(exc)
+    if carried:
         return carried
     return _START_REFUSED_BY_GIT_REMEDY if isinstance(exc, gitowner.Refused) else own
 
@@ -1153,10 +1178,11 @@ class _Runner:
                               on=self.on), started)
             return False
         except Exception as exc:  # noqa: BLE001
+            # A GIT REFUSAL'S OWN REMEDY (#823): `_cause` leaves it out of the message.
             self.finish(_fail("agent", f"the executor raised: {_cause(exc)}",
-                              "this is the harness itself, not your code — check the box's "
-                              "harness binary and auth route (`beeverforge box prove` covers "
-                              "both)",
+                              _remedy_for(exc, "this is the harness itself, not your code — "
+                                               "check the box's harness binary and auth route "
+                                               "(`beeverforge box prove` covers both)"),
                               on=self.on), started)
             return False
         cost = getattr(result, "cost_usd", None)
@@ -1330,8 +1356,9 @@ class _Runner:
             results = JobRunner._run_validations(host, self.workspace, self.touched, self.ticket)
         except Exception as exc:  # noqa: BLE001
             self.finish(_fail("gates", f"the gate loop raised: {_cause(exc)}",
-                              "this is the platform's own validation runner, not your commands — "
-                              "the raw error above is the thing to read",
+                              _remedy_for(exc, "this is the platform's own validation runner, "
+                                               "not your commands — the raw error above is the "
+                                               "thing to read"),
                               on=self.on), started)
             return False
         self.validations = list(results)
@@ -1405,8 +1432,9 @@ class _Runner:
             records = records_for(self.p.manifest(), self.p.repo_path(), bare)
         except ReviewRecordsUnreadable as exc:
             self.finish(_fail("review", _cause(exc),
-                              "check the paths `docs.constraints` names and the value of "
-                              "BEEVERFORGE_PROMPT_BUDGET", on=self.on), started)
+                              _remedy_for(exc, "check the paths `docs.constraints` names and the "
+                                               "value of BEEVERFORGE_PROMPT_BUDGET"),
+                              on=self.on), started)
             return False
         try:
             result = reviewer.review(
@@ -1417,8 +1445,8 @@ class _Runner:
             )
         except Exception as exc:  # noqa: BLE001
             self.finish(_fail("review", f"the reviewer raised: {_cause(exc)}",
-                              "the reviewer is its own harness pass — check its auth route and "
-                              "the harness binary in the box",
+                              _remedy_for(exc, "the reviewer is its own harness pass — check "
+                                               "its auth route and the harness binary in the box"),
                               on=self.on), started)
             return False
         common = {"cost_usd": getattr(result, "cost_usd", None),
