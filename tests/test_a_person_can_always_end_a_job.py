@@ -136,6 +136,8 @@ def test_the_action_for_where_the_job_waits_ends_it(monkeypatch, job, card):
     assert engine.ended, f"{ENDS[job]} answered ok and the engine was not told to end the job"
     if card in ("closed", "done", "removed"):
         assert tracker.moved == [], f"a {card} card was moved by {ENDS[job]}: {tracker.moved}"
+    if card == "done":
+        assert "delivered, and was left there" in out.message, out.message
 
 
 #: The actions a refusal may send a person to, and that this test can try.

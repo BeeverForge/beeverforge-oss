@@ -3257,15 +3257,16 @@ class JobWorkflow:
                         # Needs Action by the gather itself; the floor is free. Not DONE — the
                         # panel would read "shipped" (#166) — and not a park: nothing here waits.
                         return result
-                if result is None and attempt and self._job_pr and workflow.patched(
+                if result is None and self._job_pr and workflow.patched(
                         _ENDED_OUTSIDE_BEFORE_A_PASS):
                     # A PULL REQUEST MERGED OR CLOSED WHILE THE JOB WAITED ENDS IT (#766). Measured
                     # on a deployment: the job parked on a rebase conflict, a person finished the
                     # work by hand and merged it, and `resume` ran the whole job again from
                     # `spec_validation` on a closed issue — a review-repair broke a gate, it parked
                     # again, and every action that ends a job refused it as delivered. Only a pass
-                    # AFTER this job's own first one asks: a card moved back to the queue after a
-                    # merge is a new job, and the box reads that one (`_already_delivered`).
+                    # AFTER one of this job's own named a pull request asks (`_job_pr` is empty
+                    # until then): a card moved back to the queue after a merge is a new job, and
+                    # the box reads that one (`_already_delivered`).
                     ended = await self._the_pr_ended_outside(params, self._job_pr)
                     if ended is not None:
                         return ended
