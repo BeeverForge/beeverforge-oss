@@ -199,6 +199,19 @@ MOCKS = [SEAL_CHECK, fits, gathered, told, told_merged, nobody_named, journalled
          merge_says_why, merge_now, mock_settle, mock_mark, mock_diagnose, mock_title, mock_refresh, mock_say]
 
 
+@pytest.fixture(autouse=True)
+def _a_fresh_forge():
+    """EVERY TEST STARTS FROM THE SAME FORGE (review of #834). The red-checks test leaves `_RED`
+    set on purpose — a resume sent back into the watch must park on them again — and the next test
+    in the same process then read every check as red, repaired instead of opening its gate, and
+    failed "the job never opened a merge gate" in whatever random order put it second (measured:
+    seeds 1, 3, 5 and 6 of 6 failed; `-p no:randomly` in file order passed)."""
+    _RUNS.clear(), _MERGES.clear(), _SAYS.clear()
+    _STATUS[0], _RED[0] = "open", False
+    yield
+    _RED[0] = False
+
+
 @pytest.fixture
 async def env():
     e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
