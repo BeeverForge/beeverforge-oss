@@ -6,6 +6,8 @@ THE CLAIMS:
   2. A map from an older generator, or one that names none, is stale; the same or a newer release
      is not.
   3. A refresh rewrites such a map even when the sources are unchanged.
+  4. A release candidate's version (`0.3.0-rc.1`) is read as its release, so a candidate does not
+     take its own map, or a newer one, for stale.
 """
 
 TEST = "tests/test_a_map_names_the_generator_that_wrote_it.py"
@@ -32,4 +34,8 @@ MUTATIONS = [
 
     ("a refresh leaves an older generator's map when the sources are unchanged",
      BUNDLE, "not generator_is_older(existing.manifest)\n                and ", ""),
+
+    ("a release candidate's version is read as no release",
+     STALENESS, '    for piece in version.strip().split("."):\n',
+     '    if "-" in version:\n        return None\n    for piece in version.strip().split("."):\n'),
 ]
