@@ -2618,6 +2618,8 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
     corpus = getattr(ctx, "corpus", None)
     requirements = list(getattr(corpus, "requirements", None) or ())
     promises = list(getattr(corpus, "promises", lambda: ())() or ()) if corpus is not None else []
+    # AN AGREEMENT A REVISION CARRIES IS STILL SAID (#488) — beside the promises, never one of them
+    carried = len(getattr(corpus, "carried_agreements", lambda: ())())
     if not available:
         log.warning("[%s] the product corpus is unreadable: %s", proj.name, str(health)[:400])
     # WHEN THE PRODUCT'S KNOWLEDGE WAS LAST BROUGHT UP TO DATE, AND HOW (#1004): the record every
@@ -2628,7 +2630,8 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
 
     refreshed = await asyncio.to_thread(knowledge.state, proj)
     return done(corpus_state(available=bool(available), requirements=len(requirements),
-                             promises=len(promises), language=getattr(proj, "language", None)),
+                             promises=len(promises), language=getattr(proj, "language", None),
+                             carried=carried),
                 project=proj.name, available=bool(available),
                 requirements=len(requirements), accepted=len(promises),
                 knowledge=refreshed,
@@ -2636,6 +2639,39 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
                 # checkout, and a client-safe sentence that discarded the diagnosis would trade
                 # one bad outcome for nobody able to fix the thing.
                 detail=str(health or ""), measured_on=_measured_on(by))
+
+
+async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
+    """What was filed for each requirement (#488) — the cards citing it, from the board, and how
+    many fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
+    with neither. COUNTS, NEVER THE BREAKDOWN'S SENTENCES: those were told to the conversation
+    that asked for the breakdown, and pasted onto the row they were hundreds of words nobody could
+    act on.
+
+    A board or a ledger that cannot be read costs its own column, never the list: the cards come
+    back as `None` (the page says they could not be read), the not-filed counts as none."""
+    import asyncio
+
+    from beeverforge.product import board, unfiled
+    from beeverforge.product.filed import filed_for
+
+    try:
+        left_out = await asyncio.to_thread(unfiled.open_fronts, proj)
+    except Exception:  # noqa: BLE001 — the list stands without it, and the log says why
+        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
+        left_out = {}
+    try:
+        tickets, error = await asyncio.to_thread(board.read_board, proj, limit=0)
+        if error and not tickets:
+            raise RuntimeError(error)
+        stages = await asyncio.to_thread(board.stages_for, proj, tickets) if tickets else {}
+    except Exception:  # the list stands without the cards, and the log says why
+        log.warning("the board of %s could not be read, so each requirement's cards are left "
+                    "out of the list", proj.name, exc_info=True)
+        tickets, stages = None, {}
+    counts = {n: len(fronts) for n, fronts in left_out.items()}
+    return (filed_for(tickets, stages, counts),
+            {"cards": None if tickets is None else [], "not_filed": 0})
 
 
 async def _product_requirements(*, project: str, by: Actor) -> Outcome:
@@ -2665,16 +2701,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
                        project=proj.name)
     corpus = ctx.corpus
-    # WHAT THE LAST BREAKDOWN OF EACH LEFT OUT (#564), read beside the corpus: the reply that said
-    # it was a toast, and the row went on looking like everything had been filed. A ledger that
-    # cannot be read costs this column, never the list.
-    from beeverforge.product import unfiled
-
-    try:
-        left_out = await asyncio.to_thread(unfiled.open_fronts, proj)
-    except Exception:  # noqa: BLE001 — the list stands without it, and the log says why
-        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
-        left_out = {}
+    filed, nothing_filed = await _filed_by_requirement(proj)
     # `came_from_the_code` IS THE SERVER'S VERDICT, sent so no surface derives its own (#182). It is
     # the predicate `ProductModule.accept` decides on — an entry a baseline pass read off the code
     # is accepted with NO work filed — and the page's confirm dialog says which of the two things
@@ -2685,7 +2712,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
-             "unfiled": left_out.get(r.number, [])}
+             "filed": filed.get(r.number, nothing_filed)}
             for r in sorted(corpus.requirements, key=lambda r: r.number)]
     return done(corpus.summary(), project=proj.name, requirements=rows,
                 accepted=len(corpus.promises()), observed=len(corpus.observed()),

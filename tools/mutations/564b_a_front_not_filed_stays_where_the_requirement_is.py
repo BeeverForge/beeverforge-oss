@@ -10,8 +10,9 @@ The claims, each a row:
      out, for that requirement alone — never a card that landed or the verdict that the
      requirement is already built;
   2. the breakdown on the worker keeps them, and a ledger that cannot take them costs no card;
-  3. the requirements read carries them, and a ledger that cannot be read costs that column only;
-  4. the page shows them on the row and reloads after a breakdown;
+  3. the requirements read carries how many there are (a count since #488), and a ledger that
+     cannot be read costs that column only;
+  4. the page shows the count on the row and reloads after a breakdown;
   5. nobody is chased about them.
 """
 
@@ -48,15 +49,14 @@ MUTATIONS = [
 
     # 3. carried by the read
     ("the requirements read drops what was left out", CATALOG,
-     '             "unfiled": left_out.get(r.number, [])}', '             "unfiled": []}'),
+     "    counts = {n: len(fronts) for n, fronts in left_out.items()}", "    counts = {}"),
     ("a ledger that cannot be read costs the whole list", CATALOG,
      "    except Exception:  # noqa: BLE001 — the list stands without it, and the log says why",
      "    except ArithmeticError:  # noqa: BLE001"),
 
     # 4. shown on the row
     ("the row shows nothing left out", PAGE,
-     "    const left=(Array.isArray(r.unfiled)?r.unfiled:[]).filter(Boolean);",
-     "    const left=[];"),
+     "  const left=Number(f.not_filed)||0;", "  const left=0;"),
     ("the page keeps the rows it had before the breakdown", PAGE,
      "  loadRequirements();   // what it left out is shown on the row", "  // what it left out"),
 

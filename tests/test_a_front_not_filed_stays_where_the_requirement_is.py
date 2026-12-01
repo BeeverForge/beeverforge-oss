@@ -10,8 +10,10 @@ THE RULE THIS FILE HOLDS:
      last breakdown left out — and nothing is kept for one that filed everything, found it all
      existing, or was told the requirement describes what is already built (#182);
   2. the breakdown on the worker keeps them, and a ledger that cannot take them costs no card;
-  3. the requirements read carries them, and a ledger that cannot be read costs that column only;
-  4. the page shows them on the requirement's row, with the retry, and reloads after a breakdown;
+  3. the requirements read carries how many there are — a count, never the sentences (#488) — and
+     a ledger that cannot be read costs that column only;
+  4. the page shows the count on the requirement's row, with the retry, and reloads after a
+     breakdown;
   5. nobody is chased about them: no reader of the product role's loops sees them.
 """
 
@@ -164,19 +166,21 @@ def _corpus_module():
 def _read(monkeypatch):
     from beeverforge.actions import catalog
     from beeverforge.actions.base import PRODUCT, Actor
+    from beeverforge.product import board
 
     monkeypatch.setattr(catalog, "_product_module",
                         lambda _n, **_k: (_corpus_module(), ACME, None))
+    monkeypatch.setattr(board, "read_board", lambda _p, **_k: ([], ""))
     out = asyncio.run(catalog._product_requirements(
         project="acme", by=Actor(id="ana", display="Ana", via="panel", admin=True,
                                  scopes=frozenset({PRODUCT}))))
-    return {r["number"]: r["unfiled"] for r in out.data["requirements"]}
+    return {r["number"]: r["filed"]["not_filed"] for r in out.data["requirements"]}
 
 
 def test_the_requirements_read_carries_what_each_breakdown_left_out(ledger, monkeypatch):
     unfiled.record(ACME, 66, _results(REFUSED), now=T0)
 
-    assert _read(monkeypatch) == {7: [], 66: [REFUSED]}
+    assert _read(monkeypatch) == {7: 0, 66: 1}
 
 
 def test_a_ledger_that_cannot_be_read_costs_that_column_only(monkeypatch, caplog):
@@ -185,7 +189,7 @@ def test_a_ledger_that_cannot_be_read_costs_that_column_only(monkeypatch, caplog
 
     monkeypatch.setattr(unfiled, "open_fronts", _down)
     with caplog.at_level(logging.WARNING):
-        assert _read(monkeypatch) == {7: [], 66: []}
+        assert _read(monkeypatch) == {7: 0, 66: 0}
     assert "could not be read" in caplog.text
 
 
@@ -193,23 +197,23 @@ def test_a_ledger_that_cannot_be_read_costs_that_column_only(monkeypatch, caplog
 
 def _painted(reqs) -> str:
     return run("nodes['#prodReqs']=node();nodes['#prodCount']=node();paintRequirements();"
-               "return nodes['#prodReqs'].innerHTML", "paintRequirements",
-               stubs=f"let _prod={{reqs:{json.dumps(reqs)},reqFindings:[]}};")
+               "return nodes['#prodReqs'].innerHTML", "paintRequirements", "reqStatusRules",
+               "reqFiledLine", stubs=f"let _prod={{reqs:{json.dumps(reqs)},reqFindings:[]}};")
 
 
-def _row(n=66, status="accepted", left=()):
-    return {"number": n, "title": f"req {n}", "status": status, "unfiled": list(left)}
+def _row(n=66, status="accepted", left=0):
+    return {"number": n, "title": f"req {n}", "status": status,
+            "filed": {"cards": [], "not_filed": left}}
 
 
 def test_the_row_says_what_was_not_filed_beside_the_retry():
-    html = _painted([_row(left=[REFUSED, OUT_OF_TIME])])
+    html = _painted([_row(left=2)])
 
-    assert "2 fronts were not filed by the last breakdown" in html, html
-    assert "Armazenamento" in html and "Exportação" in html and "Break down…" in html, html
+    assert "2 cards: 2 not filed — <b>Break down…</b> files what is missing." in html, html
 
 
 def test_a_row_with_nothing_left_out_says_nothing_of_it():
-    html = _painted([_row(left=[])])
+    html = _painted([_row(left=0)])
 
     assert "not filed" not in html, html
 

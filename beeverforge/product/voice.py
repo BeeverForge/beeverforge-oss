@@ -3051,6 +3051,19 @@ _CORPUS_STATE = {
     "en": ("On the product itself: **{n}** requirement{s} written down, **{promises}** counting "
            "as a promise."),
 }
+#: What follows the count when some of its promises are agreements CARRIED by a revision (#488): a
+#: person agreed a text, a renumbered draft replaced it, and the head said "0 counting as a
+#: promise" on the day of the yes. One such agreement, then several.
+_CORPUS_CARRIED_ONE = {
+    "pt-BR": (" Desses, **{carried}** é um acordo levado adiante por uma revisão que ainda espera "
+              "o seu sim."),
+    "en": " Of those, **{carried}** is an agreement carried by a revision awaiting its yes.",
+}
+_CORPUS_CARRIED_MANY = {
+    "pt-BR": (" Desses, **{carried}** são acordos levados adiante por revisões que ainda esperam "
+              "o seu sim."),
+    "en": " Of those, **{carried}** are agreements carried by revisions awaiting their yes.",
+}
 _CORPUS_EMPTY = {
     "pt-BR": "Sobre o produto em si, ainda não há nada escrito — é por onde eu começo.",
     "en": "On the product itself, nothing is written yet — that is where I start.",
@@ -3064,19 +3077,30 @@ _CORPUS_UNREADABLE = {
 
 
 def corpus_state(*, available: bool, requirements: int, promises: int,
-                 language: str | None = None) -> str:
+                 language: str | None = None, carried: int = 0) -> str:
     """The state of the written product, in the words of somebody who owns it.
 
     NUMBERS ONLY WHEN THEY WERE READ. An unreadable base answers with the limitation and not with
     a zero — "nada escrito" and "não consegui abrir" are opposite facts, and one of them would have
     a client believing their requirements are gone.
-    """
+
+    `carried` (#488) is how many agreements were carried by a revision that replaced the agreed
+    text (`Corpus.carried_agreements`): counted with the promises and said as what they are."""
     if not available:
         return _pick(_CORPUS_UNREADABLE, language)
     if not requirements:
         return _pick(_CORPUS_EMPTY, language)
     return _pick(_CORPUS_STATE, language).format(
-        n=requirements, s="s" if requirements != 1 else "", promises=promises)
+        n=requirements, s="s" if requirements != 1 else "",
+        promises=promises + carried) + _carried_said(carried, language)
+
+
+def _carried_said(carried: int, language: str | None) -> str:
+    """What follows the count when `carried` agreements ride on revisions (#488); "" for none."""
+    if carried <= 0:
+        return ""
+    said = _CORPUS_CARRIED_ONE if carried == 1 else _CORPUS_CARRIED_MANY
+    return _pick(said, language).format(carried=carried)
 
 
 def situation(readiness, *, requirements: int = 0, previous_backlog: int | None = None,

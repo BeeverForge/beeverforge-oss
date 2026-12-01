@@ -368,6 +368,17 @@ card of that project, and only for somebody who may read the board: a credential
 product area can ask about a card in words, not by pointing at it. The role's answer arrives
 whole when it is ready; it is not typed out word by word.
 
+**The Requirements tab says what each status allows.** A legend under the list says what each
+status means and what it allows: `proposed` and `observed` can be accepted or dropped, `accepted`
+can be broken down into cards, and `superseded` and `dropped` allow nothing — a row offers only
+the actions its status allows, and Ask on every one. Each requirement's row says what was filed for
+it as counts — "4 cards: #4 in progress, #5 queued, 2 not filed" — from the cards on the board that
+cite it and the fronts its last breakdown left out; the breakdown's own report stays in the
+conversation that asked for it. When a revision supersedes a requirement a person had accepted,
+the retired text keeps `(was accepted)` on its status line, and the head counts that agreement as
+carried by the revision awaiting its yes, rather than "0 counting as a promise". The revision
+is not a promise until somebody accepts it.
+
 The panel identifies people by token. Two shapes, and the difference is the whole point:
 
 ```bash
