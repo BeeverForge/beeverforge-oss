@@ -158,6 +158,11 @@ def test_the_declared_exemptions_still_exist():
 #: Every module-level dict that gets written by key, and what bounds it. A cache with no bound in
 #: a process that never restarts is a slow leak; a cache bounded "by nature" must say by what.
 _CACHES = {
+    # ADR-0052 D15 — the knowledge sources this process does not ask for a minute after one was down
+    ("beeverforge/product/knowledge_found.py", "_paused"):
+        "one per knowledge-source row kind (`knowledge_source.registry.SOURCES` and the add-ons "
+        "installed), and only the deployment's one switched-on kind is ever written — bounded by "
+        "the code, never by traffic",
     # #681 — each readiness check's last verdict, so the log says a change once, not every poll
     ("beeverforge/observability/health.py", "_LAST"):
         "one per check in `health.CHECKS` — the engine, the registry and the identity provider; "
