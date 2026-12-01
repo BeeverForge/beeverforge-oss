@@ -206,6 +206,14 @@ async def _what_ends_it_instead(client, project: str, issue: str) -> str:
     return ""
 
 
+#: WHERE A CARD MAY BE WHILE ITS JOB ENDS IN THE ENGINE ALONE (#766): delivered, closed, off the
+#: tracker, or in the backlog — left there, since no ending moves it and the poller picks up none
+#: of them — or back in TO-DO, where the poller WOULD pick it up again as a new job, so it is moved
+#: to the backlog through the door once the job has ended (review of #834, `_where_the_card_goes`).
+#: Nowhere else: a card the table refuses in any other place is refused as before.
+_LEFT_AS_IT_IS = frozenset({"delivered", "closed", "removed", "backlog", "todo"})
+
+
 def _the_door_does_not_take(seen, event) -> bool:
     """Whether the card was read and is somewhere `event` does not move it (#766).
 
@@ -218,7 +226,25 @@ def _the_door_does_not_take(seen, event) -> bool:
     none of these events for, so it still goes through the door, which refuses it."""
     from beeverforge.lifecycle.table import allowed
 
-    return allowed(seen.state, event, open_card=seen.open) is not None
+    return (getattr(seen.state, "value", "") in _LEFT_AS_IT_IS
+            and allowed(seen.state, event, open_card=seen.open) is not None)
+
+
+async def _where_the_card_goes(proj, issue: str, seen, *, by: Actor, tracker, board) -> str:
+    """What becomes of the card of a job just ended in the engine alone, said (#766). A card in
+    TO-DO is taken out of the queue through the door, as a person rearranging the columns
+    (`reordered`), so the poller does not start it again; any other is left where it is."""
+    if getattr(seen.state, "value", "") != "todo":
+        return _left_where_it_is(seen, issue)
+    from beeverforge.lifecycle import CardEvent
+
+    moved = await _through_the_door(proj, issue, CardEvent.REORDERED, by=by,
+                                    why="its job was ended", tracker=tracker, board=board)
+    if moved.refused or moved.failed:
+        why = moved.refused or "; ".join(moved.failed)
+        return (f"Its card is still in TO-DO, where it would be picked up again as a new job "
+                f"({why}) — move it to the backlog.")
+    return "Its card was in TO-DO and is now in the backlog, so it is not picked up again."
 
 
 def _left_where_it_is(seen, issue: str) -> str:
@@ -272,7 +298,8 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
         if not ended.ok:
             return ended
         return Outcome(ok=True, data=ended.data, code=ended.code,
-                       message=f"{ended.message} {_left_where_it_is(seen, issue)}")
+                       message=f"{ended.message} " + await _where_the_card_goes(
+                           proj, issue, seen, by=by, tracker=tracker, board=board))
     said: dict[str, Outcome] = {}
 
     async def signal() -> Outcome:
@@ -1479,7 +1506,17 @@ async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> 
     seen = await asyncio.to_thread(Ports(proj, tracker=tracker, board=board).seen, issue)
     if _the_door_does_not_take(seen, CardEvent.DISCARDED):
         refusal = await answer()
-        return refusal or discarded(_left_where_it_is(seen, issue))
+        if refusal:
+            return refusal
+        left = await _where_the_card_goes(proj, issue, seen, by=by, tracker=tracker, board=board)
+        if getattr(seen.state, "value", "") == "delivered":
+            # A DELIVERED CARD'S PULL REQUEST MAY BE THE ONE THAT MERGED (review of #834): the
+            # answer says the job ended, and claims no close of a pull request it did not read
+            return done(f"#{issue}: {by}'s discard ended the job waiting at its merge gate — the "
+                        f"floor is free. {left}", project=project, issue=issue, answer="discard",
+                        pr_url=(gate.get("it") or {}).get("pr_url"), by=str(by),
+                        reason=reason[:280], freed=True)
+        return discarded(left)
     moved = await _through_the_door(proj, issue, CardEvent.DISCARDED, by=by, why=reason[:280],
                                     act=answer, tracker=tracker, board=board)
     return _refusal_of(moved) or _after_the_door(moved, discarded())
@@ -1584,7 +1621,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
         worker, told = _what_the_worker_hears(described, now=_now())
         return done(
             f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
-            f"{_left_where_it_is(seen, issue)}",
+            + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board),
             project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=False,
             worker=worker)
     moved = await _through_the_door(found, issue, CardEvent.STOPPED, by=by, why=why,

@@ -177,8 +177,8 @@ async def told_merged(inp) -> bool:
 
 
 @activity.defn(name="pr_ended_by")
-async def nobody_named(inp: MergeCheckInput) -> str:
-    return ""
+async def nobody_named(inp: MergeCheckInput) -> dict:
+    return {"who": "", "by_the_factory": None}
 
 
 @activity.defn(name="record_outcome")

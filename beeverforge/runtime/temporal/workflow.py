@@ -1855,24 +1855,31 @@ class JobWorkflow:
         status = status or await self._pr_status(params, pr_url)
         if status not in ("merged", "closed"):
             return None
-        who = ""
+        said: dict = {}
         try:
-            who = await workflow.execute_activity(
+            said = await workflow.execute_activity(
                 pr_ended_by, MergeCheckInput(project=params.project, pr_url=pr_url),
-                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE)
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE) or {}
         except Exception:  # noqa: BLE001 — a name is a courtesy; the ending does not wait on it
             workflow.logger.info("#%s: who ended %s could not be read", params.issue, pr_url)
-        by = f" by {who}" if who else " by a person the forge does not name"
+        who = str(said.get("who") or "")
+        mine = said.get("by_the_factory")
+        by = f" by {who}" if who else " by an account the forge does not name"
+        # OUTSIDE THE JOB ONLY WHEN IT WAS (review of #834): the factory's own account lands an
+        # auto-merge armed earlier, and an account nobody can place is said as neither
+        if mine is True:
+            by += ", the factory's own account (an auto-merge armed earlier),"
+        when = ", outside this job," if mine is False else " while the job waited,"
         if status == "merged":
-            note = (f"{pr_url} was merged{by}, outside this job, so the job ended here: nothing "
-                    f"is rebased, repaired or reviewed again on a pull request already merged, "
-                    f"and its lane is free.")
+            note = (f"{pr_url} was merged{by}{when} so the job ended here: nothing is rebased, "
+                    f"repaired or reviewed again on a pull request already merged, and its lane "
+                    f"is free.")
             await self._settle(params, JobState.DONE, note)
             return RunResult(ticket_id=params.issue, state=JobState.MERGED, pr_url=pr_url,
                              note=note)
-        note = (f"{pr_url} was closed without merging{by}, outside this job, so the job ended "
-                f"here and its lane is free. Nothing was delivered: the card goes back to the "
-                f"backlog, and the branch and its commits are untouched.")
+        note = (f"{pr_url} was closed without merging{by}{when} so the job ended here and its "
+                f"lane is free. Nothing was delivered: the card goes back to the backlog, and the "
+                f"branch and its commits are untouched.")
         await self._settle(params, JobState.SKIPPED, note)
         return RunResult(ticket_id=params.issue, state=JobState.SKIPPED, pr_url=pr_url, note=note)
 

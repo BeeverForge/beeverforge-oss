@@ -96,8 +96,9 @@ async def forge_status(inp: MergeCheckInput) -> str:
 
 
 @activity.defn(name="pr_ended_by")
-async def forge_ended_by(inp: MergeCheckInput) -> str:
-    return FORGE.get("by", "")
+async def forge_ended_by(inp: MergeCheckInput) -> dict:
+    mine = {"yes": True, "no": False}.get(FORGE.get("mine", "no"))
+    return {"who": FORGE.get("by", ""), "by_the_factory": mine}
 
 
 @activity.defn(name="settle_ticket")
@@ -209,6 +210,27 @@ async def test_a_resume_after_the_pull_request_merged_outside_ends_the_job(env):
     [(state, note)] = [s for s in SETTLED if s[0] == JobState.DONE.value]
     assert PR in note and "hermes" in note and "merged" in note, note
     assert (await h.describe()).status == WorkflowExecutionStatus.COMPLETED
+
+
+@pytest.mark.parametrize(("mine", "said", "unsaid"), [
+    ("yes", "the factory's own account", "outside this job"),
+    ("unknown", "while the job waited", "outside this job"),
+    ("no", "outside this job", "the factory's own account"),
+])
+async def test_the_merged_note_says_outside_the_job_only_when_it_was(env, mine, said, unsaid):
+    """An auto-merge armed earlier lands under the factory's own account: that merge is not one
+    made outside the job, and an account nobody can place is said as neither (review of #834)."""
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
+                      activities=[conflict_naming_its_pr_then_a_gate, *QUIET]):
+        h = await _start(env)
+        await _parked_on(h, env, "cannot be auto-rebased")
+        FORGE.update(status="merged", by="beever[bot]", mine=mine)
+        await h.signal(JobWorkflow.act_on_impediment, args=["resume"])
+        result = await h.result()
+
+    assert result.state == JobState.MERGED
+    assert "beever[bot]" in result.note and said in result.note, result.note
+    assert unsaid not in result.note, result.note
 
 
 async def test_a_resume_after_the_pull_request_was_closed_outside_ends_the_job(env):

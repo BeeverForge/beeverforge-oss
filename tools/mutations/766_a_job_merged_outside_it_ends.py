@@ -38,9 +38,20 @@ _HOLD = HOLD + "::"
 REBASED = _HOLD + "test_a_hold_after_the_rebase_names_the_pull_request"
 MERGED_BY = _HOLD + "test_github_names_who_merged_a_pull_request"
 
+AZURE = "beeverforge/adapters/forge/azure_devops.py"
+ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+TABLE = "beeverforge/lifecycle/table.py"
+BOT_NOTE = _WF + "test_the_merged_note_says_outside_the_job_only_when_it_was"
+AZURE_BY = ("tests/test_a_hold_at_the_merge_names_its_pull_request.py::"
+            "test_azure_devops_names_who_completed_or_abandoned_a_pull_request")
+FACTORY = ("tests/test_a_hold_at_the_merge_names_its_pull_request.py::"
+           "test_the_activity_says_whether_the_factory_merged_it")
+SETTLED_IN_DONE = "tests/test_a_skipped_job_leaves_a_delivered_card_in_done.py"
 _END = "tests/test_a_person_can_always_end_a_job.py::"
 ENDS = _END + "test_the_action_for_where_the_job_waits_ends_it"
 NAMES_STOP = _END + "test_skip_on_a_running_job_names_stop"
+NO_LOOP = _END + "test_no_refusal_names_an_action_that_refuses_in_turn"
+ONLY_THOSE = _END + "test_only_the_places_766_is_about_end_a_job_without_the_door"
 UNREAD = ("tests/test_a_parked_job_whose_card_left_the_board_can_be_skipped.py::"
           "test_a_card_that_cannot_be_read_is_not_taken_for_one_that_left")
 
@@ -64,8 +75,20 @@ MUTATIONS = [
      "            pass\n", MERGED),
 
     ("the note does not say who merged the pull request", WORKFLOW,
-     '        by = f" by {who}" if who else " by a person the forge does not name"\n',
+     '        by = f" by {who}" if who else " by an account the forge does not name"\n',
      '        by = ""\n', MERGED),
+
+    ("the factory's own auto-merge is said to be a merge made outside the job", WORKFLOW,
+     '        when = ", outside this job," if mine is False else " while the job waited,"\n',
+     '        when = ", outside this job,"\n', BOT_NOTE),
+
+    ("the note no longer says the merge was the factory's own account", WORKFLOW,
+     "        if mine is True:\n", "        if False:\n", BOT_NOTE),
+
+    ("the activity never says whether the factory's account merged it", ACTIVITIES,
+     '    return {"who": who, "by_the_factory": (who.lower() == login) if who and login else '
+     'None}',
+     '    return {"who": who, "by_the_factory": None}', FACTORY),
 
     ("a pull request closed during the merge watch parks the job for a person again", WORKFLOW,
      "                if workflow.patched(_A_CLOSE_ENDS_THE_WATCH):\n",
@@ -80,6 +103,14 @@ MUTATIONS = [
      'human",\n                    JobState.ON_HOLD, branch=branch, pr_url=pr,\n',
      '                    f"PR {pr} rebased onto {base} but validations then failed — needs a '
      'human",\n                    JobState.ON_HOLD, branch=branch,\n', REBASED),
+
+    ("Azure DevOps never says who completed or abandoned a pull request", AZURE,
+     '        return str(who.get("displayName") or who.get("uniqueName") or "")\n',
+     '        return ""\n', AZURE_BY),
+
+    ("Azure DevOps names whoever last touched an active pull request", AZURE,
+     '        if str(data.get("status") or "").lower() not in ("completed", "abandoned"):\n',
+     "        if False:\n", AZURE_BY),
 
     ("GitHub never says who merged a pull request", GITHUB,
      '        return str(((data or {}).get("mergedBy") or {}).get("login") or "")\n',
@@ -101,15 +132,41 @@ MUTATIONS = [
     # A card that could not be read has no place (`state` None), and the table refuses none of
     # these events there, so it goes through the door without a guard of its own — the cut of
     # one survived (2026-12-01), and the guard was removed as dead. #46's own test still holds it:
+    ("a card back in TO-DO is left there, where the poller picks it up as a new job", CATALOG,
+     '    if getattr(seen.state, "value", "") != "todo":\n        return _left_where_it_is(seen, '
+     'issue)\n',
+     '    if True:\n        return _left_where_it_is(seen, issue)\n', ENDS),
+
+    ("the engine-only ending reaches every place the table refuses, not only #766's", CATALOG,
+     '    return (getattr(seen.state, "value", "") in _LEFT_AS_IT_IS\n',
+     "    return (True\n", ONLY_THOSE),
+
+    ("a stop that ends the job without the door leaves its journal one event short", CATALOG,
+     "        await asyncio.to_thread(_journal_the_stop, found, issue, by=by, why=why)\n",
+     "", ENDS),
+
+    ("a discard under a delivered card claims a close of a pull request that may have merged",
+     CATALOG,
+     '        if getattr(seen.state, "value", "") == "delivered":\n', "        if False:\n", ENDS),
+
+    ("a skip settled on a delivered card moves it out of Done", TABLE,
+     "    CardEvent.SKIPPED: frozenset({State.RUNNING, State.WAITING_ON_A_PERSON}),\n",
+     "    CardEvent.SKIPPED: frozenset({State.RUNNING, State.WAITING_ON_A_PERSON, "
+     "State.DELIVERED}),\n", SETTLED_IN_DONE),
+
     ("a card that could not be read is taken for one the door would not move", CATALOG,
-     "    return allowed(seen.state, event, open_card=seen.open) is not None\n",
-     "    return True\n", UNREAD),
+     "            and allowed(seen.state, event, open_card=seen.open) is not None)\n",
+     "            or True)\n", UNREAD),
 
     ("the ending no longer says where the card was left", CATALOG,
      '    return f"Its card is {where}, and was left there."\n',
      '    return ""\n', ENDS),
 
     # ── 3. a refusal names what works ─────────────────────────────────────────────────────────
+    ("a parked job's refusal sends a person to `discard`, which refuses in turn", CATALOG,
+     '    "awaiting_action": ("a person\'s decision", "resume` or `skip"),',
+     '    "awaiting_action": ("a person\'s decision", "resume`, `skip` or `discard"),', NO_LOOP),
+
     ("skip on a running job says only that there is nothing to skip", CATALOG,
      'if action == "skip" and isinstance(exc, tv.NotParked) else "")',
      'if False else "")', NAMES_STOP),
