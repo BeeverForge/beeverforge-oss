@@ -686,6 +686,24 @@ class GitHubForge(ForgeAdapter):
             return "closed"
         return "open"
 
+    def pr_ended_by(self, *, pr: str) -> str:
+        """The login of whoever merged `pr`, or `""` — not merged, or not readable (#766).
+
+        NOT ON THE PORT, ASKED THROUGH `getattr` like `pr_events`: it only NAMES the person in the
+        note a job leaves when its pull request was merged outside it, and a forge that cannot say
+        leaves the note without a name rather than failing the ending. GitHub has no field for who
+        closed one without merging, so a close is answered `""` here."""
+        import json as _json
+
+        p = self._gh(["pr", "view", pr, "--repo", self.repo, "--json", "mergedBy"])
+        if p.returncode != 0:
+            return ""
+        try:
+            data = _json.loads(p.stdout or "{}")
+        except ValueError:
+            return ""
+        return str(((data or {}).get("mergedBy") or {}).get("login") or "")
+
     def mergeable_state(self, *, pr: str) -> str:
         """The PR's mergeability, so the merge-watch can KEEP IT FRESH instead of waiting on a
         merge that will never fire. GitHub's mergeStateStatus, lowercased: 'clean' (ready to

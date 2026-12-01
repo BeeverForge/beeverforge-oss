@@ -31,8 +31,14 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from beeverforge.contracts import JobState, RunResult
-from beeverforge.contracts.checks import CiDecision
-from beeverforge.runtime.temporal.io import HoldSyncInput, JobParams, MergeCheckInput, RunJobInput
+from beeverforge.contracts.checks import REPAIR, CiDecision
+from beeverforge.runtime.temporal.io import (
+    CiRepairInput,
+    HoldSyncInput,
+    JobParams,
+    MergeCheckInput,
+    RunJobInput,
+)
 from beeverforge.runtime.temporal.workflow import JobWorkflow
 
 TQ = "test-resume-into-merge"
@@ -81,10 +87,22 @@ async def blocked(inp: MergeCheckInput) -> str:
     return "blocked"
 
 
+#: whether the checks are red past every repair — a park in the watch that is NOT a merge refusal.
+_RED = [False]
+
+
 @activity.defn(name="read_ci_checks")
 async def ci_pending(inp: MergeCheckInput) -> CiDecision:
     """What a job started on this code reads (#184) — `check_ci_status` is replay-only now."""
+    if _RED[0]:
+        return CiDecision(verdict="failure", action=REPAIR, checks=["test"], evidence="red")
     return CiDecision(verdict="pending")
+
+
+@activity.defn(name="repair_ci")
+async def repair_changes_nothing(inp: CiRepairInput) -> RunResult:
+    """A repair pass that leaves the checks red, so the watch runs out of passes and parks."""
+    return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url=inp.pr_url)
 
 
 @activity.defn(name="merge_pr_saying_why")
@@ -134,8 +152,8 @@ async def mock_say(inp) -> None:
     return None
 
 
-MOCKS = [SEAL_CHECK, mock_run_job, never_merges, blocked, ci_pending, merge_says_why, merge_now,
-         mock_settle, mock_mark, mock_diagnose, mock_title, mock_refresh, mock_say]
+MOCKS = [SEAL_CHECK, mock_run_job, never_merges, blocked, ci_pending, repair_changes_nothing,
+         merge_says_why, merge_now, mock_settle, mock_mark, mock_diagnose, mock_title, mock_refresh, mock_say]
 
 
 @pytest.fixture
@@ -277,15 +295,16 @@ async def test_a_SECOND_park_that_is_not_a_merge_refusal_goes_back_to_the_agent(
     """THE FLAG IS CONSUMED, and this is the case that can tell.
 
     Refused once and resumed, the job is back in the merge watch. What parks it the second time is
-    not a refusal — the pull request was closed while nobody was looking, so there is nothing left
-    to merge and the next resume is meant to be a fresh attempt. A re-entry flag left set sends
-    that resume back into a watch on a closed pull request, which parks again, which resumes
-    again: a person answering `resume` for ever on a job that can only move by running.
+    not a refusal — its checks went red past every repair pass while nobody was looking, so the
+    next resume is meant to be a fresh attempt. A re-entry flag left set sends that resume back
+    into the same watch, which parks again, which resumes again: a person answering `resume` for
+    ever on a job that can only move by running. (A pull request CLOSED meanwhile was this case
+    until #766; a close now ends the job, `test_a_job_whose_pull_request_was_merged_outside_it_ends`.)
 
     It is the mutation `pr_again = resume_into_merge` — a cut every other test in this file
     survives, because none of them park twice."""
     _RUNS.clear(), _MERGES.clear(), _SAYS.clear()
-    _STATUS[0] = "open"
+    _STATUS[0], _RED[0] = "open", False
     _SAYS.append("refused")
 
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=MOCKS):
@@ -294,15 +313,16 @@ async def test_a_SECOND_park_that_is_not_a_merge_refusal_goes_back_to_the_agent(
         await answer_merge_gate(h, "merge", "", "a-person")
         await _wait_for_park(h, env)
 
-        _STATUS[0] = "closed"                       # somebody closed it while it was parked
+        _RED[0] = True                              # its checks went red while it was parked
         await h.signal(JobWorkflow.act_on_impediment, args=["resume", ""])
         for _ in range(60):
             parked = await h.query(JobWorkflow.awaiting_action)
-            if parked and "closed" in (parked.get("note") or ""):
+            if parked and "CI still failing" in (parked.get("note") or ""):
                 break
-            await env.sleep(timedelta(seconds=1))
+            await env.sleep(timedelta(minutes=1))
         else:
-            raise AssertionError("the watch never noticed the pull request had been closed")
+            raise AssertionError("the watch never parked on the checks it could not repair")
+        _RED[0] = False
 
         await h.signal(JobWorkflow.act_on_impediment, args=["resume", ""])
         result = await h.result()

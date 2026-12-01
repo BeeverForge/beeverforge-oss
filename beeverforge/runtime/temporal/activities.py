@@ -2400,6 +2400,23 @@ async def check_pr_status(inp: MergeCheckInput) -> str:
 
 
 @activity.defn
+async def pr_ended_by(inp: MergeCheckInput) -> str:
+    """Read-only: who merged (or closed) the pull request, as its forge names them — `""` when the
+    forge cannot say (#766). It names the person in the note a job leaves when its pull request
+    was merged or closed outside it; a forge row without the read, or one that fails, leaves the
+    note without a name and never fails the ending."""
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    ask = getattr(forge, "pr_ended_by", None)
+    if not callable(ask):
+        return ""
+    try:
+        return str(await asyncio.to_thread(lambda: ask(pr=inp.pr_url)) or "")
+    except Exception as exc:  # noqa: BLE001 — a name is a courtesy, never the ending's condition
+        activity.logger.info("who ended %s is not known: %s", inp.pr_url, str(exc)[:160])
+        return ""
+
+
+@activity.defn
 async def purge_expired_records() -> str:
     """Delete what the metrics store holds past its period, from the file and not only from the
     reads (#201): conversation messages kept under ADR-0024, invitations, staged suggestions.

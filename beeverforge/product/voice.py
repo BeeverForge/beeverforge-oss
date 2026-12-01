@@ -5178,12 +5178,18 @@ def card_refused(event: str, *, state: str, ref: str, language: str | None = Non
     """Why `event` may not happen to card `ref` while it is in `state` — `""` when no board places
     it. `column` is where the card sits AS ITS BOARD CALLS IT (#502): a card waiting in the queue
     is in the board's `A Fazer`, and the platform's `TO-DO` names nothing the requester can find."""
+    return _pick(_CARD_REFUSED, language).format(
+        ref=ref_label(ref), where=card_where(state, language=language, column=column),
+        done=_pick(_CARD_DONE_TO, language).get(event, event))
+
+
+def card_where(state: str, *, language: str | None = None, column: str = "") -> str:
+    """Where a card in `state` is, as the door's refusal says it — and as an action that ended a
+    job without moving its card says where it left it (#766). `column` as in `card_refused`."""
     where = _pick(_CARD_WHERE, language).get(state, state)
     if state == "todo":
         where = where.format(queue=column_said(column, "todo"))
-    return _pick(_CARD_REFUSED, language).format(
-        ref=ref_label(ref), where=where,
-        done=_pick(_CARD_DONE_TO, language).get(event, event))
+    return where
 
 
 def card_raced(*, ref: str, language: str | None = None) -> str:

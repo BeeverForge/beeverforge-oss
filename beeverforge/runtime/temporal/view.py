@@ -1831,6 +1831,12 @@ def gate_cannot_hear(gate: dict) -> str:
     return ""
 
 
+class NotParked(RuntimeError):
+    """`act_job`'s refusal of a job no person's `resume` or `skip` can answer: it runs, waits at
+    another gate, or has ended (#766). Its own type, apart from the refusals of a park that asks a
+    question, so a caller names what ends such a job instead — and only for this one."""
+
+
 @_a_write
 async def act_job(client: Client, project: str, issue: str, *, action: str,
                   choice: str = "") -> None:
@@ -1844,7 +1850,7 @@ async def act_job(client: Client, project: str, issue: str, *, action: str,
     handle = job_handle(client, project, issue)
     parked = await handle.query(JobWorkflow.awaiting_action)
     if not parked:
-        raise RuntimeError("job is not parked (no impediment/pause awaiting an action)")
+        raise NotParked("job is not parked (no impediment/pause awaiting an action)")
     # A PARK THAT ASKS A QUESTION IS NOT RESUMED BLINDLY (#24 item 1). The workflow only injects
     # the picked option when one arrives; a bare resume on a decision park used to be ACCEPTED,
     # run a whole agent pass, and re-park on the same question — the platform reporting it acted
