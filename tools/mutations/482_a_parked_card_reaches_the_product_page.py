@@ -25,6 +25,11 @@ test node that holds it, so a softened check makes exactly its own cut survive:
   - O1-O4. The role's board section: the parked mark, the line when it could not be read, and the
     module handing the role its parked cards; the terminal's `product pending` under a parked
     card.
+  - V1-V9. The maintainers' review of PR #837: the role reads a parked card with the briefing on
+    (the default mode), or that it could not be read; the card view and the read-only drawer say
+    what the viewer may do and link to the card on the product page; the parked read is tied to the
+    engine's own job rows; one turn reads the engine and each thread once; a park sent back to work
+    is no step of the requester's loop; `product pending` prints a parked card's ref once.
 """
 
 TEST = "tests/test_a_parked_card_reaches_the_product_page.py"
@@ -41,6 +46,9 @@ ROLE = "beeverforge/product/role.py"
 PANEL = "beeverforge/api/panel.html"
 AGENDA = "beeverforge/product/agenda.py"
 CLI = "beeverforge/cli.py"
+VOICE = "beeverforge/product/voice.py"
+VIEW = "beeverforge/runtime/temporal/view.py"
+READING = "beeverforge/lifecycle/reading.py"
 
 LIVE_ONLY = _node("test_only_a_live_on_hold_job_of_this_project_is_parked")
 ADMIN_OR_CLIENT = _node("test_a_parked_card_read_as_a_client_or_admin_never_carries_the_triage")
@@ -113,8 +121,8 @@ MUTATIONS = [
      '        self._parked_register = ""\n',
      ENGINEER_IN_PRIVATE),
     ("D8 the role's read never asks for the diagnosis, even an engineer's in private", MODULE,
-     '    role.parked = _parked_for_the_role(project, diagnosed=role.parked_register == ENGINEER)\n',
-     '    role.parked = _parked_for_the_role(project, diagnosed=False)\n',
+     '    diagnosed = role.parked_register == ENGINEER\n',
+     '    diagnosed = False\n',
      ENGINEER_IN_PRIVATE),
 
     # ── B: the panel ──────────────────────────────────────────────────────────────────────────
@@ -188,11 +196,49 @@ MUTATIONS = [
      '        return []\n',
      _node("test_the_roles_board_says_when_parked_could_not_be_read")),
     ("O3 the module builds the role without the parked cards", MODULE,
-     '    role.parked = _parked_for_the_role(project, diagnosed=role.parked_register == ENGINEER)\n',
+     '    role.parked = read[diagnosed]\n',
      '',
      _node("test_the_module_hands_the_role_its_parked_cards")),
     ("O4 `beeverforge product pending` prints an empty token under a parked card", CLI,
      '    under = row.get("token") or row.get("means") or ""\n',
      '    under = row.get("token") or " "\n',
      _node("test_product_pending_in_a_terminal_prints_what_the_stop_means_not_an_empty_token")),
+
+    # ── V: the maintainers' review of PR #837 ─────────────────────────────────────────────────
+    ("V1 with the briefing on, the role's prompt drops the parked cards", ROLE,
+     '            briefing += self._parked_briefed()\n',
+     '            pass\n',
+     _node("test_with_the_briefing_on_the_role_reads_a_parked_card_as_parked")),
+    ("V2 with the briefing on, the role is not told the parked cards could not be read", ROLE,
+     '            return ["", *self._parked_unread()] if self.parked is None else []\n',
+     '            return []\n',
+     _node("test_with_the_briefing_on_the_role_says_when_parked_could_not_be_read")),
+    ("V3 the card view tells a product admin nothing of where they act on a parked card", MODULE,
+     '                "may": parked_said("may_here", ref=number, language=lang),\n',
+     '',
+     _node("test_the_card_view_says_what_each_viewer_may_do_about_a_parked_card")),
+    ("V4 the read-only drawer drops what the viewer may do", PANEL,
+     '  return `${p.may?`<p data-parked-may>',
+     '  return `${false?`<p data-parked-may>',
+     _node("test_the_read_only_drawer_says_what_the_viewer_may_do_and_links_to_the_card")),
+    ("V5 the read-only drawer links nowhere", PANEL,
+     '<a data-parked-open href="${href}">',
+     '<a data-parked-open href="#">',
+     _node("test_the_read_only_drawer_says_what_the_viewer_may_do_and_links_to_the_card")),
+    ("V6 the engine's job row renames the card's field the parked read reads", VIEW,
+     '        "issue": issue,\n',
+     '        "card": issue,\n',
+     _node("test_the_parked_read_reads_the_engines_own_job_rows")),
+    ("V7 every build of the role in one turn reads the engine and the threads again", MODULE,
+     '    if diagnosed not in read:\n',
+     '    if True:\n',
+     _node("test_one_turn_reads_each_parked_cards_thread_once_and_the_pages_read_none")),
+    ("V8 a park sent back to work reads as the requester's \"adjusting\"", READING,
+     '    if event == "resumed" and facts.get("gate") == "park":\n',
+     '    if False:\n',
+     _node("test_a_parks_resume_goes_through_the_doors_rows_and_is_no_step_of_the_requesters_loop")),
+    ("V9 `beeverforge product pending` prints a parked card's ref twice", CLI,
+     '    if ref and text.startswith(ref) and text[len(ref):len(ref) + 1] in (" ", ":"):\n',
+     '    if False:\n',
+     _node("test_product_pending_in_a_terminal_prints_the_cards_ref_once")),
 ]

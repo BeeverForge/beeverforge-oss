@@ -6018,12 +6018,20 @@ async function boardReadCard(ref){
   const out=await act("product_board",{project:_bd.project,card:r}).catch(()=>null);
   drawer.innerHTML=boardReadPaint((out&&out.ok&&out.data&&out.data.card)||{ref:r,readable:false});
 }
+// WHAT THIS VIEWER MAY DO ABOUT A PARKED CARD, AND WHERE (#482): the server's sentence in their
+// register (`ProductModule.parked_view`'s `may`), and a link to the card on the product page —
+// where a product admin answers it — never a control of its own here.
+function boardReadParkedMay(c){
+  const p=c.parked||{};
+  const href=`/p/${encodeURIComponent(_bd.project)}/card/${encodeURIComponent(c.ref)}`;
+  return `${p.may?`<p data-parked-may>${esc(p.may)}</p>`:""}<p><a data-parked-open href="${href}">${esc(p.open||"Open it on the product page")}</a></p>`;
+}
 function boardReadPaint(c){
   const head=`<header><span class="ref">${esc(c.ref)}</span>
     <button class="x" onclick="boardCloseCard()" aria-label="Close">✕</button></header>`;
   if(!c.readable)return `${head}<div class="inner"><div class="dark"><div class="d"></div>
     <h3>This card could not be read</h3><p>The tracker refused or does not hold <code>${esc(c.ref)}</code>.</p></div></div>`;
-  const parked=c.parked&&c.parked.line?`<div class="cm" data-parked><div class="md">${esc(c.parked.line)}</div></div>`:"";
+  const parked=c.parked&&c.parked.line?`<div class="cm" data-parked><div class="md">${esc(c.parked.line)}${boardReadParkedMay(c)}</div></div>`:"";
   return `${head}<div class="inner"><h3>${esc(c.title||"")}</h3>
     <div class="sechead">${esc(c.column||"")}${c.state==="closed"?" · closed":""}</div>${parked}
     <div><div class="sechead">Description</div>

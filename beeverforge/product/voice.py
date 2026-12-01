@@ -4443,6 +4443,18 @@ _PARKED_SAID = {
         "pt-BR": ("O que precisa de você: mande-o de volta com uma instrução para a próxima "
                   "tentativa."),
         "en": "What is needed from you: send it back with an instruction for the next attempt."},
+    # WHAT THIS VIEWER MAY DO ABOUT IT, AND WHERE (the read-only board's drawer, #482): a product
+    # admin acts on the card on the product page; anybody else is told whom to ask
+    "may_here": {
+        "pt-BR": "Você faz isso no {ref}, na página do produto.",
+        "en": "You can do that from {ref} on the product page."},
+    "may_ask": {
+        "pt-BR": ("O que você pode fazer: pedir a {names} — quem pode mandá-lo de volta ao "
+                  "trabalho no {ref}, na página do produto."),
+        "en": ("What you can do: ask {names}, who can send it back to work from {ref} on the "
+               "product page.")},
+    "open": {"pt-BR": "Abrir o {ref} na página do produto",
+             "en": "Open {ref} on the product page"},
     "not_yours": {
         "pt-BR": ("só alguém com permissão para aprovar pode mandar o {ref} de volta ou "
                   "estreitá-lo enquanto o trabalho dele está parado. Nada mudou — peça a "

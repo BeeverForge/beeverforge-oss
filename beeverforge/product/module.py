@@ -1001,14 +1001,23 @@ def _parked_for_the_role(project, *, diagnosed: bool) -> dict[str, str] | None:
     return None if found is None else {ref: p.recommendation for ref, p in found.items()}
 
 
-def _hand_the_role_its_parked(role, project, *, register: str) -> None:
+def _hand_the_role_its_parked(role, module, *, register: str) -> None:
     """The role's parked cards (#482), SAID IN THE TURN'S REGISTER (ADR-0052 D10): the tech-lead's
     recommendation is read for an engineer in private alone; a turn nobody's register is known for
-    is a client's."""
+    is a client's.
+
+    READ ONCE PER MODULE, which is once per turn (`_the_read_model`'s rule): the role is built more
+    than once inside one, and each build read the engine's list and every parked card's thread
+    again — the tracker's quota (#478). Kept by whether the diagnosis was read, so a turn's two
+    registers never share a map."""
     from beeverforge.product.speaker import CLIENT, ENGINEER
 
     role.parked_register = register or CLIENT
-    role.parked = _parked_for_the_role(project, diagnosed=role.parked_register == ENGINEER)
+    diagnosed = role.parked_register == ENGINEER
+    read = vars(module).setdefault("_parked_read", {})
+    if diagnosed not in read:
+        read[diagnosed] = _parked_for_the_role(module.project, diagnosed=diagnosed)
+    role.parked = read[diagnosed]
 
 
 def may_act(project, user_id: str, *, via: str = "api") -> bool:
@@ -1930,8 +1939,7 @@ class ProductModule:
                                    if _may_search(self) else None))
         # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
         # progress"
-        _hand_the_role_its_parked(role, self.project,
-                                  register=getattr(self, "_parked_register", ""))
+        _hand_the_role_its_parked(role, self, register=getattr(self, "_parked_register", ""))
         return role
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
@@ -6302,14 +6310,20 @@ class ProductModule:
 
         number = canonical_ref(number)
         lang = getattr(self.project, "language", None)
+        # WHERE THEY ARE ANSWERED (#482): the read-only board's drawer says it, and links there
+        where = {"open": parked_said("open", ref=number, language=lang)}
         if not self.may_resume_parked(actor, vouched=vouched):
-            return {"offered": False, "note": parked_said("not_yours", ref=number, language=lang,
-                                                          approvers=approvers_of(self.project))}
+            approvers = approvers_of(self.project)
+            return {**where, "offered": False,
+                    "note": parked_said("not_yours", ref=number, language=lang,
+                                        approvers=approvers),
+                    "may": parked_said("may_ask", ref=number, language=lang, approvers=approvers)}
         if asks:
-            return {"offered": False, "note": parked_said("decision", ref=number, options=asks,
-                                                          language=lang)}
+            note = parked_said("decision", ref=number, options=asks, language=lang)
+            return {**where, "offered": False, "note": note, "may": note}
         body = self._card_body(number) or ""
-        return {"offered": True,
+        return {**where, "offered": True,
+                "may": parked_said("may_here", ref=number, language=lang),
                 "corrects": filed_by_the_product_role(body) in _WHAT_WAS_ASKED,
                 "criteria": [c.text for c in parse_ticket_body(id="", title="", body=body,
                                                                repo="").acceptance_criteria],

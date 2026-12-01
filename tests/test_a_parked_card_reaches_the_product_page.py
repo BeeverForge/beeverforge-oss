@@ -347,7 +347,7 @@ def test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls():
     got = run("await boardReadCard('7');const d=nodes['#boardview .drawer'];"
               "return {html:d.innerHTML,on:[...d.classList.o],hidden:d.attrs['aria-hidden'],"
               "scrim:[...nodes['#boardview .scrim'].classList.o],acted,href:location.href||''}",
-              "boardReadCard", "boardReadPaint", stubs=stubs)
+              "boardReadCard", "boardReadPaint", "boardReadParkedMay", stubs=stubs)
 
     html = got["html"]
     assert got["on"] == ["on"] and got["hidden"] == "false" and got["scrim"] == ["on"], got
@@ -388,6 +388,10 @@ def test_a_product_admin_sends_a_parked_card_back_with_an_instruction(
     body = _body(tracker, ref)
     assert "## Instruction for the next attempt" in body, body
     assert "Skip the flaky export test" in body, body
+    # THE DOOR'S ROW FOR `resumed` WITH `gate: park` (#482): its note, on the card
+    said = [str(getattr(c, "body", "") or (c.get("body") if isinstance(c, dict) else ""))
+            for c in tracker.comments(ref)]
+    assert any("Sent back for another attempt" in c for c in said), said
 
 
 def test_a_product_admin_narrows_a_parked_card(deployment, tracker, board, monkeypatch):
@@ -669,3 +673,184 @@ def test_the_roles_board_says_when_parked_could_not_be_read():
 
     assert "could not be read" in unread and "parked" in unread, unread
     assert "parked" not in unasked, unasked
+
+
+# ── the maintainers' review of PR #837 (#482) ───────────────────────────────────────────────────
+
+def test_with_the_briefing_on_the_role_reads_a_parked_card_as_parked(monkeypatch):
+    """The DEFAULT mode (`BEEVERFORGE_PRODUCT_BRIEFING` on, the facts on disk): the briefing takes
+    the board section's place, so a mark that lived only there never reached the role. The park
+    rides with the briefing, in the turn's register (ADR-0052 D10), whatever column it sits in."""
+    from beeverforge.product import briefing
+    from beeverforge.product.role import ProductRole
+    from beeverforge.product.speaker import ADMIN as ADMIN_ROLE
+
+    monkeypatch.delenv(briefing.SWITCH_ENV, raising=False)
+    role = ProductRole(_Agent(), board={7: "In progress"}, titles={7: "A monthly report"},
+                       briefing=briefing.Briefing(lines=("No card is moving (engine — read just "
+                                                         "now)",)),
+                       mounted={"facts": ".beeverforge-facts-ab12"})
+    role.parked = {"7": RECOMMENDATION}
+    client = role._prompt("answer the person", "what is happening?", briefed=True)
+    role.parked_register = ADMIN_ROLE
+    admin = role._prompt("answer the person", "what is happening?", briefed=True)
+
+    lines = {}
+    for who, prompt in (("client", client), ("admin", admin)):
+        assert "# The board (already read" not in prompt, "the board section came back"
+        lines[who] = next(line for line in prompt.splitlines() if line.startswith("- #7"))
+        assert "parked" in lines[who] and "not moving" in lines[who], lines[who]
+        assert "In progress" not in lines[who] and RECOMMENDATION not in prompt, lines[who]
+    assert "send it back" in lines["admin"] and "send it back" not in lines["client"], lines
+
+
+def test_with_the_briefing_on_the_role_says_when_parked_could_not_be_read(monkeypatch):
+    from beeverforge.product import briefing
+    from beeverforge.product.role import ProductRole
+
+    monkeypatch.delenv(briefing.SWITCH_ENV, raising=False)
+    role = ProductRole(_Agent(), board={7: "In progress"},
+                       briefing=briefing.Briefing(lines=("x (engine — read just now)",)),
+                       mounted={"facts": ".beeverforge-facts-ab12"})
+    role.parked = None
+
+    prompt = role._prompt("answer the person", "what is happening?", briefed=True)
+
+    assert "# The board (already read" not in prompt
+    assert "could not be read" in prompt and "parked" in prompt, prompt
+
+
+def test_the_card_view_says_what_each_viewer_may_do_about_a_parked_card(
+        deployment, tracker, board, monkeypatch):
+    """What the read-only drawer says under the line: a product admin acts on the card on the
+    product page; anybody else is told whom to ask — in their register, never the triage."""
+    ref = _card(tracker, board)
+    _thread(tracker, ref)
+    _engine(monkeypatch, _job(ref))
+    number = ref.lstrip("#")
+
+    as_admin, as_client = _opened(ADMIN, ref)["parked"], _opened(ASKER, ref)["parked"]
+
+    assert as_admin["may"] == f"You can do that from #{number} on the product page.", as_admin
+    assert as_client["may"].startswith("What you can do: ask ") and ADMIN in as_client["may"]
+    assert as_client["open"] == as_admin["open"] == f"Open #{number} on the product page"
+    _no_raw([as_admin, as_client])
+
+
+def test_the_read_only_drawer_says_what_the_viewer_may_do_and_links_to_the_card():
+    card = {"ref": "7", "readable": True, "title": "A monthly report", "column": "Needs Action",
+            "body": "the body", "state": "open",
+            "parked": {"line": MEANS.format(n=7), "offered": False,
+                       "may": "What you can do: ask po-admin-12.",
+                       "open": "Open #7 on the product page"}}
+    got = run("return {html:boardReadPaint(card)}", "boardReadPaint", "boardReadParkedMay",
+              stubs=f"let _bd={{project:'acme'}};const card={json.dumps(card)};")
+
+    html = got["html"]
+    assert "What you can do: ask po-admin-12." in html, html
+    link = re.search(r'<a [^>]*href="([^"]*)"[^>]*>([^<]*)</a>', html)
+    assert link and link.groups() == ("/p/acme/card/7", "Open #7 on the product page"), html
+    assert set(re.findall(r'onclick="([^"]*)"', html)) == {"boardCloseCard()"}, html
+
+
+def test_the_parked_read_reads_the_engines_own_job_rows(deployment, monkeypatch):
+    """`parked_of` over the rows `view.list_jobs` really builds, not rows fabricated to its liking:
+    a field renamed there cannot make every parked card silently vanish here."""
+    from temporalio.client import WorkflowExecutionStatus as Status
+
+    from beeverforge.product import parked, release
+    from beeverforge.runtime.temporal import view as tv
+    from tests.test_temporal_view import _FakeClient, _FakeWf
+
+    park = {"kind": "impediment", "state": "on_hold", "note": "validations failed",
+            "parked_at": "2026-11-30T10:00:00+00:00"}
+    engine = _FakeClient([
+        _FakeWf("beeverforge-acme-7", Status.RUNNING, memo={"title": "A monthly report"},
+                park=park),
+        _FakeWf("beeverforge-acme-8", Status.RUNNING),
+        _FakeWf("beeverforge-acme-9", Status.COMPLETED, result={"state": "on_hold"}),
+        _FakeWf("beeverforge-other-7", Status.RUNNING, park=park)])
+
+    async def client():
+        return engine
+
+    monkeypatch.setattr(release, "client", client)
+    tv.forget_jobs()
+    tv._state_cache.clear()
+    try:
+        found = parked.read(deployment)
+    finally:
+        tv.forget_jobs()
+
+    assert sorted(found or {}) == ["7"], found
+    assert found["7"].title == "A monthly report", found["7"]
+    assert found["7"].since.startswith("2026-11-30") and found["7"].asks == (), found["7"]
+
+
+def test_one_turn_reads_each_parked_cards_thread_once_and_the_pages_read_none(
+        deployment, tracker, board, monkeypatch):
+    """The tracker's quota (#478): the role is built more than once in a turn, and each build read
+    the engine's list and every parked card's thread again. One turn reads each once; the product
+    page's reads (the agenda, "what is waiting on me", the card) read no thread at all (D10)."""
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.product import parked
+    from beeverforge.product.module import ProductModule
+    from beeverforge.product.speaker import ENGINEER
+
+    ref = _card(tracker, board, column="In progress")
+    _thread(tracker, ref)
+    _engine(monkeypatch, _job(ref))
+    listed, threads = [], []
+    jobs, comments = parked._jobs, type(tracker).comments
+    monkeypatch.setattr(parked, "_jobs", lambda: listed.append(1) or jobs())
+    monkeypatch.setattr(type(tracker), "comments", lambda self, r, *a, **kw: (
+        threads.append(canonical_ref(str(r))), comments(self, r, *a, **kw))[1])
+    module = ProductModule(deployment, agent=_Agent())
+    module._parked_register = ENGINEER
+
+    roles = [module._role(), module._role()]
+
+    assert threads == [canonical_ref(ref)] and listed == [1], (threads, listed)
+    assert all(RECOMMENDATION in "\n".join(r._board_section()) for r in roles)
+    threads.clear()
+    for row in ("product_agenda", "product_pending"):
+        assert _act(row, who=ADMIN, project="acme").ok
+    _opened(ADMIN, ref)
+    assert threads == [], threads
+
+
+def test_a_parks_resume_goes_through_the_doors_rows_and_is_no_step_of_the_requesters_loop():
+    """`resumed` with `gate: park` (`ProductModule._resumed_through_the_door`): allowed on a card
+    waiting on a person, it writes the door's note and forgets the board, leaves the card running —
+    and, read from the record, it is not the requester's "adjusting": a park took the card out of
+    their loop, and the work restarting does not put it back."""
+    from beeverforge.lifecycle import CardEvent, State, reading, table
+    from beeverforge.lifecycle.record import History, Row
+
+    facts = {"gate": "park", "note": "_Sent back for another attempt by a product admin._"}
+
+    assert table.allowed(State.WAITING_ON_A_PERSON, CardEvent.RESUMED) is None
+    assert [type(e).__name__ for e in table.consequences(CardEvent.RESUMED, facts)] == [
+        "Comment", "Forget"]
+    assert table.after(CardEvent.RESUMED, facts) is State.RUNNING
+    history = History(rows=(Row(card="7", seq=1, event_id="a", event="parked", by="box"),
+                            Row(card="7", seq=2, event_id="b", event="resumed", by=ADMIN,
+                                facts=facts)))
+    assert reading.step(history) == reading.Reading(now="", walked=()), reading.step(history)
+
+
+def test_product_pending_in_a_terminal_prints_the_cards_ref_once(
+        deployment, tracker, board, monkeypatch):
+    from typer.testing import CliRunner
+
+    from beeverforge.cli import app as cli
+
+    ref = _card(tracker, board)
+    _engine(monkeypatch, _job(ref))
+
+    result = CliRunner().invoke(cli, ["product", "pending", "acme"])
+
+    assert result.exit_code == 0, result.output
+    line = next(line for line in result.output.splitlines() if line.lstrip().startswith("parked"))
+    assert line.split().count(f"#{ref.lstrip('#')}") == 1, line
+    assert line.rstrip().endswith("needs you: A monthly report"), line

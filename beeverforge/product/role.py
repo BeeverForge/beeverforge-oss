@@ -964,6 +964,11 @@ _PARKED_UNREAD = ("Whether any card is parked — its job stopped and waiting on
                   "so do not claim it is.")
 
 
+def _by_number(ref: str) -> tuple[int, str]:
+    """A card's number as the board sorts it — numerically, and a ref that is not one after."""
+    return (int(ref), "") if ref.isdigit() else (1 << 62, ref)
+
+
 class ProductRole:
     """The PO/BA/delivery role, over whichever harness a project configured for it.
 
@@ -2164,12 +2169,31 @@ class ProductRole:
         the role then told the person it was being built. IN THE TURN'S REGISTER (ADR-0052 D10):
         the tech-lead's recommendation to an engineer in private alone, what the stop means to
         anybody else; the budget never cuts it, as it never cuts a number."""
-        if not isinstance(self.parked, dict) or str(card.number) not in self.parked:
+        return self._parked_mark(str(card.number))
+
+    def _parked_mark(self, ref: str) -> str:
+        """`_parked`, by the card's number."""
+        if not isinstance(self.parked, dict) or ref not in self.parked:
             return ""
         if self.parked_register != ENGINEER_REGISTER:
             return _PARKED_ADMIN if self.parked_register == ADMIN_REGISTER else _PARKED_CLIENT
-        said = " ".join(str(self.parked[str(card.number)] or "").split())
+        said = " ".join(str(self.parked[ref] or "").split())
         return _PARKED_MARK.format(said) if said else _PARKED_PENDING
+
+    def _parked_briefed(self) -> list[str]:
+        """The parked cards, WHERE THE BRIEFING TOOK THE BOARD SECTION'S PLACE (#482) — the
+        default mode, so a mark that lived only in the board section never reached the role. Each
+        card by its number and title, in the turn's register (`_parked_mark`), and never by its
+        column: the board reads a parked card "In progress". The could-not-be-read line when they
+        were not read; nothing when none is parked, or nobody asked."""
+        if not isinstance(self.parked, dict):
+            return ["", *self._parked_unread()] if self.parked is None else []
+        titles = {str(c.number): (c.title or "").strip() for c in self.cards or ()}
+        return ["", "Parked — read from the engine for this message, whatever column a card's "
+                    "board or file shows; a parked card is not moving:",
+                *(f"- #{ref}{self._parked_mark(ref)}"
+                  + (f" — {titles[ref]}" if titles.get(ref) else "")
+                  for ref in sorted(self.parked, key=_by_number))]
 
     @staticmethod
     def _outcome(card, *, in_done: bool = False) -> str:
@@ -2280,6 +2304,9 @@ class ProductRole:
         board_in_prompt = not (briefing and self.mounted.get("facts"))
         if board_in_prompt:
             parts += self._board_section()
+        else:
+            # …AND THE PARKED CARDS RIDE WITH IT (#482): the board section was where they were said
+            briefing += self._parked_briefed()
         parts += self._sources_section()
         parts += self._map_section()
         parts += self._bundle_section()
