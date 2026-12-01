@@ -235,6 +235,7 @@ def test_a_branch_read_git_refuses_is_a_failed_manifest_step_never_main(monkeypa
     assert step["state"] == STEP_FAILED, step
     assert refusal in step["said"], step
     assert "branch the checkout is on could not be read" in step["said"], step
+    assert "run `beeverforge project init` again" in step["said"], step   # the remedy
     assert not (checkout / MANIFEST).exists(), "a manifest naming `main` was written"
 
 

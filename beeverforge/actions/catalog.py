@@ -9135,8 +9135,11 @@ def _the_branch_the_checkout_is_on(checkout: str) -> tuple[str, str]:
         return "", named
     if head.returncode in (0, 1) or not gitowner.is_repository(checkout):
         return "", "main"
+    # A REFUSAL SAYS ITS CAUSE AND ITS REMEDY: git's words are the cause, and the remedy is to
+    # mend what they name and run init again, never to accept a manifest naming a guessed `main`
     return (f"manifest: the branch the checkout is on could not be read "
-            f"(git: {(head.stderr or '').strip()})"), "main"
+            f"(git: {(head.stderr or '').strip()}) — nothing was written; mend what git names in "
+            f"{checkout} and run `beeverforge project init` again"), "main"
 
 
 def _directories_to_make(directory: Path, checkout: Path) -> list[Path]:

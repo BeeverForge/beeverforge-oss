@@ -63,4 +63,10 @@ MUTATIONS = [
     ("a directory that was already there is handed over too", STEP,
      "    while checkout in directory.parents and not directory.exists():",
      "    while checkout in directory.parents:"),
+
+    ("the unread branch says git's cause and no remedy", STEP,
+     'f"{checkout} and run `beeverforge project init` again"), "main"',
+     'f""), "main"',
+     "tests/test_project_init_writes_the_manifest_as_the_checkouts_owner.py::"
+     "test_a_branch_read_git_refuses_is_a_failed_manifest_step_never_main"),
 ]
