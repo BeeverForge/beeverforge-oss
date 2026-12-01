@@ -34,9 +34,13 @@ from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import REPAIR, CiDecision
 from beeverforge.runtime.temporal.io import (
     CiRepairInput,
+    GatherInput,
+    GatherVerdict,
     HoldSyncInput,
     JobParams,
     MergeCheckInput,
+    PreflightInput,
+    PreflightVerdict,
     RunJobInput,
 )
 from beeverforge.runtime.temporal.workflow import JobWorkflow
@@ -152,7 +156,46 @@ async def mock_say(inp) -> None:
     return None
 
 
-MOCKS = [SEAL_CHECK, mock_run_job, never_merges, blocked, ci_pending, repair_changes_nothing,
+@activity.defn(name="preflight_check")
+async def fits(inp: PreflightInput) -> PreflightVerdict:
+    return PreflightVerdict(verdict="fit")
+
+
+@activity.defn(name="gather_context")
+async def gathered(inp: GatherInput) -> GatherVerdict:
+    return GatherVerdict(verdict="proceed")
+
+
+@activity.defn(name="tell_the_requester")
+async def told(inp) -> bool:
+    return True
+
+
+@activity.defn(name="tell_the_requester_it_merged")
+async def told_merged(inp) -> bool:
+    return True
+
+
+@activity.defn(name="pr_ended_by")
+async def nobody_named(inp: MergeCheckInput) -> str:
+    return ""
+
+
+@activity.defn(name="record_outcome")
+async def journalled(inp: HoldSyncInput) -> str:
+    return "ok"
+
+
+@activity.defn(name="record_job_metrics")
+async def measured(inp) -> None:
+    return None
+
+
+#: EVERY ACTIVITY THE PATH CALLS IS REGISTERED (review of #834). One the worker does not hold fails
+#: only after the engine gives up on it, and on a loaded CI runner the gate opened after the polls
+#: below had stopped looking: "the job never opened a merge gate for a person to answer".
+MOCKS = [SEAL_CHECK, fits, gathered, told, told_merged, nobody_named, journalled, measured,
+         mock_run_job, never_merges, blocked, ci_pending, repair_changes_nothing,
          merge_says_why, merge_now, mock_settle, mock_mark, mock_diagnose, mock_title, mock_refresh, mock_say]
 
 
