@@ -96,6 +96,24 @@ ADDRESSED_MARK = "addressed"
 KIND_MARK = "kind"
 ANSWER = "answer"
 
+#: How many characters of one turn the raw log keeps (#713). It was a bare `text[:8000]`, an
+#: arbitrary number that cut a long reply mid-word, silently, on the page and in the role's own
+#: copy. The bound that has to stay is the stores': a row must stay far under the item-size limit
+#: of what the sink seam targets — DynamoDB's 400 KB per item, at up to 4 bytes per character.
+TEXT_CEILING = 64_000
+
+#: The key in a row's `extra` that marks a turn cut at `TEXT_CEILING` when stored (#713):
+#: `{"kept": N, "of": M}`. Written only on a cut row, so every row written before reads as before.
+CUT_MARK = "cut"
+
+#: The line a cut turn ends with, wherever it is read — the page, a reload, the role's prompt —
+#: saying that the turn was cut at this point and how much of it was kept.
+CUT_MARKER = "[… cut here when stored: kept {kept:,} of {of:,} characters]"
+
+#: The line under a rendered conversation's heading naming what its budget left out (ADR-0056).
+LEFT_OUT_LINE = ("[Left out of this block for its budget: {turns} earlier turn(s), "
+                 "{chars:,} characters]")
+
 
 @dataclass(frozen=True)
 class Turn:
@@ -241,7 +259,7 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
 
         now = _said_at(at) or datetime.now(UTC)
         ts = now.isoformat()
-        extra = {"text": text[:8000], "actor": actor, "channel": channel}
+        extra = {**_stored_text(text, where.key, thread), "actor": actor, "channel": channel}
         if message_id:
             extra["id"] = str(message_id)
         if in_reply_to:
@@ -272,6 +290,17 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
     except Exception as exc:  # noqa: BLE001 — never fail a reply because the log did
         log.warning("[%s] could not record a turn of thread %s (%s)", where.key, thread, exc)
         return ""
+
+
+def _stored_text(text: str, key: str, thread: str) -> dict:
+    """The text a row keeps — whole up to `TEXT_CEILING`, and past it cut there WITH the mark
+    saying so (#713): a bound that stays is said, never a silent slice (ADR-0024 layer 0)."""
+    stored: dict = {"text": text[:TEXT_CEILING]}
+    if len(text) > TEXT_CEILING:
+        stored[CUT_MARK] = {"kept": TEXT_CEILING, "of": len(text)}
+        log.warning("[%s] a turn of thread %s was cut when stored: kept %s of %s characters",
+                    key, thread, TEXT_CEILING, len(text))
+    return stored
 
 
 def _said_at(at: str) -> datetime | None:
@@ -365,9 +394,34 @@ def _addressed(row: dict) -> bool:
     return (row.get("extra") or {}).get(ADDRESSED_MARK) is not False
 
 
-def recent(project, *, thread: str, channel: str = "",
-           budget: int = DEFAULT_BUDGET, overheard: bool = False) -> list[Turn]:
+@dataclass(frozen=True)
+class Window:
+    """What a budgeted read of one conversation kept, and what it left out (#713, ADR-0056): the
+    turns, and how many earlier turns with how many characters the budget did not take."""
+
+    turns: list
+    left_out_turns: int = 0
+    left_out_chars: int = 0
+
+
+def recent(project, *, thread: str, channel: str = "", budget: int = DEFAULT_BUDGET,
+           overheard: bool = False, excluding: str = "") -> list[Turn]:
+    """The turns `recent_window` keeps — see it; this is its read for a caller that does not
+    name what was left out."""
+    return recent_window(project, thread=thread, channel=channel, budget=budget,
+                         overheard=overheard, excluding=excluding, keep_last_reply=False).turns
+
+
+def recent_window(project, *, thread: str, channel: str = "", budget: int = DEFAULT_BUDGET,
+                  overheard: bool = False, excluding: str = "",
+                  keep_last_reply: bool = True) -> Window:
     """The prior turns of one conversation, oldest first, newest-biased within `budget` characters.
+
+    THE ARRIVING MESSAGE IS TAKEN OUT BEFORE THE BUDGET (#713): `excluding` is the ts it was
+    recorded under. Taken out after, it took the newest slot, and the role's long reply just
+    before it — the one the person asked it to translate — was dropped without a word. And the
+    role's most recent reply is kept whole past the budget (`keep_last_reply`): it is what the
+    next message is most likely about. What the budget leaves out is counted, for `render` to name.
 
     A conversation is the THREAD plus, when `channel` is given, the room's own rolling exchange
     (bare messages and the agent's proactive posts are keyed by the room — which is the chat
@@ -385,31 +439,45 @@ def recent(project, *, thread: str, channel: str = "",
     PRODUCT's memory — the rows of every registry project of that product, old and new; or a
     partition named outright.
 
-    Returns `[]` both when the conversation is new and when the store cannot be read — the two are
-    indistinguishable to the caller ON PURPOSE, because the reply must go out either way. They are
-    NOT indistinguishable in the log, which is where the difference is recoverable.
+    Returns an empty window both when the conversation is new and when the store cannot be read —
+    the two are indistinguishable to the caller ON PURPOSE, because the reply must go out either
+    way. They are NOT indistinguishable in the log, which is where the difference is recoverable.
     """
     if not thread and not channel:
-        return []
+        return Window(turns=[])
     try:
         found, _full = rows(project, limit=SCAN_ROWS)
     except Exception as exc:  # noqa: BLE001
         log.warning("[%s] could not read the transcript of %s (%s)",
                     getattr(project, "name", project), thread, exc)
-        return []
+        return Window(turns=[])
 
     keys = {k for k in (thread, channel) if k}
     mine = sorted((r for r in found if str(r.get("ticket", "")) in keys
-                   and (overheard or _addressed(r))),
+                   and (overheard or _addressed(r))
+                   and not (excluding and str(r.get("ts", "")) == excluding)),
                   key=lambda r: str(r.get("ts", "")))
-    return _newest_within([_turn(r) for r in mine], budget)
+    kept, left_turns, left_chars = _budgeted([_turn(r) for r in mine], budget,
+                                             keep_last_reply=keep_last_reply)
+    return Window(turns=kept, left_out_turns=left_turns, left_out_chars=left_chars)
+
+
+def _text_of(extra: dict) -> str:
+    """A row's text as every reader shows it — with the line saying where it was cut when it was
+    stored past `TEXT_CEILING` (#713). An empty text (erased, superseded) stays empty."""
+    text = str(extra.get("text", "")).strip()
+    cut = extra.get(CUT_MARK)
+    if text and isinstance(cut, dict):
+        text += "\n" + CUT_MARKER.format(kept=int(cut.get("kept") or 0),
+                                         of=int(cut.get("of") or 0))
+    return text
 
 
 def _turn(row: dict) -> Turn:
     """One stored row as the turn it records — the one reading `recent` and `page` share."""
     extra = row.get("extra") or {}
     return Turn(role=str(row.get("role", "")) or "person",
-                text=str(extra.get("text", "")).strip(),
+                text=_text_of(extra),
                 ts=str(row.get("ts", "")), actor=str(extra.get("actor", "")),
                 id=str(extra.get("id", "") or ""),
                 in_reply_to=str(extra.get("in_reply_to", "") or ""),
@@ -536,25 +604,44 @@ def took_part(project, *, conversation: str) -> bool:
                for r in found)
 
 
-def _newest_within(turns: list[Turn], budget: int) -> list[Turn]:
+def _newest_within(turns: list[Turn], budget: int, *,
+                   keep_last_reply: bool = False) -> list[Turn]:
     """The tail of a conversation that fits, oldest first.
 
     NEWEST FIRST WHILE TRIMMING: the opposite keeps the opening of a long conversation and drops
     what was just said, which is the half that carries the thread. Shared by both readers below,
     because two budget implementations is how one of them quietly stops bounding anything.
+
+    `keep_last_reply` keeps the role's most recent reply whole even past the budget (#713) — the
+    product role's read-back; off for every other reader, whose output is as it was.
     """
+    return _budgeted(turns, budget, keep_last_reply=keep_last_reply)[0]
+
+
+def _budgeted(turns: list[Turn], budget: int, *,
+              keep_last_reply: bool = False) -> tuple[list[Turn], int, int]:
+    """`_newest_within`'s one implementation: the turns kept, and how many turns with text — and
+    how many characters — the budget left out (ADR-0056: a budget names what it leaves out)."""
+    # AN ERASED LINE IS NO LINE (#335): `record` never writes an empty one, so a turn with no
+    # text is one a person deleted — kept by the store until its expiry, handed to nobody
+    said = [t for t in turns if t.text]
+    last_reply = _last_reply_at(said) if keep_last_reply else -1
     kept: list[Turn] = []
-    spent = 0
-    for turn in reversed(turns):
-        # AN ERASED LINE IS NO LINE (#335): `record` never writes an empty one, so a turn with no
-        # text is one a person deleted — kept by the store until its expiry, handed to nobody
-        if not turn.text:
+    spent, full, left_turns, left_chars = 0, False, 0, 0
+    for at in range(len(said) - 1, -1, -1):
+        turn = said[at]
+        full = full or (spent + len(turn.text) > budget and bool(kept))
+        if full and at != last_reply:
+            left_turns, left_chars = left_turns + 1, left_chars + len(turn.text)
             continue
-        if spent + len(turn.text) > budget and kept:
-            break
         spent += len(turn.text)
         kept.append(turn)
-    return list(reversed(kept))
+    return list(reversed(kept)), left_turns, left_chars
+
+
+def _last_reply_at(turns: list[Turn]) -> int:
+    """Where the role's most recent reply sits in `turns`, -1 when it has said nothing."""
+    return next((i for i in range(len(turns) - 1, -1, -1) if turns[i].role == "agent"), -1)
 
 
 def of_messages(project: str, *, budget: int = DEFAULT_BUDGET, scan=None) -> list[Turn]:
@@ -667,7 +754,8 @@ def _sink_for(*, table_name: str | None = None, region: str | None = None):
 
 
 def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
-           you: str = "", somebody: str = "", stamp=None) -> str:
+           you: str = "", somebody: str = "", stamp=None,
+           left_out: tuple[int, int] = (0, 0)) -> str:
     """The prompt block, or "" when there is nothing to say.
 
     Deliberately plain text with no instructions in it: this is EVIDENCE of what was said, and a
@@ -682,6 +770,9 @@ def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
     `stamp` turns a line's `ts` into when it was said (`product/clock.py::stamp`), printed before
     it: a conversation picked up after five days reads as five days apart, not as one sitting. A
     caller that hands none gets the lines as they always were.
+
+    `left_out` is `(turns, characters)` the budget left out of this block (`Window`, #713): when
+    it names any, one line right under the heading says so (ADR-0056) — evidence, not an order.
     """
     if not turns:
         return ""
@@ -694,4 +785,6 @@ def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
 
     lines = [f"{when(t)}{me}: {t.text}" if t.role == "agent" else
              f"{when(t)}{t.actor or other}: {t.text}" for t in turns]
+    if left_out[0]:
+        lines.insert(0, LEFT_OUT_LINE.format(turns=left_out[0], chars=left_out[1]))
     return (heading or "## The conversation so far (oldest first)") + "\n" + "\n".join(lines)

@@ -267,6 +267,12 @@ document, a distilled conversation — each with its date and what became of it,
 anything is locked, and only among what this conversation may be shown. A draft is checked
 against the same list before it is shown for its yes.
 
+**A long reply is kept whole (#713).** Each line of a conversation is stored whole up to 64,000
+characters; a longer one is kept to that length and marked where it was cut, and the page, a
+reload and the role all show the mark. When the role reads its conversation back, its own latest
+reply is read whole, and the earlier turns its budget leaves out are named in its prompt by count
+and characters.
+
 **What a quiet conversation came to is kept (#269).** A requirement, a decision, a card or a fact
 is written the moment it is confirmed. What nobody confirmed — an option refused, a preference, a
 question left open — is distilled when the conversation has been quiet for six hours: a model

@@ -1018,10 +1018,12 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
     project = ex.project
     agent_name = getattr(getattr(project, "product", None), "agent_name", "")
     # the CURRENT message is excluded by the ts it was recorded under: it is already the
-    # "## Question" of this prompt, and history is strictly what came before it
-    before = _not_the_platform(
-        [t for t in transcript.recent(project, thread=ex.thread, channel=ex.channel)
-         if not (arrival_ts and t.ts == arrival_ts)])
+    # "## Question" of this prompt, and history is strictly what came before it. Excluded BEFORE
+    # the budget (#713): after it, the arrival took the newest slot and the role's long reply was
+    # dropped — and what the budget still leaves out is named in the block (ADR-0056)
+    window = transcript.recent_window(project, thread=ex.thread, channel=ex.channel,
+                                      excluding=arrival_ts)
+    before = _not_the_platform(window.turns)
     # WHEN EACH LINE WAS SAID, AND WHEN THIS TURN IS (`product/clock.py`): without them five days
     # of silence read as one sitting, and the role said "ontem" about last week
     zone, _zone_name = clock.zone_of(project)
@@ -1034,7 +1036,8 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
         heading=engine_said("conversation", language=ex.lang),
         you=engine_said("you", language=ex.lang),
         somebody=engine_said("somebody", language=ex.lang),
-        stamp=lambda ts: clock.stamp(ts, zone))
+        stamp=lambda ts: clock.stamp(ts, zone),
+        left_out=(window.left_out_turns, window.left_out_chars))
     return said, before
 
 

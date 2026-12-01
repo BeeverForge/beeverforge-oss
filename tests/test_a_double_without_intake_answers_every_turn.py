@@ -98,6 +98,8 @@ def _quiet(monkeypatch):
     from beeverforge.memory import transcript
 
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(transcript, "render", lambda *a, **k: "")
     _case._reset_for_tests()
     yield
