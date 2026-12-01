@@ -1979,7 +1979,7 @@ class ProductRole:
             "listed under what replaced it, and what holds today is what replaced it.",
             # WHAT A KNOWLEDGE SOURCE ANSWERED (ADR-0052 D15) — said only when a deployment
             # switched one on, so a prompt with the axis off is the prompt it always was
-            *_knowledge_line(where, reads=self.knowledge),
+            *_knowledge_line(where, reads=getattr(self, "knowledge", None)),
         ]
 
     def _briefing_section(self) -> list[str]:
