@@ -366,9 +366,8 @@ MUTATIONS = [
      '    if False:\n',
      NOT_A_DIAGNOSIS),
     ("U1 \"what is waiting on me\" says nothing when the parked cards could not be read", CATALOG,
-     '    unread = parked_unread(language) if stopped is None else ""\n'
-     '    said = waiting_with_the_parked(',
-     '    unread = ""\n    said = waiting_with_the_parked(',
+     '    unread = parked_unread(language) if stopped is None else ""\n',
+     '    unread = ""\n',
      UNREAD),
     ("U2 the Pending tab says nothing when the parked cards could not be read", CATALOG,
      '    unread = _parked_unread(stopped, language=language)\n',
