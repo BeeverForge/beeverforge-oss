@@ -56,6 +56,20 @@ MUTATIONS = [
      "                            for n, passage in enumerate(kept[:HANDED], start=1))",
      "                            for n, passage in enumerate(kept, start=1))"),
 
+    ("a field keeps the line breaks the service sent", FOUND,
+     '_NOT_ON_ONE_LINE = re.compile(r"[\\x00-\\x1f\\x7f`]")',
+     '_NOT_ON_ONE_LINE = re.compile(r"[\\x7f`]")'),
+
+    ("a fence no longer than the backticks it holds", FOUND,
+     '    fence = "`" * max(3, longest + 1)\n', '    fence = "```"\n'),
+
+    ("an address of any scheme is written as one", SERVICE,
+     '    return value if parts.scheme in ("http", "https") and parts.netloc else None\n',
+     "    return value\n"),
+
+    ("a document id the service shaped as it liked is written", SERVICE,
+     "    return str(uuid.UUID(_text(value)))\n", "    return _text(value)\n"),
+
     # ── 3. one search, beside the product's own, as this product's role ────────────────────────
     ("the search waits for the product's own search to end", MODULE,
      "        _the_knowledge_search(self)\n        name = getattr(self.project, \"name\", \"\") or \"\"\n",
