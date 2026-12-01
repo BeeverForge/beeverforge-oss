@@ -3687,6 +3687,10 @@ def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
         return (True, f"no knowledge source is switched on ({registry.KIND_ENV}): the product role "
                       f"reads its own documents and board alone", "")
     name = registry.display_name()
+    if not registry.reads_for(project):
+        return (True, f"{name} is switched on for this deployment, and this product is not bound "
+                      f"to it (no `product.knowledge` in its registry entry): its role reads its "
+                      f"own documents and board alone", "")
     if registry.kind() != registry.SERVICE:
         _row, why = registry.for_the_turn(project)
         if why:

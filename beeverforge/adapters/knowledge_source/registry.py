@@ -113,6 +113,22 @@ def settings_of(project):
     return getattr(getattr(project, "product", None), "knowledge", None)
 
 
+def reads_for(project) -> bool:
+    """Whether the product role of `project` reads the switched-on source: never when none is on;
+    for BeeverForge Knowledge, only for a product BOUND to it — one whose registry entry has a
+    `product.knowledge` section; for an add-on's row, always (it reads its own configuration).
+
+    AN ACCOUNT MAY BIND SOME OF ITS PRODUCTS AND NOT OTHERS. A product with no section is not
+    searched and not failing: its pack and its prompts are the ones the core writes with the source
+    off, byte for byte, and its doctor line says it is not bound, never red
+    (`tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`). A
+    product that IS bound and cannot be searched — its token missing, empty or shared, the address
+    wrong — is the one that says so, in one line of each turn."""
+    if not switched_on():
+        return False
+    return kind() != SERVICE or settings_of(project) is not None
+
+
 def token_env_of(project) -> str:
     """Where the project's role's token is (`product.knowledge.token_env`); "" for nowhere."""
     return str(getattr(settings_of(project), "token_env", "") or "").strip()

@@ -479,7 +479,8 @@ def _the_knowledge_search(module):
     from beeverforge.adapters.knowledge_source import registry
 
     question = str(getattr(module, "_question", "") or "")
-    if not hasattr(module, "_facts_for") or not registry.switched_on() or not question.strip():
+    if (not hasattr(module, "_facts_for") or not registry.reads_for(module.project)
+            or not question.strip()):
         return None
     if "_knowledge_asked" not in vars(module):
         from beeverforge.product import knowledge_found
@@ -490,6 +491,14 @@ def _the_knowledge_search(module):
             project=module.project, product=_the_knowledge_product(module),
             excluding=_read_natively(module))
     return module._knowledge_asked
+
+
+def _reads_knowledge(project) -> bool:
+    """Whether this product's role reads the deployment's knowledge source
+    (`adapters/knowledge_source/registry.py::reads_for`)."""
+    from beeverforge.adapters.knowledge_source import registry
+
+    return registry.reads_for(project)
 
 
 def _the_knowledge_found(module) -> tuple[dict[str, str], list[str]]:
@@ -1795,7 +1804,10 @@ class ProductModule:
                            # THE ROLE'S OWN SEARCH, `[[BUSCA: …]]` (#269 slice 2) — offered only to
                            # an answer whose facts pack is on disk, where its hits are written
                            search=(getattr(self, "_search_for_the_role", None)
-                                   if _may_search(self) else None))
+                                   if _may_search(self) else None),
+                           # A KNOWLEDGE SOURCE'S FILE is named only for a product that reads one
+                           # (ADR-0052 D15): a product not bound to it is the core as it was
+                           knowledge=_reads_knowledge(self.project))
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
         """The role's `[[BUSCA: …]]` searches of one round (#269 slice 2): run with the turn's

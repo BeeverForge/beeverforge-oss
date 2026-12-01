@@ -630,11 +630,11 @@ def test_a_row_switched_on_without_what_it_needs_is_said_by_name_and_sends_nothi
     assert service.requests == []
 
 
-def test_a_project_that_names_no_token_is_not_asked_and_says_so(
+def test_a_product_bound_with_no_token_named_is_not_asked_and_says_so(
         tmp_path, knowledge, monkeypatch):
     service = knowledge(Reply())
     _switched_on(monkeypatch, service)
-    unnamed = built(tmp_path, a_project(tmp_path, knowledge={}))
+    unnamed = built(tmp_path, a_project(tmp_path, knowledge={"product": "Billing"}))
 
     pack = _pack(tmp_path, unnamed)
 
@@ -1087,7 +1087,8 @@ def test_the_doctor_fails_the_line_naming_what_is_wrong_and_how_to_fix_it(
     from beeverforge.doctor import knowledge_source_line
 
     service = knowledge(Reply())
-    project = a_project(tmp_path, knowledge={} if wrong == "no token named" else None)
+    project = a_project(tmp_path, knowledge={"product": "Billing"} if wrong == "no token named"
+                        else None)
     _switched_on(monkeypatch, service, **{
         "the token holds nothing": {TOKEN_ENV: ""},
         "plain http to another machine": {URL: "http://knowledge.example"},
@@ -1102,6 +1103,34 @@ def test_the_doctor_fails_the_line_naming_what_is_wrong_and_how_to_fix_it(
     assert not ok and said in message, message
     assert remedy, "a red line with no remedy"
     assert TOKEN not in message and TOKEN not in remedy
+
+
+def test_the_doctor_says_a_product_not_bound_is_not_bound_and_never_red(
+        tmp_path, knowledge, monkeypatch):
+    from beeverforge.doctor import knowledge_source_line
+
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+
+    ok, said, remedy = knowledge_source_line(a_project(tmp_path, knowledge={}))
+
+    assert ok and "not bound" in said and not remedy, said
+    assert service.health == [] and service.requests == []
+
+
+def test_a_product_not_bound_beside_one_that_is_is_searched_for_nothing(
+        tmp_path, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    unbound = built(tmp_path / "u", a_project(tmp_path / "u", name="harbour",
+                                              docs_repo="harbour/context", knowledge={}))
+    bound = built(tmp_path / "b")
+
+    off = _pack(tmp_path / "u", unbound)
+    on = _pack(tmp_path / "b", bound)
+
+    assert FILE not in off and _gaps_added(off) == [], "an unbound product said a gap"
+    assert FILE in on and len(service.requests) == 1
 
 
 def test_the_doctor_asks_only_of_a_project_with_a_product(tmp_path):

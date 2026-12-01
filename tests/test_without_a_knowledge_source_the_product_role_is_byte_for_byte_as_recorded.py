@@ -9,8 +9,9 @@ the step with it, passes it. The files were written by the core before the axis 
 alter: the pack of a turn (every file, its manifest among them) and the prompts of an answer, a
 draft, a breakdown into issues and a survey.
 
-WHAT "OFF" IS. `BEEVERFORGE_KNOWLEDGE_SOURCE` unset, empty, `none`, or ` NONE `; and the service's
-address, its time bound and a project's own token configured, with the row itself not named. Under
+WHAT "OFF" IS. `BEEVERFORGE_KNOWLEDGE_SOURCE` unset, empty, `none`, or ` NONE `; the service's
+address, its time bound and a project's own token configured, with the row itself not named; and
+the row on for the deployment with this product not bound to it (no `product.knowledge`). Under
 every one of them no HTTP request leaves this process: a transport that fails on any request is in
 place, and it is never called.
 
@@ -39,15 +40,23 @@ from tests.the_product_role_as_recorded import (
 #: Set to `1` to write the recorded files again from this tree (see the module's docstring).
 RECORD = "RECORD_THE_PRODUCT_ROLE_AS_IT_IS"
 
-#: Every way a deployment leaves the knowledge source off: what each sets in the environment.
+#: Every way the knowledge source is off for the fixture's product: what each sets in the
+#: environment, and the product's `product.knowledge` section (None: the fixture's own, which names
+#: its token; {}: none at all).
 OFF = {
-    "unset": {},
-    "empty": {"BEEVERFORGE_KNOWLEDGE_SOURCE": ""},
-    "none": {"BEEVERFORGE_KNOWLEDGE_SOURCE": "none"},
-    "NONE, spaced": {"BEEVERFORGE_KNOWLEDGE_SOURCE": " NONE "},
-    "everything but the row": {"BEEVERFORGE_KNOWLEDGE_URL": "https://knowledge.example",
-                               "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS": "8",
-                               TOKEN_ENV: TOKEN},
+    "unset": ({}, None),
+    "empty": ({"BEEVERFORGE_KNOWLEDGE_SOURCE": ""}, None),
+    "none": ({"BEEVERFORGE_KNOWLEDGE_SOURCE": "none"}, None),
+    "NONE, spaced": ({"BEEVERFORGE_KNOWLEDGE_SOURCE": " NONE "}, None),
+    "everything but the row": ({"BEEVERFORGE_KNOWLEDGE_URL": "https://knowledge.example",
+                                "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS": "8",
+                                TOKEN_ENV: TOKEN}, None),
+    # AN ACCOUNT MAY BIND SOME OF ITS PRODUCTS AND NOT OTHERS: the row on for the deployment, and
+    # this product not bound to it — no `product.knowledge` — is the core as it was for this product
+    "the row on, this product not bound": ({"BEEVERFORGE_KNOWLEDGE_SOURCE": "beeverforge-knowledge",
+                                            "BEEVERFORGE_KNOWLEDGE_URL": "https://knowledge.example",
+                                            "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS": "8",
+                                            TOKEN_ENV: TOKEN}, {}),
 }
 
 
@@ -68,10 +77,12 @@ def no_request_leaves(monkeypatch):
 @pytest.mark.parametrize("how", sorted(OFF))
 def test_off_the_pack_and_the_prompts_are_the_recorded_ones(how, tmp_path, monkeypatch,
                                                             no_request_leaves):
-    for name, value in OFF[how].items():
+    settings, knowledge = OFF[how]
+    for name, value in settings.items():
         monkeypatch.setenv(name, value)
 
-    now = {**the_pack(tmp_path / "pack"), **the_prompts(tmp_path / "prompts")}
+    now = {**the_pack(tmp_path / "pack", knowledge=knowledge),
+           **the_prompts(tmp_path / "prompts", knowledge=knowledge)}
 
     if os.environ.get(RECORD) == "1" and how == "unset":
         record(now)

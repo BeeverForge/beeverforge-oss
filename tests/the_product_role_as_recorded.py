@@ -78,9 +78,11 @@ def pack_of(module) -> dict[str, bytes]:
             for path in sorted(into.rglob("*")) if path.is_file()}
 
 
-def the_pack(tmp_path) -> dict[str, bytes]:
-    """The pack the fixture's answer writes, as recorded."""
-    return pack_of(a_module(tmp_path, built(tmp_path)))
+def the_pack(tmp_path, *, knowledge: dict | None = None) -> dict[str, bytes]:
+    """The pack the fixture's answer writes, as recorded — for the fixture's project, or for one
+    whose `product.knowledge` section is `knowledge` ({} for none)."""
+    project = a_project(tmp_path, knowledge=knowledge)
+    return pack_of(a_module(tmp_path, built(tmp_path, project)))
 
 
 class _Recorded:
@@ -98,14 +100,18 @@ class _Recorded:
                                input_tokens=0, output_tokens=0, cost_usd=0.0)
 
 
-def the_prompts(tmp_path) -> dict[str, bytes]:
+def the_prompts(tmp_path, *, knowledge: dict | None = None) -> dict[str, bytes]:
     """The prompts of an answer, a draft, a breakdown into issues and a survey, as the role writes
-    them for the fixture's product."""
+    them for the fixture's product — told, as the module tells it, whether that product reads a
+    knowledge source (`module._reads_knowledge`)."""
+    from beeverforge.product.module import _reads_knowledge
+
     corpus = bed.corpus(bed.context(tmp_path, into="prompts-context"))
     harness = _Recorded()
     role = ProductRole(harness, corpus=corpus, agent_name="Nina", cards=bed.cards(),
                        mounted={"docs": "docs", "code": "code", "facts": FACTS},
-                       project_name="tidewater", language="en")
+                       project_name="tidewater", language="en",
+                       knowledge=_reads_knowledge(a_project(tmp_path, knowledge=knowledge)))
     asked = {
         "answer": lambda: role.answer(sandbox=None, workspace=None, question=QUESTION),
         "draft": lambda: role.draft(sandbox=None, workspace=None, request=REQUEST),

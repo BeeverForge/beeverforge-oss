@@ -2,8 +2,9 @@
 
 SEVEN CLAIMS:
 
-  1. **Off is the core as it was.** Unset or `none`, nothing is searched and the role's prompt names
-     no file of it (the pack and the prompts are also held to recorded files, byte for byte, by
+  1. **Off is the core as it was.** Unset or `none` — or on, for a product not bound to it —
+     nothing is searched and the role's prompt names no file of it (the pack and the prompts are
+     also held to recorded files, byte for byte, by
      `tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`).
   2. **On, one file of passages under the core's labels.** Each passage's text fenced; never more
      than the engine's own search hands.
@@ -43,9 +44,21 @@ MUTATIONS = [
     ("`none` is read as switched on", REGISTRY,
      "    return kind() != OFF\n", "    return True\n", OFF),
 
+    ("a product not bound to the service is searched like one that is", REGISTRY,
+     "    return kind() != SERVICE or settings_of(project) is not None\n", "    return True\n",
+     OFF),
+
+    ("the prompt names the file of passages for a product not bound to the service", ROLE,
+     "    if not (registry.switched_on() if reads is None else reads):\n",
+     "    if not registry.switched_on():\n", OFF),
+
+    ("the doctor fails a product not bound to the service", "beeverforge/doctor.py",
+     "    if not registry.reads_for(project):\n", "    if False:\n"),
+
+    # re-pinned 2026-12-01: the line follows whether this product reads the source
     ("the prompt names the file of passages with the axis off", ROLE,
-     "    if not registry.switched_on():\n        return []\n    name = registry.display_name()\n",
-     "    name = registry.display_name()\n"),
+     "        return []\n    name = registry.display_name()\n",
+     "        pass\n    name = registry.display_name()\n"),
 
     # ── 2. on, one file of passages under the core's labels ─────────────────────────────────────
     ("the file is never handed to the pack", MODULE,

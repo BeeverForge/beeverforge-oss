@@ -1007,8 +1007,14 @@ product's role, and no wider.
 
 **One token per product, never one for the deployment.** Each project names, in its registry
 entry, where its own role's token is. A deployment serves many products, and a role shared by two
-would read one product for the other: a project that names no token is not searched (one line in
-its facts), and a token named by projects of two different products is refused for both.
+would read one product for the other: a token named by projects of two different products is
+refused for both.
+
+**A product is bound to the service by its `product.knowledge` section.** A deployment may bind some
+of its products and not others: a product with no section is not searched, its facts and prompts
+are exactly what they are with the source off, and the doctor says it is not bound. A product that
+has the section and cannot be searched — no `token_env`, a token missing or shared, a wrong
+address — says so in one line of each turn, and the doctor's line for it is red.
 
 ```yaml
 projects:

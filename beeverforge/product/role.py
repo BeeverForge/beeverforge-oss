@@ -967,7 +967,12 @@ class ProductRole:
                  search=None,
                  #: Each agreed requirement's breakdown as the module read it (#563 slice 18e) —
                  #: or None, and the index carries no breakdown column.
-                 breakdowns: Breakdowns | None = None) -> None:
+                 breakdowns: Breakdowns | None = None,
+                 #: Whether this product reads a knowledge source (ADR-0052 D15,
+                 #: `knowledge_source.registry.reads_for`) — the facts section names its file
+                 #: only then. None: whether the deployment switched one on at all.
+                 knowledge: bool | None = None) -> None:
+        self.knowledge = knowledge
         self.search = search
         self.breakdowns = breakdowns
         self.project_name = project_name
@@ -1974,7 +1979,7 @@ class ProductRole:
             "listed under what replaced it, and what holds today is what replaced it.",
             # WHAT A KNOWLEDGE SOURCE ANSWERED (ADR-0052 D15) — said only when a deployment
             # switched one on, so a prompt with the axis off is the prompt it always was
-            *_knowledge_line(where),
+            *_knowledge_line(where, reads=self.knowledge),
         ]
 
     def _briefing_section(self) -> list[str]:
@@ -2347,13 +2352,14 @@ _VERDICT_TRIM = " \t\"'`*_.,;:!—–-()[]{}"
 _FOUND_BEFORE = "before-the-turn.md"
 
 
-def _knowledge_line(where: str) -> list[str]:
-    """The facts section's line for `found/knowledge.md`, or nothing when no knowledge source is
-    switched on (`adapters/knowledge_source/registry.py`)."""
+def _knowledge_line(where: str, *, reads: bool | None = None) -> list[str]:
+    """The facts section's line for `found/knowledge.md`, or nothing when this product reads no
+    knowledge source — `reads`, as the module says it, or, unsaid, whether the deployment switched
+    one on (`adapters/knowledge_source/registry.py`)."""
     from beeverforge.adapters.knowledge_source import registry
     from beeverforge.product.knowledge_found import FILE
 
-    if not registry.switched_on():
+    if not (registry.switched_on() if reads is None else reads):
         return []
     name = registry.display_name()
     return [f"`{where}/{FILE}`, when the README lists it, is what {name} found for this message "
