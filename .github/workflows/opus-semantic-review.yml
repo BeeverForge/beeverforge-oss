@@ -197,6 +197,7 @@ jobs:
         with:
           ref: ${{ needs.target.outputs.head_sha }}
           path: source
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Collect PR, issue and prior review context
@@ -208,15 +209,20 @@ jobs:
         run: |
           mkdir context
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
-            --json title,body,headRefOid,closingIssuesReferences,baseRefName > context/pr.json
+            --json title,body,headRefOid,closingIssuesReferences,baseRefName,baseRefOid > context/pr.json
           if [[ "$(jq -r .headRefOid context/pr.json)" != "$HEAD_SHA" ]]; then
             echo "The PR changed while the review was starting."
             exit 1
           fi
-          gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --color never > context/pr.diff
+          # GitHub refuses its diff endpoint above 300 files. Compare the merge base to the
+          # pinned head locally, as the pull request diff does, using the full checkout history.
+          base_sha="$(jq -er '.baseRefOid | select(type == "string" and length > 0)' context/pr.json)"
+          git -C source diff --no-ext-diff --no-textconv --no-color "$base_sha...$HEAD_SHA" > context/pr.diff
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             | jq -cs '[.[][] | .filename]' > context/changed-files.json
-          if [[ "$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq .head.sha)" != "$HEAD_SHA" ]]; then
+          if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
+            | jq -e --arg head "$HEAD_SHA" --arg base "$base_sha" \
+              '.head.sha == $head and .base.sha == $base' > /dev/null; then
             echo "The PR changed while the diff was being fetched."
             exit 1
           fi

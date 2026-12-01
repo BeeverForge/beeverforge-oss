@@ -504,6 +504,70 @@ def test_a_review_that_was_not_needed_does_nothing_and_publishes_nothing():
         "a run the workflow started is not somebody asking: its refusal is a notice"
 
 
+# ── the pull request diff ──────────────────────────────────────────────────────────────────────
+
+def _diff_block() -> str:
+    script = _step("review", "Collect")
+    return script[script.index('base_sha="$(jq'):script.index('gh api --paginate "repos/$GITHUB_REPOSITORY/issues/')]
+
+
+def test_a_large_pull_request_is_diffed_from_its_merge_base(runner):
+    source = runner.work / "source"
+    source.mkdir()
+
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
+
+    git("init", "-q")
+    git("config", "user.name", "Test")
+    git("config", "user.email", "test@example.com")
+    (source / "common").write_text("original\n")
+    git("add", ".")
+    git("commit", "-qm", "common ancestor")
+    git("checkout", "-qb", "feature")
+    for number in range(301):
+        (source / f"changed-{number:03}").write_text("feature\n")
+    git("add", ".")
+    git("commit", "-qm", "large feature")
+    head = git("rev-parse", "HEAD")
+    git("checkout", "-q", "-")
+    (source / "base-only").write_text("base\n")
+    git("add", ".")
+    git("commit", "-qm", "base advanced")
+    base = git("rev-parse", "HEAD")
+    git("checkout", "-q", "feature")
+
+    (runner.work / "context").mkdir()
+    (runner.work / "context" / "pr.json").write_text(json.dumps({"baseRefOid": base}))
+    runner.answers = {f"repos/{REPO}/pulls/9/files": [{"filename": f"changed-{n:03}"}
+                                                     for n in range(301)],
+                      f"repos/{REPO}/pulls/9": {"head": {"sha": head}, "base": {"sha": base}}}
+    checkout = next(step for step in _workflow()["jobs"]["review"]["steps"]
+                    if step.get("name") == "Read the PR tree")
+    assert checkout["with"]["fetch-depth"] == 0
+
+    ran = runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head)
+
+    assert ran.returncode == 0, ran.stderr
+    diff = (runner.work / "context" / "pr.diff").read_text()
+    assert diff.count("diff --git ") == 301
+    assert "changed-300" in diff and "base-only" not in diff
+    assert len(_read(runner, "changed-files.json")) == 301
+    assert not any(call[:2] == ["pr", "diff"] for call in runner.calls)
+
+    for current_head, current_base in [(OLDER, base), (head, OLDER)]:
+        runner.answers[f"repos/{REPO}/pulls/9"] = {
+            "head": {"sha": current_head}, "base": {"sha": current_base}}
+        ran = runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head)
+        assert ran.returncode != 0
+        assert "The PR changed while the diff was being fetched." in ran.stdout
+
+    (runner.work / "context" / "pr.json").write_text(json.dumps({"baseRefOid": OLDER}))
+    assert runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head).returncode != 0
+    (runner.work / "context" / "pr.json").write_text("{}")
+    assert runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head).returncode != 0
+
+
 # ── whose words are the scope ───────────────────────────────────────────────────────────────────
 
 def _scope_block() -> str:
