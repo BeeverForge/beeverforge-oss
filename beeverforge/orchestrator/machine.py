@@ -1720,6 +1720,104 @@ def _shape_manifest_text(root: Path, manifest_rel: str) -> str:
     return text
 
 
+#: The archives a pass can leave at the repository root without meaning to (#801): what pip and
+#: its kin download. A closed list, so a new suffix is a decision and not a guess.
+_LEFT_OUT_SUFFIXES = (".whl", ".tar.gz", ".zip")
+
+
+def _untracked_root_names(listing: str) -> list[str]:
+    """The root entries of `git ls-files -z --others --exclude-standard` output (#801).
+
+    Split on NUL, never by lines: with `-z` git writes each name as it is, newline included. A name
+    with a `/` is in a directory, and only the root is looked at."""
+    return [name for name in listing.split("\0") if name and "/" not in name]
+
+
+def _executable_binaries(sandbox: SandboxAdapter, ws: Workspace, names: list[str]) -> set[str]:
+    """Which of `names` are executable regular files holding a NUL byte in their first 8000 bytes —
+    git's own binary heuristic — asked of the box in ONE command (#801). An executable text
+    script is not binary, and stays committed."""
+    if not names:
+        return set()
+    probe = (
+        "for f in " + " ".join(shlex.quote(n) for n in names) + "; do "
+        'if [ -f "$f" ] && [ -x "$f" ] && [ "$(head -c 8000 < "$f" | wc -c)" != '
+        '"$(head -c 8000 < "$f" | tr -d \'\\000\' | wc -c)" ]; then printf \'%s\\0\' "$f"; fi; '
+        "done"
+    )
+    rc, out = sandbox.run(workspace=ws, command=probe, timeout=60)
+    return set(out.split("\0")) & set(names) if rc == 0 else set()
+
+
+def _card_texts(ticket: Ticket) -> str:
+    """Every text of the card a file name can be named in, joined (#801)."""
+    parts = [ticket.title, ticket.objective, ticket.context or "", ticket.from_parent or "",
+             *ticket.in_scope, *ticket.out_of_scope,
+             *(c.text for c in ticket.acceptance_criteria), ticket.raw]
+    return "\n".join(p or "" for p in parts)
+
+
+def left_out_binaries(sandbox: SandboxAdapter, ws: Workspace, ticket: Ticket) -> list[str]:
+    """The new, untracked binaries and archives at the repository root the card does not name —
+    what a pass leaves out of its commit (#801).
+
+    A repair pass once committed seven pip wheels it had downloaded while looking into a gate.
+    `ls-files --others` never lists a tracked file, so a binary already in the repository is
+    committed as before. A FUNCTION, NOT A METHOD, because `_commit` is exercised on stub holders
+    that carry only a sandbox and a bot. A listing that fails leaves nothing out: the commit goes
+    on as it did, and a warning says the check could not run."""
+    rc, out = sandbox.run(
+        workspace=ws, command="git ls-files -z --others --exclude-standard", timeout=60)
+    if rc != 0:
+        log.warning("could not list the untracked files (exit %s), so no downloaded binary is "
+                    "left out of this commit", rc)
+        return []
+    root = _untracked_root_names(out)
+    archives = [n for n in root if n.endswith(_LEFT_OUT_SUFFIXES)]
+    binaries = _executable_binaries(sandbox, ws, [n for n in root if n not in archives])
+    named = _card_texts(ticket)
+    return sorted(n for n in {*archives, *binaries} if n not in named)
+
+
+def _add_leaving_out(runner: JobRunner, ws: Workspace, ticket: Ticket) -> str:
+    """`_commit`'s `git add`, excluding what `left_out_binaries` names (#801) and noting it on
+    `runner`. With nothing to leave out it is `git add -A`, byte for byte as before. Each name is
+    a literal exclude pathspec, so a name with a glob character is not expanded. A function of
+    the runner, like `card_reference_for`, because `_commit` is exercised on stub holders."""
+    left_out = left_out_binaries(runner.sandbox, ws, ticket)
+    if not left_out:
+        return "git add -A"
+    runner._note_left_out_binaries(ticket, left_out)
+    return "git add -A -- . " + " ".join(
+        shlex.quote(f":(exclude,literal){name}") for name in left_out)
+
+
+def _dropped_from_the_commit(runner: object) -> list[str]:
+    """The pull request's sections for what `_commit` dropped: CI/workflow changes the bot may not
+    push, and files left out of the commit (#801). Empty when nothing was dropped."""
+    lines: list[str] = []
+    stripped = sorted(getattr(runner, "_stripped_workflows", set()))
+    if stripped:
+        lines += [
+            "", "## ⚠️ CI/workflow changes NOT included",
+            "The agent changed CI/workflow file(s), which this bot is deliberately not "
+            "allowed to push (CI/CD is human-only). They were dropped so the rest of the "
+            "ticket could land — **a human must apply them separately**:",
+        ]
+        lines += [f"- `{p}`" for p in stripped]
+    # A reader must not mistake a binary that is not in this pull request for one that never
+    # existed.
+    left_out = sorted(getattr(runner, "_left_out_binaries", set()))
+    if left_out:
+        lines += [
+            "", "## Files left out of the commit",
+            "New, untracked binaries or archives at the repository root that the card does "
+            "not name. They stay in the job's worktree; name one in the card to commit it:",
+        ]
+        lines += [f"- `{n}`" for n in left_out]
+    return lines
+
+
 @dataclass
 class JobRunner:
     tracker: TrackerAdapter  # where the ticket lives
@@ -4677,9 +4775,13 @@ class JobRunner:
         # nothing. Exit 1 is believed only when nothing is staged: not "is the tree clean?",
         # because a dirty submodule stays ` M sub` in `git status` while `git add -A` stages
         # nothing of it, and a hook that rejects the commit leaves its changes staged.
+        # NOR A BINARY NOBODY ASKED FOR (#801). A new, untracked binary or archive at the root that
+        # the card does not name (a wheel the agent downloaded while looking into a gate) is
+        # excluded from the add, left on disk, and named in the journal and the pull request.
+        add = _add_leaving_out(self, ws, ticket)
         rc, out = self.sandbox.run(
             workspace=ws,
-            command=f"{strip_workflows}git add -A && {author}git commit -m {msg}",
+            command=f"{strip_workflows}{add} && {author}git commit -m {msg}",
             timeout=120,
         )
         if rc == 0:
@@ -4726,6 +4828,21 @@ class JobRunner:
             ticket, "warning",
             "⚠️ CI/workflow change dropped from the commit (the bot is denied the `workflows` "
             f"permission — human-only by design): {', '.join(fresh)}",
+        )
+
+    def _note_left_out_binaries(self, ticket: Ticket, names: list[str]) -> None:
+        """Remember and announce the files `_commit` leaves out (#801), each once: the file stays
+        in the worktree, so every later pass finds it again."""
+        known: set[str] = getattr(self, "_left_out_binaries", set())
+        fresh = [n for n in names if n not in known]
+        if not fresh:
+            return
+        self._left_out_binaries = known | set(fresh)
+        self._emit(
+            ticket, "warning",
+            "Left out of the commit: " + ", ".join(fresh) + ". Each is a new, untracked binary or "
+            "archive at the repository root that the card does not name, so it stays in the "
+            "worktree uncommitted; to commit one, name it in the card.",
         )
 
     def _validate(self, ws: Workspace, ticket: Ticket) -> tuple[list[str], list[ValidationResult]]:
@@ -5139,16 +5256,9 @@ class JobRunner:
             lines += ["", *_review_lines(result.review)]
         # Scope loss must be visible where the human decides to merge. The bot is deliberately
         # denied the `workflows` permission, so any CI change the agent wrote was stripped
-        # before the commit — say so here, or this PR reads as "the whole ticket landed".
-        stripped = sorted(getattr(self, "_stripped_workflows", set()))
-        if stripped:
-            lines += [
-                "", "## ⚠️ CI/workflow changes NOT included",
-                "The agent changed CI/workflow file(s), which this bot is deliberately not "
-                "allowed to push (CI/CD is human-only). They were dropped so the rest of the "
-                "ticket could land — **a human must apply them separately**:",
-            ]
-            lines += [f"- `{p}`" for p in stripped]
+        # before the commit — say so here, or this PR reads as "the whole ticket landed". And the
+        # same for the files the commit left out (#801).
+        lines += _dropped_from_the_commit(self)
         if result.touched_components:
             lines += ["", f"Touched components: {', '.join(result.touched_components)}"]
         # THE VERDICT THE GATE REACHED, ON THE PULL REQUEST THE GATE DECIDED ABOUT. The line above
