@@ -130,7 +130,7 @@ def test_the_prompt_carries_each_adr_and_each_declared_gate(tmp_path):
 
     assert "## What each source repository decided and must pass" in said, said
     for fact in ("acme/app", "0007", ADR_TITLE, "Accepted", ADR_PATH,
-                 "test", "make test", "lint", "ruff check ."):
+                 "gate `test`: make test", "gate `lint`: ruff check ."):
         assert fact in said, (fact, said)
 
 
@@ -248,6 +248,21 @@ def test_one_adr_that_cannot_be_read_is_skipped_and_counted(tmp_path):
 
     assert [a.number for a in rules.adrs] == ["0007"], rules.adrs
     assert "1 ADR file" in rules.adrs_unread, rules
+
+
+def test_some_adrs_unread_is_said_apart_from_all_of_them_unread(tmp_path):
+    """The review of PR #836: when one ADR file fails to decode, the ADRs that were read stay
+    listed, so the prompt must not tell the model to size without them."""
+    from beeverforge.product import sizing
+
+    checkout = _checkout(tmp_path)
+    (checkout / "docs/adr/0008-binary.md").write_bytes(b"\xff\xfe\x00broken")
+    said = sizing.rules_section([sizing.read_rules("acme/app", checkout, "")])
+
+    assert ADR_PATH in said, said
+    assert "the ADRs of acme/app could not be read" not in said, said
+    assert ("- 1 ADR file(s) could not be read and are left out; size by the ADRs listed "
+            "above") in said, said
 
 
 def test_the_adr_list_is_capped_and_names_what_it_leaves_out(tmp_path, monkeypatch):

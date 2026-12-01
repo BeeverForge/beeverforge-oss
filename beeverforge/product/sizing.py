@@ -254,7 +254,9 @@ def _adr_lines(rules: SourceRules) -> list[str]:
              for a in rules.adrs]
     if rules.adrs_left_out:
         lines.append(f"- {rules.adrs_left_out} more ADR(s) left out of this prompt")
-    if rules.adrs_unread:
+    if rules.adrs_unread and rules.adrs:    # some read, some not: the listed ones still hold
+        lines.append(f"- {rules.adrs_unread}; size by the ADRs listed above")
+    elif rules.adrs_unread:
         lines.append(f"- the ADRs of {rules.repo} could not be read: {rules.adrs_unread}; size "
                      f"without them")
     elif not rules.adrs:

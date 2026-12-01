@@ -36,6 +36,7 @@ MANIFEST_PATH = f"{TEST}::test_the_gates_are_read_from_the_projects_declared_man
 LOADER = f"{TEST}::test_the_projects_own_source_is_read_by_the_loader_with_its_context"
 ONE_FAILS = f"{TEST}::test_one_failing_source_leaves_every_other_source_read"
 ONCE = f"{TEST}::test_the_sources_are_read_once_per_breakdown"
+SOME_UNREAD = f"{TEST}::test_some_adrs_unread_is_said_apart_from_all_of_them_unread"
 
 ROLE = "beeverforge/product/role.py"
 MODULE = "beeverforge/product/module.py"
@@ -148,6 +149,9 @@ MUTATIONS = [
     ("the sources are read a second time for the sizing", MODULE,
      "**_breakdown_inputs(self, issues_for, carrying, sources))",
      "**_breakdown_inputs(self, issues_for, carrying, self._sources()))", ONCE),
+
+    ("some ADRs unread is said as all of them unread", SIZING,
+     "    if rules.adrs_unread and rules.adrs:", "    if False:", SOME_UNREAD),
 
     ("why a source was not checked out is not carried", SIZING,
      'unread(repo, why_missing or "the source', 'unread(repo, "the source', NOT_MOUNTED),
