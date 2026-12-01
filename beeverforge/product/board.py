@@ -50,6 +50,7 @@ call — whichever process wrote, whatever it wrote, including a writer nobody h
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import time
 from datetime import UTC, datetime
@@ -572,9 +573,71 @@ _DIAGNOSIS_MARKERS = ("🔧", "tech lead", "tech-lead", "diagnóstico", "diagnos
 
 
 def is_diagnosis(body: str) -> bool:
-    """Whether a comment is the tech-lead's diagnosis — it carries one of `_DIAGNOSIS_MARKERS`.
-    The public seam a reader of a card's thread asks (#482), so the markers stay this module's."""
-    return any(m in (body or "").lower() for m in _DIAGNOSIS_MARKERS)
+    """Whether a comment is the tech-lead's diagnosis — BY ITS SHAPE (#482): its first line opens
+    with the legacy marker (`_DIAGNOSIS_MARKERS[0]`), or is a heading carrying one of
+    `_DIAGNOSIS_MARKERS` (`### Tech-lead triage — …`, `contracts/decision.py::handoff_to_markdown`).
+    A person's comment that merely mentions "the tech lead's diagnosis" in a sentence is not one.
+    The public seam a reader of a card's thread asks, so the markers stay this module's."""
+    first = next((line.strip() for line in (body or "").splitlines() if line.strip()), "")
+    if first.startswith(_DIAGNOSIS_MARKERS[0]):
+        return True
+    return first.startswith("#") and any(m in first.lower() for m in _DIAGNOSIS_MARKERS)
+
+
+#: How the platform's own comments OPEN, for a row whose posting identity is not known (a hosted
+#: tracker written through a person's token, with no `BEEVERFORGE_BOT_LOGIN`): the door's note, an
+#: italic sentence (`_Sent back for another attempt by …_`, `_Closed by …_`); the gather's question
+#: (`knowledge.gather.MARKER`). The product role's signature (`_signature_opening`) and the job's
+#: hold comment (`_hold_frame`) are read from their own catalogues.
+_PLATFORM_OPENING = re.compile(r"^(?:_[^_\n]+_|\[beeverforge:[a-z-]+\])")
+
+
+def _signature_opening() -> re.Pattern[str]:
+    """The product role's signature on a card, in every language it signs in (`voice.signature`:
+    `**Product:**`, `**Nina (product):**`), read from its catalogue."""
+    from beeverforge.product.voice import _SIGNATURE
+
+    forms = [re.escape(form).replace(re.escape("{name}"), r"[^*\n]+")
+             for by_form in _SIGNATURE.values() for form in by_form.values()]
+    return re.compile("^(?:" + "|".join(forms) + ")", re.IGNORECASE)
+
+
+def _hold_frame() -> re.Pattern[str]:
+    """The job's hold comment, `{mention}{verb} — {reason}` in every language it is said in
+    (`techlead/voice.py` `job.hold`, `job.on-hold`): the verbs read from that catalogue, so a
+    new language's hold is matched without a word here."""
+    from beeverforge.techlead.voice import NARRATION
+
+    verbs = {said for key, by_lang in NARRATION.items() if key.startswith("job.verb.")
+             for said in by_lang.values()}
+    alternation = "|".join(sorted((re.escape(v) for v in verbs), key=len, reverse=True))
+    return re.compile(rf"^(?:@\S+\s+)?(?:{alternation}) — ", re.IGNORECASE)
+
+
+def _platform_authors() -> set[str]:
+    """The platform's own posting identities, lower-cased: the local row's signature
+    (`BOT_AUTHOR`) and the login the deployment names for its bot (`BEEVERFORGE_BOT_LOGIN`)."""
+    from beeverforge.adapters.tracker.local import BOT_AUTHOR
+    from beeverforge.credentials import bot_identity
+
+    return {a.strip().lower() for a in (BOT_AUTHOR, bot_identity().login or "") if a.strip()}
+
+
+def by_the_platform(author: str, body: str) -> bool:
+    """Whether the platform itself wrote a comment (#482): by its own posting identity — one it
+    names, an app's `…[bot]` login, or one carrying a diagnosis marker (the tech-lead signing as
+    itself) — or, where that is not known, by its own marks: the tech-lead's diagnosis, the job's
+    hold comment, the door's note, the product role's signature, the gather's question. PURE but
+    for the deployment's environment."""
+    who = (author or "").strip().lower()
+    if who.endswith("[bot]") or who in _platform_authors():
+        return True
+    if any(m in who for m in _DIAGNOSIS_MARKERS):
+        return True
+    first = (body or "").lstrip()
+    return (is_diagnosis(first) or bool(_PLATFORM_OPENING.match(first))
+            or bool(_signature_opening().match(first))
+            or bool(_hold_frame().match(first)))
 
 
 #: How many of a card's latest comments written by people its product-side view carries (#482).
@@ -585,16 +648,19 @@ def said_by_people(thread, *, limit: int = PEOPLE_SAID) -> list[dict] | None:
     """A card's latest comments written by people, oldest first, for the product side (#482) —
     `None` when the thread could not be read (never "nobody commented").
 
-    THE TECH-LEAD'S TRIAGE IS LEFT OUT (ADR-0052 D10, the maintainer's scope on #482): a raw
-    diagnosis goes only to an engineer, in a private conversation, and the product page is shared.
-    A comment whose text or author carries a diagnosis marker (`is_diagnosis`) is not listed, so no
-    marker is ever shown; what people said is, credentials withheld. PURE."""
+    PEOPLE'S COMMENTS ARE COMMENTS PEOPLE WROTE (the maintainer's comment on #482): every comment
+    the platform itself wrote is left out (`by_the_platform`) — the tech-lead's triage, which is an
+    engineer's in private (ADR-0052 D10), and the job's hold comment with its raw technical reason,
+    the door's notes, everything posted under its own identity. A comment with no author is not
+    known to be a person's, and is left out too. What people said is shown, credentials withheld.
+    PURE but for the deployment's environment."""
     from beeverforge.product.model import scrub_credentials
 
     if thread is None:
         return None
-    kept = [c for c in thread if not is_diagnosis(str(getattr(c, "body", "") or ""))
-            and not is_diagnosis(str(getattr(c, "author", "") or ""))]
+    kept = [c for c in thread if str(getattr(c, "author", "") or "").strip()
+            and not by_the_platform(str(getattr(c, "author", "") or ""),
+                                    str(getattr(c, "body", "") or ""))]
     return [{"author": str(getattr(c, "author", "") or ""),
              "body": scrub_credentials(str(getattr(c, "body", "") or "")),
              "created_at": str(getattr(c, "created_at", "") or "")}

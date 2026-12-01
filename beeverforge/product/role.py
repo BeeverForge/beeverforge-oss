@@ -23,7 +23,9 @@ import logging
 import re
 import time
 from datetime import UTC, datetime
+from enum import Enum
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -36,6 +38,9 @@ from beeverforge.product.speaker import CLIENT as CLIENT_REGISTER
 from beeverforge.product.speaker import ENGINEER as ENGINEER_REGISTER
 from beeverforge.product.speaker import render as render_speaker
 from beeverforge.product.voice import AUDIENCE_RULES
+
+if TYPE_CHECKING:
+    from beeverforge.product.parked import Parked
 
 log = logging.getLogger("beeverforge.product.role")
 
@@ -943,9 +948,15 @@ _BREAKDOWN_COLUMN = (
     "description, so the door that files it can see which requirement it is for.")
 
 
+class _NotAsked(Enum):
+    """The type of `NOT_ASKED`, so `ProductRole.parked` can say exactly what it holds."""
+
+    NOT_ASKED = "not asked"
+
+
 #: What `ProductRole.parked` defaults to (#482): nobody asked which cards are parked — distinct
 #: from `None`, which is an engine that was asked and could not say.
-NOT_ASKED: object = object()
+NOT_ASKED = _NotAsked.NOT_ASKED
 
 #: How the board section marks a parked card, whatever column the board read it in (#482), in the
 #: register the turn speaks in (ADR-0052 D10): the tech-lead's diagnosis to an engineer in private
@@ -959,6 +970,12 @@ _PARKED_ADMIN = (" (parked — its work stopped and waits on a person's decision
                  "moving; what is needed from this product admin: send it back with an "
                  "instruction for the next attempt, or narrow what it must meet, from the card on "
                  "the product page)")
+#: …for a card whose bar may not be narrowed from the product page — one a person wrote, or a
+#: requirement's copy (`module.may_narrow`): sent back with an instruction alone.
+_PARKED_ADMIN_INSTRUCTION = (" (parked — its work stopped and waits on a person's decision, so it "
+                             "is not moving; what is needed from this product admin: send it back "
+                             "with an instruction for the next attempt, from the card on the "
+                             "product page)")
 #: …and a park that asks a decision with options of its own (#482): it is answered with one of
 #: them on the factory's question, never by sending it back with an instruction — what
 #: `ProductModule.parked_view` and `resume_parked` say.
@@ -1930,7 +1947,7 @@ class ProductRole:
     #: recommendation alone — set by the module once it has read them (`ProductModule._role`);
     #: `None` when they could not be read, and the board section says so; `NOT_ASKED` when nobody
     #: asked, and nothing is said.
-    parked: dict | None | object = NOT_ASKED
+    parked: dict[str, Parked | str] | None | _NotAsked = NOT_ASKED
     #: The register a parked card is said in (`parked.register_of`, ADR-0052 D10) — a client's,
     #: the default, unless the module says the turn is an admin's or an engineer's in private.
     parked_register: str = CLIENT_REGISTER
@@ -2190,10 +2207,22 @@ class ProductRole:
         if self.parked_register != ENGINEER_REGISTER:
             if self.parked_register != ADMIN_REGISTER:
                 return _PARKED_CLIENT
-            return _PARKED_DECISION_ADMIN.format(asks) if asks else _PARKED_ADMIN
+            if asks:
+                return _PARKED_DECISION_ADMIN.format(asks)
+            return _PARKED_ADMIN if self._may_narrow(ref) else _PARKED_ADMIN_INSTRUCTION
         said = " ".join(str(getattr(found, "recommendation", found) or "").split())
         mark = _PARKED_MARK.format(said) if said else _PARKED_PENDING
         return mark + (_PARKED_DECISION.format(asks) if asks else "")
+
+    def _may_narrow(self, ref: str) -> bool:
+        """Whether the parked card `ref` may be narrowed from the product page — read from its body
+        on the board as read for this message (`module.may_narrow`); not offered when the board
+        does not carry it."""
+        from beeverforge.product.module import may_narrow
+
+        body = next((str(getattr(c, "body", "") or "") for c in self.cards or ()
+                     if str(c.number) == ref), "")
+        return bool(body) and may_narrow(body)
 
     def _parked_briefed(self) -> list[str]:
         """The parked cards, WHERE THE BRIEFING TOOK THE BOARD SECTION'S PLACE (#482) — the

@@ -292,15 +292,17 @@ def from_the_import(review, viewer: Viewer, *, language: str | None = None) -> l
 PARKED = "parked"
 
 
-def from_the_parked(parked, viewer: Viewer, *, language: str | None = None,
-                    admin: bool = False) -> list[Item]:
+def from_the_parked(parked, viewer: Viewer, *, language: str | None = None) -> list[Item]:
     """A card whose work stopped and waits on a person, as `viewer` may see it (#482): one item per
-    parked card, the ROOM'S — the card is the product's, and who answers it is the product admins'
-    to decide — saying "#n needs you: <title>" to a viewer who answers it (`admin`) and whom it
-    waits on to anybody else, with what the stop means as what (never the tech-lead's triage,
-    ADR-0052 D10), and opening the card, where it is answered. `parked` is `parked.read`'s answer:
-    `None` (unread) and `{}` add nothing, and the reader logged which. PURE; no name is in an
-    item."""
+    parked card, the ROOM'S — the card is the product's — saying "#n needs you: <title>", with what
+    the stop means as what (never the tech-lead's triage, ADR-0052 D10), and opening the card,
+    where it is answered.
+
+    HANDED A PRODUCT ADMIN'S ALONE (the maintainer's decision on #482): Pending is what is waited
+    on from you (ADR-0052), and a parked card waits on whoever can act on it, so the caller reads
+    the parked cards for a product admin and hands anybody else `{}` — they read that a card is
+    stopped on the card itself. `parked` is `parked.read`'s answer: `None` (unread, which the
+    caller says) and `{}` add nothing. PURE; no name is in an item."""
     from beeverforge.product.voice import agenda_chip, agenda_when, parked_agenda, parked_said
 
     if not parked or not viewer.may_read_room:
@@ -308,8 +310,7 @@ def from_the_parked(parked, viewer: Viewer, *, language: str | None = None,
     out: list[Item] = []
     for found in sorted(parked.values(), key=lambda p: (p.since, p.ref)):
         out.append(Item(kind=PARKED, subject=found.ref, direction=AWAITED,
-                        said=parked_agenda(found.ref, found.title, admin=admin,
-                                           language=language),
+                        said=parked_agenda(found.ref, found.title, language=language),
                         what=parked_said("means", ref=found.ref, language=language)[:_WHAT_CHARS],
                         since=found.since,
                         chased="", yours=False, to="the room",

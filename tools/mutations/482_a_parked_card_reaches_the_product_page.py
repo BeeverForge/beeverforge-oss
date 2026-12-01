@@ -12,8 +12,8 @@ test node that holds it, so a softened check makes exactly its own cut survive:
   - A1-A3. The Pending tab lists a parked card, saying what the stop means; "what is waiting on
     me" carries its row.
   - D1-D8. ADR-0052 D10, as the maintainer decided on 2026-12-01: the triage is read only when the
-    diagnosis is asked for; the card view carries no thread and tells a product admin what is
-    needed from them; the read-only drawer draws no thread; the role's board names the
+    diagnosis is asked for; the card view tells a product admin what is needed from them, and the
+    comments it carries (people's, C1-C9) never include the triage; the role's board names the
     recommendation to an engineer in a private conversation alone — the register, the module's
     reading of it, and the read it asks for.
   - B1-B3. The read-only board opens a card in place; its drawer draws the parked line; the
@@ -36,7 +36,15 @@ test node that holds it, so a softened check makes exactly its own cut survive:
     the product side shows a card's latest comments by people again, the triage and every
     diagnosis marker left out (S1-S5); the role tells how a decision park is answered (S6-S8); the
     parked read and the briefing read the same parked states (S9); "needs you" / "waiting on you"
-    are said to a product admin alone (S10-S13).
+    are said to a product admin alone (S10-S13, retired by N1).
+  - N1, W1-W2, C1-C9, U1-U4, O5. The final change pass on PR #837, from the maintainer's
+    decisions on #482: a parked card is in a product admin's Pending alone (N1), and on the card
+    a person who cannot act on it reads that it waits on a product admin, unless it asks a
+    question of its own (W1-W2); the card's comments are people's — every comment the platform
+    wrote is left out, by its identity or its marks, and a person's comment that mentions a
+    diagnosis is not one (C1-C9); an engine that could not be read is said in Pending and in "what
+    is waiting on me", never "nothing parked" (U1-U4); the role offers narrowing only where a card
+    may be narrowed (O5).
 """
 
 TEST = "tests/test_a_parked_card_reaches_the_product_page.py"
@@ -61,7 +69,11 @@ READING = "beeverforge/lifecycle/reading.py"
 LIVE_ONLY = _node("test_only_a_live_on_hold_job_of_this_project_is_parked")
 ADMIN_OR_CLIENT = _node("test_a_parked_card_read_as_a_client_or_admin_never_carries_the_triage")
 DECISION_ROLE = _node("test_the_role_tells_how_a_decision_park_is_answered")
-CLIENT_NOT_TOLD = _node("test_a_client_is_not_told_a_parked_card_needs_them")
+ADMIN_ALONE = _node("test_a_parked_card_waits_in_the_pending_of_a_product_admin_alone")
+PLATFORM_WROTE = _node(
+    "test_a_comment_the_platform_wrote_is_left_out_by_its_identity_or_its_marker")
+NOT_A_DIAGNOSIS = _node("test_a_persons_comment_that_mentions_a_diagnosis_is_not_a_diagnosis")
+UNREAD = _node("test_pending_says_the_parked_cards_could_not_be_read_never_nothing_parked")
 ENGINEER_IN_PRIVATE = _node(
     "test_an_engineer_in_a_private_conversation_gets_the_diagnosis_and_nobody_else")
 
@@ -82,11 +94,11 @@ MUTATIONS = [
 
     # ── A: the Pending tab, and "what is waiting on me" ───────────────────────────────────────
     ("A1 the agenda leaves the parked cards out", CATALOG,
-     '    found += agenda.from_the_parked(stopped, viewer, language=language,\n',
-     '    found += [] and dict(language=language,\n',
+     '    found += agenda.from_the_parked(stopped, viewer, language=language)\n',
+     '    found += []\n',
      _node("test_a_parked_card_is_an_item_of_the_pending_tab_that_opens_it")),
     ("A2 product_pending leaves the parked cards out", CATALOG,
-     '    stopped = await asyncio.to_thread(_parked_rows, proj, admin=admin)\n',
+     '    stopped = await asyncio.to_thread(_parked_rows, proj, by)\n',
      '    stopped = []\n',
      _node("test_product_pending_lists_a_parked_card_with_what_the_stop_means")),
     ("A3 the Pending item shows the tech-lead's recommendation instead of what the stop means",
@@ -101,10 +113,8 @@ MUTATIONS = [
      '    return parked_of(rows, name, _thread_reader(project, tracker) if diagnosed else None)\n',
      '    return parked_of(rows, name, _thread_reader(project, tracker))\n',
      _node("test_the_triage_is_read_only_when_the_diagnosis_is_asked_for")),
-    ("D2 the product page's card view carries the tech-lead's triage among its comments", BOARD,
-     '    kept = [c for c in thread if not is_diagnosis(str(getattr(c, "body", "") or ""))\n',
-     '    kept = [c for c in thread if True\n',
-     ADMIN_OR_CLIENT),
+    # D2 RETIRED (the final change pass on PR #837): the triage is one of the comments the
+    # platform wrote, left out by its identity (C1-C3) or its shape (C4) — those rows hold it.
     ("D3 the card view tells a product admin nothing of what is needed from them", CATALOG,
      '    if view.get("offered"):\n',
      '    if False:\n',
@@ -160,7 +170,7 @@ MUTATIONS = [
      '        if False:\n',
      _node("test_a_decision_park_is_refused_naming_its_options")),
     ("R3b resume_parked narrows a card a person wrote", MODULE,
-     '        if bar and filed_by_the_product_role(body) not in _WHAT_WAS_ASKED:\n',
+     '        if bar and not may_narrow(body):\n',
      '        if False:\n',
      _node("test_a_card_a_person_wrote_is_not_narrowed_from_here")),
     ("R3c resume_parked resumes with nothing given", MODULE,
@@ -261,8 +271,8 @@ MUTATIONS = [
      '',
      ADMIN_OR_CLIENT),
     ("S2 a comment the tech-lead signs is shown, with the marker in its author", BOARD,
-     '            and not is_diagnosis(str(getattr(c, "author", "") or ""))]\n',
-     '            and True]\n',
+     '    if any(m in who for m in _DIAGNOSIS_MARKERS):\n',
+     '    if False:\n',
      _node("test_a_comment_whose_author_carries_a_diagnosis_marker_is_left_out")),
     ("S3 the read-only drawer drops the people's comments", PANEL,
      '</div></div></div>${cardPeopleSaid(c)}</div>`;\n',
@@ -281,8 +291,8 @@ MUTATIONS = [
      '    return None if found is None else {ref: p.recommendation for ref, p in found.items()}\n',
      DECISION_ROLE + "[admin]"),
     ("S7 the role tells a product admin to send a decision park back with an instruction", ROLE,
-     '            return _PARKED_DECISION_ADMIN.format(asks) if asks else _PARKED_ADMIN\n',
-     '            return _PARKED_ADMIN\n',
+     '            if asks:\n                return _PARKED_DECISION_ADMIN.format(asks)\n',
+     '            if False:\n                return _PARKED_DECISION_ADMIN.format(asks)\n',
      DECISION_ROLE + "[admin]"),
     ("S8 the role tells an engineer nothing of a decision park's options", ROLE,
      '        return mark + (_PARKED_DECISION.format(asks) if asks else "")\n',
@@ -292,21 +302,85 @@ MUTATIONS = [
      '    from beeverforge.product.briefing import PARKED\n',
      '    PARKED = ("on_hold",)\n',
      _node("test_a_card_parked_for_refinement_in_the_briefing_is_parked_on_the_product_page")),
-    ("S10 Pending tells every reader a parked card needs them", CATALOG,
-     '                                    admin=await asyncio.to_thread(_answers_parks, proj, '
-     'by))\n',
-     '                                    admin=True)\n',
-     CLIENT_NOT_TOLD),
-    ("S11 \"what is waiting on me\" tells every reader a parked card needs them", CATALOG,
-     '    admin = await asyncio.to_thread(_answers_parks, proj, by)\n',
-     '    admin = True\n',
-     CLIENT_NOT_TOLD),
-    ("S12 a parked card's line says \"needs you\" to a client", VOICE,
-     '    key = ("agenda" if admin else "agenda_others") + ("" if title else "_untitled")\n',
-     '    key = "agenda" + ("" if title else "_untitled")\n',
-     CLIENT_NOT_TOLD),
-    ("S13 the count says \"waiting on you\" to a client", VOICE,
-     '    stopped = _pick(_WAITING_PARKED if admin else _WAITING_PARKED_OTHERS,\n',
-     '    stopped = _pick(_WAITING_PARKED,\n',
-     CLIENT_NOT_TOLD),
+    # S10-S13 RETIRED (the final change pass on PR #837): the maintainer decided a parked card is
+    # in a product admin's Pending alone, so nobody else is told anything there — N1 holds it.
+
+    # ── the final change pass on PR #837, the maintainer's decisions on #482 ──────────────────
+    ("N1 a parked card is in Pending and \"what is waiting on me\" of a person who cannot act on "
+     "it", CATALOG,
+     '    return parked.read(proj) if _answers_parks(proj, by) else {}\n',
+     '    return parked.read(proj)\n',
+     ADMIN_ALONE),
+    ("W1 a person who cannot act on a parked card is not told on it whom it waits on", CATALOG,
+     '    if not admin and not asks:\n',
+     '    if False:\n',
+     _node("test_a_non_admin_reads_on_the_card_why_it_stopped_and_that_it_waits_on_a_product_admin")),
+    ("W2 a decision park sends a client to a product admin", CATALOG,
+     '    if not admin and not asks:\n',
+     '    if not admin:\n',
+     _node("test_a_decision_park_read_by_a_non_admin_does_not_say_it_waits_on_a_product_admin")),
+    ("C1 an app's `[bot]` comment is shown as a person's", BOARD,
+     '    if who.endswith("[bot]") or who in _platform_authors():\n',
+     '    if who in _platform_authors():\n',
+     PLATFORM_WROTE),
+    ("C2 the platform's own posting identities are shown as people", BOARD,
+     '    if who.endswith("[bot]") or who in _platform_authors():\n',
+     '    if who.endswith("[bot]"):\n',
+     PLATFORM_WROTE),
+    ("C3 the bot login the deployment names is not the platform's", BOARD,
+     '    return {a.strip().lower() for a in (BOT_AUTHOR, bot_identity().login or "") '
+     'if a.strip()}\n',
+     '    return {a.strip().lower() for a in (BOT_AUTHOR,) if a.strip()}\n',
+     PLATFORM_WROTE),
+    ("C4 the tech-lead's triage, under a person's token, is shown", BOARD,
+     '    return (is_diagnosis(first) or bool(_PLATFORM_OPENING.match(first))\n',
+     '    return (False or bool(_PLATFORM_OPENING.match(first))\n',
+     PLATFORM_WROTE),
+    ("C5 the door's note and the gather's question are shown", BOARD,
+     '    return (is_diagnosis(first) or bool(_PLATFORM_OPENING.match(first))\n',
+     '    return (is_diagnosis(first) or False\n',
+     PLATFORM_WROTE),
+    ("C6 the job's hold comment, with its raw reason, is shown", BOARD,
+     '            or bool(_hold_frame().match(first)))\n',
+     '            or False)\n',
+     PLATFORM_WROTE),
+    ("C6b the product role's signed note is shown", BOARD,
+     '            or bool(_signature_opening().match(first))\n',
+     '            or False\n',
+     PLATFORM_WROTE),
+    ("C7 a comment nobody is known to have written is shown as a person's", BOARD,
+     '    kept = [c for c in thread if str(getattr(c, "author", "") or "").strip()\n',
+     '    kept = [c for c in thread if True\n',
+     PLATFORM_WROTE),
+    ("C8 a person's comment that mentions a diagnosis is read as the tech-lead's", BOARD,
+     '    return first.startswith("#") and any(m in first.lower() for m in _DIAGNOSIS_MARKERS)\n',
+     '    return any(m in (body or "").lower() for m in _DIAGNOSIS_MARKERS)\n',
+     NOT_A_DIAGNOSIS),
+    ("C9 a legacy-marked diagnosis is not read as one", BOARD,
+     '    if first.startswith(_DIAGNOSIS_MARKERS[0]):\n',
+     '    if False:\n',
+     NOT_A_DIAGNOSIS),
+    ("U1 \"what is waiting on me\" says nothing when the parked cards could not be read", CATALOG,
+     '    unread = parked_unread(language) if stopped is None else ""\n'
+     '    said = waiting_with_the_parked(',
+     '    unread = ""\n    said = waiting_with_the_parked(',
+     UNREAD),
+    ("U2 the Pending tab says nothing when the parked cards could not be read", CATALOG,
+     '    unread = _parked_unread(stopped, language=language)\n',
+     '    unread = ""\n',
+     UNREAD),
+    ("U3 the Pending tab says \"nothing is waiting\" beside the parked cards it could not read",
+     CATALOG,
+     '    if unread and not found:\n        return unread\n',
+     '',
+     UNREAD),
+    ("U4 the page's Pending tab says \"nothing is waiting\" when the parked cards were not read",
+     PANEL,
+     '    el.innerHTML=unread||`',
+     '    el.innerHTML=`',
+     _node("test_the_pending_tab_says_the_parked_cards_could_not_be_read")),
+    ("O5 the role offers a product admin to narrow a card a person wrote", ROLE,
+     '            return _PARKED_ADMIN if self._may_narrow(ref) else _PARKED_ADMIN_INSTRUCTION\n',
+     '            return _PARKED_ADMIN\n',
+     _node("test_the_role_offers_a_product_admin_narrowing_only_where_it_is_allowed")),
 ]

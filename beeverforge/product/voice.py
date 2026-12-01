@@ -2026,10 +2026,12 @@ _WAITING_PARKED = {
     "pt-BR": "{n} cartão(ões) parado(s) esperando por você.",
     "en": "{n} card(s) stopped and waiting on you.",
 }
-#: …said to a person who cannot answer them (#482): whom they wait on, never "you".
-_WAITING_PARKED_OTHERS = {
-    "pt-BR": "{n} cartão(ões) parado(s) esperando um administrador do produto.",
-    "en": "{n} card(s) stopped and waiting on a product admin.",
+#: …and when whether any card stopped could not be read (#482, ADR-0041): said, never "nothing".
+_WAITING_PARKED_UNREAD = {
+    "pt-BR": ("Não consegui ler agora se algum cartão parou esperando por você — isso não quer "
+              "dizer que nenhum parou; tente de novo em instantes."),
+    "en": ("Whether any card stopped and waits on you could not be read just now — that does not "
+           "mean none did; try again in a moment."),
 }
 
 
@@ -2046,15 +2048,19 @@ def waiting_on_you(*, count: int, language: str | None = None) -> str:
     return _pick(_WAITING_SOME, language).format(n=count)
 
 
-def waiting_with_the_parked(*, count: int, parked: int, admin: bool = False,
-                            language: str | None = None) -> str:
-    """`waiting_on_you`, and the cards whose work stopped — waiting on the person when they answer
-    them (`admin`), on a product admin when they do not (#482)."""
+def waiting_with_the_parked(*, count: int, parked: int, language: str | None = None) -> str:
+    """`waiting_on_you`, and the cards whose work stopped and wait on the person — a product admin,
+    the only reader they are counted for (#482)."""
     if parked <= 0:
         return waiting_on_you(count=count, language=language)
-    stopped = _pick(_WAITING_PARKED if admin else _WAITING_PARKED_OTHERS,
-                    language).format(n=parked)
+    stopped = _pick(_WAITING_PARKED, language).format(n=parked)
     return f"{_pick(_WAITING_SOME, language).format(n=count)} {stopped}" if count > 0 else stopped
+
+
+def parked_unread(language: str | None = None) -> str:
+    """What Pending and "what is waiting on me" say when the parked cards could not be read
+    (#482, ADR-0041) — never "nothing is parked"."""
+    return _pick(_WAITING_PARKED_UNREAD, language)
 
 
 def needs_action_report(review, *, language: str | None = None, agent_name: str = "") -> str:
@@ -4435,11 +4441,6 @@ def adjust_controls(*, left: int | None = None, passes: int | None = None,
 _PARKED_SAID = {
     "agenda": {"pt-BR": "{ref} precisa de você: {title}", "en": "{ref} needs you: {title}"},
     "agenda_untitled": {"pt-BR": "{ref} precisa de você", "en": "{ref} needs you"},
-    # …TO A PERSON WHO CANNOT ANSWER IT: whom it waits on, never "you"
-    "agenda_others": {"pt-BR": "{ref} espera um administrador do produto: {title}",
-                      "en": "{ref} waits on a product admin: {title}"},
-    "agenda_others_untitled": {"pt-BR": "{ref} espera um administrador do produto",
-                               "en": "{ref} waits on a product admin"},
     # WHAT THE STOP MEANS, AND WHAT IS NEEDED FROM A PRODUCT ADMIN (ADR-0052 D10): the product
     # side's registers. Never the tech-lead's triage: that is an engineer's, in private.
     "means": {
@@ -4452,6 +4453,9 @@ _PARKED_SAID = {
                   "tentativa, ou estreite o que ele precisa cumprir."),
         "en": ("What is needed from you: send it back with an instruction for the next attempt, "
                "or narrow what it must meet.")},
+    # …AND, ON THE CARD, TO A PERSON WHO CANNOT ACT ON IT: whom it waits on, named
+    "waits_on": {"pt-BR": "Ele espera um administrador do produto: {names}.",
+                 "en": "It waits on a product admin: {names}."},
     "needed_instruction": {
         "pt-BR": ("O que precisa de você: mande-o de volta com uma instrução para a próxima "
                   "tentativa."),
@@ -4572,13 +4576,12 @@ def parked_said(key: str, *, ref: str, language: str | None = None,
                    **said)
 
 
-def parked_agenda(ref: str, title: str, *, admin: bool, language: str | None = None) -> str:
+def parked_agenda(ref: str, title: str, *, language: str | None = None) -> str:
     """A parked card's line in Pending and "what is waiting on me" (#482): "#n needs you: <title>"
-    to a person who answers it (`admin`), "#n waits on a product admin: <title>" to anybody else —
-    a client who cannot act is never told it needs them."""
+    — listed to a product admin alone, who answers it."""
     title = (title or "").strip()
-    key = ("agenda" if admin else "agenda_others") + ("" if title else "_untitled")
-    return parked_said(key, ref=ref, title=title, language=language)
+    return parked_said("agenda" if title else "agenda_untitled", ref=ref, title=title,
+                       language=language)
 
 
 def parked_note(*, who: str, language: str | None = None) -> str:

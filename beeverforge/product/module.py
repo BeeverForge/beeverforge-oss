@@ -6335,7 +6335,7 @@ class ProductModule:
         body = self._card_body(number) or ""
         return {**where, "offered": True,
                 "may": parked_said("may_here", ref=number, language=lang),
-                "corrects": filed_by_the_product_role(body) in _WHAT_WAS_ASKED,
+                "corrects": may_narrow(body),
                 "criteria": [c.text for c in parse_ticket_body(id="", title="", body=body,
                                                                repo="").acceptance_criteria],
                 "words": parked_controls(lang)}
@@ -6422,7 +6422,7 @@ class ProductModule:
         if body is None:
             return WriteResult(ok=False, refusal=NOT_FOUND, ref=f"#{number}",
                                detail=parked_said("not_found", ref=number, language=lang))
-        if bar and filed_by_the_product_role(body) not in _WHAT_WAS_ASKED:
+        if bar and not may_narrow(body):
             return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}",
                                detail=parked_said("bar", ref=number, language=lang))
         return None
@@ -7004,6 +7004,13 @@ def _without_section(body: str, heading: str) -> str:
 #: and `_section_re` reads it under every name in `_ALSO_CALLED` — the card templates write it in
 #: the conversation's language, so a correction finds it in whichever one the card was written in.
 _WHAT_WAS_ASKED = {"request": "What was asked", "defect": "What is happening"}
+
+
+def may_narrow(body: str) -> bool:
+    """Whether a parked card's bar may be narrowed from the product page (#482): only a card this
+    role opened from a request or a defect — never one a person wrote, nor a requirement's copy.
+    The one answer `parked_view`, `resume_parked` and the role's prompt share."""
+    return filed_by_the_product_role(body) in _WHAT_WAS_ASKED
 
 #: The sections `_with_criteria` appends when `refine` writes criteria from a card's own text.
 _REFINED_FROM_THE_TEXT = ("Acceptance criteria", "Out of scope", "Open questions")

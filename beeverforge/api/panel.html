@@ -2185,6 +2185,8 @@ async function loadAgenda(){
   // as. The English below is only what a server that says neither leaves on the screen.
   _prod.agendaAbout=(out&&out.data&&out.data.about)||"";
   _prod.agendaEmpty=(out&&out.data&&out.data.empty)||"";
+  // #482, ADR-0041: the parked cards that could not be read are said, never "nothing is waiting"
+  _prod.agendaUnread=(out&&out.data&&out.data.unread)||"";
   paintAgenda();
 }
 function paintAgenda(){
@@ -2196,10 +2198,11 @@ function paintAgenda(){
     el.innerHTML=`<div class="empty" style="padding:18px">${esc(_prod.agendaMessage||"")}</div>`;return;
   }
   if(cnt)cnt.textContent=String(_prod.agenda.length);
+  const unread=_prod.agendaUnread?`<div class="empty" data-unread style="padding:18px">${esc(_prod.agendaUnread)}</div>`:"";
   if(!_prod.agenda.length){
-    el.innerHTML=`<div class="empty" style="padding:18px">${esc(_prod.agendaEmpty||"Nothing is waiting on you here.")}</div>`;return;
+    el.innerHTML=unread||`<div class="empty" style="padding:18px">${esc(_prod.agendaEmpty||"Nothing is waiting on you here.")}</div>`;return;
   }
-  el.innerHTML=_prod.agenda.map(i=>{
+  el.innerHTML=unread+_prod.agenda.map(i=>{
     const owed=i.direction==="owed";
     // #401: the chip and the date as the server wrote them, in the project's language
     const chip=esc(String(i.chip||`${owed?"owed":"awaited"} · ${i.to||""}`));
