@@ -915,10 +915,12 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     # exist: each product names the variable holding its own role's token in the registry, the
     # framework searches the service before the role runs and writes what it found as a file, so
     # nothing the agent does needs one — and a workload of one product holding another's could read
-    # that product as its role (`adapters/knowledge_source/service.py::token_variables`)
-    from beeverforge.adapters.knowledge_source.service import token_variables
+    # that product as its role (`adapters/knowledge_source/service.py::withheld_from`), and every
+    # name one could be when the registry cannot say which
+    from beeverforge.adapters.knowledge_source.service import withheld_from
+    from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS as _HARNESS_LOGIN
 
-    withheld = token_variables()
+    withheld = withheld_from(env, spare=_HARNESS_LOGIN)
     for var in withheld:
         env.pop(var, None)
     # A NAME `box.env` DECLARES IS A DEPLOYMENT CREDENTIAL (#742): one held in a mounted file

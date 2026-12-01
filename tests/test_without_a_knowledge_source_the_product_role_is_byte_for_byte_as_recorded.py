@@ -84,7 +84,7 @@ def test_off_the_pack_and_the_prompts_are_the_recorded_ones(how, tmp_path, monke
         monkeypatch.setenv(name, value)
 
     now = {**the_pack(tmp_path / "pack", knowledge=knowledge),
-           **the_prompts(tmp_path / "prompts", knowledge=knowledge),
+           **the_prompts(tmp_path / "prompts"),
            **the_registry(tmp_path / "registry")}
 
     if os.environ.get(RECORD) == "1" and how == "unset":

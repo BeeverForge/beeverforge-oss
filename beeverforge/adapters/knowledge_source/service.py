@@ -129,21 +129,54 @@ def _the_secret(reference: str) -> tuple[str, str]:
     return ("answers", answering) if answering else _variable(reference)
 
 
-def token_variables() -> frozenset[str]:
-    """The NAMES of the variables the registry's projects say hold their roles' tokens — a bare name
-    or an `env:` reference; a reference to another store names no variable. What a worktree box
-    strips from its workload (`sandbox/worktree.py::_scrubbed_env`): a workload of one product
-    holding another's token could read that product as its role. Read quietly; empty when the
-    registry cannot be read."""
+def token_variables() -> frozenset[str] | None:
+    """The NAMES of the variables the registry's entries say hold their products' roles' tokens — a
+    bare name or an `env:` reference; a reference to another store names no variable — or None
+    when the registry cannot be read at all. What a box withholds from its workload
+    (`withheld_from`): a workload of one product holding another's token could read that product
+    as its role.
+
+    EVERY ENTRY, AS WRITTEN. An entry that does not build still names its token: read through the
+    built projects, a typo elsewhere in it handed its token to every workload (review of #661)."""
     from beeverforge.registry import ProjectRegistry
 
     try:
-        projects = ProjectRegistry().each_that_builds().values()
-    except Exception:  # noqa: BLE001 — a registry that cannot be read names no project's token
-        log.debug("the registry could not be read for the knowledge tokens", exc_info=True)
-        return frozenset()
-    named = (_variable(registry.token_env_of(project)) for project in projects)
+        entries = ProjectRegistry().entries_as_written()
+    except Exception:  # noqa: BLE001 — said, and answered by withholding every name it could be
+        log.warning("BEEVERFORGE_KNOWLEDGE_TOKENS_UNREAD the registry could not be read: every "
+                    "variable a product's knowledge token could be is withheld from workloads",
+                    exc_info=True)
+        return None
+    named = (_variable(_token_env_written(entry)) for entry in entries.values())
     return frozenset(name for store, name in named if name and not store)
+
+
+def _token_env_written(entry: dict) -> str:
+    """`product.knowledge.token_env` as an entry writes it, "" when it writes none."""
+    product = entry.get("product")
+    knowledge = product.get("knowledge") if isinstance(product, dict) else None
+    named = knowledge.get("token_env") if isinstance(knowledge, dict) else None
+    return named.strip() if isinstance(named, str) else ""
+
+
+def could_name_a_token(name: str) -> bool:
+    """Whether a `knowledge:` block could name the variable `name`, when no registry says which:
+    one shaped like a credential (`environ.holds_a_credential`), or one that names the source."""
+    from beeverforge.environ import holds_a_credential
+
+    return holds_a_credential(name.upper()) or "KNOWLEDGE" in name.upper()
+
+
+def withheld_from(names, *, spare=()) -> frozenset[str]:
+    """Which of the variable `names` a box withholds as a product's knowledge token: every one the
+    registry's entries name — and, when the registry cannot be read, FAILING CLOSED, every one a
+    `knowledge:` block could name (`could_name_a_token`), but `spare`: the harness's own login,
+    which no knowledge token is and without which nothing in the box runs."""
+    named = token_variables()
+    if named is not None:
+        return frozenset(named)
+    spared = set(spare)
+    return frozenset(name for name in names if name not in spared and could_name_a_token(name))
 
 
 def _shared_with(project, token_env: str) -> str:

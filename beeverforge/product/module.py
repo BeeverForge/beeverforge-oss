@@ -186,12 +186,20 @@ def _docs_root(module, *, default: str) -> Path | None:
     return Path(root) if at == "." else Path(root) / at
 
 
-def _with_facts(out: dict[str, str], facts, root) -> dict[str, str]:
+def _with_facts(out: dict[str, str], facts, root, *, knowledge: bool = False) -> dict[str, str]:
     """`mounted` plus the `facts` door — ONLY when its manifest is on disk (#33). The same rule
     the `okf` key follows one line up: the prompt is built in a process that does not stand in
-    the workspace, so the existence question is answered here, where the absolute path is."""
+    the workspace, so the existence question is answered here, where the absolute path is.
+
+    AND THE KNOWLEDGE SOURCE'S DOOR (ADR-0052 D15) — `knowledge`, the file of what it found, only
+    when this pass's pack holds that file or the line saying the source could not be searched: a
+    prompt names the file only for a pack that has it (`_write_facts`, `_knowledge_said`)."""
     if facts and root and (Path(facts) / "README.md").is_file():
         out["facts"] = os.path.relpath(str(facts), str(root))
+        if knowledge:
+            from beeverforge.product.knowledge_found import FILE
+
+            out["knowledge"] = os.path.relpath(str(Path(facts) / FILE), str(root))
     return out
 
 
@@ -491,14 +499,6 @@ def _the_knowledge_search(module):
             project=module.project, product=_the_knowledge_product(module),
             excluding=_read_natively(module))
     return module._knowledge_asked
-
-
-def _reads_knowledge(project) -> bool:
-    """Whether this product's role reads the deployment's knowledge source
-    (`adapters/knowledge_source/registry.py::reads_for`)."""
-    from beeverforge.adapters.knowledge_source import registry
-
-    return registry.reads_for(project)
 
 
 def _the_knowledge_found(module) -> tuple[dict[str, str], list[str]]:
@@ -1838,10 +1838,7 @@ class ProductModule:
                            # THE ROLE'S OWN SEARCH, `[[BUSCA: …]]` (#269 slice 2) — offered only to
                            # an answer whose facts pack is on disk, where its hits are written
                            search=(getattr(self, "_search_for_the_role", None)
-                                   if _may_search(self) else None),
-                           # A KNOWLEDGE SOURCE'S FILE is named only for a product that reads one
-                           # (ADR-0052 D15): a product not bound to it is the core as it was
-                           knowledge=_reads_knowledge(self.project))
+                                   if _may_search(self) else None))
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
         """The role's `[[BUSCA: …]]` searches of one round (#269 slice 2): run with the turn's
@@ -1908,6 +1905,11 @@ class ProductModule:
                                    **({"found": found} if found else {}), **read_model)
         into = facts.write_facts(Path(root), files=files,
                                  gaps=[*gaps, *found_gaps, *known_gaps, *_the_view_s_gap(self)])
+        # WHAT THIS PASS'S PACK SAYS OF A KNOWLEDGE SOURCE — its file or its one line — so the
+        # prompt names the file for this pack alone (`mounted`): an answer's pack, and a draft's
+        # or a judgement's after it in the same turn, which carry the same file; never a pass in a
+        # turn that searched nothing
+        self._knowledge_said = bool(into) and bool(known or known_gaps)
         for image, data in images if into else ():
             if not facts.add_image(into, image, data):
                 self._attached_listed = [
@@ -2401,8 +2403,10 @@ class ProductModule:
         # placed beside it — the project's own or another of the product's (#268) — and at the root
         # of a documentation-only view
         docs = _docs_root(self, default="docs" if code else ".")
+        # WHETHER THIS PASS'S PACK HOLDS WHAT A KNOWLEDGE SOURCE FOUND, or said it could not
+        knowledge = bool(getattr(self, "_knowledge_said", False))
         if not root or docs is None:
-            return _with_facts({"docs": ".", "code": ""}, facts, root)
+            return _with_facts({"docs": ".", "code": ""}, facts, root, knowledge=knowledge)
         out = {"docs": os.path.relpath(str(docs), root),
                "code": os.path.relpath(str(code), str(root)) if code else ""}
         # THE KNOWLEDGE BUNDLE, AND ONLY WHEN IT IS REALLY THERE — the rule `code` above already
@@ -2428,7 +2432,7 @@ class ProductModule:
         flows = docs / OKF_DIRNAME / FLOWS_DIRNAME / OKF_INDEX_FILE
         if flows.is_file():
             out["flows"] = os.path.relpath(str(flows.parent), root)
-        return _with_facts(out, facts, root)
+        return _with_facts(out, facts, root, knowledge=knowledge)
 
     # ---- reading ----------------------------------------------------------------------------
 

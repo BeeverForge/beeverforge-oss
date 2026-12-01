@@ -490,6 +490,13 @@ class ProjectRegistry:
         self._warn_if_spanning(out)
         return [_without_foreign_tokens(p, out) for p in out]
 
+    def entries_as_written(self) -> dict[str, dict]:
+        """Every entry as the file holds it, built or not — for a reader that must see what an
+        entry NAMES even when the entry would not build: the credentials a workload is denied
+        (`knowledge_source/service.py::token_variables`). RAISES `ValueError` for a file that is not
+        a registry; {} when there is none."""
+        return {str(name): raw for name, raw in self._load_raw().items() if isinstance(raw, dict)}
+
     def each_that_builds(self) -> dict[str, Project]:
         """Every entry that builds, by the name it is registered under — read QUIETLY: no word
         about its keys, and no refusal of the whole file for a neighbour that does not build.

@@ -12,8 +12,10 @@ What these tests hold:
 
 - NEVER WORSE. On, every file the pack held off is the recorded file, byte for byte, but the
   manifest, which names one more file; the one more file is `found/knowledge.md`: the passages the
-  service found, each under a label the core gives it. The answer's prompt gains one line, and the
-  draft's, the breakdown's and the survey's none.
+  service found, each under a label the core gives it. A prompt names that file — one line —
+  only for a pass whose pack holds it or the line saying the source could not be searched: an
+  answer's, and a draft's or a breakdown's after it in the same turn, which carry the same pack;
+  never a pass of a turn that searched nothing.
 - ONE SEARCH, BESIDE THE PRODUCT'S OWN. The engine's own query, within the product, leaving out
   the product's context repository and its board; asked while the product's own search runs, as
   the product's role, with that product's own token; once a turn.
@@ -284,18 +286,73 @@ def test_on_every_file_of_the_pack_is_the_recorded_one_and_one_file_is_added(
 
 
 @pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
-def test_on_each_prompt_gains_the_one_line_naming_the_file_and_nothing_else(
+def test_a_prompt_of_a_pack_that_holds_the_file_gains_the_one_line_naming_it_and_nothing_else(
         prompt, tmp_path, monkeypatch):
     from beeverforge.product.role import _knowledge_line
 
     monkeypatch.setenv(KIND, ROW)
     name = f"prompts/{prompt}.txt"
 
-    now, was = _lines(the_prompts(tmp_path)[name]), _lines(recorded()[name])
+    now, was = _lines(the_prompts(tmp_path, knowledge_in_pack=True)[name]), _lines(
+        recorded()[name])
 
     added = [line for line in now if line not in set(was)]
-    assert added == _knowledge_line(FACTS)
+    assert added == _knowledge_line(FACTS, reads=True)
     assert [line for line in now if line not in added] == was, f"the rest of {name} moved"
+
+
+@pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
+def test_a_prompt_of_a_pack_without_the_file_names_none_though_the_source_is_on(
+        prompt, tmp_path, monkeypatch):
+    monkeypatch.setenv(KIND, ROW)
+    name = f"prompts/{prompt}.txt"
+
+    assert the_prompts(tmp_path)[name] == recorded()[name]
+
+
+def _pass(tmp_path, project, monkeypatch, knowledge, how: str):
+    """The facts a pass writes, and the doors `mounted` reports for them, as the module writes and
+    reports them — for each way a turn comes to a pass."""
+    from beeverforge.product.module import ProductModule
+
+    if how == "off":
+        monkeypatch.delenv(KIND, raising=False)
+    else:
+        _switched_on(monkeypatch, knowledge(Reply(status=500, events=[]) if how == "failed"
+                                            else Reply()))
+    if how == "not bound":
+        project = built(tmp_path / "u", a_project(tmp_path / "u", knowledge={}))
+    module = _module(tmp_path, project)
+    if how == "answers nobody":
+        del module._facts_for
+    module._facts_dir = ProductModule._write_facts(module)
+    if how == "after the answer":
+        module._facts_dir = ProductModule._write_facts(module)
+    return module._facts_dir, ProductModule.mounted(module)
+
+
+#: Every way a turn comes to a pass, and whether its pack holds what the source said.
+PASSES = {"an answer that searched": True, "an answer whose search failed": True,
+          "after the answer": True, "answers nobody": False, "not bound": False, "off": False}
+
+
+@pytest.mark.parametrize("how", sorted(PASSES))
+def test_every_prompt_naming_the_file_comes_from_a_pass_whose_pack_has_it(
+        how, tmp_path, project, knowledge, monkeypatch):
+    from beeverforge.product.role import ProductRole
+
+    into, mounted = _pass(tmp_path, project, monkeypatch, knowledge,
+                          {"an answer that searched": "", "an answer whose search failed": "failed"
+                           }.get(how, how))
+    readme = (into / "README.md").read_text()
+    has = (into / "found" / "knowledge.md").is_file() or (
+        "BeeverForge Knowledge could not be searched" in readme)
+    section = "\n".join(ProductRole(agent=None, mounted=mounted)._facts_section(
+        board_in_prompt=True))
+
+    assert has is PASSES[how], f"the pack of {how!r} is not the pack the case means"
+    assert ("found/knowledge.md" in section) is has, (
+        "a prompt names the knowledge file for a pack that does not hold it, or the other way")
 
 
 def test_the_file_holds_each_passage_under_the_cores_label_its_text_fenced(
@@ -758,6 +815,75 @@ def test_a_workload_in_a_worktree_box_reads_no_products_token(tmp_path, monkeypa
     assert env["UNRELATED_SETTING"] == "kept"
 
 
+def _a_registry_written(tmp_path, text: str) -> None:
+    from beeverforge.registry import ProjectRegistry
+
+    ProjectRegistry().path.parent.mkdir(parents=True, exist_ok=True)
+    ProjectRegistry().path.write_text(text)
+
+
+#: A registry entry that does not build — `repo_path` is not text — and still names its token.
+BROKEN_ENTRY = """projects:
+  broken:
+    name: broken
+    repo_path: [not, a, path]
+    product:
+      docs_repo: broken/context
+      knowledge:
+        token_env: BROKEN_PRODUCT_KNOWLEDGE
+"""
+
+
+@pytest.mark.parametrize("box", ["worktree", "container"])
+def test_an_entry_that_does_not_build_still_has_its_token_withheld(box, tmp_path, monkeypatch):
+    monkeypatch.setenv("BROKEN_PRODUCT_KNOWLEDGE", "kn.role.broken.its-own")
+    monkeypatch.setenv("ACME_SCANNER_SETTING", "kept")
+    _a_registry_written(tmp_path, BROKEN_ENTRY)
+
+    reaching = _reaching(box, ("BROKEN_PRODUCT_KNOWLEDGE", "ACME_SCANNER_SETTING"))
+
+    assert "BROKEN_PRODUCT_KNOWLEDGE" not in reaching, "a token named by a broken entry leaked"
+    assert reaching["ACME_SCANNER_SETTING"] == "kept"
+
+
+@pytest.mark.parametrize("box", ["worktree", "container"])
+def test_a_registry_that_cannot_be_read_withholds_every_name_a_token_could_have(
+        box, tmp_path, monkeypatch):
+    for name, value in {"SHOP_KNOWLEDGE": "kn-a", "ACME_ROLE_TOKEN": "kn-b",
+                        "ACME_SCANNER_SETTING": "kept"}.items():
+        monkeypatch.setenv(name, value)
+    _a_registry_written(tmp_path, "projects: [this is: not: a registry\n")
+
+    reaching = _reaching(box, ("SHOP_KNOWLEDGE", "ACME_ROLE_TOKEN", "ACME_SCANNER_SETTING"))
+
+    assert "SHOP_KNOWLEDGE" not in reaching and "ACME_ROLE_TOKEN" not in reaching, (
+        "a registry nobody could read was read as one naming no token")
+    assert reaching["ACME_SCANNER_SETTING"] == "kept"
+
+
+def test_an_unreadable_registry_never_takes_the_harness_its_own_login(tmp_path, monkeypatch):
+    from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    login = sorted(_AUTH_ENV_VARS)[0]
+    monkeypatch.setenv(login, "the-harness-login")
+    _a_registry_written(tmp_path, "projects: [this is: not: a registry\n")
+
+    assert _scrubbed_env().get(login) == "the-harness-login"
+
+
+def _reaching(box: str, names: tuple[str, ...]) -> dict[str, str]:
+    """What of `names` a workload in `box` is handed."""
+    if box == "worktree":
+        from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+        env = _scrubbed_env(keep=names)
+        return {name: env[name] for name in names if name in env}
+    from beeverforge.adapters.sandbox.container import ContainerSandbox
+
+    return ContainerSandbox(image="img", project="p", extra_env=names)._passthrough()
+
+
 def test_a_preview_is_never_handed_a_products_token(tmp_path):
     from beeverforge.registry import token_envs
 
@@ -1106,6 +1232,20 @@ def _natives(project) -> dict[str, tuple[str, str, str]]:
             "https://wiki.example/pages/elsewhere", f"{handed.upper()}!", "near copy"),
         "another path and other text is kept": ("https://wiki.example/pages/x", other, ""),
     }
+
+
+def test_the_card_of_another_repository_whose_name_ends_like_ours_is_kept(
+        tmp_path, project, knowledge, monkeypatch):
+    _switched_on(monkeypatch, knowledge(Reply(events=[("hits", found(
+        hit(1, url="https://github.com/xtidewater/tidewater/issues/498"),
+        hit(2, url="https://github.com/tidewater/tidewater/issues/498")), 0)])))
+    module = _module(tmp_path, project)
+
+    pack_of(module)
+
+    asked = module._knowledge_asked
+    assert asked.dropped == {"board card": 1}, asked.dropped
+    assert [card.passage.document_id for card in asked.handed] == [hit(1)["document_id"]]
 
 
 @pytest.mark.parametrize("case", sorted([
@@ -1462,7 +1602,8 @@ def test_on_the_role_is_told_where_the_passages_are_and_to_say_a_gap_in_one_line
     from beeverforge.product.role import ProductRole
 
     monkeypatch.setenv(KIND, ROW)
-    role = ProductRole(agent=None, mounted={"facts": FACTS})
+    role = ProductRole(agent=None, mounted={"facts": FACTS,
+                                            "knowledge": f"{FACTS}/found/knowledge.md"})
     section = "\n".join(role._facts_section(board_in_prompt=True))
 
     assert f"{FACTS}/found/knowledge.md" in section

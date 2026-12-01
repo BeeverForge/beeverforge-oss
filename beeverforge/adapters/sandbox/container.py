@@ -634,9 +634,9 @@ class ContainerSandbox(SandboxAdapter):
         # names: the framework searches the service before the role runs, so nothing in a box
         # needs one, and a box of one product holding another's could read that product as its
         # role — the worktree box withholds the same names (`worktree._scrubbed_env`)
-        from beeverforge.adapters.knowledge_source.service import token_variables
+        from beeverforge.adapters.knowledge_source.service import withheld_from
 
-        withheld = token_variables()
+        withheld = withheld_from(self.extra_env)
         for var in self.extra_env:
             if var not in seen and var not in withheld and (value := lookup(var).value):
                 seen[var] = value

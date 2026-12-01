@@ -51,9 +51,22 @@ MUTATIONS = [
      "    return kind() != SERVICE or settings_of(project) is not None\n", "    return True\n",
      OFF),
 
-    ("the prompt names the file of passages for a product not bound to the service", ROLE,
-     "    if not (registry.switched_on() if reads is None else reads):\n",
-     "    if not registry.switched_on():\n", OFF),
+    # re-pinned 2026-12-01: the line follows whether this pass's pack holds the file (review of #661)
+    ("the prompt names the file of passages for a pack that does not hold it", ROLE,
+     '            *_knowledge_line(where, reads="knowledge" in self.mounted),',
+     "            *_knowledge_line(where, reads=True),", OFF),
+
+    ("every pack is said to hold the source's file", MODULE,
+     "        self._knowledge_said = bool(into) and bool(known or known_gaps)\n",
+     "        self._knowledge_said = bool(into)\n"),
+
+    ("the doors name the source's file whatever the pack holds", MODULE,
+     "        if knowledge:\n            from beeverforge.product.knowledge_found import FILE\n",
+     "        if True:\n            from beeverforge.product.knowledge_found import FILE\n"),
+
+    ("the doors never name the source's file", MODULE,
+     '        knowledge = bool(getattr(self, "_knowledge_said", False))\n',
+     "        knowledge = False\n"),
 
     ("the doctor fails a product not bound to the service", "beeverforge/doctor.py",
      "    if not registry.reads_for(project):\n", "    if False:\n"),
@@ -179,6 +192,22 @@ MUTATIONS = [
      '    return ("answers", answering) if answering else _variable(reference)\n',
      "    return _variable(reference)\n"),
 
+    ("a token named by an entry that does not build reaches the workload", SERVICE,
+     "        entries = ProjectRegistry().entries_as_written()\n",
+     "        entries = {name: project.model_dump() for name, project\n"
+     "                   in ProjectRegistry().each_that_builds().items()}\n"),
+
+    ("a registry that cannot be read is read as one naming no token", SERVICE,
+     "                    exc_info=True)\n        return None\n",
+     "                    exc_info=True)\n        return frozenset()\n"),
+
+    ("no name is one a knowledge token could have", SERVICE,
+     '    return holds_a_credential(name.upper()) or "KNOWLEDGE" in name.upper()\n',
+     "    return False\n"),
+
+    ("failing closed takes the harness its own login", SERVICE,
+     "    spared = set(spare)\n", "    spared = set()\n"),
+
     ("a workload in a worktree box reads a product's token", WORKTREE,
      "    for var in withheld:\n        env.pop(var, None)\n",
      "    for var in ():\n        env.pop(var, None)\n"),
@@ -190,6 +219,10 @@ MUTATIONS = [
     # re-pinned 2026-12-01: the repository test is one function, `_in`
     ("a passage of the context repository is handed", FOUND,
      "            return CONTEXT\n", '            return ""\n'),
+
+    ("another repository's card is dropped as one of the board", FOUND,
+     '        if url and any(url == card or url.endswith(f"/{card}") for card in self.cards):\n',
+     "        if url and any(url.endswith(card) for card in self.cards):\n"),
 
     ("a card of the board is handed", FOUND,
      "            return CARD\n", '            return ""\n'),

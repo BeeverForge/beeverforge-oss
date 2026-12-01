@@ -326,7 +326,7 @@ class Native:
         if any(_in(repository, passage) for repository in self.repositories):
             return CONTEXT
         url = place_of(passage.url or "")
-        if url and any(url.endswith(card) for card in self.cards):
+        if url and any(url == card or url.endswith(f"/{card}") for card in self.cards):
             return CARD
         runs = _runs(passage.excerpt)
         if not runs:

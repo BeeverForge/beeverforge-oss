@@ -110,18 +110,16 @@ class _Recorded:
                                input_tokens=0, output_tokens=0, cost_usd=0.0)
 
 
-def the_prompts(tmp_path, *, knowledge: dict | None = None) -> dict[str, bytes]:
+def the_prompts(tmp_path, *, knowledge_in_pack: bool = False) -> dict[str, bytes]:
     """The prompts of an answer, a draft, a breakdown into issues and a survey, as the role writes
-    them for the fixture's product — told, as the module tells it, whether that product reads a
-    knowledge source (`module._reads_knowledge`)."""
-    from beeverforge.product.module import _reads_knowledge
-
+    them for the fixture's product — for a pack that holds what a knowledge source found (or the
+    line saying it could not be searched) when `knowledge_in_pack`, as `module.mounted` says it."""
     corpus = bed.corpus(bed.context(tmp_path, into="prompts-context"))
     harness = _Recorded()
+    mounted = {"docs": "docs", "code": "code", "facts": FACTS,
+               **({"knowledge": f"{FACTS}/found/knowledge.md"} if knowledge_in_pack else {})}
     role = ProductRole(harness, corpus=corpus, agent_name="Nina", cards=bed.cards(),
-                       mounted={"docs": "docs", "code": "code", "facts": FACTS},
-                       project_name="tidewater", language="en",
-                       knowledge=_reads_knowledge(a_project(tmp_path, knowledge=knowledge)))
+                       mounted=mounted, project_name="tidewater", language="en")
     asked = {
         "answer": lambda: role.answer(sandbox=None, workspace=None, question=QUESTION),
         "draft": lambda: role.draft(sandbox=None, workspace=None, request=REQUEST),
