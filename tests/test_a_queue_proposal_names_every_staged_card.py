@@ -42,20 +42,21 @@ class _Answer:
 
 
 class _Module:
-    """A board offering #1, #2 and #3, and a role that said `text` about it."""
+    """A board offering `tickets` (#1, #2 and #3 by default), and a role that said `text` about
+    it."""
 
     _board_tickets: list = []
 
-    def __init__(self, text):
+    def __init__(self, text, tickets=("1", "2", "3")):
         self._answer = _Answer(text)
+        self._tickets = list(tickets)
 
     def answer(self, question, **_):
         return self._answer
 
     def propose_queue(self, **_):
-        proposal = QueueProposal(items=[Proposed(ticket="1"), Proposed(ticket="2"),
-                                        Proposed(ticket="3")])
-        return Readiness(ready=["1", "2", "3"]), proposal, None
+        proposal = QueueProposal(items=[Proposed(ticket=t) for t in self._tickets])
+        return Readiness(ready=list(self._tickets)), proposal, None
 
     def confirmed(self, *_a, **_k):
         return "neither"
@@ -101,13 +102,13 @@ def _clean(monkeypatch):
 _ONLY_THE_MODEL_READS = "queremos que o time arregace as mangas nisso agora"
 
 
-def _posted(preamble: str) -> str:
+def _posted(preamble: str, tickets=("1", "2", "3")) -> str:
     from beeverforge.product.intents import match_intent
 
     matched = match_intent(_ONLY_THE_MODEL_READS)
     assert matched is None or matched[0] != "queue", "the phrase takes the pattern shortcut"
     said = chat_turn(_Project(), text=_ONLY_THE_MODEL_READS, user="UADM", thread="C1",
-                     channel="C1", module=_Module(preamble))
+                     channel="C1", module=_Module(preamble, tickets))
     return getattr(said, "text", None) or str(said)
 
 
@@ -187,3 +188,17 @@ def test_a_sentence_naming_exactly_the_staged_cards_still_leads():
     sentence = "#3, #1 e #2 vão para a fila"
 
     assert _posted(sentence).startswith(sentence)
+
+
+# ── 4. a Jira key is the same card in either case ──────────────────────────────────────────────
+
+def test_a_sentence_naming_the_staged_jira_keys_in_lowercase_still_leads():
+    sentence = "dar-1 e dar-2 vão para a fila"
+
+    assert _posted(sentence, tickets=("DAR-1", "DAR-2")).startswith(sentence)
+
+
+def test_a_sentence_in_capitals_matches_jira_keys_staged_in_lowercase():
+    sentence = "DAR-1 e DAR-2 vão para a fila"
+
+    assert _posted(sentence, tickets=("dar-1", "dar-2")).startswith(sentence)

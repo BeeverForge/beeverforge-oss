@@ -65,6 +65,7 @@ through here too, for that reason.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import uuid
 from dataclasses import dataclass
@@ -73,7 +74,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from beeverforge.contracts.refs import canonical_ref, ref_label
+from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref, ref_label
 from beeverforge.product import progress as _progress
 from beeverforge.product.confirm import _is_requester, receipt
 from beeverforge.product.confirm import confirm as confirm_staged
@@ -2388,10 +2389,6 @@ def _cards_a_sentence_names(text: str) -> set[str]:
 
     A NUMBER COUNTS ONLY WRITTEN WITH `#`: "os 3 cards prontos" counts cards, it names none.
     Jira keys and `owner/repo#N` count as `REF_AS_WRITTEN` writes them."""
-    import re
-
-    from beeverforge.contracts.refs import REF_AS_WRITTEN
-
     named = set()
     for match in re.findall(REF_AS_WRITTEN, str(text or "")):
         if match.isdigit():

@@ -6,7 +6,8 @@ Run:  .venv/bin/python tools/mutate.py tools/mutations/475_a_queue_proposal_name
 Rows 1-5 break the check on the role's sentence: the drop disabled (today's defect), the equality
 weakened to a subset, the equality inverted, a card-free sentence dropped, a bare count read as a
 card. Rows 6-7 break the list read from the staged numbers: the numbers ignored, and the bare line
-for a staged number the proposal has no item for.
+for a staged number the proposal has no item for. Rows 8-9 drop the case fold on either side, so a
+Jira key written in another case than the staged one reads as another card.
 
 NOT A ROW: `_queue_reply` no longer passing `numbers=` to `queue_proposal`. On this path the
 staged numbers are built from the proposal's items, in their order, so the list reads the same
@@ -53,4 +54,14 @@ MUTATIONS = [
      "    return [items.get(canonical_ref(n)) or Proposed(ticket=str(n)) for n in numbers]\n",
      "    return [items[canonical_ref(n)] for n in numbers if canonical_ref(n) in items]\n",
      TEST + "::test_every_staged_number_is_listed_even_one_the_proposal_items_lack"),
+
+    ("a key the sentence writes in lowercase is not folded", EN,
+     "        named.add(canonical_ref(match).upper())\n",
+     "        named.add(canonical_ref(match))\n",
+     TEST + "::test_a_sentence_naming_the_staged_jira_keys_in_lowercase_still_leads"),
+
+    ("a key staged in lowercase is not folded", EN,
+     "    staged = {canonical_ref(n).upper() for n in numbers}\n",
+     "    staged = {canonical_ref(n) for n in numbers}\n",
+     TEST + "::test_a_sentence_in_capitals_matches_jira_keys_staged_in_lowercase"),
 ]
