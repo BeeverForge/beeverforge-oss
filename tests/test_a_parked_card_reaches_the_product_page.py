@@ -787,6 +787,70 @@ def test_the_parked_read_reads_the_engines_own_job_rows(deployment, monkeypatch)
     assert found["7"].since.startswith("2026-11-30") and found["7"].asks == (), found["7"]
 
 
+def test_a_card_parked_behind_many_newer_closed_jobs_is_still_parked(deployment, monkeypatch):
+    """A busy deployment: a card parked long ago sits behind more than a page of newer jobs that
+    closed. The parked read asks the engine for the running jobs alone, so the cut of the newest
+    jobs cannot drop a park and read it as its board column again."""
+    from temporalio.client import WorkflowExecutionStatus as Status
+
+    from beeverforge.product import parked, release
+    from beeverforge.runtime.temporal import view as tv
+    from tests.test_temporal_view import _FakeClient, _FakeWf
+
+    class _Engine(_FakeClient):
+        """The engine's own answer to `ExecutionStatus = 'Running'`: closed runs are not listed."""
+
+        def list_workflows(self, query):
+            running = "ExecutionStatus = 'Running'" in query
+            return _FakeClient([w for w in self._wfs if not running or w.status == Status.RUNNING]
+                               ).list_workflows(query)
+
+    park = {"kind": "impediment", "state": "on_hold", "note": "validations failed"}
+    closed = [_FakeWf(f"beeverforge-acme-{n}", Status.COMPLETED) for n in range(100, 160)]
+    engine = _Engine([*closed, _FakeWf("beeverforge-acme-7", Status.RUNNING, park=park)])
+
+    async def client():
+        return engine
+
+    monkeypatch.setattr(release, "client", client)
+    tv.forget_jobs()
+    tv._state_cache.clear()
+    try:
+        found = parked.read(deployment)
+    finally:
+        tv.forget_jobs()
+
+    assert sorted(found or {}) == ["7"], found
+
+
+def test_a_parked_read_that_reached_its_limit_says_the_list_was_cut(
+        deployment, monkeypatch, caplog):
+    """More running jobs than one read lists: the read says in the log that the list was cut, so
+    a park left out of it is never silently "nothing is parked"."""
+    from temporalio.client import WorkflowExecutionStatus as Status
+
+    from beeverforge.product import parked, release
+    from beeverforge.runtime.temporal import view as tv
+    from tests.test_temporal_view import _FakeClient, _FakeWf
+
+    engine = _FakeClient([_FakeWf(f"beeverforge-acme-{n}", Status.RUNNING) for n in (1, 2, 3)])
+
+    async def client():
+        return engine
+
+    monkeypatch.setattr(release, "client", client)
+    monkeypatch.setattr(parked, "RUNNING_LIMIT", 2)
+    tv.forget_jobs()
+    tv._state_cache.clear()
+    try:
+        with caplog.at_level("WARNING", logger="beeverforge.product.parked"):
+            parked.read(deployment)
+    finally:
+        tv.forget_jobs()
+
+    assert "BEEVERFORGE_PARKED_LIST_CUT" in caplog.text, caplog.text
+
+
 def test_one_turn_reads_each_parked_cards_thread_once_and_the_pages_read_none(
         deployment, tracker, board, monkeypatch):
     """The tracker's quota (#478): the role is built more than once in a turn, and each build read

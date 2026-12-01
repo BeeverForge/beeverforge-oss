@@ -42,6 +42,13 @@ log = logging.getLogger("beeverforge.product.parked")
 #: The job's domain state when it is parked on a person, and its status while it is live.
 ON_HOLD, LIVE = "on_hold", "running"
 
+#: The engine's filter for the jobs still running: a park is a live job, so a card parked long ago
+#: is read however many newer jobs closed since — the newest-jobs page would drop it (#482).
+RUNNING_ONLY = "ExecutionStatus = 'Running'"
+
+#: How many running jobs one read lists; a list that reaches it is said in the log as cut.
+RUNNING_LIMIT = 200
+
 #: How long a recommendation may be: a line on a panel and in a prompt, never the whole triage.
 LINE_CHARS = 300
 
@@ -145,16 +152,21 @@ def _jobs() -> list[dict] | None:
         from beeverforge.runtime.temporal import view as tv
         from beeverforge.runtime.temporal.connection import namespace
 
-        return await tv.list_jobs(await client(), namespace())
+        return await tv.list_jobs(await client(), namespace(), limit=RUNNING_LIMIT,
+                                  query=RUNNING_ONLY)
 
     try:
         from beeverforge.runtime.temporal.standing import from_a_thread
 
-        return from_a_thread(_run)
+        rows = from_a_thread(_run)
     except Exception as exc:  # a person's page must never see a traceback; the log says why
         log.warning("BEEVERFORGE_PARKED_UNREADABLE — the engine's job list could not be read, so "
                     "whether a card is parked is not known (%s)", str(exc)[:200])
         return None
+    if len(rows) >= RUNNING_LIMIT:
+        log.warning("BEEVERFORGE_PARKED_LIST_CUT — %d running jobs were listed, the most one read "
+                    "takes, so a card parked behind them is not shown as parked", len(rows))
+    return rows
 
 
 def _thread_reader(project, tracker) -> Callable[[str], object]:

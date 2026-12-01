@@ -30,6 +30,8 @@ test node that holds it, so a softened check makes exactly its own cut survive:
     what the viewer may do and link to the card on the product page; the parked read is tied to the
     engine's own job rows; one turn reads the engine and each thread once; a park sent back to work
     is no step of the requester's loop; `product pending` prints a parked card's ref once.
+  - V10-V11. The review's polish: the parked read lists the running jobs alone, so a card parked
+    behind a page of newer closed jobs stays parked, and a read that reached its limit says so.
 """
 
 TEST = "tests/test_a_parked_card_reaches_the_product_page.py"
@@ -241,4 +243,14 @@ MUTATIONS = [
      '    if ref and text.startswith(ref) and text[len(ref):len(ref) + 1] in (" ", ":"):\n',
      '    if False:\n',
      _node("test_product_pending_in_a_terminal_prints_the_cards_ref_once")),
+    # ── V10-V11: the review's polish — a park behind a page of newer closed jobs ──────────────
+    ("V10 the parked read lists the newest jobs, running or not", PARKED,
+     "        return await tv.list_jobs(await client(), namespace(), limit=RUNNING_LIMIT,\n"
+     "                                  query=RUNNING_ONLY)\n",
+     "        return await tv.list_jobs(await client(), namespace())\n",
+     _node("test_a_card_parked_behind_many_newer_closed_jobs_is_still_parked")),
+    ("V11 a parked read that reached its limit says nothing", PARKED,
+     "    if len(rows) >= RUNNING_LIMIT:\n",
+     "    if False:\n",
+     _node("test_a_parked_read_that_reached_its_limit_says_the_list_was_cut")),
 ]
