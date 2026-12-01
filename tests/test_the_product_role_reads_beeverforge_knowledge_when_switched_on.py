@@ -94,6 +94,8 @@ FOUND = found(hit(1), hit(2))
 #: turn's bound stops the wait.
 KEEPALIVE = ":"
 TRICKLE = [(KEEPALIVE, None, 0.2)] * 30
+#: How long a service that "never ends" keeps its stream open: far past any bound a test sets.
+FOREVER = 15.0
 
 
 # ── a fake BeeverForge Knowledge, over real HTTP on this machine ─────────────────────────────────
@@ -108,7 +110,9 @@ class Reply:
     delay: float = 0.0
     #: what a refusal says in its body
     body: bytes = b""
-    #: after its events, a keepalive every 0.1 s until the client closes the connection
+    #: after its events, a keepalive every 0.1 s until the client closes the connection — or for
+    #: `FOREVER` seconds, the ceiling that turns a client that never closes into a red test, not a
+    #: hung one
     forever: bool = False
 
 
@@ -150,7 +154,8 @@ class Knowledge:
                             self.wfile.write(b"event: " + event.encode() + b"\ndata: " + said
                                              + b"\n\n")
                         self.wfile.flush()
-                    while reply.forever:
+                    ends = time.monotonic() + FOREVER
+                    while reply.forever and time.monotonic() < ends:
                         time.sleep(0.1)
                         self.wfile.write(b": keepalive\n\n")
                         self.wfile.flush()
@@ -1127,10 +1132,13 @@ def test_a_stream_that_never_ends_is_closed_when_the_turn_stops_waiting(
     _switched_on(monkeypatch, service, **{TIMEOUT: "0.5"})
     module = _module(tmp_path, project)
 
+    started = time.monotonic()
     pack = pack_of(module)
+    took = time.monotonic() - started
 
     thread = module._knowledge_asked._thread
     thread.join(timeout=1.5)
+    assert took < 4, f"the turn waited {took:.1f}s for a search bounded at 0.5s"
     assert FILE in pack
     assert not thread.is_alive(), "the reader outlived the turn's bound by more than a second"
     assert service.closed.wait(timeout=1.0), "the connection was left open"
