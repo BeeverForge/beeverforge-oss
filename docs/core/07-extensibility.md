@@ -158,14 +158,15 @@ it over (`tests/test_a_store_that_cannot_be_built_takes_no_reader_down.py`).*
 
 *Since 2026-11-22 a source of knowledge beside the product's own repositories is an axis too, as
 ADR-0052 D15 decided — `knowledge_source.<kind>` returns a `KnowledgeSource` with one method,
-`ask(question)`, which answers the message with each sentence's citations or raises `NotAsked`
-with one sentence saying why. It is born with two: `none`, the default, under which the core is
-what it was before the axis existed
-(`tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py` holds the facts
-pack to it byte for byte), and `beeverforge-knowledge`, a client of BeeverForge Knowledge, an
-optional separate service, over HTTP. What a row answers reaches the product role as one file of
-its facts (ADR-0041), never as a tool it calls; a row that cannot be asked is one line in the
-facts' README, and the answer goes on.*
+`search(query, *, product, excluding)`, which yields the passages it found as it finds them, or
+raises `NotAsked` with one sentence saying why. It is born with two: `none`, the default, under
+which the core is what it was before the axis existed
+(`tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py` holds
+the facts pack and the prompts to files recorded before it, byte for byte), and
+`beeverforge-knowledge`, a client of BeeverForge Knowledge, an optional separate service, over
+HTTP. What a row found reaches the product role as one file of its facts (ADR-0041), never as a
+tool it calls, and the role's own model writes the answer; a row that cannot be searched within
+its bound is one line in the facts' README, and the answer goes on.*
 
 **The code is small; the commitment is not.** Adopting in-process as *the* extension model
 closes the door on providers written in C# or Go, and on plugging one in without a

@@ -456,26 +456,118 @@ def _the_search_before_the_turn(module, root) -> tuple[dict[str, str], list[str]
             "not look, never that nothing was found"])
         return module._found_before
     module._found_before = ({f"{retrieval.FOUND_DIR}/{retrieval.BEFORE}": text}, [])
+    # THE HITS THEMSELVES, for a knowledge source's safety net (`_the_knowledge_found`): what this
+    # search handed the role is never handed again by another source
+    module._found_before_hits = list(getattr(_found, "hits", None) or [])
     return module._found_before
 
 
-def _the_knowledge_answers(module) -> tuple[dict[str, str], list[str]]:
-    """WHAT A KNOWLEDGE SOURCE ANSWERED TO THIS MESSAGE (ADR-0052 D15): `found/knowledge.md` in the
-    facts pack, or a gap in its manifest when the source could not be asked — and `({}, [])`, with
-    nothing read or asked, when no source is switched on or this pass answers nobody
-    (`product/knowledge_answers.py`).
+def _the_knowledge_search(module):
+    """THE SEARCH OF A KNOWLEDGE SOURCE FOR THIS MESSAGE (ADR-0052 D15), started now and running
+    beside the rest of the pack — or None, with nothing read, asked or started, when no source is
+    switched on, this pass answers nobody, or the message has no words
+    (`product/knowledge_found.py`).
+
+    THE ENGINE'S OWN QUERY (`retrieval.query_of`): the message, and the lines before it when it is
+    too short to carry its subject — the same words the product's own search runs, so the two are
+    two sources of one search. WITHIN THE PRODUCT, as the registry or the context repository names
+    it; LEAVING OUT what the role reads natively — the context repository and this project's board.
 
     ONCE PER MODULE, which is once per turn, as the search before the turn: the role is built again
     for a draft or a judgement after the answer, and that pack carries the same file — the source
-    is not asked a second time."""
-    from beeverforge.product import knowledge_answers
+    is not searched a second time."""
+    from beeverforge.adapters.knowledge_source import registry
 
-    if not hasattr(module, "_facts_for"):
-        return {}, []
+    question = str(getattr(module, "_question", "") or "")
+    if not hasattr(module, "_facts_for") or not registry.switched_on() or not question.strip():
+        return None
+    if "_knowledge_asked" not in vars(module):
+        from beeverforge.product import knowledge_found
+        from beeverforge.product.index.retrieval import query_of
+
+        module._knowledge_asked = knowledge_found.ask(
+            query_of(question, str(getattr(module, "_said_before", "") or "")),
+            project=module.project, product=_the_knowledge_product(module),
+            excluding=_read_natively(module))
+    return module._knowledge_asked
+
+
+def _the_knowledge_found(module) -> tuple[dict[str, str], list[str]]:
+    """What the knowledge source had found by its bound: `found/knowledge.md` in the facts pack, or
+    one gap in its manifest — and `({}, [])` when no search was started (`_the_knowledge_search`).
+    Waited for once per module; the packs after the first carry the same file.
+
+    LESS WHAT THE ROLE READS NATIVELY (the safety net, `knowledge_found.Native`): asked AFTER the
+    product's own search, so the hits it handed this turn are known — the source was told to leave
+    the same places out, and a passage that slipped through is dropped here and counted."""
     if "_known_before" not in vars(module):
-        module._known_before = knowledge_answers.answers(
-            str(getattr(module, "_question", "") or ""), project=module.project)
+        asked = _the_knowledge_search(module)
+        module._known_before = (asked.found(_read_natively_this_turn(module))
+                                if asked is not None else ({}, []))
     return module._known_before
+
+
+def _read_natively_this_turn(module):
+    """What the role reads natively this turn, for the safety net: the context repository, the
+    board's cards, and what the product's own search handed."""
+    from beeverforge.product.index.items import CARD
+    from beeverforge.product.knowledge_found import Native, place_of
+
+    repositories = {place.container for place in _read_natively(module) if place.kind == "git"}
+    link = getattr(module.project, "product", None)
+    repositories.add(str(getattr(link, "docs_repo", "") or ""))
+    tracker = str(getattr(getattr(module.project, "tracker", None), "repo", "") or "")
+    try:
+        cards = module._board_cards() or []
+    except Exception:  # noqa: BLE001 — the other checks still stand
+        cards = []
+    hits = list(getattr(module, "_found_before_hits", None) or [])
+    return Native(
+        repositories=frozenset(place_of(each) for each in repositories if each),
+        cards=frozenset(f"{place_of(tracker)}/issues/{str(card.number).lstrip('#')}"
+                        for card in cards if tracker and getattr(card, "number", "")),
+        paths=frozenset(str(hit.source).lower() for hit in hits if hit.kind != CARD),
+        texts=tuple(str(hit.text) for hit in hits))
+
+
+def _the_knowledge_product(module) -> str:
+    """The product the source is searched within: the registry's `product.knowledge.product`, else
+    the `product:` the context repository's own manifest declares — the name BeeverForge Knowledge
+    reads a product by — else "" and the role's scope alone decides."""
+    from beeverforge.adapters.knowledge_source import registry
+
+    named = registry.product_named_by(module.project)
+    if named:
+        return named
+    try:
+        docs = getattr(module.context(), "docs", None)
+    except Exception:  # noqa: BLE001 — no name is survivable: the role's own scope still bounds it
+        log.debug("the product's context could not be read for its name", exc_info=True)
+        return ""
+    return str(getattr(docs, "product", "") or "").strip()
+
+
+def _read_natively(module) -> tuple:
+    """The places whose documents the role reads natively, for the source to leave out: the
+    product's context repository, by the address a person opens it at (its coordinate when the
+    forge cannot say one), and this project's board, by the project's name."""
+    from beeverforge.adapters.knowledge_source.base import Place
+    from beeverforge.product.config import normalize_repo
+
+    places = []
+    address = ""
+    try:
+        address = module._docs_url() if hasattr(module, "_docs_url") else ""
+    except Exception:  # noqa: BLE001 — the coordinate below still names it
+        log.debug("the context repository's address could not be said", exc_info=True)
+    link = getattr(module.project, "product", None)
+    address = address or normalize_repo(str(getattr(link, "docs_repo", "") or ""))
+    if address:
+        places.append(Place(kind="git", container=address))
+    name = str(getattr(module.project, "name", "") or "")
+    if name:
+        places.append(Place(kind="factory", container=name))
+    return tuple(places)
 
 
 def _takes(fn, name: str) -> bool:
@@ -1666,6 +1758,10 @@ class ProductModule:
         root = getattr(self, "_combined", None)
         if not root:
             return None
+        # WHAT A KNOWLEDGE SOURCE FINDS FOR THIS MESSAGE (ADR-0052 D15), when a deployment switched
+        # one on: searched from here, beside everything below, so its bound is spent while the rest
+        # of the pack is gathered; off, nothing is read, asked or started
+        _the_knowledge_search(self)
         name = getattr(self.project, "name", "") or ""
         seen_here = functools.partial(_loops_seen_in, self.project,
                                       str(getattr(self, "_conversation", "") or ""))
@@ -1679,9 +1775,8 @@ class ProductModule:
         # WHAT THE MESSAGE CARRIED (#336): each file's reading beside what the search found, and
         # through the same withholdings; an image is written as itself once the pack stands
         attached, images = _the_attachments(self)
-        # WHAT A KNOWLEDGE SOURCE ANSWERED TO THIS MESSAGE (ADR-0052 D15), when a deployment
-        # switched one on: one file beside what the engine found, or one gap; off, nothing at all
-        known, known_gaps = _the_knowledge_answers(self)
+        # …AND WHAT IT HAD FOUND BY ITS BOUND: one file beside what the engine found, or one gap
+        known, known_gaps = _the_knowledge_found(self)
         found = {**found, **attached, **known}
         files, gaps = facts.gather(name, self._board_cards(), read=seen_here,
                                    **({"chain": chain} if chain else {}),

@@ -603,13 +603,13 @@ def build_embedder(project=None):
 # ── knowledge source ─────────────────────────────────────────────────────────────────────────────
 
 class AcmeKnowledge:
-    """A stranger's source of knowledge: it answers every question with one cited sentence."""
+    """A stranger's source of knowledge: every search finds one passage of its notes, at once."""
 
-    def ask(self, question):
-        from beeverforge.adapters.knowledge_source.base import Answered, Cited, Said
+    def search(self, query, *, product="", excluding=()):
+        from beeverforge.adapters.knowledge_source.base import Found, Passage
 
-        return Answered(question=question, sentences=(Said("Acme says so.", ("A1",)),),
-                        citations=(Cited("A1", "acme-1", 1, "Acme notes", None, "internal"),))
+        yield Found(query=query, passages=(Passage("acme-1", 1, "Acme notes", None,
+                                                   "Acme says so."),))
 
 
 def build_knowledge_source(project=None):

@@ -2,25 +2,32 @@
 import (ADR-0052 D15).
 
 ONE LINE OF CONFIGURATION, AND OFF UNLESS IT IS SAID. `BEEVERFORGE_KNOWLEDGE_SOURCE` names the
-row; unset, it is `none`, and the core is what it was before this axis existed: no request is
-made, no file is written, no line is added to the manifest. `beeverforge-knowledge` asks
-BeeverForge Knowledge, an optional separate service, as the role its administrator registered
-(`service.py`). An add-on's row joins through the `knowledge_source.<kind>` entry point
-(`plugins.py`); a built-in wins a collision.
+row; unset, empty or `none` in any case, it is off, and the core is what it was before this axis
+existed: no request is made, no file is written, no line is added to the manifest or the prompt
+(`tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`).
+`beeverforge-knowledge` searches BeeverForge Knowledge, an optional separate service, as the role
+its administrator registered for each product (`service.py`). An add-on's row joins through the
+`knowledge_source.<kind>` entry point (`plugins.py`); a built-in wins a collision.
+
+ONE BOUND FOR EVERY ROW. `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` is how long a turn waits for the
+source, 8 seconds unless the deployment says: BeeverForge Knowledge answers a search at scale
+within 5 seconds at its 95th percentile, and the search in its account's other languages adds
+about 2. The core stops waiting at the bound whatever the row does (`product/knowledge_found.py`).
 
 AN UNKNOWN ROW RAISES, NAMING WHAT IS KNOWN — the house rule: falling back to another row would
-put somebody's answers in front of the role that nobody chose. A KNOWN ROW THAT CANNOT BE BUILT
-HERE (its address or its token missing) raises `NotAsked` with the variable to set, and the turn
-goes on without it, saying so (`for_the_turn`).
+put somebody's passages in front of the role that nobody chose. A KNOWN ROW THAT CANNOT BE BUILT
+HERE (its address, or this product's token, missing) raises `NotAsked` naming what to set, and the
+turn goes on without it, saying so (`for_the_turn`).
 
-READ EACH TIME, NEVER CACHED. Building the row costs a read of the environment and the
-credential store and nothing else — no connection is opened until it is asked — so a token the
-store rotates is the one the next turn sends.
+READ EACH TIME, NEVER CACHED. Building the row costs a read of the environment and the registry
+and nothing else — no connection is opened until it searches — so a token the store rotates is
+the one the next turn sends.
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import os
 from collections.abc import Callable
 
@@ -37,18 +44,23 @@ AXIS = "knowledge_source"
 KIND_ENV = "BEEVERFORGE_KNOWLEDGE_SOURCE"
 OFF = "none"
 DEFAULT_KIND = OFF
-#: The row that asks BeeverForge Knowledge (`service.py`).
+#: The row that searches BeeverForge Knowledge (`service.py`).
 SERVICE = "beeverforge-knowledge"
+
+#: How long a turn waits for the source, unless the deployment says, and the most it may say.
+BOUND_ENV = "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS"
+DEFAULT_BOUND_SECONDS = 8.0
+MOST_BOUND_SECONDS = 60.0
 
 
 def _none(**_kw):
     raise NotAsked(f"no knowledge source is switched on ({KIND_ENV}={OFF})")
 
 
-def _service(**_kw):
+def _service(project=None, **_kw):
     from beeverforge.adapters.knowledge_source.service import KnowledgeService
 
-    return KnowledgeService.configured()
+    return KnowledgeService.configured(project)
 
 
 _service.display_name = "BeeverForge Knowledge"  # type: ignore[attr-defined]
@@ -80,6 +92,38 @@ def display_name(chosen: str | None = None) -> str:
     return said if isinstance(said, str) and said.strip() else f"the knowledge source `{chosen}`"
 
 
+def bound() -> float:
+    """How long a turn waits for the source, in seconds — `NotAsked` naming the variable when it
+    is not a number of seconds above 0 and at most `MOST_BOUND_SECONDS`."""
+    said = (os.environ.get(BOUND_ENV) or "").strip()
+    if not said:
+        return DEFAULT_BOUND_SECONDS
+    try:
+        seconds = float(said)
+    except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds) or not 0 < seconds <= MOST_BOUND_SECONDS:
+        raise NotAsked(f"{BOUND_ENV} is not a number of seconds above 0 and at most "
+                       f"{MOST_BOUND_SECONDS:g}")
+    return seconds
+
+
+def settings_of(project):
+    """The project's `product.knowledge` section, or None when it has none."""
+    return getattr(getattr(project, "product", None), "knowledge", None)
+
+
+def token_env_of(project) -> str:
+    """Where the project's role's token is (`product.knowledge.token_env`); "" for nowhere."""
+    return str(getattr(settings_of(project), "token_env", "") or "").strip()
+
+
+def product_named_by(project) -> str:
+    """The product's name at the source as the registry says it (`product.knowledge.product`),
+    "" when it says none and the context repository's own name is the one asked within."""
+    return str(getattr(settings_of(project), "product", "") or "").strip()
+
+
 def build_knowledge_source(name: str | None = None, *, project=None) -> KnowledgeSource:
     """The row `name` (the configured one when None) — `ValueError` for a row nobody knows,
     `NotAsked` for one that cannot be built here, with why."""
@@ -89,9 +133,9 @@ def build_knowledge_source(name: str | None = None, *, project=None) -> Knowledg
         raise ValueError(f"unknown knowledge source {chosen!r} — known: "
                          f"{', '.join(plugins.known(AXIS, SOURCES))}")
     row = builder(project=project)
-    if not callable(getattr(row, "ask", None)):
+    if not callable(getattr(row, "search", None)):
         raise ValueError(f"the knowledge source {chosen!r} built something with no "
-                         f"`ask(question)` — it could not be asked anything")
+                         f"`search(query)` — it could not be searched")
     return row  # type: ignore[return-value]
 
 
@@ -103,7 +147,8 @@ def for_the_turn(project=None) -> tuple[KnowledgeSource | None, str]:
     try:
         return build_knowledge_source(project=project), ""
     except (NotAsked, ValueError) as exc:
-        log.warning("BEEVERFORGE_KNOWLEDGE_SOURCE_UNAVAILABLE %s", exc)
+        log.warning("BEEVERFORGE_KNOWLEDGE_SOURCE_UNAVAILABLE project=%s %s",
+                    getattr(project, "name", "?"), exc)
         return None, str(exc)
     except Exception:  # noqa: BLE001 — an add-on's row that raised is a reason too
         # ITS WORDS GO TO THE LOG: the reason is written into the manifest the role reads, and a

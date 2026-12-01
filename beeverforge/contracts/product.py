@@ -22,6 +22,25 @@ from pydantic import (
 from beeverforge.contracts import aliases
 
 
+class ProductKnowledge(BaseModel):
+    """`product.knowledge:` — how this product's role is known to BeeverForge Knowledge, the
+    optional separate service the `beeverforge-knowledge` row searches (ADR-0052 D15,
+    `adapters/knowledge_source/service.py`). Read only when a deployment switched that row on.
+
+    ONE ROLE PER PRODUCT, AND ITS TOKEN IS THE PRODUCT'S OWN. The service's administrator registers
+    a product owner role whose scope is this product; `token_env` names where its token is — a
+    variable's name, or a credential-store reference (`file:shop-knowledge`) — never the token. A
+    deployment serves many products, and a token shared between two would read one product for
+    the other, so there is no deployment-wide token and a name two products share is refused."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: the variable (or the credential-store reference) holding this product's role's token
+    token_env: str = ""
+    #: the product's name at the service; "" → the `product:` its context repository declares
+    product: str = ""
+
+
 class ProductConfig(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -121,6 +140,11 @@ class ProductConfig(BaseModel):
     #: still releases it, they are simply not told where to look. Refusing to ask because nobody
     #: configured a URL would hold the pipeline over a missing courtesy.
     staging_url: str = ""
+
+    #: HOW THIS PRODUCT'S ROLE IS KNOWN TO BEEVERFORGE KNOWLEDGE (ADR-0052 D15) — read only when
+    #: the deployment switched the `beeverforge-knowledge` row on; None, and that row is not asked
+    #: for this product, which its facts say in one line.
+    knowledge: ProductKnowledge | None = None
 
     @model_validator(mode="before")
     @classmethod

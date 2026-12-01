@@ -957,6 +957,10 @@ def token_envs(project) -> set[str]:
         opts = getattr(project, "channel_options", None) or {}
         if isinstance(opts, dict) and opts.get(field):
             names.add(str(opts[field]))
+    # the product role's token at BeeverForge Knowledge (ADR-0052 D15), its product's own
+    knowledge = getattr(getattr(project, "product", None), "knowledge", None)
+    if getattr(knowledge, "token_env", ""):
+        names.add(str(knowledge.token_env))
     return names
 
 

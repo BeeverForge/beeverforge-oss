@@ -876,14 +876,9 @@ _AGENT_CRED_VARS = ("BEEVERFORGE_AGENT_TOKENS",)
 # …and where the deployment's secret files are mounted (#742): a path to the credential directory
 # is reach to every secret in it. What the scrub removes is the pointer, not the reach — the
 # files are on the worker's filesystem, readable by the worker's user, as SECURITY.md says.
-#
-# …and the token BeeverForge Knowledge is asked with (ADR-0052 D15), stripped from the day it
-# exists: the framework asks the service before the role runs and writes the answer as a file, so
-# nothing the agent does needs it, and a workload holding it could read whatever the role it names
-# may read (`adapters/knowledge_source/service.py`).
 _PANEL_SECRET_VARS = ("BEEVERFORGE_PREVIEW_SECRET", "BEEVERFORGE_GATE_SECRET",
                       "BEEVERFORGE_BOARD_TOKEN", "BEEVERFORGE_BOARD_TOKENS",
-                      "BEEVERFORGE_CREDENTIAL_DIR", "BEEVERFORGE_KNOWLEDGE_TOKEN")
+                      "BEEVERFORGE_CREDENTIAL_DIR")
 
 
 def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
@@ -916,6 +911,16 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     # never kept, whatever `box.env` says: no harness authenticates with the preview key
     for var in _PANEL_SECRET_VARS:
         env.pop(var, None)
+    # …NOR WITH A PRODUCT'S BEEVERFORGE KNOWLEDGE TOKEN (ADR-0052 D15), stripped from the day they
+    # exist: each product names the variable holding its own role's token in the registry, the
+    # framework searches the service before the role runs and writes what it found as a file, so
+    # nothing the agent does needs one — and a workload of one product holding another's could read
+    # that product as its role (`adapters/knowledge_source/service.py::token_variables`)
+    from beeverforge.adapters.knowledge_source.service import token_variables
+
+    withheld = token_variables()
+    for var in withheld:
+        env.pop(var, None)
     # A NAME `box.env` DECLARES IS A DEPLOYMENT CREDENTIAL (#742): one held in a mounted file
     # reaches the workload exactly as the container box hands it over, read through the store.
     # With no store declared this is the variable already in `env`, so nothing moves.
@@ -927,7 +932,7 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS
 
     if kept or deployment_store() != "env":
-        for var in sorted((kept | set(_AUTH_ENV_VARS)) - set(_PANEL_SECRET_VARS)):
+        for var in sorted((kept | set(_AUTH_ENV_VARS)) - set(_PANEL_SECRET_VARS) - withheld):
             found = lookup(var)
             if found.refused:
                 env.pop(var, None)

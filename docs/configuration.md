@@ -965,26 +965,63 @@ answers by exact words, metadata and date, and every search says so.
 ### A knowledge source beside the product's own (optional, off by default)
 
 Any source of knowledge beside the product's repositories and its context repository is an add-on
-row on the `knowledge_source` axis (ADR-0052 D15). The core ships two rows: `none`, what a
-deployment that says nothing gets — the role reads exactly what it read before the axis existed,
-and nothing is asked of anybody — and `beeverforge-knowledge`, which asks BeeverForge Knowledge, an
-optional separate service, over HTTP. With it on, before each answer the message is asked of the
-service as the role its administrator registered (a service principal and its token), and what it
-answered — each sentence with the labels of the documents it rests on, and each document's title,
-address, identity, version and classification — is `found/knowledge.md` in the role's facts. A
-service that refuses, is rate-limited, has no model, errs, is too slow or cannot be reached is one
-line in the facts' README, and the answer goes on without it. The token is read through the
-credential store when the service is asked, is sent only to the address below and never in clear
-across a network, is never written to a log or a file, and is stripped from what a workload in a
-worktree box can read.
+row on the `knowledge_source` axis (ADR-0052 D15). The core ships two rows:
+
+- `none`, what a deployment that says nothing gets. The role reads exactly what it read before the
+  axis existed, and nothing is asked of anybody.
+- `beeverforge-knowledge`, which searches BeeverForge Knowledge, an optional separate service,
+  over HTTP.
+
+**What a turn does with it on.** Before each answer, while the product's own search runs, the
+service is searched for the same words, within the product, as the product owner role the
+service's administrator registered for this product. It is told to leave out what the role
+already reads: the product's context repository and this project's board. The passages it found
+are `found/knowledge.md` in the role's facts, each under a label the platform gives it (`K1`…),
+with its title, where it is and its date; the role's own model writes the answer from them.
+
+- **The bound.** A turn waits at most `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` for the service. What
+  it had found by then is used; a search in its other languages that had not arrived is said as
+  missing.
+- **A service that does not answer** — refused, rate-limited, erring, too slow, unreachable — is
+  one line in the facts' README, and the answer goes on without it, saying so in one short line.
+  One that was too slow or could not be reached is not asked again for 60 seconds.
+- **Nothing is handed twice.** A passage of the context repository or the board that the service
+  did not leave out, or a near copy of what the product's own search handed, is dropped and
+  counted in the platform's log.
+
+**Who sees what.** Whoever talks to the product role sees what its registered role may read in the
+service. The service decides what that role reads; the platform does not filter passages by the
+person who asked. Register the role with the scope you would show to everybody who talks to this
+product's role, and no wider.
 
 | variable | default | what it sets |
 |---|---|---|
 | `BEEVERFORGE_KNOWLEDGE_SOURCE` | `none` | the row: `none` (off), `beeverforge-knowledge`, or a kind an add-on registers (`knowledge_source.<kind>`) |
 | `BEEVERFORGE_KNOWLEDGE_URL` | *(unset)* | where the service is, `https://…`; plain `http://` only to this machine's loopback |
-| `BEEVERFORGE_KNOWLEDGE_TOKEN` | *(unset)* | the bearer token of the role the service's administrator registered; a credential, read through the credential store (`BEEVERFORGE_CREDENTIAL_STORE`) |
-| `BEEVERFORGE_KNOWLEDGE_PRODUCT` | *(unset)* | the product to ask within, by its name or its id at the service; unset, the role's own scope alone decides what is read |
-| `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` | `30` | how long one question may take, from above 0 to 300 seconds; a `429` whose `Retry-After` is at most 5 seconds is waited for and asked once more, never again |
+| `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` | `8` | how long a turn waits for the service, above 0 and at most 60 seconds; a `429` whose `Retry-After` is at most 2 seconds is waited for and asked once more, never again |
+
+**One token per product, never one for the deployment.** Each project names, in its registry
+entry, where its own role's token is. A deployment serves many products, and a role shared by two
+would read one product for the other: a project that names no token is not searched (one line in
+its facts), and a token named by projects of two different products is refused for both.
+
+```yaml
+projects:
+  shop-web:
+    product:
+      docs_repo: acme/shop-context
+      knowledge:
+        token_env: SHOP_KNOWLEDGE_TOKEN   # the variable, or a credential-store reference (file:shop-knowledge)
+        product: shop                     # optional: the product's name at the service
+```
+
+- `token_env` names where the token is, never the token. It is read through the credential store
+  each time the service is searched (`BEEVERFORGE_CREDENTIAL_STORE`), sent only to the address
+  above and never in clear across a network, never written to a log or a file, and stripped from
+  what a workload in a worktree box can read.
+- `product` is the product's name at the service. Without it, the `product:` of the context
+  repository's `.beeverforge/product.yaml` is sent, which is the name BeeverForge Knowledge reads
+  the product by. A name the service does not know reads as a product with nothing in it.
 
 ### Harness
 

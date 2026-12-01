@@ -669,8 +669,9 @@ def _preview_key(b: Bench, name: str) -> None:
 
 
 def _knowledge_source(b: Bench, name: str) -> None:
-    """The token BeeverForge Knowledge is asked with (ADR-0052 D15): refused, the service is asked
-    nothing — the variable of the same name is never sent in its place."""
+    """The token a product's role is known to BeeverForge Knowledge by (ADR-0052 D15), a reference
+    its registry entry names: refused, the service is searched for nothing — the variable of the
+    same name is never sent in its place."""
     import httpx
 
     from beeverforge.adapters.knowledge_source.base import NotAsked
@@ -678,18 +679,18 @@ def _knowledge_source(b: Bench, name: str) -> None:
 
     b.monkeypatch.setenv(name, FALLBACK)
     sent: list[httpx.Request] = []
-    row = KnowledgeService(url="https://knowledge.example",
+    row = KnowledgeService(url="https://knowledge.example", token_env=name,
                            transport=httpx.MockTransport(lambda r: sent.append(r) or
-                                                         httpx.Response(200, json={})))
+                                                         httpx.Response(200, text="")))
     with pytest.raises(NotAsked, match=name):
-        row.ask("What holds today?")
+        list(row.search("What holds today?"))
     assert sent == [], "a refused token's variable was sent in its place"
 
 
 def _knowledge_names() -> tuple[str, ...]:
-    from beeverforge.adapters.knowledge_source.service import TOKEN_ENV
-
-    return (TOKEN_ENV,)
+    """A product's own reference, as `product.knowledge.token_env` names it: no name of the
+    code's — the deployment has no token of its own for the service."""
+    return (PROJECT_NAME,)
 
 
 def _engine(b: Bench, name: str) -> None:

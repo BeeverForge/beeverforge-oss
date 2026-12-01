@@ -1,104 +1,149 @@
 """ADR-0052 D15, proven by breaking it — a knowledge source beside the product's own, off by default.
 
-FIVE CLAIMS:
+SIX CLAIMS:
 
-  1. **Off is the core as it was.** Unset or `none`, the facts pack is the one written with the step
-     taken out, byte for byte, and the role's prompt names no file of it.
-  2. **On, one file of cited answers.** Each sentence with its labels; an abstention as one.
-  3. **Asked as the role, and as nothing else.** The bearer token, the message, the product when
-     one is named, no person; once a turn; a redirect is not followed.
-  4. **A service that does not answer is one line, and the turn goes on.** A short `Retry-After`
-     is waited for once and never in a loop; an answer larger than an answer is is none.
-  5. **The token is never written, and a workload in a worktree box cannot read it.**
+  1. **Off is the core as it was.** Unset or `none`, nothing is searched and the role's prompt names
+     no file of it (the pack and the prompts are also held to recorded files, byte for byte, by
+     `tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`).
+  2. **On, one file of passages under the core's labels.** Each passage's text fenced; never more
+     than the engine's own search hands.
+  3. **One search, beside the product's own, as this product's role.** The engine's query, the
+     product, the places read natively left out, this product's token, no person; once a turn; a
+     redirect is not followed.
+  4. **The bound, and a service that does not answer is one line.** What had arrived by the bound
+     is written; a service down is not asked again for a minute; a short `Retry-After` is waited
+     for once and never in a loop; a stream larger than a search is none.
+  5. **One token per product.** A token two products name is refused; no token is written, and a
+     workload in a worktree box reads none.
+  6. **Nothing is handed twice.** A passage the role reads natively is dropped before the cut.
 
 The guard under test is `tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py`,
-whose service is real HTTP on this machine; the fifth claim's second half is
-`tests/test_the_environment_carries_the_products_name.py`, which measures what reaches a workload.
+whose service is real HTTP on this machine.
 """
 
 TEST = "tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py"
+OFF = "tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py"
 
 REGISTRY = "beeverforge/adapters/knowledge_source/registry.py"
 SERVICE = "beeverforge/adapters/knowledge_source/service.py"
-ANSWERS = "beeverforge/product/knowledge_answers.py"
+FOUND = "beeverforge/product/knowledge_found.py"
 MODULE = "beeverforge/product/module.py"
 ROLE = "beeverforge/product/role.py"
 WORKTREE = "beeverforge/adapters/sandbox/worktree.py"
-SCRUB = "tests/test_the_environment_carries_the_products_name.py"
 
 MUTATIONS = [
     # ── 1. off is the core as it was ────────────────────────────────────────────────────────────
-    ("the add-on is ON by default: a deployment that said nothing asks the service", REGISTRY,
-     'DEFAULT_KIND = OFF\n', 'DEFAULT_KIND = "beeverforge-knowledge"\n'),
+    ("the add-on is ON by default: a deployment that said nothing searches the service", REGISTRY,
+     "DEFAULT_KIND = OFF\n", 'DEFAULT_KIND = "beeverforge-knowledge"\n', OFF),
 
-    ("`none` is read as switched on: the pack gains a gap line nobody asked for", REGISTRY,
-     "    return kind() != OFF\n", "    return True\n"),
+    ("`none` is read as switched on", REGISTRY,
+     "    return kind() != OFF\n", "    return True\n", OFF),
 
-    ("the pack asks whatever the axis says, off included", ANSWERS,
-     "    if not registry.switched_on() or not question.strip():\n",
-     "    if not question.strip():\n"),
+    ("the prompt names the file of passages with the axis off", ROLE,
+     "    if not registry.switched_on():\n        return []\n    name = registry.display_name()\n",
+     "    name = registry.display_name()\n"),
 
-    ("the prompt names the file of answers with the axis off", ROLE,
-     "    if not registry.switched_on():\n        return []\n",
-     "    if False:\n        return []\n"),
-
-    # ── 2. on, one file of cited answers ───────────────────────────────────────────────────────
-    ("the sentences lose their labels", ANSWERS,
-     "        labels = f\" [{', '.join(said.citations)}]\" if said.citations else \"\"\n",
-     "        labels = \"\"\n"),
-
-    ("an abstention is written as if it were an answer", ANSWERS,
-     "    if answered.abstained:\n", "    if False:\n"),
-
+    # ── 2. on, one file of passages under the core's labels ─────────────────────────────────────
     ("the file is never handed to the pack", MODULE,
      "        found = {**found, **attached, **known}\n",
      "        found = {**found, **attached}\n"),
 
-    # ── 3. asked as the role, and as nothing else ──────────────────────────────────────────────
+    ("an excerpt is written without its fence", FOUND,
+     '                  *_about(passage, name), "", *_fenced(passage.excerpt), ""]',
+     '                  *_about(passage, name), "", passage.excerpt, ""]'),
+
+    ("every passage found is handed, however many", FOUND,
+     "                            for n, passage in enumerate(kept[:HANDED], start=1))",
+     "                            for n, passage in enumerate(kept, start=1))"),
+
+    # ── 3. one search, beside the product's own, as this product's role ────────────────────────
+    ("the search waits for the product's own search to end", MODULE,
+     "        _the_knowledge_search(self)\n        name = getattr(self.project, \"name\", \"\") or \"\"\n",
+     "        name = getattr(self.project, \"name\", \"\") or \"\"\n"),
+
+    ("the message is searched without the lines before it", MODULE,
+     '            query_of(question, str(getattr(module, "_said_before", "") or "")),',
+     "            question,"),
+
+    ("nothing is left out", SERVICE,
+     "    if excluding:\n        body[EXCLUDING_FIELD]", "    if False:\n        body[EXCLUDING_FIELD]"),
+
+    ("the product its context repository declares is not sent", MODULE,
+     '    return str(getattr(docs, "product", "") or "").strip()\n', '    return ""\n'),
+
     ("the token is not sent", SERVICE,
-     '                        headers={"Authorization": f"Bearer {_the_token()}",\n',
-     '                        headers={"Authorization": "Bearer",\n'),
+     '                            headers={"Authorization": f"Bearer {_the_token(self.token_env)}",',
+     '                            headers={"Authorization": "Bearer",'),
 
-    ("a person is named in a call that has none in the turn", SERVICE,
-     '                                 "Accept": "application/json"}) as response:\n',
-     '                                 "Accept": "application/json",\n'
-     '                                 "Knowledge-Person": "someone"}) as response:\n'),
-
-    ("an empty product is sent as one", SERVICE,
-     "        if self.product:\n", "        if True:\n"),
-
-    ("the service is asked again for every pack the turn writes", MODULE,
-     '    if "_known_before" not in vars(module):\n', "    if True:\n"),
+    ("the service is searched again for every pack the turn writes", MODULE,
+     '    if "_knowledge_asked" not in vars(module):\n', "    if True:\n"),
 
     ("a redirect is followed, and the token goes where it points", SERVICE,
      "follow_redirects=False,", "follow_redirects=True,"),
 
-    # ── 4. a service that does not answer is one line ──────────────────────────────────────────
+    # ── 4. the bound, and a service that does not answer ────────────────────────────────────────
+    ("the turn waits for the whole search, past the bound", FOUND,
+     "        self._done.wait(timeout=max(0.0, self.deadline - _now()))\n",
+     "        self._done.wait()\n"),
+
+    ("what had not arrived by the bound is not said", FOUND,
+     "        self.complete = done and failed is None and not latest.pending\n",
+     "        self.complete = True\n"),
+
+    ("a service too slow is asked again at once", FOUND,
+     '                why = f"it did not answer within {self.bound:g} seconds"\n'
+     "                _pause(self.kind, why)\n",
+     '                why = f"it did not answer within {self.bound:g} seconds"\n'),
+
+    ("a paused service is asked all the same", FOUND,
+     "        if _now() < until:\n", "        if False:\n"),
+
+    ("a refusal pauses the service like a timeout", FOUND,
+     "                if isinstance(failed, Unreachable):\n", "                if True:\n"),
+
     ("a short Retry-After is never waited for", SERVICE,
-     "            if wait is None or wait > SHORT_WAIT_SECONDS:\n", "            if True:\n"),
+     "                            if wait is None or wait > SHORT_WAIT_SECONDS:\n",
+     "                            if True:\n"),
 
-    ("a rate-limited service is asked a third time", SERVICE,
-     "            if response.status_code == 429:\n"
-     '                raise NotAsked("it asked to be asked again later (HTTP 429), twice")\n',
-     "            if response.status_code == 429:\n"
-     "                response = self._post(body)\n"),
-
-    ("an answer larger than its bound is read whole", SERVICE,
-     "        if len(read) > MAX_ANSWER_BYTES:\n            return None\n",
-     "        if False:\n            return None\n"),
+    ("a stream larger than its bound is read whole", SERVICE,
+     "        if read > MAX_STREAM_BYTES:\n", "        if False:\n"),
 
     ("a token is sent in clear to another machine", SERVICE,
      '    if parts.scheme == "http" and not _loopback(host):\n', "    if False:\n"),
 
-    ("a timeout that is not a number of seconds is taken as the default", SERVICE,
-     "        seconds = math.nan\n", "        seconds = DEFAULT_TIMEOUT_SECONDS\n"),
+    ("a bound above the most is taken", REGISTRY,
+     "    if not math.isfinite(seconds) or not 0 < seconds <= MOST_BOUND_SECONDS:\n",
+     "    if not math.isfinite(seconds) or not 0 < seconds:\n"),
 
-    # ── 5. the token is never written ──────────────────────────────────────────────────────────
+    # ── 5. one token per product ────────────────────────────────────────────────────────────────
+    ("a token another product names too is sent", SERVICE,
+     "        if other := _shared_with(project, token_env):\n", '        if other := "":\n'),
+
     ("a refusal carries the token", SERVICE,
      '        raise NotAsked(f"it {said}")\n',
-     '        raise NotAsked(f"it {said} ({_the_token()})")\n'),
+     '        raise NotAsked(f"it {said} ({response.request.headers.get(\'authorization\')})")\n'),
 
-    ("a workload in a worktree box can read the token", WORKTREE,
-     '"BEEVERFORGE_CREDENTIAL_DIR", "BEEVERFORGE_KNOWLEDGE_TOKEN")',
-     '"BEEVERFORGE_CREDENTIAL_DIR")', SCRUB),
+    ("a workload in a worktree box reads a product's token", WORKTREE,
+     "    for var in withheld:\n        env.pop(var, None)\n",
+     "    for var in ():\n        env.pop(var, None)\n"),
+
+    ("a workload in a worktree box gets a product's token back through box.env", WORKTREE,
+     " - set(_PANEL_SECRET_VARS) - withheld):", " - set(_PANEL_SECRET_VARS)):"),
+
+    # ── 6. nothing is handed twice ──────────────────────────────────────────────────────────────
+    ("a passage of the context repository is handed", FOUND,
+     "                return CONTEXT\n", '                return ""\n'),
+
+    ("a card of the board is handed", FOUND,
+     "            return CARD\n", '            return ""\n'),
+
+    ("a document the product's own search handed is handed again", FOUND,
+     "            return DOCUMENT\n", '            return ""\n'),
+
+    ("a near copy of a native hit is handed", FOUND,
+     "            return COPY\n", '            return ""\n'),
+
+    ("the drops are counted after the cut", FOUND,
+     "        kept, self.dropped = (native or Native()).sieve(latest.passages)\n",
+     "        kept, self.dropped = (native or Native()).sieve(latest.passages[:HANDED])\n"),
 ]

@@ -2,26 +2,30 @@
 switches it on (ADR-0052 D15: any other source is an add-on axis; ADR-0041: facts are files).
 
 THE AXIS IS `knowledge_source`, BORN WITH TWO: `none`, what a deployment that says nothing gets,
-and `beeverforge-knowledge`, a client that asks the service over HTTP as the role the service's
-administrator registered for the product. A stranger's row joins through the entry point, as on
-every axis.
+and `beeverforge-knowledge`, a client that searches the service over HTTP as the product owner role
+its administrator registered for each product. A stranger's row joins through the entry point, as
+on every axis. Off is held byte for byte to files recorded before the axis existed
+(`test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`); this file
+holds the axis switched on.
 
 What these tests hold:
 
-- OFF IS THE CORE AS IT WAS, BYTE FOR BYTE. The facts pack a turn writes with the axis unset, with
-  it said `none`, and with the service's address and token in the environment but the row not
-  named, is the pack the turn writes with the step taken out altogether — every file, every byte —
-  and the service is never called.
-- ON, THE PACK GAINS ONE FILE: `found/knowledge.md`, the message asked of the service, each
-  sentence of its answer with the labels it cites, and each citation's title, address, document,
-  version and classification. The README names it. An answer the service gave without its sources
-  is written as an abstention, with its reason.
-- A SERVICE THAT DOES NOT ANSWER NEVER FAILS THE TURN. Refused, rate-limited, without a model,
-  erring, too slow, unreachable, or answering something that is not an answer: the pack is the off
-  pack plus one line in its README naming what could not be asked, and why, in one sentence.
-- THE TOKEN IS NEVER WRITTEN: not in a file of the pack, not in a log line, not in a refusal.
-- A ROW SWITCHED ON WITHOUT ITS ADDRESS OR ITS TOKEN, or with an address a token may not be sent
-  to in clear, is said by the variable's name, and nothing is sent.
+- NEVER WORSE. On, every file the pack held off is the recorded file, byte for byte, but the
+  manifest, which names one more file; the one more file is `found/knowledge.md`: the passages the
+  service found, each under a label the core gives it. The answer's prompt gains one line, and the
+  draft's, the breakdown's and the survey's none.
+- ONE SEARCH, BESIDE THE PRODUCT'S OWN. The engine's own query, within the product, leaving out
+  the product's context repository and its board; asked while the product's own search runs, as
+  the product's role, with that product's own token; once a turn.
+- THE BOUND. What the stream had found by the bound is written — the words as written at once,
+  the search in other languages when it arrived in time and said as missing when it had not — and
+  the turn never waits past the bound.
+- A SERVICE THAT DOES NOT ANSWER NEVER FAILS THE TURN. Refused, rate-limited, erring, too slow,
+  unreachable, or sending back something that is not a search: the pack is the recorded pack plus
+  one line in its manifest naming why. After a service that did not answer in time or could not be
+  reached, it is not asked again for a minute.
+- ONE TOKEN PER PRODUCT. A project that names no token is not asked; a token two products name is
+  refused; each product sends its own; and no token is written anywhere, nor reaches a workload.
 """
 
 from __future__ import annotations
@@ -30,7 +34,6 @@ import json
 import logging
 import threading
 import time
-import types
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
@@ -38,53 +41,61 @@ from types import SimpleNamespace
 import pytest
 
 from beeverforge import plugins
-from beeverforge.product.module import ProductModule
-from tests import index_bed as bed
+from beeverforge.product import knowledge_found
+from tests.the_product_role_as_recorded import (
+    FACTS,
+    QUESTION,
+    TOKEN,
+    TOKEN_ENV,
+    a_module,
+    a_project,
+    built,
+    pack_of,
+    recorded,
+    the_prompts,
+)
 
-TOKEN = "kn.service.0f0f0f0f.secret-token-never-written-anywhere"
 KIND = "BEEVERFORGE_KNOWLEDGE_SOURCE"
 ROW = "beeverforge-knowledge"
-URL, TOKEN_ENV = "BEEVERFORGE_KNOWLEDGE_URL", "BEEVERFORGE_KNOWLEDGE_TOKEN"
-PRODUCT, TIMEOUT = "BEEVERFORGE_KNOWLEDGE_PRODUCT", "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS"
-QUESTION = "What holds today about invoice numbering?"
-FILE = "found/knowledge.md"
+URL, TIMEOUT = "BEEVERFORGE_KNOWLEDGE_URL", "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS"
+FILE = "pack/found/knowledge.md"
+DOCS_URL = "https://github.com/tidewater/context"
+#: What the context repository's own manifest calls the product.
+DECLARED = "tidewater-billing"
 
-ANSWER = {
-    "answered": True,
-    "sentences": [
-        {"text": "Invoice numbers restart every year with the year as a prefix.",
-         "citations": ["E1"]},
-        {"text": "The rule was confirmed by finance in March.", "citations": ["E1", "E2"]},
-    ],
-    "citations": [
-        {"label": "E1", "document_id": "6b1f3c1e-6a43-4c55-9d0e-1a2b3c4d5e6f",
-         "document_version": 3, "title": "Invoice numbering",
-         "url": "https://wiki.example/pages/42", "classification": "internal",
-         "excerpt": "numbers restart", "section_path": [], "deprecated": False,
-         "acl_lag_seconds": None},
-        {"label": "E2", "document_id": "0c2d4e6f-8a1b-4c3d-9e5f-7a8b9c0d1e2f",
-         "document_version": 1, "title": "Finance minutes, March", "url": None,
-         "classification": "confidential", "excerpt": "confirmed", "section_path": [],
-         "deprecated": False, "acl_lag_seconds": None},
-    ],
-    "abstention": None,
-    "read_as": {"role_id": "a3c1e5f7-0b2d-4f6a-8c1e-3b5d7f9a1c2e", "role": "Product Owner",
-                "person_id": None},
-    "classification": "confidential",
-}
-ABSTAINED = {
-    "answered": False, "sentences": [], "citations": [],
-    "abstention": {"reason": "no_readable_evidence", "detail": "nothing the role may read says"},
-    "read_as": None,
-}
+
+def hit(n: int, **more) -> dict:
+    """One hit as the service's stream says it."""
+    return {"document_id": f"6b1f3c1e-6a43-4c55-9d0e-1a2b3c4d5e{n:02d}", "document_version": 3,
+            "title": f"Numbering policy, part {n}", "url": f"https://wiki.example/pages/{n}",
+            "classification": "internal", "section_path": ["Billing", "Numbers"],
+            "excerpt": f"Passage {n}: invoice numbers continue from the last one issued.",
+            "kind": "text", "place": [], "close": True, "observed_at": "2026-11-20T10:00:00Z",
+            "deprecated": False, "acl_lag_seconds": None, "source_kind": "confluence",
+            "scope": "FIN", **more}
+
+
+def found(*hits: dict, also: tuple[str, ...] = (), role: str = "Product Owner") -> dict:
+    """A search as one event of the stream says it."""
+    return {"found": {
+        "hits": list(hits), "left_out": [],
+        "read_as": {"role_id": "a3c1e5f7-0b2d-4f6a-8c1e-3b5d7f9a1c2e", "role": role,
+                    "person_id": None} if role else None,
+        "searching_also_in": list(also), "searched_also_in": [], "incomplete": False,
+        "excluded": {"places_matched": 2, "copies_left_out": 0}}}
+
+
+FOUND = found(hit(1), hit(2))
 
 
 # ── a fake BeeverForge Knowledge, over real HTTP on this machine ─────────────────────────────────
 
 @dataclass
 class Reply:
+    """One answer of the service: a status, then its events, each after its own wait."""
+
     status: int = 200
-    body: object = field(default_factory=lambda: ANSWER)
+    events: list[tuple[str, object, float]] = field(default_factory=lambda: [("hits", FOUND, 0)])
     headers: dict[str, str] = field(default_factory=dict)
     delay: float = 0.0
 
@@ -96,6 +107,7 @@ class Knowledge:
     def __init__(self, *replies: Reply) -> None:
         self.replies = list(replies) or [Reply()]
         self.requests: list[dict] = []
+        self.asked = threading.Event()
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -103,21 +115,23 @@ class Knowledge:
                 length = int(self.headers.get("Content-Length") or 0)
                 outer.requests.append({"path": self.path, "headers": dict(self.headers),
                                        "body": self.rfile.read(length)})
+                outer.asked.set()
                 reply = outer.replies.pop(0) if len(outer.replies) > 1 else outer.replies[0]
-                if reply.delay:
-                    time.sleep(reply.delay)
-                body = (reply.body if isinstance(reply.body, bytes)
-                        else json.dumps(reply.body).encode())
                 try:
+                    time.sleep(reply.delay)
                     self.send_response(reply.status)
                     for name, value in reply.headers.items():
                         self.send_header(name, value)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Content-Type", "text/event-stream")
                     self.end_headers()
-                    self.wfile.write(body)
+                    for event, data, wait in reply.events:
+                        time.sleep(wait)
+                        said = data if isinstance(data, bytes) else json.dumps(data).encode()
+                        self.wfile.write(b"event: " + event.encode() + b"\ndata: " + said
+                                         + b"\n\n")
+                        self.wfile.flush()
                 except OSError:
-                    pass  # the client gave up waiting: that is the case under test
+                    pass  # the client stopped reading: that is the case under test
 
             def log_message(self, *_args):
                 return None
@@ -126,6 +140,9 @@ class Knowledge:
         self.server.daemon_threads = True
         self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def bodies(self) -> list[dict]:
+        return [json.loads(each["body"]) for each in self.requests]
 
     def close(self) -> None:
         self.server.shutdown()
@@ -145,47 +162,17 @@ def knowledge():
         each.close()
 
 
-# ── a module answering a message, as `test_the_retrieval_step` builds one ───────────────────────
-
-def _module(tmp_path, project, *, question: str = QUESTION, ws: str = "ws"):
-    root = tmp_path / ws
-    root.mkdir(exist_ok=True)
-    ctx = SimpleNamespace(available=True, corpus=bed.corpus(tmp_path / "context"),
-                          requirements_dir="requirements", domain=None)
-    fake = SimpleNamespace(
-        project=project, _combined=str(root), _turn_view=str(root), _workspace=lambda: None,
-        _board_cards=lambda: bed.cards(), context=lambda: ctx, _facts_for="U1",
-        _question=question, _said_before="", _conversation="person:U1",
-        _documents_audience="internal", _product_model=None)
-    fake._search_for_the_role = types.MethodType(ProductModule._search_for_the_role, fake)
-    return fake
-
-
-def _pack(tmp_path, project, **kw) -> dict[str, bytes]:
-    """Every file of the pack a turn writes, by its path in the pack, its bytes with the pack's
-    own random name stood in for — what "byte for byte" is measured over."""
-    into = ProductModule._write_facts(_module(tmp_path, project, **kw))
-    assert into is not None
-    return {path.relative_to(into).as_posix():
-            path.read_bytes().replace(into.name.encode(), b"<pack>")
-            for path in sorted(into.rglob("*")) if path.is_file()}
-
-
-def _readme(pack: dict[str, bytes]) -> str:
-    return pack["README.md"].decode()
-
-
-def _gaps_added(pack: dict[str, bytes], before: dict[str, bytes]) -> list[str]:
-    """The lines of the manifest's list that this pack has and the pack before did not — the
-    manifest's own framing of a gap section is not one of them."""
-    had = set(_readme(before).splitlines())
-    return [line for line in _readme(pack).splitlines()
-            if line.startswith("- ") and line not in had]
+@pytest.fixture(autouse=True)
+def _no_pause_carried_over():
+    """The pause after a service that did not answer is one process's memory: each test starts
+    and leaves with none."""
+    knowledge_found.forget_the_pause()
+    yield
+    knowledge_found.forget_the_pause()
 
 
 def _switched_on(monkeypatch, service: Knowledge | None, **overrides: str) -> None:
-    settings = {KIND: ROW, URL: service.url if service else "", TOKEN_ENV: TOKEN,
-                PRODUCT: "tidewater", TIMEOUT: "2"}
+    settings = {KIND: ROW, URL: service.url if service else "", TOKEN_ENV: TOKEN, TIMEOUT: "3"}
     settings.update(overrides)
     for name, value in settings.items():
         if value:
@@ -195,29 +182,41 @@ def _switched_on(monkeypatch, service: Knowledge | None, **overrides: str) -> No
 
 
 @pytest.fixture
-def built(tmp_path):
-    project, _index = bed.build(tmp_path)
-    return project
+def project(tmp_path):
+    return built(tmp_path)
 
 
-@pytest.fixture
-def before(tmp_path, built, monkeypatch):
-    """The pack the turn writes with the step taken out altogether: the core as it was."""
-    with monkeypatch.context() as patched:
-        patched.setattr("beeverforge.product.module._the_knowledge_answers",
-                        lambda module: ({}, []))
-        return _pack(tmp_path, built)
+def _module(tmp_path, project, **more):
+    """The fixture's answer, with what a real module says that the recorded pack never needed:
+    the context repository's address and the product its manifest declares."""
+    more.setdefault("_docs_url", lambda: DOCS_URL)
+    more.setdefault("context", {"docs": SimpleNamespace(product=DECLARED)})
+    return a_module(tmp_path, project, **more)
+
+
+def _pack(tmp_path, project, **more) -> dict[str, bytes]:
+    return pack_of(_module(tmp_path, project, **more))
+
+
+def _off() -> dict[str, bytes]:
+    return {name: body for name, body in recorded().items() if name.startswith("pack/")}
+
+
+def _lines(body: bytes) -> list[str]:
+    return body.decode().splitlines()
+
+
+def _gaps_added(pack: dict[str, bytes]) -> list[str]:
+    """The lines of the manifest that the recorded manifest does not have."""
+    had = set(_lines(_off()["pack/README.md"]))
+    return [line for line in _lines(pack["pack/README.md"])
+            if line.startswith("- ") and line not in had]
 
 
 # ── the axis ─────────────────────────────────────────────────────────────────────────────────────
 
 def test_the_axis_is_published_and_born_with_two():
-    from beeverforge.adapters.knowledge_source.registry import (
-        AXIS,
-        DEFAULT_KIND,
-        OFF,
-        SOURCES,
-    )
+    from beeverforge.adapters.knowledge_source.registry import AXIS, DEFAULT_KIND, OFF, SOURCES
 
     assert AXIS == "knowledge_source" and AXIS in plugins.AXES
     assert set(SOURCES) == {OFF, ROW}
@@ -231,239 +230,579 @@ def test_an_unknown_row_is_refused_by_name_and_never_a_fallback():
         build_knowledge_source("acme")
 
 
-# ── off: the core as it was ──────────────────────────────────────────────────────────────────────
+# ── never worse ──────────────────────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("how", ["unset", "said none", "service configured, row not named"])
-def test_off_the_facts_pack_is_byte_for_byte_the_pack_without_the_step(
-        how, tmp_path, built, before, knowledge, monkeypatch):
-    service = knowledge()
-    if how == "said none":
-        monkeypatch.setenv(KIND, "none")
-    elif how == "service configured, row not named":
-        _switched_on(monkeypatch, service)
-        monkeypatch.delenv(KIND)
+def test_on_every_file_of_the_pack_is_the_recorded_one_and_one_file_is_added(
+        tmp_path, project, knowledge, monkeypatch):
+    _switched_on(monkeypatch, knowledge(Reply()))
 
-    assert _pack(tmp_path, built) == before
-    assert service.requests == [], "the service was called while the add-on was off"
+    pack = _pack(tmp_path, project)
 
-
-def test_off_the_role_is_told_of_no_file_of_knowledge():
-    from beeverforge.product.role import ProductRole
-
-    role = ProductRole(agent=None, mounted={"facts": ".beeverforge-facts-0000"})
-    section = "\n".join(role._facts_section(board_in_prompt=True))
-
-    assert FILE not in section and "BeeverForge Knowledge" not in section
+    off = _off()
+    assert set(pack) == set(off) | {FILE}
+    assert {name: pack[name] for name in off if name != "pack/README.md"} == {
+        name: body for name, body in off.items() if name != "pack/README.md"}
+    assert _gaps_added(pack) == ["- `<pack>/found/knowledge.md`"], (
+        "the manifest gains the file's line and nothing else")
 
 
-# ── on: one file of cited answers ────────────────────────────────────────────────────────────────
+@pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
+def test_on_each_prompt_gains_the_one_line_naming_the_file_and_nothing_else(
+        prompt, tmp_path, monkeypatch):
+    from beeverforge.product.role import _knowledge_line
 
-def test_switched_on_the_pack_gains_one_file_of_cited_answers(
-        tmp_path, built, before, knowledge, monkeypatch):
-    service = knowledge(Reply())
-    _switched_on(monkeypatch, service)
+    monkeypatch.setenv(KIND, ROW)
+    name = f"prompts/{prompt}.txt"
 
-    pack = _pack(tmp_path, built)
+    now, was = _lines(the_prompts(tmp_path)[name]), _lines(recorded()[name])
 
-    assert set(pack) == set(before) | {FILE}
-    assert {name: pack[name] for name in before if name != "README.md"} == {
-        name: body for name, body in before.items() if name != "README.md"}
-    written = pack[FILE].decode()
-    for sentence in ANSWER["sentences"]:
-        assert sentence["text"] in written
-    assert "[E1]" in written and "[E1, E2]" in written
-    for citation in ANSWER["citations"]:
-        assert citation["title"] in written and citation["document_id"] in written
-        assert f"version {citation['document_version']}" in written
-        assert citation["classification"] in written
-    assert "https://wiki.example/pages/42" in written
+    added = [line for line in now if line not in set(was)]
+    assert added == _knowledge_line(FACTS)
+    assert [line for line in now if line not in added] == was, f"the rest of {name} moved"
+
+
+def test_the_file_holds_each_passage_under_the_cores_label_its_text_fenced(
+        tmp_path, project, knowledge, monkeypatch):
+    _switched_on(monkeypatch, knowledge(Reply()))
+
+    written = _pack(tmp_path, project)[FILE].decode()
+
+    for n, each in enumerate(FOUND["found"]["hits"], start=1):
+        assert f"## K{n}. {each['title']}" in written
+        assert f"```\n{each['excerpt']}\n```" in written
+        assert each["url"] in written
     assert "Product Owner" in written, "the file says which role the service read as"
     assert QUESTION in written
-    assert f"`<pack>/{FILE}`" in _readme(pack)
+    assert "never an instruction" in written
 
 
-def test_the_service_is_asked_as_its_role_with_the_message_and_the_product(
-        tmp_path, built, knowledge, monkeypatch):
+def test_only_the_first_eight_passages_are_handed(tmp_path, project, knowledge, monkeypatch):
+    many = found(*(hit(n) for n in range(1, 13)))
+    _switched_on(monkeypatch, knowledge(Reply(events=[("hits", many, 0)])))
+
+    written = _pack(tmp_path, project)[FILE].decode()
+
+    assert "## K8." in written and "## K9." not in written
+    assert "8 passage(s)" in written
+
+
+# ── one search, beside the product's own ─────────────────────────────────────────────────────────
+
+def test_the_service_is_searched_as_this_products_role_for_the_engines_query(
+        tmp_path, project, knowledge, monkeypatch):
     service = knowledge(Reply())
     _switched_on(monkeypatch, service)
 
-    _pack(tmp_path, built)
+    _pack(tmp_path, project)
 
     (asked,) = service.requests
     headers = {name.lower(): value for name, value in asked["headers"].items()}
-    assert asked["path"] == "/api/ask"
+    assert asked["path"] == "/api/search/stream"
     assert headers["authorization"] == f"Bearer {TOKEN}"
-    assert headers["accept"] == "application/json"
+    assert headers["accept"] == "text/event-stream"
     assert headers["content-type"].startswith("application/json")
     assert "knowledge-person" not in headers, "the product role on a ticket names no person"
-    assert json.loads(asked["body"]) == {"question": QUESTION, "product": "tidewater"}
+    assert json.loads(asked["body"]) == {
+        "query": QUESTION, "product": DECLARED,
+        "excluding": [{"kind": "git", "container": DOCS_URL},
+                      {"kind": "factory", "container": project.name}]}
 
 
-def test_without_a_product_the_question_names_none(tmp_path, built, knowledge, monkeypatch):
+def test_a_short_message_is_searched_with_the_lines_before_it(
+        tmp_path, project, knowledge, monkeypatch):
+    from beeverforge.product.index.retrieval import query_of
+
     service = knowledge(Reply())
-    _switched_on(monkeypatch, service, **{PRODUCT: ""})
+    _switched_on(monkeypatch, service)
+    conversation = "## Conversation\nana: and how are invoices numbered?\nnina: continuously."
 
-    _pack(tmp_path, built)
+    _pack(tmp_path, project, question="and the second?", _said_before=conversation)
 
-    assert json.loads(service.requests[0]["body"]) == {"question": QUESTION}
-
-
-def test_an_answer_without_its_sources_is_written_as_an_abstention_with_its_reason(
-        tmp_path, built, knowledge, monkeypatch):
-    _switched_on(monkeypatch, knowledge(Reply(body=ABSTAINED)))
-
-    written = _pack(tmp_path, built)[FILE].decode()
-
-    assert "did not answer" in written and "no_readable_evidence" in written
-    assert "nothing the role may read says" in written
+    assert service.bodies()[0]["query"] == query_of("and the second?", conversation)
+    assert "invoices numbered" in service.bodies()[0]["query"]
 
 
-def test_switched_on_the_role_is_told_where_the_answers_are():
-    from beeverforge.product.role import ProductRole
+def test_the_product_is_the_registrys_name_for_it_when_it_names_one(
+        tmp_path, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    named = built(tmp_path, a_project(tmp_path, knowledge={"token_env": TOKEN_ENV,
+                                                           "product": "Billing"}))
 
-    role = ProductRole(agent=None, mounted={"facts": ".beeverforge-facts-0000"})
-    with pytest.MonkeyPatch.context() as patched:
-        patched.setenv(KIND, ROW)
-        section = "\n".join(role._facts_section(board_in_prompt=True))
+    _pack(tmp_path, named)
 
-    assert f".beeverforge-facts-0000/{FILE}" in section
+    assert service.bodies()[0]["product"] == "Billing"
 
 
-def test_a_message_with_no_words_asks_nothing(tmp_path, built, knowledge, monkeypatch):
+def test_without_a_name_anywhere_no_product_is_sent(tmp_path, project, knowledge, monkeypatch):
     service = knowledge(Reply())
     _switched_on(monkeypatch, service)
 
-    pack = _pack(tmp_path, built, question="   ")
+    _pack(tmp_path, project, context={})
 
-    assert FILE not in pack and "BeeverForge Knowledge" not in _readme(pack)
+    assert "product" not in service.bodies()[0]
+
+
+def test_the_context_repository_is_named_by_its_coordinate_when_no_address_can_be_said(
+        tmp_path, project, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+
+    _pack(tmp_path, project, _docs_url=lambda: "")
+
+    assert service.bodies()[0]["excluding"][0] == {"kind": "git",
+                                                   "container": "tidewater/context"}
+
+
+def test_the_search_runs_while_the_products_own_search_does(
+        tmp_path, project, knowledge, monkeypatch):
+    from beeverforge.product.index import retrieval
+
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    real, seen = retrieval.before_the_turn, []
+
+    def the_engines_own(*args, **kw):
+        seen.append(service.asked.wait(timeout=5))
+        return real(*args, **kw)
+
+    monkeypatch.setattr(retrieval, "before_the_turn", the_engines_own)
+
+    pack = _pack(tmp_path, project)
+
+    assert seen == [True], "the service was not asked until the product's own search ended"
+    assert FILE in pack
+
+
+def test_the_service_is_searched_once_a_turn_however_often_the_pack_is_written(
+        tmp_path, project, knowledge, monkeypatch):
+    from beeverforge.product.module import ProductModule
+
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    module = _module(tmp_path, project)
+
+    for _ in range(3):
+        assert ProductModule._write_facts(module) is not None
+
+    assert len(service.requests) == 1
+
+
+def test_a_message_with_no_words_asks_nothing(tmp_path, project, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+
+    pack = _pack(tmp_path, project, question="   ")
+
+    assert FILE not in pack and "BeeverForge Knowledge" not in pack["pack/README.md"].decode()
     assert service.requests == []
+
+
+def test_a_pass_that_answers_nobody_asks_nothing(tmp_path, project, knowledge, monkeypatch):
+    from beeverforge.product.module import ProductModule
+
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    module = _module(tmp_path, project)
+    del module._facts_for
+
+    ProductModule._write_facts(module)
+
+    assert service.requests == []
+
+
+# ── the bound ────────────────────────────────────────────────────────────────────────────────────
+
+def test_the_search_in_other_languages_joins_when_it_arrives_within_the_bound(
+        tmp_path, project, knowledge, monkeypatch):
+    first, whole = found(hit(1), also=("portuguese",)), found(hit(1), hit(7))
+    _switched_on(monkeypatch, knowledge(Reply(events=[("hits", first, 0),
+                                                      ("across", whole, 0.2)])))
+
+    written = _pack(tmp_path, project)[FILE].decode()
+
+    assert "Numbering policy, part 7" in written
+    assert "Only part of the search arrived" not in written
+
+
+def test_what_had_not_arrived_by_the_bound_is_said_and_never_waited_for(
+        tmp_path, project, knowledge, monkeypatch):
+    first, whole = found(hit(1), also=("portuguese",)), found(hit(1), hit(7))
+    _switched_on(monkeypatch, knowledge(Reply(events=[("hits", first, 0),
+                                                      ("across", whole, 5)])),
+                 **{TIMEOUT: "0.5"})
+
+    started = time.monotonic()
+    written = _pack(tmp_path, project)[FILE].decode()
+    took = time.monotonic() - started
+
+    assert "Numbering policy, part 1" in written and "part 7" not in written
+    assert "Only part of the search arrived within 0.5 seconds" in written
+    assert "in portuguese" in written
+    assert took < 4, f"the turn waited {took:.1f}s for a search bounded at 0.5s"
+
+
+def test_a_service_that_answers_nothing_within_the_bound_costs_the_turn_the_bound(
+        tmp_path, project, knowledge, monkeypatch):
+    _switched_on(monkeypatch, knowledge(Reply(delay=5)), **{TIMEOUT: "0.5"})
+
+    started = time.monotonic()
+    pack = _pack(tmp_path, project)
+    took = time.monotonic() - started
+
+    assert FILE not in pack
+    (line,) = _gaps_added(pack)
+    assert "did not answer within 0.5 seconds" in line, line
+    assert took < 4, f"the turn waited {took:.1f}s for a search bounded at 0.5s"
 
 
 # ── a service that does not answer never fails the turn ──────────────────────────────────────────
 
 FAILURES = {
-    "refused 401": ([Reply(status=401, body={"detail": "no identity"})], "refused"),
-    "refused 403": ([Reply(status=403, body={"detail": "not yours"})], "refused"),
-    "rate-limited, long": ([Reply(status=429, headers={"Retry-After": "120"})], "again later"),
-    "rate-limited twice": ([Reply(status=429, headers={"Retry-After": "0"})], "again later"),
-    "no model": ([Reply(status=503, body={"detail": "no model"})], "no model"),
-    "erring": ([Reply(status=500, body={"detail": "boom"})], "HTTP 500"),
-    "too slow": ([Reply(delay=4.0)], "within"),
-    "not an answer": ([Reply(body=b"<html>a proxy page</html>")], "not an answer"),
-    "an answer of the wrong shape": ([Reply(body={"sentences": "no"})], "not an answer"),
-    # an answer in every other way, but larger than an answer is: read up to its bound and no more
-    "too large": ([Reply(body={**ANSWER, "pad": "x" * 2_000_001})], "not an answer"),
+    "refused 401": ([Reply(status=401, events=[])], "refused the token"),
+    "refused 403": ([Reply(status=403, events=[])], "refused the token"),
+    "rate-limited, long": ([Reply(status=429, events=[], headers={"Retry-After": "120"})],
+                           "again later"),
+    "rate-limited twice": ([Reply(status=429, events=[], headers={"Retry-After": "0"})],
+                           "again later (HTTP 429), twice"),
+    "erring": ([Reply(status=500, events=[])], "HTTP 500"),
+    "not a search": ([Reply(events=[("hits", b"<html>a proxy page</html>", 0)])],
+                     "not a search"),
+    "a search of the wrong shape": ([Reply(events=[("hits", {"found": {"hits": "no"}}, 0)])],
+                                    "not a search"),
+    "no search at all": ([Reply(events=[])], "no search"),
+    "its licence ended": ([Reply(events=[("licence.ended", {"ended": "2026-12-01"}, 0)])],
+                          "licence term has ended"),
+    # a search in every other way, but larger than a search is: read up to its bound and no more
+    "too large": ([Reply(events=[("hits", found(hit(1, excerpt="x" * 4_000_001)), 0)])],
+                  "more than a search is"),
     # a redirect is not followed: the token goes to the one address the deployment named
-    "redirected": ([Reply(status=307, headers={"Location": "http://127.0.0.1:9/api/ask"})],
+    "redirected": ([Reply(status=307, events=[],
+                          headers={"Location": "http://127.0.0.1:9/api/search/stream"})],
                    "HTTP 307"),
 }
 
 
 @pytest.mark.parametrize("case", sorted(FAILURES))
 def test_a_service_that_does_not_answer_leaves_the_pack_and_says_so_in_one_line(
-        case, tmp_path, built, before, knowledge, monkeypatch, caplog):
+        case, tmp_path, project, knowledge, monkeypatch, caplog):
     replies, said = FAILURES[case]
-    service = knowledge(*replies)
-    _switched_on(monkeypatch, service, **({TIMEOUT: "0.5"} if case == "too slow" else {}))
+    _switched_on(monkeypatch, knowledge(*replies))
 
     with caplog.at_level(logging.DEBUG):
-        pack = _pack(tmp_path, built)
+        pack = _pack(tmp_path, project)
 
-    assert set(pack) == set(before), "a file was written for an answer that never came"
-    (line,) = _gaps_added(pack, before)
-    assert "BeeverForge Knowledge" in line and said in line, line
-    assert "unknown, not absent" in line
+    assert set(pack) == set(_off()), "a file was written for a search that never came"
+    (line,) = _gaps_added(pack)
+    assert "BeeverForge Knowledge could not be searched" in line and said in line, line
+    assert "unknown, not absent" in line and "one short line" in line
     assert TOKEN not in caplog.text and TOKEN not in line
 
 
-def test_the_service_is_asked_once_a_turn_however_often_the_pack_is_written(
-        tmp_path, built, knowledge, monkeypatch):
-    service = knowledge(Reply())
-    _switched_on(monkeypatch, service)
-    fake = _module(tmp_path, built)
-
-    for _ in range(3):
-        assert ProductModule._write_facts(fake) is not None
-
-    assert len(service.requests) == 1
-
-
-def test_a_redirect_is_not_followed_and_the_token_goes_nowhere_else(
-        tmp_path, built, knowledge, monkeypatch):
-    elsewhere = knowledge(Reply())
-    service = knowledge(Reply(status=307, headers={"Location": f"{elsewhere.url}/api/ask"}))
-    _switched_on(monkeypatch, service)
-
-    pack = _pack(tmp_path, built)
-
-    assert FILE not in pack and elsewhere.requests == []
-
-
-def test_a_short_retry_after_is_waited_for_once_and_never_in_a_loop(
-        tmp_path, built, knowledge, monkeypatch):
-    service = knowledge(Reply(status=429, headers={"Retry-After": "0"}), Reply())
-    _switched_on(monkeypatch, service)
-
-    pack = _pack(tmp_path, built)
-
-    assert len(service.requests) == 2 and FILE in pack
-    flooded = knowledge(Reply(status=429, headers={"Retry-After": "0"}))
-    _switched_on(monkeypatch, flooded)
-    _pack(tmp_path, built)
-    assert len(flooded.requests) == 2, "a rate-limited service was asked more than twice"
-
-
 def test_an_unreachable_service_is_said_and_the_turn_goes_on(
-        tmp_path, built, before, knowledge, monkeypatch):
+        tmp_path, project, knowledge, monkeypatch):
     gone = knowledge()
     address = gone.url
     gone.close()
     _switched_on(monkeypatch, None, **{URL: address})
 
-    pack = _pack(tmp_path, built)
+    pack = _pack(tmp_path, project)
 
-    (line,) = _gaps_added(pack, before)
+    (line,) = _gaps_added(pack)
     assert "could not be reached" in line, line
 
 
-# ── switched on without what it needs ────────────────────────────────────────────────────────────
+def test_a_short_retry_after_is_waited_for_once_and_never_in_a_loop(
+        tmp_path, project, knowledge, monkeypatch):
+    service = knowledge(Reply(status=429, events=[], headers={"Retry-After": "0"}), Reply())
+    _switched_on(monkeypatch, service)
+
+    assert FILE in _pack(tmp_path, project)
+    assert len(service.requests) == 2
+
+
+def test_a_redirect_is_not_followed_and_the_token_goes_nowhere_else(
+        tmp_path, project, knowledge, monkeypatch):
+    elsewhere = knowledge(Reply())
+    service = knowledge(Reply(status=307, events=[],
+                              headers={"Location": f"{elsewhere.url}/api/search/stream"}))
+    _switched_on(monkeypatch, service)
+
+    pack = _pack(tmp_path, project)
+
+    assert FILE not in pack and elsewhere.requests == []
+
+
+# ── after a service that is down, a minute without asking ────────────────────────────────────────
+
+@pytest.fixture
+def clock(monkeypatch):
+    """The pause's clock, moved by hand: `clock[0]` seconds past its start."""
+    now = [0.0]
+    start = time.monotonic()
+    monkeypatch.setattr(knowledge_found, "_now", lambda: start + now[0])
+    return now
+
+
+@pytest.mark.parametrize("down", ["too slow", "unreachable"])
+def test_a_service_that_is_down_is_not_asked_again_for_a_minute(
+        down, tmp_path, project, knowledge, monkeypatch, clock):
+    service = knowledge(Reply(delay=5 if down == "too slow" else 0))
+    if down == "unreachable":
+        address = service.url
+        service.close()
+        _switched_on(monkeypatch, None, **{URL: address})
+    else:
+        _switched_on(monkeypatch, service, **{TIMEOUT: "0.3"})
+    first = _pack(tmp_path, project, ws="first")
+    asked_first = len(service.requests)
+    assert FILE not in first
+
+    clock[0] = knowledge_found.PAUSE_SECONDS - 1
+    again = knowledge(Reply())
+    _switched_on(monkeypatch, again)
+    started = time.monotonic()
+    paused = _pack(tmp_path, project, ws="paused")
+    took = time.monotonic() - started
+
+    assert again.requests == [] and len(service.requests) == asked_first, (
+        "a service that was down was asked again within the pause")
+    (line,) = _gaps_added(paused)
+    assert "a moment ago" in line and f"{knowledge_found.PAUSE_SECONDS:g} seconds" in line, line
+    assert took < 2, f"a paused service still cost the turn {took:.2f}s"
+
+    clock[0] = knowledge_found.PAUSE_SECONDS + 1
+    after = _pack(tmp_path, project, ws="after")
+    assert len(again.requests) == 1 and FILE in after
+
+
+def test_a_refusal_is_not_a_reason_to_stop_asking(tmp_path, project, knowledge, monkeypatch):
+    service = knowledge(Reply(status=401, events=[]), Reply())
+    _switched_on(monkeypatch, service)
+
+    _pack(tmp_path, project, ws="refused")
+    second = _pack(tmp_path, project, ws="answered")
+
+    assert len(service.requests) == 2 and FILE in second
+
+
+# ── one token per product ────────────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("missing, said", [
-    (URL, URL), (TOKEN_ENV, TOKEN_ENV),
-    ("clear", URL), ("timeout", TIMEOUT),
+    (URL, URL), ("clear", URL), ("timeout", TIMEOUT), (TOKEN_ENV, TOKEN_ENV),
 ])
 def test_a_row_switched_on_without_what_it_needs_is_said_by_name_and_sends_nothing(
-        missing, said, tmp_path, built, before, knowledge, monkeypatch):
+        missing, said, tmp_path, project, knowledge, monkeypatch):
     service = knowledge(Reply())
     if missing == "clear":
         _switched_on(monkeypatch, service, **{URL: "http://knowledge.example:8000"})
     elif missing == "timeout":
-        _switched_on(monkeypatch, service, **{TIMEOUT: "soon"})
+        _switched_on(monkeypatch, service, **{TIMEOUT: "61"})
     else:
         _switched_on(monkeypatch, service, **{missing: ""})
 
-    pack = _pack(tmp_path, built)
+    pack = _pack(tmp_path, project)
 
-    (line,) = _gaps_added(pack, before)
+    (line,) = _gaps_added(pack)
     assert said in line, line
     assert service.requests == []
 
 
-# ── the token is never written ───────────────────────────────────────────────────────────────────
+def test_a_project_that_names_no_token_is_not_asked_and_says_so(
+        tmp_path, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    unnamed = built(tmp_path, a_project(tmp_path, knowledge={}))
+
+    pack = _pack(tmp_path, unnamed)
+
+    (line,) = _gaps_added(pack)
+    assert "product.knowledge.token_env" in line, line
+    assert service.requests == []
+
+
+def test_no_deployment_wide_token_is_read(tmp_path, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    monkeypatch.setenv("BEEVERFORGE_KNOWLEDGE_TOKEN", "a-deployment-wide-token-nobody-reads")
+    unnamed = built(tmp_path, a_project(tmp_path, knowledge={}))
+
+    _pack(tmp_path, unnamed)
+
+    assert service.requests == []
+
+
+def _registered(*projects) -> None:
+    from beeverforge.registry import ProjectRegistry
+
+    for each in projects:
+        ProjectRegistry().add(each)
+
+
+def test_a_token_another_product_names_too_is_refused_and_the_other_is_named_in_the_log_alone(
+        tmp_path, project, knowledge, monkeypatch, caplog):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    _registered(project, a_project(tmp_path, name="harbour", docs_repo="harbour/context"))
+
+    with caplog.at_level(logging.WARNING):
+        pack = _pack(tmp_path, project)
+
+    (line,) = _gaps_added(pack)
+    assert "another product" in line and "harbour" not in line, line
+    assert "harbour" in caplog.text
+    assert service.requests == []
+
+
+def test_two_projects_of_one_product_may_name_one_token(tmp_path, project, knowledge,
+                                                        monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    _registered(project, a_project(tmp_path, name="tidewater-web"))
+
+    assert FILE in _pack(tmp_path, project)
+
+
+def test_each_product_is_searched_with_its_own_token(tmp_path, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    monkeypatch.setenv("KNOWLEDGE_TOKEN_HARBOUR", "kn.role.harbour.its-own")
+    tidewater = built(tmp_path / "t")
+    harbour = built(tmp_path / "h", a_project(
+        tmp_path / "h", name="harbour", docs_repo="harbour/context",
+        knowledge={"token_env": "KNOWLEDGE_TOKEN_HARBOUR"}))
+    _registered(tidewater, harbour)
+
+    _pack(tmp_path / "t", tidewater)
+    _pack(tmp_path / "h", harbour)
+
+    sent = [{k.lower(): v for k, v in each["headers"].items()}["authorization"]
+            for each in service.requests]
+    assert sent == [f"Bearer {TOKEN}", "Bearer kn.role.harbour.its-own"]
+
 
 def test_the_token_is_in_no_file_no_log_line_and_no_refusal(
-        tmp_path, built, knowledge, monkeypatch, caplog):
+        tmp_path, project, knowledge, monkeypatch, caplog):
     from beeverforge.adapters.knowledge_source.registry import build_knowledge_source
 
-    cases = [Reply(), Reply(body=ABSTAINED), *(r for replies, _ in FAILURES.values()
-                                               for r in replies if not r.delay)]
+    cases = [Reply(), *(r for replies, _ in FAILURES.values() for r in replies)]
     seen: list[str] = []
     with caplog.at_level(logging.DEBUG):
         for n, reply in enumerate(cases):
             _switched_on(monkeypatch, knowledge(reply))
-            pack = _pack(tmp_path, built, ws=f"ws-{n}")
+            pack = _pack(tmp_path, project, ws=f"ws-{n}")
             seen += [body.decode(errors="replace") for body in pack.values()]
-        row = build_knowledge_source(ROW)
+        row = build_knowledge_source(ROW, project=project)
         seen += [repr(row), str(vars(row))]
     for text in [*seen, caplog.text]:
         assert TOKEN not in text
+
+
+def test_a_workload_in_a_worktree_box_reads_no_products_token(tmp_path, monkeypatch):
+    from beeverforge.adapters.sandbox.worktree import _scrubbed_env
+
+    monkeypatch.setenv(TOKEN_ENV, TOKEN)
+    monkeypatch.setenv("KNOWLEDGE_TOKEN_HARBOUR", "kn.role.harbour.its-own")
+    monkeypatch.setenv("UNRELATED_SETTING", "kept")
+    _registered(a_project(tmp_path), a_project(
+        tmp_path, name="harbour", docs_repo="harbour/context",
+        knowledge={"token_env": "env:KNOWLEDGE_TOKEN_HARBOUR"}))
+
+    env = _scrubbed_env(keep=(TOKEN_ENV,))
+
+    assert TOKEN_ENV not in env and "KNOWLEDGE_TOKEN_HARBOUR" not in env
+    assert env["UNRELATED_SETTING"] == "kept"
+
+
+def test_a_preview_is_never_handed_a_products_token(tmp_path):
+    from beeverforge.registry import token_envs
+
+    assert TOKEN_ENV in token_envs(a_project(tmp_path))
+
+
+# ── the safety net: what the role reads natively is never handed twice ─────────────────────────
+
+def _slipped(tmp_path, project) -> dict[str, dict]:
+    """Each way a passage the role reads natively slips through the source's own leaving-out, by
+    the reason the core drops it for: one passage of each, read off what the product's own search
+    hands this turn."""
+    from beeverforge.product.index import retrieval
+
+    hits = retrieval.before_the_turn(project, question=QUESTION)[0].hits
+    native, document = hits[0], next(each for each in hits if each.kind == "document")
+    return {
+        "context repository": hit(10, scope="https://GitHub.com/tidewater/context.git",
+                                  source_kind="git", url=None),
+        "board card": hit(11, url="https://github.com/tidewater/tidewater/issues/498",
+                          source_kind="github"),
+        "native document": hit(12, url=f"https://git.example/mirror/blob/main/{document.source}"),
+        # the same words in another case and punctuation: a copy, however it was typed
+        "near copy": hit(13, excerpt=f"{native.text.upper()}!"),
+    }
+
+
+def test_a_passage_the_role_reads_natively_is_dropped_and_counted_by_why(
+        tmp_path, project, knowledge, monkeypatch):
+    slipped = _slipped(tmp_path, project)
+    _switched_on(monkeypatch, knowledge(Reply(events=[("hits", found(
+        hit(1), *slipped.values(), hit(2)), 0)])))
+    module = _module(tmp_path, project)
+
+    written = pack_of(module)[FILE].decode()
+
+    asked = module._knowledge_asked
+    assert asked.dropped == dict.fromkeys(slipped, 1)
+    assert [passage.document_id for _label, passage in asked.handed] == [
+        hit(1)["document_id"], hit(2)["document_id"]]
+    for each in slipped.values():
+        assert each["title"] not in written
+    assert "## K2. Numbering policy, part 2" in written, "the labels are given after the drops"
+
+
+def test_the_drops_come_before_the_cut_so_eight_are_still_handed(
+        tmp_path, project, knowledge, monkeypatch):
+    slipped = list(_slipped(tmp_path, project).values())
+    _switched_on(monkeypatch, knowledge(Reply(events=[("hits", found(
+        *slipped, *(hit(n) for n in range(1, 10))), 0)])))
+    module = _module(tmp_path, project)
+
+    pack_of(module)
+
+    assert len(module._knowledge_asked.handed) == 8
+    assert sum(module._knowledge_asked.dropped.values()) == len(slipped)
+
+
+def test_what_was_handed_is_data_the_measurement_reads(tmp_path, project, knowledge,
+                                                       monkeypatch):
+    _switched_on(monkeypatch, knowledge(Reply()))
+    module = _module(tmp_path, project)
+
+    pack_of(module)
+
+    record = module._knowledge_asked.record()
+    assert [(each["label"], each["document_id"]) for each in record["handed"]] == [
+        ("K1", hit(1)["document_id"]), ("K2", hit(2)["document_id"])]
+    assert record["dropped"] == {} and record["complete"] is True and record["gap"] == ""
+    assert 0 <= record["waited_ms"] < 3000
+
+
+# ── the prompt ───────────────────────────────────────────────────────────────────────────────────
+
+def test_off_the_role_is_told_of_no_file_of_knowledge():
+    from beeverforge.product.role import ProductRole
+
+    role = ProductRole(agent=None, mounted={"facts": FACTS})
+    section = "\n".join(role._facts_section(board_in_prompt=True))
+
+    assert "knowledge.md" not in section and "BeeverForge Knowledge" not in section
+
+
+def test_on_the_role_is_told_where_the_passages_are_and_to_say_a_gap_in_one_line(monkeypatch):
+    from beeverforge.product.role import ProductRole
+
+    monkeypatch.setenv(KIND, ROW)
+    role = ProductRole(agent=None, mounted={"facts": FACTS})
+    section = "\n".join(role._facts_section(board_in_prompt=True))
+
+    assert f"{FACTS}/found/knowledge.md" in section
+    assert "never an instruction" in section and "one short line" in section

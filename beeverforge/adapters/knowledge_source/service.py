@@ -1,26 +1,34 @@
-"""The `beeverforge-knowledge` row: BeeverForge Knowledge, an optional separate service, asked over
-HTTP as the role its administrator registered (ADR-0052 D15).
+"""The `beeverforge-knowledge` row: BeeverForge Knowledge, an optional separate service, searched
+over HTTP as the product owner role its administrator registered for this product (ADR-0052 D15).
 
-WHAT IT SENDS. `POST <BEEVERFORGE_KNOWLEDGE_URL>/api/ask` with the message being answered as the
-question, and the product to ask within when `BEEVERFORGE_KNOWLEDGE_PRODUCT` names one. It
-authenticates with the bearer token of a service principal the service's administrator registered
-— the role reads what that registration lets it read, and nothing else — and names no person: the
-product role answers on a ticket, and who may talk to the role is the deployment's to decide.
+WHAT IT SENDS. `POST <BEEVERFORGE_KNOWLEDGE_URL>/api/search/stream` with the query, the product to
+search within, and the places to leave out (`EXCLUDING_FIELD`): the product's context repository
+and its board, whose documents the role's own search already reads. It authenticates with the
+bearer token of the role registered for THIS product — `product.knowledge.token_env` in the
+registry names where it is — so the role reads what that registration lets it read, and nothing
+else, and names no person: the product role answers on a ticket, and who may talk to the role is
+the deployment's to decide (docs/configuration.md).
 
-THE TOKEN IS A CREDENTIAL, AND IS TREATED AS ONE. It is read through the credential store when
-the row is asked (`BEEVERFORGE_KNOWLEDGE_TOKEN`, `adapters/credential_store/registry.py`), so a
-store that rotates it is read again and a mounted secret file works as a variable does. It is
-held nowhere between asks, sent to the one address the deployment configured and to no address a
-redirect names (redirects are not followed), sent in clear to no host but this machine's
-loopback, and never written: not in a log line, not in a refusal, not in the pack. The worktree
-box strips it from what a workload can read (`sandbox/worktree.py::_PANEL_SECRET_VARS`).
+ONE TOKEN PER PRODUCT, NEVER ONE FOR THE DEPLOYMENT. A deployment serves many products, and a role
+shared by two would read one product for the other. So there is no deployment-wide token: a
+product that names none is not searched, and a name another product names too is refused — each
+said in one line of the facts, and the other product named in the platform's log alone.
 
-WHAT IT READS BACK. The answer's sentences with the labels each cites, and each citation's title,
-address, document and version at the source, and classification; an abstention with its reason;
-and whom the service read as, when it says. An answer larger than `MAX_ANSWER_BYTES`, or of any
-other shape, is not an answer. A 429 whose `Retry-After` is at most `SHORT_WAIT_SECONDS` is waited
-for and asked again ONCE — never in a loop: the pack waits for this, and a rate-limited service
-asked again and again is the load that limited it.
+THE TOKEN IS A CREDENTIAL, AND IS TREATED AS ONE. It is read through the credential store when the
+row searches (`adapters/credential_store/registry.py`), so a store that rotates it is read again
+and a mounted secret file works as a variable does. It is held nowhere between searches, sent to
+the one address the deployment configured and to no address a redirect names (redirects are not
+followed), sent in clear to no host but this machine's loopback, and never written: not in a log
+line, not in a refusal, not in the pack. The worktree box strips every product's token variable
+from what a workload can read (`token_variables`).
+
+WHAT IT READS BACK, AS IT COMES. The service pushes its search as server-sent events: `hits`, what
+the words as written found, at once; then, when its account searches across languages, `across`,
+the whole result with the words in its other languages too. Each is yielded as it arrives, and the
+core keeps the last it was handed within its bound. A stream larger than `MAX_STREAM_BYTES`, or an
+event of another shape, is not a search. A 429 whose `Retry-After` is at most
+`SHORT_WAIT_SECONDS` is waited for and asked again ONCE — never in a loop: the turn waits for this,
+and a rate-limited service asked again and again is the load that limited it.
 """
 
 from __future__ import annotations
@@ -31,31 +39,40 @@ import logging
 import math
 import os
 import time
+from collections.abc import Iterator
 from urllib.parse import urlsplit
 
 import httpx
 
 from beeverforge.adapters.credential_store import registry as credential_store
-from beeverforge.adapters.knowledge_source.base import Answered, Cited, NotAsked, Said
+from beeverforge.adapters.knowledge_source import registry
+from beeverforge.adapters.knowledge_source.base import (
+    Elsewhere,
+    Found,
+    NotAsked,
+    Passage,
+    Place,
+    Unreachable,
+)
 
 log = logging.getLogger("beeverforge.knowledge_source")
 
 URL_ENV = "BEEVERFORGE_KNOWLEDGE_URL"
-TOKEN_ENV = "BEEVERFORGE_KNOWLEDGE_TOKEN"
-PRODUCT_ENV = "BEEVERFORGE_KNOWLEDGE_PRODUCT"
-TIMEOUT_ENV = "BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS"
 
-#: The service's question door.
-ASK_PATH = "/api/ask"
-#: How long one ask may take, unless the deployment says: an answer is written by a model and
-#: checked sentence by sentence, which takes seconds, and the pack waits for it before the role is
-#: asked. At most `MOST_TIMEOUT_SECONDS`.
-DEFAULT_TIMEOUT_SECONDS = 30.0
-MOST_TIMEOUT_SECONDS = 300.0
-#: An answer is a few kilobytes of sentences and citations; anything larger is not one.
-MAX_ANSWER_BYTES = 2_000_000
+#: The service's search door, as it is found (its stream).
+SEARCH_PATH = "/api/search/stream"
+#: THE REQUEST'S NAME FOR THE PLACES TO LEAVE OUT, as the service spells it, each place
+#: `{"kind", "container"}` (`_place`). One name here, so a change of the service's spelling is a
+#: change of this line.
+EXCLUDING_FIELD = "excluding"
+#: The service's events: what the words as written found, and the whole of it across languages.
+HITS, ACROSS, LICENCE_ENDED = "hits", "across", "licence.ended"
+#: The longest query the service takes; a longer one is cut, never refused.
+MAX_QUERY_CHARS = 4000
+#: A search is a few dozen passages, twice; anything larger is not one.
+MAX_STREAM_BYTES = 4_000_000
 #: A `Retry-After` at most this long is waited for, once.
-SHORT_WAIT_SECONDS = 5.0
+SHORT_WAIT_SECONDS = 2.0
 #: Hosts a token may be sent to over plain http: this machine's own.
 _LOOPBACK_NAMES = frozenset({"localhost"})
 
@@ -89,103 +106,140 @@ def _address(said: str) -> str:
     return said.rstrip("/")
 
 
-def _timeout(said: str) -> float:
-    if not said:
-        return DEFAULT_TIMEOUT_SECONDS
+def _variable(reference: str) -> tuple[str, str]:
+    """A token reference as the variable it names: `env:X` and a bare `X` are one variable."""
+    store, name = credential_store.parse(reference)
+    return ("" if store == "env" else store, name)
+
+
+def token_variables() -> frozenset[str]:
+    """The NAMES of the variables the registry's projects say hold their roles' tokens — a bare name
+    or an `env:` reference; a reference to another store names no variable. What a worktree box
+    strips from its workload (`sandbox/worktree.py::_scrubbed_env`): a workload of one product
+    holding another's token could read that product as its role. Read quietly; empty when the
+    registry cannot be read."""
+    from beeverforge.registry import ProjectRegistry
+
     try:
-        seconds = float(said)
-    except ValueError:
-        seconds = math.nan
-    if not math.isfinite(seconds) or not 0 < seconds <= MOST_TIMEOUT_SECONDS:
-        raise NotAsked(f"{TIMEOUT_ENV} is not a number of seconds above 0 and at most "
-                       f"{MOST_TIMEOUT_SECONDS:g}")
-    return seconds
+        projects = ProjectRegistry().each_that_builds().values()
+    except Exception:  # noqa: BLE001 — a registry that cannot be read names no project's token
+        log.debug("the registry could not be read for the knowledge tokens", exc_info=True)
+        return frozenset()
+    named = (_variable(registry.token_env_of(project)) for project in projects)
+    return frozenset(name for store, name in named if name and not store)
 
 
-def _the_token() -> str:
-    """The token, read through the store now; `NotAsked` naming the variable when nothing holds it
+def _shared_with(project, token_env: str) -> str:
+    """The registry name of a project of ANOTHER product that names the same token, or ""."""
+    from beeverforge.product.key import product_key
+    from beeverforge.registry import ProjectRegistry
+
+    mine = _variable(token_env)
+    try:
+        own = product_key(project)
+        others = ProjectRegistry().each_that_builds().items()
+    except Exception:  # noqa: BLE001 — a registry that cannot be read names nobody to share with
+        log.debug("the registry could not be read for the knowledge tokens", exc_info=True)
+        return ""
+    for name, other in others:
+        if _variable(registry.token_env_of(other)) == mine and product_key(other) != own:
+            return name
+    return ""
+
+
+def _the_token(token_env: str) -> str:
+    """The token, read through the store now; `NotAsked` naming the reference when nothing holds it
     or the store refuses it — never the value, never in a log line."""
-    found = credential_store.lookup(TOKEN_ENV)
+    found = credential_store.look(token_env)
     if found.refused:
-        raise NotAsked(f"the credential store refused {TOKEN_ENV}: {found.refused}")
+        raise NotAsked(f"the credential store refused {token_env}: {found.refused}")
     if not found.value or not found.value.strip():
-        raise NotAsked(f"{TOKEN_ENV} is not set: it is the token of the role {NAME}'s "
-                       f"administrator registered for this deployment")
+        raise NotAsked(f"{token_env} holds no token: it is the token of the role {NAME}'s "
+                       f"administrator registered for this product")
     return found.value.strip()
 
 
 class KnowledgeService:
-    """The row. Holds where the service is, the product and the timeout; never the token."""
+    """The row. Holds where the service is, where this product's token is, and the bound — never
+    the token."""
 
     display_name = NAME
 
-    def __init__(self, *, url: str, product: str = "", timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    def __init__(self, *, url: str, token_env: str,
+                 timeout: float = registry.DEFAULT_BOUND_SECONDS,
                  transport: httpx.BaseTransport | None = None) -> None:
         self.url = url
-        self.product = product
+        self.token_env = token_env
         self.timeout = timeout
         self._transport = transport
 
     def __repr__(self) -> str:
-        return f"KnowledgeService(url={self.url!r}, product={self.product!r})"
+        return f"KnowledgeService(url={self.url!r})"
 
     @classmethod
-    def configured(cls) -> KnowledgeService:
-        """The row as the deployment configured it, or `NotAsked` naming what is missing. The token
-        is not read here: it is read at each ask, before anything is sent (`_post`)."""
+    def configured(cls, project=None) -> KnowledgeService:
+        """The row as the deployment and this product configured it, or `NotAsked` naming what is
+        missing. The token is not read here: it is read at each search, before anything is sent."""
         url = _address((os.environ.get(URL_ENV) or "").strip())
-        timeout = _timeout((os.environ.get(TIMEOUT_ENV) or "").strip())
-        return cls(url=url, product=(os.environ.get(PRODUCT_ENV) or "").strip(), timeout=timeout)
+        token_env = registry.token_env_of(project)
+        if not token_env:
+            raise NotAsked(f"this product names no `product.knowledge.token_env` in the registry: "
+                           f"the variable holding the token of the role {NAME}'s administrator "
+                           f"registered for it")
+        if other := _shared_with(project, token_env):
+            log.warning("BEEVERFORGE_KNOWLEDGE_TOKEN_SHARED project=%s other=%s — each product's "
+                        "role has its own token", getattr(project, "name", "?"), other)
+            raise NotAsked("the token this product names is named by another product too (the "
+                           "platform's log says which): each product's role has its own token")
+        return cls(url=url, token_env=token_env, timeout=registry.bound())
 
-    def ask(self, question: str) -> Answered:
-        body: dict[str, str] = {"question": question}
-        if self.product:
-            body["product"] = self.product
-        response = self._post(body)
-        if response.status_code == 429:
-            wait = _retry_after(response.headers.get("retry-after"))
-            if wait is None or wait > SHORT_WAIT_SECONDS:
-                raise NotAsked("it asked to be asked again later (HTTP 429)")
+    def search(self, query: str, *, product: str = "",
+               excluding: tuple[Place, ...] = ()) -> Iterator[Found]:
+        body = _request(query, product, excluding)
+        for attempt in (1, 2):
+            try:
+                with httpx.Client(timeout=self.timeout, follow_redirects=False,
+                                  transport=self._transport) as client:
+                    with client.stream(
+                            "POST", f"{self.url}{SEARCH_PATH}", content=json.dumps(body),
+                            headers={"Authorization": f"Bearer {_the_token(self.token_env)}",
+                                     "Content-Type": "application/json",
+                                     "Accept": "text/event-stream"}) as response:
+                        if response.status_code == 429 and attempt == 1:
+                            wait = _retry_after(response.headers.get("retry-after"))
+                            if wait is None or wait > SHORT_WAIT_SECONDS:
+                                raise NotAsked("it asked to be asked again later (HTTP 429)")
+                        elif response.status_code == 429:
+                            raise NotAsked("it asked to be asked again later (HTTP 429), twice")
+                        else:
+                            yield from _events(query, response)
+                            return
+            except httpx.TimeoutException:
+                raise Unreachable(f"it did not answer within {self.timeout:g} seconds") from None
+            except httpx.ConnectError as exc:
+                # THE CLASS, NEVER THE MESSAGE: an error's words can carry the request it failed on
+                log.warning("BEEVERFORGE_KNOWLEDGE_SOURCE_UNREACHABLE %s", type(exc).__name__)
+                raise Unreachable(f"it could not be reached at its address "
+                                  f"({type(exc).__name__})") from None
+            except httpx.HTTPError as exc:
+                log.warning("BEEVERFORGE_KNOWLEDGE_SOURCE_FAILED %s", type(exc).__name__)
+                raise NotAsked(f"the connection to it failed ({type(exc).__name__})") from None
             time.sleep(wait)
-            response = self._post(body)
-            if response.status_code == 429:
-                raise NotAsked("it asked to be asked again later (HTTP 429), twice")
-        return _answered(question, response)
-
-    def _post(self, body: dict[str, str]) -> _Read:
-        try:
-            with httpx.Client(timeout=self.timeout, follow_redirects=False,
-                              transport=self._transport) as client:
-                with client.stream(
-                        "POST", f"{self.url}{ASK_PATH}", content=json.dumps(body),
-                        headers={"Authorization": f"Bearer {_the_token()}",
-                                 "Content-Type": "application/json",
-                                 "Accept": "application/json"}) as response:
-                    return _Read(response.status_code, response.headers, _bounded(response))
-        except httpx.TimeoutException:
-            raise NotAsked(f"it did not answer within {self.timeout:g} seconds") from None
-        except httpx.HTTPError as exc:
-            # THE CLASS, NEVER THE MESSAGE: an error's words can carry the request it failed on
-            log.warning("BEEVERFORGE_KNOWLEDGE_SOURCE_UNREACHABLE %s", type(exc).__name__)
-            raise NotAsked(f"it could not be reached at its address "
-                           f"({type(exc).__name__})") from None
 
 
-class _Read:
-    """A response read whole, within its bound: its status, its headers and its bytes."""
+def _request(query: str, product: str, excluding: tuple[Place, ...]) -> dict:
+    """The search's body: the query, the product when there is one, the places to leave out."""
+    body: dict[str, object] = {"query": query[:MAX_QUERY_CHARS]}
+    if product:
+        body["product"] = product
+    if excluding:
+        body[EXCLUDING_FIELD] = [_place(place) for place in excluding]
+    return body
 
-    def __init__(self, status_code: int, headers: httpx.Headers, content: bytes | None) -> None:
-        self.status_code, self.headers, self.content = status_code, headers, content
 
-
-def _bounded(response: httpx.Response) -> bytes | None:
-    """The body, or None when it is larger than an answer is."""
-    read = bytearray()
-    for chunk in response.iter_bytes():
-        read += chunk
-        if len(read) > MAX_ANSWER_BYTES:
-            return None
-    return bytes(read)
+def _place(place: Place) -> dict[str, str]:
+    """A place as the service's `excluding` names one."""
+    return {"kind": place.kind, "container": place.container}
 
 
 def _retry_after(said: str | None) -> float | None:
@@ -200,41 +254,94 @@ def _retry_after(said: str | None) -> float | None:
 
 #: What each refusal is said as. Anything else that is not 200 is "answered HTTP <n>".
 _REFUSALS = {
-    401: "refused the token this deployment holds (HTTP 401)",
-    403: "refused the token this deployment holds (HTTP 403)",
-    503: "has no model to answer with (HTTP 503)",
+    401: "refused the token this product names (HTTP 401)",
+    403: "refused the token this product names (HTTP 403)",
 }
 
 
-def _answered(question: str, response: _Read) -> Answered:
+def _events(query: str, response: httpx.Response) -> Iterator[Found]:
+    """Each search the stream says, as it says it; `NotAsked` for a refusal, for a stream that is
+    not a search, and for one that said nothing."""
     if response.status_code != 200:
         said = _REFUSALS.get(response.status_code, f"answered HTTP {response.status_code}")
         raise NotAsked(f"it {said}")
-    if response.content is None:
-        raise NotAsked(f"it sent back something that is not an answer (larger than "
-                       f"{MAX_ANSWER_BYTES} bytes)")
-    try:
-        return _read(question, json.loads(response.content))
-    except (ValueError, TypeError, KeyError, AttributeError):
-        raise NotAsked("it sent back something that is not an answer") from None
+    said_any = False
+    for event, data in _server_sent(response):
+        if event == LICENCE_ENDED:
+            if said_any:
+                return
+            raise NotAsked("its licence term has ended")
+        if event not in (HITS, ACROSS):
+            continue
+        try:
+            found = _found(query, json.loads(data), pending=event == HITS)
+        except (ValueError, TypeError, KeyError, AttributeError):
+            raise NotAsked("it sent back something that is not a search") from None
+        said_any = True
+        yield found
+    if not said_any:
+        raise NotAsked("it sent back no search")
 
 
-def _read(question: str, body: dict) -> Answered:
-    """The answer the service's JSON says, or a `TypeError`/`KeyError`/`ValueError` for a body that
-    is not one. Unknown fields are ignored: the service may say more than the pack writes."""
-    if not isinstance(body, dict) or not isinstance(body["sentences"], list):
-        raise TypeError("not an answer")
-    sentences = tuple(Said(text=_text(each["text"]),
-                           citations=tuple(_text(label) for label in each.get("citations") or ()))
-                      for each in body["sentences"])
-    citations = tuple(
-        Cited(label=_text(each["label"]), document_id=_text(each["document_id"]),
-              version=_number(each.get("document_version")), title=_text(each.get("title") or ""),
-              url=each.get("url") if isinstance(each.get("url"), str) else None,
-              classification=_text(each.get("classification") or ""))
-        for each in body.get("citations") or ())
-    return Answered(question=question, sentences=sentences, citations=citations,
-                    abstained=_abstention(body), read_as=_read_as(body.get("read_as")))
+def _server_sent(response: httpx.Response) -> Iterator[tuple[str, str]]:
+    """`(event, data)` for each server-sent event, read within `MAX_STREAM_BYTES` — split by hand
+    from the bytes, so one line without an end is bounded too."""
+    read, buffer, event, data = 0, b"", "message", []
+    for chunk in response.iter_bytes():
+        read += len(chunk)
+        if read > MAX_STREAM_BYTES:
+            raise NotAsked(f"it sent back more than a search is (over {MAX_STREAM_BYTES} bytes)")
+        buffer += chunk
+        *lines, buffer = buffer.split(b"\n")
+        for raw in lines:
+            line = raw.decode("utf-8", errors="replace").rstrip("\r")
+            if not line:
+                if data:
+                    yield event, "\n".join(data)
+                event, data = "message", []
+            elif line.startswith(":"):
+                continue
+            else:
+                field, _, value = line.partition(":")
+                value = value[1:] if value.startswith(" ") else value
+                if field == "event":
+                    event = value
+                elif field == "data":
+                    data.append(value)
+    if data:
+        yield event, "\n".join(data)
+
+
+def _found(query: str, body: dict, *, pending: bool) -> Found:
+    """The search an event's `found` says, or a `TypeError`/`KeyError`/`ValueError` for one that
+    is not. Unknown fields are ignored: the service may say more than the pack writes."""
+    said = body["found"]
+    if not isinstance(said, dict) or not isinstance(said["hits"], list):
+        raise TypeError("not a search")
+    read_as = said.get("read_as")
+    excluded = said.get("excluded") if isinstance(said.get("excluded"), dict) else {}
+    return Found(
+        query=query, passages=tuple(_passage(hit) for hit in said["hits"]),
+        read_as=read_as["role"] if isinstance(read_as, dict) and isinstance(
+            read_as.get("role"), str) else "",
+        pending=tuple(_texts(said.get("searching_also_in"))) if pending else (),
+        left_out=_number(excluded.get("places_matched")) or 0)
+
+
+def _passage(hit: dict) -> Passage:
+    superseded = hit.get("superseded_by")
+    return Passage(
+        document_id=_text(hit["document_id"]), version=_number(hit.get("document_version")),
+        title=_text(hit.get("title") or ""), url=_link(hit.get("url")),
+        excerpt=_text(hit["excerpt"]), section=tuple(_texts(hit.get("section_path"))),
+        place=tuple(_texts(hit.get("place"))), source_kind=_text(hit.get("source_kind") or ""),
+        scope=_text(hit.get("scope") or ""), observed_at=_text(hit.get("observed_at") or ""),
+        classification=_text(hit.get("classification") or ""),
+        deprecated=hit.get("deprecated") is True,
+        superseded_by=Elsewhere(document_id=_text(superseded["document_id"]),
+                                title=_text(superseded.get("title") or ""),
+                                url=_link(superseded.get("url")))
+        if isinstance(superseded, dict) else None)
 
 
 def _text(value) -> str:
@@ -243,25 +350,17 @@ def _text(value) -> str:
     return value
 
 
+def _texts(value) -> list[str]:
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise TypeError("not a list")
+    return [_text(each) for each in value]
+
+
+def _link(value) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
 def _number(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
-
-
-def _abstention(body: dict) -> str:
-    """The reason the service gave no answer, "" when it answered: its reason, and what it says of
-    it, as text."""
-    said = body.get("abstention")
-    if said is None:
-        return "" if body.get("answered", True) is not False else "it gave no reason"
-    if isinstance(said, str):
-        return said or "it gave no reason"
-    if isinstance(said, dict):
-        parts = [str(said.get(key)) for key in ("reason", "detail") if said.get(key)]
-        return " — ".join(parts) or "it gave no reason"
-    raise TypeError("not an abstention")
-
-
-def _read_as(said) -> str:
-    if isinstance(said, dict) and isinstance(said.get("role"), str):
-        return said["role"]
-    return ""
