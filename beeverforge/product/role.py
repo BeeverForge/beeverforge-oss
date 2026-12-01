@@ -666,6 +666,17 @@ another language; matching by title is not the test, matching by outcome is. Lea
 work is genuinely new."""
 
 
+def _issues_schema() -> str:
+    """The decomposition's answer shape, WITH THE TITLE BOUND (#476): the single card's draft prompt
+    states `cards.TITLE_LIMIT` and this one did not, so a front was drafted blind to the bound and
+    spent its only redraft on its length. The number is the floor's own, read at call time."""
+    from beeverforge.product.cards import TITLE_LIMIT
+
+    return (_ISSUES_SCHEMA + f"\n\nEach `title` is at most {TITLE_LIMIT} characters: write a "
+            "shorter one, never a cut one. A longer title is sent back to be written again, and a "
+            "front with no title within the bound is not opened.")
+
+
 _SURVEY_SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences):
 {
@@ -1493,7 +1504,7 @@ class ProductRole:
             + carried
             + "## Source repositories for this product\n"
             + "\n".join(f"- {s}" for s in sources or ["(none declared)"]),
-            _ISSUES_SCHEMA,
+            _issues_schema(),
         )
         res = self._ask(sandbox, workspace, prompt, "product_issues")
         if not res.ok:

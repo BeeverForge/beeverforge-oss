@@ -923,6 +923,28 @@ def _held(sentence: str, *, act: str, why: str) -> WriteResult:
     return WriteResult(ok=False, refusal=NOT_WAITING, detail=sentence)
 
 
+def _not_vetted(draft, why: str, lang: str | None) -> WriteResult:
+    """A front the vet refused (#392). THE REVIEW'S DECISION, NOT A WRITE THAT FAILED (#908):
+    nothing was tried, the review blocked the card's content — `NOT_VALID`. Logged under its own
+    name, so neither `BEEVERFORGE_PRODUCT_WRITE_FAILED` nor `…_WRITE_HELD` counts it. The front is
+    named WHOLE, never by a cut (#476)."""
+    from beeverforge.product.cards import Problem
+    from beeverforge.product.voice import breakdown_said
+
+    log.info("BEEVERFORGE_PRODUCT_FRONT_NOT_VETTED act=vet a requirement's card — %s", why)
+    if isinstance(why, Problem) and why.kind == "title_too_long":
+        # NO DRAFT WITHIN THE TITLE BOUND (#476): the front is named by its last drafted title,
+        # with its length and the limit as the cause — the old sentence named it by a blind
+        # `[:80]` cut of the very title that was too long, under "did not pass the review"
+        over = why.fields
+        return WriteResult(ok=False, refusal=NOT_VALID, detail=breakdown_said(
+            "title_too_long", title=over["title"], length=over["length"], limit=over["limit"],
+            language=lang))
+    return WriteResult(ok=False, refusal=NOT_VALID,
+                       detail=breakdown_said("not_vetted", title=draft.title.strip(), why=why,
+                                             language=lang))
+
+
 def _the_door_said(moved, *, ref: str, existed: bool = False) -> WriteResult:
     """The card's door refused a move (`Transition.refused`), as a not-ok result that says what it
     is (#908): a door that could not READ the card or its board (`unread`) is a write that was tried
@@ -3211,8 +3233,8 @@ class ProductModule:
                 filed[index] = fence.held(draft)
             elif waits_on is not None:
                 filed[index] = _held(
-                    breakdown_said("held", title=draft.title.strip()[:80],
-                                   base=waits_on.title.strip()[:80], language=lang),
+                    breakdown_said("held", title=draft.title.strip(),
+                                   base=waits_on.title.strip(), language=lang),
                     act="break a requirement into work",
                     why=f"front {index + 1} builds on one that was not filed")
             elif time.monotonic() - started > BREAKDOWN_BUDGET_SECONDS:
@@ -4180,15 +4202,7 @@ class ProductModule:
         if vet is not None:
             vetted, why = vet(draft)
             if vetted is None:
-                # THE REVIEW'S DECISION, NOT A WRITE THAT FAILED (#908): nothing was tried, the
-                # judge blocked the card's content — `NOT_VALID`. Logged under its own name, so
-                # neither `BEEVERFORGE_PRODUCT_WRITE_FAILED` nor `…_WRITE_HELD` counts it
-                log.info("BEEVERFORGE_PRODUCT_FRONT_NOT_VETTED act=vet a requirement's card — %s",
-                         why)
-                return WriteResult(ok=False, refusal=NOT_VALID,
-                                   detail=breakdown_said("not_vetted",
-                                                         title=draft.title.strip()[:80],
-                                                         why=why, language=lang))
+                return _not_vetted(draft, why, lang)
             draft = vetted
         where, elsewhere = self._filing_repo(draft, tracker)
         # IN THE TERMS OF THE REPOSITORY IT IS FILED IN (journey 0, #640): the role wrote its

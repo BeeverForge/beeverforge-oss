@@ -301,10 +301,11 @@ MUTATIONS = [
      NEVER_500 + "::test_each_decision_the_filing_makes_before_it_writes_names_its_word_not_a_"
      "failure[filing_held_queue]"),
     ("R3.1: a front the review blocked is a failure again", MODULE,
-     "                return WriteResult(ok=False, refusal=NOT_VALID,\n"
-     '                                   detail=breakdown_said("not_vetted",\n',
-     "                return WriteResult(ok=False, refusal=NOT_REFUSED,\n"
-     '                                   detail=breakdown_said("not_vetted",\n',
+     # re-pinned (#476): the refused front's result is built in `_not_vetted` now
+     "    return WriteResult(ok=False, refusal=NOT_VALID,\n"
+     '                       detail=breakdown_said("not_vetted",',
+     "    return WriteResult(ok=False, refusal=NOT_REFUSED,\n"
+     '                       detail=breakdown_said("not_vetted",',
      NEVER_500 + "::test_each_decision_the_filing_makes_before_it_writes_names_its_word_not_a_"
      "failure[not_vetted]"),
 

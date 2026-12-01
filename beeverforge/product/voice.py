@@ -2681,6 +2681,14 @@ _BREAKDOWN_SAID = {
                   "cartão. O que falta: {why}"),
         "en": ("“{title}” did not pass the automatic review, so I did not open that card. What "
                "is missing: {why}")},
+    # A FRONT WITH NO TITLE WITHIN THE BOUND (#476): named WHOLE — the old sentence named it by a
+    # blind cut of the very title that was too long — with its length and the limit as the cause
+    "title_too_long": {
+        "pt-BR": ("a frente “{title}” ficou sem cartão: o título tem {length} caracteres, e o "
+                  "limite é {limit}. Peça a quebra de novo para que ela venha com um título mais "
+                  "curto."),
+        "en": ("“{title}” has no card: its title has {length} characters, and the limit is "
+               "{limit}. Ask for the breakdown again so it comes back with a shorter title.")},
     "title_exists": {"pt-BR": "já existe um cartão com esse título",
                      "en": "a card with that title already exists"},
     # A FRONT HELD WITH THE ONE IT WAITS ON (#576), in one sentence: filed alone, it stood on a
@@ -2738,16 +2746,37 @@ _BREAKDOWN_SAID = {
 }
 
 
-def breakdown_said(reason: str, *, ref: object = "", title: str = "", why: str = "",
-                   number: object = "", default: str = "", target: str = "", home: str = "",
-                   base: str = "", language: str | None = None) -> str:
+class _Unsaid(dict):
+    """The values a sentence is formatted with: one its caller did not hand reads as empty."""
+
+    def __missing__(self, key):
+        return ""
+
+
+#: The values a breakdown sentence may be handed: any other is a misspelling at the call site, and
+#: is refused rather than said as nothing (review of #476).
+_BREAKDOWN_VALUES = frozenset({"title", "why", "number", "target", "home", "base", "length",
+                               "limit"})
+
+
+def _only_known(values: dict) -> None:
+    unknown = sorted(set(values) - _BREAKDOWN_VALUES)
+    if unknown:
+        raise TypeError(f"breakdown_said() got unexpected values: {', '.join(unknown)}")
+
+
+def breakdown_said(reason: str, *, ref: object = "", default: str = "",
+                   language: str | None = None, **values: object) -> str:
     """What filing a requirement's cards answers for itself (#513). `default` is the repository a
-    card was filed in, said in backticks — or, when the product names none, in words. `base` is
-    the front a held one builds on (#576)."""
+    card was filed in, said in backticks — or, when the product names none, in words. `values`
+    are the sentence's own: `title`, `why`, `number`, `target`, `home`, `base` (the front a held
+    one builds on, #576), and `length` and `limit` (a front's title length and the bound it is
+    over, #476); one not handed is said as nothing, and one it does not know is refused
+    (`TypeError`)."""
+    _only_known(values)
     where = f"`{default}`" if default else _pick(_BREAKDOWN_SAID["the_default"], language)
-    return _pick(_BREAKDOWN_SAID[reason], language).format(
-        ref=ref_label(ref), title=title, why=why, number=number, default=where, target=target,
-        home=home, base=base)
+    return _pick(_BREAKDOWN_SAID[reason], language).format_map(
+        _Unsaid(values, ref=ref_label(ref), default=where))
 
 
 #: What `propose_queue` answers for itself: a proposal the role could not put together, and the

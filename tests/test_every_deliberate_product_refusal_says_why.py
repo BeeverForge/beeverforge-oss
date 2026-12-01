@@ -194,6 +194,7 @@ SENTENCES = {
     "said['title_too_long_ticket']": "NOT_VALID",
     "said['title_too_long_defect']": "NOT_VALID",
     "breakdown_said('not_vetted')": "NOT_VALID",
+    "breakdown_said('title_too_long')": "NOT_VALID",
     "adjust_said('empty')": "NOT_VALID",
     "adjust_said('too_long')": "NOT_VALID",
     "board_move_said('unrankable')": "NOT_VALID",

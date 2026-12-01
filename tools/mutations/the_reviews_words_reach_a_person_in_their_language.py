@@ -27,8 +27,9 @@ MUTATIONS = [
 
     # 2. the floor's refusal
     ("TODAY'S RUN: the floor's refusal is told as the redraft's instruction", CARDS,
-     '    return None, "; ".join(review_said(feedback, said, language))',
-     '    return None, "; ".join(feedback[:3]) or "it did not pass the review"'),
+     # re-pinned (#476): the refusal's sentence is built in `_refused_why` now
+     '    why = "; ".join(review_said(feedback, said, language))',
+     '    why = "; ".join(feedback[:3]) or "it did not pass the review"'),
     ("the floor's refusal is told in the platform's language", CARDS,
      "    by_kind = _pick(_FLOOR_SAID, language)", '    by_kind = _pick(_FLOOR_SAID, "en")'),
 
