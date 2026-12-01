@@ -17,7 +17,6 @@ fake Jira site at `urllib.request.urlopen` (no network) that answers only the na
 from __future__ import annotations
 
 import base64
-import contextlib
 import io
 import json
 import urllib.error
@@ -117,10 +116,10 @@ def _jira_project(tmp_path) -> Project:
                        "status_map": '{"todo": "To Do"}'}))
 
 
-def _run(probe) -> None:
-    """Runs one probe; what it answers is not this test's question, the credential is."""
-    with contextlib.suppress(Exception):
-        probe()
+def _run(probe):
+    """Runs one probe and answers what it read: a probe that raised after its build would fail
+    the test here, not pass on the credential alone."""
+    return probe()
 
 
 def _tokens(calls: list[dict]) -> list:
@@ -129,38 +128,39 @@ def _tokens(calls: list[dict]) -> list:
 
 
 def test_the_board_columns_probe_builds_the_board_with_the_named_token(spy, tmp_path):
-    _run(doctor.probes_for(_jira_project(tmp_path)).board_columns)
+    assert _run(doctor.probes_for(_jira_project(tmp_path)).board_columns) == ["To Do", "Done"]
 
     assert set(_tokens(spy.boards)) == {TOKEN}
 
 
 def test_the_pickup_column_probe_builds_the_board_with_the_named_token(spy, tmp_path):
-    _run(doctor.probes_for(_jira_project(tmp_path)).pickup_column)
+    assert _run(doctor.probes_for(_jira_project(tmp_path)).pickup_column) == "To Do"
 
     assert set(_tokens(spy.boards)) == {TOKEN}
 
 
 def test_the_intake_probe_builds_the_board_with_the_named_token(spy, tmp_path):
-    _run(doctor.probes_for(_jira_project(tmp_path)).board_intake)
+    assert _run(doctor.probes_for(_jira_project(tmp_path)).board_intake).column == "To Do"
 
     assert set(_tokens(spy.boards)) == {TOKEN}
 
 
 def test_the_intake_probe_builds_the_tracker_with_the_named_token(spy, tmp_path):
     """Every tracker, the doctor's own `build_tracker` call among them, not only the board's."""
-    _run(doctor.probes_for(_jira_project(tmp_path)).board_intake)
+    assert _run(doctor.probes_for(_jira_project(tmp_path)).board_intake).column == "To Do"
 
     assert set(_tokens(spy.trackers)) == {TOKEN}
 
 
 def test_the_stages_probe_builds_the_board_with_the_named_token(spy, tmp_path):
-    _run(doctor.probes_for(_jira_project(tmp_path)).board_stages)
+    assert _run(doctor.probes_for(_jira_project(tmp_path)).board_stages) == (
+        {"To Do": "todo", "Done": "done"}, "status_map")
 
     assert set(_tokens(spy.boards)) == {TOKEN}
 
 
 def test_the_budget_probe_builds_the_tracker_with_the_named_token(spy, tmp_path):
-    _run(doctor.probes_for(_jira_project(tmp_path)).api_budget)
+    assert _run(doctor.probes_for(_jira_project(tmp_path)).api_budget) == NOT_REPORTED
 
     assert set(_tokens(spy.trackers)) == {TOKEN}
 
@@ -180,9 +180,9 @@ class _NoBudget:
         return NOT_REPORTED
 
 
-def test_a_github_projects_probes_still_receive_the_provider(monkeypatch, tmp_path):
-    """The provider stays at every site, so a GitHub board still mints through it. The builders
-    are stubbed, so nothing reaches GitHub."""
+@pytest.fixture
+def stubbed(monkeypatch) -> _Spy:
+    """Records each build and answers a stub, so nothing reaches a vendor."""
     seen = _Spy()
 
     def build_board(project, **kw):
@@ -194,14 +194,51 @@ def test_a_github_projects_probes_still_receive_the_provider(monkeypatch, tmp_pa
 
     monkeypatch.setattr(board_factory, "build_board", build_board)
     monkeypatch.setattr(tracker_registry, "build_tracker", build_tracker)
-    project = Project(name="web", repo_path=str(tmp_path / "web"),
-                      tracker=ProviderRef(kind="github", repo="acme/web", options={
-                          "board_owner": "acme", "board_number": "7"}))
-    probes = doctor.probes_for(project)
+    return seen
 
+
+def _run_every_probe(project) -> None:
+    probes = doctor.probes_for(project)
     for probe in (probes.board_columns, probes.pickup_column, probes.board_stages,
                   probes.board_intake, probes.api_budget):
         probe()
 
-    assert len(seen.boards) == 4 and len(seen.trackers) == 1
-    assert all(callable(kw.get("token_provider")) for kw in seen.boards + seen.trackers)
+
+def _github_project(tmp_path) -> Project:
+    return Project(name="web", repo_path=str(tmp_path / "web"),
+                   tracker=ProviderRef(kind="github", repo="acme/web", options={
+                       "board_owner": "acme", "board_number": "7"}))
+
+
+def _ado_project(tmp_path) -> Project:
+    return Project(name="fx-ado", repo_path=str(tmp_path / "fx-ado"),
+                   tracker=ProviderRef(kind="azure_devops", repo="fx", options={
+                       "organization": "c", "project": "P", "token_env": "FX_ADO_TOKEN"}))
+
+
+def test_a_github_projects_probes_still_receive_the_provider(stubbed, tmp_path):
+    """The provider stays at every site, so a GitHub board still mints through it. The builders
+    are stubbed, so nothing reaches GitHub."""
+    _run_every_probe(_github_project(tmp_path))
+
+    assert len(stubbed.boards) == 4 and len(stubbed.trackers) == 1
+    assert all(callable(kw.get("token_provider")) for kw in stubbed.boards + stubbed.trackers)
+
+
+@pytest.mark.parametrize(("project_of", "variable", "value"), [
+    (_github_project, "BEEVERFORGE_TRACKER_TOKEN", "github-tracker-token"),
+    (_ado_project, "FX_ADO_TOKEN", "fx-ado-token"),
+], ids=["github", "azure_devops"])
+def test_a_non_jira_projects_token_is_the_one_its_provider_resolves(stubbed, monkeypatch, tmp_path,
+                                                                     project_of, variable, value):
+    """The static `token=` a non-Jira probe now receives is the value its provider resolves first,
+    so a GitHub board and an Azure board that names its own variable authenticate as before."""
+    monkeypatch.delenv("BEEVERFORGE_BOT_TOKEN", raising=False)
+    monkeypatch.delenv("BEEVERFORGE_TRACKER_TOKEN", raising=False)
+    monkeypatch.setenv(variable, value)
+
+    _run_every_probe(project_of(tmp_path))
+
+    built = stubbed.boards + stubbed.trackers
+    assert built, "the probes built nothing"
+    assert [(kw.get("token"), kw["token_provider"]()) for kw in built] == [(value, value)] * len(built)
