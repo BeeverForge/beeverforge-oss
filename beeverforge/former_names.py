@@ -26,7 +26,8 @@ ONCE PER PROCESS, HOWEVER MANY LOADS (review of #499). A process loads `.env` mo
 `serve` through the command line's callback and then the panel's own load, the worker in `born`
 and again in `main` — and each load puts an `OPENFACTORY_*` from the file back, so `carry_over`
 runs, and finds it, each time. It stays idempotent; `warn` remembers which names this process has
-already said and says only the new ones.
+already said and says only the new ones. A login said from a mapping of its own (a measurement, a
+file read aside) is remembered apart, so it never silences this process's own warning (#769).
 
 THE LOGINS ARE NEVER READ (#739). Every variable that closes the panel (`CLOSING_ENVS`, kept in
 the leaf `login_names` that `identity/local.py` reads too: the panel's, the product role's and the
@@ -47,7 +48,7 @@ from __future__ import annotations
 import logging
 import os
 from collections.abc import MutableMapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from beeverforge.deprecations import removed_in
 from beeverforge.environ import ENV_PREFIX
@@ -82,6 +83,11 @@ NEVER_CARRIED = tuple(sorted(FORMER_PREFIX + name[len(PREFIX):] for name in CLOS
 #: only those: `warn` says a login and records nothing. Bounded by that list.
 _WITHHELD: set[str] = set()
 
+#: The logins (`NEVER_CARRIED`) said from a mapping of its own, never this process's environment:
+#: kept apart from `_REPORTED` so a measurement said first never silences this process's own
+#: warning (#769). Bounded by that list.
+_SAID_ASIDE: set[str] = set()
+
 
 @dataclass(frozen=True)
 class CarriedOver:
@@ -93,6 +99,8 @@ class CarriedOver:
     ignored: tuple[str, ...] = ()
     #: former names never read, because they are logins (`NEVER_CARRIED`)
     withheld: tuple[str, ...] = ()
+    #: carried from this process's own environment, not a mapping of its own (#769); says nothing
+    own: bool = field(default=False, compare=False)
 
     def __bool__(self) -> bool:
         return any((self.carried, self.ignored, self.withheld))
@@ -151,7 +159,8 @@ def carry_over(environ: MutableMapping[str, str] | None = None) -> CarriedOver:
             carried.append(old)
         elif env[new] != value:
             ignored.append(old)
-    return CarriedOver(carried=tuple(carried), ignored=tuple(ignored), withheld=withheld)
+    return CarriedOver(carried=tuple(carried), ignored=tuple(ignored), withheld=withheld,
+                       own=env is os.environ)
 
 
 def found() -> tuple[str, ...]:
@@ -169,17 +178,26 @@ def ignored() -> tuple[str, ...]:
 
 
 def withheld() -> tuple[str, ...]:
-    """Of `found()`, the logins never read (`NEVER_CARRIED`): there is nothing to rename them to
-    but this deployment's own login. The panel's identity provider asks it too, and keeps the
-    panel closed while one of these has no `BEEVERFORGE_*` name set (`identity/local.py`)."""
+    """The logins `carry_over` withheld (`NEVER_CARRIED`) from this process's own environment
+    (`_WITHHELD`), never from a mapping of its own; `found()` leaves them out (#769). There is
+    nothing to rename them to but this deployment's own login. The panel's identity provider asks
+    it too, and keeps the panel closed while one of these has no `BEEVERFORGE_*` name set
+    (`identity/local.py`)."""
     return tuple(sorted(_WITHHELD))
+
+
+def _said_logins(done: CarriedOver) -> set[str]:
+    """Where the withheld logins of `done` are remembered as said: `_REPORTED` for this process's
+    own environment, `_SAID_ASIDE` for a mapping of its own, which never silences it (#769)."""
+    return _REPORTED if done.own else _SAID_ASIDE
 
 
 def _unsaid(done: CarriedOver) -> CarriedOver:
     """Of what `carry_over` did, what this process has not said yet."""
+    said = _said_logins(done)
     new = CarriedOver(carried=tuple(n for n in done.carried if n not in _REPORTED),
                       ignored=tuple(n for n in done.ignored if n not in _REPORTED),
-                      withheld=tuple(n for n in done.withheld if n not in _REPORTED))
+                      withheld=tuple(n for n in done.withheld if n not in said), own=done.own)
     return new
 
 
@@ -195,7 +213,7 @@ def warn(done: CarriedOver, logger: logging.Logger | None = None) -> None:
     _IGNORED.update(new.ignored)
     # SAID, NOT RECORDED: only `carry_over` on this process's environment records a withheld
     # login (`_withhold`); a mapping of its own, said here, closes no panel.
-    _REPORTED.update(new.withheld)
+    _said_logins(done).update(new.withheld)
     from beeverforge.observability import logs
 
     if logs.structured():

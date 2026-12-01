@@ -56,6 +56,7 @@ def _a_process_that_has_said_nothing(monkeypatch):
     """`warn` remembers, per process, what it has said; each test is a process of its own."""
     monkeypatch.setattr(former_names, "_REPORTED", set(), raising=False)
     monkeypatch.setattr(former_names, "_WITHHELD", set(), raising=False)
+    monkeypatch.setattr(former_names, "_SAID_ASIDE", set(), raising=False)
 
 
 # ── the rule ────────────────────────────────────────────────────────────────────────────────────
@@ -314,6 +315,28 @@ def test_saying_a_mapping_of_its_own_records_no_login_and_leaves_the_panel_as_it
     provider = LocalIdentity(store=_NobodyRegistered())
     assert provider.open_to_everyone() is True, "saying a mapping of its own closed the panel"
     assert provider.misconfiguration() == ""
+
+
+# #769: a mapping of its own, said first, never silences the process's own withheld login.
+
+def test_a_mapping_said_first_never_silences_the_process_own_withheld_login(monkeypatch, caplog):
+    """A measurement carried and said first is not this process's environment: when this
+    process's own `carry_over` later withholds the same login, it is still said (#769)."""
+    from beeverforge.login_names import CLOSING_ENVS
+
+    _absent(monkeypatch, "BEEVERFORGE_IDENTITY", *CLOSING_ENVS,
+            *("OPENFACTORY_" + n[len("BEEVERFORGE_"):] for n in CLOSING_ENVS))
+    former_names.warn(former_names.carry_over({"OPENFACTORY_PANEL_TOKEN": FAKE}))
+    monkeypatch.setenv("OPENFACTORY_PANEL_TOKEN", FAKE)
+    caplog.clear()
+
+    with caplog.at_level(logging.WARNING, logger="beeverforge.environment"):
+        former_names.warn(former_names.carry_over())
+
+    said = [r.getMessage() for r in _environment_records(caplog)]
+    assert len(said) == 1, said
+    assert "OPENFACTORY_PANEL_TOKEN" in said[0] and "BEEVERFORGE_PANEL_TOKEN" in said[0], said
+    assert FAKE not in said[0]
 
 
 def test_a_withheld_login_admits_nobody_not_even_another_login_that_is_set(monkeypatch):

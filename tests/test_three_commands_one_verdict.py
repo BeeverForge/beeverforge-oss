@@ -1102,6 +1102,41 @@ def test_a_withheld_login_beside_its_new_name_is_reported_as_that_login(monkeypa
     assert "OPENFACTORY_PANEL_TOKEN" not in f.message
 
 
+# ── #769: under single sign-on the local logins close nothing ───────────────────────────────────
+# The panel's provider under `BEEVERFORGE_IDENTITY=oidc` never reads `CLOSING_ENVS`, so a local
+# login withheld under its 0.7 name, or refused by the credential store, neither closes nor opens
+# it: the report decides single sign-on first, as the panel does, and does not count them.
+
+def _sso_environ() -> dict[str, str]:
+    from beeverforge.identity import oidc
+
+    return {"CLAUDE_CODE_USE_BEDROCK": "1", "BEEVERFORGE_IDENTITY": "oidc",
+            oidc.GROUPS_ENV: f"clients={oidc.PRODUCT_GROUP}"}
+
+
+def test_under_single_sign_on_a_withheld_local_login_does_not_close_the_panel_in_the_report(
+        monkeypatch):
+    """#769: an OIDC panel is not closed by a local login withheld under its 0.7 name."""
+    from beeverforge import former_names
+
+    monkeypatch.setattr(former_names, "_WITHHELD", {"OPENFACTORY_PANEL_TOKEN"})
+    report = R.assess(probes(product_enabled=lambda: True, product_admins=lambda: ["ana"],
+                             environ=_sso_environ))
+    f = by_check(report)["product_role"]
+    assert f.ok, f.message
+    assert "OPENFACTORY_PANEL_TOKEN" not in f.message, f.message
+
+
+def test_under_single_sign_on_a_refused_local_login_does_not_close_the_panel_in_the_report():
+    """#769: an OIDC panel is not closed by a local closing variable the credential store refuses."""
+    report = R.assess(probes(
+        product_enabled=lambda: True, product_admins=lambda: ["ana"], environ=_sso_environ,
+        refused=lambda n: "writable by its group" if n == "BEEVERFORGE_PANEL_TOKEN" else ""))
+    f = by_check(report)["product_role"]
+    assert f.ok, f.message
+    assert "refuses" not in f.message and "BEEVERFORGE_PANEL_TOKEN" not in f.message, f.message
+
+
 def test_a_configured_product_role_reports_who_may_approve():
     report = R.assess(probes(
         product_enabled=lambda: True, product_admins=lambda: ["ana", "bruno"],
