@@ -52,7 +52,8 @@ MUTATIONS = [
      LIFE),
 
     ("a stopped job's journal ends one event short again", CATALOG,
-     "    await asyncio.to_thread(_journal_the_stop, found, issue, by=by, why=why)\n",
-     "",
+     "    await asyncio.to_thread(_journal_the_stop, found, issue, by=by, why=why)\n"
+     "    # WHAT ENDED IS THE WORKFLOW (#44)",
+     "    # WHAT ENDED IS THE WORKFLOW (#44)",
      WEDGED),
 ]

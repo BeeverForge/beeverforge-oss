@@ -2400,6 +2400,32 @@ async def check_pr_status(inp: MergeCheckInput) -> str:
 
 
 @activity.defn
+async def pr_ended_by(inp: MergeCheckInput) -> dict:
+    """Read-only: who merged (or closed) the pull request, as its forge names them, and whether
+    that is the factory's own account (#766) — `{"who": "", "by_the_factory": None}` when the forge
+    cannot say. It names the person in the note a job leaves when its pull request was merged or
+    closed while it waited; a forge row without the read, or one that fails, leaves the note
+    without a name and never fails the ending.
+
+    THE FACTORY'S OWN MERGE IS NOT "OUTSIDE THE JOB" (review of #834): an auto-merge armed earlier
+    lands under the factory's account. Whether `who` is that account is known only where the
+    deployment names its bot's login (`BEEVERFORGE_BOT_LOGIN`); elsewhere it is `None`, and the
+    note says neither."""
+    from beeverforge.credentials import bot_identity
+
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    ask = getattr(forge, "pr_ended_by", None)
+    who = ""
+    if callable(ask):
+        try:
+            who = str(await asyncio.to_thread(lambda: ask(pr=inp.pr_url)) or "").strip()
+        except Exception as exc:  # noqa: BLE001 — a name is a courtesy, never the ending's condition
+            activity.logger.info("who ended %s is not known: %s", inp.pr_url, str(exc)[:160])
+    login = str(bot_identity().login or "").strip().lower()
+    return {"who": who, "by_the_factory": (who.lower() == login) if who and login else None}
+
+
+@activity.defn
 async def purge_expired_records() -> str:
     """Delete what the metrics store holds past its period, from the file and not only from the
     reads (#201): conversation messages kept under ADR-0024, invitations, staged suggestions.

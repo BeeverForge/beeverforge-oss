@@ -61,6 +61,7 @@ from beeverforge.runtime.temporal.activities import (
     notify_coordinator_say,
     notify_deploy,
     open_review_loop,
+    pr_ended_by,
     pr_mergeable_state,
     preflight_check,
     preview_down,
@@ -155,6 +156,7 @@ log = logging.getLogger("beeverforge.worker")
 # registration guard holds it: the workflows' referenced activities must all be here.
 WORKER_ACTIVITIES = [
     run_job, stop_job, check_pr_merged, check_pr_status, check_ci_status, read_ci_checks,
+    pr_ended_by,  # #766: who merged a pull request outside the job, for its note
     repair_ci, check_deploy_status, notify_deploy, fetch_ticket_title,
     promote_staging, release_prod, scan_projects, scan_todo, start_jobs,
     # The check a human gate's answer must pass before a release or a merge acts on it. A gate

@@ -144,7 +144,12 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
     try:
         await tv.act_job(client, found.name, issue, action=action, choice=choice)
     except RuntimeError as exc:  # the engine answered: not parked, or not an answer it takes
-        return _not_taken(issue, action, exc)
+        # A SKIP NAMES WHAT ENDS THE JOB INSTEAD (#766): a job that runs, or waits at a merge gate,
+        # holds its lane all the same, and "nothing to skip" left the person with no way out
+        # named. Only for the engine's "not parked" — a park that asks a question is parked
+        instead = (await _what_ends_it_instead(client, found.name, issue)
+                   if action == "skip" and isinstance(exc, tv.NotParked) else "")
+        return _not_taken(issue, action, exc, instead=instead)
     except ValueError as exc:  # act_job's own guardrail: only resume/skip may be signalled
         return refused(FAILED, first_message(exc))
     except Exception as exc:  # noqa: BLE001
@@ -162,14 +167,15 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
     )
 
 
-def _not_taken(issue: str, action: str, exc: RuntimeError) -> Outcome:
+def _not_taken(issue: str, action: str, exc: RuntimeError, *, instead: str = "") -> Outcome:
     """The refusal for an answer the engine did not take: the job is not parked at all, or it IS
     parked and this is not an answer its park takes (`view.NotThisParksAnswer`).
 
     TWO CAUSES, TWO SENTENCES (#746). Both arrived as one, and a resume with a choice the question
     does not offer read "not parked waiting for anybody" about a job waiting on this very person,
     with the real cause cut off inside a parenthesis. The engine's sentence carries the cause and
-    the remedy both, so it is said whole."""
+    the remedy both, so it is said whole. `instead` names what ends a job that is not parked
+    (#766, `_what_ends_it_instead`)."""
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
 
@@ -179,8 +185,77 @@ def _not_taken(issue: str, action: str, exc: RuntimeError) -> Outcome:
     return refused(
         CONFLICT,
         f"#{issue} is not parked waiting for anybody — there is nothing to {action}. "
-        f"({first_message(exc, limit=120)})",
+        f"({first_message(exc, limit=120)}){instead}",
     )
+
+
+async def _what_ends_it_instead(client, project: str, issue: str) -> str:
+    """The sentence naming the action that ends a job no `skip` can answer (#766) — `""` when the
+    engine cannot say. A gate's own verbs while it waits at one; `stop` while it runs."""
+    try:
+        from beeverforge.runtime.temporal import view as tv
+
+        waiting = await _what_it_is_waiting_on(tv.job_handle(client, project, issue))
+        if waiting:
+            what, how = waiting
+            return f" It is waiting on {what} — answer it with `{how}`."
+        if await _running(client, project, issue):
+            return " It is running and waits on nobody — `stop` ends it."
+    except Exception as exc:  # noqa: BLE001 — the refusal stands; only what to do instead is lost
+        log.info("could not ask what ends #%s instead (%s)", issue, str(exc)[:120])
+    return ""
+
+
+#: WHERE A CARD MAY BE WHILE ITS JOB ENDS IN THE ENGINE ALONE (#766): delivered, closed, off the
+#: tracker, or in the backlog — left there, since no ending moves it and the poller picks up none
+#: of them — or back in TO-DO, where the poller WOULD pick it up again as a new job, so it is moved
+#: to the backlog through the door once the job has ended (review of #834, `_where_the_card_goes`).
+#: Nowhere else: a card the table refuses in any other place is refused as before.
+_LEFT_AS_IT_IS = frozenset({"delivered", "closed", "removed", "backlog", "todo"})
+
+
+def _the_door_does_not_take(seen, event) -> bool:
+    """Whether the card was read and is somewhere `event` does not move it (#766).
+
+    THE DOOR JUDGES WHERE A CARD MAY GO; WHETHER A JOB MAY END IS THE ENGINE'S QUESTION. A job
+    whose pull request a person merged outside it sits under a delivered card, and every action
+    that ends a job refused it there — "is delivered — it cannot be skipped from there" — while
+    the job held its lane. So where the table refuses the event for the card's place, the action
+    ends the job in the engine alone and the card is left as it is (`_left_where_it_is`). A card
+    that could not be read is not this: it has no place (`state` None), which the table refuses
+    none of these events for, so it still goes through the door, which refuses it."""
+    from beeverforge.lifecycle.table import allowed
+
+    return (getattr(seen.state, "value", "") in _LEFT_AS_IT_IS
+            and allowed(seen.state, event, open_card=seen.open) is not None)
+
+
+async def _where_the_card_goes(proj, issue: str, seen, *, by: Actor, tracker, board) -> str:
+    """What becomes of the card of a job just ended in the engine alone, said (#766). A card in
+    TO-DO is taken out of the queue through the door, as a person rearranging the columns
+    (`reordered`), so the poller does not start it again; any other is left where it is."""
+    if getattr(seen.state, "value", "") != "todo":
+        return _left_where_it_is(seen, issue)
+    from beeverforge.lifecycle import CardEvent
+
+    moved = await _through_the_door(proj, issue, CardEvent.REORDERED, by=by,
+                                    why="its job was ended", tracker=tracker, board=board)
+    if moved.refused or moved.failed:
+        why = moved.refused or "; ".join(moved.failed)
+        return (f"Its card is still in TO-DO, where it would be picked up again as a new job "
+                f"({why}) — move it to the backlog.")
+    return "Its card was in TO-DO and is now in the backlog, so it is not picked up again."
+
+
+def _left_where_it_is(seen, issue: str) -> str:
+    """What an action that ended a job without the door says about the card it did not move."""
+    from beeverforge.lifecycle import State
+    from beeverforge.product.voice import card_where
+
+    if seen.state is State.REMOVED or not seen.open:
+        return f"#{issue} is not on the board, so nothing was moved on it."
+    where = card_where(seen.state.value if seen.state else "", language="en", column=seen.column)
+    return f"Its card is {where}, and was left there."
 
 
 async def _resume(*, project: str, issue: str, by: Actor, choice: str = "") -> Outcome:
@@ -198,28 +273,33 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     park whose card was closed or removed by hand (or whose tracker changed) is the orphan this row
     exists for: the door refuses to move a card that is not there, so the engine is signalled
     without it and the answer says nothing was moved. Closed for any reason counts, "completed"
-    included; a card still OPEN in a Done column is on the board and goes through the door. A card
-    the door cannot read is not one that left — it goes through the door, which refuses it."""
+    included. A card the door cannot read is not one that left — it goes through the door, which
+    refuses it.
+
+    NOR DOES A CARD THE DOOR WOULD NOT MOVE (#766): one still open in Done because its pull
+    request was merged outside the job, or dragged back to the backlog. The job is still parked and
+    still holds the lane, so it is ended the same way, and the answer says where the card was
+    left."""
     import asyncio
 
-    from beeverforge.lifecycle import CardEvent, State
+    from beeverforge.lifecycle import CardEvent
     from beeverforge.lifecycle.ports import Ports
 
     proj, tracker, board, bad = _board_pair(project)
     if bad:
         return bad
     seen = await asyncio.to_thread(Ports(proj, tracker=tracker, board=board).seen, issue)
-    # GONE: absent from the tracker, or closed there for any reason — "completed", GitHub's
-    # default close, reads as DELIVERED, and a person closing a card by hand closes it that way
-    gone_from_the_board = seen.state is State.REMOVED or (
-        not seen.open and seen.state in (State.CLOSED, State.DELIVERED))
-    if not seen.cannot_tell and gone_from_the_board:
-        gone = await _signal_parked(project=project, issue=issue, by=by, action="skip")
-        if not gone.ok:
-            return gone
-        return Outcome(
-            ok=True, data=gone.data, code=gone.code,
-            message=f"{gone.message} #{issue} is not on the board, so nothing was moved on it.")
+    # GONE OR WHERE A SKIP DOES NOT MOVE IT: absent from the tracker, closed there for any reason
+    # ("completed", GitHub's default close, reads as DELIVERED, and a person closing a card by hand
+    # closes it that way), in Done, or back in the backlog — the table refuses `skipped` in every
+    # one of them, so this one test is #46's and #766's both
+    if _the_door_does_not_take(seen, CardEvent.SKIPPED):
+        ended = await _signal_parked(project=project, issue=issue, by=by, action="skip")
+        if not ended.ok:
+            return ended
+        return Outcome(ok=True, data=ended.data, code=ended.code,
+                       message=f"{ended.message} " + await _where_the_card_goes(
+                           proj, issue, seen, by=by, tracker=tracker, board=board))
     said: dict[str, Outcome] = {}
 
     async def signal() -> Outcome:
@@ -1398,7 +1478,10 @@ async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> 
     door; the card's half — back to the backlog, one comment saying who decided, the requester told
     where it is, the preview down, the snapshot forgotten — is the table's. The job's own settle
     still writes the column too, until slice 2 moves job endings in (#413)."""
+    import asyncio
+
     from beeverforge.lifecycle import CardEvent
+    from beeverforge.lifecycle.ports import Ports
 
     proj, tracker, board, bad = _board_pair(project)
     if bad:
@@ -1410,13 +1493,33 @@ async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> 
                                                  answer="discard")
         return refusal
 
+    def discarded(left: str = "") -> Outcome:
+        return done(
+            f"#{issue}: PR closed without merging by {by} — the floor is free. The branch and its "
+            f"commits are untouched, so the work can be picked up again." + (f" {left}" if left
+                                                                              else ""),
+            project=project, issue=issue, answer="discard",
+            pr_url=(gate.get("it") or {}).get("pr_url"), by=str(by), reason=reason[:280],
+            freed=True)
+
+    # A CARD THE DOOR WOULD NOT MOVE STILL HAS ITS JOB ENDED (#766, `_the_door_does_not_take`)
+    seen = await asyncio.to_thread(Ports(proj, tracker=tracker, board=board).seen, issue)
+    if _the_door_does_not_take(seen, CardEvent.DISCARDED):
+        refusal = await answer()
+        if refusal:
+            return refusal
+        left = await _where_the_card_goes(proj, issue, seen, by=by, tracker=tracker, board=board)
+        if getattr(seen.state, "value", "") == "delivered":
+            # A DELIVERED CARD'S PULL REQUEST MAY BE THE ONE THAT MERGED (review of #834): the
+            # answer says the job ended, and claims no close of a pull request it did not read
+            return done(f"#{issue}: {by}'s discard ended the job waiting at its merge gate — the "
+                        f"floor is free. {left}", project=project, issue=issue, answer="discard",
+                        pr_url=(gate.get("it") or {}).get("pr_url"), by=str(by),
+                        reason=reason[:280], freed=True)
+        return discarded(left)
     moved = await _through_the_door(proj, issue, CardEvent.DISCARDED, by=by, why=reason[:280],
                                     act=answer, tracker=tracker, board=board)
-    return _refusal_of(moved) or _after_the_door(moved, done(
-        f"#{issue}: PR closed without merging by {by} — the floor is free. The branch and its "
-        f"commits are untouched, so the work can be picked up again.",
-        project=project, issue=issue, answer="discard", pr_url=(gate.get("it") or {}).get("pr_url"),
-        by=str(by), reason=reason[:280], freed=True))
+    return _refusal_of(moved) or _after_the_door(moved, discarded())
 
 
 # ── stop — end a job that is going nowhere, without opening the engine ──────────────────────────
@@ -1452,6 +1555,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     import asyncio
 
     from beeverforge.lifecycle import CardEvent
+    from beeverforge.lifecycle.ports import Ports
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
 
@@ -1506,6 +1610,20 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             tv.forget_jobs()
         return None
 
+    # A CARD THE DOOR WOULD NOT MOVE STILL HAS ITS JOB ENDED (#766, `_the_door_does_not_take`):
+    # a job running under a card already delivered held its lane, and `stop` refused it there
+    seen = await asyncio.to_thread(Ports(found, tracker=tracker, board=board).seen, issue)
+    if _the_door_does_not_take(seen, CardEvent.STOPPED):
+        bad = await terminate()
+        if bad:
+            return bad
+        await asyncio.to_thread(_journal_the_stop, found, issue, by=by, why=why)
+        worker, told = _what_the_worker_hears(described, now=_now())
+        return done(
+            f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
+            + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board),
+            project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=False,
+            worker=worker)
     moved = await _through_the_door(found, issue, CardEvent.STOPPED, by=by, why=why,
                                     act=terminate, tracker=tracker, board=board)
     bad = _refusal_of(moved)

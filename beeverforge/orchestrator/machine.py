@@ -4209,11 +4209,15 @@ class JobRunner:
         except RuntimeError as exc:  # git's own sentence, redacted by the box (#276)
             return self._hold(ticket, owner, f"could not rebase: {exc}", JobState.ON_HOLD,
                               branch=branch, pr_url=pr)
+        # BOTH HOLDS NAME THE PULL REQUEST (#766): a person may finish it by hand while the job
+        # waits, and the workflow ends a job whose pull request was merged or closed outside it at
+        # its next pass — reading the pull request it was told about, and no other. Without it a
+        # `resume` ran the whole job again from `spec_validation` over a merge already made.
         if status == "conflict":
             return self._hold(
                 ticket, owner,
                 f"PR {pr} conflicts with {base} and cannot be auto-rebased — needs a human "
-                "rebase", JobState.ON_HOLD, branch=branch,
+                "rebase", JobState.ON_HOLD, branch=branch, pr_url=pr,
             )
         if status == "rebased":  # base advanced → the merged result must still pass every gate
             self._emit(ticket, "pr", f"{base} advanced — rebased, re-validating", url=pr)
@@ -4223,7 +4227,7 @@ class JobRunner:
                 return self._hold(
                     ticket, owner,
                     f"PR {pr} rebased onto {base} but validations then failed — needs a human",
-                    JobState.ON_HOLD, branch=branch,
+                    JobState.ON_HOLD, branch=branch, pr_url=pr,
                 )
             self._unless_stopped("publish_branch after a rebase")
             # the lease is the tip this run pushed for the pull request: only somebody else's

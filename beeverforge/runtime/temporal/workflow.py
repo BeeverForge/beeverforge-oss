@@ -77,6 +77,7 @@ with workflow.unsafe.imports_passed_through():
         notify_coordinator_say,
         notify_deploy,
         open_review_loop,
+        pr_ended_by,
         pr_mergeable_state,
         preflight_check,
         preview_down,
@@ -303,6 +304,11 @@ _NOT_YET_AT_THE_LAST_GATE = "a-not-yet-at-the-last-gate-is-another-change"
 #: 4, from the review of #503): the change's number is in the watch's id from then on. Asked only
 #: for a change past the first, so a first change records no marker and keeps the id it always had.
 _A_LATER_CHANGE_WATCHES_ITS_OWN_DEPLOY = "a-later-change-watches-its-own-deploy"
+#: The patches a job's pull request merged or closed OUTSIDE it is read under (#766): before a pass
+#: runs again in the same job, and where the merge watch sees a close. Asked only where a pull
+#: request is known and the read could change what happens, so no other job records a marker.
+_ENDED_OUTSIDE_BEFORE_A_PASS = "a-pr-ended-outside-ends-the-next-pass"
+_A_CLOSE_ENDS_THE_WATCH = "a-pr-closed-outside-ends-the-watch"
 # Post-merge deploy watch (ADR-0005): a project's own CI deploys on push to main; we observe
 # that run on the merge commit and notify its outcome. Poll gently — a deploy is minutes.
 _DEPLOY_POLL = timedelta(minutes=1)
@@ -1209,6 +1215,11 @@ class JobWorkflow:
         self._not_yet: dict | None = None
         self._hears_not_yet = False
         self._release_wait: dict | None = None
+        # THE PULL REQUEST THIS JOB'S WORK IS IN, as the last result that named one said (#766):
+        # what the next pass reads before it runs again, so a pull request a person merged or
+        # closed while the job waited ends the job instead of being worked on. State, not a
+        # command — replay rebuilds it from the results it records.
+        self._job_pr = ""
 
     @workflow.signal
     async def advise_decision(self, advice: dict) -> None:
@@ -1830,6 +1841,48 @@ class JobWorkflow:
                 "#%s ended as %s and its journal does not say so — after the engine's retention "
                 "window, nothing will", params.issue, state)
 
+    async def _the_pr_ended_outside(self, params: JobParams, pr_url: str, *,
+                                    status: str = "") -> RunResult | None:
+        """The job's ending when its pull request was merged or closed OUTSIDE it (#766) — or None
+        while it is open, or when the forge cannot be read (`_pr_status` reads that as open), and
+        the job goes on as it would have.
+
+        IT ENDS THE JOB, AND DOES NOTHING TO THE PULL REQUEST: no rebase, no repair, no review of
+        a change a person already merged or set aside. The card is settled with a note naming the
+        pull request and who ended it — a merge as delivered, a close as a person's discard, back
+        to the backlog — and the workflow returns, which frees the lane. Who is the forge's word
+        (`pr_ended_by`); a forge that cannot say leaves the name out, never the ending."""
+        status = status or await self._pr_status(params, pr_url)
+        if status not in ("merged", "closed"):
+            return None
+        said: dict = {}
+        try:
+            said = await workflow.execute_activity(
+                pr_ended_by, MergeCheckInput(project=params.project, pr_url=pr_url),
+                start_to_close_timeout=timedelta(minutes=2), retry_policy=_ONCE) or {}
+        except Exception:  # noqa: BLE001 — a name is a courtesy; the ending does not wait on it
+            workflow.logger.info("#%s: who ended %s could not be read", params.issue, pr_url)
+        who = str(said.get("who") or "")
+        mine = said.get("by_the_factory")
+        by = f" by {who}" if who else " by an account the forge does not name"
+        # OUTSIDE THE JOB ONLY WHEN IT WAS (review of #834): the factory's own account lands an
+        # auto-merge armed earlier, and an account nobody can place is said as neither
+        if mine is True:
+            by += ", the factory's own account (an auto-merge armed earlier),"
+        when = ", outside this job," if mine is False else " while the job waited,"
+        if status == "merged":
+            note = (f"{pr_url} was merged{by}{when} so the job ended here: nothing is rebased, "
+                    f"repaired or reviewed again on a pull request already merged, and its lane "
+                    f"is free.")
+            await self._settle(params, JobState.DONE, note)
+            return RunResult(ticket_id=params.issue, state=JobState.MERGED, pr_url=pr_url,
+                             note=note)
+        note = (f"{pr_url} was closed without merging{by}{when} so the job ended here and its "
+                f"lane is free. Nothing was delivered: the card goes back to the backlog, and the "
+                f"branch and its commits are untouched.")
+        await self._settle(params, JobState.SKIPPED, note)
+        return RunResult(ticket_id=params.issue, state=JobState.SKIPPED, pr_url=pr_url, note=note)
+
     async def _pr_status(self, params: JobParams, pr_url: str) -> str:
         """Poll the PR's lifecycle state ("merged" | "closed" | "open"), DEGRADING a
         transient GitHub failure to "open" (keep waiting) rather than crashing the durable
@@ -2031,6 +2084,12 @@ class JobWorkflow:
                 # A human CLOSED the PR without merging (ADR-0007: "until it merges OR is
                 # closed"). Stop watching NOW — polling to the merge deadline would freeze the
                 # single-slot floor for up to 14 days on a PR that will never land.
+                #
+                # AND END THE JOB, NOT PARK IT (#766): the close IS a person's decision, and the
+                # park that followed held the lane for a person to answer it again. PATCHED,
+                # because the ending settles where the park marked and waited (TMPRL1100).
+                if workflow.patched(_A_CLOSE_ENDS_THE_WATCH):
+                    return await self._the_pr_ended_outside(params, pr_url, status=status)
                 return RunResult(
                     ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=result.pr_url,
                     note="PR was closed without merging — needs a human",
@@ -3205,6 +3264,19 @@ class JobWorkflow:
                         # Needs Action by the gather itself; the floor is free. Not DONE — the
                         # panel would read "shipped" (#166) — and not a park: nothing here waits.
                         return result
+                if result is None and self._job_pr and workflow.patched(
+                        _ENDED_OUTSIDE_BEFORE_A_PASS):
+                    # A PULL REQUEST MERGED OR CLOSED WHILE THE JOB WAITED ENDS IT (#766). Measured
+                    # on a deployment: the job parked on a rebase conflict, a person finished the
+                    # work by hand and merged it, and `resume` ran the whole job again from
+                    # `spec_validation` on a closed issue — a review-repair broke a gate, it parked
+                    # again, and every action that ends a job refused it as delivered. Only a pass
+                    # AFTER one of this job's own named a pull request asks (`_job_pr` is empty
+                    # until then): a card moved back to the queue after a merge is a new job, and
+                    # the box reads that one (`_already_delivered`).
+                    ended = await self._the_pr_ended_outside(params, self._job_pr)
+                    if ended is not None:
+                        return ended
                 if result is None:
                     result = await self._run_job_once(params, resume_handle, attempt,
                                                       spent_turns, decision)
@@ -3238,6 +3310,8 @@ class JobWorkflow:
                 # own refusal — see activities.py's `_resolved_image`) were already doing the work
                 # to deserve, and were losing the moment they crossed this exact boundary.
                 result = _the_park_of_a_failed_run_job(exc, params)
+            if result.pr_url:
+                self._job_pr = result.pr_url
 
             if result.state == JobState.PAUSED:  # rate-limit / usage cap (token ran out)
                 if rate_resumes >= _MAX_PAUSE_RESUMES:  # persistent → escalate to a human
