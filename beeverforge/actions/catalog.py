@@ -214,10 +214,11 @@ def _the_door_does_not_take(seen, event) -> bool:
     that ends a job refused it there — "is delivered — it cannot be skipped from there" — while
     the job held its lane. So where the table refuses the event for the card's place, the action
     ends the job in the engine alone and the card is left as it is (`_left_where_it_is`). A card
-    that could not be read is not this: it still goes through the door, which refuses it."""
+    that could not be read is not this: it has no place (`state` None), which the table refuses
+    none of these events for, so it still goes through the door, which refuses it."""
     from beeverforge.lifecycle.table import allowed
 
-    return not seen.cannot_tell and allowed(seen.state, event, open_card=seen.open) is not None
+    return allowed(seen.state, event, open_card=seen.open) is not None
 
 
 def _left_where_it_is(seen, issue: str) -> str:

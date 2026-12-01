@@ -98,10 +98,12 @@ MUTATIONS = [
      "    if _the_door_does_not_take(seen, CardEvent.STOPPED):\n",
      "    if False:\n", ENDS),
 
+    # A card that could not be read has no place (`state` None), and the table refuses none of
+    # these events there, so it goes through the door without a guard of its own — the cut of
+    # one survived (2026-12-01), and the guard was removed as dead. #46's own test still holds it:
     ("a card that could not be read is taken for one the door would not move", CATALOG,
-     "    return not seen.cannot_tell and allowed(seen.state, event, open_card=seen.open) is not "
-     "None\n",
-     "    return allowed(seen.state, event, open_card=seen.open) is not None\n", UNREAD),
+     "    return allowed(seen.state, event, open_card=seen.open) is not None\n",
+     "    return True\n", UNREAD),
 
     ("the ending no longer says where the card was left", CATALOG,
      '    return f"Its card is {where}, and was left there."\n',
