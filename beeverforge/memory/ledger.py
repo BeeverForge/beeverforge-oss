@@ -180,15 +180,22 @@ def fold(rows: list[Loop]) -> list[Loop]:
             order.append(key)
             latest[key] = row
             continue
-        kept = latest[key]
-        if kept.state == CLOSED and row.state != CLOSED:
-            continue  # a late `open` must never resurrect a settled loop
-        if (kept.kind == DECISION
-                and decision_ended(kept) == ANSWERED
-                and decision_ended(row) != ANSWERED):
-            continue  # a written answer outlives a reply-close read after it (#814)
+        if _outlives(latest[key], row):
+            continue
         latest[key] = row
     return [latest[k] for k in order]
+
+
+def _outlives(kept: Loop, row: Loop) -> bool:
+    """Whether the row `fold` already kept for a key stands against `row`, read after it — the
+    two order-independent rules of `fold`; otherwise the last write wins."""
+    if kept.state == CLOSED and row.state != CLOSED:
+        return True  # a late `open` must never resurrect a settled loop
+    if (kept.kind == DECISION
+            and decision_ended(kept) == ANSWERED
+            and decision_ended(row) != ANSWERED):
+        return True  # a written answer outlives a reply-close read after it (#814)
+    return False
 
 
 def waiting(rows: list[Loop], *, kind: str = "", owner: str = "") -> list[Loop]:
