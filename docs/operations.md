@@ -62,7 +62,10 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
    until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so).
 4. **IMPLEMENTING** — the **executor** role runs *inside* the sandbox, on whichever harness
    this project declares, and edits code.
-5. commit — the orchestrator commits the agent's work on the branch.
+5. commit — the orchestrator commits the agent's work on the branch. New, untracked binaries
+   and archives at the repository root (`*.whl`, `*.tar.gz`, `*.zip`, executables) that the card
+   does not name are left out of the commit, stay in the worktree, and are listed in the job's
+   journal and the pull request.
 6. **VALIDATING** — the platform (not the agent) runs the manifest's validation
    commands in the sandbox and reads exit codes. Touched components come from the
    real diff.
