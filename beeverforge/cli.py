@@ -4738,6 +4738,18 @@ def product_requirements_cmd(
         raise typer.Exit(1)
 
 
+def _echo_under_a_pending_row(row: dict) -> None:
+    """The line `product pending` prints under a row — none when it has nothing to say.
+
+    THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed: it
+    identifies the proposal that was SHOWN, and a reply naming a position in this list would land
+    on its replacement. A PARKED CARD CARRIES NONE (#482): it is answered on the card, so the line
+    under it is the tech-lead's recommendation, never an empty token."""
+    under = row.get("token") or row.get("recommendation") or ""
+    if under:
+        typer.echo(f"             {under}")
+
+
 @product_app.command("pending")
 def product_pending_cmd(
     name: str = typer.Argument(..., help="A registered project"),
@@ -4756,10 +4768,7 @@ def product_pending_cmd(
         text = str(row.get("text", "")).replace("\n", "\n             ")
         typer.echo(f"  {row.get('kind',''):<10} {('#' + str(number)) if number else '':<7} "
                    f"{text}")
-        # THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed:
-        # it identifies the proposal that was SHOWN, and a reply naming a position in this list
-        # would land on its replacement.
-        typer.echo(f"             {row.get('token','')}")
+        _echo_under_a_pending_row(row)
     if not outcome.ok:
         raise typer.Exit(1)
 

@@ -2866,20 +2866,9 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
                 measured_on=_measured_on(by))
 
 
-def _parked_read(proj):
-    """The project's parked cards (`product/parked.py`, #482) — `None` when they could not be read,
-    which the reader logged; a read that raised is logged here, and the other items stand."""
-    from beeverforge.product import parked
-
-    try:
-        return parked.read(proj)
-    except Exception:
-        log.warning("the parked cards of %s could not be read", proj.name, exc_info=True)
-        return None
-
-
 def _parked_rows(proj) -> list[dict]:
     """`product_pending`'s row for each parked card (#482) — none when they could not be read."""
+    from beeverforge.product import parked
     from beeverforge.product.voice import parked_said
 
     language = getattr(proj, "language", None)
@@ -2887,7 +2876,7 @@ def _parked_rows(proj) -> list[dict]:
              "recommendation": found.recommendation,
              "text": parked_said("agenda" if found.title.strip() else "agenda_untitled",
                                  ref=found.ref, title=found.title.strip(), language=language)}
-            for found in (_parked_read(proj) or {}).values()]
+            for found in (parked.read(proj) or {}).values()]
 
 
 #: How a staged proposal may be answered, and the third thing is never accepted. Named here rather
@@ -3614,14 +3603,15 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     # IN THE PROJECT'S LANGUAGE, AND SAYING WHAT IT IS (#401): a pt-BR product's person read
     # "tell you when the problem reported is fixed · owed · you" under a tab nothing explained.
     # `about` and `empty` are the panel's to draw; its own English is only the fallback.
+    from beeverforge.product import parked
     from beeverforge.product.voice import agenda_about, agenda_empty
 
     language = getattr(proj, "language", None)
     found = [*agenda.pending(rows, viewer, room=events.room_of(proj), language=language),
              *agenda.from_the_import(review, viewer, language=language)]
     # AND EVERY CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482), read from the engine now
-    parked = await asyncio.to_thread(_parked_read, proj)
-    found += agenda.from_the_parked(parked, viewer, language=language)
+    stopped = await asyncio.to_thread(parked.read, proj)
+    found += agenda.from_the_parked(stopped, viewer, language=language)
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
     return done(agenda.render(found, language=language), project=proj.name,
                 measured_on=_measured_on(by), items=[item.as_dict() for item in found],
@@ -4925,11 +4915,7 @@ def _parked_on_the_card(module, proj, tracker, ref: str, by: Actor) -> dict | No
     from beeverforge.product import parked
     from beeverforge.product.voice import parked_said
 
-    try:
-        found = parked.of_card(proj, ref, tracker=tracker)
-    except Exception:
-        log.warning("whether %s is parked could not be read", ref, exc_info=True)
-        found = None
+    found = parked.of_card(proj, ref, tracker=tracker)
     if found is None:
         return None
     language = getattr(proj, "language", None)

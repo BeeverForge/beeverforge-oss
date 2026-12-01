@@ -996,11 +996,7 @@ def _parked_for_the_role(project) -> dict[str, str] | None:
     truth."""
     from beeverforge.product import parked
 
-    try:
-        found = parked.read(project)
-    except Exception:
-        log.warning("the parked cards could not be read for the role", exc_info=True)
-        return None
+    found = parked.read(project)
     return None if found is None else {ref: p.recommendation for ref, p in found.items()}
 
 

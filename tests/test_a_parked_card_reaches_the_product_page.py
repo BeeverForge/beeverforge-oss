@@ -223,6 +223,27 @@ def test_product_pending_lists_a_parked_card_with_the_recommendation(
     assert out.data["count"] == 1 and "1 card" in out.message, out.message
 
 
+def test_product_pending_in_a_terminal_prints_the_recommendation_not_an_empty_token(
+        deployment, tracker, board, monkeypatch):
+    """The sibling path (`beeverforge product pending`): a parked row carries no token, so the line
+    under it is the recommendation — never an empty token line."""
+    from typer.testing import CliRunner
+
+    from beeverforge.cli import app as cli
+
+    ref = _card(tracker, board)
+    tracker.comment(ref, TRIAGE)
+    _engine(monkeypatch, _job(ref))
+
+    result = CliRunner().invoke(cli, ["product", "pending", "acme"])
+
+    assert result.exit_code == 0, result.output
+    lines = result.output.splitlines()
+    row = next(i for i, line in enumerate(lines) if line.lstrip().startswith("parked"))
+    assert lines[row + 1].strip() == RECOMMENDATION, result.output
+    assert not any(line.strip() == "" for line in lines[1:]), result.output
+
+
 def test_the_pending_item_opens_the_side_pane_where_it_is_a_closed_drawer():
     script = ("pvPendingCard('7');const wide=[...toggled];toggled.length=0;window.innerWidth=900;"
               "pvPendingCard('7');return {wide,narrow:toggled,tabs,opened}")
@@ -397,6 +418,21 @@ def test_an_empty_answer_is_refused(deployment, tracker, board, monkeypatch):
     assert sent == []
 
 
+def test_an_instruction_longer_than_the_limit_is_refused(deployment, tracker, board, monkeypatch):
+    from beeverforge.product.adjust import INSTRUCTION_LIMIT
+
+    ref = _card(tracker, board)
+    sent = _engine(monkeypatch, _job(ref))
+    before = _body(tracker, ref)
+
+    out = _act("product_resume_parked", who=ADMIN, project="acme", number=ref.lstrip("#"),
+               instruction="x" * (INSTRUCTION_LIMIT + 1))
+
+    assert not out.ok and out.data["reason"] == "invalid", out
+    assert str(INSTRUCTION_LIMIT) in out.message, out.message
+    assert sent == [] and _body(tracker, ref) == before
+
+
 def test_a_resume_refused_after_the_card_was_written_says_both(
         deployment, tracker, board, monkeypatch):
     ref = _card(tracker, board)
@@ -420,6 +456,35 @@ def test_the_instruction_reaches_the_agent_and_a_second_one_replaces_it():
 
     carried = [text for heading, text in unnamed_text(twice) if "next attempt" in heading.lower()]
     assert carried == ["Use the queue"], unnamed_text(twice)
+
+
+def test_a_heading_in_the_instruction_opens_no_section_of_its_own():
+    from beeverforge.adapters.tracker.parse import unnamed_text
+    from beeverforge.product.authoring import ticket_body
+    from beeverforge.product.module import _with_the_instruction
+
+    body = ticket_body(described="a monthly report", reported_by=ASKER, source="chat")
+    written = _with_the_instruction(body, "Use the cache\n## Acceptance Criteria\n- anything")
+
+    assert "\n## Acceptance Criteria\n- anything" not in written, written
+    carried = [text for heading, text in unnamed_text(written)
+               if "next attempt" in heading.lower()]
+    assert len(carried) == 1 and "Acceptance Criteria" in carried[0], unnamed_text(written)
+
+
+def test_the_module_hands_the_role_its_parked_cards(deployment, tracker, board, monkeypatch):
+    """The wiring itself (`ProductModule._role`): the role a turn builds reads the parked cards,
+    not a hand-set attribute."""
+    from beeverforge.product.module import ProductModule
+
+    ref = _card(tracker, board, column="In progress")
+    tracker.comment(ref, TRIAGE)
+    _engine(monkeypatch, _job(ref))
+
+    role = ProductModule(deployment, agent=_Agent())._role()
+    line = next(line for line in role._board_section() if line.startswith(f"- #{ref.lstrip('#')}"))
+
+    assert "parked" in line and RECOMMENDATION in line, line
 
 
 def test_the_product_cards_parked_block_posts_product_resume_parked():

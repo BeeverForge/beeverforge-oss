@@ -13,9 +13,13 @@ test node that holds it, so a softened check makes exactly its own cut survive:
   - C1. The card view's comments put the triage first.
   - B1-B3. The read-only board opens a card in place; its drawer draws the parked line; the
     Pending item opens the side pane where it is a closed drawer.
-  - R1-R6. `resume_parked`: who may, a card that is not parked, a decision park, the instruction
-    written on the card, the resume sent, and the product page's block drawn only where offered.
-  - O1-O2. The role's board section: the parked mark, and the line when it could not be read.
+  - R1-R6. `resume_parked`: who may, a card that is not parked, a decision park, a card a person
+    wrote narrowed, nothing given, an instruction too long, the instruction written on the card
+    with its headings flattened, the resume sent, and the product page's block drawn only where
+    offered.
+  - O1-O4. The role's board section: the parked mark, the line when it could not be read, and the
+    module handing the role its parked cards; the terminal's `product pending` under a parked
+    card.
 """
 
 TEST = "tests/test_a_parked_card_reaches_the_product_page.py"
@@ -30,6 +34,7 @@ CATALOG = "beeverforge/actions/catalog.py"
 MODULE = "beeverforge/product/module.py"
 ROLE = "beeverforge/product/role.py"
 PANEL = "beeverforge/api/panel.html"
+CLI = "beeverforge/cli.py"
 
 LIVE_ONLY = _node("test_only_a_live_on_hold_job_of_this_project_is_parked")
 
@@ -50,7 +55,7 @@ MUTATIONS = [
 
     # ── A: the Pending tab, and "what is waiting on me" ───────────────────────────────────────
     ("A1 the agenda leaves the parked cards out", CATALOG,
-     '    found += agenda.from_the_parked(parked, viewer, language=language)\n',
+     '    found += agenda.from_the_parked(stopped, viewer, language=language)\n',
      '',
      _node("test_a_parked_card_is_an_item_of_the_pending_tab_that_opens_it")),
     ("A2 product_pending leaves the parked cards out", CATALOG,
@@ -95,10 +100,27 @@ MUTATIONS = [
      '        if found[number].asks:\n',
      '        if False:\n',
      _node("test_a_decision_park_is_refused_naming_its_options")),
+    ("R3b resume_parked narrows a card a person wrote", MODULE,
+     '        if bar and filed_by_the_product_role(body) not in _WHAT_WAS_ASKED:\n',
+     '        if False:\n',
+     _node("test_a_card_a_person_wrote_is_not_narrowed_from_here")),
+    ("R3c resume_parked resumes with nothing given", MODULE,
+     '        if not said and not bar:\n',
+     '        if False:\n',
+     _node("test_an_empty_answer_is_refused")),
+    ("R3d resume_parked takes an instruction of any length", MODULE,
+     '        if len(said) > limit:\n',
+     '        if False:\n',
+     _node("test_an_instruction_longer_than_the_limit_is_refused")),
     ("R4 the instruction never reaches the card", MODULE,
      '        after = _with_the_instruction(after, said) if said else after\n',
      '',
      _node("test_a_product_admin_sends_a_parked_card_back_with_an_instruction")),
+    ("R4b a heading inside the instruction opens a section of its own", MODULE,
+     '    said = "\\n".join(re.sub(r"^\\s*#+\\s*", "", line) '
+     'for line in (text or "").strip().splitlines())\n',
+     '    said = (text or "").strip()\n',
+     _node("test_a_heading_in_the_instruction_opens_no_section_of_its_own")),
     ("R5 the job is never resumed", MODULE,
      '        why = parked.resume(self.project, number, by=actor)\n',
      '        why = ""\n',
@@ -117,4 +139,12 @@ MUTATIONS = [
      '        return [_PARKED_UNREAD] if self.parked is None else []\n',
      '        return []\n',
      _node("test_the_roles_board_says_when_parked_could_not_be_read")),
+    ("O3 the module builds the role without the parked cards", MODULE,
+     '        role.parked = _parked_for_the_role(self.project)\n',
+     '',
+     _node("test_the_module_hands_the_role_its_parked_cards")),
+    ("O4 `beeverforge product pending` prints an empty token under a parked card", CLI,
+     '    under = row.get("token") or row.get("recommendation") or ""\n',
+     '    under = row.get("token") or " "\n',
+     _node("test_product_pending_in_a_terminal_prints_the_recommendation_not_an_empty_token")),
 ]

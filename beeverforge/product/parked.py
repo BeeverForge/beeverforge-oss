@@ -183,7 +183,19 @@ def _thread_reader(project, tracker) -> Callable[[str], object]:
 
 def read(project, *, tracker=None, only: str = "") -> dict[str, Parked] | None:
     """`project`'s parked cards by canonical ref — or `None` when the engine could not be read.
-    `only` narrows it to one card, so a card view reads one thread, not every parked one's."""
+    `only` narrows it to one card, so a card view reads one thread, not every parked one's.
+
+    NEVER RAISES: every reader of a park (the agenda, "what is waiting on me", the card view, the
+    role) stands without it, so a read that failed is logged here, once, and is `None`."""
+    try:
+        return _read(project, tracker=tracker, only=only)
+    except Exception:  # a person's page must never see a traceback; the log says why
+        log.warning("BEEVERFORGE_PARKED_UNREADABLE — the parked cards of %s could not be read",
+                    getattr(project, "name", "") or "?", exc_info=True)
+        return None
+
+
+def _read(project, *, tracker, only: str) -> dict[str, Parked] | None:
     from beeverforge.contracts.refs import canonical_ref
 
     rows = _jobs()
@@ -209,7 +221,7 @@ def resume(project, ref: str, *, by: str) -> str:
     `DECISION` or `UNREACHABLE`. NEVER RAISES. Through `view.act_job`, which asks the job whether
     it is parked before it signals, so a stale press lands on nothing and says so."""
     from beeverforge.contracts.refs import canonical_ref
-    from beeverforge.product.adjust import _missing
+    from beeverforge.product.adjust import no_such_workflow
 
     name, card = str(getattr(project, "name", "") or ""), canonical_ref(ref)
 
@@ -232,7 +244,7 @@ def resume(project, ref: str, *, by: str) -> str:
 
         return from_a_thread(_run)
     except Exception as exc:  # a person's press must never see a traceback
-        if _missing(exc):
+        if no_such_workflow(exc):
             return NOT_PARKED
         log.error("BEEVERFORGE_PARKED_RESUME_NOT_SENT project=%s card=#%s by=%s (%s) — a person "
                   "resumed a parked card and the job was not told", name, card, by,
