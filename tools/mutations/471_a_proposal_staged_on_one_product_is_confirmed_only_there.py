@@ -29,7 +29,7 @@ MUTATIONS = [
      "    if False:\n        return\n"),
 
     ("consume takes another product's copy as this product's", STAGING,
-     "        current = _own_slot(key, project)\n",
+     "        current, _own = _own_copy(key, project)\n",
      "        current = _PENDING.get(key)\n"),
 
     ("consume pops the slot after taking its own entry from the store", STAGING,

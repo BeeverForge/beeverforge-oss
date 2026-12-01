@@ -197,11 +197,6 @@ def _own_copy(thread: str, project) -> tuple[dict | None, bool]:
     return (local if own else None), own
 
 
-def _own_slot(key: str, project) -> dict | None:
-    """Under the lock: what is staged at `key` for this product, or None (#471)."""
-    return _own_copy(key, project)[0]
-
-
 def _pop_if(key: str, verified: dict) -> None:
     """Under the lock: pop `key` only while it still holds `verified` — never a copy staged since,
     nor another product's copy left in the slot when `verified` came from the store (#471)."""
@@ -817,7 +812,7 @@ def consume(key: str, verified: dict | None, *, fingerprint: str = "",
     with _PENDING_LOCK:
         # ANOTHER PRODUCT'S COPY IS NOT THERE FOR THIS YES (#471): only this product's store can
         # vouch for what it is asked to take
-        current = _own_slot(key, project)
+        current, _own = _own_copy(key, project)
         if current is None and project is not None:
             # THIS process never staged it (the panel's process, or a restarted worker) — OR the
             # other consumer just popped it. Only the durable store can tell the two apart: a

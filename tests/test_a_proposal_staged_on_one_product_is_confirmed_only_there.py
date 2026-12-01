@@ -205,12 +205,17 @@ def test_consuming_ones_own_from_the_store_leaves_the_others_slot():
 
 # ═══ remember and offer ═════════════════════════════════════════════════════════════════════════
 
-def test_staging_on_another_product_displaces_nothing():
+def test_staging_on_another_product_displaces_nothing(monkeypatch):
+    from beeverforge.product import case
+
     _stage(A, _draft("A's"))
+    hooked = []
+    monkeypatch.setattr(case, "hook", lambda event, *a, **kw: hooked.append((event, kw)))
 
     said = staging.remember(KEY, _queue(["5"]), lang="pt-BR", project=B, person=PERSON)
 
     assert said == ""
+    assert hooked == [("proposed", {"displaced": None})]
 
 
 def test_offer_on_one_product_offers_its_own_proposal():
