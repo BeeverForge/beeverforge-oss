@@ -331,7 +331,11 @@ def _only_this_environment(monkeypatch, *, path: str = "/usr/bin:/bin") -> None:
     monkeypatch.setenv("LANG", "pt_BR.UTF-8")
     monkeypatch.setenv("PATH", path)
     monkeypatch.setenv("WORKER_SECRET", "planted")
-    monkeypatch.setenv("GIT_CONFIG_COUNT", "0")
+    # THE RUNNER'S GIT CONFIG, ALL OF IT (#748): a count of `0` left its keys and values behind,
+    # and the platform's own git, which inherits the deployment's on purpose, carried them through
+    from tests.conftest import forget_the_runners_git_config
+
+    forget_the_runners_git_config(monkeypatch)
 
 
 def test_git_started_by_the_platform_is_given_the_user_and_a_short_environment(
