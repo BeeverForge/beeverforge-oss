@@ -436,8 +436,16 @@ def _secret_values(rows, env: dict[str, str]) -> set[str]:
             if axis is not None and (axis.options or {}).get("token_env"):
                 named.add(str(axis.options["token_env"]))
         named.update(str(v) for k, v in (p.channel_options or {}).items() if k.endswith("_env"))
+        named.update(_knowledge_token(p))
     return ({env[n].strip() for n in named if (env.get(n) or "").strip()}
             | _held_values(named))
+
+
+def _knowledge_token(project) -> set[str]:
+    """The reference a project names for its product role's token at BeeverForge Knowledge
+    (`product.knowledge.token_env`, ADR-0052 D15), when it names one."""
+    knowledge = getattr(getattr(project, "product", None), "knowledge", None)
+    return {str(knowledge.token_env)} if getattr(knowledge, "token_env", "") else set()
 
 
 def _held_values(named: set[str]) -> set[str]:
@@ -462,6 +470,7 @@ def _variable_names(rows) -> set[str]:
         for axis in (p.tracker, p.forge, p.ci):
             if axis is not None and (axis.options or {}).get("token_env"):
                 names.add(str(axis.options["token_env"]))
+        names.update(_knowledge_token(p))
         if p.box is not None:
             names.update(p.box.env)
         names.update(str(v) for k, v in (p.channel_options or {}).items() if k.endswith("_env"))

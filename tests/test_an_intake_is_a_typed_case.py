@@ -153,14 +153,14 @@ def test_a_yes_confirms_it_and_a_no_drops_it():
     note_turn(P, "acme", "ana", "abre um card", _answer(is_ticket=True), now=NOW)
     entry = {"kind": "ticket", "title": "X"}
     remember("acme", entry, project=P)
-    staged = pending_for("acme")
+    staged = pending_for("acme", project=P)
     assert consume("acme", staged, project=P, by="ana", approved=True) is not None
     assert current(P, "acme", "ana", now=NOW + 1).state == CONFIRMED
     case._reset_for_tests()
     pc._PENDING.clear()
     note_turn(P, "acme", "ana", "abre um card", _answer(is_ticket=True), now=NOW)
     remember("acme", entry, project=P)
-    consume("acme", pending_for("acme"), project=P, by="ana", approved=False)
+    consume("acme", pending_for("acme", project=P), project=P, by="ana", approved=False)
     assert current(P, "acme", "ana", now=NOW + 1) is None
     (gone,) = [c for c in case._CASES["acme"].values()]
     assert gone.state == DROPPED and gone.note == "rejected"

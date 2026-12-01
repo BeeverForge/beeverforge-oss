@@ -791,8 +791,10 @@ MUTATIONS = [
      '                               {"preamble": ""},'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
+    # RE-PINNED 2026-12-01 (#475): the guard reads the staged numbers, built once from the items
     ("an empty queue proposal is staged for a yes that promotes nothing", ENGINE,
-     "    if proposal and proposal.items:", "    if proposal is not None:"),
+     '    if numbers:\n        replaced = remember(thread, {"kind": "queue"',
+     '    if True:\n        replaced = remember(thread, {"kind": "queue"'),
 
     # ── 11. the acceptance loop ──────────────────────────────────────────────────────────────────
     # RE-PINNED 2026-09-24: moved to engine.py
@@ -920,15 +922,18 @@ MUTATIONS = [
     # the project itself
     # RE-PINNED 2026-09-25 (#335): the history is read into `before`, which the clock reads
     # RE-PINNED 2026-11-06 (#437): the same call, now inside `_not_the_platform(...)`
+    # RE-PINNED 2026-12-01 (#713): the same read, now `recent_window`
     ("a thread's history forgets the room's rolling exchange", ENGINE,
-     "        [t for t in transcript.recent(project, thread=ex.thread, channel=ex.channel)",
-     '        [t for t in transcript.recent(project, thread=ex.thread, channel="")'),
+     "    window = transcript.recent_window(project, thread=ex.thread, channel=ex.channel,\n",
+     '    window = transcript.recent_window(project, thread=ex.thread, channel="",\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-25 (#335): the same filter, on `before`
     # RE-PINNED 2026-11-06 (#437): the same filter, inside `_not_the_platform(...)`
+    # RE-PINNED 2026-12-01 (#713): the filter is the window's own, handed the arrival's ts
     ("the current message is handed to the model as its own history", ENGINE,
-     "         if not (arrival_ts and t.ts == arrival_ts)])", "         if True])"),
+     "                                      excluding=arrival_ts)",
+     '                                      excluding="")'),
 
     # RE-PINNED 2026-09-24 (#266 slice 4): the scan moved into `_staged_here`, which finds a
     # proposal by its room OR by its conversation (another person's key in the same one); the cut

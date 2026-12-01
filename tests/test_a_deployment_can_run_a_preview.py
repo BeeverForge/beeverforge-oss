@@ -41,12 +41,16 @@ def _instructions(dockerfile: str) -> str:
 
 
 def test_the_worker_carries_the_compose_plugin_the_cli_image_pins():
+    """One compose version in the tree (#753): the worker downloads it by version, the CLI image
+    copies it from the official image of that version."""
     worker, cli = _instructions("worker.Dockerfile"), _instructions("cli.Dockerfile")
-    pin = re.search(r"FROM (docker/compose-bin:\S+) AS compose-plugin", cli).group(1)
+    pin = re.search(r"^FROM docker/compose-bin:(\S+) AS compose-plugin$", cli, re.M).group(1)
+    worker_pin = re.search(r"^ARG COMPOSE_VERSION=(\S+)$", worker, re.M).group(1)
 
-    assert f"FROM {pin} AS compose-plugin" in worker, (
-        "the worker's compose plugin is not the one the fixtures were recorded with")
-    assert ("COPY --from=compose-plugin /docker-compose "
+    assert worker_pin == pin, (
+        f"the worker's compose plugin is {worker_pin}, the CLI image's {pin}: the fixtures were "
+        f"recorded with one version")
+    assert ("COPY --from=compose-plugin /${TARGETARCH}/docker-compose "
             "/usr/local/lib/docker/cli-plugins/docker-compose") in worker
 
 

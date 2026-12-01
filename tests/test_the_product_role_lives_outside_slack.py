@@ -929,7 +929,7 @@ def test_the_asking_turn_is_EXCLUDED_from_its_own_history():
     # THE FILTER ITSELF, not the operator that happens to express it. The first version of this
     # asserted `"!=" in body` and failed on `not (… == …)`, which is the same reading written the
     # other way round — a guard that pins spelling instead of behaviour.
-    comprehension = body.split("transcript.recent(")[1].split("]")[0]
+    comprehension = body.split("transcript.recent_window(")[1].split(")")[0]
     assert "arrival" in comprehension, (
         "the history handed to the prompt is not filtered by the arriving turn, so the role is "
         f"asked about a message that is already in its own conversation:\n{comprehension}")

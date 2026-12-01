@@ -5,10 +5,10 @@ orchestrator tests and local debugging without Docker; real jobs run in
 ContainerSandbox. Same Protocol, so the orchestrator is identical against both.
 
 IT WORKS IN THE PERSON'S REPOSITORY, SO IT NEVER REMOVES, PRUNES OR FORCES A WORKTREE IT DID NOT
-CREATE (#623). Its own is exactly `root / <branch>`, compared resolved. A card's branch out in any
-other working tree (a review tree, or the person's own checkout) is refused before anything is
-written, with `BranchHeldElsewhere`, read from `git worktree list --porcelain` and not from git's
-sentence, which changes with git's version and the locale.
+CREATE (#623). Its own is exactly `root / <repository key> / <branch>` (#79), compared resolved.
+A card's branch out in any other working tree (a review tree, or the person's own checkout) is
+refused before anything is written, with `BranchHeldElsewhere`, read from `git worktree list
+--porcelain` and not from git's sentence, which changes with git's version and the locale.
 
 ITS OWN INCLUDES WHAT A RE-RUN FINDS LEFT OF IT (#746): its tree that git has forgotten is
 recognised by the `.git` file naming this repository, its own `worktree add` that was interrupted
@@ -24,6 +24,7 @@ and git removes it with the worktree.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import logging
 import os
 import re
@@ -153,7 +154,8 @@ def path_not_made(branch: str, path: str, *, error: OSError) -> str:
 
 
 def branch_held(branch: str, path: str, *, main: bool, locked: bool, repo: str = "",
-                gone: bool = False, rebuilt: bool = False, ours: bool = False) -> str:
+                gone: bool = False, rebuilt: bool = False, ours: bool = False,
+                made_by_box: bool = False) -> str:
     """The refusal for a card's branch somebody else has out (#623): one sentence naming the
     branch, the working tree that holds it, and what frees it.
 
@@ -222,7 +224,9 @@ def branch_held(branch: str, path: str, *, main: bool, locked: bool, repo: str =
              "git worktree add that was interrupted, and the box could not tell which, so it "
              "was left as it is" if ours and locked else
              ", the job's own from an earlier pass, which could not be removed, so it was left "
-             "as it is" if ours else "")
+             "as it is" if ours else
+             ", a tree the platform made for an earlier job, which the box does not remove, so it "
+             "was left as it is" if made_by_box else "")
     head = (f"{branch} is checked out in another working tree, at {path}{whose}, and {once}, and "
             f"nothing in that tree was touched.")
     if rebuilt and ours:
@@ -236,6 +240,51 @@ def branch_held(branch: str, path: str, *, main: bool, locked: bool, repo: str =
                 f"of yours, then resume. With nothing there to keep, {remove} frees it too.")
     return (f"{head} Free it with {remove} (commit or stash anything there first), or switch "
             f"that checkout to another branch, then resume.")
+
+
+def branch_mid_operation(branch: str, path: str, *, operation: str, main: bool = False,
+                         then: str = "") -> str:
+    """The refusal for a card's branch that another worktree is rebasing or bisecting (#54): one
+    sentence naming the branch, that worktree's path, the command that ends the operation, and
+    what frees the branch afterwards.
+
+    Git lists such a worktree as `detached`, so the porcelain never says the branch is out there;
+    it is read from the worktree's own git directory (`_operation_on`). English, like every hold
+    note, and every command names the path (`git -C <path>`), shell-quoted, so it pastes whole.
+    `operation`: `rebase` (finish it with `--continue` or end it with `--abort`) or `bisect`
+    (`bisect reset`). `main`: the worktree is the repository's own checkout.
+
+    ENDING THE OPERATION DOES NOT FREE THE BRANCH (review of #784): an abort, a finished rebase and
+    a bisect reset all put `refs/heads/<branch>` back as that tree's HEAD, and a resume then meets
+    the ordinary hold. So `then`, the ordinary hold's own sentence for that tree (`branch_held`,
+    with its rebuild warning), gives the freeing step here, and following the sentence once is
+    enough. Nothing in that worktree was touched."""
+    if operation not in ("rebase", "bisect"):
+        raise ValueError(f"unknown operation on the card's branch: {operation!r}")
+    git = f"git -C {shlex.quote(path)}"
+    where = f"in your repository at {path}" if main else f"in another working tree, at {path}"
+    if operation == "rebase":
+        what = "being rebased"
+        end = f"End the rebase with `{git} rebase --continue` or `{git} rebase --abort`"
+    else:
+        what = "being bisected"
+        end = f"End the bisect with `{git} bisect reset`"
+    head = (f"{branch} is {what} {where}, which git lists as detached, and git lets a branch be "
+            f"checked out in only one place, so this job did not start and nothing there was "
+            f"touched.")
+    freeing = _the_freeing_step(then)
+    if not freeing:
+        return f"{head} {end}, then resume."
+    return f"{head} {end}: either leaves {branch} checked out there again, so then: {freeing}"
+
+
+def _the_freeing_step(held: str) -> str:
+    """What `branch_held`'s sentence tells the person to do, without its first sentence (the one
+    that says where the branch is, which the mid-operation sentence has already said)."""
+    for said in ("nothing in that tree was touched. ", "nothing in that checkout was touched. "):
+        if said in held:
+            return held.split(said, 1)[1].strip()
+    return held.strip()
 
 
 def _branch_exists(repo_path, branch: str) -> bool:
@@ -423,6 +472,49 @@ def _remove_if_empty(wt: Path) -> None:
         os.rmdir(wt)
     except OSError:
         pass
+
+
+def _repository_key(repo_path) -> str:
+    """One path component naming the repository the box serves (#79): its directory name, for a
+    person to read, and a hash of its resolved path, so two repositories of one name are two keys
+    and one repository is the same key every time. A served cache checkout lives at
+    `<cache>/<key>`, so its path is as stable as the cache's own key."""
+    try:
+        where = str(Path(repo_path).resolve())
+    except (OSError, RuntimeError):
+        where = str(repo_path)
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", Path(where).name).lstrip(".") or "repository"
+    return f"{name}-{hashlib.sha256(os.fsencode(where)).hexdigest()[:16]}"
+
+
+def _this_repositorys_tree(root, repo_path, branch: str) -> Path:
+    """The path `prepare` works the card's branch at: `tree_path`, unless THIS repository's own
+    worktree list shows the branch out at the path an earlier version used, `root / <branch>`.
+
+    A JOB IN FLIGHT ACROSS THE UPGRADE (#79, its own review). Its tree is at the old path and holds
+    the card's branch, so at the new path `_holder` would name it and refuse the card with
+    `BranchHeldElsewhere` until a person removed it. It is this repository's — its own list says so,
+    which another repository's tree at that path never is — so the box goes on working it where
+    it is, exactly as the earlier version would, and the next card's tree is at the new path."""
+    new = tree_path(root, repo_path, branch)
+    old = Path(root) / branch.replace("/", "-")
+    # Read here, not through `_holder`, whose one call per decision the holder's tests count.
+    trees = _working_trees(repo_path)
+    held = None if trees is None else gitworktrees.holder_of(trees, branch)
+    if held is not None and _where(Path(held.path)) == _where(old):
+        log.info("%s is out at %s, where an earlier version put it; working it there", branch, old)
+        return old
+    return new
+
+
+def tree_path(root, repo_path, branch: str) -> Path:
+    """Where the box puts `branch`'s working tree for `repo_path` (#79): `root / <repository key>
+    / <branch>`. THE ONE PLACE A TREE'S PATH IS DERIVED FROM A BRANCH: `prepare` and `prepare_tip`
+    ask it, and the mark (`_add_mark`) and the job's `TMPDIR` sit beside the path it answers. The
+    root is shared by every repository the process serves, so the repository is in the path; a
+    tree an earlier version left at `root / <branch>` is not at this path, so it is neither
+    removed nor taken for this repository's."""
+    return Path(root) / _repository_key(repo_path) / branch.replace("/", "-")
 
 
 def _add_mark(wt: Path) -> Path:
@@ -620,6 +712,58 @@ def _holder(repo_path, branch: str) -> gitworktrees.WorkingTree | None:
     return held
 
 
+def _git_dir_of(repo_path, tree: gitworktrees.WorkingTree) -> Path | None:
+    """The directory holding a working tree's own rebase and bisect state: the common directory
+    for the repository's main tree, the admin directory its `.git` file names for a linked one."""
+    if tree.main:
+        return _common_dir(repo_path)
+    return _gitdir_named_by(Path(tree.path))
+
+
+def _read_line(path: Path) -> str | None:
+    """The first line of a small file, or `None` when it is not there or cannot be read."""
+    try:
+        with open(path, "rb") as fh:
+            return os.fsdecode(fh.readline(4096)).rstrip("\r\n")
+    except OSError:
+        return None
+
+
+def _operation_on(git_dir: Path, branch: str) -> str | None:
+    """`rebase` when `git_dir`'s worktree is rebasing `branch` (`rebase-merge/head-name` or
+    `rebase-apply/head-name` names `refs/heads/<branch>`), `bisect` when its `BISECT_START` names
+    it, else `None`. Read only: the state is the person's."""
+    for state in ("rebase-merge", "rebase-apply"):
+        if _read_line(git_dir / state / "head-name") == f"refs/heads/{branch}":
+            return "rebase"
+    if _read_line(git_dir / "BISECT_START") == branch:
+        return "bisect"
+    return None
+
+
+def _mid_operation_elsewhere(repo_path, branch: str, *, rebuilt: bool = True,
+                            ours: Path | None = None) -> BranchHeldElsewhere | None:
+    """The hold for `branch` being rebased or bisected in a worktree git lists as detached (#54),
+    or `None`. Asked before `_holder`, of the same porcelain; an unread list answers `None`, and
+    `worktree add` judges as before. `rebuilt` and `ours` are what `_holder`'s hold is told, for
+    the step that frees the branch once the operation ends."""
+    trees = _working_trees(repo_path)
+    if trees is None or not branch:
+        return None
+    for tree in trees:
+        git_dir = _git_dir_of(repo_path, tree)
+        operation = _operation_on(git_dir, branch) if git_dir is not None else None
+        if operation is not None:
+            then = branch_held(branch, tree.path, main=tree.main, locked=tree.locked,
+                               repo=str(repo_path), rebuilt=rebuilt,
+                               ours=ours is not None and _same_dir(tree.path, ours))
+            return BranchHeldElsewhere(
+                branch_mid_operation(branch, tree.path, operation=operation, main=tree.main,
+                                     then=then),
+                branch=branch, path=tree.path, main=tree.main, locked=tree.locked)
+    return None
+
+
 def _not_there(path: Path) -> bool:
     """True only when the lookup searched every directory above `path` and found nothing.
 
@@ -634,6 +778,15 @@ def _not_there(path: Path) -> bool:
     return False
 
 
+def _made_by_box(tree: gitworktrees.WorkingTree) -> bool:
+    """True when the linked tree's admin directory carries the job's marker (#631); anything the
+    box cannot read is not the platform's."""
+    if tree.main:
+        return False
+    admin = _gitdir_named_by(Path(tree.path))
+    return admin is not None and gitworktrees.carries_job_marker(admin)
+
+
 def _branch_held_elsewhere(branch: str, tree: gitworktrees.WorkingTree, *, repo_path,
                            rebuilt: bool, ours: Path) -> BranchHeldElsewhere:
     # asked of the filesystem, not of git's `prunable`, which a locked tree whose directory is gone
@@ -641,7 +794,8 @@ def _branch_held_elsewhere(branch: str, tree: gitworktrees.WorkingTree, *, repo_
     gone = not tree.main and _not_there(Path(tree.path))
     return BranchHeldElsewhere(
         branch_held(branch, tree.path, main=tree.main, locked=tree.locked, repo=str(repo_path),
-                    gone=gone, rebuilt=rebuilt, ours=_same_dir(tree.path, ours)),
+                    gone=gone, rebuilt=rebuilt, ours=_same_dir(tree.path, ours),
+                    made_by_box=_made_by_box(tree)),
         branch=branch, path=tree.path, main=tree.main, locked=tree.locked)
 
 # A job clones/pushes over git and talks to GitHub — it never needs AWS. But a Fargate
@@ -757,6 +911,18 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     # never kept, whatever `box.env` says: no harness authenticates with the preview key
     for var in _PANEL_SECRET_VARS:
         env.pop(var, None)
+    # …NOR WITH A PRODUCT'S BEEVERFORGE KNOWLEDGE TOKEN (ADR-0052 D15), stripped from the day they
+    # exist: each product names the variable holding its own role's token in the registry, the
+    # framework searches the service before the role runs and writes what it found as a file, so
+    # nothing the agent does needs one — and a workload of one product holding another's could read
+    # that product as its role (`adapters/knowledge_source/service.py::withheld_from`), and every
+    # name one could be when the registry cannot say which
+    from beeverforge.adapters.knowledge_source.service import withheld_from
+    from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS as _HARNESS_LOGIN
+
+    withheld = withheld_from(env, spare=_HARNESS_LOGIN, declared=kept)
+    for var in withheld:
+        env.pop(var, None)
     # A NAME `box.env` DECLARES IS A DEPLOYMENT CREDENTIAL (#742): one held in a mounted file
     # reaches the workload exactly as the container box hands it over, read through the store.
     # With no store declared this is the variable already in `env`, so nothing moves.
@@ -768,7 +934,7 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS
 
     if kept or deployment_store() != "env":
-        for var in sorted((kept | set(_AUTH_ENV_VARS)) - set(_PANEL_SECRET_VARS)):
+        for var in sorted((kept | set(_AUTH_ENV_VARS)) - set(_PANEL_SECRET_VARS) - withheld):
             found = lookup(var)
             if found.refused:
                 env.pop(var, None)
@@ -896,8 +1062,8 @@ class WorktreeSandbox(SandboxAdapter):
         self._repo_root = repo_path
         self._origin = _origin_of(repo_path)
         self._git_dir = _common_dir(repo_path)
-        self.root.mkdir(parents=True, exist_ok=True)
-        wt = self.root / branch.replace("/", "-")
+        wt = _this_repositorys_tree(self.root, repo_path, branch)
+        wt.parent.mkdir(parents=True, exist_ok=True)
         # Re-running the same ticket must start clean, so the box's OWN worktree of this branch
         # goes first — and only that one. "Ours" is exactly `wt`, compared resolved: every other
         # `worktree add` in the package is `--detach`, so this is the only platform worktree that
@@ -919,6 +1085,11 @@ class WorktreeSandbox(SandboxAdapter):
         # Which door this is decides what the refusal tells the person to keep: only the local
         # forge's continuing door keeps the branch (`keep` below), every other one builds it again.
         rebuilt = not (checkout_existing and _is_this_repo(remote_url, repo_path))
+        # A REBASE OR A BISECT of the branch elsewhere lists as `detached`, so the porcelain does
+        # not say it is out there (#54); the worktree's own git directory does
+        midway = _mid_operation_elsewhere(repo_path, branch, rebuilt=rebuilt, ours=wt)
+        if midway is not None:
+            raise midway
         held = _holder(repo_path, branch)
         if held is not None:
             raise _branch_held_elsewhere(branch, held, repo_path=repo_path, rebuilt=rebuilt,
@@ -1109,8 +1280,8 @@ class WorktreeSandbox(SandboxAdapter):
         self._repo_root = repo_path
         self._origin = _origin_of(repo_path)
         self._git_dir = _common_dir(repo_path)
-        self.root.mkdir(parents=True, exist_ok=True)
-        tip = self.root / branch.replace("/", "-")
+        tip = tree_path(self.root, repo_path, branch)
+        tip.parent.mkdir(parents=True, exist_ok=True)
         trees = self._clear_our_own(repo_path, tip)
         taken = _what_is_at(tip) if trees is not None else None
         if taken is not None:
@@ -1178,13 +1349,14 @@ class WorktreeSandbox(SandboxAdapter):
         directory is removed only when `wt/.git` names THIS repository's `<common>/worktrees/` and
         the list, read, does not list `wt` (`_a_tree_this_repository_forgot`).
 
-        ANYTHING ELSE AT `wt` IS LEFT ALONE. The default root is `.beeverforge-worktrees` beside
-        the served checkouts, shared by every project the process serves, so `wt` can be another
-        repository's worktree of a branch with the same name, or a person's directory; `prepare`
-        refuses by name over it rather than this deleting it. A job's branch can meet that case;
-        a proof's no longer does, since each key proves on a branch of its own (`box_probes`),
-        and a second proof of one key, which would take the first one's live tree for its own
-        here, is refused before it reaches `prepare` (#745)."""
+        ANYTHING ELSE AT `wt` IS LEFT ALONE. The default root is `.beeverforge-worktrees` in the
+        repository cache, beside the served checkouts and the same root a job's box gets, shared by
+        every project the process serves, so `wt` can be another repository's worktree of a branch
+        with the same name, or a person's directory; `prepare` refuses by name over it rather than
+        this deleting it. A job's branch can meet that case; a proof's no longer does, since each
+        key proves on a branch of its own (`box_probes`), and a second proof of one key, which
+        would take the first one's live tree for its own here, is refused before it reaches
+        `prepare` (#745)."""
         if wt.is_symlink():
             # A LINK AT `wt` IS NEVER THE BOX'S OWN: git lists the real path and `_same_dir`
             # resolves through the link, and `worktree remove --force <link>` removes the linked

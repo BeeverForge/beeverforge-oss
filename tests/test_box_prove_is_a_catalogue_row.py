@@ -839,6 +839,13 @@ def test_the_worker_serves_the_box_proof(monkeypatch):
     monkeypatch.setattr("beeverforge.namespace.announce_build", lambda *_a, **_k: None)
     monkeypatch.setattr("beeverforge.runtime.temporal.schedule.ensure_all", _nothing)
 
+    async def _the_upgrade():
+        return type("_Decided", (), {"poll_former": True, "listed": True, "to_retire": ()})()
+
+    # the boot's decision about 0.7's install, made without dialling an engine
+    monkeypatch.setattr("beeverforge.runtime.temporal.schedule.decide_former", _the_upgrade,
+                        raising=False)
+
     asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
 
     assert _Worker.built, "the worker built no worker"

@@ -44,6 +44,11 @@ CONFIRM = "beeverforge/product/confirm.py"
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
 WORKER = "beeverforge/runtime/temporal/worker.py"
 
+def _only(name: str) -> str:
+    """One test of the default file: a row that names it is cut against that test alone."""
+    return f"{TEST}::{name}"
+
+
 MUTATIONS = [
     # ── 1. "was this done before?" reads the whole memory ─────────────────────────────────────
     ("the module hands the index's hits to nothing", MODULE,
@@ -73,7 +78,8 @@ MUTATIONS = [
 
     ("an index hit is a lead whatever it shares with the request", ASKED,
      "    if not _plausible(shared, score):\n        return None\n    date = ",
-     "    if False:\n        return None\n    date = "),
+     "    if False:\n        return None\n    date = ",
+     _only("test_an_index_hit_that_shares_one_word_with_the_request_is_not_a_lead")),
 
     ("a distilled conversation is not a lead", ASKED,
      "    if kind == \"distillate\":",
@@ -113,7 +119,8 @@ MUTATIONS = [
     # ── 2. an internal document never reaches a client's turn ─────────────────────────────────
     ("the view is made with nothing withheld", MODULE,
      "            made = turn_view(turns, docs=docs, sources=sources, withheld=withheld)",
-     "            made = turn_view(turns, docs=docs, sources=sources, withheld=())"),
+     "            made = turn_view(turns, docs=docs, sources=sources, withheld=())",
+     _only("test_a_view_holds_no_other_conversation_s_direct_distillate")),
 
     ("a document nobody labelled is shown to a client's view", RECORD,
      "        if not may_read(label, reader):\n            out.append(path)",
@@ -144,20 +151,22 @@ MUTATIONS = [
      "        if withheld is None:\n            return self._an_empty_view(",
      "        if False:\n            return self._an_empty_view("),
 
-    ("the audience is decided after the view is made", MODULE,
-     "        self._documents_audience = turn_audience(speaker, private=private)\n"
-     "        sandbox, ws = self._workspace()\n",
-     "        sandbox, ws = self._workspace()\n"
-     "        self._documents_audience = turn_audience(speaker, private=private)\n"),
+    # RETIRED 2026-11-29: "the audience is decided after the view is made" — since the product
+    # owner's decision of 2026-09-25 `turn_audience` answers INTERNAL for every turn, so the view
+    # is the same whether the audience is set before or after it, and nothing in production can
+    # see the order. The code keeps setting it first, the order the view needs if a turn's
+    # audience is ever narrowed again; 336b_everybody_reads_everything.py guards today's rule.
 
     # RETIRED 2026-09-25: "a view made before the answer is the widest" — the product owner decided that whoever talks to the
     # product role reads everything the product exposes (replacing #266 decision 8 for what
     # the role reads); the withholding this row cut is gone, and
     # 336b_everybody_reads_everything.py guards the rule that replaced it.
 
+    # re-pinned 2026-11-22: the knowledge source's gaps (ADR-0052 D15) joined the list before it
     ("the manifest does not say what the view left out", MODULE,
-     "                                 gaps=[*gaps, *found_gaps, *_the_view_s_gap(self)])",
-     "                                 gaps=[*gaps, *found_gaps])"),
+     "                                 gaps=[*gaps, *found_gaps, *known_gaps, *_the_view_s_gap(self)])",
+     "                                 gaps=[*gaps, *found_gaps, *known_gaps])",
+     _only("test_the_manifest_counts_the_distillate_the_view_left_out")),
 
     ("the index sends a direct distillate to every conversation", SEARCH,
      "               \"(items.kind != 'distillate' OR items.private = 0 OR "
@@ -252,7 +261,8 @@ MUTATIONS = [
 
     ("the documents' pass announces a distillate", INGEST,
      "    if facts.distillate_of(record.path) is not None:\n        return None",
-     "    if False:\n        return None"),
+     "    if False:\n        return None",
+     _only("test_a_distillate_a_pass_ingests_is_announced_to_nobody")),
 
     ("the knowledge tick distils nothing", WORKFLOW,
      "        if workflow.patched(\"conversations-distilled\"):",

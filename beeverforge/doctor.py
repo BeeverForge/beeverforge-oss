@@ -429,6 +429,11 @@ class Probes:
     #: deployment's box would refuse one of the project's stored secrets at the first job (#903).
     #: None = an older Probes; the check is skipped.
     launcher_credentials: Callable[[], tuple[bool, str, str]] | None = None
+    #: `(ok, message, remedy)`: the product role's knowledge source (ADR-0052 D15) — off, or the
+    #: row switched on, the service's address and whether it answered its health check, and the
+    #: variable THIS product names for its role's token and whether it holds one, never its value.
+    #: None = a project with no product module, or an older Probes; the check is skipped.
+    knowledge_source: Callable[[], tuple[bool, str, str]] | None = None
     #: What the project's OWN CI runs, as `{key: (command, "path:line")}` — or None when this
     #: deployment cannot look (no checkout, no reader). #176.
     #:
@@ -569,6 +574,10 @@ class Probes:
     #: OpenFactory 0.7's names this deployment still uses (`former_in_use.StillInUse`), handed the
     #: checkout `diagnose` resolved once. None = an older Probes; the check is skipped.
     former_names: Callable[[pathlib.Path | None], list] | None = None
+    #: The sentence for a Jira project that declares `scope_jql` and no option that puts what the
+    #: factory creates inside it (#105), `""` for every other project. None = an older Probes; the
+    #: check is skipped.
+    jira_scope_create: Callable[[], str] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -661,6 +670,10 @@ def diagnose(probes: Probes) -> Report:
               else None)
     if former is not None and former.message:
         findings.append(former)
+    scoped = (_guarded("jira_scope_create", lambda: _jira_scope_create(probes))
+              if probes.jira_scope_create else None)
+    if scoped is not None and scoped.message:
+        findings.append(scoped)
     findings.append(_guarded("guidelines", lambda: _guidelines(probes)))
     if probes.operator_guidelines:
         findings.append(_guarded("operator_guidelines",
@@ -688,6 +701,9 @@ def diagnose(probes: Probes) -> Report:
         *([_guarded("merge_gates", lambda: _merge_gates(probes))] if probes.merge_gates else []),
         _guarded("post_merge", lambda: _post_merge(probes)),
         _guarded("product_link", lambda: _product(probes)),
+        *([_guarded("knowledge_source",
+                    lambda: Finding("knowledge_source", *probes.knowledge_source()))]
+          if probes.knowledge_source else []),
     ])
     if probes.preview:
         findings.extend(_preview_findings(probes))
@@ -1459,6 +1475,124 @@ def _former_names(p: Probes) -> Finding:
         f"{'; '.join(f.sentence() for f in found)}",
         note="the former_names line lists OpenFactory 0.7 names this deployment still uses or "
              "left behind — do what each entry says, before the release that stops reading it")
+
+
+def _jql_clauses(jql: str, joiner: str) -> list[str] | None:
+    """`jql` split on the top-level `joiner` (`OR`, `AND`), outside quotes and parentheses; None
+    when its quotes or parentheses do not close."""
+    parts, depth, quote, start, i = [], 0, "", 0, 0
+    word = f" {joiner} "
+    upper = jql.upper()
+    while i < len(jql):
+        c = jql[i]
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "\"'":
+            quote = c
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif depth == 0 and upper.startswith(word, i):
+            parts.append(jql[start:i])
+            start = i = i + len(word)
+            continue
+        i += 1
+    if quote or depth:
+        return None
+    return [*parts, jql[start:]]
+
+
+_JQL_FIELD = re.compile(r"^\s*(labels|component|project)\s*(=|in)\s*(.+?)\s*$", re.I)
+_JQL_VALUE = re.compile(r"\"([^\"]*)\"|'([^']*)'|([^\s,()]+)")
+
+
+def _jql_values(text: str, operator: str) -> list[str] | None:
+    if operator.lower() == "in":
+        if not (text.startswith("(") and text.endswith(")")):
+            return None
+        text = text[1:-1]
+    found = [next(g for g in m.groups() if g is not None) for m in _JQL_VALUE.finditer(text)]
+    return found if found and (operator.lower() == "in" or len(found) == 1) else None
+
+
+def scope_selects(jql: str, labels: list[str], component: str) -> bool | None:
+    """Whether a ticket the factory creates with `labels` and `component` is selected by `jql`
+    (#105, the review of #809), read without asking Jira: True, False, or None when `jql` is not
+    made only of `labels`, `component` and `project` clauses (`=` or `in`) joined by `AND` and
+    `OR` — the shapes the configuration reference shows. `project` is the project the ticket is
+    created in, so it is taken as selected."""
+    alternatives = _jql_clauses(jql.strip(), "OR")
+    if alternatives is None:
+        return None
+    verdicts = []
+    for alternative in alternatives:
+        clauses = _jql_clauses(alternative, "AND")
+        if clauses is None:
+            return None
+        every = True
+        for clause in clauses:
+            m = _JQL_FIELD.match(clause)
+            values = _jql_values(m.group(3).strip(), m.group(2)) if m else None
+            if values is None:
+                return None
+            name = m.group(1).lower()
+            if name == "labels":
+                every = every and any(v in labels for v in values)
+            elif name == "component":
+                every = every and bool(component) and any(
+                    v.casefold() == component.casefold() for v in values)
+        verdicts.append(every)
+    return any(verdicts)
+
+
+def jira_scope_create_line(project) -> str:
+    """The one line for a Jira project whose `scope_jql` would not select the tickets the factory
+    creates, `""` when it would, declares no scope, or is not a Jira project (#105). Read off the
+    registry row's options, which is all that is declared, and compared without a call to Jira
+    (`scope_selects`): a scope with no create-side option, a create-side option the scope does not
+    select (a label copied from a sibling project), an option the tracker refuses, and a scope too
+    complex to read here, each said in one line."""
+    tracker = getattr(project, "tracker", None)
+    options = getattr(tracker, "options", None) or {}
+    jql = str(options.get("scope_jql") or "").strip()
+    if getattr(tracker, "kind", "") != "jira" or not jql:
+        return ""
+    from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
+
+    try:
+        labels = _scope_labels(options.get("scope_labels"))
+    except ValueError as exc:
+        return f"tracker.options.{str(exc)}"
+    component = str(options.get("scope_component") or "").strip()
+    if not labels and not component:
+        return ("tracker.options.scope_jql is declared without scope_labels or scope_component, "
+                "so the tickets the factory creates fall outside the scope")
+    selected = scope_selects(jql, labels, component)
+    if selected:
+        return ""
+    created = ", ".join([*(f"label {x!r}" for x in labels),
+                         *([f"component {component!r}"] if component else [])])
+    if selected is None:
+        return (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} selects a "
+                f"ticket created with {created}: it reads only labels, component and project "
+                f"clauses joined by AND and OR; check that one such ticket is in the scope")
+    return (f"tracker.options.scope_jql {jql!r} does not select a ticket created with {created}, "
+            f"so the tickets the factory creates fall outside the scope")
+
+
+def _jira_scope_create(p: Probes) -> Finding:
+    """A PASS WITH A NOTE, NOT A FAILURE: the factory runs, and its own tickets are the ones that
+    fall outside the slice (#105). An empty message is left out by `diagnose`."""
+    assert p.jira_scope_create is not None
+    said = p.jira_scope_create()
+    if not said:
+        return Finding("jira_scope_create", True, "")
+    return Finding("jira_scope_create", True, said,
+                   note="set tracker.options.scope_labels (a JSON list of labels) or "
+                        "scope_component to what scope_jql selects")
 
 
 def _guidelines(p: Probes) -> Finding:
@@ -2858,9 +2992,14 @@ def probes_for(project) -> Probes:
         with no board pays nothing: `build_board` returns None before anything is resolved.
         """
         from beeverforge.adapters.board.factory import build_board
-        from beeverforge.credentials import axis_refusal
+        from beeverforge.credentials import axis_refusal, tracker_token_for
 
-        board = build_board(project, token_provider=_board_credential(project))
+        # THE TOKEN TOO, NOT ONLY THE PROVIDER (#737): the Jira row refuses a caller's provider
+        # (tracker/registry.py) and reads `token=`, so a project's `token_env` reached it only
+        # this way — as the poller and `cli.py` already pass it. None leaves every row as it was.
+        columns_token = tracker_token_for(project)
+        board = build_board(project, token=columns_token,
+                            token_provider=_board_credential(project))
         if board is None:
             return None  # no board configured — a legitimate setup, and the ONLY meaning of None
         # A REFUSED TRACKER CREDENTIAL IS WHY, AND SAID SO (review of #822): the read would fail
@@ -2882,8 +3021,11 @@ def probes_for(project) -> Probes:
         connection — it reads the registry row — so a second construction costs nothing and keeps
         the two probes independent, which is what lets a test exercise either alone."""
         from beeverforge.adapters.board.factory import build_board
+        from beeverforge.credentials import tracker_token_for
 
-        board = build_board(project, token_provider=_board_credential(project))
+        pickup_token = tracker_token_for(project)  # `_columns` says why (#737)
+        board = build_board(project, token=pickup_token,
+                            token_provider=_board_credential(project))
         return board.pickup_column() if board is not None else ""
 
     def _intake() -> object:
@@ -2896,11 +3038,15 @@ def probes_for(project) -> Probes:
         from beeverforge.adapters.board.base import intake
         from beeverforge.adapters.board.factory import build_board
         from beeverforge.adapters.tracker.registry import build_tracker
+        from beeverforge.credentials import tracker_token_for
 
-        board = build_board(project, token_provider=_board_credential(project))
+        intake_token = tracker_token_for(project)  # `_columns` says why (#737)
+        board = build_board(project, token=intake_token,
+                            token_provider=_board_credential(project))
         if board is None or not callable(getattr(board, "intake_column", None)):
             return None
-        born = intake(build_tracker(project, token_provider=_board_credential(project)), board)
+        born = intake(build_tracker(project, token=intake_token,
+                                    token_provider=_board_credential(project)), board)
         # A BOARD READ THAT COULD NOT SAY is not an unread one (`Intake.unknown`, #543): it is
         # this check's own FAIL, with the declaration that answers it — never `board_columns`'s.
         if born is not None and born.column is None and not born.unknown:
@@ -2915,8 +3061,11 @@ def probes_for(project) -> Probes:
         port's None as `BoardUnreadable`, and the map otherwise."""
         from beeverforge.adapters.board.base import stage_key, stage_option
         from beeverforge.adapters.board.factory import build_board
+        from beeverforge.credentials import tracker_token_for
 
-        board = build_board(project, token_provider=_board_credential(project))
+        stages_token = tracker_token_for(project)  # `_columns` says why (#737)
+        board = build_board(project, token=stages_token,
+                            token_provider=_board_credential(project))
         if board is None:
             return None
         names = board.column_names()
@@ -3113,9 +3262,12 @@ def probes_for(project) -> Probes:
         """
         from beeverforge.adapters.tracker.base import BudgetUnreadable
         from beeverforge.adapters.tracker.registry import build_tracker
+        from beeverforge.credentials import tracker_token_for
 
         try:
-            return build_tracker(project, token_provider=_board_credential(project)).budget()
+            budget_token = tracker_token_for(project)  # `_columns` says why (#737)
+            return build_tracker(project, token=budget_token,
+                                 token_provider=_board_credential(project)).budget()
         except BudgetUnreadable as exc:
             log.info("could not read the API budget for %s (%s)",
                      getattr(project, "name", "?"), str(exc)[:120])
@@ -3399,6 +3551,11 @@ def probes_for(project) -> Probes:
         agent_credential=_agent_credential_probe,
         credential_store=lambda: credential_store_line(project),
         launcher_credentials=lambda: launcher_credentials_line(project),
+        # NO LINE AT ALL WITH THE SOURCE OFF: the doctor of a deployment that never switched it on
+        # prints what it printed before the axis existed
+        knowledge_source=((lambda: knowledge_source_line(project))
+                          if getattr(project, "product", None) and _knowledge_switched_on()
+                          else None),
         # THE SAME READER THE POLLER USES. `_box_gate` above already asks `default_sandbox()` for
         # its question; a second way of deciding which box this is would be a second answer.
         sandbox=_sandbox,
@@ -3416,6 +3573,7 @@ def probes_for(project) -> Probes:
         checkout=_checkout,
         installation_scope=_installation_scope_probe,
         former_names=lambda checkout: _former_names_probe(project, checkout),
+        jira_scope_create=lambda: jira_scope_create_line(project),
     )
 
 
@@ -3525,6 +3683,86 @@ LAUNCHER_SAID = {
     "not installed": "has no runner installed here, so what its launcher declares cannot be seen "
                      "(a launcher that declares nothing is handed minted tokens only)",
 }
+
+
+def _knowledge_switched_on() -> bool:
+    from beeverforge.adapters.knowledge_source import registry
+
+    return registry.switched_on()
+
+
+#: How long the doctor waits for the knowledge service's health check.
+KNOWLEDGE_HEALTH_SECONDS = 5.0
+
+
+def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
+    """`(ok, message, remedy)` for the `knowledge_source` line (ADR-0052 D15): whether a knowledge
+    source is switched on for the product role, and — for BeeverForge Knowledge — whether its
+    address answers its health check and THIS product's role token is held, by the variable's name
+    and the store that would answer, never its value.
+
+    WHAT IT DOES NOT PROVE: that the service accepts the token. That is a search as the product's
+    role, which only a turn makes; a refused token is the turn's one line in the facts."""
+    import httpx
+
+    from beeverforge.adapters.credential_store import registry as store
+    from beeverforge.adapters.knowledge_source import registry
+    from beeverforge.adapters.knowledge_source import service as knowledge
+    from beeverforge.adapters.knowledge_source.base import NotAsked
+
+    if not registry.switched_on():
+        return (True, f"no knowledge source is switched on ({registry.KIND_ENV}): the product role "
+                      f"reads its own documents and board alone", "")
+    name = registry.display_name()
+    if not registry.reads_for(project):
+        return (True, f"{name} is switched on for this deployment, and this product is not bound "
+                      f"to it (no `product.knowledge` in its registry entry): its role reads its "
+                      f"own documents and board alone", "")
+    if registry.kind() != registry.SERVICE:
+        _row, why = registry.for_the_turn(project)
+        if why:
+            return (False, f"{name} cannot be searched for this product: {why}",
+                    f"fix what it names, or unset {registry.KIND_ENV}")
+        return True, f"the product role also searches {name}", ""
+    try:
+        url = knowledge._address((os.environ.get(knowledge.URL_ENV) or "").strip())
+        bound = registry.bound()
+    except NotAsked as exc:
+        return False, f"{name} is switched on, and {exc}", f"set it, or unset {registry.KIND_ENV}"
+    token_env = registry.token_env_of(project)
+    if not token_env:
+        return (False, f"{name} is switched on, and this product names no "
+                       f"`product.knowledge.token_env` in the registry — it is never searched",
+                f"put `knowledge: {{token_env: <VARIABLE>}}` under this project's `product:`, "
+                f"and the token of the role {name}'s administrator registered for this product "
+                f"in that variable")
+    try:
+        shared = knowledge._shared_with(project, token_env)
+    except NotAsked as exc:
+        return False, f"{name} is switched on, and {exc}", "fix the registry file so it reads"
+    if shared:
+        return (False, f"`{token_env}`, this product's role token, is named by another product "
+                       f"too — neither is searched",
+                "give each product's role its own token, in a variable of its own")
+    held = store.look(token_env, quiet=True)
+    if held.refused:
+        return (False, f"`{token_env}`, this product's role token, is refused by the credential "
+                       f"store: {held.refused}", "fix what it names")
+    if not (held.value or "").strip():
+        return (False, f"`{token_env}`, this product's role token, holds nothing",
+                f"put the token of the role {name}'s administrator registered for this product in "
+                f"`{token_env}`")
+    try:
+        with httpx.Client(timeout=KNOWLEDGE_HEALTH_SECONDS, follow_redirects=False,
+                          transport=transport) as client:
+            answered = client.get(f"{url}/healthz").status_code
+    except httpx.HTTPError as exc:
+        answered = type(exc).__name__
+    if answered != 200:
+        return (False, f"{name} at {url} did not answer its health check ({answered})",
+                f"check {knowledge.URL_ENV}, and that this machine may reach that address")
+    return (True, f"{name} at {url} answers; this product's role token is held in `{token_env}`, "
+                  f"and a turn waits at most {bound:g} seconds for it", "")
 
 
 def launcher_credentials_line(project) -> tuple[bool, str, str]:

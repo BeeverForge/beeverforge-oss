@@ -49,9 +49,10 @@ MUTATIONS = [
      "            shutil.rmtree(host_clone, ignore_errors=True)\n",
      "            shutil.rmtree(host_clone, ignore_errors=True)\n"),
 
+    # Re-pinned for #801: the add is now `{add}`, which leaves out downloaded binaries.
     ("_commit swallows every exit again with `|| true`", MACHINE,
-     'command=f"{strip_workflows}git add -A && {author}git commit -m {msg}",',
-     'command=f"{strip_workflows}git add -A && {author}git commit -m {msg} || true",'),
+     'command=f"{strip_workflows}{add} && {author}git commit -m {msg}",',
+     'command=f"{strip_workflows}{add} && {author}git commit -m {msg} || true",'),
 
     ("every exit 1 is nothing to commit, staged changes or not", MACHINE,
      "            if staged_rc == 0:",

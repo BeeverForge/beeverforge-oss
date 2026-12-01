@@ -1255,15 +1255,111 @@ def test_a_yes_the_semaphore_refused_is_staged_again_and_the_next_yes_writes_it(
     monkeypatch.setattr(semaphore, "check_and_write", busy)
     first = ProductModule(project, token="", context=ctx)
     first._clone_url = lambda repo: str(base)
-    said = confirm_module.confirm(project, key=key, entry=staging.pending_for(key),
+    said = confirm_module.confirm(project, key=key, entry=staging.pending_for(key, project=project),
                                   module=first, user="helena")
     assert "Nada" in said or "Nothing" in said
-    assert staging.pending_for(key) is not None, "the refused yes waits for the next one"
+    assert staging.pending_for(key, project=project) is not None, "the refused yes waits for the next one"
 
     monkeypatch.setattr(semaphore, "check_and_write", real)
     second = ProductModule(project, token="", context=ctx)
     second._clone_url = lambda repo: str(base)
-    confirm_module.confirm(project, key=key, entry=staging.pending_for(key), module=second,
+    confirm_module.confirm(project, key=key, entry=staging.pending_for(key, project=project), module=second,
                            user="helena")
-    assert staging.pending_for(key) is None
+    assert staging.pending_for(key, project=project) is None
     assert "numbers never restart" in _file(base, "requirements/0009-one-invoice-sequence.md")
+
+
+# ── four guards the plan cut and no test saw (#27) ─────────────────────────────────────────────
+
+def test_an_index_hit_that_shares_one_word_with_the_request_is_not_a_lead():
+    """A hit is held to the same word overlap as a card or a requirement: one word in common is a
+    coincidence, and a lead nobody can use crowds out one they can."""
+    close = SimpleNamespace(kind="document", title="Fuel surcharge line on invoices",
+                            text="fuel surcharge line", source="client/fuel.md", origin="client",
+                            date="2022-11-20", status="", successors=(), number=None)
+    stray = SimpleNamespace(kind="document", title="Fuel notes", text="fuel", source="client/x.md",
+                            origin="client", date="2022-11-20", status="", successors=(),
+                            number=None)
+
+    matches = asked.already_asked("a fuel surcharge line on every invoice", found=[stray, close])
+
+    assert [m.ref for m in matches] == ["`client/fuel.md`"], matches
+
+
+#: Another person's private conversation with the role, as its distillate sits in the context
+#: repository: whoever reads, a direct conversation's distillate comes back only to its own
+#: conversation (`record.withheld`, ADR-0053 D10), and that rule is live for every audience.
+SOMEONE_ELSES = "dm:someone"
+THEIR_WORDS = "someone asked privately whether the Nordwind contract can be broken early"
+
+
+class _Turn:
+    """A real module turn in the room, answered while the context repository holds a direct
+    conversation's distillate that is not the room's, and what its model could read."""
+
+    def __init__(self, tmp_path, monkeypatch) -> None:
+        from beeverforge.product.documents.record import distillate_path
+
+        root = bed.context(tmp_path)
+        theirs = root / distillate_path(private=True, digest=conversation_digest(SOMEONE_ELSES),
+                                        name="2026-11-29.md")
+        theirs.parent.mkdir(parents=True, exist_ok=True)
+        theirs.write_text(f"# A private conversation\n\n{THEIR_WORDS}.\n", encoding="utf-8")
+        self.harness = _Reader("nothing to add")
+        self.module = ProductModule(
+            bed.project(tmp_path), token="", agent=self.harness, context=ProductContext(
+                link=ProductLink(active=True, docs_repo="tidewater/context", kind="ok"),
+                docs_path=str(root), requirements_dir="requirements"))
+        monkeypatch.setattr(self.module, "_source_checkout", lambda: None)
+        monkeypatch.setattr(self.module, "_board_cards", lambda: bed.cards())
+        from beeverforge.memory import store
+
+        monkeypatch.setattr(store, "read", lambda _name: [])
+        self.module.answering_in(ROOM)
+        try:
+            assert self.module.answer("What is our margin on Nordwind?",
+                                      speaker=Person(id="carla", role=A_CLIENT),
+                                      private=False).ok
+        finally:
+            self.module.release()
+
+    @property
+    def files(self) -> list[str]:
+        return [text.split("\n", 1)[0] for text in self.harness.read[1:]]
+
+
+def test_a_view_holds_no_other_conversation_s_direct_distillate(tmp_path, monkeypatch):
+    turn = _Turn(tmp_path, monkeypatch)
+
+    assert not any(THEIR_WORDS in text for text in turn.harness.read[1:]), turn.files
+    assert any("client/minutes/2023-03-12-billing-review.md" in f for f in turn.files), turn.files
+
+
+def test_the_manifest_counts_the_distillate_the_view_left_out(tmp_path, monkeypatch):
+    turn = _Turn(tmp_path, monkeypatch)
+
+    readme = next(text for text in turn.harness.read
+                  if re.match(r"^\.beeverforge-facts-\w+/README\.md\n", text))
+    assert "1 document(s) of the context repository are not in your workspace" in readme, readme
+
+
+def test_a_distillate_a_pass_ingests_is_announced_to_nobody(tmp_path, base):
+    """The first reading of a distillate is where the telling is decided: nothing was in the store,
+    so the pass could say it — and a distillate is the platform's own reading, nobody's news."""
+    from beeverforge.product.documents.ingest import ingest
+
+    project = _project()
+    distillation.distil(project, module=_writer(project, base, _checkout(base, tmp_path / "a")),
+                        root=tmp_path / "a", said=_conversations(),
+                        distiller=_Distiller(project), now=NOW)
+    paths = _distillates(base)
+    assert paths, "nothing was distilled"
+    told: list[str] = []
+
+    report = ingest(project, root=_checkout(base, tmp_path / "read"), paths=paths,
+                    reader=bed.FixtureReader(),
+                    announce=lambda _p, record, **_k: told.append(record.path) or True,
+                    conversation=CARLA)
+
+    assert sorted(report.ingested) == sorted(paths), "the pass read none of them"
+    assert told == [], "the platform's own reading of a conversation is nobody's news"

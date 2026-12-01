@@ -728,7 +728,8 @@ def test_the_reader_sees_a_cpu_clock_and_a_mark():
 # ── 5. the real-daemon tests run one at a time ─────────────────────────────────────────────────
 
 def _needs_the_daemon(decorators: list[ast.expr]) -> bool:
-    return any("skipif" in ast.unparse(d) and "_docker_and_compose" in ast.unparse(d)
+    return any("skipif" in ast.unparse(d)
+               and ("_docker_and_compose" in ast.unparse(d) or "_HAS_DOCKER_DAEMON" in ast.unparse(d))
                for d in decorators)
 
 
@@ -780,3 +781,64 @@ def test_the_reader_finds_the_real_daemon_tests_by_module_and_by_function():
     assert any(name.startswith("tests/test_a_preview_runs_on_a_real_daemon.py::") for name in found)
     assert ("tests/test_a_preview_reaches_nothing_of_the_host.py::"
             "test_on_a_real_engine_a_unit_network_reaches_nothing_of_the_host") in found
+    assert ("tests/test_the_end_to_end_install_is_a_script_the_suite_can_run.py::"
+            "test_the_container_the_job_builds_has_docker_and_no_python") in found
+
+
+# ── 6. every real-daemon test names the images it needs ────────────────────────────────────────
+
+def _names_its_images(node: ast.AST) -> bool:
+    """A call to `require_images` with at least one argument, or the `s1_product_builds` request."""
+    for sub in ast.walk(node):
+        if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+                and sub.func.id == "require_images" and (sub.args or sub.keywords)):
+            return True
+        if isinstance(sub, ast.arg) and sub.arg == "s1_product_builds":
+            return True
+    return False
+
+
+def _daemon_tests_naming_no_image_in(tree: ast.Module) -> tuple[str, ...]:
+    """The real-daemon tests of one module that name no image: names, never nodes. A test names
+    its images by its own `require_images(...)` call, or by requesting `s1_product_builds` itself
+    or through an autouse fixture of its module."""
+    module_names = any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and "autouse" in ast.unparse(n.decorator_list) and _names_its_images(n)
+                       for n in tree.body)
+    daemon = {name for name, _ in _daemon_tests_in(tree)}
+    return tuple(node.name for node in tree.body
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 and node.name in daemon and not module_names and not _names_its_images(node))
+
+
+def _real_daemon_tests_naming_no_image(root: Path = ROOT) -> list[str]:
+    """Every real-daemon test under `root/tests` that does not name the images it runs: a `fact`
+    per file, so no tree stays in the worker (#619)."""
+    return [f"{path.relative_to(root).as_posix()}::{name}"
+            for path in sorted((root / "tests").glob("test_*.py"))
+            for name in fact(path, _daemon_tests_naming_no_image_in)]
+
+
+def test_every_test_on_the_real_daemon_names_the_images_it_needs():
+    nameless = _real_daemon_tests_naming_no_image()
+
+    assert not nameless, (f"{nameless} run on a real Docker daemon and name no image: call "
+                          f"`require_images(...)` from tests/one_live_preview.py first, so a "
+                          f"machine that cannot pull them skips with a sentence naming the image")
+
+
+def test_the_image_guard_reads_a_test_that_names_none_and_one_that_does(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_daemon.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.skipif(not _docker_and_compose(), reason='no daemon')\n"
+        "def test_bare():\n    pass\n"
+        "@pytest.mark.skipif(not _docker_and_compose(), reason='no daemon')\n"
+        "def test_named():\n    require_images('alpine:3')\n"
+        "@pytest.mark.skipif(not _docker_and_compose(), reason='no daemon')\n"
+        "def test_empty():\n    require_images()\n"
+        "@pytest.mark.skipif(not _docker_and_compose(), reason='no daemon')\n"
+        "def test_by_fixture(s1_product_builds):\n    pass\n", encoding="utf-8")
+
+    assert _real_daemon_tests_naming_no_image(tmp_path) == [
+        "tests/test_daemon.py::test_bare", "tests/test_daemon.py::test_empty"]

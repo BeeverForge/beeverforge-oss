@@ -90,11 +90,12 @@ def test_the_loops_file_is_what_the_role_waits_on_and_nobody_else_s():
 def test_the_decisions_register_keeps_the_answered_ones_with_their_outcome():
     text = facts.render_decisions(_loops())
 
-    assert "`exportar-csv` — ANSWERED (answered)" in text
+    # closed `answered` with no place written (#687): a reply, which reads as replied
+    assert "`exportar-csv` — REPLIED (no decision recorded" in text
     assert "`relatorio-mensal` — OPEN: o relatório mensal entra no Q4?" in text
     assert text.index("exportar-csv") < text.index("relatorio-mensal"), "oldest first: a history"
     assert "not-ours" not in text
-    assert "never a guess about what was decided" in text
+    assert "Never a guess about what was decided" in text
 
 
 def test_an_unreadable_ledger_is_a_GAP_not_an_empty_file():

@@ -220,7 +220,7 @@ def test_the_persons_next_message_closes_what_she_asked(wired):
     live = [x for x in waiting(fold(rows), owner=followup.OWNER) if x.kind == DECISION]
     assert not live, "she will keep chasing somebody who already answered"
     closed = [x for x in fold(rows) if x.kind == DECISION]
-    assert closed[0].outcome == "answered", closed[0].outcome
+    assert closed[0].outcome == "replied", closed[0].outcome
 
 
 def test_closing_happens_BEFORE_her_new_reply_can_open_more(wired):

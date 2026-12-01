@@ -61,6 +61,7 @@ from beeverforge.runtime.temporal.activities import (
     notify_coordinator_say,
     notify_deploy,
     open_review_loop,
+    pr_ended_by,
     pr_mergeable_state,
     preflight_check,
     preview_down,
@@ -155,6 +156,7 @@ log = logging.getLogger("beeverforge.worker")
 # registration guard holds it: the workflows' referenced activities must all be here.
 WORKER_ACTIVITIES = [
     run_job, stop_job, check_pr_merged, check_pr_status, check_ci_status, read_ci_checks,
+    pr_ended_by,  # #766: who merged a pull request outside the job, for its note
     repair_ci, check_deploy_status, notify_deploy, fetch_ticket_title,
     promote_staging, release_prod, scan_projects, scan_todo, start_jobs,
     # The check a human gate's answer must pass before a release or a merge acts on it. A gate
@@ -331,6 +333,21 @@ async def run_together(workers) -> None:
         task.result()
 
 
+def _queues(poll_former: bool) -> tuple[str, ...]:
+    """The queues that get a worker: this deployment's, and OpenFactory 0.7's when the boot
+    decided the 0.7 install on the engine is the one this deployment upgrades (#739)."""
+    if poll_former:
+        return (TASK_QUEUE, FORMER_TASK_QUEUE)
+    return (TASK_QUEUE,)
+
+
+def _former_queue_said(queues: tuple[str, ...]) -> str:
+    """What the worker's first line adds about 0.7's queue: only that it is polled, when it is."""
+    if FORMER_TASK_QUEUE in queues:
+        return f" (and OpenFactory 0.7's {FORMER_TASK_QUEUE}, until 1.0)"
+    return ""
+
+
 async def main() -> None:
     load_dotenv()  # bot credentials + Claude token for the activities
     # …and an OpenFactory 0.7 `.env`'s names, read under the new ones (#264). `born` carried
@@ -402,10 +419,15 @@ async def main() -> None:
 
     log.info("this worker runs build %s", _ns.announce_build(WORKER_ROLE) or "(not a built image)")
 
-    from beeverforge.runtime.temporal.schedule import ensure_all
+    from beeverforge.runtime.temporal.schedule import decide_former, ensure_all
 
+    # WHETHER THE OPENFACTORY 0.7 INSTALL ON THIS ENGINE IS THE ONE THIS DEPLOYMENT UPGRADES
+    # (#739), decided ONCE, here, before any worker starts: a worker that reached another
+    # install's engine deleted its schedules and polled its queue. Never raises; a decision that
+    # could not be made retires nothing and polls nothing, and says so.
+    former = await decide_former()
     try:
-        for line in await ensure_all():
+        for line in await ensure_all(former=former):
             log.info("schedule %s", line)
     except Exception as exc:  # noqa: BLE001 — serving jobs matters more than reconciling schedules
         log.error(
@@ -424,6 +446,9 @@ async def main() -> None:
     # 0.7 started replays here and schedules its activities and children on the queue it runs on,
     # so the former queue needs every type the new one knows. Nothing starts work on it
     # (`FORMER_TASK_QUEUE` says why), so on a fresh deployment its worker simply never gets a task.
+    # ONLY THIS DEPLOYMENT'S OWN 0.7 INSTALL (#739): with another install's schedules on the engine,
+    # or none of them listed, the former queue is that install's and gets no worker here.
+    queues = _queues(former.poll_former)
     workers = [Worker(
         client,
         task_queue=queue,
@@ -456,12 +481,11 @@ async def main() -> None:
         # activities barely overlap by construction. 8 lets the read-only checks (check_*,
         # notify_*, scan_*) interleave with a running job — the panel and Slack stay real-time.
         max_concurrent_activities=8,
-    ) for queue in (TASK_QUEUE, FORMER_TASK_QUEUE)]
+    ) for queue in queues]
     # Printed for a person, as it always was — or, with JSON log lines, logged, so stdout carries
     # JSON too: a container's log is stdout and stderr together (review of #818).
     logs.announce(log, f"beeverforge worker up · {address()} · ns={namespace()} · "
-                       f"queue={TASK_QUEUE} (and OpenFactory 0.7's {FORMER_TASK_QUEUE}, "
-                       f"until 1.0)")
+                       f"queue={TASK_QUEUE}{_former_queue_said(queues)}")
     await run_together(workers)
 
 

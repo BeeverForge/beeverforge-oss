@@ -144,6 +144,6 @@ MUTATIONS = [
 
     # RE-PINNED 2026-10-11 (#562): the variables that close the door are one tuple of the row's
     ("an SSO deployment's door is reported open", READINESS,
-     "    door_is_closed = sso or has_product or _set(*CLOSING_ENVS)\n",
-     "    door_is_closed = has_product or _set(*CLOSING_ENVS)\n"),
+     "    door_is_closed = sso or has_product or closes_the_door(held, withheld=withheld)\n",
+     "    door_is_closed = has_product or closes_the_door(held, withheld=withheld)\n"),
 ]

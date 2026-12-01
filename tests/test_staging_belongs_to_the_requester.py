@@ -154,6 +154,8 @@ def _nothing_staged_nothing_recorded(monkeypatch):
     monkeypatch.setattr(staging, "_EXPIRED_TOMBSTONES", {})
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
 
 
 class _Released(list):

@@ -64,8 +64,8 @@ MUTATIONS = [
      "    .map(([r,o])=>`another half runs different code`);"),
 
     ("the remedy stops warning against the narrowed rebuild that caused this", PANEL,
-     "    +`no service name after it — then reload.`;",
-     "    +`the service name of your choice — then reload.`;"),
+     "with no service name after it. An installation",
+     "with the service name of your choice. An installation"),
 
     ("the banner is moved out of the header, so some screens cannot show it", PANEL,
      '  <div class="buildsplit" id="buildsplit" style="display:none"></div>\n</header>',

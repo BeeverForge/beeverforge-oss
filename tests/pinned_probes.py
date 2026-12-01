@@ -120,6 +120,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # every deployment that declares no store reads. A test about a store or a reference names it.
     "credential_store": lambda: (True, "stored credentials are read from the environment; this "
                                        "project names no credential of its own", ""),
+    # No knowledge source switched on (ADR-0052 D15) — what a deployment that says nothing runs.
+    "knowledge_source": lambda: (True, "no knowledge source is switched on", ""),
     # A deployment whose jobs run in a local box: no launcher is handed anything (#903). A test
     # about a remote box or a stored secret names it.
     "launcher_credentials": lambda: (True, "this deployment's jobs run in the `worktree` box, "
@@ -184,6 +186,9 @@ GREEN_ANSWERS: dict[str, Any] = {
     # nothing here reads this machine's home, environment or add-ons. A test about an upgraded
     # deployment names what it still uses.
     "former_names": lambda checkout: [],
+    # No Jira scope without a create-side option (#105), so no `jira_scope_create` line. A test
+    # about that line names its own sentence.
+    "jira_scope_create": lambda: "",
 }
 
 

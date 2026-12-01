@@ -169,6 +169,10 @@ _NOT_RENDERED: dict[str, str] = {
     "can_address": "whether the panel shows the `address` button (#330). The tech-lead proposes "
                    "rows from their own `choose_when`, and `address` refuses by name where the "
                    "forge keeps no comments, so a proposal never reaches an agent on a guess",
+    "need": "a screen's one word for the ask (#783), read from `state`, `wedged` and `action`, "
+            "which are shown",
+    "options": "the buttons a screen draws (#783). The tech-lead proposes rows from their own "
+               "`choose_when`, as with `can_address`",
 }
 
 

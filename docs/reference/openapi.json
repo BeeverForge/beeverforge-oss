@@ -5,11 +5,11 @@
     "version": "0.3.0.dev0"
   },
   "paths": {
-    "/api/preview/{project}/{unit}": {
+    "/api/v1/preview/{project}/{unit}": {
       "get": {
         "summary": "Preview Link",
         "description": "One unit's preview as the panel shows it, and the way into it, for somebody the panel\nalready let in (ADR-0050; the design on #265, §5.5).\n\n`{state, live, services: [{name, url, from_change, health}], images, base_moved, notes,\nmissing, stale, proposal_url, why, log_dir, expires_at, commits, can_start, ...}`. Each URL is\non the service's own host and carries a key that opens this unit only, for minutes — never the\npanel's credential, which a preview's scripts must not be able to read — and CHAINS through\nevery other exposed service's door first, so one click opens them all. The service NOT from\nthe change comes first: the screens a person opens are usually the part the change did not\ntouch.\n\n`can_start` and `stale` ARE JUDGED HERE, NOT READ: from the deployment (a runtime named) and\nthe forge (an open pull request of the unit, the head it points at now), asked at most once a\nminute per unit (`preview/demand.py`). What the job wrote when it offered the preview is never\nthe answer — the moment a person merges what was missing, the card can start one.",
-        "operationId": "preview_link_api_preview__project___unit__get",
+        "operationId": "preview_link_api_v1_preview__project___unit__get",
         "parameters": [
           {
             "name": "project",
@@ -35,7 +35,59 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/preview/{project}/{unit}": {
+      "get": {
+        "summary": "Preview Link",
+        "description": "One unit's preview as the panel shows it, and the way into it, for somebody the panel\nalready let in (ADR-0050; the design on #265, §5.5).\n\n`{state, live, services: [{name, url, from_change, health}], images, base_moved, notes,\nmissing, stale, proposal_url, why, log_dir, expires_at, commits, can_start, ...}`. Each URL is\non the service's own host and carries a key that opens this unit only, for minutes — never the\npanel's credential, which a preview's scripts must not be able to read — and CHAINS through\nevery other exposed service's door first, so one click opens them all. The service NOT from\nthe change comes first: the screens a person opens are usually the part the change did not\ntouch.\n\n`can_start` and `stale` ARE JUDGED HERE, NOT READ: from the deployment (a runtime named) and\nthe forge (an open pull request of the unit, the head it points at now), asked at most once a\nminute per unit (`preview/demand.py`). What the job wrote when it offered the preview is never\nthe answer — the moment a person merges what was missing, the card can start one.",
+        "operationId": "preview_link_api_preview__project___unit__get",
+        "deprecated": true,
+        "parameters": [
+          {
+            "name": "project",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Project"
+            }
+          },
+          {
+            "name": "unit",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Unit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewRead"
+                }
               }
             }
           },
@@ -696,7 +748,7 @@
     "/api/v1/board/{project}": {
       "get": {
         "summary": "Board View",
-        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.",
+        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.\n\nEACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its\nbacklog (`column_view`), so a screen never reads a stage out of a name.",
         "operationId": "board_view_api_v1_board__project__get",
         "parameters": [
           {
@@ -756,7 +808,7 @@
     "/api/board/{project}": {
       "get": {
         "summary": "Board View",
-        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.",
+        "description": "This project's board, through the ports — one read, for every kind (ADR-0049 D6).\n\nONE ROUTE, AND THE REASON IS THE THREE-SECOND TICK. The panel already polls the floor; a board\nthat fanned out into a request per column, or per card, would multiply that against somebody's\nhosted API every time an operator left the overlay open. So this is opened on demand, answers\nthe whole board, and takes an optional `card` for the one card a person actually opened.\n\nIT COMPARES NO PROVIDER KIND, which is the panel's standing rule. What differs between a board\nin a file on this machine and a board behind somebody's API is how often it may be re-read, and\nthat is the ROW's answer (`Watchable.poll_seconds`), not a name this surface matches on. A row\nthat does not implement it is simply not watched.\n\nTHE THREE ANSWERS TRAVEL. `None` for the columns or the cards means the board could not be\nread, `[]`/`{}` means it was read and is empty, and the page renders those differently — the\ndistinction the whole read side is built on, and the one a surface destroys by being helpful.\n\nDONE HOLDS WHAT WAS DELIVERED, NOT ONLY WHAT IS STILL OPEN (#500). Every row closes a card the\nfactory delivers, so the open cards alone left Done empty; the recent cards closed as delivered\nare read back into it (`_delivered_cards`), and the same card, drawn the same way, opens on the\nclosed card's controls and moves through the same `card_move` as any other.\n\nEACH COLUMN ARRIVES WITH ITS STAGE (#229), and the board with the names of its queue and its\nbacklog (`column_view`), so a screen never reads a stage out of a name.",
         "operationId": "board_view_api_board__project__get",
         "deprecated": true,
         "parameters": [
@@ -1020,9 +1072,77 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Answer Channel Message Api Messages  Project  Answer Post"
+                  "$ref": "#/components/schemas/ChannelAnswerResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
                 }
               }
             }
@@ -1083,7 +1203,135 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 400 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 403 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 404 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 409 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 500 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 501 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The suggestion or its action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SuggestionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Approve Suggestion Api Messages  Project  Suggestion Post"
+                }
               }
             }
           },
@@ -1780,9 +2028,77 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Scan Now Api Projects  Project  Scan Post"
+                  "$ref": "#/components/schemas/ScanResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
                 }
               }
             }
@@ -1851,9 +2167,77 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Temporal Approve Api Temporal Approve  Project   Issue  Post"
+                  "$ref": "#/components/schemas/ProdApprovalResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The request was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPRefusal"
                 }
               }
             }
@@ -1961,9 +2345,77 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Temporal Act Api Temporal Act  Project   Issue  Post"
+                  "$ref": "#/components/schemas/TemporalActResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemporalActRefusal"
                 }
               }
             }
@@ -2703,7 +3155,95 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionSuccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The action or its admission was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CatalogActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CatalogAdmissionRefusal"
+                    }
+                  ],
+                  "title": "Response 403 Act Api Act  Name  Post"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The action was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The action or its admission was refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/CatalogActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CatalogAdmissionRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Act Api Act  Name  Post"
+                }
               }
             }
           },
@@ -2760,7 +3300,87 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The preview row, or the gate before it, refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Preview Start Api Preview  Project   Unit  Start Post"
+                }
               }
             }
           },
@@ -2817,7 +3437,87 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The preview row, or the gate before it, refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Preview Stop Api Preview  Project   Unit  Stop Post"
+                }
               }
             }
           },
@@ -2874,7 +3574,87 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The preview row, or the gate before it, refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Preview Rebuild Api Preview  Project   Unit  Rebuild Post"
+                }
               }
             }
           },
@@ -2931,7 +3711,87 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "The preview row refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewActionRefusal"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The preview row, or the gate before it, refused.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreviewActionRefusal"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPRefusal"
+                    }
+                  ],
+                  "title": "Response 503 Preview Own Shape Api Preview  Project   Unit  Own Shape Post"
+                }
               }
             }
           },
@@ -3627,6 +4487,25 @@
         }
       }
     },
+    "/api/v1/vocabulary": {
+      "get": {
+        "summary": "Vocabulary",
+        "description": "The words the server owns — the stations of the line and the states of a job, the kinds of\nask, the board's stages, the merge gate's answers — and the name this deployment gives its\npanel, so a front end reads them instead of keeping a copy. Every credential may read it.",
+        "operationId": "vocabulary_api_v1_vocabulary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VocabularyRead"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/factory/{project}": {
       "get": {
         "summary": "Factory",
@@ -4095,6 +4974,42 @@
             ],
             "title": "Columns"
           },
+          "column_keys": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Column Keys"
+          },
+          "pickup_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Column"
+          },
+          "backlog_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backlog Column"
+          },
           "cards": {
             "anyOf": [
               {
@@ -4153,12 +5068,64 @@
                 "type": "null"
               }
             ]
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "BoardRead",
-        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read."
+        "description": "`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.\n\n`column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,\n`in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `\"\"` for a column the\nproject maps to no stage. `pickup_column` is the column work is picked up from, which a\nmisconfigured board may not have. `backlog_column` is the column of a card nobody queued, and\n`None` on a board that has none. All three are `None` wherever `columns` is. `why` is the\nsentence of a board that was read and has no columns (#689), where `columns` is `None`."
+      },
+      "BoardStageWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "meaning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Meaning"
+          },
+          "person_moves": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Person Moves"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "BoardStageWord",
+        "description": "One stage of a board (`column_keys` of the board read). `person_moves`: a person may open a\ncard in, or move one to, a column of this stage."
       },
       "BudgetRead": {
         "properties": {
@@ -4464,6 +5431,144 @@
         "title": "CardDetail",
         "description": "The card a person opened: `readable: false` when it could not be read, and `comments: None`\nwhen its thread could not be, which is not `[]`."
       },
+      "CatalogActionRefusal": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "detail"
+        ],
+        "title": "CatalogActionRefusal",
+        "description": "A catalogued action's refused outcome, with its sentence also in `detail`."
+      },
+      "CatalogActionSuccess": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "const": "",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data"
+        ],
+        "title": "CatalogActionSuccess",
+        "description": "The common successful outcome; `data` is owned by the individual catalogued action."
+      },
+      "CatalogAdmissionRefusal": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "CatalogAdmissionRefusal",
+        "description": "A refusal before the catalogue is reached, such as an area-scoped credential."
+      },
+      "ChannelAnswerResult": {
+        "properties": {
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "answer": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Answer"
+          },
+          "by": {
+            "type": "string",
+            "title": "By"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outcome"
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "project",
+          "token",
+          "answer",
+          "by"
+        ],
+        "title": "ChannelAnswerResult",
+        "description": "`POST /api/messages/{project}/answer` — the answer recorded, and who gave it. A staged\nproposal's resolution also carries the gate's `outcome` and its sentence; a plain question's\nanswer leaves both out."
+      },
       "ChannelMessage": {
         "properties": {
           "kind": {
@@ -4618,6 +5723,35 @@
         "type": "array",
         "title": "DecisionsRead",
         "description": "`/api/decisions` — every job parked on a person's decision, with its question and options."
+      },
+      "DeployWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "word": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Word"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "DeployWord"
       },
       "DocumentsRead": {
         "properties": {
@@ -4880,12 +6014,37 @@
               }
             ],
             "title": "Wedged"
+          },
+          "need": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Need"
+          },
+          "options": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/Option"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Options"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "EngineJob",
-        "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`)."
+        "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about."
       },
       "EngineJobsRead": {
         "properties": {
@@ -5203,6 +6362,61 @@
         "type": "object",
         "title": "FloorRead",
         "description": "`/api/floor[/{project}]` — whether the factory is working (`floor.ladder.FloorState`)."
+      },
+      "GateAnswerWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "doing": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doing"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "GateAnswerWord",
+        "description": "One answer a merge gate takes: the action's name, its button, and what to say while it is\nbeing sent."
+      },
+      "HTTPRefusal": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "HTTPRefusal",
+        "description": "A refusal raised as an HTTPException: the route's or the action's own sentence."
       },
       "HTTPValidationError": {
         "properties": {
@@ -5619,6 +6833,35 @@
         "title": "LoopsRead",
         "description": "`/api/loops/{project}` — everything the agents are still waiting on."
       },
+      "MergeWaitWords": {
+        "properties": {
+          "auto": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto"
+          },
+          "human": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Human"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "MergeWaitWords"
+      },
       "MessagesRead": {
         "properties": {
           "project": {
@@ -5939,6 +7182,35 @@
         "type": "object",
         "title": "MetricsTotals"
       },
+      "NeedWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "NeedWord"
+      },
       "NewJob": {
         "properties": {
           "project": {
@@ -6189,6 +7461,490 @@
         "additionalProperties": true,
         "type": "object",
         "title": "PendingQuestion"
+      },
+      "PreviewActionRefusal": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "state",
+          "detail"
+        ],
+        "title": "PreviewActionRefusal",
+        "description": "A preview row's refused outcome, with its sentence also in `detail`."
+      },
+      "PreviewActionResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "const": "",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "state": {
+            "type": "string",
+            "title": "State"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "state"
+        ],
+        "title": "PreviewActionResult",
+        "description": "A preview row's successful outcome, with the preview's `state` beside it."
+      },
+      "PreviewRead": {
+        "properties": {
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "State"
+          },
+          "live": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Live"
+          },
+          "services": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/PreviewServiceRead"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Services"
+          },
+          "headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Headline"
+          },
+          "starting": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starting"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "link": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link"
+          },
+          "images": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Images"
+          },
+          "base_moved": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base Moved"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
+          },
+          "stale": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale"
+          },
+          "proposal_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Url"
+          },
+          "log_dir": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Log Dir"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "commits": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commits"
+          },
+          "cards": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cards"
+          },
+          "pr_urls": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pr Urls"
+          },
+          "started_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started By"
+          },
+          "who": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Who"
+          },
+          "can_start": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Start"
+          },
+          "own_shape": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Own Shape"
+          },
+          "shape_from": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shape From"
+          },
+          "can_allow_shape": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Can Allow Shape"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "PreviewRead",
+        "description": "One preview's status and short-lived links, when a deployment exposes previews."
+      },
+      "PreviewServiceRead": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "from_change": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "From Change"
+          },
+          "health": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "PreviewServiceRead",
+        "description": "One service exposed by a live preview."
+      },
+      "ProdApprovalResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "signaled": {
+            "type": "boolean",
+            "const": true,
+            "title": "Signaled"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "ok",
+          "signaled"
+        ],
+        "title": "ProdApprovalResult",
+        "description": "`POST /api/temporal/approve/...` — the approval reached the parked workflow."
       },
       "ProductDocument": {
         "properties": {
@@ -6758,6 +8514,53 @@
         "title": "Refusal",
         "description": "What a read answers when it refuses: ONE SENTENCE in `detail` — the shape every refusal of\nthis API has (`docs/reference/the-front-end-api.md`, *Refusals*), declared for the statuses a\nread names (`app._read`'s `refusals`) so its description says them beside the body."
       },
+      "ScanResult": {
+        "properties": {
+          "started": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Started"
+          },
+          "skipped": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Skipped"
+          },
+          "todo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Todo"
+          },
+          "running": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Running"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "started",
+          "skipped",
+          "todo",
+          "running",
+          "message"
+        ],
+        "title": "ScanResult",
+        "description": "`POST /api/projects/{project}/scan` — the card numbers it started, left, saw and found."
+      },
       "SentFile": {
         "properties": {
           "id": {
@@ -6929,6 +8732,247 @@
         "type": "object",
         "title": "StagedSuggestion",
         "description": "The one action the tech-lead proposed; `live: false` with a `reason` when it may be shown\nand not pressed."
+      },
+      "StateWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "station": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Station"
+          },
+          "now": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Now"
+          },
+          "past_the_merge": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Past The Merge"
+          },
+          "ended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "StateWord",
+        "description": "One state a job is reported in. `station` is `None` for a state that says nothing about\nwhere on the line the job is; `ended` is the word for a run that finished in it, when it has\none of its own."
+      },
+      "StationWord": {
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "what": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "What"
+          },
+          "two_stage_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Two Stage Only"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "StationWord",
+        "description": "One station of the line. `two_stage_only`: a single-agent project does not have it."
+      },
+      "SuggestionRefusal": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": false,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "token",
+          "action",
+          "issue",
+          "detail"
+        ],
+        "title": "SuggestionRefusal",
+        "description": "The staged action's refused outcome, with its sentence also in `detail`."
+      },
+      "SuggestionResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "code": {
+            "type": "string",
+            "const": "",
+            "title": "Code"
+          },
+          "data": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Data"
+          },
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "issue": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Issue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "message",
+          "code",
+          "data",
+          "token",
+          "action",
+          "issue"
+        ],
+        "title": "SuggestionResult",
+        "description": "`POST /api/messages/{project}/suggestion` — the staged action's outcome, and which\nproposal it was."
       },
       "SystemAdr": {
         "properties": {
@@ -8364,6 +10408,62 @@
         "title": "SystemTable",
         "description": "One table as the migrations leave it: the statement that created it, and every later one\nthat changed it."
       },
+      "TemporalActRefusal": {
+        "properties": {
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "TemporalActRefusal",
+        "description": "The action's sentence, as rendered by FastAPI's HTTPException handler."
+      },
+      "TemporalActResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true,
+            "title": "Ok"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "resume",
+              "skip"
+            ],
+            "title": "Action"
+          },
+          "choice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "ok",
+          "action",
+          "choice",
+          "message"
+        ],
+        "title": "TemporalActResult",
+        "description": "The legacy decision route's actual success body, including an absent choice as null."
+      },
       "Toggle": {
         "properties": {
           "enabled": {
@@ -8520,6 +10620,144 @@
         "type": "object",
         "title": "VersionRead",
         "description": "`/api/v1/version` — which version this deployment runs, and what is installed into it.\n`image` is null outside an image; `address_kind` is null on an install with no engine client."
+      },
+      "VocabularyRead": {
+        "properties": {
+          "brand": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brand"
+          },
+          "stations": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StationWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stations"
+          },
+          "states": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/StateWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "States"
+          },
+          "needs": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/NeedWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs"
+          },
+          "board_stages": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/BoardStageWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Board Stages"
+          },
+          "deploys": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeployWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deploys"
+          },
+          "gate_answers": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/GateAnswerWord"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gate Answers"
+          },
+          "attention": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention"
+          },
+          "merge_wait": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MergeWaitWords"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stream_ended": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stream Ended"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "VocabularyRead",
+        "description": "`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is\nthe name this deployment gives its panel; the rest is the same on every deployment of a\nversion, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states\nthat need a person, and `stream_ended` the name of the event a stream ends with."
       },
       "WaitingLoop": {
         "properties": {

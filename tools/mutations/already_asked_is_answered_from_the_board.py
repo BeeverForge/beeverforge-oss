@@ -31,8 +31,8 @@ MUTATIONS = [
      "    return matches[:limit]\n", "    return matches\n"),
 
     ("an answered decision is still asked", ASKED,
-     "    for loop in waiting(list(loops), kind=DECISION):\n",
-     "    for loop in [x for x in loops if x.kind == DECISION]:\n"),
+     "        if loop.kind != DECISION or ended == ANSWERED:\n",
+     "        if loop.kind != DECISION:\n"),
 
     ("a section is drawn for nothing", ASKED,
      '    if not matches:\n        return ""\n',

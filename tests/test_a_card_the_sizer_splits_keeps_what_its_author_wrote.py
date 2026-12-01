@@ -334,7 +334,7 @@ def test_the_parents_front_matter_is_not_carried_as_prose(board):
     _parent, kids = _split(tracker, "---\nbase_branch: dev\n---\nprose above the headings\n\n"
                                     "## Objective\no\n\n## Acceptance criteria\n- c")
     for kid in kids:
-        assert "base_branch" not in kid.raw, kid.raw
+        assert "base_branch" not in (kid.from_parent or ""), kid.raw   # #62: in the fence, not the prose
         assert "prose above the headings" in (kid.from_parent or "")
 
 

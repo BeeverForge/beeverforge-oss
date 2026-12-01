@@ -95,6 +95,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
 )
+from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
     from beeverforge.runtime.boxed_job import BoxConfig
@@ -1229,11 +1230,30 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     if manifest.e2e_workflow and manifest.e2e_label.lower() in ticket.labels:
         return degrade("e2e ticket")
 
+    # THE CHECKOUT THE CONTEXT IS READ FROM, whether or not the sizer may explore it (#82, its
+    # review): the job resolves its profile and reads its documents from the synced checkout, so
+    # the sizer does too. `project.repo_path` is the registry's value, which on a worker is not a
+    # checkout (above) — a profile the project keeps in its repository was not found there.
+    checkout = repo_path
     if not manifest.preflight.code_check:
         repo_path = None  # text-only judgment — the sizer gets no checkout to explore
 
     try:
-        ctx = build_context(manifest, repo_path or Path(project.repo_path), ticket)
+        # THE JOB'S OWN CONTEXT (#82): the project's profile, resolved the way the job resolves
+        # it, so a baseline it waives never reaches the sizer; and the operator root where THE
+        # SIZER'S OWN BOX opens the operator directory — the box this pass runs in, asked as the
+        # job asks its own (`guidelines_root`), so a document the budget leaves out is named at a
+        # path the sizer can open (ADR-0056). Judging stays INVEST-only — this changes what the
+        # sizer reads, not how it judges.
+        from beeverforge.orchestrator import operator_guidelines
+        from beeverforge.policy.profiles import resolve_profile
+
+        sandbox = judging_worktree(
+            project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
+        ctx = build_context(manifest, checkout, ticket,
+                            profile=resolve_profile(manifest.profile, project_dir=checkout),
+                            operator_root=operator_guidelines.guidelines_root(
+                                sandbox, operator_guidelines.gather()))
         # Sizing is INVEST-only (owner decision): judge conceptual cohesion — one outcome or
         # several — NOT a file-count budget. So we give the sizer the repo to understand the
         # change, but no numeric budget to tally against.
@@ -1251,8 +1271,6 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # "no code checkout was provided" and its tools are read-only Read/Grep/Glob anyway.
         ws = Workspace(path=repo_path or Path(tempfile.gettempdir()), branch=manifest.base_branch,
                        base_branch=manifest.base_branch)
-        sandbox = judging_worktree(
-            project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
         res = agent.size(sandbox=sandbox, workspace=ws, context=ctx)
         if not res.ok and res.pause_reason:
             return degrade(f"agent paused: {res.pause_reason}")
@@ -1344,7 +1362,8 @@ def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
 
 def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
                 carried: tuple[str, list[tuple[str, str]]] = ("", []),
-                limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "") -> str:
+                limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "",
+                front: dict | None = None, after: list[str] | None = None) -> str:
     # The LLM's specific framing moves to the body (the title is deterministic) so the card
     # still shows WHAT this child covers — as a Focus line, plus the full objective/criteria.
     #
@@ -1361,6 +1380,33 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
     # cut: when it leaves no room for the header and the cut line, nothing is carried and the
     # body is the one written before this change — and if it alone exceeds the limit, the create
     # fails as it did then.
+    #
+    # …AND ITS FRONT MATTER (#62). `parse_ticket_body` reads `base_branch`, `belongs_to`,
+    # `depends_on` and `relevant_docs` from the fence, so a child written without one ran on the
+    # default branch, outside its epic, without what the parent waited for. `front` is the parent's
+    # fence, written as it was (any other key too) ahead of everything; the fence is not part of
+    # the budget the carried block is cut to, so it is counted out of `limit` first (never below
+    # zero: a fence that fills the limit leaves the carried block no room, and it is not carried).
+    # `after` is the split's own ordering — the earlier children — MERGED into the parent's
+    # `depends_on`, never replacing it.
+    fence = ""
+    if front:
+        front = dict(front)
+        theirs = front.get("depends_on") or []
+        # ONE REF WRITTEN BARE (`depends_on: '#7'`) IS ONE REF, never its characters.
+        theirs = [theirs] if isinstance(theirs, str) else list(theirs)
+        waits = [*theirs, *(after or [])]
+        if waits:
+            front["depends_on"] = list(dict.fromkeys(waits))
+        fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
+        limit = max(limit - len(fence), 0)
+    return fence + _child_sections(child, parent_ref, order, total, carried=carried, limit=limit,
+                                   parent_url=parent_url, title=title)
+
+
+def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
+                    carried: tuple[str, list[tuple[str, str]]], limit: int, parent_url: str,
+                    title: str) -> str:
     from beeverforge.adapters.tracker.parse import FROM_THE_PARENT
 
     focus = str(child.get("title", "")).strip()
@@ -1588,9 +1634,10 @@ def _do_split(inp: SplitInput) -> str:
     # WHAT EACH CHILD CARRIES OF ITS PARENT (#624), read once: the sections its author wrote beside
     # the objective and the criteria the sizer rewrote, the tracker's own body limit, and the link
     # a cut line points at. `raw == ""` (a double that does not fill it) carries nothing.
-    from beeverforge.adapters.tracker.parse import carried_sections
+    from beeverforge.adapters.tracker.parse import carried_sections, front_matter_of
 
     carried = carried_sections(getattr(parent, "raw", "") or "")
+    front = front_matter_of(getattr(parent, "raw", "") or "")
     limit = getattr(tracker, "body_limit", None) or CARD_BODY_LIMIT
     try:
         parent_url = tracker.ticket_url(parent_ref) or ""
@@ -1638,7 +1685,8 @@ def _do_split(inp: SplitInput) -> str:
         title = _child_title(parent.title, i, parent_ref)
         ref = tracker.find_ticket(title=title) or tracker.create_ticket(
             title=title, body=_child_body(child, parent_ref, i + 1, n, carried=carried,
-                                          limit=limit, parent_url=parent_url, title=title))
+                                          limit=limit, parent_url=parent_url, title=title,
+                                          front=front, after=list(refs)))
         refs.append(ref)
         _link_safe(tracker, parent_ref, ref)  # native parent→child (traceability + decision idem)
         queued = False
@@ -2349,6 +2397,32 @@ async def check_pr_status(inp: MergeCheckInput) -> str:
 
     forge = _forge_for(ProjectRegistry().get(inp.project))
     return await asyncio.to_thread(lambda: forge.pr_status(pr=inp.pr_url))
+
+
+@activity.defn
+async def pr_ended_by(inp: MergeCheckInput) -> dict:
+    """Read-only: who merged (or closed) the pull request, as its forge names them, and whether
+    that is the factory's own account (#766) — `{"who": "", "by_the_factory": None}` when the forge
+    cannot say. It names the person in the note a job leaves when its pull request was merged or
+    closed while it waited; a forge row without the read, or one that fails, leaves the note
+    without a name and never fails the ending.
+
+    THE FACTORY'S OWN MERGE IS NOT "OUTSIDE THE JOB" (review of #834): an auto-merge armed earlier
+    lands under the factory's account. Whether `who` is that account is known only where the
+    deployment names its bot's login (`BEEVERFORGE_BOT_LOGIN`); elsewhere it is `None`, and the
+    note says neither."""
+    from beeverforge.credentials import bot_identity
+
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    ask = getattr(forge, "pr_ended_by", None)
+    who = ""
+    if callable(ask):
+        try:
+            who = str(await asyncio.to_thread(lambda: ask(pr=inp.pr_url)) or "").strip()
+        except Exception as exc:  # noqa: BLE001 — a name is a courtesy, never the ending's condition
+            activity.logger.info("who ended %s is not known: %s", inp.pr_url, str(exc)[:160])
+    login = str(bot_identity().login or "").strip().lower()
+    return {"who": who, "by_the_factory": (who.lower() == login) if who and login else None}
 
 
 @activity.defn
@@ -5253,7 +5327,12 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     from beeverforge.adapters.forge.registry import clone_url_for
     from beeverforge.credentials import deployment_forge_token, forge_token_for
     from beeverforge.knowledge import build_bundle, write_bundle
-    from beeverforge.knowledge.bundle import BUNDLE_DIRNAME, MANIFEST_FILE, MODULES_FILE
+    from beeverforge.knowledge.bundle import (
+        BUNDLE_DIRNAME,
+        MANIFEST_FILE,
+        MODULES_FILE,
+        BundleOverCeiling,
+    )
     from beeverforge.knowledge.pipeline import (
         discard_fetched_bundle,
         fetch_published_bundle,
@@ -5344,7 +5423,13 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         commit = head.stdout.strip() if head.returncode == 0 else ""
         now = datetime.now(UTC).isoformat()
         bundle = build_bundle(Path(repo_path), commit=commit, generated_at=now)
-        map_changed = write_bundle(bundle, Path(repo_path)) is not None
+        try:
+            map_changed = write_bundle(bundle, Path(repo_path)) is not None
+        except BundleOverCeiling as exc:
+            # A map its own readers would refuse is not published: the one before it stays live,
+            # so this round counts it as unchanged (#543), said once, where the size is known.
+            activity.logger.warning("knowledge refresh for %s: %s", inp.project, exc)
+            map_changed = False
         # THE CONCEPTS MOVE WITH THE CODE (ADR-0045; `onboarding/renew.py`). The map above is
         # regenerated for free; a concept that the checker shows no longer matches this checkout is
         # re-authored here, under the project's budget, with the backfill's own harness — and the

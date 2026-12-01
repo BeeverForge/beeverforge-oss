@@ -33,6 +33,12 @@ single-slot floor for two weeks on a PR that will never land.
 (`check_pr_status`, forge `pr_status`). A `closed` PR → `ON_HOLD` **at once** ("closed without
 merging — needs a human"). Applies to both the CI-watch loop and the promotion wait.
 
+**Amended 2026-12-01 (#766):** in the CI-watch loop a close now ENDS the job — settled as
+skipped, with a note naming the pull request — instead of parking it: the close is a person's
+decision, and the park held the lane for somebody to make it again. A pull request merged or
+closed while the job waited is read before its next pass, and ends it the same way (a merge as
+delivered). The promotion wait still hands a close back as `ON_HOLD`.
+
 ### 2. Adaptive merge-watch poll backoff — NOT `continue_as_new`
 
 At the 2-minute poll, a human-gated PR that sits for days accrues ~11.6k Temporal **history

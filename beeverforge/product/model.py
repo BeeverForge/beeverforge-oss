@@ -752,8 +752,10 @@ def _one_member(model: ProductModel, member, reads: dict, loops_seen=None) -> No
 # ── the reads, each the one the panel makes ────────────────────────────────────────────────────
 
 def _board_of(member, model: ProductModel) -> dict:
-    """The WHOLE board (`read_board(limit=0)`: no window) with the columns the board declares —
-    the panel's `/api/board/{project}` reads the same two ports — and each card's requester."""
+    """The WHOLE board (`read_board(limit=0)`: no window) with the columns the board declares, the
+    stage of each and the columns work is picked up from and waits in — the panel's
+    `/api/board/{project}` reads the same two ports and asks the same `column_view` (#229) — and
+    each card's requester."""
     from beeverforge.product.board import read_board
 
     tickets, error = read_board(member, limit=0)
@@ -767,6 +769,7 @@ def _board_of(member, model: ProductModel) -> dict:
     out["cards"] = [_card(member, t) for t in tickets]
     try:
         from beeverforge.adapters.board import build_board
+        from beeverforge.adapters.board.base import column_view
         from beeverforge.credentials import deployment_tracker_token, tracker_token_for
 
         made = build_board(member, token=tracker_token_for(member)
@@ -775,6 +778,7 @@ def _board_of(member, model: ProductModel) -> dict:
             out["board"] = False
         else:
             out["columns"] = made.column_names()
+            out.update(column_view(member, made, out["columns"]))
     except Exception as exc:  # noqa: BLE001 — the column names are one line of the board
         log.info("[%s] the read model could not read the board's columns (%s)", member.name, exc)
     if out["board"] and out["columns"] is None:
@@ -1431,7 +1435,8 @@ def _render_board(model: ProductModel, names: Names) -> str:
             lines += ["- board: yes",
                       "- columns: " + (" · ".join(columns) if columns
                                        else "(could not be read)" if columns is None
-                                       else "(none)"), ""]
+                                       else "(none)"),
+                      *_stage_lines(board), ""]
         by_column: dict[str, list] = {}
         for card in sorted(cards, key=lambda c: _ref_key(c["ref"])):
             by_column.setdefault(card.get("column") or "(no column)", []).append(card)
@@ -1440,6 +1445,20 @@ def _render_board(model: ProductModel, names: Names) -> str:
             lines += [_board_line(card, names) for card in in_column]
             lines.append("")
     return "\n".join(lines) + "\n"
+
+
+def _stage_lines(board: dict) -> list[str]:
+    """Which stage each column is, and where work is picked up and waits, as the panel's board read
+    answers it (#229). Nothing for a board whose columns could not be read."""
+    lines = []
+    stages = [f"{name} = {key or 'no stage'}" for name, key
+              in zip(board.get("columns") or [], board.get("column_keys") or [], strict=False)]
+    if stages:
+        lines.append("- stages: " + " · ".join(stages))
+    for label, key in (("pickup column", "pickup_column"), ("backlog column", "backlog_column")):
+        if board.get(key):
+            lines.append(f"- {label}: {board[key]}")
+    return lines
 
 
 def _board_line(card: dict, names: Names) -> str:

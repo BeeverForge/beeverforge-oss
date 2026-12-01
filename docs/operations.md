@@ -62,7 +62,10 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
    until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so).
 4. **IMPLEMENTING** — the **executor** role runs *inside* the sandbox, on whichever harness
    this project declares, and edits code.
-5. commit — the orchestrator commits the agent's work on the branch.
+5. commit — the orchestrator commits the agent's work on the branch. New, untracked binaries
+   and archives at the repository root (`*.whl`, `*.tar.gz`, `*.zip`, executables) that the card
+   does not name are left out of the commit, stay in the worktree, and are listed in the job's
+   journal and the pull request.
 6. **VALIDATING** — the platform (not the agent) runs the manifest's validation
    commands in the sandbox and reads exit codes. Touched components come from the
    real diff.
@@ -388,7 +391,8 @@ No acceptance criteria → the SPEC_VALIDATION gate bounces it to refinement.
   against another base instead (#354). Absent, the manifest's `base_branch` is used.
 - **`depends_on`** is parsed and **not enforced**: nothing orders or holds a ticket by it yet
   (ADR-0010). Stack the work with `base_branch`, and move the next card when its predecessor
-  merges.
+  merges. One ref may be written bare (`depends_on: "#7"`) or as a list; any other shape (a bare
+  number, a mapping) is read as no dependency, with a warning naming the card.
 
 A criterion can also be a Gherkin scenario, and **one scenario is one criterion**, which reaches
 the agent and the reviewer whole. Its steps can be plain lines or one `- ` per step, in English
@@ -446,7 +450,7 @@ Put your root certificate in `docker/extra-ca/` and build normally:
 
 ```bash
 cp /path/to/your-corporate-root.crt docker/extra-ca/
-docker compose --env-file .env.compose up -d --build
+docker compose --env-file .env.compose --profile build up -d --build
 ```
 
 Every image that fetches copies what it finds there into the system trust store and points `npm`
@@ -486,8 +490,17 @@ The compose stack runs the durable engine, its database, the worker and the pane
 own container:
 
 ```bash
-docker compose --env-file .env.compose up -d --build
+docker compose --env-file .env.compose --profile build up -d --build
 ```
+
+The worker and the panel run as root there, so where a local-forge project's repository belongs to
+another user, the box's clone, the repository cache, the job's push and the local forge's git run
+as that owner inside it, and a repository that cannot be reached that way is refused with the
+cause and the remedy.
+
+`project init` reads the branch a checkout is on as the checkout's owner, leaves the manifest and
+any directory it makes for it to that owner, and reports a read that is refused as a failed
+manifest step with the reason, instead of writing `main`.
 
 Where the durable engine already runs somewhere else (a hosted Temporal namespace, or one your
 platform team operates), the published `beeverforge-worker` image runs the worker **and** the

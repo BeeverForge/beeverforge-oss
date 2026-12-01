@@ -208,7 +208,7 @@ def _quiet_records(monkeypatch):
 
 
 def _yes(project, module, key="C1"):
-    waiting = pending_for(key)      # the staged object itself: `consume` compares identity
+    waiting = pending_for(key, project=project)  # the staged object itself: `consume` compares identity
     assert waiting is not None, "nothing is staged"
     return pc_confirm.confirm(project, key=key, entry=waiting, module=module, user="UADM",
                               lang="pt-BR")
@@ -221,7 +221,7 @@ def test_a_yes_on_the_draft_writes_opens_the_card_and_stages_the_second_yes():
     said = _yes(project, module)
 
     assert "escrevi" in said and "o cartão #41" in said and "sem aceite" in said, said
-    staged = pending_for("C1")
+    staged = pending_for("C1", project=project)
     assert staged and staged["kind"] == "accept" and staged["number"] == 7
     assert staged["cards"] == ["#41"] and staged["asked_by"] == "<@UADM>"
 
@@ -237,7 +237,7 @@ def test_the_second_yes_accepts_and_stamps_the_cards_and_does_not_break_down_aga
     assert module.stamped and module.stamped[0][1] == ["#41", "#42"]
     assert module.stamped[0][2] == "UADM" and module.stamped[0][3] == "UADM"
     assert module.broke_down == [], "the cards exist — breaking the requirement down again"
-    assert pending_for("C1") is None, "the conversation is still waiting on something"
+    assert pending_for("C1", project=project) is None, "the conversation is still waiting on something"
 
 
 def test_an_acceptance_with_no_cards_still_breaks_the_requirement_down(monkeypatch):
@@ -267,4 +267,4 @@ def test_a_card_that_could_not_be_opened_costs_neither_the_write_nor_the_answer(
     said = _yes(project, module)
 
     assert "escrevi" in said and "cartão" not in said
-    assert pending_for("C1") is None, "a second yes was staged for a card that does not exist"
+    assert pending_for("C1", project=project) is None, "a second yes was staged for a card that does not exist"

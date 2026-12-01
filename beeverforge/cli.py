@@ -818,7 +818,7 @@ def init_deployment(
         answer they were about to give would not have touched. The rule is right; the moment was
         wrong (measured 2026-09-11, on the first command of a demonstration)."""
         if where.exists() and not force:
-            typer.echo(f"✗ {where} already exists — re-run with --force to rewrite it from "
+            typer.echo(f"✗ {_shown(where)} already exists — re-run with --force to rewrite it from "
                        f"your answers, keeping every value it holds (or --out <path> to write "
                        f"somewhere else). Nothing was changed.")
             raise typer.Exit(2)
@@ -931,7 +931,7 @@ def init_deployment(
         try:
             previous = dest.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            typer.echo(f"✗ could not read {dest} to keep the values it holds "
+            typer.echo(f"✗ could not read {_shown(dest)} to keep the values it holds "
                        f"({getattr(exc, 'strerror', None) or exc}), so it was not rewritten — "
                        f"fix its permissions, or move it aside and re-run. Nothing was changed.")
             raise typer.Exit(2) from None
@@ -973,9 +973,9 @@ def init_deployment(
     written = row_value(text, "BEEVERFORGE_WORK_DIR")
     if written is not None and written != work_dir:
         if not written.startswith("/") or "~" in written:
-            typer.echo(f"✗ {dest} sets BEEVERFORGE_WORK_DIR={written}, which compose cannot bind: "
-                       f"it must be an absolute path with no `~`. Make it one, or empty the line "
-                       f"to have it chosen again, and re-run. Nothing was changed.")
+            typer.echo(f"✗ {_shown(dest)} sets BEEVERFORGE_WORK_DIR={written}, which compose "
+                       f"cannot bind: it must be an absolute path with no `~`. Make it one, or "
+                       f"empty the line to have it chosen again, and re-run. Nothing was changed.")
             raise typer.Exit(2)
         work_dir = written
 
@@ -993,7 +993,7 @@ def init_deployment(
         # the half a person cannot guess.
         typer.echo(f"✗ could not create the job workspace directory {work_dir} "
                    f"({exc.strerror or exc}) — make it yourself and re-run, or point "
-                   f"BEEVERFORGE_WORK_DIR in {dest} at a directory you own")
+                   f"BEEVERFORGE_WORK_DIR in {_shown(dest)} at a directory you own")
         raise typer.Exit(2) from None
 
     # A ROW KEPT FROM THE PREVIOUS FILE WAS NOT FILLED NOW, AND IS NO LONGER TO DO: both lists name
@@ -1007,7 +1007,7 @@ def init_deployment(
     # shared machine does not.
     os.chmod(dest, stat.S_IRUSR | stat.S_IWUSR)
 
-    typer.echo(f"✓ wrote {dest} (0600)")
+    typer.echo(f"✓ wrote {_shown(dest)} (0600)")
     if kept:
         # NAMES, NEVER VALUES, for the reason below.
         typer.echo(f"  kept from the file it replaced: {', '.join(kept)}")
@@ -1033,7 +1033,50 @@ def init_deployment(
                    f"({dest} is read by all three.)")
     else:
         build = " --build" if _builds_from_this_checkout(Path.cwd()) else ""
-        typer.echo(f"\nthen: `docker compose --env-file {_named_as_passed(out)} up -d{build}`")
+        typer.echo(f"\nthen: {_where_to_start(out, build)}")
+
+
+#: Where `install.sh` and the README mount the installation's directory INSIDE the CLI container.
+_CONTAINER_MOUNT = "/out"
+
+
+def _shown(path: Path) -> str:
+    """A file `init` wrote or refused, as the person reading it knows it (#56).
+
+    Under the container's mount point the path means nothing on their machine: with
+    `BEEVERFORGE_HOST_DIR` (an ENVIRONMENT VARIABLE the installer sets, never an option — an older
+    CLI image ignores an unknown variable and refuses an unknown option) it is the same relative
+    path under that directory; without it, relative to the directory they mounted. DISPLAY ONLY:
+    the file is written to `path`."""
+    import os
+
+    try:
+        relative = path.relative_to(_CONTAINER_MOUNT).as_posix()
+    except ValueError:
+        return str(path)
+    host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()
+    if host:
+        return f"{host.rstrip('/')}/{relative}"
+    return f"./{relative} in the directory you mounted"
+
+
+def _where_to_start(out: str, build: str) -> str:
+    """The closing line's command, named where the person can run it (#56, and its comment of
+    2026-10-18): a file under the container's mount point is in the directory they mounted
+    (`BEEVERFORGE_HOST_DIR` when the run says which), and compose is run there with the file's
+    path relative to it, whatever the container's working directory was (`-w /` named it
+    `out/.env.compose`). Any other path is named as before (`_named_as_passed`)."""
+    import os
+
+    # A BUILD IS A CHECKOUT'S, AND THE BOX IMAGES SIT BEHIND THE `build` PROFILE (ADR-0043, #58).
+    profile = " --profile build" if build else ""
+    try:
+        relative = Path(out).relative_to(_CONTAINER_MOUNT).as_posix()
+    except ValueError:
+        return f"`docker compose --env-file {_named_as_passed(out)}{profile} up -d{build}`"
+    host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()
+    where = (host.rstrip("/") or "/") if host else "the directory you mounted"
+    return f"in {where}, `docker compose --env-file {relative}{profile} up -d{build}`"
 
 
 def _named_as_passed(out: str) -> str:
@@ -2346,6 +2389,15 @@ def explain_cmd(
         raise typer.Exit(1) from None
 
 
+# HOW A PERSON REPLACES THE STACK (#57). `doctor` runs inside the worker's container and cannot tell
+# an installation from published images (no `docker/`, so `--build` builds nothing) from a checkout,
+# so it names both and says whose each is (ADR-0043 decision 2).
+_REPLACE_THE_STACK = (
+    "for an installation from published images, `docker compose --env-file .env.compose pull` "
+    "then `docker compose --env-file .env.compose up -d`; for a checkout, to rebuild from its own "
+    "source, `docker compose --env-file .env.compose --profile build up -d --build`")
+
+
 @app.command("doctor")
 def doctor_cmd(
     name: str,
@@ -2403,8 +2455,8 @@ def doctor_cmd(
             raise typer.Exit(1)
         return
     if code:
-        typer.echo(f"· this worker runs build {code}, from {built} — `docker compose "
-                   f"--env-file .env.compose up -d --build` is what replaces it after a pull")
+        typer.echo(f"· this worker runs build {code}, from {built} — what replaces it is "
+                   f"{_REPLACE_THE_STACK}")
         # AND WHETHER THE OTHER HALVES AGREE (#135). This command runs INSIDE the worker, so
         # everything above is the worker's opinion of itself — which is exactly what was true on
         # 2026-08-17, when the worker was two minutes old, the panel was twenty-eight hours old,
@@ -2414,7 +2466,7 @@ def doctor_cmd(
 
         for role, (stamp, when) in sorted(namespace.build_disagreement(WORKER_ROLE).items()):
             typer.echo(f"· WARNING the {role} runs a DIFFERENT build: {stamp}, from {when}. "
-                       f"Rebuild both — `up -d --build` with no service name after it.")
+                       f"Replace both, with no service name after it: {_REPLACE_THE_STACK}")
         typer.echo("")
     # WHERE PROJECT-LESS SPEECH GOES, as one line — because its absence was silent (2026-08-26:
     # a fallback row's two variables set, no declaration, `NullNotifier` built and nothing in
@@ -4686,6 +4738,26 @@ def product_requirements_cmd(
         raise typer.Exit(1)
 
 
+def _echo_under_a_pending_row(row: dict) -> None:
+    """The line `product pending` prints under a row — none when it has nothing to say.
+
+    THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed: it
+    identifies the proposal that was SHOWN, and a reply naming a position in this list would land
+    on its replacement. A PARKED CARD CARRIES NONE (#482): it is answered on the card, so the line
+    under it is what the stop means, never an empty token."""
+    under = row.get("token") or row.get("means") or ""
+    if under:
+        typer.echo(f"             {under}")
+
+
+def _without_its_ref(text: str, ref: str) -> str:
+    """A pending row's text without the card's ref it opens with — the ref has its own column, and
+    a parked card's line says "#7 needs you: …" (#482), which printed `#7  #7 needs you`."""
+    if ref and text.startswith(ref) and text[len(ref):len(ref) + 1] in (" ", ":"):
+        return text[len(ref):].lstrip(" :")
+    return text
+
+
 @product_app.command("pending")
 def product_pending_cmd(
     name: str = typer.Argument(..., help="A registered project"),
@@ -4699,12 +4771,12 @@ def product_pending_cmd(
     typer.echo(outcome.message if outcome.ok else f"{outcome.code}: {outcome.message}")
     for row in (outcome.data.get("pending") or []):
         number = row.get("number")
-        typer.echo(f"  {row.get('kind',''):<10} {('#' + str(number)) if number else '':<7} "
-                   f"{row.get('text','')}")
-        # THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed:
-        # it identifies the proposal that was SHOWN, and a reply naming a position in this list
-        # would land on its replacement.
-        typer.echo(f"             {row.get('token','')}")
+        ref = f"#{number}" if number else ""
+        # A ROW'S LINES SIT UNDER THE ROW (#825), at the token's indentation: printed at column 0,
+        # its criteria read as if they belonged to no row
+        text = str(row.get("text", "")).replace("\n", "\n             ")
+        typer.echo(f"  {row.get('kind',''):<10} {ref:<7} {_without_its_ref(text, ref)}")
+        _echo_under_a_pending_row(row)
     if not outcome.ok:
         raise typer.Exit(1)
 

@@ -84,6 +84,8 @@ SAYS = {
         "not_yours", ref="7", language=lang, approvers=who),
     "_SAID_RIGHT_ROOM": lambda lang, who: voice.requester_said_right(
         ref="7", told=False, language=lang, approvers=who),
+    "_PARKED_SAID": lambda lang, who: voice.parked_said("not_yours", ref="7", language=lang,
+                                                        approvers=who),
 }
 
 

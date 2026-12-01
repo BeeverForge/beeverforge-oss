@@ -84,6 +84,25 @@ commitment.
 | *"I tried it — the button is still under the menu"*, about a change waiting on you | another pass, with the card's criteria as the bar it must meet — drafted from the conversation | corrects the card's criteria (the old ones kept in a comment) and sends one more pass on the same change. Confirmed by the person who asked for the card, needing no `admins` entry; the same act is **Send back for another pass** on the card. Past the project's `adjust_passes`, it says a person decides now, and sends nothing (#448) |
 | *"That's it — it works the way I asked"*, about a change waiting on you | your yes, recorded against the version you tried in its preview | records who accepted which head (`card_accepted` in the metrics store) and notes it on the card; the person merging sees it. Under `merge_policy: auto` with `preview.required`, when the look is all that holds the merge, it gives the gate its merge. Refused by name when nothing was tried or the change moved since; the same act is **This is it — accept** on the card (#448) |
 
+**A breakdown sizes every card before it files it.** Before drafting, the breakdown reads, from
+the checkout mounted for the turn (`beeverforge/product/sizing.py`), what each source repository
+declares, and hands it to the role as facts:
+
+- its ADR index (number, title, status, path), from the records its manifest's `docs.constraints`
+  names — the ones the job's executor is held to — or, when nothing is declared, from the usual ADR
+  directories;
+- its conventions, the files `docs.guidelines` and each component's `guidelines` name, at most 6
+  files of 1500 characters each, the rest named by path;
+- the gates its manifest declares. The project's own source is read where the registry says its
+  manifest lives (`manifest_path`), validated as a job validates it; every other source is read at
+  `.beeverforge/project.yaml`.
+
+The prompt then sizes every card as one change that can pass every declared gate, split along the
+ADRs' boundaries, with a new dependency that needs cross-language tests on its own card, and UI and
+backend split when both are large. When a repository's ADRs, conventions or manifest could not be
+read, the prompt says so and why, and the breakdown goes on without them; a declared ADR path that
+finds nothing is said as "could not be shown", never as "no ADRs".
+
 ### What it never does
 
 - **Write code, or opine on implementation.** Not its role, and the prompt says so.

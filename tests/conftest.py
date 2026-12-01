@@ -347,9 +347,26 @@ def _git_asks_this_suite_who_it_is() -> object:
     patch = pytest.MonkeyPatch()
     patch.setenv("GIT_CONFIG_GLOBAL", str(config))
     patch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    forget_the_runners_git_config(patch)
     yield
     patch.undo()
     shutil.rmtree(config.parent, ignore_errors=True)
+
+
+def forget_the_runners_git_config(patch) -> None:
+    """Remove the git configuration the RUNNER's environment carries (#748): `GIT_CONFIG_COUNT`,
+    every `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, and `GIT_CONFIG_PARAMETERS` — never only
+    the count set to `0` with the keys and values left behind.
+
+    WHY IN THE SUITE AND NOT THE CODE. The platform's own (unswitched) git inherits the deployment's
+    environment-set configuration on purpose (`repo_cache._credential_env` keeps the entries a
+    deployment set through `GIT_CONFIG_COUNT`). A runner that marks its directories safe that way
+    — a container setting `safe.directory` through `GIT_CONFIG_KEY_<n>` — must not be read as the
+    platform adding it: `test_no_changed_call_passes_safe_directory` failed 4 of 16 there."""
+    for name in list(os.environ):
+        if name in ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS") or name.startswith(
+                ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            patch.delenv(name, raising=False)
 
 
 #: A CACHE ROOT PER WORKER (#185). `RepoCache()` built with no root asks `default_root()`, whose
@@ -385,6 +402,22 @@ def _the_suite_never_reads_the_operators_registry(monkeypatch, tmp_path_factory)
     names its own registry still wins, because it sets the variable after this runs."""
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(
         tmp_path_factory.getbasetemp() / "registries" / f"{uuid.uuid4().hex}.yaml"))
+
+
+@pytest.fixture(autouse=True)
+def _the_streams_box_memo_starts_empty() -> None:
+    """The panel stream's box-health memo (`api.app._box_memo`, #86) is module state: a stream test
+    that ticks leaves a project's verdict behind for a minute of the next test's fake clock, and
+    under random order that test is served a box it never read. Emptied before and after each."""
+    import sys
+
+    app = sys.modules.get("beeverforge.api.app")
+    if app is not None:
+        app._box_memo.clear()
+    yield
+    app = sys.modules.get("beeverforge.api.app")
+    if app is not None:
+        app._box_memo.clear()
 
 
 @pytest.fixture(autouse=True)

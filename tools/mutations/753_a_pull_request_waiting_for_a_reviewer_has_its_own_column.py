@@ -278,8 +278,9 @@ MUTATIONS = [
 
     # ── 6. the panel ────────────────────────────────────────────────────────────────────────────
     ("the panel gives Needs Review no tone and no note", PANEL,
+     # re-pinned for #229: the row carries its stage key
      '  {name:"Needs Review", tone:"queued", note:"a pull request waiting on a person'
-     ' — the factory\'s review may have rejected it"},\n',
+     ' — the factory\'s review may have rejected it", key:"needs_review"},\n',
      "",
      "tests/test_the_panel_says_what_every_platform_column_means.py"),
 

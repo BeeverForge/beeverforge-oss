@@ -11,8 +11,9 @@ MUTATIONS = [
     # ── the verb has to survive every hop ───────────────────────────────────────────────────────
     ("the signal drops the answer, so every surface reports success and nothing happens",
      "beeverforge/runtime/temporal/workflow.py",
-     '        if answer in ("merge", "adjust", "address", "discard", "review"):',
-     '        if answer in ("merge", "adjust", "address", "discard"):'),
+     # RE-PINNED (#746): the handler's test moved into `JobWorkflow._hears`.
+     '            return answer in ("merge", "adjust", "address", "discard", "review")',
+     '            return answer in ("merge", "adjust", "address", "discard")'),
 
     ("the client side refuses the verb its own workflow accepts",
      "beeverforge/runtime/temporal/view.py",
@@ -49,7 +50,8 @@ MUTATIONS = [
      "            self._set_state(ticket, JobState.REVIEWING)\n"
      "            review = self._review(\n"
      "                sandbox=self.sandbox, workspace=ws,\n"
-     "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[]),\n"
+     "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],\n"
+     "                                         constraints=self._review_constraints(ticket, diff, [])),\n"
      "            )\n"
      "            self._count_review(review)",
      "            self._set_state(ticket, JobState.REVIEWING)\n"
@@ -57,7 +59,8 @@ MUTATIONS = [
      "                              context=self._build_context(ticket, ws), failure_log='')\n"
      "            review = self._review(\n"
      "                sandbox=self.sandbox, workspace=ws,\n"
-     "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[]),\n"
+     "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],\n"
+     "                                         constraints=self._review_constraints(ticket, diff, [])),\n"
      "            )\n"
      "            self._count_review(review)"),
 
@@ -108,9 +111,10 @@ MUTATIONS = [
 
     # ── the surfaces ────────────────────────────────────────────────────────────────────────────
     ("the API publishes the option on every gate, including where it would be refused",
-     "beeverforge/api/app.py",
-     '            if act.get("can_review"):',
-     "            if True:"),
+     # re-pinned for #783: the offer is `floor.ladder.answers_offered`'s
+     "beeverforge/floor/ladder.py",
+     '    if act.get("can_review"):',
+     "    if True:"),
 
     ("the panel goes back to keeping its own list of what a gate accepts",
      "beeverforge/api/panel.html",

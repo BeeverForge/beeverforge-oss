@@ -53,6 +53,13 @@ ACCEPTANCE = "acceptance"
 #: would ever be chased about it. Its own kind is what keeps it out of that rule.
 DECISION = "decision"
 
+#: HOW A DECISION ENDS (#687). `REPLIED`: the person wrote again, which stops the reminder and says
+#: nothing about what was decided — a change of subject, "I do not know". `ANSWERED`: an answer was
+#: WRITTEN DOWN (a requirement's decision row, an accepted requirement, a fact), and the row's
+#: context names where in `ANSWERED_IN`. Rows closed on a reply before this were written `answered`
+#: with no place; the reader (`decision_ended`) reads them as replied and nothing is rewritten.
+REPLIED, ANSWERED, ANSWERED_IN = "replied", "answered", "answered_in"
+
 #: A question the BACKFILL asks about a codebase — a module nothing describes, a stack the map
 #: cannot read, a directory the walk could not open (`onboarding/questions.py`). Its closing
 #: observation is a LATER SURVEY that no longer earns it: the module now has a description, the
@@ -133,6 +140,19 @@ class Loop:
         return self.state in (OPEN, CHASED)
 
 
+def decision_ended(loop: Loop) -> str:
+    """`"open"`, `"replied"` or `"answered"` — how a decision loop stands, as it may be SHOWN.
+
+    `answered` only when the row says where the answer was written; an `answered` outcome with no
+    place is a reply-close from before #687 and reads as replied, as does any other closing. The
+    stored row is never changed: this is the reading."""
+    if loop.waiting:
+        return OPEN
+    if loop.outcome == ANSWERED and (loop.context or {}).get(ANSWERED_IN):
+        return ANSWERED
+    return REPLIED
+
+
 def open_loop(kind: str, subject: str, *, owner: str, ts: str, about: str = "",
               context: dict[str, str] | None = None) -> Loop:
     """Record that something is now expected back. Always `OPEN` — an agent may never open a loop
@@ -146,9 +166,12 @@ def open_loop(kind: str, subject: str, *, owner: str, ts: str, about: str = "",
 def fold(rows: list[Loop]) -> list[Loop]:
     """One entry per loop, carrying its latest known state.
 
-    Rows arrive from a scan in no guaranteed order, so this must be order-independent in the one way
-    that matters: a stale `OPEN` can never un-close a loop. Everything else takes the last write,
-    which is how a chase updates a row it does not resolve."""
+    Rows arrive from a scan in no guaranteed order, so this must be order-independent in the two
+    ways that matter: a stale `OPEN` can never un-close a loop, and a DECISION whose answer was
+    written down (`decision_ended` reads it ANSWERED) is never replaced by a closed row that does
+    not read so — the `replied` close it follows, read after it, would otherwise make the question
+    look unsettled and a later conversation ask it again (#814). Everything else takes the last
+    write, which is how a chase updates a row it does not resolve."""
     latest: dict[tuple, Loop] = {}
     order: list[tuple] = []
     for row in rows:
@@ -157,10 +180,22 @@ def fold(rows: list[Loop]) -> list[Loop]:
             order.append(key)
             latest[key] = row
             continue
-        if latest[key].state == CLOSED and row.state != CLOSED:
-            continue  # a late `open` must never resurrect a settled loop
+        if _outlives(latest[key], row):
+            continue
         latest[key] = row
     return [latest[k] for k in order]
+
+
+def _outlives(kept: Loop, row: Loop) -> bool:
+    """Whether the row `fold` already kept for a key stands against `row`, read after it — the
+    two order-independent rules of `fold`; otherwise the last write wins."""
+    if kept.state == CLOSED and row.state != CLOSED:
+        return True  # a late `open` must never resurrect a settled loop
+    if (kept.kind == DECISION
+            and decision_ended(kept) == ANSWERED
+            and decision_ended(row) != ANSWERED):
+        return True  # a written answer outlives a reply-close read after it (#814)
+    return False
 
 
 def waiting(rows: list[Loop], *, kind: str = "", owner: str = "") -> list[Loop]:
@@ -190,7 +225,13 @@ def close_by_observation(rows: list[Loop],
     newer outcome.
 
     Returns only the new rows. An already-closed loop produces nothing rather than a correction —
-    the store is append-only, and rewriting a settled outcome is the one thing it must not allow."""
+    the store is append-only, and rewriting a settled outcome is the one thing it must not allow.
+
+    THE ONE EXCEPTION: a written answer may follow a reply-close. A DECISION closed here as
+    `replied` is closed again, with the same key, as `answered` with `answered_in` when the answer
+    is written down (`ProductModule.close_decisions_written`, #813). Nothing is rewritten — it is a
+    second appended row — and `fold` keeps that answered row whatever order the two are read in
+    (#814)."""
     out: list[Loop] = []
     for loop in fold(rows):
         if not loop.waiting:

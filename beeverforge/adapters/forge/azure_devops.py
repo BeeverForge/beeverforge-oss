@@ -52,7 +52,7 @@ from beeverforge.adapters.forge.base import (
     ForgeAdapter,
     ReviewComment,
     ReviewEvent,
-    truncated_tail,
+    error_anchored_excerpt,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
 
@@ -1339,6 +1339,19 @@ class AzureReposForge(ForgeAdapter):
                         "treating it as open so the merge-watch keeps running", pr, raw)
         return "open"
 
+    def pr_ended_by(self, *, pr: str) -> str:
+        """Who completed or abandoned `pr`, by display name, or `""` while it is active or when
+        it cannot be read (#766). Not on the port: it only names the person in a job's note."""
+        try:
+            data = self._pr(pr)
+        except Exception as exc:  # noqa: BLE001 — a name is a courtesy; the ending waits on none
+            log.info("who ended PR %s is not known: %s", pr, str(exc)[:160])
+            return ""
+        if str(data.get("status") or "").lower() not in ("completed", "abandoned"):
+            return ""
+        who = data.get("closedBy") or {}
+        return str(who.get("displayName") or who.get("uniqueName") or "")
+
     def mergeable_state(self, *, pr: str) -> str:
         """The PR's mergeability in the sibling's vocabulary, so the merge-watch's self-heal reads
         the same words from either vendor.
@@ -1873,7 +1886,8 @@ class AzureReposForge(ForgeAdapter):
                     continue
                 chunks.append(f"### {record.get('name') or 'step'}\n" + "\n".join(
                     str(line) for line in lines))
-        return truncated_tail(_redact("\n".join(chunks)), max_chars)
+        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars,
+                                      heading=lambda line: line.startswith("### "))
 
     # ---- tags ---------------------------------------------------------------------------------
 
