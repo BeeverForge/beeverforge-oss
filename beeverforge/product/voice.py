@@ -27,7 +27,7 @@ from __future__ import annotations
 import logging
 import re
 
-from beeverforge.contracts.refs import ref_label
+from beeverforge.contracts.refs import canonical_ref, ref_label
 
 log = logging.getLogger("beeverforge.product.voice")
 
@@ -2866,10 +2866,27 @@ _QUEUE_ALONE = {
 }
 
 
+def _in_staged_order(proposal, numbers: list[str] | None) -> list:
+    """The items to list: the proposal's own, or ONE PER STAGED NUMBER in staged order (#475).
+
+    A staged number the proposal has no item for still gets a bare line, so no card the
+    confirmation queues can go missing from what the person reads."""
+    if numbers is None:
+        return list(proposal.items)
+    from beeverforge.product.queue import Proposed
+
+    items = {canonical_ref(i.ticket): i for i in proposal.items}
+    return [items.get(canonical_ref(n)) or Proposed(ticket=str(n)) for n in numbers]
+
+
 def queue_proposal(readiness, proposal, *, titles: dict[str, str] | None = None,
-                   language: str | None = None, agent_name: str = "") -> str:
+                   language: str | None = None, agent_name: str = "",
+                   numbers: list[str] | None = None) -> str:
     """The proposal, led by WHY it matters — an idle floor beside ready work is the one finding
-    here that costs something every hour it stays true."""
+    here that costs something every hour it stays true.
+
+    `numbers` IS THE STAGED ENTRY'S (#475): when given, the list names exactly the cards the
+    confirmation queues, in the order it queues them, each decorated from its proposal item."""
     titles = titles or {}
     sig = f"{agent_name.strip()}: " if agent_name.strip() else ""
 
@@ -2885,7 +2902,7 @@ def queue_proposal(readiness, proposal, *, titles: dict[str, str] | None = None,
     # see that three of its items are one deliverable — the care would be real in the JSON and
     # absent everywhere a person looks.
     shown = ""
-    for i, item in enumerate(proposal.items, 1):
+    for i, item in enumerate(_in_staged_order(proposal, numbers), 1):
         batch = item.batch.strip()
         if batch and batch != shown:
             lines.append(("" if i == 1 else "") + _pick(_QUEUE_BATCH, language).format(what=batch))

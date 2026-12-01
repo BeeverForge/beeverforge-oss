@@ -791,8 +791,10 @@ MUTATIONS = [
      '                               {"preamble": ""},'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
+    # RE-PINNED 2026-12-01 (#475): the guard reads the staged numbers, built once from the items
     ("an empty queue proposal is staged for a yes that promotes nothing", ENGINE,
-     "    if proposal and proposal.items:", "    if proposal is not None:"),
+     '    if numbers:\n        replaced = remember(thread, {"kind": "queue"',
+     '    if True:\n        replaced = remember(thread, {"kind": "queue"'),
 
     # ── 11. the acceptance loop ──────────────────────────────────────────────────────────────────
     # RE-PINNED 2026-09-24: moved to engine.py

@@ -1356,6 +1356,8 @@ def gestures(ex: Exchange, answer) -> Reply | str | None:
         # and this one dropped it: she answered the question and the reply was replaced by a bare
         # queue. The gesture was recognised BY reading the message; throwing away the reading is
         # the one thing that makes the marker path worse than the pattern it exists to rescue.
+        # A sentence naming cards OTHER than the staged ones is dropped in `_queue_reply` (#475):
+        # "only card #1" beside a button that queues #1-#3 is a yes to something unread.
         proposed = _run_intent(project, "queue",
                                {"preamble": f"{answer.text}\n\n" if answer.text else ""},
                                module=module, lang=lang, user=user,
@@ -2381,6 +2383,43 @@ def _align_refusal(project, corpus, req, *, number: str, requirement: int, lang)
     return _not_a_promise(requirement, req, language=lang)
 
 
+def _cards_a_sentence_names(text: str) -> set[str]:
+    """The cards a role sentence names, each in its one spelling, key refs upper-cased (#475).
+
+    A NUMBER COUNTS ONLY WRITTEN WITH `#`: "os 3 cards prontos" counts cards, it names none.
+    Jira keys and `owner/repo#N` count as `REF_AS_WRITTEN` writes them."""
+    import re
+
+    from beeverforge.contracts.refs import REF_AS_WRITTEN
+
+    named = set()
+    for match in re.findall(REF_AS_WRITTEN, str(text or "")):
+        if match.isdigit():
+            continue
+        named.add(canonical_ref(match).upper())
+    return named
+
+
+def _staged_numbers(proposal) -> list[str]:
+    """The numbers a queue proposal stages — the ONE list both staged and shown (#475)."""
+    return [i.ticket for i in getattr(proposal, "items", None) or []]
+
+
+def _preamble_beside(preamble: str, numbers: list[str], *, project=None) -> str:
+    """`preamble`, or "" when it names cards other than the staged `numbers` (#475).
+
+    A person approves what they read and the staged act is what runs (ADR-0029), so a sentence
+    naming a subset, a superset or other cards never reaches them beside the confirmation. The
+    sentence is dropped, never parsed into a narrower act (ADR-0028)."""
+    named = _cards_a_sentence_names(preamble)
+    staged = {canonical_ref(n).upper() for n in numbers}
+    if not named or named == staged:
+        return preamble
+    log.info("[%s] the role's sentence named %s beside a staged queue of %s — dropped",
+             getattr(project, "name", "?"), sorted(named), sorted(staged))
+    return ""
+
+
 def _queue_reply(project, module, name: str, thread: str, *,
                  channel: str = "", preamble: str = "", user: str = "") -> Reply | str | None:
     """Propose what to start next, and stage it for one yes.
@@ -2388,7 +2427,11 @@ def _queue_reply(project, module, name: str, thread: str, *,
     The proposal is the argument; the yes is the decision. Staged like a draft because it is the
     same kind of commitment: approving a specific ordered list, not a direction. Staged for `user`
     (#266 slice 4): the yes that spends money is the one who asked for the start's, like every
-    other."""
+    other.
+
+    WHAT IS STAGED IS WHAT IS NAMED (#475): the list the person reads is read from the staged
+    numbers, and the role's own sentence travels in front only when it names no card or exactly
+    the staged ones — "only card #1" beside a button that queues #1, #2 and #3 is dropped."""
     from beeverforge.product.voice import queue_proposal
 
     lang = getattr(project, "language", None)
@@ -2406,11 +2449,13 @@ def _queue_reply(project, module, name: str, thread: str, *,
         log.info("could not read ticket titles (%s) — the message will carry numbers only", exc)
         titles = {}
 
-    text = queue_proposal(state, proposal, titles=titles, language=lang, agent_name=name)
-    if proposal and proposal.items:
-        replaced = remember(thread, {"kind": "queue", "channel": channel,
-                                     "numbers": [i.ticket for i in proposal.items]},
+    numbers = _staged_numbers(proposal)
+    text = queue_proposal(state, proposal, titles=titles, language=lang, agent_name=name,
+                          numbers=numbers)
+    if numbers:
+        replaced = remember(thread, {"kind": "queue", "channel": channel, "numbers": numbers},
                             lang=lang, project=project, person=user)
+        preamble = _preamble_beside(preamble, numbers, project=project)
         # THE PREAMBLE GOES INSIDE, never around the return: an offered proposal interpolated
         # into an f-string turned into a plain `str`, and it went out twice. Same reason
         # `offer_draft` takes its preamble as an argument.
