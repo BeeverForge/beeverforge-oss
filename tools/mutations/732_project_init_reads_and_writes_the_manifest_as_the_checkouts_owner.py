@@ -10,7 +10,10 @@ The claims, each with its rows:
   2. a refusal is a failed step, with its cause and remedy, and nothing is written;
   3. a read git fails in a repository is a failed step, never `main`, and a detached HEAD stays
      `main`; a repository is what git recognises, a linked worktree included;
-  4. the file, and each directory made for it and no other, is handed to the owner.
+  4. the manifest and its directory are written by a process running as the owner, never by root
+     and handed over (the review of #826: a link the person made would have been followed), and a
+     write the owner cannot make is a failed step with its remedy;
+  5. a manifest already there is already there, whatever the branch read says.
 
 What only real ownership shows is in
 `tests/test_project_init_as_root_leaves_the_manifest_to_the_checkouts_owner.py`, which needs root,
@@ -79,4 +82,11 @@ MUTATIONS = [
      'f""), "main"',
      "tests/test_project_init_writes_the_manifest_as_the_checkouts_owner.py::"
      "test_a_branch_read_git_refuses_is_a_failed_manifest_step_never_main"),
+
+    ("a write the owner cannot make is said with no remedy", STEP,
+     '            f"give what is already there back to the owner (`chown -R {owner} "\n'
+     '            f"{dest.parent}`) and run `beeverforge project init` again")\n',
+     '            "")\n',
+     "tests/test_project_init_writes_the_manifest_as_the_checkouts_owner.py::"
+     "test_a_write_the_owner_cannot_make_is_a_failed_step_with_its_remedy"),
 ]

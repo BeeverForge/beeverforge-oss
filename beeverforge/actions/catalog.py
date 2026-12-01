@@ -9163,8 +9163,15 @@ def _write_as_the_owner(checkout: str, dest: Path, text: str) -> None:
              str(dest.parent), str(dest)],
             input=text, capture_output=True, text=True, check=False, **how)
     if done.returncode != 0:
-        raise OSError(f"{dest} could not be written as the checkout's owner: "
-                      f"{(done.stderr or '').strip() or f'exit {done.returncode}'}")
+        # SAID WHOLE, WITH ITS REMEDY (a `Refused`, not the broad branch's 300 characters): the
+        # likely cause is an entry an earlier release wrote there as root, which the owner cannot
+        # write into, and giving it back to the owner is the way out (the review of #826).
+        owner = f"{how.get('user')}:{how.get('group')}" if how else "the checkout's owner"
+        raise gitowner.Refused(
+            f"{dest} could not be written as the checkout's owner: "
+            f"{(done.stderr or '').strip() or f'exit {done.returncode}'}",
+            f"give what is already there back to the owner (`chown -R {owner} "
+            f"{dest.parent}`) and run `beeverforge project init` again")
 
 
 def _project_init_steps(name: str, *, repo_path: str, repo: str, board_owner: str,

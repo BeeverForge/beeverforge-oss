@@ -283,3 +283,30 @@ def test_a_linked_worktree_is_a_repository_too(monkeypatch, tmp_path, git_bed):
     assert refusal in step["said"], step
     assert not (linked / MANIFEST).exists(), "a manifest naming `main` was written"
 
+
+
+def test_a_write_the_owner_cannot_make_is_a_failed_step_with_its_remedy(
+        monkeypatch, tmp_path, git_bed, chowns, calls):
+    """The review of #826: an empty `.beeverforge/` an earlier release left owned by root. The
+    owner cannot write into it; the step says so whole, with the way out, never cut at 300."""
+    from beeverforge.actions.base import STEP_FAILED
+
+    checkout = _a_checkout(git_bed, tmp_path / ("a-long-path-" * 20) / "acme")
+    _root_and_the_owner(monkeypatch, checkout)
+    recorded = subprocess.run
+
+    def the_owner_is_refused(argv, *args, **kwargs):
+        if argv[:2] == ["sh", "-c"] and "cat >" in argv[2]:
+            return subprocess.CompletedProcess(argv, 1, stdout="",
+                                               stderr="sh: cannot create: Permission denied\n")
+        return recorded(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", the_owner_is_refused)
+
+    step, _ = _the_step(checkout)
+
+    assert step["state"] == STEP_FAILED, step
+    assert "could not be written as the checkout's owner" in step["said"], step
+    assert "Permission denied" in step["said"], step
+    assert f"chown -R {UID}:{GID}" in step["said"], step
+    assert "run `beeverforge project init` again" in step["said"], step
