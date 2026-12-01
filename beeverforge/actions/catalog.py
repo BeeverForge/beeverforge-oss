@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from beeverforge import gitowner, gitpin, namespace
+from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.actions.base import (
     CONFLICT,
     DENIED,
@@ -9646,8 +9646,12 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
     withhold.append(_the_credential_in(url))
     clone = gitpin.argv(["clone", "--no-local", *([] if made_now else ["--depth", "1"]), "--", url,
                          str(root)])
+    # the clone writes `url`, credential and all, down as `origin`, which the push below reaches:
+    # both ask no credential helper (#744)
+    env = gitcredential.forge_env(url)
     try:
-        cloned = subprocess.run(clone, capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S)
+        cloned = subprocess.run(clone, capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S,
+                                env=env)
     except subprocess.TimeoutExpired:
         # SAID IN A SENTENCE, NEVER AS THE COMMAND: `str(TimeoutExpired)` is the whole argv, and
         # the address in it carries the forge's credential — a clone that ran out of time put
@@ -9700,7 +9704,7 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
                  # dead-locking on a non-fast-forward — and an open review shows the latest
                  gitpin.pinned(["push", "--force", "-u", "--", "origin", branch])):
         ran = subprocess.run(["git", "-C", str(root), *ident, *args],
-                             capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S)
+                             capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S, env=env)
         if ran.returncode != 0:
             # `origin` IS THE CLONE'S ADDRESS, and a push that cannot reach it names it.
             said = _withheld(ran.stderr or '', *withhold)[-200:]

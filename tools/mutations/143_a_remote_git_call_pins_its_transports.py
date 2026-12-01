@@ -44,9 +44,9 @@ MUTATIONS = [
      # RE-PINNED 2026-11-25: a repository on this machine is served as its owner
      # RE-PINNED (#744): the call carries the cleared credential helper as its env
      '            rc, out = _git(gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url,\n'
-     '                                          "HEAD"]), env=_no_helper(clone_url))',
+     '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
      '            rc, out = _git(["ls-remote", "--symref", *served, "--", clone_url, "HEAD"],\n'
-     '                           env=_no_helper(clone_url))'),
+     '                           env=gitcredential.forge_env(clone_url))'),
     ("the preview's head read reads the machine's transports again", DEMAND,
      '        done = subprocess.run(gitpin.argv(["ls-remote", "--heads", "--", remote,\n'
      '                                           f"refs/heads/{branch}"]),',

@@ -153,15 +153,15 @@ def test_a_deployments_own_config_entries_are_kept_beside_the_cleared_helper(mon
     public, env = repo_cache._credential_env(url)
 
     assert public == "https://127.0.0.1:1/o/r.git"
-    assert env.get("GIT_CONFIG_KEY_0", "beeverforge.probe") == "beeverforge.probe"
-    assert env.get("GIT_CONFIG_VALUE_0", "kept") == "kept"
+    # the environment the call runs in still holds the deployment's entry 0, as it was
+    run = {**os.environ, **env}
+    assert (run["GIT_CONFIG_KEY_0"], run["GIT_CONFIG_VALUE_0"]) == ("beeverforge.probe", "kept")
     assert env["GIT_CONFIG_KEY_1"] == f"url.{url}.insteadOf"
     assert env["GIT_CONFIG_VALUE_1"] == public
     assert env.get("GIT_CONFIG_KEY_2") == "credential.helper"
     assert env.get("GIT_CONFIG_VALUE_2") == ""
     assert env["GIT_CONFIG_COUNT"] == "3"
     # and git reads them so: the deployment's key, and a helper list holding only the empty reset
-    run = {**os.environ, **env}
     probe = subprocess.run(["git", "config", "--get", "beeverforge.probe"], cwd=tmp_path,
                            capture_output=True, text=True, env=run, check=False)
     assert probe.stdout == "kept\n"

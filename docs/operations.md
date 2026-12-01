@@ -285,11 +285,18 @@ git's credential helper list cleared (`credential.helper` set to empty, appended
 - the repository cache's `ls-remote`, `clone` and `fetch`, and every git process of the sparse
   cache, including the blob fetches a partial clone makes later;
 - the worktree box's and the container box's fetches from the forge URL (the base, a resumed or
-  reviewed branch, and the rebase).
+  reviewed branch, and the rebase);
+- every other clone, probe, fetch and push made with a forge token: the product role's writes to
+  the context repository (requirements, decisions, facts, distillates, documents, capabilities,
+  imports), the knowledge pipeline's fetch and publish, the onboarding's context and manifest
+  proposals, the context declaration and seeding, the tech lead's checkouts, the boxed job's
+  clone, and the preview's head probe, clones and fetches. A push to an `origin` that one of these
+  clones wrote down carries the same credential, so it is treated the same way.
 
 A call is treated this way when its URL carries the credential (`https://<user>:<token>@…`, as
 both the GitHub and the Azure DevOps forge hand it to git). A URL with no credential, such as a
-`forge: local` path, keeps the machine's configuration.
+`forge: local` path, keeps the machine's configuration. A module that builds its own environment
+for git keeps every entry of it; the empty helper is appended after the entries it counts.
 
 A helper set in the machine's system or user git config (macOS's Command Line Tools set
 `osxkeychain`) is then never asked to store, return or erase the deployment's token, so the token
@@ -299,10 +306,6 @@ overridden on these calls too; its other entries are kept.
 
 The push to the person's own `origin` (no forge URL) keeps the person's helper, since that is
 their own credential. The push with the forge URL reads no system or user config at all.
-
-Known gap: other host git calls that carry a forge token (the product role's authoring and
-import, the knowledge pipeline, onboarding, the tech lead's conversation and diagnosis, the boxed
-job, previews and the actions catalogue) do not clear the helper list yet.
 
 ### PR posture (merge policy)
 

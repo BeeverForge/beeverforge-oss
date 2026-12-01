@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 #: A URL's userinfo, which is how both forges hand git the platform's token
 #: (`https://x-access-token:<token>@…`, `https://beeverforge:<token>@dev.azure.com/…`). The scheme
@@ -35,6 +35,14 @@ def carries_credential(url: str | None) -> bool:
     """Whether `url` carries a credential in its userinfo. A path, or a URL with none, is the
     person's own remote, and their configuration (helper included) stays in effect for it."""
     return bool(USERINFO_URL.search(url or ""))
+
+
+def reached(argv: Sequence[str]) -> str | None:
+    """The argument of a git command line that carries a credential — the forge a clone, a probe,
+    a fetch or a push reaches with the platform's token — or None when none does. A module whose
+    runner hands every command it runs to `forge_env(reached(argv))` covers each of its calls that
+    names such a URL, the ones written later included."""
+    return next((arg for arg in argv if carries_credential(arg)), None)
 
 
 def appended(env: Mapping[str, str], key: str, value: str) -> dict[str, str]:
@@ -56,12 +64,23 @@ def helper_cleared(env: Mapping[str, str]) -> dict[str, str]:
     return appended(env, "credential.helper", "")
 
 
-def forge_env(remote_url: str | None) -> dict[str, str] | None:
+def forge_env(remote_url: str | None,
+              env: Mapping[str, str] | None = None) -> dict[str, str] | None:
     """The whole environment for a host call that reaches the forge's `remote_url` when it carries
-    the platform's own credential: the process environment with every configured credential
-    helper cleared, so none is asked to get, store or erase the token. None (the process
-    environment, and the person's own helper) when there is no forge URL and `origin` is used, or
-    when the URL carries no credential (a `forge: local` path)."""
+    the platform's own credential: `env` with every configured credential helper cleared, so none
+    is asked to get, store or erase the token. `env` is the environment the call would otherwise
+    run in — a module that builds its own passes it, and its entries are kept; None reads the
+    process environment, `os.environ`. None (the call runs as it would have, the person's own
+    helper included) when there is no forge URL and `origin` is used, or when the URL carries no
+    credential (a `forge: local` path)."""
     if not carries_credential(remote_url):
         return None
-    return {**os.environ, **helper_cleared(os.environ)}
+    base = os.environ if env is None else env
+    return {**base, **helper_cleared(base)}
+
+
+def cleared_for(remote_url: str | None, env: Mapping[str, str]) -> dict[str, str]:
+    """`env`, the environment a module built for a call that may reach `remote_url`, as the call
+    runs with it: every configured credential helper cleared when the URL carries the platform's
+    own credential (`forge_env`), and `env` as it is when it carries none."""
+    return forge_env(remote_url, env) or dict(env)
