@@ -11,8 +11,9 @@ MUTATIONS = [
     # ── the verb has to survive every hop ───────────────────────────────────────────────────────
     ("the signal drops the answer, so every surface reports success and nothing happens",
      "beeverforge/runtime/temporal/workflow.py",
-     '        if answer in ("merge", "adjust", "address", "discard", "review"):',
-     '        if answer in ("merge", "adjust", "address", "discard"):'),
+     # RE-PINNED (#746): the handler's test moved into `JobWorkflow._hears`.
+     '            return answer in ("merge", "adjust", "address", "discard", "review")',
+     '            return answer in ("merge", "adjust", "address", "discard")'),
 
     ("the client side refuses the verb its own workflow accepts",
      "beeverforge/runtime/temporal/view.py",

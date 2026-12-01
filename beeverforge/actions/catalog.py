@@ -143,12 +143,8 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
         return bad
     try:
         await tv.act_job(client, found.name, issue, action=action, choice=choice)
-    except RuntimeError as exc:  # the engine answered: this job is not parked
-        return refused(
-            CONFLICT,
-            f"#{issue} is not parked waiting for anybody — there is nothing to {action}. "
-            f"({first_message(exc, limit=120)})",
-        )
+    except RuntimeError as exc:  # the engine answered: not parked, or not an answer it takes
+        return _not_taken(issue, action, exc)
     except ValueError as exc:  # act_job's own guardrail: only resume/skip may be signalled
         return refused(FAILED, first_message(exc))
     except Exception as exc:  # noqa: BLE001
@@ -163,6 +159,27 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
     return done(
         f"#{issue}: {action} sent{picked} — {by} asked, and the job is picking it up now.",
         project=found.name, issue=issue, action=action, choice=choice or None,
+    )
+
+
+def _not_taken(issue: str, action: str, exc: RuntimeError) -> Outcome:
+    """The refusal for an answer the engine did not take: the job is not parked at all, or it IS
+    parked and this is not an answer its park takes (`view.NotThisParksAnswer`).
+
+    TWO CAUSES, TWO SENTENCES (#746). Both arrived as one, and a resume with a choice the question
+    does not offer read "not parked waiting for anybody" about a job waiting on this very person,
+    with the real cause cut off inside a parenthesis. The engine's sentence carries the cause and
+    the remedy both, so it is said whole."""
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.util.causes import first_message
+
+    if isinstance(exc, tv.NotThisParksAnswer):
+        return refused(CONFLICT,
+                       f"#{issue} is parked on a question, and {first_message(exc, limit=600)}.")
+    return refused(
+        CONFLICT,
+        f"#{issue} is not parked waiting for anybody — there is nothing to {action}. "
+        f"({first_message(exc, limit=120)})",
     )
 
 

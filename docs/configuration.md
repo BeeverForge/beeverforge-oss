@@ -1052,6 +1052,14 @@ to match. Confirm?"* The yes corrects the card first, then sends one more pass o
   person decides now — the change goes in as it is, or is discarded and the card waits to be
   started again — and the floor's gate says the same and stops offering **Adjust**.
 - The draft is metered as `product_adjust_draft`, and every draft logs `BEEVERFORGE_ADJUST_DRAFTED`.
+- **A pull request that went to people, held on a question (#746).** When a check only a person
+  settles (a required review, for example) holds a pull request that went to people, the job asks
+  *resume* or *skip* instead of opening the merge gate. **Adjust** reaches that question too: the
+  pass runs on the same branch and pushes to the same pull request, it counts against the same
+  `adjust_passes`, and the job then asks the same question again. A resume whose choice is not one
+  of the question's options is refused with that cause, and with `adjust` as the way to send words
+  back while a pass is left. A job parked on such a question before this release does not hear
+  **Adjust**; it is refused as before, and a person resumes or skips it.
 
 ### "That's it": accepting the change you tried (#448)
 

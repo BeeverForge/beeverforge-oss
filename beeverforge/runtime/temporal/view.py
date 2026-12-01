@@ -1634,13 +1634,18 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
 
     THE MERGE GATE IS NOT A PARK, which is why this exists at all rather than reusing `act_job`.
     During the merge watch `_paused` is never set, so `awaiting_action` is None and every existing
-    answer path refuses. `awaiting_merge` is the gate's own query and this is its own signal."""
+    answer path refuses. `awaiting_merge` is the gate's own query and this is its own signal.
+
+    ONE PARK HEARS `adjust` ALL THE SAME (#746): the question the merge watch asks when a check
+    only a person settles holds a pull request that went to people. It publishes `hears_adjust`,
+    and the answer travels this same seam, seal and signal to the same pass and budget. Every
+    other answer to it, and an adjust to any other park, is still "not waiting on a merge"."""
     if answer not in ("merge", "adjust", "address", "discard", "review"):
         raise ValueError("answer must be 'merge', 'adjust', 'address', 'discard' or 'review'")
     from beeverforge import gate_seal
 
     handle = job_handle(client, project, issue)
-    gate = await handle.query(JobWorkflow.awaiting_merge)
+    gate = await _where_it_hears(handle, answer)
     if not gate:
         raise RuntimeError("this job is not waiting on a merge")
     deaf = gate_cannot_hear(gate)
@@ -1657,6 +1662,25 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
     seal = gate_seal.seal(gate_seal.MERGE_GATE, handle.id, answer, instruction, by)
     await handle.signal(JobWorkflow.human_merge_gate, args=[answer, instruction, by, seal])
     return dict(gate)
+
+
+async def _where_it_hears(handle, answer: str) -> dict | None:
+    """The merge gate this job holds — or, for `adjust` with no gate open, the park in the merge
+    watch that hears one (#746). None when neither waits for this answer."""
+    gate = await handle.query(JobWorkflow.awaiting_merge)
+    if gate or answer != "adjust":
+        return gate
+    return await _a_park_that_hears_adjust(handle)
+
+
+async def _a_park_that_hears_adjust(handle) -> dict | None:
+    """What a park in the merge watch publishes when it hears `adjust` (#746) — `{pr_url,
+    adjust_passes, adjusts_left}`, read by the seam as a gate is — or None for any other park, or
+    none. A job parked before it could hear one publishes no `hears_adjust`, and stays refused."""
+    parked = await handle.query(JobWorkflow.awaiting_action)
+    if not isinstance(parked, dict) or parked.get("hears_adjust") is not True:
+        return None
+    return {key: parked.get(key) for key in ("pr_url", "adjust_passes", "adjusts_left")}
 
 
 async def merge_gate(client: Client, project: str, issue: str) -> dict | None:
@@ -1749,6 +1773,26 @@ class AdjustsSpent(RuntimeError):
         super().__init__(f"the {passes} extra passes this project allows for one change are spent")
 
 
+class NotThisParksAnswer(RuntimeError):
+    """The job IS parked, and this answer is not one its park takes (#746): a resume with no
+    answer to the question it asks, or with a choice that is not one of its options.
+
+    A DISTINCT TYPE because the generic RuntimeError of `act_job` means the opposite — the job is
+    not parked at all — and a caller that folded the two told a person whose job was waiting on
+    them that nothing was waiting. A subclass of `RuntimeError` like `GateDeaf`, so a caller that
+    knows neither still refuses; one that knows this one catches it first."""
+
+
+def _adjust_remedy(parked: dict) -> str:
+    """The way back with your own words, said only where it would be heard (#746): a park in the
+    merge watch that hears `adjust` and still has a pass to give. Elsewhere `adjust` would refuse
+    in turn, and a refusal never names an action that refuses."""
+    if parked.get("hears_adjust") is not True or parked.get("adjusts_left") == 0:
+        return ""
+    return (". To send the pull request back for one pass with your own words, use `adjust` "
+            "with what needs changing")
+
+
 def gate_cannot_hear(gate: dict) -> str:
     """Why this merge-wait can never consume an answer, or "" when it can (or when the workflow
     is too old to say).
@@ -1811,12 +1855,13 @@ async def act_job(client: Client, project: str, issue: str, *, action: str,
     options = [str(o.get("key") or "") for o in (decision.get("options") or [])]
     if action == "resume" and options:
         if not choice:
-            raise RuntimeError(
+            raise NotThisParksAnswer(
                 "this park asks a question — resuming without an answer would re-park on the "
                 f"same question after a full agent pass. Answer with one of: {', '.join(options)} "
-                f"(in chat: `decision: <option>`; on the panel: the option's button)")
+                f"(in chat: `decision: <option>`; on the panel: the option's button)"
+                f"{_adjust_remedy(parked)}")
         if choice not in options:
-            raise RuntimeError(
-                f"{choice!r} is not one of this park's options ({', '.join(options)}) — "
-                f"the question on the ticket names what each one means")
+            raise NotThisParksAnswer(
+                f"{choice!r} is not one of this park's options: {', '.join(options)} — "
+                f"the question on the ticket names what each one means{_adjust_remedy(parked)}")
     await handle.signal(JobWorkflow.act_on_impediment, args=[action, choice])
