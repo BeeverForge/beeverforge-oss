@@ -34,7 +34,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 from beeverforge.adapters.knowledge_source import registry
@@ -233,11 +233,25 @@ def _runs(text: str) -> set[tuple[str, ...]]:
     return {tuple(words[i:i + 3]) for i in range(len(words) - 2)}
 
 
+def _copied(runs: set[tuple[str, ...]], text: str) -> bool:
+    """Whether `text` holds `NEAR_COPY` of a passage's runs of three words: it is a copy."""
+    return bool(text) and len(runs & _runs(text)) >= NEAR_COPY * len(runs)
+
+
 @dataclass(frozen=True)
 class Native:
     """What the role reads natively this turn, as the safety net compares a passage with it: the
     context repository (its address and its `owner/name`), the board's cards (`owner/name/issues/
-    <n>`), the paths of the documents the product's own search handed, and those hits' texts."""
+    <n>`), the paths of the documents the product's index holds and how to read one's text, and
+    the texts of the hits the product's own search handed.
+
+    A PATH ALONE NEVER DROPS A PASSAGE. Every repository has a `README.md`, and a test fixture's
+    `.okf/system/index.md` is not the context repository's page of that name: matched on the end
+    of its path alone, the panel repository's own README was dropped from every turn of a product
+    whose context repository holds one (measured on the #54 runs, 2026-12-01, 37 cards on one
+    run). A passage of the context repository itself is dropped by its place (`CONTEXT`); one of
+    another repository by the same path is dropped only when its text is the native document's
+    (`DOCUMENT`), and one of another path only when its text is a hit's (`COPY`)."""
 
     repositories: frozenset[str] = frozenset()
     cards: frozenset[str] = frozenset()
@@ -246,6 +260,9 @@ class Native:
     #: this product's requirements as the index reads their standing: number → `{"status":
     #: current|superseded|dropped, "successor": number or None}` (`index/items.from_requirement`)
     requirements: Mapping[int, Mapping] = field(default_factory=dict)
+    #: the text the product's index holds of the document at a path — asked only for a path a
+    #: passage's address ends in, so a turn reads a handful of rows, never the whole index
+    text_at: Callable[[str], str] = field(default=lambda _path: "", compare=False)
 
     def why_dropped(self, passage: Passage) -> str:
         """Why `passage` is what the role reads natively, or "" when it is not."""
@@ -258,10 +275,11 @@ class Native:
                 return CONTEXT
         if url and any(url.endswith(card) for card in self.cards):
             return CARD
-        if url and any(url.endswith(f"/{path}") for path in self.paths if path):
-            return DOCUMENT
         runs = _runs(passage.excerpt)
-        if runs and any(len(runs & _runs(text)) >= NEAR_COPY * len(runs) for text in self.texts):
+        if url and runs and any(_copied(runs, self.text_at(path))
+                                for path in self.paths if path and url.endswith(f"/{path}")):
+            return DOCUMENT
+        if runs and any(_copied(runs, text) for text in self.texts):
             return COPY
         return ""
 

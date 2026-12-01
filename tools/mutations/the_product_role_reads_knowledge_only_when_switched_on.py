@@ -15,7 +15,8 @@ SEVEN CLAIMS:
      for once and never in a loop; a stream larger than a search is none.
   5. **One token per product.** A token two products name is refused; no token is written, and a
      workload in a worktree box reads none.
-  6. **Nothing is handed twice.** A passage the role reads natively is dropped before the cut.
+  6. **Nothing is handed twice.** A passage the role reads natively is dropped before the cut —
+     and a path alone never drops one: another repository's file of the same name is kept.
   7. **Superseded is history, never current.** A passage the source marks superseded is only ever
      listed under the end of its chain among the cards handed, else left out and counted; one
      whose requirements of this product all no longer hold is marked as history.
@@ -165,6 +166,14 @@ MUTATIONS = [
      "                        | _documents_the_index_holds(module.project)),",
      "                        ),"),
 
+    ("a path alone drops a passage, whatever its text", FOUND,
+     "        if url and runs and any(_copied(runs, self.text_at(path))\n",
+     "        if url and runs and any(True\n"),
+
+    ("the index's text of a document never reaches the net", MODULE,
+     "        text_at=functools.partial(_text_the_index_holds, module.project))",
+     '        text_at=lambda _path: "")'),
+
     # ── 7. superseded, never handed as current ──────────────────────────────────────────────────
     ("a superseded passage is handed as a card of its own", FOUND,
      "    current = [passage for passage in passages if passage.superseded_by is None]\n",
@@ -185,7 +194,7 @@ MUTATIONS = [
      "    if not cited:\n"),
 
     ("the requirements' standing never reaches the net", MODULE,
-     "        requirements=_requirements_standing(module))", "        requirements={})"),
+     "        requirements=_requirements_standing(module),", "        requirements={},"),
 
     ("a passage is written whole, however long", FOUND,
      "    if len(said) <= EXCERPT_CHARS:\n", "    if True:\n"),

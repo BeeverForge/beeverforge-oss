@@ -513,10 +513,12 @@ def _read_natively_this_turn(module):
     handed this turn, and the standing of the product's requirements.
 
     THE PATHS ARE THE INDEX'S, THE TEXTS ARE THE TURN'S. A path is one row of a query the index
-    answers at once; a near copy is runs of words compared, and comparing every passage with every
-    item the index holds would cost each turn a read of the whole product. The source's own
-    leaving-out already removes the context repository and its copies; this net catches what
-    slipped through where the role would read it twice — beside the hits it was handed."""
+    answers at once, and a document's text is read only for a path a passage's address ends in —
+    and a path alone never drops a passage (`knowledge_found.Native`). A near copy of another
+    path is compared with the hits handed this turn: comparing every passage with every item the
+    index holds would cost each turn a read of the whole product. The source's own leaving-out
+    already removes the context repository and its copies; this net catches what slipped through
+    where the role would read it twice."""
     from beeverforge.product.index.items import CARD
     from beeverforge.product.knowledge_found import Native, place_of
 
@@ -538,7 +540,8 @@ def _read_natively_this_turn(module):
         paths=frozenset({str(hit.source).lower() for hit in hits if hit.kind != CARD}
                         | _documents_the_index_holds(module.project)),
         texts=tuple(str(hit.text) for hit in hits),
-        requirements=_requirements_standing(module))
+        requirements=_requirements_standing(module),
+        text_at=functools.partial(_text_the_index_holds, module.project))
 
 
 def _documents_the_index_holds(project) -> frozenset[str]:
@@ -560,6 +563,26 @@ def _documents_the_index_holds(project) -> frozenset[str]:
                   exc_info=True)
         return frozenset()
     return frozenset(str(row["source"]).lower() for row in rows if row["source"])
+
+
+def _text_the_index_holds(project, path: str) -> str:
+    """Every text the product's index holds of the document at `path`, one after the other — ""
+    when it holds none, or cannot be read."""
+    from beeverforge.product.index.items import DECISION, DOCUMENT, REQUIREMENT
+    from beeverforge.product.index.store import Index
+    from beeverforge.product.key import product_key
+
+    try:
+        index = Index(product_key(project))
+        if not index.path.is_file():
+            return ""
+        with index.open() as con:
+            rows = con.execute("SELECT text FROM items WHERE lower(source) = ? AND kind IN "
+                               "(?, ?, ?)", (path, DOCUMENT, DECISION, REQUIREMENT)).fetchall()
+    except Exception:  # noqa: BLE001 — a document whose text cannot be read is never dropped
+        log.debug("the product's index could not be read for a document's text", exc_info=True)
+        return ""
+    return "\n".join(str(row["text"]) for row in rows)
 
 
 def _requirements_standing(module) -> dict:

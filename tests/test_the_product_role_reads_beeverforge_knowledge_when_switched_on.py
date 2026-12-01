@@ -834,7 +834,8 @@ def _slipped(tmp_path, project) -> dict[str, dict]:
                                   source_kind="git", url=None),
         "board card": hit(11, url="https://github.com/tidewater/tidewater/issues/498",
                           source_kind="github"),
-        "native document": hit(12, url=f"https://git.example/mirror/blob/main/{document.source}"),
+        "native document": hit(12, url=f"https://git.example/mirror/blob/main/{document.source}",
+                               excerpt=document.text),
         # the same words in another case and punctuation: a copy, however it was typed
         "near copy": hit(13, excerpt=f"{native.text.upper()}!"),
     }
@@ -994,20 +995,59 @@ def test_a_passage_longer_than_its_cap_is_cut_and_the_cut_is_said(
     assert fenced.endswith(f"[… cut at {EXCERPT_CHARS} characters]")
 
 
-def test_a_document_the_index_holds_is_dropped_though_this_turn_never_handed_it(
-        tmp_path, project, knowledge, monkeypatch):
+#: The document the cases below are about: one the product's index holds and the product's own
+#: search does not hand for the fixture's question, so only the index can say it is native.
+MARGINS = "internal/2023-02-20-margin-review.md"
+
+
+def _a_paragraph_of(path: str) -> str:
+    """A paragraph of the fixture's document at `path`, as a source would cut a passage of it."""
+    from tests.index_bed import FIXTURE
+
+    body = (FIXTURE / "context" / path).read_text(encoding="utf-8").split("\n\n")
+    return next(each for each in body if len(each.split()) > 30)
+
+
+#: The family of the rule that a PATH ALONE NEVER DROPS A PASSAGE (#54 measurement, 2026-12-01:
+#: every repository's own README.md was dropped because the context repository holds one). Each
+#: case is a passage's address and its text, and why it is dropped — "" when it is kept.
+def _natives(project) -> dict[str, tuple[str, str, str]]:
     from beeverforge.product.index import retrieval
 
-    handed = {hit.source for hit in retrieval.before_the_turn(project, question=QUESTION)[0].hits}
-    other = "client/correspondence/2021-06-02-reminders-by-post.eml"
-    assert other not in handed, "the fixture's own search handed the document this case needs not"
+    hits = retrieval.before_the_turn(project, question=QUESTION)[0].hits
+    assert MARGINS not in {each.source for each in hits}, "the case needs a document not handed"
+    margins, handed = _a_paragraph_of(MARGINS), hits[0].text
+    other = "Our own README says how to build this repository and run its tests on a laptop."
+    return {
+        "the same file name in another repository is kept": (
+            f"https://github.com/tidewater/panel/blob/main/{MARGINS}", other, ""),
+        "the same repository and path is dropped": (
+            f"{DOCS_URL}/blob/main/{MARGINS}", margins, "context repository"),
+        "another repository's copy of the same path and text is dropped": (
+            f"https://mirror.example/tidewater/blob/main/{MARGINS}", margins, "native document"),
+        "another path with near-identical text is dropped": (
+            "https://wiki.example/pages/elsewhere", f"{handed.upper()}!", "near copy"),
+        "another path and other text is kept": ("https://wiki.example/pages/x", other, ""),
+    }
+
+
+@pytest.mark.parametrize("case", sorted([
+    "the same file name in another repository is kept",
+    "the same repository and path is dropped",
+    "another repository's copy of the same path and text is dropped",
+    "another path with near-identical text is dropped",
+    "another path and other text is kept"]))
+def test_a_path_alone_never_drops_a_passage(case, tmp_path, project, knowledge, monkeypatch):
+    url, excerpt, why = _natives(project)[case]
     _switched_on(monkeypatch, knowledge(Reply(events=[("hits", found(
-        hit(1), hit(2, url=f"https://mirror.example/blob/main/{other}")), 0)])))
+        hit(1), hit(2, url=url, excerpt=excerpt, scope="", source_kind="git")), 0)])))
     module = _module(tmp_path, project)
 
     pack_of(module)
 
-    assert module._knowledge_asked.dropped == {"native document": 1}
+    asked = module._knowledge_asked
+    assert asked.dropped == ({why: 1} if why else {}), asked.dropped
+    assert len(asked.handed) == (1 if why else 2)
 
 
 # ── the doctor ───────────────────────────────────────────────────────────────────────────────────
