@@ -2,15 +2,20 @@
 admin can act on it — every new check turns its guard red.
 
 `tests/test_a_parked_card_reaches_the_product_page.py` holds the parked read, the Pending tab,
-"what is waiting on me", the card view's comments and acts, the row `product_resume_parked`, the
+"what is waiting on me", the card view's line and acts, the row `product_resume_parked`, the
 panel's read-only drawer and parked block, and the role's board section. The read-only click itself
 is held by `tests/test_the_address_decides_the_surface.py`. One cut per check, each aimed at the
 test node that holds it, so a softened check makes exactly its own cut survive:
 
   - P1-P3. The parked read: the state filter, the live filter, and the recommendation read from the
     tech-lead's triage.
-  - A1-A2. The Pending tab lists a parked card; "what is waiting on me" carries its row.
-  - C1. The card view's comments put the triage first.
+  - A1-A3. The Pending tab lists a parked card, saying what the stop means; "what is waiting on
+    me" carries its row.
+  - D1-D8. ADR-0052 D10, as the maintainer decided on 2026-12-01: the triage is read only when the
+    diagnosis is asked for; the card view carries no thread and tells a product admin what is
+    needed from them; the read-only drawer draws no thread; the role's board names the
+    recommendation to an engineer in a private conversation alone — the register, the module's
+    reading of it, and the read it asks for.
   - B1-B3. The read-only board opens a card in place; its drawer draws the parked line; the
     Pending item opens the side pane where it is a closed drawer.
   - R1-R6. `resume_parked`: who may, a card that is not parked, a decision park, a card a person
@@ -34,9 +39,13 @@ CATALOG = "beeverforge/actions/catalog.py"
 MODULE = "beeverforge/product/module.py"
 ROLE = "beeverforge/product/role.py"
 PANEL = "beeverforge/api/panel.html"
+AGENDA = "beeverforge/product/agenda.py"
 CLI = "beeverforge/cli.py"
 
 LIVE_ONLY = _node("test_only_a_live_on_hold_job_of_this_project_is_parked")
+ADMIN_OR_CLIENT = _node("test_a_parked_card_read_as_a_client_or_admin_never_carries_the_triage")
+ENGINEER_IN_PRIVATE = _node(
+    "test_an_engineer_in_a_private_conversation_gets_the_diagnosis_and_nobody_else")
 
 MUTATIONS = [
     # ── P: which cards are parked ─────────────────────────────────────────────────────────────
@@ -61,13 +70,52 @@ MUTATIONS = [
     ("A2 product_pending leaves the parked cards out", CATALOG,
      '    stopped = await asyncio.to_thread(_parked_rows, proj)\n',
      '    stopped = []\n',
-     _node("test_product_pending_lists_a_parked_card_with_the_recommendation")),
+     _node("test_product_pending_lists_a_parked_card_with_what_the_stop_means")),
+    ("A3 the Pending item shows the tech-lead's recommendation instead of what the stop means",
+     AGENDA,
+     '                        what=parked_said("means", ref=found.ref, language=language)'
+     '[:_WHAT_CHARS],\n',
+     '                        what=found.recommendation,\n',
+     _node("test_a_parked_card_is_an_item_of_the_pending_tab_that_opens_it")),
 
-    # ── C: the card view's comments ───────────────────────────────────────────────────────────
-    ("C1 the card view's comments no longer put the triage first", PARKED,
-     '    triage = next((c for c in newest if _is_triage(c["body"])), None)\n',
-     '    triage = None\n',
-     _node("test_the_card_view_carries_its_comments_the_triage_first")),
+    # ── D: the raw diagnosis is an engineer's, in private (ADR-0052 D10) ──────────────────────
+    ("D1 the parked read reads the card's triage when nobody asked for the diagnosis", PARKED,
+     '    return parked_of(rows, name, _thread_reader(project, tracker) if diagnosed else None)\n',
+     '    return parked_of(rows, name, _thread_reader(project, tracker))\n',
+     _node("test_the_triage_is_read_only_when_the_diagnosis_is_asked_for")),
+    ("D2 the product page's card view carries the card's thread again", CATALOG,
+     '                          "owed": _owed_line(proj, by, wanted, column=column or "", '
+     'board=board),\n',
+     '                          "owed": _owed_line(proj, by, wanted, column=column or "", '
+     'board=board),\n'
+     '                          "comments": [c.body for c in tracker.comments(wanted)],\n',
+     ADMIN_OR_CLIENT),
+    ("D3 the card view tells a product admin nothing of what is needed from them", CATALOG,
+     '    if view.get("offered"):\n',
+     '    if False:\n',
+     ADMIN_OR_CLIENT),
+    ("D4 the read-only drawer draws the card's thread", PANEL,
+     '<div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div>'
+     '</div></div>`;\n',
+     '<div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div>'
+     '</div>${(c.comments||[]).map(m=>esc(m.body)).join("")}</div>`;\n',
+     _node("test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls")),
+    ("D5 the role's board names the recommendation in every register", ROLE,
+     '        if self.parked_register != ENGINEER_REGISTER:\n',
+     '        if False:\n',
+     _node("test_the_roles_board_names_a_parked_card_as_parked_in_the_turns_register")),
+    ("D6 an engineer in a room reads the diagnosis too", PARKED,
+     '    if raw_for(person, private=private):\n',
+     '    if raw_for(person, private=True):\n',
+     ENGINEER_IN_PRIVATE),
+    ("D7 the module never tells the role the turn's register", MODULE,
+     '        self._parked_register = register_of(speaker, private=private)\n',
+     '        self._parked_register = ""\n',
+     ENGINEER_IN_PRIVATE),
+    ("D8 the role's read never asks for the diagnosis, even an engineer's in private", MODULE,
+     '    role.parked = _parked_for_the_role(project, diagnosed=role.parked_register == ENGINEER)\n',
+     '    role.parked = _parked_for_the_role(project, diagnosed=False)\n',
+     ENGINEER_IN_PRIVATE),
 
     # ── B: the panel ──────────────────────────────────────────────────────────────────────────
     ("B1 the read-only board sends a clicked card to the product page again", PANEL,
@@ -76,10 +124,10 @@ MUTATIONS = [
      '${encodeURIComponent(k.dataset.ref)}`};\n',
      "tests/test_the_address_decides_the_surface.py::"
      "test_a_card_on_the_read_only_board_opens_in_place_not_on_the_product_page"),
-    ("B2 the read-only drawer drops the parked line and its recommendation", PANEL,
+    ("B2 the read-only drawer drops the parked line, what the stop means", PANEL,
      '  const parked=c.parked&&c.parked.line?',
      '  const parked=false?',
-     _node("test_the_read_only_drawer_shows_the_triage_first_and_no_controls")),
+     _node("test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls")),
     ("B3 the Pending item no longer opens the side pane on a narrow screen", PANEL,
      '  if(typeof window!=="undefined"&&window.innerWidth<=1180)pvToggle("sideopen",true);\n',
      '',
@@ -134,17 +182,17 @@ MUTATIONS = [
     ("O1 the role's board section stops marking a parked card", ROLE,
      '        return _PARKED_MARK.format(said) if said else _PARKED_PENDING\n',
      '        return ""\n',
-     _node("test_the_roles_board_names_a_parked_card_as_parked_with_the_recommendation")),
+     _node("test_the_roles_board_names_a_parked_card_as_parked_in_the_turns_register")),
     ("O2 the role's board section says nothing when the parked cards could not be read", ROLE,
      '        return [_PARKED_UNREAD] if self.parked is None else []\n',
      '        return []\n',
      _node("test_the_roles_board_says_when_parked_could_not_be_read")),
     ("O3 the module builds the role without the parked cards", MODULE,
-     '        role.parked = _parked_for_the_role(self.project)\n',
+     '    role.parked = _parked_for_the_role(project, diagnosed=role.parked_register == ENGINEER)\n',
      '',
      _node("test_the_module_hands_the_role_its_parked_cards")),
     ("O4 `beeverforge product pending` prints an empty token under a parked card", CLI,
-     '    under = row.get("token") or row.get("recommendation") or ""\n',
+     '    under = row.get("token") or row.get("means") or ""\n',
      '    under = row.get("token") or " "\n',
-     _node("test_product_pending_in_a_terminal_prints_the_recommendation_not_an_empty_token")),
+     _node("test_product_pending_in_a_terminal_prints_what_the_stop_means_not_an_empty_token")),
 ]

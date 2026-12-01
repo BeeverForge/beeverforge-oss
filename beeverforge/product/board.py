@@ -571,6 +571,12 @@ def parked_with_diagnosis(project, *, token: str | None = None, limit: int = 10,
 _DIAGNOSIS_MARKERS = ("🔧", "tech lead", "tech-lead", "diagnóstico", "diagnosis", "impediment")
 
 
+def is_diagnosis(body: str) -> bool:
+    """Whether a comment is the tech-lead's diagnosis — it carries one of `_DIAGNOSIS_MARKERS`.
+    The public seam a reader of a card's thread asks (#482), so the markers stay this module's."""
+    return any(m in (body or "").lower() for m in _DIAGNOSIS_MARKERS)
+
+
 #: What the classifier is told when the ticket's history could NOT be read.
 #:
 #: NOT "" AND NOT SILENCE, and this is the sentence the whole `None` vs `[]` rule buys on this path.

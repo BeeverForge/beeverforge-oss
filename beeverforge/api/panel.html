@@ -2511,8 +2511,9 @@ function pvPendingCard(ref){
   if(typeof window!=="undefined"&&window.innerWidth<=1180)pvToggle("sideopen",true);
   return pvCardOpen(ref);
 }
-// A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): why, in the tech-lead's recommendation, and
-// — where the SERVER offers them to this viewer (`c.parked.offered`, `ProductModule.parked_view`) —
+// A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means — and, to a product
+// admin, what is needed from them — in the server's words (never the tech-lead's triage, ADR-0052
+// D10), and — where the SERVER offers them to this viewer (`c.parked.offered`, `ProductModule.parked_view`) —
 // the two answers a product admin gives from here: send it back with an instruction for the next
 // attempt, or narrow what it must meet (only where the product role may move its bar,
 // `c.parked.corrects`). Anybody else: the server's sentence of who may, and no button.
@@ -2665,7 +2666,7 @@ function paintPvBoard(){
       <div class="pv-note">${esc(c.column||"")}${c.state==="closed"?" · closed":""}</div>
       <div class="pv-md" style="max-height:220px;overflow:auto">${esc(c.body||"")}</div>
       ${c.owed?`<div class="pv-note" data-owed>${esc(c.owed)}</div>`:""}
-      ${c.parked?pvParkedBlock(c):""}${c.comments!==undefined?`<h5 style="margin:12px 0 4px">Comments</h5>${cardComments(c)}`:""}
+      ${c.parked?pvParkedBlock(c):""}
       ${_bcontrols(c,"product")}${said}`;
     return;
   }
@@ -6003,9 +6004,10 @@ async function boardOpenCard(ref){
 }
 
 // THE READ-ONLY BOARD'S CARD (#482): the product owner's view of one card, in the board's drawer —
-// what it says, where it is, why its work stopped and the latest comments, the tech-lead's triage
-// first. NO CONTROLS, no comment box and no address of its own: what they may do to a card is on
-// their own page (`product_board`'s view, `pvParkedBlock`), and the address stays the board's.
+// what it says, where it is and, when its work stopped, what that means (the server's line). NEVER
+// THE THREAD: a raw diagnosis goes only to an engineer, in private (ADR-0052 D10). NO CONTROLS,
+// no comment box and no address of its own: what they may do to a card is on their own page
+// (`product_board`'s view, `pvParkedBlock`), and the address stays the board's.
 async function boardReadCard(ref){
   const drawer=$("#boardview .drawer"),r=String(ref||"");if(!drawer)return;
   drawer.innerHTML=`<header><span class="ref">${esc(r)}</span>
@@ -6025,20 +6027,7 @@ function boardReadPaint(c){
   return `${head}<div class="inner"><h3>${esc(c.title||"")}</h3>
     <div class="sechead">${esc(c.column||"")}${c.state==="closed"?" · closed":""}</div>${parked}
     <div><div class="sechead">Description</div>
-      <div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div></div>
-    <div><div class="sechead">Comments</div>${cardComments(c)}</div></div>`;
-}
-// A CARD'S LATEST COMMENTS, AS THE SERVER ORDERED THEM (#482): the tech-lead's triage first, marked,
-// then the others newest first. THREE ANSWERS, AS THREE THINGS: unreadable, none, and the list.
-function cardComments(c){
-  if(c.comments===null)return `<div class="pv-note err" data-comments>The comments could not be read — nobody can say whether this was discussed.</div>`;
-  if(!Array.isArray(c.comments))return "";
-  if(!c.comments.length)return `<div class="pv-note" data-comments>Nobody has commented.</div>`;
-  return `<div data-comments>${c.comments.map(m=>`<div class="cm"${m.triage?" data-triage":""}>
-      <div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:8px">
-        <span class="au">${m.triage?"Tech-lead triage · ":""}${m.author?esc(m.author):"unattributed"}</span>
-        <span class="ts">${esc(m.created_at||"")}</span></div>
-      <div class="md">${esc(m.body||"")}</div></div></div>`).join("")}</div>`;
+      <div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div></div></div>`;
 }
 
 function boardCardPath(ref){

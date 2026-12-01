@@ -295,9 +295,10 @@ PARKED = "parked"
 def from_the_parked(parked, viewer: Viewer, *, language: str | None = None) -> list[Item]:
     """A card whose work stopped and waits on a person, as `viewer` may see it (#482): one item per
     parked card, the ROOM'S — the card is the product's, and who answers it is the product admins'
-    to decide — saying "#n needs you: <title>", with the tech-lead's recommendation as what, and
-    opening the card, where it is answered. `parked` is `parked.read`'s answer: `None` (unread) and
-    `{}` add nothing, and the reader logged which. PURE; no name is in an item."""
+    to decide — saying "#n needs you: <title>", with what the stop means as what (never the
+    tech-lead's triage, ADR-0052 D10), and opening the card, where it is answered. `parked` is
+    `parked.read`'s answer: `None` (unread) and `{}` add nothing, and the reader logged which.
+    PURE; no name is in an item."""
     from beeverforge.product.voice import agenda_chip, agenda_when, parked_said
 
     if not parked or not viewer.may_read_room:
@@ -308,7 +309,8 @@ def from_the_parked(parked, viewer: Viewer, *, language: str | None = None) -> l
         out.append(Item(kind=PARKED, subject=found.ref, direction=AWAITED,
                         said=parked_said(key, ref=found.ref, title=found.title.strip(),
                                          language=language),
-                        what=found.recommendation.strip()[:_WHAT_CHARS], since=found.since,
+                        what=parked_said("means", ref=found.ref, language=language)[:_WHAT_CHARS],
+                        since=found.since,
                         chased="", yours=False, to="the room",
                         chip=agenda_chip(AWAITED, yours=False, language=language),
                         when=agenda_when(found.since, language=language),

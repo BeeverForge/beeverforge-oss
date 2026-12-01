@@ -125,19 +125,23 @@ arm of a measurement with the evaluation battery ([configuration](../configurati
 
 **A parked card reaches the product page (#482).** A card whose job is parked on a person
 (`on_hold` — its work stopped, for example after its repair attempts ran out) is read from the
-engine's job list (`beeverforge/product/parked.py`), with the tech-lead's recommendation read from
-its triage on the card. It is listed in the Pending tab as "#n needs you: …" with that
-recommendation, and the item opens the card (on a narrow screen, the side pane opens with it);
-"what is waiting on me" (`product_pending`) counts it. The card view (`product_board` with `card=`)
-carries the card's latest comments, the tech-lead's triage first, credentials withheld; a card
-clicked on the read-only board opens in place, in the board's drawer, read only. On a parked card a
-product admin may send it back with an instruction for the next attempt, or narrow what it must
-meet on a card the role opened from a request or a defect (`product_resume_parked`): both are
-written on the card, under `## Instruction for the next attempt` and the acceptance criteria, and
-the job is resumed. Anybody else is told who may; a park that asks a question with options of its
-own is answered with one of them on the factory's question, and is refused here, naming them. The
-role's board section (briefing off) marks a parked card as parked, with the recommendation,
-whatever column the board read it in, and says when whether a card is parked could not be read.
+engine's job list (`beeverforge/product/parked.py`). It is listed in the Pending tab as "#n needs
+you: …" with what the stop means, and the item opens the card (on a narrow screen, the side pane
+opens with it); "what is waiting on me" (`product_pending`) counts it. A card clicked on the
+read-only board opens in place, in the board's drawer, read only. **The product side never shows
+the tech-lead's triage** (ADR-0052 D10, the maintainer's decision on #482): the card view
+(`product_board` with `card=`) and the read-only drawer say what the stop means for the product —
+and, to a product admin, what is needed from them — and carry neither the triage nor any comment
+of the card's thread. On a parked card a product admin may send it back with an instruction for
+the next attempt, or narrow what it must meet on a card the role opened from a request or a defect
+(`product_resume_parked`): both are written on the card, under `## Instruction for the next
+attempt` and the acceptance criteria, and the job is resumed. Anybody else is told who may; a park
+that asks a question with options of its own is answered with one of them on the factory's
+question, and is refused here, naming them. The role's board section (briefing off) marks a parked
+card as parked whatever column the board read it in, in the turn's register: the tech-lead's
+recommendation to an engineer in a private conversation alone, what the stop means to a client,
+and to a product admin also what is needed from them; it says when whether a card is parked could
+not be read.
 
 **It checks the map against the code, and says where the map is thin (#268).** On every turn
 each concept of each source's bundle is re-checked against the code mounted for that source

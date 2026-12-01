@@ -14,19 +14,26 @@ could not act on it:
     reached the product person, and offered nothing to do about the park;
   · the product role described the card as "in In progress" — the column the board read.
 
+THE MAINTAINER'S DECISION (2026-12-01): ADR-0052 D10 wins over the part of the issue that showed the
+product person a parked card's raw triage. "A raw diagnosis goes only to an engineer, in a private
+conversation"; a client is told what the stop means for the product, and a product admin also what
+is needed from them to move it.
+
 WHAT IS PROVEN HERE, on the real local board and tracker, the real action rows and the page's own
 functions under node — doubled only where the engine would be asked (`parked._jobs`, the job list,
 and `parked.resume`, the signal):
 
-  · a live `on_hold` job of this project is parked, nothing else is, and its recommendation is
-    read from the tech-lead's triage;
-  · the Pending tab lists it as "#n needs you: …" with the recommendation, and its item opens the
+  · a live `on_hold` job of this project is parked, nothing else is; its recommendation is read
+    from the tech-lead's triage, and only when the diagnosis is asked for;
+  · the Pending tab lists it as "#n needs you: …" with what the stop means, and its item opens the
     card (and the side pane, where it is a closed drawer); "what is waiting on me" counts it;
-  · the card view carries its comments, the triage first, credentials withheld;
+  · the card view, read as a client or a product admin, says what the stop means (and to the admin
+    what is needed from them) and never carries the triage or a tracker author's comment;
   · a product admin sends a parked card back with an instruction, or narrows it; a non-admin is
     told who may; a decision park and a card that is not parked are refused, saying why;
-  · the read-only board opens a clicked card in place, in a drawer with no controls;
-  · the role's board section names a parked card as parked, with the recommendation.
+  · the read-only board opens a clicked card in place, in a drawer with no controls and no thread;
+  · the role's board section names a parked card as parked in the turn's register: the
+    recommendation to an engineer in a private conversation alone.
 """
 
 from __future__ import annotations
@@ -42,6 +49,28 @@ from tests.test_a_refusal_is_not_an_answer import run
 #: The product admin, and the person who asked for the card (no approver).
 ADMIN, ASKER = "po-admin-12", "ana-asked-77"
 RECOMMENDATION = "Resume once the flaky export test is fixed on the base branch."
+#: An engineer's comment on the card, in their own name — a tracker author's raw text.
+ENGINEER_ID, REMARK = "eng-bruno-31", "The CSV writer leaks a file handle on retry."
+#: What the stop means (a client's register), and what is needed from a product admin (D10).
+MEANS = ("The work on #{n} stopped and waits on a person's decision: it does not move until "
+         "someone with permission to approve sends it back to work.")
+NEEDED = ("What is needed from you: send it back with an instruction for the next attempt, or "
+          "narrow what it must meet.")
+#: What never reaches the product side: the triage, its markers, and a tracker author's text.
+RAW = (RECOMMENDATION, "Tech-lead triage", "export test failed", "resume #1", ENGINEER_ID, REMARK)
+
+
+def _no_raw(seen) -> None:
+    """A test fails if anything of the triage or a tracker author's comment is in `seen`."""
+    text = seen if isinstance(seen, str) else json.dumps(seen, ensure_ascii=False)
+    for raw in RAW:
+        assert raw not in text, f"{raw!r} reached the product side: {text}"
+
+
+def _thread(tracker, ref: str) -> None:
+    """The card's thread as the issue saw it: the tech-lead's triage, then an engineer's remark."""
+    tracker.comment(ref, TRIAGE)
+    tracker.say(ref, REMARK, author=ENGINEER_ID)
 TRIAGE = ("### Tech-lead triage — validations failed after 2 repair attempts\n\n"
           "**What happened.** The export test failed twice.\n\n"
           f"**Recommendation.** {RECOMMENDATION}\n\n"
@@ -164,6 +193,26 @@ def test_only_a_live_on_hold_job_of_this_project_is_parked(deployment, monkeypat
     assert found["7"].since.startswith("2026-11-30"), found["7"]
 
 
+def test_the_triage_is_read_only_when_the_diagnosis_is_asked_for(deployment, monkeypatch):
+    """ADR-0052 D10: the product side reads whether a card is parked, never its thread; the
+    diagnosis is read for an engineer in a private conversation alone (`diagnosed=True`)."""
+    from beeverforge.product import parked
+
+    _engine(monkeypatch, _job("7"))
+    asked: list = []
+
+    class _Thread:
+        def comments(self, ref, **_kw):
+            asked.append(ref)
+            return [{"author": "tech-lead", "body": TRIAGE, "created_at": "2026-11-30"}]
+
+    plain = parked.read(deployment, tracker=_Thread())
+    diagnosed = parked.read(deployment, tracker=_Thread(), diagnosed=True)
+
+    assert plain["7"].recommendation == "" and asked == ["7"], (plain, asked)
+    assert diagnosed["7"].recommendation == RECOMMENDATION, diagnosed
+
+
 def test_an_engine_that_could_not_be_read_is_not_nothing_parked(deployment, monkeypatch):
     from beeverforge.product import parked
 
@@ -177,7 +226,7 @@ def test_an_engine_that_could_not_be_read_is_not_nothing_parked(deployment, monk
 def test_a_parked_card_is_an_item_of_the_pending_tab_that_opens_it(
         deployment, tracker, board, monkeypatch):
     ref = _card(tracker, board)
-    tracker.comment(ref, TRIAGE)
+    _thread(tracker, ref)
     _engine(monkeypatch, _job(ref))
 
     out = _act("product_agenda", who=ADMIN, project="acme")
@@ -187,16 +236,16 @@ def test_a_parked_card_is_an_item_of_the_pending_tab_that_opens_it(
     number = ref.lstrip("#")
     assert len(items) == 1, out.data["items"]
     assert items[0]["said"] == f"#{number} needs you: A monthly report", items[0]
-    assert items[0]["what"] == RECOMMENDATION, items[0]
+    assert items[0]["what"] == MEANS.format(n=number), items[0]
     assert items[0]["card"] == number and items[0]["opens"] == "card", items[0]
+    _no_raw([out.message, out.data])
 
 
 def test_the_parked_item_is_the_rooms_and_names_nobody():
     from beeverforge.product import agenda
     from beeverforge.product.parked import Parked
 
-    found = {"7": Parked(ref="7", title="A monthly report", recommendation=RECOMMENDATION,
-                         since="2026-11-30T10:00:00+00:00")}
+    found = {"7": Parked(ref="7", title="A monthly report", since="2026-11-30T10:00:00+00:00")}
 
     seen = agenda.from_the_parked(found, agenda.Viewer(person=ASKER), language="en")
     hidden = agenda.from_the_parked(found, agenda.Viewer(person=ASKER, may_read_room=False),
@@ -207,10 +256,10 @@ def test_the_parked_item_is_the_rooms_and_names_nobody():
     assert hidden == [] and agenda.from_the_parked(None, agenda.Viewer(), language="en") == []
 
 
-def test_product_pending_lists_a_parked_card_with_the_recommendation(
+def test_product_pending_lists_a_parked_card_with_what_the_stop_means(
         deployment, tracker, board, monkeypatch):
     ref = _card(tracker, board)
-    tracker.comment(ref, TRIAGE)
+    _thread(tracker, ref)
     _engine(monkeypatch, _job(ref))
 
     out = _act("product_pending", who=ADMIN, project="acme")
@@ -218,21 +267,23 @@ def test_product_pending_lists_a_parked_card_with_the_recommendation(
     assert out.ok, out.message
     rows = [r for r in out.data["pending"] if r["kind"] == "parked"]
     assert len(rows) == 1, out.data["pending"]
-    assert rows[0]["recommendation"] == RECOMMENDATION and rows[0]["card"] == ref.lstrip("#")
+    number = ref.lstrip("#")
+    assert rows[0]["means"] == MEANS.format(n=number) and rows[0]["card"] == number, rows[0]
+    _no_raw([out.message, out.data])
     assert "token" not in rows[0], "a parked card is answered on the card, never with a token"
     assert out.data["count"] == 1 and "1 card" in out.message, out.message
 
 
-def test_product_pending_in_a_terminal_prints_the_recommendation_not_an_empty_token(
+def test_product_pending_in_a_terminal_prints_what_the_stop_means_not_an_empty_token(
         deployment, tracker, board, monkeypatch):
     """The sibling path (`beeverforge product pending`): a parked row carries no token, so the line
-    under it is the recommendation — never an empty token line."""
+    under it is what the stop means — never an empty token line, and never the triage."""
     from typer.testing import CliRunner
 
     from beeverforge.cli import app as cli
 
     ref = _card(tracker, board)
-    tracker.comment(ref, TRIAGE)
+    _thread(tracker, ref)
     _engine(monkeypatch, _job(ref))
 
     result = CliRunner().invoke(cli, ["product", "pending", "acme"])
@@ -240,7 +291,8 @@ def test_product_pending_in_a_terminal_prints_the_recommendation_not_an_empty_to
     assert result.exit_code == 0, result.output
     lines = result.output.splitlines()
     row = next(i for i, line in enumerate(lines) if line.lstrip().startswith("parked"))
-    assert lines[row + 1].strip() == RECOMMENDATION, result.output
+    assert lines[row + 1].strip() == MEANS.format(n=ref.lstrip("#")), result.output
+    _no_raw(result.output)
     assert not any(line.strip() == "" for line in lines[1:]), result.output
 
 
@@ -256,33 +308,35 @@ def test_the_pending_item_opens_the_side_pane_where_it_is_a_closed_drawer():
     assert got["tabs"] == ["board", "board"] and got["opened"] == ["7", "7"], got
 
 
-# ── the card view: its comments, the triage first ───────────────────────────────────────────────
+# ── the card view: what the stop means, never the triage (ADR-0052 D10) ─────────────────────────
 
-def test_the_card_view_carries_its_comments_the_triage_first(
+def test_a_parked_card_read_as_a_client_or_admin_never_carries_the_triage(
         deployment, tracker, board, monkeypatch):
-    _engine(monkeypatch)
+    """The maintainer's decision: the product page is shared, so a parked card read there says
+    what the stop means — and, to a product admin, what is needed from them — and carries neither
+    the tech-lead's triage nor a tracker author's comment."""
     ref = _card(tracker, board)
-    tracker.comment(ref, "first plain remark")
-    tracker.comment(ref, TRIAGE)
-    tracker.comment(ref, "newest plain remark, with ghp_abcdefghijklmnopqrstuvwxyz0123456789AB")
+    _thread(tracker, ref)
+    _engine(monkeypatch, _job(ref))
+    means = MEANS.format(n=ref.lstrip("#"))
 
-    comments = _opened(ADMIN, ref)["comments"]
+    as_admin, as_client = _opened(ADMIN, ref), _opened(ASKER, ref)
 
-    assert comments[0]["triage"] is True and comments[0]["body"] == TRIAGE, comments
-    assert [c["body"][:12] for c in comments[1:]] == ["newest plain", "first plain "], comments
-    assert not any(c["triage"] for c in comments[1:]), comments
-    assert "ghp_" not in json.dumps(comments), "a credential reached the product page"
+    assert as_admin["parked"]["line"] == f"{means} {NEEDED}", as_admin["parked"]
+    assert as_client["parked"]["line"] == means, as_client["parked"]
+    for card in (as_admin, as_client):
+        assert "comments" not in card, card
+        _no_raw(card)
 
 
-def test_the_read_only_drawer_shows_the_triage_first_and_no_controls():
+def test_the_read_only_drawer_shows_what_the_stop_means_and_no_controls():
+    """In place, read only — and never the thread, even were a server to send one (D10)."""
     card = {"ref": "7", "readable": True, "title": "A monthly report", "column": "Needs Action",
             "body": "the body", "state": "open",
-            "comments": [{"author": "tech-lead", "body": TRIAGE, "created_at": "2026-11-30",
-                          "triage": True},
-                         {"author": "ana", "body": "plain remark", "created_at": "2026-11-29",
-                          "triage": False}],
-            "parked": {"line": f"Stopped. The tech-lead recommends: {RECOMMENDATION}",
-                       "offered": True, "corrects": True, "words": {}}}
+            "comments": [{"author": "tech-lead", "body": TRIAGE, "created_at": "2026-11-30"},
+                         {"author": ENGINEER_ID, "body": REMARK, "created_at": "2026-11-29"}],
+            "parked": {"line": MEANS.format(n=7), "offered": True, "corrects": True,
+                       "words": {}}}
     stubs = ("let _bd={project:'acme'};const acted=[];"
              "function el(){return{innerHTML:'',on:new Set(),attrs:{},"
              "classList:{add(c){this.o.add(c)},remove(c){this.o.delete(c)},o:new Set()},"
@@ -293,14 +347,14 @@ def test_the_read_only_drawer_shows_the_triage_first_and_no_controls():
     got = run("await boardReadCard('7');const d=nodes['#boardview .drawer'];"
               "return {html:d.innerHTML,on:[...d.classList.o],hidden:d.attrs['aria-hidden'],"
               "scrim:[...nodes['#boardview .scrim'].classList.o],acted,href:location.href||''}",
-              "boardReadCard", "boardReadPaint", "cardComments", stubs=stubs)
+              "boardReadCard", "boardReadPaint", stubs=stubs)
 
     html = got["html"]
     assert got["on"] == ["on"] and got["hidden"] == "false" and got["scrim"] == ["on"], got
     assert got["acted"] == [["product_board", {"project": "acme", "card": "7"}]], got
     assert "A monthly report" in html and "data-parked" in html, html
-    assert f"Stopped. The tech-lead recommends: {RECOMMENDATION}" in html, html
-    assert "data-triage" in html and html.index("Tech-lead triage") < html.index("plain remark")
+    assert "The work on #7 stopped and waits on a person" in html, html
+    _no_raw(html)
     for control in ("textarea", "boardCardAsk", "boardEditCard", "boardComment", "pvParked"):
         assert control not in html, f"the read-only drawer draws {control}"
     assert set(re.findall(r'onclick="([^"]*)"', html)) == {"boardCloseCard()"}, html
@@ -312,13 +366,13 @@ def test_the_read_only_drawer_shows_the_triage_first_and_no_controls():
 def test_the_card_view_offers_the_parked_acts_to_a_product_admin(
         deployment, tracker, board, monkeypatch):
     ref = _card(tracker, board)
-    tracker.comment(ref, TRIAGE)
+    _thread(tracker, ref)
     _engine(monkeypatch, _job(ref))
 
     shown = _opened(ADMIN, ref)["parked"]
 
     assert shown["offered"] is True and shown["corrects"] is True, shown
-    assert shown["recommendation"] == RECOMMENDATION and RECOMMENDATION in shown["line"], shown
+    assert NEEDED in shown["line"] and "recommendation" not in shown, shown
 
 
 def test_a_product_admin_sends_a_parked_card_back_with_an_instruction(
@@ -478,19 +532,66 @@ def test_the_module_hands_the_role_its_parked_cards(deployment, tracker, board, 
     from beeverforge.product.module import ProductModule
 
     ref = _card(tracker, board, column="In progress")
-    tracker.comment(ref, TRIAGE)
+    _thread(tracker, ref)
     _engine(monkeypatch, _job(ref))
 
     role = ProductModule(deployment, agent=_Agent())._role()
     line = next(line for line in role._board_section() if line.startswith(f"- #{ref.lstrip('#')}"))
 
-    assert "parked" in line and RECOMMENDATION in line, line
+    assert "parked" in line, line
+    _no_raw(line)
+
+
+@pytest.mark.parametrize(("who", "private", "diagnosed", "needed"), [
+    ("engineer", True, True, False),
+    ("engineer", False, False, False),
+    ("admin", True, False, True),
+    ("client", True, False, False),
+], ids=["engineer-in-private", "engineer-in-a-room", "admin-in-private", "client-in-private"])
+def test_an_engineer_in_a_private_conversation_gets_the_diagnosis_and_nobody_else(
+        deployment, tracker, board, monkeypatch, who, private, diagnosed, needed):
+    """ADR-0052 D10 through the module's own turn (`ProductModule.answer`): the role's board names
+    the tech-lead's recommendation to an engineer in a private conversation, and to nobody else —
+    a product admin is told what is needed from them instead."""
+    from types import SimpleNamespace
+
+    from beeverforge.product.config import ProductLink
+    from beeverforge.product.loader import ProductContext
+    from beeverforge.product.module import ProductModule
+    from beeverforge.product.role import ProductRole
+    from beeverforge.product.speaker import Person
+
+    ref = _card(tracker, board, column="In progress")
+    _thread(tracker, ref)
+    _engine(monkeypatch, _job(ref))
+    module = ProductModule(deployment, agent=_Agent(), context=ProductContext(
+        link=ProductLink(active=True, docs_repo="acme/docs")))
+    monkeypatch.setattr(module, "_workspace", lambda: (None, None))
+    monkeypatch.setattr(module, "already_asked", lambda _q: "")
+    monkeypatch.setattr("beeverforge.product.module._bound_answer", lambda _m, answer: answer)
+    boards: list = []
+
+    def answer(role, **_kw):
+        boards.append("\n".join(role._board_section()))
+        return SimpleNamespace(ok=True, text="ok", reading=None)
+
+    monkeypatch.setattr(ProductRole, "answer", answer)
+    speaker = Person(id=ENGINEER_ID if who == "engineer" else ADMIN if who == "admin" else ASKER,
+                     role=who, approver=who == "admin")
+
+    module.answer("why did it stop?", speaker=speaker, private=private)
+
+    line = next(line for line in boards[0].splitlines()
+                if line.startswith(f"- #{ref.lstrip('#')}"))
+    assert "parked" in line, line
+    assert (RECOMMENDATION in line) is diagnosed, line
+    assert ("send it back" in line) is needed, line
 
 
 def test_the_product_cards_parked_block_posts_product_resume_parked():
     card = {"ref": "7", "readable": True,
             "parked": {"offered": True, "corrects": True, "criteria": ["one"],
-                       "line": f"Stopped. {RECOMMENDATION}",
+                       "line": MEANS.format(n=7),
                        "words": {"send_back": "Send back", "narrow": "Narrow it"}}}
     stubs = ("let _pv={};let _prod={project:'acme'};const acted=[];"
              "async function act(n,p){acted.push([n,p]);return {ok:true,message:'on its way'}}"
@@ -503,7 +604,7 @@ def test_the_product_cards_parked_block_posts_product_resume_parked():
               "pvParkedBlock", "pvParkedAsk", "pvParkedSend", stubs=stubs)
 
     assert "pvParkedAsk('instruction')" in got["offered"], got["offered"]
-    assert "pvParkedAsk('narrow')" in got["offered"] and RECOMMENDATION in got["offered"]
+    assert "pvParkedAsk('narrow')" in got["offered"] and "The work on #7 stopped" in got["offered"]
     assert "ask po-admin-12" in got["refused"] and "pvParkedAsk" not in got["refused"], got
     assert got["acted"] == [["product_resume_parked",
                              {"project": "acme", "number": "7", "instruction": "Use the cache"}]]
@@ -516,26 +617,43 @@ class _Agent:
     name = "fake"
 
 
-def test_the_roles_board_names_a_parked_card_as_parked_with_the_recommendation():
+def _lines(role) -> dict[str, str]:
+    return {line.split()[1]: line for line in role._board_section() if line.startswith("- #")}
+
+
+def test_the_roles_board_names_a_parked_card_as_parked_in_the_turns_register():
+    """An engineer in private reads the recommendation (or that it is pending); a client and a
+    product admin read what the stop means — the admin also what is needed from them — and never
+    the recommendation, even were the role handed one (ADR-0052 D10)."""
     from beeverforge.product.role import ProductRole
+    from beeverforge.product.speaker import ADMIN as ADMIN_ROLE
+    from beeverforge.product.speaker import ENGINEER
 
     role = ProductRole(_Agent(), board={7: "In progress", 8: "In progress"},
                        titles={7: "A monthly report", 8: "Another"})
     role.parked = {"7": RECOMMENDATION, "8": ""}
-    section = "\n".join(role._board_section())
+    client = _lines(role)
+    role.parked_register = ADMIN_ROLE
+    admin = _lines(role)
+    role.parked_register = ENGINEER
+    engineer = _lines(role)
 
-    seven = next(line for line in section.splitlines() if line.startswith("- #7"))
-    eight = next(line for line in section.splitlines() if line.startswith("- #8"))
-    assert "parked" in seven and RECOMMENDATION in seven, seven
-    assert "parked" in eight and "diagnosis pending" in eight, eight
+    assert "parked" in engineer["#7"] and RECOMMENDATION in engineer["#7"], engineer
+    assert "parked" in engineer["#8"] and "diagnosis pending" in engineer["#8"], engineer
+    for line in (client["#7"], client["#8"], admin["#7"]):
+        assert "parked" in line and "not moving" in line, line
+        assert RECOMMENDATION not in line and "diagnosis" not in line, line
+    assert "send it back" in admin["#7"] and "send it back" not in client["#7"], (admin, client)
 
 
 def test_a_parked_card_keeps_its_mark_when_its_title_is_cut():
     from beeverforge.product.role import ProductRole
 
     many = {n: "In progress" for n in range(1, 131)}
+    from beeverforge.product.speaker import ENGINEER
+
     role = ProductRole(_Agent(), board=many, titles={n: f"card {n}" for n in many})
-    role.parked = {"99": RECOMMENDATION}
+    role.parked, role.parked_register = {"99": RECOMMENDATION}, ENGINEER
     rest = next(line for line in role._board_section() if "more in this column" in line)
 
     assert "#99 (parked" in rest and RECOMMENDATION in rest, rest

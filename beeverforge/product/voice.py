@@ -4419,23 +4419,30 @@ def adjust_controls(*, left: int | None = None, passes: int | None = None,
 
 # ── a parked card, on the product side (#482) ──────────────────────────────────────────────────
 #
-# A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON: the Pending tab's line, the card's line with the
-# tech-lead's recommendation, what a product admin may do about it, and — never a bare refusal —
-# why nothing was done. Held to `CLIENT_JARGON`: "the work stopped", never the engine's `on_hold`.
+# A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON: the Pending tab's line, what the stop means and
+# what is needed from a product admin (ADR-0052 D10 — never the tech-lead's triage), what a product
+# admin may do about it, and — never a bare refusal — why nothing was done. Held to
+# `CLIENT_JARGON`: "the work stopped", never the engine's `on_hold`.
 
 _PARKED_SAID = {
     "agenda": {"pt-BR": "{ref} precisa de você: {title}", "en": "{ref} needs you: {title}"},
     "agenda_untitled": {"pt-BR": "{ref} precisa de você", "en": "{ref} needs you"},
-    "line": {
-        "pt-BR": ("O trabalho no {ref} parou e espera uma pessoa. O tech-lead recomenda: "
-                  "{recommendation}"),
-        "en": ("The work on {ref} stopped and waits on a person. The tech-lead recommends: "
-               "{recommendation}")},
-    "line_pending": {
-        "pt-BR": ("O trabalho no {ref} parou e espera uma pessoa; o diagnóstico do tech-lead "
-                  "ainda não foi escrito."),
-        "en": ("The work on {ref} stopped and waits on a person; the tech-lead's diagnosis is "
-               "not written yet.")},
+    # WHAT THE STOP MEANS, AND WHAT IS NEEDED FROM A PRODUCT ADMIN (ADR-0052 D10): the product
+    # side's registers. Never the tech-lead's triage: that is an engineer's, in private.
+    "means": {
+        "pt-BR": ("O trabalho no {ref} parou e espera a decisão de uma pessoa: ele não anda até "
+                  "alguém com permissão para aprovar mandá-lo de volta ao trabalho."),
+        "en": ("The work on {ref} stopped and waits on a person's decision: it does not move "
+               "until someone with permission to approve sends it back to work.")},
+    "needed": {
+        "pt-BR": ("O que precisa de você: mande-o de volta com uma instrução para a próxima "
+                  "tentativa, ou estreite o que ele precisa cumprir."),
+        "en": ("What is needed from you: send it back with an instruction for the next attempt, "
+               "or narrow what it must meet.")},
+    "needed_instruction": {
+        "pt-BR": ("O que precisa de você: mande-o de volta com uma instrução para a próxima "
+                  "tentativa."),
+        "en": "What is needed from you: send it back with an instruction for the next attempt."},
     "not_yours": {
         "pt-BR": ("só alguém com permissão para aprovar pode mandar o {ref} de volta ou "
                   "estreitá-lo enquanto o trabalho dele está parado. Nada mudou — peça a "
@@ -4532,9 +4539,9 @@ _PARKED_CONTROLS: dict[str, dict[str, str]] = {
 def parked_said(key: str, *, ref: str, language: str | None = None,
                 approvers: list[str] | None = None, **fields) -> str:
     """One sentence about a parked card (#482), in the person's language — `key` is one of
-    `_PARKED_SAID`'s; `fields` fills the rest: `title`, `recommendation`, `options` (the park's
-    option keys), `length` and `limit`."""
-    said = {"title": "", "recommendation": "", "length": 0, "limit": 0, **fields}
+    `_PARKED_SAID`'s; `fields` fills the rest: `title`, `options` (the park's option keys),
+    `length` and `limit`."""
+    said = {"title": "", "length": 0, "limit": 0, **fields}
     said["options"] = ", ".join(fields.get("options") or ())
     return _naming(_pick(_PARKED_SAID[key], language), approvers, language, ref=ref_label(ref),
                    **said)

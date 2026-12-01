@@ -11,9 +11,16 @@ board gave ("In progress"): a person who uses only the product page could see no
 THIS IS THE ONE READ the agenda (`agenda.from_the_parked`), "what is waiting on me"
 (`catalog._product_pending`), the card view (`catalog._product_board`) and the role
 (`ProductModule._role`) share: the engine's job list on the standing loop, with the client the
-release path keeps — `adjust._gate`'s way to the engine — and each parked card's thread through the
-tracker's port. Here rather than in `agenda.py` (a pure view of the ledger) or `board.py` (the board
-snapshot), which would each gain a second reason to change.
+release path keeps (`release.client`) — `adjust._gate`'s way to the engine. Here rather than in
+`agenda.py` (a pure view of the ledger) or `board.py` (the board snapshot), which would each gain a
+second reason to change.
+
+ONE KNOWLEDGE, THREE REGISTERS (ADR-0052 D10). A raw diagnosis goes only to an engineer, in a
+private conversation: the card's thread — the tech-lead's triage — is read only when the diagnosis
+is asked for (`read(..., diagnosed=True)`, the role's turn in that register, `register_of`). The
+product page, its read-only board and every other conversation read whether a card is parked and
+never its triage; what the stop means, and what is needed from a product admin, are the voice's
+sentences (`voice.parked_said`).
 
 UNREADABLE IS NEVER ABSENCE (ADR-0041): an engine that could not be asked is `None`, logged as
 `BEEVERFORGE_PARKED_UNREADABLE`, and never "nothing is parked".
@@ -37,9 +44,6 @@ ON_HOLD, LIVE = "on_hold", "running"
 
 #: How long a recommendation may be: a line on a panel and in a prompt, never the whole triage.
 LINE_CHARS = 300
-
-#: How many comments the card view carries — the triage and the latest others.
-COMMENTS = 10
 
 #: Why a resume was not sent: the job is not parked, it is parked on a question with its own
 #: options, or the engine could not be asked.
@@ -78,34 +82,23 @@ def recommendation_of(body: str) -> str:
     return _line(headline.group(1)) if headline else ""
 
 
-def _is_triage(body: str) -> bool:
-    from beeverforge.product.board import _DIAGNOSIS_MARKERS
+def _newest_triage(thread) -> str:
+    """The body of the newest tech-lead triage on a card's thread (the port's, oldest first), or
+    `""`. PURE."""
+    from beeverforge.product.board import is_diagnosis
 
-    return any(m in (body or "").lower() for m in _DIAGNOSIS_MARKERS)
-
-
-def _said(comment) -> dict:
-    get = comment.get if isinstance(comment, dict) else (lambda k: getattr(comment, k, ""))
-    return {"author": str(get("author") or ""), "body": str(get("body") or ""),
-            "created_at": str(get("created_at") or "")}
-
-
-def triage_first(comments: Iterable | None, limit: int = COMMENTS) -> list[dict]:
-    """`{author, body, created_at, triage}` for each of `comments` (the port's, oldest first): the
-    newest tech-lead triage first — the comment a product person needs before any other — then
-    the latest others, newest first; at most `limit`. PURE."""
-    newest = [_said(c) for c in reversed(list(comments or []))]
-    triage = next((c for c in newest if _is_triage(c["body"])), None)
-    rest = [{**c, "triage": False} for c in newest if c is not triage]
-    return (([{**triage, "triage": True}] if triage else []) + rest)[:max(limit, 0)]
+    for comment in reversed(list(thread or [])):
+        get = comment.get if isinstance(comment, dict) else (lambda k, c=comment: getattr(c, k, ""))
+        body = str(get("body") or "")
+        if is_diagnosis(body):
+            return body
+    return ""
 
 
 def _recommended(thread) -> str:
     from beeverforge.product.model import scrub_credentials
 
-    triage = triage_first(thread, 1)
-    return scrub_credentials(recommendation_of(triage[0]["body"])) \
-        if triage and triage[0]["triage"] else ""
+    return scrub_credentials(recommendation_of(_newest_triage(thread)))
 
 
 def _asks(action) -> tuple[str, ...]:
@@ -115,10 +108,11 @@ def _asks(action) -> tuple[str, ...]:
 
 
 def parked_of(rows: Iterable[dict], project: str,
-              thread_of: Callable[[str], object]) -> dict[str, Parked]:
+              thread_of: Callable[[str], object] | None = None) -> dict[str, Parked]:
     """The cards of `project` whose job is parked on a person, by canonical ref — from the
     engine's job list (newest first), each with what the tech-lead recommends on its thread
-    (`thread_of(ref)`, asked of the parked ones alone). PURE but for `thread_of`.
+    (`thread_of(ref)`, asked of the parked ones alone) when there is a `thread_of`, else none.
+    PURE but for `thread_of`.
 
     LIVE, NOT REMEMBERED: a closed run keeps the state it ended in, and a card whose job was
     stopped while parked is not waiting on anybody (`view._enriched` stamps it `closed`)."""
@@ -136,7 +130,7 @@ def parked_of(rows: Iterable[dict], project: str,
         action = row.get("action")
         action = action if isinstance(action, dict) else {}
         out[ref] = Parked(ref=ref, title=str(row.get("title") or ""),
-                          recommendation=_recommended(thread_of(ref)),
+                          recommendation=_recommended(thread_of(ref)) if thread_of else "",
                           since=str(action.get("parked_at") or row.get("start_time") or ""),
                           asks=_asks(action))
     return out
@@ -147,11 +141,11 @@ def _jobs() -> list[dict] | None:
     which is said in the log and is never "nothing is parked"."""
 
     async def _run() -> list[dict]:
-        from beeverforge.product.release import _client
+        from beeverforge.product.release import client
         from beeverforge.runtime.temporal import view as tv
         from beeverforge.runtime.temporal.connection import namespace
 
-        return await tv.list_jobs(await _client(), namespace())
+        return await tv.list_jobs(await client(), namespace())
 
     try:
         from beeverforge.runtime.temporal.standing import from_a_thread
@@ -181,21 +175,24 @@ def _thread_reader(project, tracker) -> Callable[[str], object]:
     return thread_of
 
 
-def read(project, *, tracker=None, only: str = "") -> dict[str, Parked] | None:
+def read(project, *, tracker=None, only: str = "",
+         diagnosed: bool = False) -> dict[str, Parked] | None:
     """`project`'s parked cards by canonical ref — or `None` when the engine could not be read.
-    `only` narrows it to one card, so a card view reads one thread, not every parked one's.
+    `only` narrows it to one card. `diagnosed` reads each parked card's thread for the tech-lead's
+    recommendation — ONLY for an engineer in a private conversation (ADR-0052 D10); without it no
+    thread is read and every `recommendation` is `""`.
 
     NEVER RAISES: every reader of a park (the agenda, "what is waiting on me", the card view, the
     role) stands without it, so a read that failed is logged here, once, and is `None`."""
     try:
-        return _read(project, tracker=tracker, only=only)
+        return _read(project, tracker=tracker, only=only, diagnosed=diagnosed)
     except Exception:  # a person's page must never see a traceback; the log says why
         log.warning("BEEVERFORGE_PARKED_UNREADABLE — the parked cards of %s could not be read",
                     getattr(project, "name", "") or "?", exc_info=True)
         return None
 
 
-def _read(project, *, tracker, only: str) -> dict[str, Parked] | None:
+def _read(project, *, tracker, only: str, diagnosed: bool) -> dict[str, Parked] | None:
     from beeverforge.contracts.refs import canonical_ref
 
     rows = _jobs()
@@ -205,14 +202,14 @@ def _read(project, *, tracker, only: str) -> dict[str, Parked] | None:
         wanted = canonical_ref(only)
         rows = [r for r in rows if canonical_ref(str(r.get("issue") or "")) == wanted]
     name = str(getattr(project, "name", "") or "")
-    return parked_of(rows, name, _thread_reader(project, tracker))
+    return parked_of(rows, name, _thread_reader(project, tracker) if diagnosed else None)
 
 
-def of_card(project, ref: str, *, tracker=None) -> Parked | None:
-    """The one card's park, or `None` — not parked, or not known (see `read`)."""
+def of_card(project, ref: str) -> Parked | None:
+    """The one card's park, its triage unread, or `None` — not parked, or not known (see `read`)."""
     from beeverforge.contracts.refs import canonical_ref
 
-    found = read(project, tracker=tracker, only=ref)
+    found = read(project, only=ref)
     return (found or {}).get(canonical_ref(ref))
 
 
@@ -226,11 +223,11 @@ def resume(project, ref: str, *, by: str) -> str:
     name, card = str(getattr(project, "name", "") or ""), canonical_ref(ref)
 
     async def _run() -> str:
-        from beeverforge.product.release import _client
+        from beeverforge.product.release import client
         from beeverforge.runtime.temporal import view as tv
 
         try:
-            await tv.act_job(await _client(), name, card, action="resume")
+            await tv.act_job(await client(), name, card, action="resume")
         except tv.NotThisParksAnswer:
             return DECISION
         except tv.NotParked:
@@ -252,5 +249,18 @@ def resume(project, ref: str, *, by: str) -> str:
         return UNREACHABLE
 
 
-__all__ = ["COMMENTS", "DECISION", "NOT_PARKED", "UNREACHABLE", "Parked", "of_card", "parked_of",
-           "read", "recommendation_of", "resume", "triage_first"]
+def register_of(person, *, private: bool) -> str:
+    """How a parked card is said to `person` (ADR-0052 D10): `speaker.ENGINEER` — the tech-lead's
+    diagnosis — to an engineer in a private conversation alone (`briefing.raw_for`); `ADMIN` —
+    what the stop means and what is needed from them — to a person whose confirmation records
+    (`approver`); `CLIENT` — what the stop means — to everybody else."""
+    from beeverforge.product.briefing import raw_for
+    from beeverforge.product.speaker import ADMIN, CLIENT, ENGINEER
+
+    if raw_for(person, private=private):
+        return ENGINEER
+    return ADMIN if getattr(person, "approver", False) else CLIENT
+
+
+__all__ = ["DECISION", "NOT_PARKED", "UNREACHABLE", "Parked", "of_card", "parked_of", "read",
+           "recommendation_of", "register_of", "resume"]

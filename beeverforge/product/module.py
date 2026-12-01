@@ -990,14 +990,25 @@ def _loops_seen_in(project, conversation: str, name: str) -> list:
                           room=events.room_of(project))
 
 
-def _parked_for_the_role(project) -> dict[str, str] | None:
+def _parked_for_the_role(project, *, diagnosed: bool) -> dict[str, str] | None:
     """`{ref: recommendation}` for every parked card of `project` (#482) — `None` when that could
     not be read, which the role's prompt says rather than reading the board's column as the
-    truth."""
+    truth. The tech-lead's recommendation is read only when `diagnosed` — an engineer, in a private
+    conversation (ADR-0052 D10); every other turn's map carries `""` for each card."""
     from beeverforge.product import parked
 
-    found = parked.read(project)
+    found = parked.read(project, diagnosed=diagnosed)
     return None if found is None else {ref: p.recommendation for ref, p in found.items()}
+
+
+def _hand_the_role_its_parked(role, project, *, register: str) -> None:
+    """The role's parked cards (#482), SAID IN THE TURN'S REGISTER (ADR-0052 D10): the tech-lead's
+    recommendation is read for an engineer in private alone; a turn nobody's register is known for
+    is a client's."""
+    from beeverforge.product.speaker import CLIENT, ENGINEER
+
+    role.parked_register = register or CLIENT
+    role.parked = _parked_for_the_role(project, diagnosed=role.parked_register == ENGINEER)
 
 
 def may_act(project, user_id: str, *, via: str = "api") -> bool:
@@ -1917,9 +1928,10 @@ class ProductModule:
                            # an answer whose facts pack is on disk, where its hits are written
                            search=(getattr(self, "_search_for_the_role", None)
                                    if _may_search(self) else None))
-        # WHICH CARDS ARE PARKED, AND WHAT THE TECH-LEAD RECOMMENDS (#482): the board's column
-        # alone read a parked card as "In progress"
-        role.parked = _parked_for_the_role(self.project)
+        # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
+        # progress"
+        _hand_the_role_its_parked(role, self.project,
+                                  register=getattr(self, "_parked_register", ""))
         return role
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
@@ -2564,6 +2576,10 @@ class ProductModule:
         from beeverforge.product.briefing import raw_for
 
         self._raw_diagnosis = raw_for(speaker, private=private)
+        # …AND A PARKED CARD IN THEIRS (#482): diagnosis, need or meaning
+        from beeverforge.product.parked import register_of
+
+        self._parked_register = register_of(speaker, private=private)
         # AND WHAT THE ENGINE SEARCHES THE PRODUCT'S MEMORY FOR BEFORE THE TURN (#269 slice 2): the
         # message, and the lines before it when it is too short to carry its subject
         self._question = question

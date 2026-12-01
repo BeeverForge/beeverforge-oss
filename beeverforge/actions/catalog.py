@@ -2873,7 +2873,8 @@ def _parked_rows(proj) -> list[dict]:
 
     language = getattr(proj, "language", None)
     return [{"kind": "parked", "number": found.ref, "card": found.ref, "since": found.since,
-             "recommendation": found.recommendation,
+             # WHAT THE STOP MEANS, never the tech-lead's triage (ADR-0052 D10)
+             "means": parked_said("means", ref=found.ref, language=language),
              "text": parked_said("agenda" if found.title.strip() else "agenda_untitled",
                                  ref=found.ref, title=found.title.strip(), language=language)}
             for found in (parked.read(proj) or {}).values()]
@@ -4847,8 +4848,6 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
                           "owed": _owed_line(proj, by, wanted, column=column or "", board=board),
-                          # ITS LATEST COMMENTS, THE TECH-LEAD'S TRIAGE FIRST (#482)
-                          "comments": _card_comments(tracker, canonical_ref(wanted)),
                           **card_view(proj, tracker, board, wanted, opened_by=opened,
                                       column=column, state=state)}
         return {"cards": cards, "card": detail}
@@ -4875,56 +4874,45 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         shown["queue"] = await asyncio.to_thread(
             lambda: module.queue_view(shown["ref"], actor=by.id, column=shown.get("column", ""),
                                       board=board))
-    # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): the tech-lead's recommendation, and
-    # what this viewer may do about it — the module says (`ProductModule.parked_view`)
-    await asyncio.to_thread(lambda: _with_its_park(module, proj, tracker, shown, by))
+    # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
+    # viewer may do about it — the module says (`ProductModule.parked_view`)
+    await asyncio.to_thread(lambda: _with_its_park(module, proj, shown, by))
     count ="could not be read" if read["cards"] is None else f"{len(read['cards'])} open"
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
 
 
-def _card_comments(tracker, ref: str) -> list[dict] | None:
-    """A card's latest comments for the product page (#482): the tech-lead's triage first, then
-    the latest others, credentials withheld (`model.scrub_credentials`) — `None` when the thread
-    could not be read, which is never "nobody commented" (ADR-0041)."""
-    from beeverforge.product.model import scrub_credentials
-    from beeverforge.product.parked import triage_first
-
-    try:
-        thread = tracker.comments(ref)
-    except Exception:
-        log.info("the product view could not read the thread of %r", ref, exc_info=True)
-        thread = None
-    if thread is None:
-        return None
-    return [{**c, "body": scrub_credentials(c["body"])} for c in triage_first(thread)]
-
-
-def _with_its_park(module, proj, tracker, shown: dict | None, by: Actor) -> None:
+def _with_its_park(module, proj, shown: dict | None, by: Actor) -> None:
     """`shown["parked"]` for an open card whose job is parked on a person (#482) — nothing for any
     other card, or when whether it is parked could not be read."""
     if not (shown and shown.get("readable") and shown.get("open")):
         return
-    stopped = _parked_on_the_card(module, proj, tracker, shown["ref"], by)
+    stopped = _parked_on_the_card(module, proj, shown["ref"], by)
     if stopped is not None:
         shown["parked"] = stopped
 
 
-def _parked_on_the_card(module, proj, tracker, ref: str, by: Actor) -> dict | None:
-    """The card's park (#482) — its recommendation, its line in the project's language and what
-    this viewer may do about it — or `None` when it is not parked or that could not be read."""
+def _parked_on_the_card(module, proj, ref: str, by: Actor) -> dict | None:
+    """The card's park (#482) — what the stop means, what is needed from this viewer and what they
+    may do about it — or `None` when it is not parked or that could not be read.
+
+    NEVER THE TECH-LEAD'S TRIAGE (ADR-0052 D10): a raw diagnosis goes only to an engineer, in a
+    private conversation, and the product page is shared — so the thread is not even read here
+    (`parked.of_card`). A client is told what the stop means; a product admin also what is needed
+    from them to move it."""
     from beeverforge.product import parked
     from beeverforge.product.voice import parked_said
 
-    found = parked.of_card(proj, ref, tracker=tracker)
+    found = parked.of_card(proj, ref)
     if found is None:
         return None
     language = getattr(proj, "language", None)
-    line = (parked_said("line", ref=ref, recommendation=found.recommendation, language=language)
-            if found.recommendation else parked_said("line_pending", ref=ref, language=language))
     vouched = bool(by.admin) and by.may_enter(FLOOR)
-    return {"recommendation": found.recommendation, "since": found.since,
-            "asks": list(found.asks), "line": line,
-            **module.parked_view(ref, actor=by.id, vouched=vouched, asks=found.asks)}
+    view = module.parked_view(ref, actor=by.id, vouched=vouched, asks=found.asks)
+    line = parked_said("means", ref=ref, language=language)
+    if view.get("offered"):
+        needed = "needed" if view.get("corrects") else "needed_instruction"
+        line = f"{line} {parked_said(needed, ref=ref, language=language)}"
+    return {"since": found.since, "asks": list(found.asks), "line": line, **view}
 
 
 def _owed_line(proj, by: Actor, card: str, *, column: str, board) -> str:

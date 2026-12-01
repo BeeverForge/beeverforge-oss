@@ -216,6 +216,12 @@ async def _client():
         return kept.client
 
 
+async def client():
+    """The process's engine client, as the release path keeps it (`_client`) — the public seam a
+    reader outside this module asks the engine through (#482), so how it is kept stays here."""
+    return await _client()
+
+
 def release(project, issue: str, *, approver: str, comment: str = "") -> tuple[bool, str]:
     """Deliver the client's approval to the parked job. `(ok, what to say)` — NEVER raises.
 

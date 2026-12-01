@@ -31,6 +31,9 @@ from beeverforge.adapters.agent.roles import role_prompt
 from beeverforge.adapters.reviewer.harness import extract_json
 from beeverforge.contracts.refs import REF_AS_WRITTEN, refs_written
 from beeverforge.product.corpus import Corpus, Requirement
+from beeverforge.product.speaker import ADMIN as ADMIN_REGISTER
+from beeverforge.product.speaker import CLIENT as CLIENT_REGISTER
+from beeverforge.product.speaker import ENGINEER as ENGINEER_REGISTER
 from beeverforge.product.speaker import render as render_speaker
 from beeverforge.product.voice import AUDIENCE_RULES
 
@@ -944,9 +947,18 @@ _BREAKDOWN_COLUMN = (
 #: from `None`, which is an engine that was asked and could not say.
 NOT_ASKED: object = object()
 
-#: How the board section marks a parked card, whatever column the board read it in (#482).
-_PARKED_MARK = " (parked — its job stopped and waits on a person; the tech-lead recommends: {})"
+#: How the board section marks a parked card, whatever column the board read it in (#482), in the
+#: register the turn speaks in (ADR-0052 D10): the tech-lead's diagnosis to an engineer in private
+#: alone; what the stop means to a client; and to a product admin, also what is needed from them.
+_PARKED_MARK = (" (parked — its job stopped and waits on a person; the tech-lead's diagnosis "
+                "recommends: {})")
 _PARKED_PENDING = " (parked — its job stopped and waits on a person; tech-lead diagnosis pending)"
+_PARKED_CLIENT = (" (parked — its work stopped and waits on a person's decision, so it is not "
+                  "moving; say what that means for the product, never a technical cause)")
+_PARKED_ADMIN = (" (parked — its work stopped and waits on a person's decision, so it is not "
+                 "moving; what is needed from this product admin: send it back with an "
+                 "instruction for the next attempt, or narrow what it must meet, from the card on "
+                 "the product page)")
 _PARKED_UNREAD = ("Whether any card is parked — its job stopped and waiting on a person — could "
                   "not be read for this message: a card's column alone does not say it is moving, "
                   "so do not claim it is.")
@@ -1906,6 +1918,9 @@ class ProductRole:
     #: the module once it has read them (`ProductModule._role`) — `None` when they could not be
     #: read, and the board section says so; `NOT_ASKED` when nobody asked, and nothing is said.
     parked: dict[str, str] | None | object = NOT_ASKED
+    #: The register a parked card is said in (`parked.register_of`, ADR-0052 D10) — a client's,
+    #: the default, unless the module says the turn is an admin's or an engineer's in private.
+    parked_register: str = CLIENT_REGISTER
 
     def _agency_section(self) -> list[str]:
         """WHAT THIS TURN CAN AND CANNOT DO — the block whose absence produced the worst defect yet.
@@ -2146,10 +2161,13 @@ class ProductRole:
     def _parked(self, card) -> str:
         """The parked mark of `card` (#482) — `""` unless its job is parked on a person. WHATEVER
         ITS COLUMN SAYS: the board reads a parked card where its job left it, "In progress", and
-        the role then told the person it was being built. The recommendation only, never the raw
-        diagnosis (ADR-0052 D10); the budget never cuts it, as it never cuts a number."""
+        the role then told the person it was being built. IN THE TURN'S REGISTER (ADR-0052 D10):
+        the tech-lead's recommendation to an engineer in private alone, what the stop means to
+        anybody else; the budget never cuts it, as it never cuts a number."""
         if not isinstance(self.parked, dict) or str(card.number) not in self.parked:
             return ""
+        if self.parked_register != ENGINEER_REGISTER:
+            return _PARKED_ADMIN if self.parked_register == ADMIN_REGISTER else _PARKED_CLIENT
         said = " ".join(str(self.parked[str(card.number)] or "").split())
         return _PARKED_MARK.format(said) if said else _PARKED_PENDING
 

@@ -4744,8 +4744,8 @@ def _echo_under_a_pending_row(row: dict) -> None:
     THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed: it
     identifies the proposal that was SHOWN, and a reply naming a position in this list would land
     on its replacement. A PARKED CARD CARRIES NONE (#482): it is answered on the card, so the line
-    under it is the tech-lead's recommendation, never an empty token."""
-    under = row.get("token") or row.get("recommendation") or ""
+    under it is what the stop means, never an empty token."""
+    under = row.get("token") or row.get("means") or ""
     if under:
         typer.echo(f"             {under}")
 
