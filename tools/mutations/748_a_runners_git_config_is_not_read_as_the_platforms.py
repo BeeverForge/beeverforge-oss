@@ -9,7 +9,8 @@ OWNER = "tests/test_git_runs_as_the_repositorys_owner.py"
 
 MUTATIONS = [
     ("the session isolation leaves the runner's git config", CONFTEST,
-     '    patch.setenv("GIT_CONFIG_SYSTEM", os.devnull)\n    forget_the_runners_git_config(patch)\n',
+     '    patch.setenv("GIT_CONFIG_SYSTEM", os.devnull)\n'
+     '    forget_the_runners_git_config(patch)\n',
      '    patch.setenv("GIT_CONFIG_SYSTEM", os.devnull)\n',
      "tests/test_a_runners_git_config_is_not_read_as_the_platforms.py::"
      "test_the_session_isolation_itself_leaves_none_of_the_runners_git_config"),
