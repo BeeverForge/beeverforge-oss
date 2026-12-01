@@ -24,8 +24,8 @@ OWNER = "beeverforge/gitowner.py"
 MUTATIONS = [
     # 1. read as the owner
     ("the branch is read as root", STEP,
-     "capture_output=True, text=True, check=False, **how)",
-     "capture_output=True, text=True, check=False)"),
+     "                              capture_output=True, text=True, check=False, **how)",
+     "                              capture_output=True, text=True, check=False)"),
     ("the branch is read at the path as it was spelled, not where gitowner points", STEP,
      '["git", "-C", at, "symbolic-ref", "--quiet", "--short", "HEAD"]',
      '["git", "-C", checkout, "symbolic-ref", "--quiet", "--short", "HEAD"]'),
