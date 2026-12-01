@@ -8,6 +8,8 @@ dependency with a warning naming the card and the value.
 
 import logging
 
+import pytest
+
 from beeverforge.adapters.tracker.parse import parse_ticket_body
 
 LOGGER = "beeverforge.tracker.parse"
@@ -51,7 +53,7 @@ def test_a_bare_number_reads_as_no_dependency_and_warns(caplog):
     messages = _warnings(caplog)
     assert len(messages) == 1
     assert "#42" in messages[0]
-    assert "7" in messages[0].replace("#42", "")
+    assert "depends_on as 7," in messages[0]
 
 
 def test_a_mapping_reads_as_no_dependency_and_warns(caplog):
@@ -65,3 +67,16 @@ def test_a_mapping_reads_as_no_dependency_and_warns(caplog):
     assert len(messages) == 1
     assert "#43" in messages[0]
     assert "{'a': 'b'}" in messages[0]
+
+
+@pytest.mark.parametrize(("value", "shown"), [("0", "0"), ("false", "False"), ("{}", "{}")])
+def test_a_falsy_value_of_another_shape_warns_too(caplog, value, shown):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+
+    ticket = _parse(f"depends_on: {value}", card_id="#44")
+
+    assert ticket.depends_on == []
+    messages = _warnings(caplog)
+    assert len(messages) == 1
+    assert "#44" in messages[0]
+    assert f"depends_on as {shown}," in messages[0]

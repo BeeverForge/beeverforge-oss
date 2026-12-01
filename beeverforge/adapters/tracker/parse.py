@@ -561,12 +561,14 @@ def _depends_on(fm: dict, card_id: str) -> list[str]:
     A list reads as it always did. Any other shape (`depends_on: 7`, a mapping) is read as no
     dependency, with a warning naming the card and the value, never raised: `list(7)` raised
     inside the parser and made the whole card unreadable, from `scan_todo` to the breakdown.
+    An absent key, `depends_on:` and an empty string or list are no dependency, in silence; a
+    falsy value of another shape (`0`, `false`, `{}`) is warned about like any other shape.
     The value is bounded in the log, like `_split_front_matter`'s first line."""
     deps = fm.get("depends_on")
-    if not deps:
+    if deps is None:
         return []
     if isinstance(deps, str):
-        return [deps]
+        return [deps] if deps else []
     if isinstance(deps, list):
         return list(deps)
     log.warning("the card %s writes depends_on as %s, neither one ref nor a list of refs: "
