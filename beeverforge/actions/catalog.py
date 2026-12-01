@@ -2873,6 +2873,11 @@ def _waiting_said(proj, *, staged: int,
 
     language = getattr(proj, "language", None)
     unread = parked_unread(language) if stopped is None else ""
+    if unread and not staged:
+        # NOTHING IS KNOWN TO BE WAITING, SO NOTHING IS SAID TO BE (ADR-0041, the review of #837):
+        # "nothing waiting on you right now" before "could not be read" is the empty answer the
+        # rule forbids. The Pending tab already says the unread sentence alone.
+        return unread, unread, []
     said = waiting_with_the_parked(count=staged, parked=len(stopped or []), language=language)
     return f"{said} {unread}".strip(), unread, stopped or []
 

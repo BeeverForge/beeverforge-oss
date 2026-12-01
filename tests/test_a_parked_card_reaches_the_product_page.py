@@ -1145,7 +1145,7 @@ def test_pending_says_the_parked_cards_could_not_be_read_never_nothing_parked(
     """ADR-0041: an engine that could not be asked is said, in the Pending tab and in "what is
     waiting on me" — never read as "nothing is parked"."""
     from beeverforge.product import parked
-    from beeverforge.product.voice import agenda_empty
+    from beeverforge.product.voice import agenda_empty, waiting_with_the_parked
 
     monkeypatch.setattr(parked, "_jobs", lambda: None)
 
@@ -1157,6 +1157,10 @@ def test_pending_says_the_parked_cards_could_not_be_read_never_nothing_parked(
                  pending.data["unread"]):
         assert "could not be read" in said, said
     assert agenda_empty("en") not in agenda.message, agenda.message
+    # nothing staged and the engine unread: "what is waiting on me" says the unread sentence alone,
+    # never "nothing waiting" first (the review of #837)
+    nothing = waiting_with_the_parked(count=0, parked=0, language="en")
+    assert nothing not in pending.message, pending.message
 
 
 def test_the_pending_tab_says_the_parked_cards_could_not_be_read():

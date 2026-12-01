@@ -410,4 +410,10 @@ MUTATIONS = [
      '_ITALIC_OPENING = re.compile(r"_(?:\\{[a-z_]+\\}|[^_{])+_")\n',
      '_ITALIC_OPENING = re.compile(r"_[^_]+_")\n',
      EMPHASIS),
+
+    ("an unread engine with nothing staged opens with 'nothing waiting'", "beeverforge/actions/catalog.py",
+     "    if unread and not staged:\n",
+     "    if False:\n",
+     "tests/test_a_parked_card_reaches_the_product_page.py::"
+     "test_pending_says_the_parked_cards_could_not_be_read_never_nothing_parked"),
 ]
