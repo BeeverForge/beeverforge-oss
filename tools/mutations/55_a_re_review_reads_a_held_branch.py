@@ -53,11 +53,11 @@ MUTATIONS = [
      # for #91: the fetch now runs under the cache key's lock, one indent deeper. And for #744: the
      # fetch carries the cleared credential helper as its env.
      '                                             f"+{branch}:refs/remotes/origin/{branch}"]),\n'
-     '                                timeout=180, env=_forge_env(remote_url))\n'
+     '                                timeout=180, env=gitcredential.forge_env(remote_url))\n'
      "                if rc == 0:\n"
      '                    start = f"origin/{branch}"\n',
      '                                             f"+{branch}:refs/remotes/origin/{branch}"]),\n'
-     '                                timeout=180, env=_forge_env(remote_url))\n'
+     '                                timeout=180, env=gitcredential.forge_env(remote_url))\n'
      "                if rc == 0:\n"
      "                    start = base_branch\n"),
 

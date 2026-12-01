@@ -11,7 +11,9 @@ prompt; it does not stop a configured helper from being asked.
 HOW IT IS MEASURED. A recording helper in a temp global config (`credential.helper = !sh <script>`)
 appends the action git asks of it to a file. A loopback https forge answers 401 to everything, so a
 credentialed call has git reject the URL's credential, which asks every helper to `erase` it: on the
-base the record holds `erase`, and with the helper list cleared it stays empty. The ambient push
+base the record holds `erase`, and with the helper list cleared it stays empty. A second forge
+serves a ref advertisement once a credential is shown, so the call authenticates and git asks every
+helper to `store` the token: the issue's own case, measured the same way. The ambient push
 (the person's own credential, no forge URL) keeps the person's helper, so git asks it to `get`.
 """
 
@@ -30,6 +32,8 @@ from tests.test_every_source_is_mounted import _certificate
 git_bed = the_git_bed.git_bed
 
 SECRET = "s3cr3t-744"
+#: what every box step says when the forge refused its fetch, and nothing else failed first
+REFUSED = "Authentication failed for 'https://127.0.0.1:"
 
 
 @pytest.fixture
@@ -48,30 +52,57 @@ def helper(tmp_path, monkeypatch) -> Path:
     return record
 
 
-@pytest.fixture
-def forge(tmp_path, monkeypatch):
-    """A loopback https forge that answers 401 to every request; yields its port."""
+def _pkt(line: str) -> bytes:
+    return f"{len(line) + 4:04x}{line}".encode()
+
+
+#: The ref advertisement of a repository whose HEAD is `main`, as a smart-HTTP forge serves it.
+_ADVERTISED = (_pkt("# service=git-upload-pack\n") + b"0000"
+               + _pkt(f"{'a' * 40} HEAD\0symref=HEAD:refs/heads/main\n")
+               + _pkt(f"{'a' * 40} refs/heads/main\n") + b"0000")
+
+
+class _Refuses(http.server.BaseHTTPRequestHandler):
+    """401 to every request, so git rejects the URL's credential and asks helpers to `erase` it."""
+
+    def _no(self) -> None:
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="forge"')
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_GET = do_POST = _no
+
+    def log_message(self, *args) -> None:
+        return
+
+
+class _Accepts(_Refuses):
+    """401 until a credential is shown, then the advertisement: the call authenticates, so git
+    asks helpers to `store` the credential that worked."""
+
+    def do_GET(self) -> None:
+        if not self.headers.get("Authorization"):
+            self._no()
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-git-upload-pack-advertisement")
+        self.send_header("Content-Length", str(len(_ADVERTISED)))
+        self.end_headers()
+        self.wfile.write(_ADVERTISED)
+
+
+def _serve(handler, tmp_path, monkeypatch):
+    """A loopback https forge answering with `handler`; yields its port."""
     import ssl
     import threading
-
-    class Refuses(http.server.BaseHTTPRequestHandler):
-        def _no(self) -> None:
-            self.send_response(401)
-            self.send_header("WWW-Authenticate", 'Basic realm="forge"')
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-
-        do_GET = do_POST = _no
-
-        def log_message(self, *args) -> None:
-            return
 
     cert, key = _certificate(tmp_path)
     monkeypatch.setenv("GIT_ALLOW_PROTOCOL", "file:https")
     monkeypatch.setenv("GIT_SSL_CAINFO", str(cert))
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     tls.load_cert_chain(cert, key)
-    server = http.server.HTTPServer(("127.0.0.1", 0), Refuses)
+    server = http.server.HTTPServer(("127.0.0.1", 0), handler)
     server.socket = tls.wrap_socket(server.socket, server_side=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -79,6 +110,18 @@ def forge(tmp_path, monkeypatch):
     finally:
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture
+def forge(tmp_path, monkeypatch):
+    """A loopback https forge that answers 401 to every request; yields its port."""
+    yield from _serve(_Refuses, tmp_path, monkeypatch)
+
+
+@pytest.fixture
+def accepting_forge(tmp_path, monkeypatch):
+    """A loopback https forge that serves a ref advertisement to a credentialed request."""
+    yield from _serve(_Accepts, tmp_path, monkeypatch)
 
 
 def _credentialed(port: int) -> str:
@@ -163,6 +206,22 @@ def test_the_remotes_head_asked_with_a_credential_never_asks_the_operators_helpe
     assert _asked(helper) == []
 
 
+def test_a_call_that_authenticates_never_asks_the_operators_helper_to_store_the_token(
+        helper, accepting_forge, tmp_path):
+    """The issue's own case: the call succeeds with the deployment's token, which is when git asks
+    every helper to `store` it."""
+    from beeverforge.runtime.repo_cache import remote_default_branch
+
+    url = _credentialed(accepting_forge)
+    # the forge does make git store the token: the same call, with the person's config in effect
+    _git(tmp_path, "ls-remote", "--symref", url, "HEAD")
+    assert "store" in _asked(helper)
+    helper.write_text("")
+
+    assert remote_default_branch(url) == "main"
+    assert _asked(helper) == []
+
+
 # ── the boxes ───────────────────────────────────────────────────────────────────────────────────
 
 def test_the_worktree_boxs_forge_fetch_never_asks_the_operators_helper(helper, forge, tmp_path,
@@ -172,7 +231,7 @@ def test_the_worktree_boxs_forge_fetch_never_asks_the_operators_helper(helper, f
     repo = the_git_bed.a_card_repository(git_bed, tmp_path / "myapp")
     box = WorktreeSandbox(root=tmp_path / "boxes")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match=REFUSED):
         box.prepare(repo_path=repo, base_branch="main", branch="sdlc/1",
                     remote_url=_credentialed(forge))
     assert _asked(helper) == []
@@ -185,7 +244,7 @@ def test_the_worktree_boxs_resume_fetch_never_asks_the_operators_helper(helper, 
     repo = the_git_bed.a_card_repository(git_bed, tmp_path / "myapp")
     box = WorktreeSandbox(root=tmp_path / "boxes")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match=REFUSED):
         box.prepare(repo_path=repo, base_branch="main", branch=the_git_bed.CARD_BRANCH,
                     checkout_existing=True, remote_url=_credentialed(forge))
     assert _asked(helper) == []
@@ -198,7 +257,7 @@ def test_the_worktree_boxs_review_fetch_never_asks_the_operators_helper(helper, 
     repo = the_git_bed.a_card_repository(git_bed, tmp_path / "myapp")
     box = WorktreeSandbox(root=tmp_path / "boxes")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match=REFUSED):
         box.prepare_tip(repo_path=repo, base_branch="main", branch=the_git_bed.CARD_BRANCH,
                         remote_url=_credentialed(forge))
     assert _asked(helper) == []
@@ -212,7 +271,7 @@ def test_the_worktree_boxs_rebase_fetch_never_asks_the_operators_helper(helper, 
     box = WorktreeSandbox(root=tmp_path / "boxes")
     ws = box.prepare(repo_path=repo, base_branch="main", branch="sdlc/1")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match=REFUSED):
         box.rebase_onto_base(workspace=ws, base="main", remote_url=_credentialed(forge))
     assert _asked(helper) == []
 
@@ -223,7 +282,7 @@ def test_the_container_boxs_branch_fetch_never_asks_the_operators_helper(helper,
 
     repo = the_git_bed.a_card_repository(git_bed, tmp_path / "myapp")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match=REFUSED):
         container._materialize_workspace(repo_path=repo, host_clone=tmp_path / "clone",
                                          base_branch="main", branch=the_git_bed.CARD_BRANCH,
                                          checkout_existing=True, remote_url=_credentialed(forge))
@@ -236,7 +295,7 @@ def test_the_container_boxs_forge_fetch_never_asks_the_operators_helper(helper, 
 
     clone = the_git_bed.a_card_repository(git_bed, tmp_path / "clone")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match=REFUSED):
         container._read_the_forges_base(clone, "main", _credentialed(forge))
     assert _asked(helper) == []
 
@@ -250,7 +309,7 @@ def test_the_container_boxs_rebase_fetch_never_asks_the_operators_helper(helper,
     box = ContainerSandbox(image="img", project="p")
     box._host_clone, box._repo_path = clone, clone   # what `prepare` leaves, without a container
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match=REFUSED):
         box.rebase_onto_base(workspace=Workspace(path=clone, branch="sdlc/1", base_branch="main"),
                              base="main", remote_url=_credentialed(forge))
     assert _asked(helper) == []
@@ -269,6 +328,6 @@ def test_the_ambient_push_still_asks_the_persons_own_helper(helper, forge, tmp_p
     _git(ws.path, "add", "-A")
     _git(ws.path, "commit", "-qm", "the pass's work")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="push failed"):
         box.publish_branch(workspace=ws)
     assert "get" in _asked(helper)

@@ -657,7 +657,7 @@ def _plan(node: _Dir, prefix: str, *, top: bool = False) -> tuple[list[str] | No
 
 
 #: A URL's userinfo — how a clone URL carries a credential — in any scheme.
-_USERINFO_URL = re.compile(r"([a-z][a-z0-9+.-]*://)[^@/\s]+@", re.IGNORECASE)
+_USERINFO_URL = gitcredential.USERINFO_URL
 
 
 def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
@@ -676,13 +676,7 @@ def _credential_env(clone_url: str) -> tuple[str, dict[str, str]]:
     public = _USERINFO_URL.sub(r"\1", clone_url or "", count=1)
     env = {"GIT_TERMINAL_PROMPT": "0"}
     if public and public != clone_url:
-        try:
-            n = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
-        except ValueError:
-            n = 0
-        env.update({"GIT_CONFIG_COUNT": str(n + 1),
-                    f"GIT_CONFIG_KEY_{n}": f"url.{clone_url}.insteadOf",
-                    f"GIT_CONFIG_VALUE_{n}": public})
+        env.update(gitcredential.appended(os.environ, f"url.{clone_url}.insteadOf", public))
         # AFTER `insteadOf`, counted over it: no helper is asked to get, store or erase the
         # token, on this call or on the lazy fetches that inherit this environment (#744)
         env.update(gitcredential.helper_cleared({**os.environ, **env}))

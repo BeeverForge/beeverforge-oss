@@ -58,11 +58,11 @@ MUTATIONS = [
      '                                             remote_url or "origin",\n'
      # RE-PINNED (#744): the fetch carries the cleared credential helper as its env
      '                                             f"+{branch}:refs/remotes/origin/{branch}"]),\n'
-     '                                timeout=180, env=_forge_env(remote_url))',
+     '                                timeout=180, env=gitcredential.forge_env(remote_url))',
      '                rc, said = _run(["git", "-C", str(repo_path), "fetch", "--",\n'
      '                                  remote_url or "origin",\n'
      '                                  f"+{branch}:refs/remotes/origin/{branch}"], timeout=180,\n'
-     '                                env=_forge_env(remote_url))',
+     '                                env=gitcredential.forge_env(remote_url))',
      TEST + "::test_the_review_workspaces_fetch_never_runs_an_ext_remote"),
 
     # 3. the guard and subcommand

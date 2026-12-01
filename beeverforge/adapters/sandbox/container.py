@@ -48,7 +48,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
-from beeverforge import gitowner, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters.sandbox.base import (
     DaemonTimedOut,
     OutputBuffer,
@@ -130,9 +130,7 @@ def _from_the_forge(cmd: list[str], remote_url: str | None) -> tuple[int, str]:
     """Run a host git `cmd` that reaches `remote_url`. When the URL carries the platform's own
     credential, every configured credential helper is cleared for it (#744); otherwise it runs as
     every other host command does."""
-    from beeverforge.adapters.sandbox.worktree import _forge_env
-
-    env = _forge_env(remote_url)
+    env = gitcredential.forge_env(remote_url)
     return _host(cmd) if env is None else _host(cmd, env=env)
 
 

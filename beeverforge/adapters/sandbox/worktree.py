@@ -987,17 +987,6 @@ def _prompt_off(env: Mapping[str, str] | None) -> dict[str, str]:
     return {**base, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}
 
 
-def _forge_env(remote_url: str | None) -> dict[str, str] | None:
-    """The environment for a host fetch from the forge's `remote_url` when it carries the
-    platform's own credential: the process environment with every configured credential helper
-    cleared, so none is asked to get, store or erase the token (#744). None (the process
-    environment, and the person's own helper) when there is no forge URL and `origin` is used, or
-    when the URL carries no credential (a `forge: local` path)."""
-    if not gitcredential.carries_credential(remote_url):
-        return None
-    return {**os.environ, **gitcredential.helper_cleared(os.environ)}
-
-
 def _run(cmd: list[str], *, cwd: Path | None = None, timeout: int = 120,
          env: Mapping[str, str] | None = None) -> tuple[int, str]:
     # `env=None` inherits the process environment, as every caller but the box's own add does.
@@ -1166,7 +1155,7 @@ class WorktreeSandbox(SandboxAdapter):
             source = remote_url or "origin"
             rc, out = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--", source,
                                         f"+{branch}:refs/remotes/origin/{branch}"]), timeout=180,
-                           env=_forge_env(remote_url))
+                           env=gitcredential.forge_env(remote_url))
             if rc == 0:
                 start = f"origin/{branch}"
                 lease = _tip(repo_path, f"refs/remotes/origin/{branch}")
@@ -1316,7 +1305,7 @@ class WorktreeSandbox(SandboxAdapter):
                 rc, said = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--",
                                              remote_url or "origin",
                                              f"+{branch}:refs/remotes/origin/{branch}"]),
-                                timeout=180, env=_forge_env(remote_url))
+                                timeout=180, env=gitcredential.forge_env(remote_url))
                 if rc == 0:
                     start = f"origin/{branch}"
                 elif _remote_has_no_such_branch(said):
@@ -1460,7 +1449,7 @@ class WorktreeSandbox(SandboxAdapter):
         wp = str(wt)
         rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", remote_url,
                                     f"refs/heads/{base_branch}"]), timeout=180,
-                       env=_forge_env(remote_url))
+                       env=gitcredential.forge_env(remote_url))
         read = rc == 0
         if read and from_base:
             rc, out = _run(["git", "-C", wp, "reset", "--hard", "--quiet", "FETCH_HEAD"])
@@ -1745,7 +1734,7 @@ class WorktreeSandbox(SandboxAdapter):
         wp = str(workspace.path)
         target = remote_url or "origin"
         rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180,
-                       env=_forge_env(remote_url))
+                       env=gitcredential.forge_env(remote_url))
         if rc != 0:
             raise RuntimeError(f"fetch failed: {_redact(out)}")
         # already on top of the latest base? (fetched base is an ancestor of HEAD)
