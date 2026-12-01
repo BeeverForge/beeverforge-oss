@@ -33,7 +33,8 @@ lines that review replaced. Row 2's anchor also lost its `or entry.loop.is_close
 mutation deleting that term SURVIVED the guard whole (`10 passed`), which in this repository means
 the code was dead, so it was removed rather than guarded. RE-PINNED 2026-12-01 (#793): the
 retained-failure row cut only the clear after success, which the clear before every attempt made
-invisible; it now cuts both clears as one mutation.
+invisible — so that clear was dead, and it was removed rather than guarded, as row 2's term was;
+the row now cuts the one clear left, before each attempt.
 
 The guard under test is `tests/test_the_panel_holds_one_engine_client.py`.
 """
@@ -42,34 +43,6 @@ TEST = "tests/test_the_panel_holds_one_engine_client.py"
 
 VIEW = "beeverforge/runtime/temporal/view.py"
 CONN = "beeverforge/runtime/temporal/connection.py"
-
-# The retained-failure row's anchor (#793): `connect()` from the clear before the attempt to the
-# clear after success, copied verbatim. Either clear alone keeps the guard green, so the row cuts
-# both; every other line of the block stays.
-_ONE_CLEAR = "            entry.error = None\n"
-_BOTH_CLEARS = (
-    _ONE_CLEAR
-    + "            try:\n"
-    "                # BOUNDED LIKE EVERY READ (#159). A connect to an unreachable\n"
-    "                # address \"was STILL HANGING AFTER 40 s\" — the docstring above\n"
-    "                # says so and no caller put a bound around it.\n"
-    "                entry.client = await _within(\"a connection\", _connect(),\n"
-    "                                             seconds=read_deadline() + CONNECT_BACKSTOP_S)\n"
-    "            except Exception as exc:\n"
-    "                # `CancelledError` IS NOT AN `Exception` and deliberately does not land here: a\n"
-    "                # holder whose request was cancelled proves nothing about the engine, so it counts\n"
-    "                # as no attempt at all and the next waiter tries for itself.\n"
-    "                entry.error, entry.failures = exc, entry.failures + 1\n"
-    "                raise\n"
-    "            # AND RELEASED THE MOMENT THE ENGINE ANSWERS. `entry.error` holds the last failure and\n"
-    "            # its traceback, and a recovered engine has no use for either: measured by #145's\n"
-    "            # reviewer on 2026-09-15, one failed connect followed by a successful one left the\n"
-    "            # entry still holding the exception and its 3 traceback frames until the process\n"
-    "            # restarted. One object, so not a leak — but a retained one nothing can read, since\n"
-    "            # the branch above is reachable only while `client is None`.\n"
-    + _ONE_CLEAR
-    + "        return entry.client\n"
-)
 
 MUTATIONS = [
     # ── 1. the pool is never consulted ─────────────────────────────────────────────────────────
@@ -119,13 +92,13 @@ MUTATIONS = [
      "            raise entry.error.with_traceback(None)",
      "            raise entry.error"),
 
-    # re-pinned 2026-12-01 (#793): the clear before every attempt made a cut of the clear after
-    # success alone unkillable (it survived, 10/11), so the row now cuts both clears at once
+    # re-pinned 2026-12-01 (#793): the clear after success was dead and is gone; the row cuts the
+    # one clear left, before each attempt
     ("the failure the pool retained is never let go, so a recovered engine leaves an exception "
      "and its traceback frames held for the life of the process",
      VIEW,
-     _BOTH_CLEARS,
-     _BOTH_CLEARS.replace(_ONE_CLEAR, "")),
+     "            entry.error = None\n            try:\n",
+     "            try:\n"),
 
     # ── 9-11. what is in the key, and what must never be ───────────────────────────────────────
     ("the engine target is not part of the key, so a moved engine is read through the old client",
