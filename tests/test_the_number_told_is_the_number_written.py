@@ -91,6 +91,8 @@ def _clean_stage(monkeypatch):
 
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     yield
 
 

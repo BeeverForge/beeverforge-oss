@@ -395,6 +395,8 @@ def panel_turn(monkeypatch):
 
     monkeypatch.setattr(transcript, "record", _record)
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     staging._PENDING.clear()
     staging._EXPIRED_TOMBSTONES.clear()
 
@@ -436,6 +438,8 @@ def chat_turn(monkeypatch):
 
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "ts")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     staging._PENDING.clear()
     staging._EXPIRED_TOMBSTONES.clear()
 
@@ -692,6 +696,8 @@ async def test_the_ONE_ROW_hands_the_panel_the_token_of_what_it_staged(monkeypat
     project = _project()
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "ts")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (module, project, None))
     monkeypatch.setattr(module_mod, "ProductModule", lambda project, *, via="": module)
     engine = DoorInProcess(project)

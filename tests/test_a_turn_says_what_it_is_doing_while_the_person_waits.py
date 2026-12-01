@@ -91,6 +91,8 @@ def said(monkeypatch) -> list[str]:
                         lambda project, *, thread, role, text, **_k: kept.append(text)
                         or f"ts{len(kept)}")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(engine, "_with_elsewhere", lambda project, conversation, *a, **k:
                         conversation)
     return kept

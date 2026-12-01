@@ -24,13 +24,13 @@ QUEUE = "beeverforge/product/queue.py"
 
 MUTATIONS = [
     # 1. what the decomposition is handed
+    # Re-pinned by #486: the keywords moved into `_breakdown_inputs`, beside the ADRs and gates.
     ("the decomposition is handed nothing", MODULE,
-     'sources=self._sources(),\n            **({"carrying": carrying} if _takes(issues_for, '
-     '"carrying") else {}))',
-     "sources=self._sources())"),
+     '    out = {"carrying": carrying} if _takes(issues_for, "carrying") else {}\n',
+     "    out = {}\n"),
     ("an older role is handed what it does not take", MODULE,
-     '**({"carrying": carrying} if _takes(issues_for, "carrying") else {}))',
-     '**({"carrying": carrying} if True else {}))'),
+     'out = {"carrying": carrying} if _takes(issues_for, "carrying") else {}',
+     'out = {"carrying": carrying} if True else {}'),
     ("a closed card of the requirement is not counted as carrying it", MODULE,
      '    return [t for t in tickets or [] if _cited_requirement(getattr(t, "body", "") or "") '
      "== number]",
@@ -48,8 +48,9 @@ MUTATIONS = [
      "            + carried\n            + \"## Source repositories for this product\\n\"",
      "            + \"## Source repositories for this product\\n\""),
     ("the prompt does not say what the cards mean", ROLE,
-     "               \"delivered work twice.\" if carried else \"\"),",
-     "               \"delivered work twice.\" if False else \"\"),"),
+     # re-pinned by #486: the sizing rules now follow this clause
+     "               \"delivered work twice.\" if carried else \"\")\n",
+     "               \"delivered work twice.\" if False else \"\")\n"),
     ("a criterion is shown with its markdown checkbox", QUEUE,
      '    criteria = [_CHECKBOX.sub("", c.text).strip() for c in parsed.acceptance_criteria]',
      "    criteria = [c.text.strip() for c in parsed.acceptance_criteria]"),

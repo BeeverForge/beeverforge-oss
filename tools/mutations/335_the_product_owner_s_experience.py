@@ -114,8 +114,9 @@ MUTATIONS = [
      CLOCK_TEST),
 
     ("the conversation's lines are handed to the model without their time", ENGINE,
-     "        stamp=lambda ts: clock.stamp(ts, zone))",
-     "        stamp=None)",
+     # RE-PINNED 2026-12-01 (#713): `left_out=` follows it now
+     "        stamp=lambda ts: clock.stamp(ts, zone),\n",
+     "        stamp=None,\n",
      CLOCK_TEST),
 
     ("the module drops the time on its way to the role", MODULE,
@@ -164,9 +165,9 @@ MUTATIONS = [
      "            continue",
      "        if True:\n            continue"),
 
+    # RE-PINNED 2026-12-01 (#713): the same skip, now the filter `_budgeted` starts from
     ("an erased line is handed back to whoever reads the conversation", TRANSCRIPT,
-     "        if not turn.text:\n            continue",
-     "        if False:\n            continue"),
+     "    said = [t for t in turns if t.text]", "    said = list(turns)"),
 
     ("the project's memory keeps a deleted conversation's lines", RECALL,
      '        return self._drop([i for i, r in self.rows.items() if str(r.get("where", "")) == where])',

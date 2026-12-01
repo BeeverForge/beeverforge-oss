@@ -46,8 +46,9 @@ MUTATIONS = [
      '        [Turn(role="person" if m.kind == messages.TOLD else "agent",',
      '        [Turn(role="person",'),
 
+    # RE-PINNED 2026-12-01 (#713): the walk moved into `_budgeted`, newest first by index
     ("the budget trims the RECENT end instead of the opening", TRANSCRIPT,
-     "    for turn in reversed(turns):", "    for turn in turns:"),
+     "    for at in range(len(said) - 1, -1, -1):", "    for at in range(len(said)):"),
 
     ("a store that will not answer costs the ANSWER instead of the thread", CATALOG,
      "    except Exception as exc:  # noqa: BLE001 — a thread we cannot read must not cost "
