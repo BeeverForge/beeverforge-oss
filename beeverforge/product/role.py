@@ -883,6 +883,31 @@ def _say_lost_acts(markers: list[str]) -> None:
                   "dropped, so nothing was staged: %s", "; ".join(x[:200] for x in lost[:3]))
 
 
+#: HOW BIG ONE CARD MAY BE (#486), stated in every breakdown whatever was read: a card too big for
+#: one change, or in conflict with an ADR of its repository, fails the gates, exhausts repair and
+#: parks — and the tech-lead's split advice then arrives after the failed job, not before filing.
+BREAKDOWN_SIZING_RULES = (
+    "SIZE EVERY CARD BEFORE YOU FILE IT. One card is one change that can pass every declared gate "
+    "of the repository it lands in — if one change could not pass them all, the card is too big. "
+    "Split along the ADRs' boundaries: a front that would cross a boundary one of the listed ADRs "
+    "draws, or that conflicts with one, is split along that ADR's boundary rather than filed "
+    "whole. A new dependency that needs cross-language tests gets its own card. UI and backend "
+    "are split when both are large."
+)
+#: Said when the breakdown was handed nothing about the repositories, so it never implies it was.
+_SIZING_NOT_READ = ("The source repositories' ADRs and declared gates were not read for this "
+                    "breakdown; size by the rules above alone.")
+
+
+def _sizing_section(rules) -> str:
+    """What each source repository decided and must pass (#486), or that it was not read."""
+    if rules is None:
+        return _SIZING_NOT_READ
+    from beeverforge.product.sizing import rules_section
+
+    return rules_section(rules)
+
+
 def _carrying_section(requirement, carrying) -> str:
     """The cards that already execute `requirement`, each in its own words, for the breakdown's
     prompt (#563 slice 18d, #567) — "" when there are none to show, or the board was not read."""
@@ -1468,7 +1493,7 @@ class ProductRole:
         return ProductAnswer(ok=True, draft=draft, raw=raw)
 
     def issues_for(self, *, sandbox, workspace, requirement: Requirement,
-                   sources: list[str], carrying=None) -> ProductAnswer:
+                   sources: list[str], carrying=None, rules=None) -> ProductAnswer:
         """Break one requirement into units of work, each citing it — REUSING what already exists.
 
         The board is in this prompt (`_board_section`) and always was. What made `#511` a duplicate
@@ -1480,7 +1505,12 @@ class ProductRole:
         closed, each in its own words, bounded (`queue.what_it_asks`). A title carries neither
         what a card delivers nor what it builds on, and on a live run the breakdown filed a front
         an open card of the same requirement already delivered. None when the board could not be
-        read; empty when nothing executes it yet."""
+        read; empty when nothing executes it yet.
+
+        `rules` IS WHAT EACH SOURCE REPOSITORY DECIDED AND MUST PASS (#486): its ADRs and the gates
+        its project.yaml declares, read by the platform beforehand (`product.sizing`), each said
+        as unread when it could not be. The sizing rules (`BREAKDOWN_SIZING_RULES`) are stated
+        always; None — a caller that read nothing — says the repositories were not read."""
         carried = _carrying_section(requirement, carrying)
         prompt = self._prompt(
             "Break the requirement below into issues. Each must be ONE cohesive, independent, "
@@ -1498,12 +1528,14 @@ class ProductRole:
                "— read from their sources, a fact, not a guess. Draft only the fronts they do not "
                "carry; for a front one of them carries, set `already_on_board` to its number, "
                "open or closed: a closed one delivered its part, and filing it again would build "
-               "delivered work twice." if carried else ""),
+               "delivered work twice." if carried else "")
+            + "\n\n" + BREAKDOWN_SIZING_RULES,
             f"## Requirement REQ-{requirement.number:04d} — {requirement.title}\n"
             f"(file: {requirement.path})\n\n{requirement.body}\n\n"
             + carried
             + "## Source repositories for this product\n"
-            + "\n".join(f"- {s}" for s in sources or ["(none declared)"]),
+            + "\n".join(f"- {s}" for s in sources or ["(none declared)"])
+            + "\n\n" + _sizing_section(rules),
             _issues_schema(),
         )
         res = self._ask(sandbox, workspace, prompt, "product_issues")

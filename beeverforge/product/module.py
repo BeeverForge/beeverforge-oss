@@ -472,6 +472,74 @@ def _takes(fn, name: str) -> bool:
                                  for p in params.values())
 
 
+def _breakdown_inputs(module, issues_for, carrying, sources: list) -> dict:
+    """The keywords the decomposition is handed beyond the requirement — each only when its
+    `issues_for` takes it, so a role or double written before it is called as before: the cards
+    that already execute the requirement (#563) and what each source repository decided and must
+    pass (#486). `sources` is the list the breakdown already read, never read a second time."""
+    out = {"carrying": carrying} if _takes(issues_for, "carrying") else {}
+    if _takes(issues_for, "rules"):
+        out["rules"] = _sizing_rules(
+            sources, getattr(module, "_mounted_sources", None) or {},
+            getattr(module, "_missing_sources", None) or {},
+            project=getattr(module, "project", None), own=_own_repo(module))
+    return out
+
+
+#: What a source reads as when the reader itself broke; why is in the operator's log (#486).
+_SIZING_READER_BROKE = ("the platform's reader failed (the operator's log names why), so it was "
+                        "not read")
+
+
+def _own_repo(module) -> str:
+    """The project's own source repository, or "" when it cannot be said — then no source is read
+    with the registry's row, and each is read at the default manifest path."""
+    try:
+        return module._source_repo() or ""
+    except Exception:  # a source repo that cannot be named costs the row, never the breakdown
+        log.warning("BEEVERFORGE_PRODUCT_SIZING_NO_OWN_SOURCE project=%s — the project's own "
+                    "source could not be named, so every source is read at the default manifest "
+                    "path", getattr(getattr(module, "project", None), "name", "?"), exc_info=True)
+        return ""
+
+
+def _of(table: dict, repo: str):
+    """`table[repo]` — the spelling `sources:` declares, then the same repo written another way
+    (an Azure URL beside a bare name)."""
+    from beeverforge.product.config import repo_match
+
+    if repo in table:
+        return table[repo]
+    return next((v for k, v in table.items() if k and repo_match(k, repo)), None)
+
+
+def _sizing_rules(sources: list, mounted: dict, missing: dict, *, project, own: str = "") -> list:
+    """What each source repository decided and must pass, for the breakdown's prompt (#486): its
+    ADRs, conventions and declared gates, read from the checkout `_workspace()` mounted for this
+    turn (`mounted`, repo to path) or unread with why it was not mounted (`missing`, repo to
+    reason). The project's own source (`own`) is read with the registry's row (`project`).
+
+    NEVER A STOPPED BREAKDOWN, AND ONE SOURCE AT A TIME: a source not mounted reads as unread with
+    why; a reader that fails anyway on one source gives that source an unread reason and logs the
+    failure, every other source is still read, and the breakdown still drafts and files."""
+    return [_one_source(repo, mounted, missing, project=project, own=own) for repo in sources]
+
+
+def _one_source(repo: str, mounted: dict, missing: dict, *, project, own: str):
+    from beeverforge.product import sizing
+
+    try:
+        from beeverforge.product.config import repo_match
+
+        row = project if own and repo_match(repo, own) else None
+        return sizing.read_rules(repo, _of(mounted, repo), _of(missing, repo) or "", project=row)
+    except Exception:  # whatever broke, the breakdown sizes without this source
+        log.warning("BEEVERFORGE_PRODUCT_SIZING_UNREAD project=%s source=%s — its ADRs, "
+                    "conventions and gates could not be read, so the breakdown sizes without them",
+                    getattr(project, "name", "?"), repo, exc_info=True)
+        return sizing.unread(repo, _SIZING_READER_BROKE)
+
+
 def _the_view_s_gap(module) -> list[str]:
     """The manifest's word on what this turn's view leaves out (#269 slice 3): a count, never a
     name — "could not be shown" never becomes "is not there" (ADR-0041)."""
@@ -3194,9 +3262,10 @@ class ProductModule:
 
         sandbox, ws = self._workspace()
         issues_for = self._role().issues_for
+        sources = self._sources()
         drafts = issues_for(
-            sandbox=sandbox, workspace=ws, requirement=requirement, sources=self._sources(),
-            **({"carrying": carrying} if _takes(issues_for, "carrying") else {}))
+            sandbox=sandbox, workspace=ws, requirement=requirement, sources=sources,
+            **_breakdown_inputs(self, issues_for, carrying, sources))
         if not drafts.ok:
             # the ROLE's own words about its harness, and they used to be the client's sentence
             return [_could_not(breakdown_said("unbroken", language=lang),
