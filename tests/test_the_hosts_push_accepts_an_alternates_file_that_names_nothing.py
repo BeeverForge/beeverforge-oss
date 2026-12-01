@@ -262,6 +262,30 @@ def test_names_nothing_refuses_what_is_not_a_regular_file():
     assert _names_nothing(Path(os.devnull)) is False
 
 
+def test_names_nothing_refuses_a_fifo_without_waiting_for_a_writer(tmp_path, monkeypatch):
+    """A FIFO swapped in at `objects/info/alternates` after the walk is refused at once: the open
+    does not block (`O_NONBLOCK`), and the regular-file check refuses it. The flags are recorded
+    rather than left to a blocking open, so a mutant without `O_NONBLOCK` fails instead of hanging."""
+    from beeverforge.adapters.sandbox.host_push import _names_nothing
+
+    fifo = tmp_path / "alternates"
+    os.mkfifo(fifo)
+    holder = os.open(fifo, os.O_RDWR)
+    opened = []
+    real_open = os.open
+
+    def recording_open(path, flags, *args, **kwargs):
+        opened.append(flags)
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", recording_open)
+    try:
+        assert _names_nothing(fifo) is False
+    finally:
+        os.close(holder)
+    assert opened and all(flags & os.O_NONBLOCK for flags in opened)
+
+
 @pytest.mark.parametrize("content", [b"", b" \t\n\r\v\f"], ids=["empty", "whitespace"])
 def test_names_nothing_accepts_empty_and_whitespace_only(tmp_path, content):
     from beeverforge.adapters.sandbox.host_push import _names_nothing

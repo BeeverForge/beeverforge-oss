@@ -5,13 +5,14 @@ Run:  .venv/bin/python tools/mutate.py tools/mutations/741_the_hosts_push_accept
 THE CLAIMS, each held by a row:
   1. **An `objects/info/alternates` or `http-alternates` of nothing but whitespace is accepted**
      (Claude Code's scrub mode writes an empty one), so the push goes on.
-  2. **Every other one is still refused**: one read through a link (`O_NOFOLLOW`), one that is not
-     a regular file, one past the cap (even of whitespace), and one naming anything at all.
+  2. **Every other one is still refused**: one read through a link (`O_NOFOLLOW`), a FIFO
+     opened without blocking (`O_NONBLOCK`), one that is not a regular file, one past the cap
+     (even of whitespace), and one naming anything at all.
   3. **An alternates file below `objects` but outside `objects/info` is refused**, because git
      reads a blank line as the relative path `objects/<blank>` and follows that directory's own
      alternates in turn.
 
-The walk refuses a symlink before the helper runs, so rows 1 and 2 of the helper are killed by
+The walk refuses a symlink before the helper runs, so rows 1 to 3 of the helper are killed by
 tests calling it directly. The guard is real git: a bare forge, the job's clone and a decoy.
 """
 
@@ -23,6 +24,10 @@ MUTATIONS = [
     ("the alternates file is read through a symlink to wherever it points", PUSH,
      "os.O_NOFOLLOW | os.O_RDONLY", "os.O_RDONLY",
      f"{TEST}::test_names_nothing_refuses_a_symlink_to_an_empty_file"),
+
+    ("the alternates file is opened blocking, so a FIFO swapped in after the walk holds the push",
+     PUSH, "os.O_RDONLY | os.O_NONBLOCK", "os.O_RDONLY",
+     f"{TEST}::test_names_nothing_refuses_a_fifo_without_waiting_for_a_writer"),
 
     ("an alternates entry that is not a regular file is read as if it were one", PUSH,
      "        if not stat.S_ISREG(os.fstat(fd).st_mode):\n",

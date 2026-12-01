@@ -372,13 +372,14 @@ def _walk(objects: Path) -> None:
 
 def _names_nothing(path: Path) -> bool:
     """True when `path` is an alternates file that borrows nothing (#741): opened without
-    following a link at its last component, a regular file, at most `_MOST_ALTERNATES` bytes, and
-    nothing but ASCII whitespace (empty included), as Claude Code's scrub mode leaves it. Anything
-    else, a file that cannot be opened included, is False, and the caller refuses it. The size is
-    judged on what is read (one byte past the cap), so a file that grew after the walk is held to
-    the cap too."""
+    following a link at its last component and without blocking (a FIFO swapped in after the walk
+    must not hold the push), a regular file, at most `_MOST_ALTERNATES` bytes, and nothing but
+    ASCII whitespace (empty included), as Claude Code's scrub mode leaves it. Anything else, a
+    file that cannot be opened included, is False, and the caller refuses it. The size is judged
+    on what is read (one byte past the cap), so a file that grew after the walk is held to the
+    cap too."""
     try:
-        fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY)
+        fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
     except OSError:
         return False
     try:
