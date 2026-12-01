@@ -13,13 +13,16 @@ RULE = "beeverforge/runtime/repairable.py"
 
 MUTATIONS = [
     # ── the forges cut through the helper ───────────────────────────────────────────────────────
+    # Re-pinned by #743: both forges now return `error_anchored_excerpt`, which is
+    # `truncated_tail` for a log with no `##[error]` line, the shape the #161 tests feed.
     ("GitHub cuts its failing log bare again — a cut log reads like a whole one", GH,
-     '        return truncated_tail(_redact("\\n".join(chunks)), max_chars)',
-     '        return _redact("\\n".join(chunks))[-max_chars:]'),
+     '        return error_anchored_excerpt(_redact("\\n".join(chunks)), max_chars)\n',
+     '        return _redact("\\n".join(chunks))[-max_chars:]\n'),
 
     ("…and the same on Azure DevOps", ADO,
-     '        return truncated_tail(_redact("\\n".join(chunks)), max_chars)',
-     '        return _redact("\\n".join(chunks))[-max_chars:]'),
+     '        return error_anchored_excerpt(_redact("\\n".join(chunks)), max_chars,\n'
+     '                                      heading=lambda line: line.startswith("### "))\n',
+     '        return _redact("\\n".join(chunks))[-max_chars:]\n'),
 
     # ── the helper ──────────────────────────────────────────────────────────────────────────────
     ("the marker is dropped: the tail is kept with nothing saying so", BASE,

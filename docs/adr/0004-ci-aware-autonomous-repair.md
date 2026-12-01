@@ -206,3 +206,15 @@ amendment, not a reversal: the agent still repairs every red build the step does
 Proven by fakes over the activity, the seam and the GitHub row (the GitHub row's `gh` argv
 included), and by the measurement above against the real `gh`. It has not been run end to end on a
 deployment.
+
+### Amendment, 2026-12-01 — the log keeps its `##[error]` lines (#743)
+
+The failing log handed to the decision and to the agent was the last `max_chars` (6,000) of the
+log. A required check failed on its first step and wrote a ~251,000-character log whose last
+6,000 characters were all post-job cleanup, so both repair passes changed nothing. Since #743,
+`failed_ci_logs` on both forges returns `base.error_anchored_excerpt`: every `##[error]` line with
+up to 40 lines before it (on Azure DevOps, with the failing record's `### <name>` line), then the
+log's end, all within `max_chars` and still opening with `LOG_CUT_MARKER`, so "could not see is
+related" holds. A log with no `##[error]` line keeps the plain tail of #161, and the worker log
+records, with counts only, when an excerpt was error-anchored. The excerpt is built once, in
+`failed_ci_logs`, so the decision and the agent still read the same log.

@@ -52,7 +52,7 @@ from beeverforge.adapters.forge.base import (
     ForgeAdapter,
     ReviewComment,
     ReviewEvent,
-    truncated_tail,
+    error_anchored_excerpt,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
 
@@ -1886,7 +1886,8 @@ class AzureReposForge(ForgeAdapter):
                     continue
                 chunks.append(f"### {record.get('name') or 'step'}\n" + "\n".join(
                     str(line) for line in lines))
-        return truncated_tail(_redact("\n".join(chunks)), max_chars)
+        return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars,
+                                      heading=lambda line: line.startswith("### "))
 
     # ---- tags ---------------------------------------------------------------------------------
 
