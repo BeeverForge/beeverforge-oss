@@ -920,7 +920,7 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     from beeverforge.adapters.knowledge_source.service import withheld_from
     from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS as _HARNESS_LOGIN
 
-    withheld = withheld_from(env, spare=_HARNESS_LOGIN)
+    withheld = withheld_from(env, spare=_HARNESS_LOGIN, declared=kept)
     for var in withheld:
         env.pop(var, None)
     # A NAME `box.env` DECLARES IS A DEPLOYMENT CREDENTIAL (#742): one held in a mounted file

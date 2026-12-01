@@ -636,7 +636,7 @@ class ContainerSandbox(SandboxAdapter):
         # role — the worktree box withholds the same names (`worktree._scrubbed_env`)
         from beeverforge.adapters.knowledge_source.service import withheld_from
 
-        withheld = withheld_from(self.extra_env)
+        withheld = withheld_from(self.extra_env, declared=self.extra_env)
         for var in self.extra_env:
             if var not in seen and var not in withheld and (value := lookup(var).value):
                 seen[var] = value

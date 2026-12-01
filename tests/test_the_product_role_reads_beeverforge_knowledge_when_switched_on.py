@@ -285,16 +285,26 @@ def test_on_every_file_of_the_pack_is_the_recorded_one_and_one_file_is_added(
         "the manifest gains the file's line and nothing else")
 
 
+def _the_prompts_off(tmp_path, monkeypatch) -> dict[str, bytes]:
+    """The four prompts as THIS tree writes them with the source off. The add-on is measured
+    against them, not against the recording: a change of main's to a prompt moves both alike, and
+    holding the off prompts to the recording is the golden family's job alone
+    (`test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`)."""
+    with monkeypatch.context() as off:
+        off.delenv(KIND, raising=False)
+        return the_prompts(tmp_path / "off")
+
+
 @pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
 def test_a_prompt_of_a_pack_that_holds_the_file_gains_the_one_line_naming_it_and_nothing_else(
         prompt, tmp_path, monkeypatch):
     from beeverforge.product.role import _knowledge_line
 
-    monkeypatch.setenv(KIND, ROW)
     name = f"prompts/{prompt}.txt"
+    was = _lines(_the_prompts_off(tmp_path, monkeypatch)[name])
+    monkeypatch.setenv(KIND, ROW)
 
-    now, was = _lines(the_prompts(tmp_path, knowledge_in_pack=True)[name]), _lines(
-        recorded()[name])
+    now = _lines(the_prompts(tmp_path / "on", knowledge_in_pack=True)[name])
 
     added = [line for line in now if line not in set(was)]
     assert added == _knowledge_line(FACTS, reads=True)
@@ -304,10 +314,11 @@ def test_a_prompt_of_a_pack_that_holds_the_file_gains_the_one_line_naming_it_and
 @pytest.mark.parametrize("prompt", ["answer", "draft", "issues", "survey"])
 def test_a_prompt_of_a_pack_without_the_file_names_none_though_the_source_is_on(
         prompt, tmp_path, monkeypatch):
-    monkeypatch.setenv(KIND, ROW)
     name = f"prompts/{prompt}.txt"
+    was = _the_prompts_off(tmp_path, monkeypatch)[name]
+    monkeypatch.setenv(KIND, ROW)
 
-    assert the_prompts(tmp_path)[name] == recorded()[name]
+    assert the_prompts(tmp_path / "on")[name] == was
 
 
 def _pass(tmp_path, project, monkeypatch, knowledge, how: str):
@@ -755,6 +766,32 @@ def test_a_token_another_product_names_too_is_refused_and_the_other_is_named_in_
     assert service.requests == []
 
 
+def test_a_token_an_entry_that_does_not_build_names_for_another_product_is_shared(
+        tmp_path, project, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    _a_registry_written(tmp_path, BROKEN_ENTRY.replace("BROKEN_PRODUCT_KNOWLEDGE", TOKEN_ENV))
+
+    pack = _pack(tmp_path, project)
+
+    (line,) = _gaps_added(pack)
+    assert "another product" in line, line
+    assert service.requests == []
+
+
+def test_a_registry_that_cannot_be_read_says_the_token_may_be_shared_and_asks_nothing(
+        tmp_path, project, knowledge, monkeypatch):
+    service = knowledge(Reply())
+    _switched_on(monkeypatch, service)
+    _a_registry_written(tmp_path, "projects: [this is: not: a registry\n")
+
+    pack = _pack(tmp_path, project)
+
+    (line,) = _gaps_added(pack)
+    assert "registry could not be read" in line, line
+    assert service.requests == []
+
+
 def test_two_projects_of_one_product_may_name_one_token(tmp_path, project, knowledge,
                                                         monkeypatch):
     service = knowledge(Reply())
@@ -846,19 +883,41 @@ def test_an_entry_that_does_not_build_still_has_its_token_withheld(box, tmp_path
     assert reaching["ACME_SCANNER_SETTING"] == "kept"
 
 
+#: What a box hands a workload when the registry cannot be read, by the way a variable reaches the
+#: box: declared in `box.env`, or only in the worker's environment (the worktree box's ambient
+#: one), and its name. True: handed; False: withheld.
+UNREAD_REGISTRY = {
+    ("declared", "NPM_TOKEN"): True,              # a build's credential, handed by name
+    ("declared", "SHOP_KNOWLEDGE_TOKEN"): False,  # named like the source's: withheld
+    ("declared", "ACME_SCANNER_SETTING"): True,
+    ("ambient", "ACME_ROLE_TOKEN"): False,        # shaped like a credential, nobody declared it
+    ("ambient", "SHOP_KNOWLEDGE"): False,
+    ("ambient", "ACME_AMBIENT_SETTING"): True,
+}
+
+
 @pytest.mark.parametrize("box", ["worktree", "container"])
-def test_a_registry_that_cannot_be_read_withholds_every_name_a_token_could_have(
+def test_a_registry_that_cannot_be_read_withholds_what_a_token_could_be_and_keeps_what_box_env_declares(
         box, tmp_path, monkeypatch):
-    for name, value in {"SHOP_KNOWLEDGE": "kn-a", "ACME_ROLE_TOKEN": "kn-b",
-                        "ACME_SCANNER_SETTING": "kept"}.items():
-        monkeypatch.setenv(name, value)
+    for (_how, name) in UNREAD_REGISTRY:
+        monkeypatch.setenv(name, f"value-of-{name.lower()}")
     _a_registry_written(tmp_path, "projects: [this is: not: a registry\n")
+    declared = tuple(name for (how, name) in UNREAD_REGISTRY if how == "declared")
 
-    reaching = _reaching(box, ("SHOP_KNOWLEDGE", "ACME_ROLE_TOKEN", "ACME_SCANNER_SETTING"))
+    if box == "worktree":
+        from beeverforge.adapters.sandbox.worktree import _scrubbed_env
 
-    assert "SHOP_KNOWLEDGE" not in reaching and "ACME_ROLE_TOKEN" not in reaching, (
-        "a registry nobody could read was read as one naming no token")
-    assert reaching["ACME_SCANNER_SETTING"] == "kept"
+        env = _scrubbed_env(keep=declared)
+        reaching = {name: env[name] for (_how, name) in UNREAD_REGISTRY if name in env}
+    else:
+        reaching = _reaching(box, declared)
+
+    for (how, name), handed in UNREAD_REGISTRY.items():
+        if how == "ambient" and box == "container":
+            assert name not in reaching, "the container box passed an undeclared variable"
+            continue
+        assert (name in reaching) is handed, (
+            f"{how} {name} {'withheld' if handed else 'handed'} on a registry nobody could read")
 
 
 def test_an_unreadable_registry_never_takes_the_harness_its_own_login(tmp_path, monkeypatch):
@@ -1496,12 +1555,17 @@ def test_every_field_the_client_reads_is_one_the_service_publishes():
 
 # ── the doctor ───────────────────────────────────────────────────────────────────────────────────
 
-def test_the_doctor_says_the_source_is_off_when_nobody_switched_it_on(tmp_path):
-    from beeverforge.doctor import knowledge_source_line
+def test_off_the_doctor_prints_no_knowledge_line_at_all(tmp_path, monkeypatch):
+    from beeverforge.doctor import diagnose, probes_for
+    from tests.pinned_probes import a_fully_pinned_probe_set
 
-    ok, said, _remedy = knowledge_source_line(a_project(tmp_path))
+    monkeypatch.delenv(KIND, raising=False)
 
-    assert ok and "no knowledge source is switched on" in said
+    probe = probes_for(a_project(tmp_path)).knowledge_source
+    findings = [f.check for f in diagnose(a_fully_pinned_probe_set(knowledge_source=probe)).findings]
+
+    assert probe is None and "knowledge_source" not in findings, (
+        "the doctor of a deployment that never switched the source on says something of it")
 
 
 def test_the_doctor_says_the_service_answers_and_the_products_token_is_held_never_its_value(
@@ -1577,8 +1641,10 @@ def test_a_product_not_bound_beside_one_that_is_is_searched_for_nothing(
     assert FILE in on and len(service.requests) == 1
 
 
-def test_the_doctor_asks_only_of_a_project_with_a_product(tmp_path):
+def test_the_doctor_asks_only_of_a_project_with_a_product(tmp_path, monkeypatch):
     from beeverforge.doctor import probes_for
+
+    monkeypatch.setenv(KIND, ROW)
 
     with_product = a_project(tmp_path)
     without = with_product.model_copy(update={"product": None})

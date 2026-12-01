@@ -167,32 +167,49 @@ def could_name_a_token(name: str) -> bool:
     return holds_a_credential(name.upper()) or "KNOWLEDGE" in name.upper()
 
 
-def withheld_from(names, *, spare=()) -> frozenset[str]:
+def withheld_from(names, *, spare=(), declared=()) -> frozenset[str]:
     """Which of the variable `names` a box withholds as a product's knowledge token: every one the
     registry's entries name — and, when the registry cannot be read, FAILING CLOSED, every one a
-    `knowledge:` block could name (`could_name_a_token`), but `spare`: the harness's own login,
-    which no knowledge token is and without which nothing in the box runs."""
+    `knowledge:` block could name (`could_name_a_token`), but:
+
+    - `spare`, the harness's own login, which no knowledge token is and without which nothing in
+      the box runs;
+    - a name `box.env` DECLARES (`declared`) that does not name the source: the operator handed it
+      to the box by name — `NPM_TOKEN` for a build — and the box gets exactly what it declared. A
+      declared name with `KNOWLEDGE` in it is still withheld. The one it cannot tell apart is a
+      knowledge token the operator named otherwise AND listed in `box.env` itself, on a registry
+      nobody can read: that is the trade, and docs/configuration.md says it."""
     named = token_variables()
     if named is not None:
         return frozenset(named)
-    spared = set(spare)
-    return frozenset(name for name in names if name not in spared and could_name_a_token(name))
+    spared, handed = set(spare), set(declared)
+    return frozenset(name for name in names if name not in spared and (
+        "KNOWLEDGE" in name.upper() if name in handed else could_name_a_token(name)))
 
 
 def _shared_with(project, token_env: str) -> str:
-    """The registry name of a project of ANOTHER product that names the same token, or ""."""
+    """The registry name of an entry of ANOTHER product that names the same token, or "" — every
+    entry as written, built or not, so a typo elsewhere in an entry never hides that it shares the
+    token; `NotAsked` when the registry cannot be read, since then nobody can say it does not."""
+    from types import SimpleNamespace
+
     from beeverforge.product.key import product_key
     from beeverforge.registry import ProjectRegistry
 
     mine = _the_secret(token_env)
     try:
         own = product_key(project)
-        others = ProjectRegistry().each_that_builds().items()
-    except Exception:  # noqa: BLE001 — a registry that cannot be read names nobody to share with
-        log.debug("the registry could not be read for the knowledge tokens", exc_info=True)
-        return ""
-    for name, other in others:
-        theirs = registry.token_env_of(other)
+        entries = ProjectRegistry().entries_as_written()
+    except Exception:  # noqa: BLE001 — said, and answered by asking nothing
+        log.warning("BEEVERFORGE_KNOWLEDGE_TOKENS_UNREAD the registry could not be read: whether "
+                    "another product names this product's token is unknown", exc_info=True)
+        raise NotAsked("the registry could not be read, so whether another product names the same "
+                       "token is unknown") from None
+    for name, entry in entries.items():
+        theirs = _token_env_written(entry)
+        product = entry.get("product") if isinstance(entry.get("product"), dict) else {}
+        other = SimpleNamespace(name=str(entry.get("name") or name), product=SimpleNamespace(
+            docs_repo=str(product.get("docs_repo") or "")) if product else None)
         if theirs and _the_secret(theirs) == mine and product_key(other) != own:
             return name
     return ""

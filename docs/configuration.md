@@ -987,7 +987,8 @@ model writes the answer from them.
   missing.
 - **A service that does not answer** — refused, rate-limited, erring, too slow, unreachable — is
   one line in the facts' README, and the answer goes on without it, saying so in one short line.
-  One that was too slow or could not be reached is not asked again for 60 seconds.
+  One that was too slow or could not be reached is not asked again for 60 seconds — by any bound
+  product of this worker: the pause is the service's, not one product's.
 - **Nothing is handed twice.** A passage of the context repository or the board that the service
   did not leave out, a document the product's own index holds, or a near copy of what the
   product's own search handed, is dropped and counted in the platform's log.
@@ -1032,7 +1033,11 @@ projects:
   each time the service is searched (`BEEVERFORGE_CREDENTIAL_STORE`), sent only to the address
   above and never in clear across a network, never written to a log or a file, removed from a
   worktree workload's environment, and never passed into a container box, whatever `box.env`
-  names.
+  names. When the registry cannot be read, a box cannot tell which variables are products' tokens,
+  and withholds every variable shaped like a credential or with `KNOWLEDGE` in its name — except
+  the harness's own login and a name `box.env` declares that does not contain `KNOWLEDGE` (an
+  `NPM_TOKEN` a build needs). So name a product's token variable with `KNOWLEDGE` in it, and never
+  list it in `box.env`.
 - `product.knowledge.product`, optional, is the product's name at the service. Without it, the
   `product:` of the context repository's `.beeverforge/product.yaml` is sent, which is the name
   BeeverForge Knowledge reads the product by. A name the service does not know reads as a product

@@ -192,10 +192,44 @@ MUTATIONS = [
      '    return ("answers", answering) if answering else _variable(reference)\n',
      "    return _variable(reference)\n"),
 
+    # re-pinned 2026-12-01: `_shared_with` reads the entries as written too (review of #661)
     ("a token named by an entry that does not build reaches the workload", SERVICE,
-     "        entries = ProjectRegistry().entries_as_written()\n",
+     "    try:\n        entries = ProjectRegistry().entries_as_written()\n    except Exception:",
+     "    try:\n        entries = {name: project.model_dump() for name, project\n"
+     "                   in ProjectRegistry().each_that_builds().items()}\n    except Exception:"),
+
+    ("a token another product's broken entry names is not seen as shared", SERVICE,
+     "        own = product_key(project)\n        entries = ProjectRegistry().entries_as_written()\n",
+     "        own = product_key(project)\n"
      "        entries = {name: project.model_dump() for name, project\n"
      "                   in ProjectRegistry().each_that_builds().items()}\n"),
+
+    ("a registry that cannot be read is read as one where no product shares the token", SERVICE,
+     '        raise NotAsked("the registry could not be read, so whether another product names the '
+     'same "\n                       "token is unknown") from None\n',
+     '        return ""\n'),
+
+    ("a declared box.env credential is withheld on a registry nobody can read", SERVICE,
+     '        "KNOWLEDGE" in name.upper() if name in handed else could_name_a_token(name)))\n',
+     "        could_name_a_token(name)))\n"),
+
+    ("a declared variable named like the source is handed on a registry nobody can read", SERVICE,
+     '        "KNOWLEDGE" in name.upper() if name in handed else could_name_a_token(name)))\n',
+     "        False if name in handed else could_name_a_token(name)))\n"),
+
+    ("the worktree box declares nothing to the fail-closed rule", WORKTREE,
+     "    withheld = withheld_from(env, spare=_HARNESS_LOGIN, declared=kept)\n",
+     "    withheld = withheld_from(env, spare=_HARNESS_LOGIN)\n"),
+
+    ("the container box declares nothing to the fail-closed rule",
+     "beeverforge/adapters/sandbox/container.py",
+     "        withheld = withheld_from(self.extra_env, declared=self.extra_env)\n",
+     "        withheld = withheld_from(self.extra_env)\n"),
+
+    ("the doctor of a deployment with the source off prints a knowledge line",
+     "beeverforge/doctor.py",
+     '                          if getattr(project, "product", None) and _knowledge_switched_on()\n',
+     '                          if getattr(project, "product", None)\n'),
 
     ("a registry that cannot be read is read as one naming no token", SERVICE,
      "                    exc_info=True)\n        return None\n",
@@ -206,7 +240,8 @@ MUTATIONS = [
      "    return False\n"),
 
     ("failing closed takes the harness its own login", SERVICE,
-     "    spared = set(spare)\n", "    spared = set()\n"),
+     "    spared, handed = set(spare), set(declared)\n",
+     "    spared, handed = set(), set(declared)\n"),
 
     ("a workload in a worktree box reads a product's token", WORKTREE,
      "    for var in withheld:\n        env.pop(var, None)\n",

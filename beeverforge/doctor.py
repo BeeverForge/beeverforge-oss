@@ -3533,8 +3533,11 @@ def probes_for(project) -> Probes:
         agent_credential=_agent_credential_probe,
         credential_store=lambda: credential_store_line(project),
         launcher_credentials=lambda: launcher_credentials_line(project),
+        # NO LINE AT ALL WITH THE SOURCE OFF: the doctor of a deployment that never switched it on
+        # prints what it printed before the axis existed
         knowledge_source=((lambda: knowledge_source_line(project))
-                          if getattr(project, "product", None) else None),
+                          if getattr(project, "product", None) and _knowledge_switched_on()
+                          else None),
         # THE SAME READER THE POLLER USES. `_box_gate` above already asks `default_sandbox()` for
         # its question; a second way of deciding which box this is would be a second answer.
         sandbox=_sandbox,
@@ -3664,6 +3667,12 @@ LAUNCHER_SAID = {
 }
 
 
+def _knowledge_switched_on() -> bool:
+    from beeverforge.adapters.knowledge_source import registry
+
+    return registry.switched_on()
+
+
 #: How long the doctor waits for the knowledge service's health check.
 KNOWLEDGE_HEALTH_SECONDS = 5.0
 
@@ -3709,7 +3718,11 @@ def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
                 f"put `knowledge: {{token_env: <VARIABLE>}}` under this project's `product:`, "
                 f"and the token of the role {name}'s administrator registered for this product "
                 f"in that variable")
-    if knowledge._shared_with(project, token_env):
+    try:
+        shared = knowledge._shared_with(project, token_env)
+    except NotAsked as exc:
+        return False, f"{name} is switched on, and {exc}", "fix the registry file so it reads"
+    if shared:
         return (False, f"`{token_env}`, this product's role token, is named by another product "
                        f"too — neither is searched",
                 "give each product's role its own token, in a variable of its own")
