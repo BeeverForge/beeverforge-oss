@@ -986,8 +986,13 @@ with its title, where it is and its date; the role's own model writes the answer
   one line in the facts' README, and the answer goes on without it, saying so in one short line.
   One that was too slow or could not be reached is not asked again for 60 seconds.
 - **Nothing is handed twice.** A passage of the context repository or the board that the service
-  did not leave out, or a near copy of what the product's own search handed, is dropped and
-  counted in the platform's log.
+  did not leave out, a document the product's own index holds, or a near copy of what the
+  product's own search handed, is dropped and counted in the platform's log.
+- **Superseded is history, never current.** A passage the service marks superseded is shown only
+  under what replaced it, and left out when that was not found. A passage whose requirements of
+  this product are all superseded or dropped is marked as history, naming what holds today.
+- **`beeverforge doctor <project>`** has a `knowledge_source` line: off, or the service's address
+  and whether it answers, and the variable holding this product's token and whether it holds one.
 
 **Who sees what.** Whoever talks to the product role sees what its registered role may read in the
 service. The service decides what that role reads; the platform does not filter passages by the

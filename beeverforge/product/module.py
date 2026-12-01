@@ -509,7 +509,14 @@ def _the_knowledge_found(module) -> tuple[dict[str, str], list[str]]:
 
 def _read_natively_this_turn(module):
     """What the role reads natively this turn, for the safety net: the context repository, the
-    board's cards, and what the product's own search handed."""
+    board's cards, every document path the product's own index holds, the texts of what its search
+    handed this turn, and the standing of the product's requirements.
+
+    THE PATHS ARE THE INDEX'S, THE TEXTS ARE THE TURN'S. A path is one row of a query the index
+    answers at once; a near copy is runs of words compared, and comparing every passage with every
+    item the index holds would cost each turn a read of the whole product. The source's own
+    leaving-out already removes the context repository and its copies; this net catches what
+    slipped through where the role would read it twice — beside the hits it was handed."""
     from beeverforge.product.index.items import CARD
     from beeverforge.product.knowledge_found import Native, place_of
 
@@ -528,8 +535,55 @@ def _read_natively_this_turn(module):
         repositories=frozenset(place_of(each) for each in repositories if each),
         cards=frozenset(f"{place_of(tracker)}/issues/{str(card.number).lstrip('#')}"
                         for card in cards if tracker and getattr(card, "number", "")),
-        paths=frozenset(str(hit.source).lower() for hit in hits if hit.kind != CARD),
-        texts=tuple(str(hit.text) for hit in hits))
+        paths=frozenset({str(hit.source).lower() for hit in hits if hit.kind != CARD}
+                        | _documents_the_index_holds(module.project)),
+        texts=tuple(str(hit.text) for hit in hits),
+        requirements=_requirements_standing(module))
+
+
+def _documents_the_index_holds(project) -> frozenset[str]:
+    """The path of every document, decision and requirement the product's index holds — empty when
+    it has none yet, or cannot be read: never an index created by asking."""
+    from beeverforge.product.index.items import DECISION, DOCUMENT, REQUIREMENT
+    from beeverforge.product.index.store import Index
+    from beeverforge.product.key import product_key
+
+    try:
+        index = Index(product_key(project))
+        if not index.path.is_file():
+            return frozenset()
+        with index.open() as con:
+            rows = con.execute("SELECT DISTINCT source FROM items WHERE kind IN (?, ?, ?)",
+                               (DOCUMENT, DECISION, REQUIREMENT)).fetchall()
+    except Exception:  # noqa: BLE001 — the hits handed this turn still stand
+        log.debug("the product's index could not be read for the knowledge source's safety net",
+                  exc_info=True)
+        return frozenset()
+    return frozenset(str(row["source"]).lower() for row in rows if row["source"])
+
+
+def _requirements_standing(module) -> dict:
+    """The product's requirements as the index reads their standing — number → `{"status",
+    "successor"}` — from the corpus this turn read; {} when it has none."""
+    from beeverforge.product.corpus import DROPPED as REQ_DROPPED
+    from beeverforge.product.corpus import SUPERSEDED as REQ_SUPERSEDED
+    from beeverforge.product.index.items import CURRENT, DROPPED, SUPERSEDED
+
+    try:
+        ctx = module.context()
+        corpus = ctx.corpus if ctx.available else None
+    except Exception:  # noqa: BLE001 — without the corpus no passage is called history
+        log.debug("the corpus could not be read for the knowledge source's supersession",
+                  exc_info=True)
+        return {}
+    standing = {}
+    for requirement in getattr(corpus, "requirements", None) or []:
+        status = (SUPERSEDED if requirement.status == REQ_SUPERSEDED
+                  else DROPPED if requirement.status == REQ_DROPPED else CURRENT)
+        standing[int(requirement.number)] = {
+            "status": status,
+            "successor": requirement.superseded_by if status == SUPERSEDED else None}
+    return standing
 
 
 def _the_knowledge_product(module) -> str:

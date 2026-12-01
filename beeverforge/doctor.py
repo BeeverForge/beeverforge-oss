@@ -429,6 +429,11 @@ class Probes:
     #: deployment's box would refuse one of the project's stored secrets at the first job (#903).
     #: None = an older Probes; the check is skipped.
     launcher_credentials: Callable[[], tuple[bool, str, str]] | None = None
+    #: `(ok, message, remedy)`: the product role's knowledge source (ADR-0052 D15) — off, or the
+    #: row switched on, the service's address and whether it answered its health check, and the
+    #: variable THIS product names for its role's token and whether it holds one, never its value.
+    #: None = a project with no product module, or an older Probes; the check is skipped.
+    knowledge_source: Callable[[], tuple[bool, str, str]] | None = None
     #: What the project's OWN CI runs, as `{key: (command, "path:line")}` — or None when this
     #: deployment cannot look (no checkout, no reader). #176.
     #:
@@ -696,6 +701,9 @@ def diagnose(probes: Probes) -> Report:
         *([_guarded("merge_gates", lambda: _merge_gates(probes))] if probes.merge_gates else []),
         _guarded("post_merge", lambda: _post_merge(probes)),
         _guarded("product_link", lambda: _product(probes)),
+        *([_guarded("knowledge_source",
+                    lambda: Finding("knowledge_source", *probes.knowledge_source()))]
+          if probes.knowledge_source else []),
     ])
     if probes.preview:
         findings.extend(_preview_findings(probes))
@@ -3525,6 +3533,8 @@ def probes_for(project) -> Probes:
         agent_credential=_agent_credential_probe,
         credential_store=lambda: credential_store_line(project),
         launcher_credentials=lambda: launcher_credentials_line(project),
+        knowledge_source=((lambda: knowledge_source_line(project))
+                          if getattr(project, "product", None) else None),
         # THE SAME READER THE POLLER USES. `_box_gate` above already asks `default_sandbox()` for
         # its question; a second way of deciding which box this is would be a second answer.
         sandbox=_sandbox,
@@ -3652,6 +3662,72 @@ LAUNCHER_SAID = {
     "not installed": "has no runner installed here, so what its launcher declares cannot be seen "
                      "(a launcher that declares nothing is handed minted tokens only)",
 }
+
+
+#: How long the doctor waits for the knowledge service's health check.
+KNOWLEDGE_HEALTH_SECONDS = 5.0
+
+
+def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
+    """`(ok, message, remedy)` for the `knowledge_source` line (ADR-0052 D15): whether a knowledge
+    source is switched on for the product role, and — for BeeverForge Knowledge — whether its
+    address answers its health check and THIS product's role token is held, by the variable's name
+    and the store that would answer, never its value.
+
+    WHAT IT DOES NOT PROVE: that the service accepts the token. That is a search as the product's
+    role, which only a turn makes; a refused token is the turn's one line in the facts."""
+    import httpx
+
+    from beeverforge.adapters.credential_store import registry as store
+    from beeverforge.adapters.knowledge_source import registry
+    from beeverforge.adapters.knowledge_source import service as knowledge
+    from beeverforge.adapters.knowledge_source.base import NotAsked
+
+    if not registry.switched_on():
+        return (True, f"no knowledge source is switched on ({registry.KIND_ENV}): the product role "
+                      f"reads its own documents and board alone", "")
+    name = registry.display_name()
+    if registry.kind() != registry.SERVICE:
+        _row, why = registry.for_the_turn(project)
+        if why:
+            return (False, f"{name} cannot be searched for this product: {why}",
+                    f"fix what it names, or unset {registry.KIND_ENV}")
+        return True, f"the product role also searches {name}", ""
+    try:
+        url = knowledge._address((os.environ.get(knowledge.URL_ENV) or "").strip())
+        bound = registry.bound()
+    except NotAsked as exc:
+        return False, f"{name} is switched on, and {exc}", f"set it, or unset {registry.KIND_ENV}"
+    token_env = registry.token_env_of(project)
+    if not token_env:
+        return (False, f"{name} is switched on, and this product names no "
+                       f"`product.knowledge.token_env` in the registry — it is never searched",
+                f"put `knowledge: {{token_env: <VARIABLE>}}` under this project's `product:`, "
+                f"and the token of the role {name}'s administrator registered for this product "
+                f"in that variable")
+    if knowledge._shared_with(project, token_env):
+        return (False, f"`{token_env}`, this product's role token, is named by another product "
+                       f"too — neither is searched",
+                "give each product's role its own token, in a variable of its own")
+    held = store.look(token_env, quiet=True)
+    if held.refused:
+        return (False, f"`{token_env}`, this product's role token, is refused by the credential "
+                       f"store: {held.refused}", "fix what it names")
+    if not (held.value or "").strip():
+        return (False, f"`{token_env}`, this product's role token, holds nothing",
+                f"put the token of the role {name}'s administrator registered for this product in "
+                f"`{token_env}`")
+    try:
+        with httpx.Client(timeout=KNOWLEDGE_HEALTH_SECONDS, follow_redirects=False,
+                          transport=transport) as client:
+            answered = client.get(f"{url}/healthz").status_code
+    except httpx.HTTPError as exc:
+        answered = type(exc).__name__
+    if answered != 200:
+        return (False, f"{name} at {url} did not answer its health check ({answered})",
+                f"check {knowledge.URL_ENV}, and that this machine may reach that address")
+    return (True, f"{name} at {url} answers; this product's role token is held in `{token_env}`, "
+                  f"and a turn waits at most {bound:g} seconds for it", "")
 
 
 def launcher_credentials_line(project) -> tuple[bool, str, str]:

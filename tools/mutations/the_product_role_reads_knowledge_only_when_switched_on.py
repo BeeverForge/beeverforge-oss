@@ -1,6 +1,6 @@
 """ADR-0052 D15, proven by breaking it — a knowledge source beside the product's own, off by default.
 
-SIX CLAIMS:
+SEVEN CLAIMS:
 
   1. **Off is the core as it was.** Unset or `none`, nothing is searched and the role's prompt names
      no file of it (the pack and the prompts are also held to recorded files, byte for byte, by
@@ -16,6 +16,9 @@ SIX CLAIMS:
   5. **One token per product.** A token two products name is refused; no token is written, and a
      workload in a worktree box reads none.
   6. **Nothing is handed twice.** A passage the role reads natively is dropped before the cut.
+  7. **Superseded is history, never current.** A passage the source marks superseded is only ever
+     listed under the end of its chain among the cards handed, else left out and counted; one
+     whose requirements of this product all no longer hold is marked as history.
 
 The guard under test is `tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py`,
 whose service is real HTTP on this machine.
@@ -48,13 +51,14 @@ MUTATIONS = [
      "        found = {**found, **attached, **known}\n",
      "        found = {**found, **attached}\n"),
 
+    # re-pinned 2026-12-01: a card's text passes the excerpt's cap, and the cards are arranged
     ("an excerpt is written without its fence", FOUND,
-     '                  *_about(passage, name), "", MATERIAL, *_fenced(passage.excerpt), ""]',
-     '                  *_about(passage, name), "", MATERIAL, passage.excerpt, ""]'),
+     '                  MATERIAL, *_fenced(_excerpt(passage.excerpt)), ""]',
+     '                  MATERIAL, _excerpt(passage.excerpt), ""]'),
 
     ("every passage found is handed, however many", FOUND,
-     "                            for n, passage in enumerate(kept[:HANDED], start=1))",
-     "                            for n, passage in enumerate(kept, start=1))"),
+     "                 for n, passage in enumerate(current[:HANDED], start=1)), left_out",
+     "                 for n, passage in enumerate(current, start=1)), left_out"),
 
     ("a field keeps the line breaks the service sent", FOUND,
      '_NOT_ON_ONE_LINE = re.compile(r"[\\x00-\\x1f\\x7f`]")',
@@ -157,7 +161,36 @@ MUTATIONS = [
     ("a near copy of a native hit is handed", FOUND,
      "            return COPY\n", '            return ""\n'),
 
+    ("a document the index holds but this turn did not hand is handed", MODULE,
+     "                        | _documents_the_index_holds(module.project)),",
+     "                        ),"),
+
+    # ── 7. superseded, never handed as current ──────────────────────────────────────────────────
+    ("a superseded passage is handed as a card of its own", FOUND,
+     "    current = [passage for passage in passages if passage.superseded_by is None]\n",
+     "    current = list(passages)\n"),
+
+    ("a superseded passage whose successor was not handed is listed under nothing, uncounted",
+     FOUND, "            left_out += 1\n", "            pass\n"),
+
+    ("a chain is not followed: only the first successor is looked for", FOUND,
+     "        here = following\n", "        return following.document_id\n"),
+
+    ("a card lists every passage it replaced, however many", FOUND,
+     "        if under is not None and len(under) < HISTORY_PER_CARD:\n",
+     "        if under is not None:\n"),
+
+    ("a passage that also cites a live requirement is called history", FOUND,
+     '    if not cited or any(requirements[n]["status"] == CURRENT for n in cited):\n',
+     "    if not cited:\n"),
+
+    ("the requirements' standing never reaches the net", MODULE,
+     "        requirements=_requirements_standing(module))", "        requirements={})"),
+
+    ("a passage is written whole, however long", FOUND,
+     "    if len(said) <= EXCERPT_CHARS:\n", "    if True:\n"),
+
     ("the drops are counted after the cut", FOUND,
-     "        kept, self.dropped = (native or Native()).sieve(latest.passages)\n",
-     "        kept, self.dropped = (native or Native()).sieve(latest.passages[:HANDED])\n"),
+     "        kept, self.dropped = native.sieve(latest.passages)\n",
+     "        kept, self.dropped = native.sieve(latest.passages[:HANDED])\n"),
 ]
