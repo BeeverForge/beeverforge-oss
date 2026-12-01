@@ -850,7 +850,11 @@ def test_the_languages_still_searched_are_read_no_further_than_eight_and_one_lin
     written = _pack(tmp_path, project)[FILE].decode()
 
     assert len(said.pending) == MAX_PENDING == 8
-    (line,) = [each for each in written.splitlines() if each.startswith("still searching in:")]
+    fenced = written.split(f"{SAID}\n```\n", 1)[1].split("\n```", 1)[0].splitlines()
+    assert [line.split(": ", 1)[0] for line in fenced] == ["read as the role",
+                                                           "still searching in"], (
+        "a language the service named broke the fence's lines")
+    (line,) = [each for each in fenced if each.startswith("still searching in:")]
     assert len(line) <= len("still searching in: ") + knowledge_found.LINE_CHARS
 
 
@@ -1162,15 +1166,15 @@ class _Thousands:
 
 
 def test_thousands_of_passages_against_a_large_index_are_weighed_in_a_moment():
-    from beeverforge.product.knowledge_found import Asked, Native
+    from beeverforge.product.knowledge_found import WEIGHED, Asked, Native
 
     asked = Asked("BeeverForge Knowledge", query="q", kind="acme", bound=5.0, project="p")
     asked.start(_Thousands(36_000), product="", excluding=())
     assert asked._done.wait(timeout=5)
-    questions: list[int] = []
+    questions: list[frozenset[str]] = []
     native = Native(paths=frozenset(f"docs/area{i % 500}/page-{i}.md" for i in range(200_000)),
                     texts=tuple(" ".join(f"w{i}" for i in range(300)) for _ in range(8)),
-                    index_paths=lambda paths: questions.append(len(paths)) or frozenset())
+                    index_paths=lambda paths: questions.append(paths) or frozenset())
 
     started = time.monotonic()
     files, _gaps = asked.found(native)
@@ -1179,6 +1183,8 @@ def test_thousands_of_passages_against_a_large_index_are_weighed_in_a_moment():
     assert took < 1.0, f"weighing the passages cost the turn {took:.2f}s"
     assert len(asked.handed) == 8 and files
     assert len(questions) == 1, "the index was asked once per passage, not once a turn"
+    weighed = {path for path in questions[0] if "/" in path}  # each passage's own `<n>/x.md`
+    assert len(weighed) == WEIGHED, f"{len(weighed)} passages weighed, not a few times eight"
 
 
 def test_a_stream_of_thousands_of_hits_is_read_no_further_than_a_search_is():
