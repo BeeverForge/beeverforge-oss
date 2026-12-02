@@ -50,6 +50,8 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
+import secrets
 from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -85,6 +87,11 @@ class RepoOutcome:
     manifest_already_there: bool = False
     #: the box proof's verdict — "proven" / "failed" / "skipped: <why>"
     proof: str = ""
+    #: whether the proof ON RECORD says something after this run that it did not say before — a
+    #: first proof, a verdict that turned, or a proof against another image or other commands.
+    #: The record is what the pickup gate and the doctor read, so this is a change of the run
+    #: even when nothing was proposed (#237)
+    proof_changed: bool = False
     #: proof findings that failed, one line each, for the summary table
     proof_failures: list[str] = field(default_factory=list)
     #: advisory findings that failed non-blockingly, for the PR body
@@ -216,8 +223,16 @@ def onboard_source_repo(project, repo: str, *, sandbox: str = "container",
                              default_flow_style=False), encoding="utf-8")
 
         _say(stream, "start", f"{repo}: proving the box on its own manifest")
+        stood = _on_record(key)
         out.proof, out.proof_failures, out.proof_advisories = _prove_in_box(
             view, key, checkout, manifest, sandbox=sandbox, stream=stream)
+        # A FIRST PROOF, OR ONE THAT SAYS OTHERWISE, IS A CHANGE OF THIS RUN (#237). A repository
+        # that declares everything has nothing to propose, and its first onboarding was told
+        # "nothing changed — everything was already as an onboarding leaves it" about a box no
+        # proof had ever been recorded for. ASKED OF THE RECORD, before and after, not of the
+        # verdict this run reached: a proof that was skipped, or that could not be saved, changed
+        # nothing
+        out.proof_changed = _on_record(key) != stood
 
         _say(stream, "start", f"{repo}: measuring the module map")
         out.modules = _map_size(checkout)
@@ -305,6 +320,20 @@ def _prove_in_box(view, key: str, checkout: Path, manifest, *, sandbox: str,
         log.warning("could not prove %s's box during onboarding", key, exc_info=True)
         return f"skipped: {scrub(str(exc))[:160]}", [], []
 
+
+
+def _on_record(key: str) -> tuple | None:
+    """What the proof on record for `key` says and what it was proven against, or None when there
+    is none: everything a pickup is held or let through on, and neither the time it was taken nor
+    the words of its findings, which a second proof of the same box is free to say differently.
+    `box_prove.load` reads a record that is missing or malformed as no record, and never raises."""
+    from beeverforge.box_prove import load
+
+    proof = load(key)
+    if proof is None:
+        return None
+    return (bool(proof.ok), proof.image, proof.digest, proof.toolbox, proof.commands_hash,
+            proof.toolchain, proof.stale)
 
 
 def _map_size(checkout: Path) -> int:
@@ -499,6 +528,19 @@ def onboard_product_context(project, *, sources: list[str],
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(result.product_yaml, encoding="utf-8")
 
+        # NOTHING TO COMMIT BUT THE TIME IS NOTHING TO PROPOSE (#237). The backfill writes its
+        # documents on every run, so `written` above is empty only when no source could be read.
+        # ASKED OF THE TREE: an onboarding run again after the first review MERGED — or after a
+        # repository born empty got its first commit — finds the base already holding all of it.
+        # In the same second it went on to `git commit`, which answered "nothing to commit,
+        # working tree clean", and the run that had nothing to change was said failed; a second
+        # later it proposed a review whose whole diff was three `generated_at` lines
+        if _nothing_but_the_time(docs_clone):
+            out.ok = True
+            out.detail = (f"{docs_repo} already holds this product's declaration and its "
+                          f"backfill — nothing new to write")
+            return out
+
         _say(stream, "start", "context: opening the pull request")
         branch = proposal_branch(getattr(project, "name", "product"))
         forge = context_forge(project)
@@ -581,6 +623,47 @@ def onboard_product_context(project, *, sources: list[str],
         return out
     finally:
         _shutil.rmtree(root, ignore_errors=True)
+
+
+#: An instant as the backfill stamps one on what it generates: `2026-09-06T10:15:00Z`, and the
+#: `+00:00` and fractional spellings the knowledge writers also use.
+_INSTANT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?")
+
+
+def _nothing_but_the_time(docs_clone: Path) -> bool:
+    """Whether everything the backfill left to commit in `docs_clone` is the time it ran at.
+
+    THE RULE `derived_key` GIVES THE MODULE MAP, FOR THE REST OF THE BACKFILL. The inventory and
+    the OKF manifest carry `generated_at`, so regenerating them from the same sources always
+    leaves a diff, and a diff of stamps is not a proposal: nobody can review "taken a second
+    later". ALL OR NOTHING: one file that says something else and the whole tree is proposed as
+    written, stamps included — restoring some files and not others would publish an inventory
+    and a manifest taken at different times.
+
+    Everything is staged first (`add -A` is what the commit below does anyway) so a new file and
+    a deleted one are seen. Whatever cannot be asked or read answers False: the commit then runs
+    and says why."""
+    from beeverforge.onboarding.propose_manifest import _git
+
+    rc, _ = _git(["-C", str(docs_clone), "add", "-A"])
+    if rc != 0:
+        return False
+    rc, listed = _git(["-C", str(docs_clone), "diff", "--cached", "--name-status",
+                       "--no-renames", "-z"])
+    if rc != 0:
+        return False
+    fields = [f for f in listed.split("\0") if f]
+    for status, path in zip(fields[::2], fields[1::2], strict=False):
+        if status != "M":
+            return False  # a file added or deleted is a change, whatever is in it
+        try:
+            rc, before = _git(["-C", str(docs_clone), "show", f"HEAD:{path}"])
+            after = (docs_clone / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        if rc != 0 or _INSTANT.sub("", before) != _INSTANT.sub("", after):
+            return False
+    return True
 
 
 def _carry_questions(project, proposal, *, surveyed: bool, repo: str = "") -> None:
@@ -1222,6 +1305,10 @@ class _Journal:
 
     def __init__(self, project, run: str) -> None:
         self.run, self.sink = run, None
+        #: THIS RUN'S OWN MARK, on every event it writes. `run` above is the project's one flight
+        #: id, the same for every onboarding the project ever had, and the journal keeps them all:
+        #: without a mark a reader could not tell this run's steps from the last one's
+        self.mark = secrets.token_hex(6)
         try:
             from beeverforge.observability.registry import journal_for
             from beeverforge.paths import events_file
@@ -1237,7 +1324,7 @@ class _Journal:
         from beeverforge.observability.events import JobEvent, now_iso
 
         self.sink.emit(JobEvent(ts=now_iso(), job_id=self.run, ticket_id=ONBOARDING, kind=kind,
-                                message=message, data=dict(data)))
+                                message=message, data={"run": self.mark, **data}))
 
     def step(self, subject: str, done: dict) -> None:
         from beeverforge.actions.base import STEP_FAILED
@@ -1288,13 +1375,17 @@ def steps_of(out) -> list[dict]:
     else:
         steps.append(step(MANIFEST, STEP_DONE, f"read from the repository — {questions} "
                                                f"question(s) only a person can answer"))
+    # THE PROOF RUNS ON EVERY ONBOARDING, so its step is never `already`; `recorded` says whether
+    # the record it left says something the one before did not (`RepoOutcome.proof_changed`)
+    recorded = "changed" if getattr(out, "proof_changed", False) else "same"
     if proof == "proven":
-        steps.append(step(PROOF, STEP_DONE, "proven in the box"))
+        steps.append(step(PROOF, STEP_DONE, "proven in the box", recorded=recorded))
     elif proof.startswith("skipped"):
         steps.append(step(PROOF, STEP_SKIPPED, proof))
     else:
         failures = list(getattr(out, "proof_failures", None) or [])
-        steps.append(step(PROOF, STEP_FAILED, "; ".join(failures) or proof or "not proven"))
+        steps.append(step(PROOF, STEP_FAILED, "; ".join(failures) or proof or "not proven",
+                          recorded=recorded))
     modules = getattr(out, "modules", -1)
     steps.append(step(MAP, STEP_DONE, f"{modules} module(s) — the context box publishes the map")
                  if isinstance(modules, int) and modules >= 0 else
@@ -1371,8 +1462,11 @@ def _repo_document(outcome, steps: list[dict]) -> dict:
             "proof": str(getattr(outcome, "proof", "") or ""),
             "detail": str(getattr(outcome, "detail", "") or ""),
             "questions": list(getattr(outcome, "questions", None) or []),
-            "changed": any(s["state"] == STEP_DONE for s in steps
-                           if s["step"] in (PULL_REQUEST, PREVIEW)),
+            # WHAT THIS RUN CHANGED: a pull request or a preview proposal it opened, or a proof
+            # on record that now says something it did not
+            "changed": bool(getattr(outcome, "proof_changed", False))
+            or any(s["state"] == STEP_DONE for s in steps
+                   if s["step"] in (PULL_REQUEST, PREVIEW)),
             "steps": steps}
 
 
@@ -1480,7 +1574,7 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
                      step("context", STEP_DONE if made.ok else STEP_FAILED, made.detail))
 
     document = {
-        "project": project.name,
+        "project": project.name, "run": journal.mark,
         "ok": all(d["ok"] for d in documents) and (context is None or context["ok"]),
         "changed": any(d["changed"] for d in documents) or bool(context and context["changed"]),
         "proposed": any(d["ok"] and d["pr"] for d in documents)
@@ -1505,10 +1599,10 @@ def not_started(project, why: str) -> dict:
     so nobody is waiting on this document, and a run that ended without a line reads as one still
     going."""
     detail = f"{as_a_whole_sentence(why)} Nothing was onboarded."
-    _Journal(project, workflow_id(project.name)).emit(
-        "error", f"the onboarding did not start: {detail}")
-    return {"project": project.name, "ok": False, "changed": False, "proposed": False,
-            "repos": [], "context": None, "detail": detail}
+    journal = _Journal(project, workflow_id(project.name))
+    journal.emit("error", f"the onboarding did not start: {detail}")
+    return {"project": project.name, "run": journal.mark, "ok": False, "changed": False,
+            "proposed": False, "repos": [], "context": None, "detail": detail}
 
 
 def sentence(document: dict) -> str:

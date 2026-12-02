@@ -473,14 +473,17 @@ pull_request, plus preview with `with_preview`. Each step is `done`, `already`, 
 Everybody else, `beeverforge act onboard -p myapp` included, gets the onboarding run on the worker.
 The answer comes back at once with the run's `handle`, and a second ask while it runs gets the
 same handle back. Either way each step is journaled as it ends, and
-`GET /api/jobs/myapp/onboard/events` reads the journal. Run it twice and the second run finds what
-the first left. Every pull request is `already` open, `changed` is false, and the answer says
-nothing changed. A source that is not a repository reference this project's forge can name is
-refused before anything starts, and so, on the worker, is a box it cannot prove in: the box the
-ask names, or the deployment's own (`BEEVERFORGE_SANDBOX`) when it names none. A repository a
-provider refuses is that repository's failed step, with the remedy, and the others still run. A
-run where a repository failed and nothing else changed says so, and never that everything was
-already there.
+`GET /api/jobs/myapp/onboard/events` reads the journal, where each event carries its run's own
+mark (`run`). Run it twice and the second run finds what the first left. Every pull request is
+`already` open, `changed` is false, and the answer says nothing changed. The same holds once the
+context's review has merged: the backfill is proposed again only when it has something new to
+say, never for a later timestamp alone. A box proof recorded for the first time is a change, even
+for a repository that already declares everything. A source that is not a repository reference
+this project's forge can name is refused before anything starts, and so, on the worker, is a box
+it cannot prove in: the box the ask names, or the deployment's own (`BEEVERFORGE_SANDBOX`) when it
+names none. A repository a provider refuses is that repository's failed step, with the remedy, and
+the others still run. A run where a repository failed and nothing else changed says so, and never
+that everything was already there.
 
 ### The manual session — when the developers are in the room
 

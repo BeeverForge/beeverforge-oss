@@ -5863,8 +5863,8 @@ def _do_onboard(inp: OnboardInput) -> dict:
     except KeyError:
         activity.logger.warning("an onboarding was asked of %s, which is not registered now — "
                                 "nothing was onboarded", inp.project)
-        return {"project": inp.project, "ok": False, "changed": False, "proposed": False,
-                "repos": [], "context": None,
+        return {"project": inp.project, "run": None, "ok": False, "changed": False,
+                "proposed": False, "repos": [], "context": None,
                 "detail": f"{inp.project} is not registered now — nothing was onboarded"}
     # THE WORKER PROVES IN ITS OWN DEFAULT BOX, whatever the row stamped: `_prove_in_box` hands
     # `box_probes` no box (#587). So that is the box asked about here — the row asked about the

@@ -8509,7 +8509,8 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
     preview — the context's outcome, and `changed`. Every other caller starts `OnboardWorkflow` on
     the worker and is answered at once with the run's handle: a proof per repository and a backfill
     are far longer than a request may be held open. Either way every step is journaled, where
-    `/api/jobs/<project>/onboard/events` reads it.
+    `/api/jobs/<project>/onboard/events` reads it, each event stamped with its run's own mark
+    (`data.run`): the journal keeps every onboarding the project had, under the one handle.
 
     ONE FLIGHT PER PROJECT (`onboard.workflow_id`): a second ask while one runs is refused by the
     engine as already started, and this answers the same handle, `joined`. Asked again once it has
@@ -8599,7 +8600,7 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
     return done(f"{said}; each repository's steps are journaled as they end "
                 f"(`/api/jobs/{found.name}/{onboard.ONBOARDING}/events`).",
                 project=found.name, state=onboard.RUNNING, handle=handle, joined=joined,
-                repositories=None if joined else repos, repos=None, context=None)
+                repositories=None if joined else repos, repos=None, context=None, run=None)
 
 
 # ── a project's own settings, and its removal (#741) ────────────────────────────────────────────

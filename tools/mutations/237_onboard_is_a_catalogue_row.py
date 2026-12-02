@@ -3,7 +3,7 @@ breaking it.
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/237_onboard_is_a_catalogue_row.py
 
-TWENTY-SEVEN CUTS, each required to go red:
+THIRTY-EIGHT CUTS, each required to go red:
 
   1. A pull request a second run finds open is said `already`: read as a change of this run, the
      second onboarding would report that it opened what it only found — the re-run safety, cut.
@@ -53,14 +53,34 @@ TWENTY-SEVEN CUTS, each required to go red:
      one a front end never learns it may send.
  27. …with the optional ones in brackets: `sources` written as required would have every ask
      that names none look malformed.
+ 28. A proof on record that changed is a change of the run: unread, the first onboarding of a
+     repository that declares everything would be told that nothing changed.
+ 29. …and the producer reads it off the record, before and after the proof.
+ 30. …off what the proof was proven against, not its verdict alone: a fresh proof in place of a
+     stale one lifts a hold on pickup, and is a change.
+ 31. …and the proof step says which it was, in `recorded`.
+ 32. A context with nothing to commit is not committed: onboarded again within the second, on
+     a repository born empty, the step would fail at `git commit` and a run with nothing to
+     change would be said failed.
+ 33. …and a diff of generation times is nothing to commit: compared byte for byte, a context
+     onboarded again after its review merged would get a second review of three timestamps.
+ 34. …while a file that says something else is: with the comparison gone, a source that moved
+     after the merge would never be proposed again.
+ 35. Each event carries its run's mark: without it the journal's runs cannot be told apart.
+ 36. …and the mark is one per run, not per project: taken from the project's flight id, two runs
+     would carry the same one.
+ 37. The answer names its run.
+ 38. An onboarding the worker did not start names its run too, in its document and its line.
 
 The guards under test: `tests/test_onboard_is_a_catalogue_row.py`, for the context's re-run
-safety `tests/test_onboard_builds_the_context_too.py`, and for the contract's table
+safety `tests/test_onboard_builds_the_context_too.py`, for the proof record
+`tests/test_onboard_proposes_a_measured_setup.py`, and for the contract's table
 `tests/test_the_front_end_api_is_a_contract.py`.
 """
 
 TEST = "tests/test_onboard_is_a_catalogue_row.py"
 CONTEXT_TEST = "tests/test_onboard_builds_the_context_too.py"
+SETUP_TEST = "tests/test_onboard_proposes_a_measured_setup.py"
 CONTRACT_TEST = ("tests/test_the_front_end_api_is_a_contract.py"
                  "::test_the_contract_lists_the_two_rows_that_make_a_project_runnable_and_what_"
                  "they_take")
@@ -179,8 +199,7 @@ MUTATIONS = [
      TEST + "::test_the_worker_refuses_to_prove_in_its_own_unbounded_box"),
 
     ("an onboarding the worker did not start leaves no line in the journal", ONBOARD,
-     "    _Journal(project, workflow_id(project.name)).emit(\n"
-     "        \"error\", f\"the onboarding did not start: {detail}\")\n",
+     "    journal.emit(\"error\", f\"the onboarding did not start: {detail}\")\n",
      "",
      TEST + "::test_the_worker_refuses_to_prove_in_its_own_unbounded_box"),
 
@@ -231,4 +250,66 @@ MUTATIONS = [
 
     ("the contract says `sources` is required", CONTRACT,
      _ONBOARD_ROW, _ONBOARD_ROW.replace("[`sources`]", "`sources`"), CONTRACT_TEST),
+
+    ("a proof on record that changed is not read as a change of the run", ONBOARD,
+     "            \"changed\": bool(getattr(outcome, \"proof_changed\", False))\n"
+     "            or any(s[\"state\"] == STEP_DONE for s in steps\n",
+     "            \"changed\": any(s[\"state\"] == STEP_DONE for s in steps\n",
+     TEST + "::test_a_first_proof_of_a_repository_that_declares_everything_is_a_change"),
+
+    ("the producer never says the proof on record changed", ONBOARD,
+     "        out.proof_changed = _on_record(key) != stood\n",
+     "",
+     SETUP_TEST + "::test_a_first_proof_and_one_that_says_otherwise_change_the_record_and_a_"
+                  "repeat_does_not"),
+
+    ("the record is compared on its verdict alone", ONBOARD,
+     "    return (bool(proof.ok), proof.image, proof.digest, proof.toolbox, "
+     "proof.commands_hash,\n            proof.toolchain, proof.stale)\n",
+     "    return (bool(proof.ok),)\n",
+     SETUP_TEST + "::test_a_first_proof_and_one_that_says_otherwise_change_the_record_and_a_"
+                  "repeat_does_not"),
+
+    ("the proof step does not say whether the record changed", ONBOARD,
+     "        steps.append(step(PROOF, STEP_DONE, \"proven in the box\", recorded=recorded))\n",
+     "        steps.append(step(PROOF, STEP_DONE, \"proven in the box\"))\n",
+     TEST + "::test_a_first_proof_of_a_repository_that_declares_everything_is_a_change"),
+
+    ("a context with nothing to commit is committed all the same", ONBOARD,
+     "        if _nothing_but_the_time(docs_clone):\n",
+     "        if False:\n",
+     CONTEXT_TEST + "::test_a_context_born_empty_onboarded_again_changes_nothing"),
+
+    ("a diff of generation times is proposed", ONBOARD,
+     "        if rc != 0 or _INSTANT.sub(\"\", before) != _INSTANT.sub(\"\", after):\n",
+     "        if rc != 0 or before != after:\n",
+     CONTEXT_TEST + "::test_a_context_onboarded_again_after_its_review_merged_changes_nothing_"
+                    "and_opens_nothing"),
+
+    ("a file that says something else is taken for a later timestamp", ONBOARD,
+     "        if rc != 0 or _INSTANT.sub(\"\", before) != _INSTANT.sub(\"\", after):\n",
+     "        if rc != 0:\n",
+     CONTEXT_TEST + "::test_a_context_whose_source_moved_after_the_merge_is_proposed_again"),
+
+    ("the events of a run carry no mark of it", ONBOARD,
+     "                                message=message, data={\"run\": self.mark, **data}))\n",
+     "                                message=message, data=dict(data)))\n",
+     TEST + "::test_two_runs_are_told_apart_in_the_journal"),
+
+    ("the mark is the project's flight id, the same for every run", ONBOARD,
+     "        self.mark = secrets.token_hex(6)\n",
+     "        self.mark = run\n",
+     TEST + "::test_two_runs_are_told_apart_in_the_journal"),
+
+    ("the answer does not name its run", ONBOARD,
+     "        \"project\": project.name, \"run\": journal.mark,\n",
+     "        \"project\": project.name, \"run\": \"\",\n",
+     TEST + "::test_two_runs_are_told_apart_in_the_journal"),
+
+    ("an onboarding the worker did not start does not name its run", ONBOARD,
+     "    return {\"project\": project.name, \"run\": journal.mark, \"ok\": False, "
+     "\"changed\": False,\n",
+     "    return {\"project\": project.name, \"run\": None, \"ok\": False, "
+     "\"changed\": False,\n",
+     TEST + "::test_the_worker_refuses_to_prove_in_its_own_unbounded_box"),
 ]

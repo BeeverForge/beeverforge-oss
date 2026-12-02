@@ -370,7 +370,16 @@ onboarding of the same project already running. That command runs in place, and 
 questions, changed, steps}`, its `steps` each `{step, state, said}` for read, manifest, proof, map,
 pull_request (and preview), in the states of the rows of several steps below. `data.context` is
 the context repository's outcome, and `data.changed` is `false` when a second run found everything
-already there. Either way each step is journaled as it ends, at `/api/jobs/<project>/onboard/events`.
+already there. A repository's `changed` is `true` when this run opened its pull request or its
+preview proposal, or left a box proof on record that says something the one before did not: a
+first proof, a verdict that turned, or a proof against another image or other commands. Its proof
+step says which in `recorded`, `changed` or `same`. The context's `changed` is `true` when this run
+pushed to it. Onboarded again after its review merged, the context is proposed again only when the
+backfill has something new to say: a diff of generation times alone is not proposed. Either way
+each step is journaled as it ends, at `/api/jobs/<project>/onboard/events`. That journal keeps
+every onboarding the project had, so each event carries its run's own mark in `data.run`, and
+`data.run` of the answer names the run that was answered (`null` for a run on the worker, whose
+events carry it).
 `ok` is about the onboarding having run: the document's own `data.ok` says whether every
 repository finished. An unknown project is a 404 that names the registered ones. A source that is
 not a repository reference this project's forge can name is a 400 with `data.unreadable`, and so
@@ -380,7 +389,9 @@ asked about the deployment's own box (`BEEVERFORGE_SANDBOX`, else `container`). 
 the same of its own box before it onboards anything, because that is the box each repository is
 proven in: when that box is unknown or bounds nothing, the run ends with one `error` line in the
 journal that says why, and nothing is onboarded. A joined ask's `data.repositories` is `null`: the
-run it joined walks the repositories it was started with. The row is the floor's, for an admin.
+run it joined walks the repositories it was started with. A product that started before its code
+is refused with `no_code_yet`, as by every row that needs code: `product_first_source` gives it
+its code repository first. The row is the floor's, for an admin.
 
 **Rows of several steps.** `project_init` and `product_init` take several steps with the network
 between them, and say in `data.steps` what each came to: in order, each `{step, state, said}`, the
