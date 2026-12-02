@@ -13,8 +13,8 @@ WHAT A PROOF IS. Resolve the image's tag to a digest; check the image contract i
 that the toolbox can even execute in that image; run the client's own `setup:` and then `validate:`
 against untouched `main`; check the harness endpoint is reachable through whatever network the box
 has. Green means *your tests passed inside the factory* — and it costs **no agent work**: nothing
-here asks an agent to do anything. The one model call it can make is a one-word smoke (`_ONE_WORD`)
-on a box that runs no image of its own, to show the harness answers there.
+here asks an agent to do anything. The one model call it makes is a one-word smoke (`_ONE_WORD`)
+inside the box, on every box kind, to show the harness accepts the credential it has there (#740).
 
 ORDER MATTERS AND STOPPING MATTERS. An unpullable image would make the next six checks fail for the
 same reason and report it six different ways; a `setup:` that fails makes `validate:` a second,
@@ -357,10 +357,12 @@ class Probes:
     #: stations would fail for a reason the box does not have. True keeps every existing caller —
     #: and every test double — exactly as it was.
     honours_image: bool = True
-    #: `(answered, detail, why)` — ONE REAL ANSWER from the harness, asked only where the box
-    #: runs no image and the LOGIN is therefore the credential. The variable check above cannot
-    #: see a login: it reads which variables exist, and `claude --version` answers without a
-    #: session. So
+    #: `(answered, detail, why)` — ONE REAL ANSWER from the harness, asked on every box (on a
+    #: box that runs an image, only once its route's variables are present). The variable check
+    #: above cannot see a login: it reads which variables exist, and `claude --version` answers
+    #: without a session. Nor can it see a credential the harness refuses: in #740 the token
+    #: arrived in the image's box and harness 2.1.309 rejected it under an organisation
+    #: requirement, while the proof said the route was complete. So
     #: on that runtime the proof said `harness auth: ok` while the harness could not log in, and
     #: the first card died at "Not logged in · Please run /login" with the pass already paid for —
     #: measured end to end on 2026-09-11, which is the exact failure this whole command exists to
@@ -1007,14 +1009,18 @@ def prove(project: str, image: str, p: Probes, *,
     else:
         proof.findings.append(Finding("harness auth", True, f"the {route.name} route is complete"))
 
-    # ── and does the harness actually ANSWER (the login, where there is one) ─────────────────────
+    # ── and does the harness actually ANSWER ─────────────────────────────────────────────────────
     #
-    # ONLY WHERE THE BOX RUNS NO IMAGE, and for the reason the station above exists at all: on an
-    # isolating box the credential IS the variable, and the check that it is present inside the box
-    # is the honest one. Here the credential is a session in somebody's home directory, which no
-    # variable reveals and `--version` does not touch — so the only proof is an answer. One word,
-    # the cheapest call this platform ever makes, against the pass it saves.
-    if not p.honours_image and p.harness_answers is not None:
+    # ON EVERY BOX, because a credential's presence is not its acceptance. Where the box runs no
+    # image the credential is a session in somebody's home directory, which no variable reveals
+    # and `--version` does not touch. Where it runs one, the variable arrives and the harness can
+    # still refuse it: measured in #740, harness 2.1.309 in the image rejected a `claude
+    # setup-token` token under an organisation requirement from its own settings, the proof said
+    # "the anthropic route is complete", and the first job parked as `agent auth failed`. One
+    # word, the cheapest call this platform makes, against the pass it saves. A container route
+    # already shown missing is not asked: that finding names the cause, and there is nothing to ask
+    # with.
+    if p.harness_answers is not None and (not p.honours_image or not missing):
         asked = p.harness_answers()
         if asked is None:
             proof.findings.append(Finding(
@@ -1031,6 +1037,7 @@ def prove(project: str, image: str, p: Probes, *,
             proof.findings.append(Finding(
                 "harness answer", False,
                 f"the harness did not answer: {_tail(asked[1])}",
+                _image_auth_remedy(route.name) if p.honours_image else
                 f"this box runs the harness as you, with the login on this machine — run "
                 f"`{p.harness_name()}` yourself and sign in, then re-run this. A card picked up "
                 f"now would spend a pass and die on the same line."))
@@ -1181,6 +1188,20 @@ def trust_script(names: tuple[str, ...] = TRUST_VARS) -> str:
 def _route_names(route) -> tuple[str, ...]:
     """Every variable name the route would accept — asked about by NAME, answered by presence."""
     return tuple(dict.fromkeys(name for group in route.requires for name in group))
+
+
+def _image_auth_remedy(route: str) -> str:
+    """The remedy when the harness inside a box that runs an image refuses the credential (#740).
+
+    There is no login on this machine to sign in with: the box carries the credential the worker
+    hands it, the variable arrived (the route station said so), and the harness itself refused it
+    — in #740 because the harness's own settings required an organisation the token was not valid
+    for. So the remedy is the credential, not a sign-in."""
+    return (f"the {route} route's credential reached the box and the harness itself refused it "
+            f"(for example, its own settings require an organisation the credential is not valid "
+            f"for) — replace it in the worker or the project's `box.env` with one the harness "
+            f"accepts, then re-run this. A card picked up now would spend a pass and die on the "
+            f"same line.")
 
 
 def _tail(out: str, lines: int = 20) -> str:
@@ -1745,6 +1766,8 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         credential: the proof said `harness auth: ok` on a machine where `claude` was signed out,
         the card was picked up, and the first executor pass died on `Not logged in`. The pass was
         already spent. The whole point of this command is to move that failure before the pickup.
+        On a box that runs an image it is asked too (#740): the token arrived and the harness
+        inside refused it, which no presence check can see.
 
         The cheapest call the platform makes: read-only tools, one word back. Returns None when
         the harness has no `ask` at all — a gap the station reports rather than blames.
