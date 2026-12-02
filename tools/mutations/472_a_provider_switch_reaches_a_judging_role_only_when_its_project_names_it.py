@@ -9,7 +9,7 @@ Run:  .venv/bin/python tools/mutate.py \
 project's judging roles to a provider they had no credentials for. The claims, each a row:
 
   1. the worktree withholds a switch the project does not name;
-  2. it keeps one the project names (retired as a row: two lines keep a named variable, below);
+  2. it keeps one the project names;
   3. the list is every switch the routes read: Bedrock and Vertex, and nothing the routes do not
      read (a switch they do not read is left as it is).
 """
@@ -24,12 +24,14 @@ MUTATIONS = [
      " + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS:\n",
      " + _AGENT_CRED_VARS:\n"),
     # 2. kept when named
-    # RETIRED 2026-11-08: no single cut can see it, and the guard is not the reason. A name
-    # `box.env` declares is kept by two lines that predate this change and serve every credential
-    # too: the loop skips it (`if var not in kept:`), and the re-read through the credential store
-    # below puts it back (`elif var in kept and found.value:`, where `lookup` falls back to the
-    # process variable). Each cut alone stayed green (5 passed), because the other line still keeps
-    # the switch; the test's "kept" assertions hold the two together.
+    # ONE CUT ABOVE THE TWO LINES THAT KEEP A NAMED VARIABLE (2026-12-02). The loop skips it
+    # (`if var not in kept:`) and the re-read through the credential store below puts it back
+    # (`elif var in kept and found.value:`, where `lookup` falls back to the process variable), so
+    # a cut of either line alone stays green (5 passed each, measured 2026-11-08): the other still
+    # keeps the switch. Both read `kept`, so the row empties it.
+    ("a switch the project names is withheld too", WORKTREE,
+     "    kept = {v for v in keep if v}\n",
+     "    kept = set()\n"),
     # 3. the list
     ("Vertex's switch is not on the list", WORKTREE,
      '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n',
