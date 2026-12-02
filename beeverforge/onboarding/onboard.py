@@ -1491,6 +1491,26 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
     return document
 
 
+def as_a_whole_sentence(why: str) -> str:
+    """`why`, ended with a full stop when it has none: the box registry's "unknown box … — known:
+    …" ends on its last name, and the sentence that follows a refusal read as part of the list."""
+    why = (why or "").rstrip()
+    return why if why.endswith((".", "!", "?")) else f"{why}."
+
+
+def not_started(project, why: str) -> dict:
+    """The document of an onboarding the worker did not start, journaled as the run's last word.
+
+    THE JOURNAL IS WHERE THE ASKER READS IT: the row answered `running` before the worker looked,
+    so nobody is waiting on this document, and a run that ended without a line reads as one still
+    going."""
+    detail = f"{as_a_whole_sentence(why)} Nothing was onboarded."
+    _Journal(project, workflow_id(project.name)).emit(
+        "error", f"the onboarding did not start: {detail}")
+    return {"project": project.name, "ok": False, "changed": False, "proposed": False,
+            "repos": [], "context": None, "detail": detail}
+
+
 def sentence(document: dict) -> str:
     """What one onboarding came to, in the sentence a person reads first."""
     repos = document.get("repos") or []
@@ -1502,6 +1522,10 @@ def sentence(document: dict) -> str:
             f"{document.get('project', '')}")
     if failed:
         said += f" — {', '.join(failed)} did not finish, and each step says why"
+    # NOTHING CHANGED IS TWO DIFFERENT RUNS: one that found everything there, and one whose
+    # repositories failed. Only the first may say that all was already as an onboarding leaves it
+    if not document.get("changed") and failed:
+        return said + "; nothing else changed"
     if not document.get("changed"):
         return (said + "; nothing changed — every repository and the context were already as "
                        "an onboarding leaves them")

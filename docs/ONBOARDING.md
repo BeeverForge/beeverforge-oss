@@ -476,8 +476,11 @@ same handle back. Either way each step is journaled as it ends, and
 `GET /api/jobs/myapp/onboard/events` reads the journal. Run it twice and the second run finds what
 the first left. Every pull request is `already` open, `changed` is false, and the answer says
 nothing changed. A source that is not a repository reference this project's forge can name is
-refused before anything starts, and so, on the worker, is a box it cannot prove in. A repository a
-provider refuses is that repository's failed step, with the remedy, and the others still run.
+refused before anything starts, and so, on the worker, is a box it cannot prove in: the box the
+ask names, or the deployment's own (`BEEVERFORGE_SANDBOX`) when it names none. A repository a
+provider refuses is that repository's failed step, with the remedy, and the others still run. A
+run where a repository failed and nothing else changed says so, and never that everything was
+already there.
 
 ### The manual session — when the developers are in the room
 

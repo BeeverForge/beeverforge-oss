@@ -5866,6 +5866,19 @@ def _do_onboard(inp: OnboardInput) -> dict:
         return {"project": inp.project, "ok": False, "changed": False, "proposed": False,
                 "repos": [], "context": None,
                 "detail": f"{inp.project} is not registered now — nothing was onboarded"}
+    # THE WORKER PROVES IN ITS OWN DEFAULT BOX, whatever the row stamped: `_prove_in_box` hands
+    # `box_probes` no box (#587). So that is the box asked about here — the row asked about the
+    # one it was given, in the panel's environment, and `BEEVERFORGE_SANDBOX=worktree` on this
+    # worker would run every source's `setup:` and gates on its host with nothing bounding them
+    # (ADR-0049 D3). Ask about `inp.sandbox` instead once the asked box is handed through
+    from beeverforge.adapters.sandbox.registry import durable_refusal
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    why = durable_refusal(default_sandbox())
+    if why:
+        activity.logger.warning("an onboarding of %s was not started on this worker: %s",
+                                inp.project, why)
+        return onboard.not_started(project, why)
     by = actions.Actor(id=inp.asked_by or "worker", display=inp.display or inp.asked_by,
                        via=inp.via, admin=True,
                        scopes=None if inp.scopes is None else frozenset(inp.scopes))

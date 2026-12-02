@@ -8483,19 +8483,23 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
     `ok` IS ABOUT THE ROW HAVING RUN, as `doctor`'s is: a repository that failed is a done outcome
     whose document says `"ok": false` and which step failed. A refusal is an onboarding that did
     not start — an unknown project, a source no forge can name, a project naming no repository,
-    and away from the shell a box the worker cannot prove in."""
+    and away from the shell a box the worker cannot prove in. THE BOX AN ASK DOES NOT NAME IS THE
+    DEPLOYMENT'S (`default_sandbox`), as `box_prove`'s is: asking about `container` on a
+    deployment whose box is `worktree` asked about a box nothing would prove in."""
     import asyncio
 
     from beeverforge.onboarding import onboard
     from beeverforge.product.config import normalize_repo
+    from beeverforge.runtime.temporal.io import default_sandbox
 
     found, bad = _project(project)
     if bad:
         return bad
     given = _listed(sources)
-    # A SOURCE IS ONE OF THE PROJECT'S when this project's forge can name it, `product_init`'s own
-    # rule (`_product_sources`): the context step hands the same list to that row, and a value
-    # that is no repository reference — a path, free text — would be cloned as one
+    # A SOURCE IS ANY REPOSITORY this project's forge can name, `product_init`'s own rule
+    # (`_product_sources`): sources are what is being onboarded, so there is no owner or
+    # membership check. The context step hands the same list to that row, and a value that is no
+    # repository reference — a path, free text — would be cloned as one
     unreadable = [s for s in given if not normalize_repo(s)]
     if unreadable:
         return refused(INVALID, f"{', '.join(repr(s) for s in unreadable)}: is not a "
@@ -8508,7 +8512,7 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
         return refused(INVALID, f"{found.name} names no repository in its registry entry and no "
                                 f"source was given — there is nothing to onboard. Nothing was "
                                 f"done.", project=found.name)
-    box_kind = (sandbox or "").strip().lower() or "container"
+    box_kind = (sandbox or "").strip().lower() or default_sandbox()
     if onboard.here() is not None:
         document = await asyncio.to_thread(
             onboard.onboard_the_product, found, repos=repos, with_preview=with_preview is True,
@@ -8526,8 +8530,8 @@ async def _onboard(*, project: str, by: Actor, sources: object = None, with_prev
         why = (f"the {box_kind!r} box is remote: an onboarding proves each repository's box on "
                f"the worker, and this one has none there — ask for the 'container' box.")
     if why:
-        return refused(INVALID, f"{why} Nothing was started.", project=found.name,
-                       sandbox=box_kind)
+        return refused(INVALID, f"{onboard.as_a_whole_sentence(why)} Nothing was started.",
+                       project=found.name, sandbox=box_kind)
     client, bad_engine = await _connected()
     if bad_engine:
         return bad_engine
@@ -11348,7 +11352,8 @@ CATALOG: dict[str, ActionSpec] = {
                                "included",
                     "with_preview": "also propose how each repository is previewed — its own "
                                     "pull request, after the manifest's",
-                    "sandbox": "which box proves each repository — default: container",
+                    "sandbox": "which box proves each repository — default: the one this "
+                               "deployment runs",
                     "skip_context": "only the source repositories — leave the context "
                                     "repository and its backfill for later"},
         ),

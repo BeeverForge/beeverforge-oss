@@ -330,6 +330,19 @@ credential: its `data` is the `beeverforge.doctor/1` document `beeverforge docto
 and its `ok` is about the doctor having run — the document's own `ok` says whether the project can
 run a ticket.
 
+Two rows make a registered project runnable: `box_prove` proves its box, and `onboard` reads,
+proves and proposes each of its repositories. Both are the floor's, for an admin, and through the
+API both run on the worker and answer at once with the run's handle. The table says what each
+takes, and a test holds it to the catalogue and to `GET /api/v1/actions`; the paragraphs after it
+say what each answers.
+
+<!-- runnable:start -->
+| action | takes | what it does |
+|---|---|---|
+| `box_prove` | `project`, [`repo`], [`ref`], [`image`], [`sandbox`] | proves one project's box, or one of its repositories' (`beeverforge box prove`) |
+| `onboard` | `project`, [`sources`], [`with_preview`], [`sandbox`], [`skip_context`] | onboards a project's repositories, the registry's own and each of `sources`, then its context repository (`beeverforge onboard`) |
+<!-- runnable:end -->
+
 `box_prove` (`project`, [`repo`], [`ref`], [`image`], [`sandbox`]) proves one project's box: the
 image, the toolbox, the project's own `setup:` and gates (`beeverforge box prove`). Through the API
 — and through `beeverforge act` — the proof runs on the worker and the answer comes back at once:
@@ -362,8 +375,12 @@ already there. Either way each step is journaled as it ends, at `/api/jobs/<proj
 repository finished. An unknown project is a 404 that names the registered ones. A source that is
 not a repository reference this project's forge can name is a 400 with `data.unreadable`, and so
 is a project that names no repository, and a box the worker cannot prove in (unknown, remote, or
-one that bounds nothing), with `data.sandbox`. Nothing starts. A joined ask's
-`data.repositories` is `null`: the run it joined walks the repositories it was started with. The row is the floor's, for an admin.
+one that bounds nothing), with `data.sandbox`. Nothing starts. An ask that names no `sandbox` is
+asked about the deployment's own box (`BEEVERFORGE_SANDBOX`, else `container`). The worker asks
+the same of its own box before it onboards anything, because that is the box each repository is
+proven in: when that box is unknown or bounds nothing, the run ends with one `error` line in the
+journal that says why, and nothing is onboarded. A joined ask's `data.repositories` is `null`: the
+run it joined walks the repositories it was started with. The row is the floor's, for an admin.
 
 **Rows of several steps.** `project_init` and `product_init` take several steps with the network
 between them, and say in `data.steps` what each came to: in order, each `{step, state, said}`, the
