@@ -350,7 +350,8 @@ def _the_search_scope(module, root) -> tuple[str, str, bool]:
 def _the_attachments(module) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
     """The files the turn is handed (#336, #381), for the pack: `({found name: text},
     [(found name, image bytes)])` — and, on the module, the line per file the role is told.
-    Read once per module, which is once per turn; `({}, [])` for a conversation without files.
+    Read once per conversation and set of files, which is once per turn; `({}, [])` for a
+    conversation without files.
 
     THE CONVERSATION'S FILES, NOT THE MESSAGE'S (#381). The files the message being answered
     carries, and after them up to `MAX_PER_MESSAGE` sent earlier in the same conversation, newest
@@ -358,11 +359,19 @@ def _the_attachments(module) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
     the store binds it there, lists it there and serves it back there — and a turn handed only the
     current message's files read in its own history that a screenshot was sent, could not reach it,
     and told the person it never arrived. Both go through `for_the_turn`, so an earlier file is
-    found again as sent in THIS conversation, exactly as the message's own are."""
-    if "_attached_read" in vars(module):
-        return module._attached_read
+    found again as sent in THIS conversation, exactly as the message's own are.
+
+    A READ STANDS ONLY FOR WHAT IT READ (#876). The judge of a pending proposal (`confirmed`)
+    builds the role before the engine hands the module the message's files (`answer`) or its
+    conversation (`answering_in`). Kept "once per module", its empty read was the answer's: a file
+    sent while a proposal waited reached the role as its name alone, and so did every earlier one
+    while the proposal stayed. So the read is reused only for the same conversation and files."""
     files = list(getattr(module, "_attachments", ()) or ())
     conversation = str(getattr(module, "_conversation", "") or "")
+    asked = (conversation, tuple(str(f.get("id", "")) for f in files if isinstance(f, dict)))
+    if "_attached_read" in vars(module) and vars(module).get("_attached_for") == asked:
+        return module._attached_read
+    module._attached_for = asked
     module._attached_listed = []
     module._attached_read = ({}, [])
     earlier = _sent_earlier(module, conversation, files)
@@ -1730,6 +1739,11 @@ def awaiting_of(requirement) -> str:
 class ProductModule:
     """One project's product module: the corpus it reasons over, and the actions it may take."""
 
+    #: THE PLAN THE ROLE LAID OUT IN THIS TURN'S CONVERSATION, rendered (#485): told by the engine
+    #: to `answer`, handed to the role `_role` builds; "" for none — a class default, so a module
+    #: built without `__init__` builds its role as before
+    _plan_block: str = ""
+
     def __init__(self, project, *, token: str | None = None, context: ProductContext | None = None,
                  agent=None, tracker=None, board=None, via: str = "api",
                  card_judge=None) -> None:
@@ -1758,6 +1772,7 @@ class ProductModule:
         #: judges on the reviewer's axis (`cards.build_judge`).
         self._handed_card_judge = card_judge
         self._board_tickets: list = []
+        self._board_read_empty = False   # a board read that found no card, kept (`_board_cards`)
         #: THE TURN'S REGISTER FOR ITS PARKED CARDS (#482), set by the turn's setup from who speaks
         #: (`parked.register_of`); empty until then, which `_hand_the_role_its_parked` reads as a
         #: client's
@@ -2021,6 +2036,8 @@ class ProductModule:
         # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
         # progress"
         _hand_the_role_its_parked(role, self, register=getattr(self, "_parked_register", ""))
+        # THE PLAN IT LAID OUT IN THIS CONVERSATION (#485), as the engine told it
+        role.plan = getattr(self, "_plan_block", "")
         return role
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
@@ -2153,8 +2170,12 @@ class ProductModule:
         objects, has had that rule since eleven cards were closed as `not_planned` in one sitting.
         Handing the whole ticket over is what lets `Ticket.delivered` govern both surfaces instead
         of one.
+
+        AN EMPTY BOARD IS READ ONCE TOO (#490). `_role()` asks twice — the corpus note's removed
+        requirements (`corpus_findings`) and the cards it hands the role — and an empty list is
+        falsy, so a board with no cards was read again by the second ask.
         """
-        if self._board_tickets:
+        if self._board_loaded():
             return list(self._board_tickets)
         tickets, error = self._read_board()
         if error:
@@ -2162,7 +2183,12 @@ class ProductModule:
                      getattr(self.project, "name", "?"), error)
             return None
         self._board_tickets = tickets
+        self._board_read_empty = not tickets
         return list(tickets)
+
+    def _board_loaded(self) -> bool:
+        """Whether this module already holds the board: cards, or a read that found none."""
+        return bool(self._board_tickets) or getattr(self, "_board_read_empty", False)
 
     def _workspace(self):
         """What the role can READ during a conversation: the documentation repo AND the code.
@@ -2619,6 +2645,12 @@ class ProductModule:
 
     # ---- reading ----------------------------------------------------------------------------
 
+    def hand_the_plan(self, block: str) -> None:
+        """The plan the role laid out in the conversation this turn answers in, rendered
+        (`plans.block`, #485) — told by the engine before the answer, and handed to the role
+        `_role` builds, so "the next requirement" is the plan's next unwritten item."""
+        self._plan_block = str(block or "")
+
     def answering_in(self, conversation: str) -> None:
         """The KEY of the conversation this module's turn answers in (#267 slice 3) — so the
         agenda the role reads is the one that conversation may see (`_loops_seen_in`). Told by
@@ -3009,12 +3041,56 @@ class ProductModule:
             loop_store.write(self.project.name, rows)
         return len(rows)
 
+    def next_requirement_number(self) -> int:
+        """The floor the next requirement is minted from: one past every number ever used (#490).
+
+        The corpus holds only the files the context repository has now, so a removed requirement's
+        number was minted again. Here every source that still remembers one retires it
+        (`product.retired`): the cards on the board citing it, open or closed; the ledger's loops;
+        and the context repository's history. A source that cannot be read is logged and skipped —
+        the others still count — and this never raises: the mint under the semaphore can only
+        raise the floor it is handed (`propose_requirement`)."""
+        from beeverforge.memory import store as loop_store
+        from beeverforge.product import retired
+
+        ctx = self.context()
+        cards = self._board_cards()
+        if cards is None:
+            log.warning("[%s] the board was not read, so the numbers its cards cite are not "
+                        "retired for this mint", getattr(self.project, "name", "?"))
+        cited = {n for n in (_cited_requirement(getattr(t, "body", "") or "")
+                             for t in cards or []) if n is not None}
+        history = retired.numbers_in_history(ctx.docs_path, ctx.requirements_dir)
+        return next_number(ctx.corpus, retired=retired.retired(
+            # an unreadable ledger reads as none, and says so where it is read (`store.read`)
+            cited, retired.numbers_in_ledger(loop_store.read(self.project.name)), history))
+
+    def corpus_findings(self) -> list:
+        """The corpus's own findings, and a requirement removed while delivered cards cite it
+        (#490, `corpus.removed_requirements`): the removal happens in the context repository, so
+        it is said here, naming the cards. The cards are the board's, read once per module
+        (`_board_cards`); an unreadable board adds nothing, and says so."""
+        from beeverforge.product.corpus import removed_requirements
+
+        ctx = self.context()
+        cards = self._board_cards()
+        if cards is None:
+            log.info("[%s] the board was not read, so no removed requirement is reported",
+                     getattr(self.project, "name", "?"))
+        cited: dict[tuple[int, str], list[str]] = {}
+        for card in cards or []:
+            filed = _cited_identity(getattr(card, "body", "") or "")
+            if filed is not None and filed.path and getattr(card, "delivered", False):
+                cited.setdefault((filed.number, filed.path), []).append(
+                    ref_label(str(card.number)))
+        return [*ctx.corpus.findings, *removed_requirements(ctx.corpus, cited)]
+
     def _corpus_note(self) -> str:
         """Problems with the corpus travel WITH every operation (via `_role()`'s wrapper — the one
         seam every prompt passes through). A role reasoning over a corpus with dangling references
         or two live versions of one promise should say so rather than draft, judge or queue
         confidently from a broken map."""
-        errors = self.context().corpus.errors
+        errors = _errors_in(self.corpus_findings())
         if not errors:
             return ""
         listed = "; ".join(f"{f.path}: {f.message}" for f in errors[:5])
@@ -3045,17 +3121,9 @@ class ProductModule:
             return ""
         try:
             sandbox, ws = self._workspace()
-            marks = loop.context or {}
-            if marks.get("ticket"):
-                # A CARD SOMEBODY ASKED FOR IS NOT A REQUIREMENT (#481): the judge is told about
-                # the card, as the person was — the loop's subject is only a handle
-                title = str(marks.get("title") or "")
-                delivered = "the card they asked for" + (f": {title}" if title else "")
-            else:
-                delivered = f"requirement {loop.subject}" + (
-                    " (a reported defect)" if marks.get("defect") else "")
             verdict = self._role().judge_acceptance(
-                sandbox=sandbox, workspace=ws, reply=text, delivered=delivered)
+                sandbox=sandbox, workspace=ws, reply=text,
+                delivered=_delivered_as(loop, ctx.corpus))
         except Exception:  # noqa: BLE001
             log.warning("could not judge an acceptance", exc_info=True)
             return ""
@@ -3236,7 +3304,7 @@ class ProductModule:
                     forge=self._forge(),
                     # a floor, not the mint: the writer mints from the base its own clone holds,
                     # under the semaphore (`propose_requirement`)
-                    number=next_number(ctx.corpus),
+                    number=self.next_requirement_number(),
                     requirements_dir=ctx.requirements_dir, asked_by=asked_by, date=date,
                     source=source, base=cfg.docs_branch, language=lang),
                 # a number minted is a number saved, landed or not: the next writer must see it
@@ -3621,7 +3689,8 @@ class ProductModule:
         # and a breakdown of a delivered requirement must not file that work again. The
         # decomposition is handed them in their own words (#567), and a front it says one of them
         # carries is verified against them, closed ones included.
-        carrying = None if shown is None else _executing(shown, requirement.number)
+        carrying = None if shown is None else _executing(shown, requirement.number,
+                                                         path=getattr(requirement, "path", ""))
         if known_open is not None:
             known_open = known_open | {t.number for t in carrying or []}
 
@@ -3663,7 +3732,7 @@ class ProductModule:
         fronts = drafts.issues
         filed: dict[int, WriteResult] = {}
         root: dict[int, int] = {}
-        fence = _Fence(self, requirement.number, carrying)
+        fence = _Fence(self, requirement.number, carrying, getattr(requirement, "path", ""))
         for index in _filing_order(fronts):
             draft = fronts[index]
             if fence.stopped is not None:
@@ -3779,12 +3848,19 @@ class ProductModule:
                         number, getattr(self.project, "name", "?"), exc_info=True)
             return False
 
+    def _live_path(self, number: int) -> str:
+        """The file the corpus holds under `number` now — "" when none does."""
+        return getattr(self.context().corpus.by_number(number), "path", "")
+
     def _cards_executing(self, number: int) -> list[str]:
         """The open cards whose `## Source` says they execute requirement `number`, as the board
-        reads them — none when the board cannot be read, which `_read_board` reports."""
+        reads them — none when the board cannot be read, which `_read_board` reports. Only the
+        cards filed from the file the corpus holds under `number` now (#490): one filed from a
+        removed requirement under the same number is not this one's."""
         tickets, error = self._read_board()
         if error:
             return []
+        tickets = _cards_filed_from_the_file(tickets, self._live_path(number))
         return [ref_label(str(t.number)) for t in tickets or []
                 if str(getattr(t, "state", "") or "open") != "closed"
                 and _cited_requirement(getattr(t, "body", "") or "") == number]
@@ -4032,7 +4108,7 @@ class ProductModule:
                      requester=requester)
 
     def _track_requirement(self, number, cards, *, conversation: str = "",
-                           requester: str = "") -> dict:
+                           requester: str = "", path: str = "", commit: str = "") -> dict:
         """A delivery loop on a requirement's work, so "está pronto" is said when ALL of it is
         delivered — in the conversation it was asked in, when there is one (#267 slice 3).
         RETURNED, NOT WRITTEN: every card of the breakdown carries it through its door as
@@ -4041,8 +4117,15 @@ class ProductModule:
 
         Subject: the requirement's number, as it always was — the sweep, the agenda and the
         announcement read it so. `issues`: EVERY card of the breakdown, filed or reused, so the
-        promise is the same whichever card opens it."""
-        return _owed(str(number), {"issues": ",".join(str(c) for c in cards)},
+        promise is the same whichever card opens it.
+
+        `path` and `commit`: WHERE IT WAS FILED FROM (#490), as the cards' `## Source` cites it — a
+        number is reused when its requirement is removed, so the loop is resolved by these
+        (`followup.requirement_of`), never by the number alone."""
+        from beeverforge.product.followup import filed_marks
+
+        return _owed(str(number), {"issues": ",".join(str(c) for c in cards),
+                                   **filed_marks(path, commit)},
                      conversation=conversation, requester=requester)
 
     def _track_ticket(self, ref: str, *, title: str = "", conversation: str = "",
@@ -4213,8 +4296,9 @@ class ProductModule:
                     "already", language=lang, origin=origin, id=ident))
             the_plan = importing.plan(
                 brought, root=root, requirements_dir=ctx.requirements_dir,
-                first=importing.first_number(root, ctx.requirements_dir, branches), ident=ident,
-                origin=origin, existing_terms=ctx.domain)
+                first=importing.first_number(root, ctx.requirements_dir, branches,
+                                             self.next_requirement_number()),
+                ident=ident, origin=origin, existing_terms=ctx.domain)
         except Exception as exc:  # noqa: BLE001 — a plan that cannot be made writes nothing
             return _could_not(import_said("failed", language=lang, origin=origin),
                               act="plan an import", cause=exc)
@@ -4233,6 +4317,7 @@ class ProductModule:
         planned again and NOTHING is written — the new plan comes back for a new yes. Every
         requirement it lands is noted as saved in the product's write sequence, so a conversation
         drafting the same title at this moment is told it was just written."""
+        from beeverforge.product import importing
         from beeverforge.product.voice import import_said
 
         lang = getattr(self.project, "language", None)
@@ -4256,7 +4341,8 @@ class ProductModule:
                     clone_url=self._clone_url(ctx.link.docs_repo), brought=brought,
                     forge=self._forge(), requirements_dir=ctx.requirements_dir,
                     base=getattr(cfg, "docs_branch", "main"), by=actor, origin=origin,
-                    token=token, language=lang)))
+                    agreed=importing.Agreed(token=token, floor=self.next_requirement_number()),
+                    language=lang)))
         except Exception as exc:  # noqa: BLE001 — nothing landed, and the person is told
             return _could_not(import_said("failed", language=lang, origin=origin),
                               act="import requirements", cause=exc)
@@ -4360,7 +4446,7 @@ class ProductModule:
 
         files = milestone_files(
             baseline, product=self.project.name,
-            first_number=next_number(ctx.corpus),
+            first_number=self.next_requirement_number(),
             requirements_dir=ctx.requirements_dir,
             date=datetime.now(UTC).date().isoformat())
         try:
@@ -4479,7 +4565,8 @@ class ProductModule:
             from beeverforge.lifecycle.ports import Ports
 
             owed = self._track_requirement(requirement.number, cards,
-                                           conversation=conversation, requester=requester)
+                                           conversation=conversation, requester=requester,
+                                           **_filed_as(self, requirement))
             # THE BOARD IS NOT READ (`columns={}`): a promise moves nothing, and whether a card may
             # join one is the tracker's word on whether it is open — so a board that cannot be
             # read does not cost a promise this opened before without it
@@ -4548,9 +4635,12 @@ class ProductModule:
                         claimed, draft.title.strip()[:60])
             return None
         # A CARD THAT ALREADY EXECUTES THIS REQUIREMENT SAYS SO in its own `## Source` (#563 slice
-        # 18d): nothing is noted on it, and a closed one is not woken by a comment
+        # 18d): nothing is noted on it, and a closed one is not woken by a comment. By its FILE too
+        # (#490): a card filed from a removed requirement under this number executes another text,
+        # and is told it serves this one, as any other requirement's card is
         if claimed in {canonical_ref(t.number) for t in _executing(
-                getattr(self, "_board_tickets", None) or [], requirement.number)}:
+                getattr(self, "_board_tickets", None) or [], requirement.number,
+                path=getattr(requirement, "path", ""))}:
             return claimed
         # The reuse is only half of it: a card serving a requirement that does not SAY so has the
         # same problem the duplicate had — the link exists in one chat message and nowhere a person
@@ -7263,9 +7353,11 @@ def only_in(closing: str, staying: str, *, at_most: int = 5) -> Carried:
                    stated=bool(its_own) or executes is not None)
 
 
-def _executing(tickets, number: int) -> list:
+def _executing(tickets, number: int, path: str = "") -> list:
     """The cards whose `## Source` says they execute requirement `number` — open and closed, in the
-    board's order (#563 slice 18d)."""
+    board's order (#563 slice 18d). With the requirement's `path`, not a card filed from another
+    file under the same number (#490, `_cards_filed_from_the_file`)."""
+    tickets = _cards_filed_from_the_file(tickets, path)
     return [t for t in tickets or [] if _cited_requirement(getattr(t, "body", "") or "") == number]
 
 
@@ -7293,8 +7385,10 @@ class _Fence:
     be read when the breakdown began, or now, cannot tell new from old, and files as before: a
     duplicate beats work silently dropped (`_reused_card`'s rule)."""
 
-    def __init__(self, module, number: int, carrying) -> None:
-        self.module, self.number = module, number
+    def __init__(self, module, number: int, carrying, path: str = "") -> None:
+        #: the requirement's file (#490): a card filed from another file under its number is no
+        #: card of it, before the breakdown began (`carrying`) or since
+        self.module, self.number, self.path = module, number, path
         self.known = (None if carrying is None
                       else {canonical_ref(t.number) for t in carrying})
         self.own: set[str] = set()
@@ -7309,7 +7403,7 @@ class _Fence:
             log.warning("BEEVERFORGE_PRODUCT_BREAKDOWN_UNFENCED req=%s — the board could not be "
                         "read before a card; filing it as before", self.number)
             return None
-        arrived = [t for t in _executing(tickets, self.number)
+        arrived = [t for t in _executing(tickets, self.number, path=self.path)
                    if canonical_ref(t.number) not in self.known | self.own]
         if not arrived:
             return None
@@ -7367,6 +7461,77 @@ def _cited_requirement(body: str) -> int | None:
         return int(m.group(1))
     m = _DEFECT_CITES_RE.search(body or "")
     return int(m.group(1)) if m else None
+
+
+#: The citation a card's `## Source` writes after the requirement's number: its path in backticks
+#: and, when one was read, `@` and the commit in backticks (`authoring.issue_body`).
+_FILED_AT_RE = re.compile(r"`(?P<path>[^`\s]+\.md)`(?:\s*@\s*`(?P<commit>[0-9a-f]+)`)?")
+
+
+@dataclass(frozen=True)
+class Cited:
+    """What a card says it executes, as its `## Source` records it (#490): the requirement's number,
+    and where it was filed from — `path` and `commit` are `""` when the card does not record them
+    (a defect's heading, a card written by hand)."""
+
+    number: int
+    path: str = ""
+    commit: str = ""
+
+
+def _cited_identity(body: str) -> Cited | None:
+    """The requirement a card executes, WITH the identity it was filed from (#490) — None when it
+    cites none. `_cited_requirement` is its number; a number alone is reused when its requirement
+    is removed, the path and commit are not."""
+    number = _cited_requirement(body)
+    if number is None:
+        return None
+    source = _section_of(body or "", "Source")
+    at = source.find(f"REQ-{number:04d}")
+    m = _FILED_AT_RE.search(source, at) if at >= 0 else None
+    return Cited(number=number, path=m.group("path") if m else "",
+                 commit=(m.group("commit") or "") if m else "")
+
+
+def _cards_filed_from_the_file(tickets, path: str) -> list:
+    """`tickets` less any card whose `## Source` records a requirement file other than `path` —
+    all of them when `path` is "" or a card records none (#490). Compared by file name: the corpus
+    reads bare names, a card cites the directory too."""
+    from beeverforge.product.corpus import file_name
+
+    if not file_name(path):
+        return list(tickets or [])
+    out = []
+    for t in tickets or []:
+        cited = _cited_identity(getattr(t, "body", "") or "")
+        if cited is None or not cited.path or file_name(cited.path) == file_name(path):
+            out.append(t)
+    return out
+
+
+def _delivered_as(loop, corpus) -> str:
+    """What the acceptance judge is told was delivered — what the person was told."""
+    from beeverforge.product import followup
+
+    marks = loop.context or {}
+    if marks.get("ticket"):
+        # A CARD SOMEBODY ASKED FOR IS NOT A REQUIREMENT (#481): the judge is told about the card,
+        # as the person was — the loop's subject is only a handle
+        title = str(marks.get("title") or "")
+        return "the card they asked for" + (f": {title}" if title else "")
+    if followup.gone_from(loop, corpus):
+        # THE REQUIREMENT IT WAS FILED FROM IS GONE (#490): another text may carry its number now,
+        # and "requirement N" would ask about that one
+        cards = ", ".join(ref_label(r.strip()) for r in str(marks.get("issues") or "").split(",")
+                          if r.strip())
+        return (f"the cards {cards} of the requirement filed as "
+                f"{followup.filed_from(loop)[0]}, since removed")
+    return f"requirement {loop.subject}" + (" (a reported defect)" if marks.get("defect") else "")
+
+
+def _errors_in(findings) -> list:
+    """The findings that say a requirement cannot be trusted."""
+    return [f for f in findings if f.level == "error"]
 
 
 def _successor(corpus, number: int) -> int | None:
@@ -7484,6 +7649,16 @@ def _owed(subject: str, marks: dict[str, str], *, conversation: str, requester: 
     from beeverforge.product.followup import delivered_to
 
     return {"subject": subject, "context": {**marks, **delivered_to(conversation, requester)}}
+
+
+def _filed_as(module, requirement) -> dict[str, str]:
+    """The requirement's identity as its cards cite it in `## Source` (`_issue_body`): its path
+    and the commit, twelve characters, they were filed at (#490) — nothing for a requirement that
+    names no file, which is then followed by its number alone, as before."""
+    if not getattr(requirement, "path", ""):
+        return {}
+    return {"path": module._requirement_path(requirement),
+            "commit": str(module.context().docs_commit or "")[:12]}
 
 
 def _promised_id(project: str, card: str, owed: dict) -> str:

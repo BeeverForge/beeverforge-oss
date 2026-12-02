@@ -63,9 +63,11 @@ MUTATIONS = [
      "        if True:"),
 
     # ── 3. every source, through the one indexer ──────────────────────────────────────────────────
+    # RE-PINNED 2026-12-01 (#493): the pass is kept as `done` so its sentence can name the sources
+    # with no concepts; `boards=True` is on the call's last line now
     ("an asked pass reads no board", ACTIVITIES,
-     "                                         boards=True).sentence()",
-     "                                         boards=False).sentence()"),
+     "                                         budget_seconds=DOCUMENT_PASS_SECONDS, boards=True)",
+     "                                         budget_seconds=DOCUMENT_PASS_SECONDS, boards=False)"),
 
     ("an asked pass reads only the board of the project it was asked through", REFRESH,
      "    for member in members(project):",

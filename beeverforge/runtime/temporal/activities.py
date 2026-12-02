@@ -5311,11 +5311,55 @@ def _record_requests(dest: Path, wanted: list, *, project: str, repo: str) -> tu
     return recorded, wanted
 
 
+def _published(renewal) -> str:
+    """The word of a round that published: with how many concepts it re-authored, when any."""
+    return f"published+concepts:{renewal.rewritten}" if renewal.rewritten else "published"
+
+
+def _no_concepts_said(word: str, project, repo: str, dest: Path, renewal) -> str:
+    """`word`, followed by `; <sentence>` when the bundle this round publishes for `repo` holds no
+    concept.
+
+    A PRODUCT WITH NO CONCEPTS IS SAID (#493). The refresh regenerates the map and re-authors the
+    concepts that exist; it never makes the first ones — only the onboarding backfill does — so a
+    product onboarded after its code could sit with none while this ran every six hours, silent.
+    A renewal that failed or found a manifest it cannot read is not an absence (ADR-0045), and
+    says nothing of concepts here: its own line says what happened.
+    A COUNT THAT FAILS IS LOGGED, AND `word` STANDS: the round has already pushed, so a count
+    that raised must never turn a published refresh into "failed"."""
+    from beeverforge.knowledge import okf
+    from beeverforge.onboarding import renew
+    from beeverforge.product import readable
+
+    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE):
+        return word
+    product = getattr(project, "product", None)
+    if product is None or not getattr(product, "enabled", True):
+        # ONLY A PRODUCT (the review of #866): every project starts with no concepts and the map is
+        # on by default (ADR-0035), so a warning on each of them is one nobody reads — and the
+        # remedy it names, the product onboarding, does not apply to a project with no product.
+        return word
+    try:
+        counted = okf.read_concepts(dest)
+    except Exception:  # the round's word stands; only the note about concepts is lost
+        activity.logger.warning("could not count the concepts of %s for %s — the refresh's "
+                                "outcome stands", repo, project.name, exc_info=True)
+        return word
+    if counted:
+        return word
+    sentence = readable.no_concepts_said(project.name, [repo])
+    activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",
+                            project.name, repo, sentence)
+    return f"{word}; {sentence}"
+
+
 def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     """The Knowledge Pipeline (§11), post-merge: regenerate the module map from the base branch's
     NEW state and publish it into the project's CONTEXT repository (D-2/D-3 — never the client's
     own source repo). Returns a short outcome word for the log — "off" / "no-repo" /
-    "no-context" / "unchanged" / "published" / "failed".
+    "no-context" / "unchanged" / "published" / "failed". "unchanged" and "published" carry
+    `; <sentence>` when the source's bundle holds no concept, naming the onboarding backfill that
+    makes them and how to run it (#493, `_no_concepts_said`).
 
     Opt-in (`manifest.knowledge_map`) and best-effort throughout: this runs AFTER the ticket has
     merged, so nothing it does may fail the job or hold the floor. The two properties that make
@@ -5476,7 +5520,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         if not map_changed and not renewal.wrote and not recorded:
             # nothing new among them: each is in the manifest already, or described since
             asked.taken(inbox, repo, [g.key for g in wanted], at=now)
-            return "unchanged"
+            return _no_concepts_said("unchanged", project, repo, dest, renewal)
         from beeverforge.credentials import bot_identity
 
         bot = bot_identity()
@@ -5488,7 +5532,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
             return "failed"
         # TAKEN ONLY ONCE PUBLISHED: a push that failed leaves them pending for the next round
         asked.taken(inbox, repo, [g.key for g in wanted], at=now)
-        return f"published+concepts:{renewal.rewritten}" if renewal.rewritten else "published"
+        return _no_concepts_said(_published(renewal), project, repo, dest, renewal)
     except Exception:  # noqa: BLE001 — the ticket already merged; knowledge must never break it
         activity.logger.warning("knowledge refresh failed for %s", inp.project, exc_info=True)
         return "failed"
@@ -5616,9 +5660,35 @@ def _do_refresh_product_knowledge(inp: KnowledgeRefreshInput) -> str:
         activity.logger.warning("a knowledge refresh was asked of %s, which has no product role "
                                 "now — nothing was read", inp.project)
         return "off"
-    return knowledge.documents_and_index(project, by=knowledge.ASKED,
-                                         budget_seconds=DOCUMENT_PASS_SECONDS,
-                                         boards=True).sentence()
+    done = knowledge.documents_and_index(project, by=knowledge.ASKED,
+                                         budget_seconds=DOCUMENT_PASS_SECONDS, boards=True)
+    return done.sentence() + _sources_with_no_concepts_said(project, done)
+
+
+def _sources_with_no_concepts_said(project, done) -> str:
+    """`"; <sentence>"` naming every declared source the product role reads no concept of, with the
+    onboarding backfill that makes them (#493) — else "", and "" after a pass with no context or
+    one that failed. Best-effort: a read that fails is logged and says nothing, the pass's
+    sentence stands as it was."""
+    from beeverforge.product import readable
+    from beeverforge.product import refresh as knowledge
+    from beeverforge.product.module import ProductModule
+
+    if done.outcome in (knowledge.NO_CONTEXT, knowledge.FAILED):
+        return ""
+    try:
+        docs = ProductModule(project, via="api").context().docs_path
+        missing = readable.missing_concepts(Path(docs)) if docs else []
+    except Exception:  # what the role reads is told, never a failed refresh
+        activity.logger.warning("could not read what the product role of %s reads", project.name,
+                                exc_info=True)
+        return ""
+    if not missing:
+        return ""
+    sentence = readable.no_concepts_said(project.name, missing)
+    activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",
+                            project.name, ", ".join(missing), sentence)
+    return "; " + sentence
 
 
 @activity.defn

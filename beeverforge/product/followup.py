@@ -29,9 +29,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from beeverforge.contracts.refs import canonical_ref, ref_label
 from beeverforge.memory.ledger import ACCEPTANCE, DELIVERY, QUESTION, Loop, open_loop
+
+if TYPE_CHECKING:
+    from beeverforge.product.corpus import Requirement
 
 OWNER = "product"
 
@@ -270,6 +274,15 @@ _DELIVERED_REQ = {
     "en": "{sig}What was asked for in requirement {subject} is ready — all the work that came out "
           "of it is finished.",
 }
+#: A REQUIREMENT SINCE REMOVED (#490) is named as it was filed — its path — never by its number,
+#: which may be another text's now: what the person reads is what the acceptance judge is told
+#: (`module._delivered_as`).
+_DELIVERED_FILED = {
+    "pt-BR": "{sig}O que foi pedido no requisito registrado como {path}, já removido, está pronto "
+             "— todo o trabalho que saiu dele foi concluído.",
+    "en": "{sig}What was asked for in the requirement filed as {path}, since removed, is ready — "
+          "all the work that came out of it is finished.",
+}
 #: A CARD SOMEBODY ASKED FOR (#481) — named as every other event names a card (`voice._card`),
 #: because no requirement stands behind it to name instead.
 _DELIVERED_TICKET = {
@@ -406,7 +419,91 @@ def acceptance_of(loop: Loop, *, ts: str) -> Loop:
                               **({"issues": cards} if cards else {}),
                               # a card somebody asked for stays one when it is asked about (#481)
                               **({"ticket": "1", "title": ctx.get("title", "")}
-                                 if ctx.get("ticket") else {})})
+                                 if ctx.get("ticket") else {}),
+                              # THE REQUIREMENT AS IT WAS FILED (#490): asked about by what it
+                              # was, never by a number a later file may carry
+                              **filed_marks(*filed_from(loop))})
+
+
+#: Where a requirement's delivery promise was filed from (#490): the requirement's path, as its
+#: cards' `## Source` cites it, and the commit they were filed at. Written by the module's promise
+#: (`ProductModule._track_requirement`), carried onto the acceptance (`acceptance_of`).
+REQUIREMENT_PATH, REQUIREMENT_COMMIT = "requirement_path", "requirement_commit"
+
+
+def filed_marks(path: str, commit: str) -> dict[str, str]:
+    """The loop context recording where a requirement's promise was filed from — only what is
+    known, so a promise with neither reads as one opened before #490."""
+    marks = {REQUIREMENT_PATH: str(path or ""), REQUIREMENT_COMMIT: str(commit or "")}
+    return {key: value for key, value in marks.items() if value}
+
+
+def filed_from(loop: Loop) -> tuple[str, str]:
+    """`(path, commit)` of the requirement `loop` was filed from — `""` for what it never recorded,
+    as every loop opened before #490 did."""
+    marks = (loop.context or {}) if loop else {}
+    return str(marks.get(REQUIREMENT_PATH) or ""), str(marks.get(REQUIREMENT_COMMIT) or "")
+
+
+def a_requirements_loop(loop: Loop | None) -> bool:
+    """Whether `loop` is a requirement's — THE ONE RULE (#490), read by the resolver below, the
+    "did not work" defect (`engine._violated_promise`) and the numbers the ledger retires
+    (`retired.numbers_in_ledger`), so the three cannot drift apart.
+
+    A requirement's loop is the product's DELIVERY or ACCEPTANCE whose subject is the number, and
+    neither a defect's (`defect`) nor a card's (`ticket`). Every other loop with a digit subject
+    holds a card's or an issue's number — a QUESTION about card 812, a CARD_QUESTION, a REMEDY or
+    a FINDING — and reading one as a requirement's would retire 812 and mint REQ-0813 next."""
+    if loop is None or getattr(loop, "kind", "") not in (DELIVERY, ACCEPTANCE):
+        return False
+    marks = loop.context or {}
+    return (getattr(loop, "owner", "") == OWNER and str(loop.subject or "").isdigit()
+            and not marks.get("defect") and not marks.get("ticket"))
+
+
+def requirement_of(loop: Loop, corpus) -> Requirement | None:
+    """The corpus requirement `loop` was filed from, or None — THE ONE RESOLVER for a loop (#490).
+
+    A loop's subject is the requirement's number, and a number is reused when a requirement is
+    removed and another written under it: a card merged under the old REQ-0001 then kept asking
+    whether "requirement 1" worked, about a new REQ-0001 with nothing to do with it. So a loop that
+    recorded the path it was filed from resolves only to the requirement still at that path
+    (compared by file name: the corpus reads bare names, a card cites the directory too); a
+    different file under the number is not it. A loop with no recorded path resolves by its number,
+    as before. A loop that is no requirement's (`a_requirements_loop`) resolves to none."""
+    from beeverforge.product.corpus import file_name
+
+    if corpus is None or not a_requirements_loop(loop):
+        return None
+    found = corpus.by_number(int(loop.subject))
+    path, _commit = filed_from(loop)
+    if found is None or (path and file_name(path) != file_name(found.path)):
+        return None
+    return found
+
+
+def gone_from(loop: Loop, corpus) -> bool:
+    """Whether the requirement `loop` was filed from is no longer the one under its number — it
+    recorded a path, and `requirement_of` does not resolve it. A loop with no recorded path is never
+    gone: nothing says which text it meant."""
+    return bool(filed_from(loop)[0]) and requirement_of(loop, corpus) is None
+
+
+def _named_as_filed(loop: Loop, corpus, language: str | None, filed: dict[str, str],
+                    numbered: dict[str, str], **fields: str) -> str:
+    """`numbered`'s sentence about the requirement `loop` was filed from — or `filed`'s, by the path
+    it was filed from, when that requirement is gone from `corpus` (`filed_and_gone`, #490)."""
+    gone = filed_and_gone(loop, corpus)
+    if gone:
+        return _say(filed, language).format(path=gone, **fields)
+    return _say(numbered, language).format(subject=loop.subject, number=loop.subject, **fields)
+
+
+def filed_and_gone(loop: Loop, corpus) -> str:
+    """The path `loop` was filed from when that requirement is gone from `corpus` (`gone_from`) —
+    what a person is told it was, since its number may be another text's — or "": still there,
+    never recorded, or no corpus to say."""
+    return filed_from(loop)[0] if corpus is not None and gone_from(loop, corpus) else ""
 
 
 #: A denial marker anywhere. CHECKED FIRST and deliberately broad: the honest answer to "did it
@@ -518,13 +615,15 @@ def acceptance_question(loop: Loop, *, agent_name: str = "",
     return _say(_ACCEPTANCE_Q, language)
 
 
-def _which(loop: Loop, *, ambiguous: bool, language: str | None = None) -> str:
+def _which(loop: Loop, *, ambiguous: bool, language: str | None = None, corpus=None) -> str:
     """Which delivery this is about — spelled out ONLY when more than one was awaiting an answer.
 
     With two open acceptances a bare "sim, funcionou" settles against the most recent one, and the
     client had no way to see which: a wrong guess closed the wrong delivery invisibly. Naming it
     makes the guess correctable, which is the whole difference. With one open it would be noise, and
     a channel that restates the obvious gets skimmed.
+
+    A requirement since removed is named as it was filed (`filed_and_gone`, #490), with `corpus`.
     """
     if not ambiguous:
         return ""
@@ -535,7 +634,7 @@ def _which(loop: Loop, *, ambiguous: bool, language: str | None = None) -> str:
         return f" ({title})" if title else ""
     if (loop.context or {}).get("defect"):
         return _say(_WHICH_DEFECT, language)
-    return _say(_WHICH_REQUIREMENT, language).format(number=loop.subject)
+    return _named_as_filed(loop, corpus, language, _WHICH_FILED, _WHICH_REQUIREMENT)
 
 
 #: WHAT A DELIVERY'S ANSWER IS TOLD, IN THE PROJECT'S LANGUAGE (#535). They were Portuguese
@@ -543,6 +642,8 @@ def _which(loop: Loop, *, ambiguous: bool, language: str | None = None) -> str:
 #: Portuguese — the class #429 found, in the replies the sweep had not reached.
 _WHICH_DEFECT = {"pt-BR": " (o problema que você reportou)", "en": " (the problem you reported)"}
 _WHICH_REQUIREMENT = {"pt-BR": " (o requisito {number})", "en": " (requirement {number})"}
+_WHICH_FILED = {"pt-BR": " (o requisito registrado como {path}, já removido)",
+                "en": " (the requirement filed as {path}, since removed)"}
 _ACCEPTED = {
     "pt-BR": "{sig}Ótimo — considero encerrado então{which}. Obrigada por confirmar.",
     "en": "{sig}Great — I will consider it closed, then{which}. Thank you for confirming.",
@@ -566,17 +667,17 @@ _ACCEPTANCE_CHASE = {
 
 
 def accepted_text(loop: Loop, *, agent_name: str = "", ambiguous: bool = False,
-                  language: str | None = None) -> str:
+                  language: str | None = None, corpus=None) -> str:
     sig = f"{agent_name}: " if agent_name else ""
     return _say(_ACCEPTED, language).format(
-        sig=sig, which=_which(loop, ambiguous=ambiguous, language=language))
+        sig=sig, which=_which(loop, ambiguous=ambiguous, language=language, corpus=corpus))
 
 
 def rejected_text(loop: Loop, *, agent_name: str = "", ambiguous: bool = False,
-                  language: str | None = None) -> str:
+                  language: str | None = None, corpus=None) -> str:
     sig = f"{agent_name}: " if agent_name else ""
     return _say(_REJECTED, language).format(
-        sig=sig, which=_which(loop, ambiguous=ambiguous, language=language))
+        sig=sig, which=_which(loop, ambiguous=ambiguous, language=language, corpus=corpus))
 
 
 #: How long a decision waits before one reminder. Longer than a question about a card: a decision
@@ -699,7 +800,8 @@ def release_question(*, requirement: str = "", where: str = "", agent_name: str 
     return _say(table, language).format(sig=sig, about=about, where=where)
 
 
-def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = None) -> str:
+def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = None,
+                   corpus=None) -> str:
     """The sentence she could never say. Unprompted, because somebody asked for this weeks ago and
     has no reason to be watching a board to find out it happened.
 
@@ -710,7 +812,11 @@ def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = N
     reported a problem gets the sentence that closes THAT loop: the problem is fixed.
 
     A CARD SOMEBODY ASKED FOR is a third (#481): its subject is `cartao-12`, and the requirement
-    sentence would name a requirement that does not exist. It names the card."""
+    sentence would name a requirement that does not exist. It names the card.
+
+    A REQUIREMENT SINCE REMOVED is a fourth (#490): with the `corpus`, a loop whose requirement is
+    gone from the path it was filed from names that path, never "requirement N" — another text may
+    carry its number now."""
     sig = f"{agent_name}: " if agent_name else ""
     if (loop.context or {}).get("ticket"):
         from beeverforge.product.voice import _card
@@ -720,7 +826,7 @@ def delivered_text(loop: Loop, *, agent_name: str = "", language: str | None = N
                                 language))
     if (loop.context or {}).get("defect"):
         return _say(_DELIVERED_DEFECT, language).format(sig=sig)
-    return _say(_DELIVERED_REQ, language).format(sig=sig, subject=loop.subject)
+    return _named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, sig=sig)
 
 
 def waiting_line(project_name: str, *, language: str | None = None) -> str:

@@ -63,9 +63,10 @@ MUTATIONS = [
      "_card\n",
      "    if False:\n        from beeverforge.product.voice import _card\n"),
 
+    # re-pinned 2026-12-01: the acceptance also carries the requirement it was filed from (#490)
     ("the acceptance the delivery opens forgets it was a card", FOLLOWUP,
-     '                                 if ctx.get("ticket") else {})})',
-     "                                 if False else {})})"),
+     '                                 if ctx.get("ticket") else {}),',
+     "                                 if False else {}),"),
 
     ("two open acceptances name the card as a requirement", FOLLOWUP,
      '    if (loop.context or {}).get("ticket"):\n        # A CARD SOMEBODY ASKED FOR IS NAMED BY ITS '
@@ -88,7 +89,8 @@ MUTATIONS = [
      '        if ctx.get("ticket"):\n            return AWAITED, say("acceptance_ticket")\n',
      '        if False:\n            return AWAITED, say("acceptance_ticket")\n'),
 
+    # re-pinned 2026-12-01: the judge's description moved into `_delivered_as` (#490)
     ("the acceptance judge is told a requirement was delivered", MOD,
-     '            if marks.get("ticket"):\n',
-     "            if False:\n"),
+     '    if marks.get("ticket"):\n        # A CARD SOMEBODY ASKED FOR IS NOT A REQUIREMENT (#481)',
+     "    if False:\n        # A CARD SOMEBODY ASKED FOR IS NOT A REQUIREMENT (#481)"),
 ]

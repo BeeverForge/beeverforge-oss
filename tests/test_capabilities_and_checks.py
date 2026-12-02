@@ -440,6 +440,7 @@ def test_the_pipeline_takes_the_request_at_its_own_entry_and_records_it(tmp_path
         _client_repo,
         _context_repo,
         _patch_activity,
+        _word,
     )
     from tests.test_knowledge_pipeline import _git as git
     from tests.test_the_merge_re_authors_what_it_invalidated import _seed_concepts
@@ -449,7 +450,7 @@ def test_the_pipeline_takes_the_request_at_its_own_entry_and_records_it(tmp_path
     context = _context_repo(tmp_path, with_docs=True)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     inp = KnowledgeRefreshInput(project="p", issue="1")
-    assert acts._do_refresh_knowledge(inp) == "published"
+    assert _word(acts._do_refresh_knowledge(inp)) == "published"
     _seed_concepts(context, work, tmp_path)
     acts._do_refresh_knowledge(inp)                      # the inventory joins the seeded bundle
     assert acts._do_refresh_knowledge(inp) == "unchanged"

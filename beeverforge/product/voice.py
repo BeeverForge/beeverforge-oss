@@ -1033,6 +1033,31 @@ def written_up(*, title: str, url: str, number: int, language: str | None = None
     return _pick(catalogue, language).format(title=title, number=number)
 
 
+#: Where the conversation's plan stands once one of its requirements is written (#485): the next
+#: item and how many are still to write — and that every item is written, only when none is left.
+_PLAN_PROGRESS = {
+    "pt-BR": ("Próximo item do plano: {position}. *{title}* — faltam {remaining} de {total} "
+              "requisitos para escrever."),
+    "en": "Next item of the plan: {position}. *{title}* — {remaining} of {total} still to write.",
+}
+_PLAN_DONE = {
+    "pt-BR": "Todos os {total} requisitos do plano estão escritos.",
+    "en": "Every item of the plan is written — all {total} of them.",
+}
+
+
+def plan_progress(*, next_position: int = 0, next_title: str = "", remaining: int, total: int,
+                  language: str | None = None) -> str:
+    """The engine's sentence about the conversation's plan after one of its requirements is
+    written (#485): the next item and how many remain while any does, and that the plan is
+    written only when none does. The role's own words about the plan are never corrected
+    (ADR-0031); this is the platform saying what it recorded."""
+    if remaining > 0:
+        return _pick(_PLAN_PROGRESS, language).format(position=next_position, title=next_title,
+                                                      remaining=remaining, total=total)
+    return _pick(_PLAN_DONE, language).format(total=total)
+
+
 #: A change is live somewhere a person can look at it. NOT a release announcement: it asks, and
 #: what it asks for is a look, in the client's own terms — no ticket number, no run URL, no branch.
 _DEPLOY_INVITATION = {

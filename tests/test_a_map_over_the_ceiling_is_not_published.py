@@ -19,6 +19,7 @@ from tests.test_knowledge_pipeline import (
     _client_repo,
     _context_repo,
     _patch_activity,
+    _word,
 )
 
 
@@ -39,7 +40,7 @@ def test_a_refresh_over_the_ceiling_publishes_nothing_and_logs_one_line(
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     inp = KnowledgeRefreshInput(project="p", issue="1")
-    assert acts._do_refresh_knowledge(inp) == "published"
+    assert _word(acts._do_refresh_knowledge(inp)) == "published"
     published = _branch_commits(context, "main")
 
     # a ceiling the next build exceeds, so the over-ceiling document is made in memory and small
@@ -65,7 +66,7 @@ def test_a_refresh_over_the_ceiling_publishes_nothing_and_logs_one_line(
 
     assert len(renewals) == 1
 
-    assert outcome == "unchanged"
+    assert _word(outcome) == "unchanged"
     assert _branch_commits(context, "main") == published
     lines = [r.getMessage() for r in caplog.records if "ceiling" in r.getMessage()]
     assert len(lines) == 1, lines
@@ -81,4 +82,4 @@ def test_a_map_under_the_ceiling_is_still_published(tmp_path: Path, monkeypatch)
     remote, _ = _client_repo(tmp_path)
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
-    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "published"
+    assert _word(acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))) == "published"
