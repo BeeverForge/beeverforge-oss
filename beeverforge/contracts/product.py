@@ -16,10 +16,30 @@ from pydantic import (
     PrivateAttr,
     ValidationError,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
 from beeverforge.contracts import aliases
+
+
+class ProductKnowledge(BaseModel):
+    """`product.knowledge:` — how this product's role is known to BeeverForge Knowledge, the
+    optional separate service the `beeverforge-knowledge` row searches (ADR-0052 D15,
+    `adapters/knowledge_source/service.py`). Read only when a deployment switched that row on.
+
+    ONE ROLE PER PRODUCT, AND ITS TOKEN IS THE PRODUCT'S OWN. The service's administrator registers
+    a product owner role whose scope is this product; `token_env` names where its token is — a
+    variable's name, or a credential-store reference (`file:shop-knowledge`) — never the token. A
+    deployment serves many products, and a token shared between two would read one product for
+    the other, so there is no deployment-wide token and a name two products share is refused."""
+
+    model_config = ConfigDict(frozen=True)
+
+    #: the variable (or the credential-store reference) holding this product's role's token
+    token_env: str = ""
+    #: the product's name at the service; "" → the `product:` its context repository declares
+    product: str = ""
 
 
 class ProductConfig(BaseModel):
@@ -122,6 +142,11 @@ class ProductConfig(BaseModel):
     #: configured a URL would hold the pipeline over a missing courtesy.
     staging_url: str = ""
 
+    #: HOW THIS PRODUCT'S ROLE IS KNOWN TO BEEVERFORGE KNOWLEDGE (ADR-0052 D15) — read only when
+    #: the deployment switched the `beeverforge-knowledge` row on; None, and that row is not asked
+    #: for this product, which its facts say in one line.
+    knowledge: ProductKnowledge | None = None
+
     @model_validator(mode="before")
     @classmethod
     def _read_the_old_keys(cls, data):
@@ -129,6 +154,17 @@ class ProductConfig(BaseModel):
         for one minor version, the new spelling winning, never merged. The registry names each one
         it finds."""
         return aliases.fold(data, aliases.PRODUCT_KEYS)[0]
+
+    @model_serializer(mode="wrap")
+    def _knowledge_only_when_bound(self, handler):
+        """The section as written, without `knowledge` when the product is not bound to the
+        knowledge source: a registry the platform writes for a deployment that never used the
+        add-on is the file it wrote before the add-on existed, byte for byte
+        (`tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py`)."""
+        written = handler(self)
+        if isinstance(written, dict) and written.get("knowledge", "") is None:
+            written.pop("knowledge")
+        return written
 
 
 def _inside(path: str, what: str) -> str:

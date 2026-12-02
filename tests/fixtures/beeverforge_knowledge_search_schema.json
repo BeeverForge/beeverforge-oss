@@ -1,0 +1,476 @@
+{
+ "components": {
+  "schemas": {
+   "ElsewhereOut": {
+    "description": "Another document its reader may read (design \u00a76.6): where else a hit or a citation says what\nit says, of its group of repeats, or the document that supersedes it.",
+    "properties": {
+     "document_id": {
+      "format": "uuid",
+      "title": "Document Id",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     }
+    },
+    "required": [
+     "document_id",
+     "title",
+     "url"
+    ],
+    "title": "ElsewhereOut",
+    "type": "object"
+   },
+   "EvidenceOut": {
+    "properties": {
+     "acl_lag_seconds": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Acl Lag Seconds"
+     },
+     "also": {
+      "items": {
+       "$ref": "#/components/schemas/AlsoOut"
+      },
+      "title": "Also",
+      "type": "array"
+     },
+     "also_in": {
+      "items": {
+       "$ref": "#/components/schemas/ElsewhereOut"
+      },
+      "title": "Also In",
+      "type": "array"
+     },
+     "also_in_more": {
+      "default": 0,
+      "title": "Also In More",
+      "type": "integer"
+     },
+     "blocks": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Blocks"
+     },
+     "classification": {
+      "$ref": "#/components/schemas/Classification"
+     },
+     "close": {
+      "default": true,
+      "title": "Close",
+      "type": "boolean"
+     },
+     "copies": {
+      "items": {
+       "$ref": "#/components/schemas/CopyOut"
+      },
+      "title": "Copies",
+      "type": "array"
+     },
+     "deprecated": {
+      "title": "Deprecated",
+      "type": "boolean"
+     },
+     "document_id": {
+      "format": "uuid",
+      "title": "Document Id",
+      "type": "string"
+     },
+     "document_version": {
+      "title": "Document Version",
+      "type": "integer"
+     },
+     "excerpt": {
+      "title": "Excerpt",
+      "type": "string"
+     },
+     "kind": {
+      "$ref": "#/components/schemas/ChunkKind",
+      "default": "text"
+     },
+     "observed_at": {
+      "format": "date-time",
+      "title": "Observed At",
+      "type": "string"
+     },
+     "place": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Place",
+      "type": "array"
+     },
+     "scope": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Scope"
+     },
+     "section_path": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Section Path",
+      "type": "array"
+     },
+     "source_kind": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Source Kind"
+     },
+     "span": {
+      "anyOf": [
+       {
+        "items": {
+         "type": "integer"
+        },
+        "maxItems": 2,
+        "minItems": 2,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Span"
+     },
+     "superseded_by": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ElsewhereOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "url": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Url"
+     }
+    },
+    "required": [
+     "document_id",
+     "document_version",
+     "title",
+     "url",
+     "classification",
+     "section_path",
+     "excerpt",
+     "observed_at",
+     "deprecated",
+     "acl_lag_seconds"
+    ],
+    "title": "EvidenceOut",
+    "type": "object"
+   },
+   "ExcludedOut": {
+    "description": "What a search left out of the places its asker holds already (#54), in counts: of the\nplaces, how many hold a document its reader may read; and how many documents elsewhere its\nreader may read were left out for repeating one of those, or for being superseded by one.",
+    "properties": {
+     "copies_left_out": {
+      "title": "Copies Left Out",
+      "type": "integer"
+     },
+     "places_matched": {
+      "title": "Places Matched",
+      "type": "integer"
+     },
+     "superseded_left_out": {
+      "title": "Superseded Left Out",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "places_matched",
+     "copies_left_out",
+     "superseded_left_out"
+    ],
+    "title": "ExcludedOut",
+    "type": "object"
+   },
+   "PlaceIn": {
+    "additionalProperties": false,
+    "description": "A place its asker holds already (#54): a scope's container as its source names it, such as\na repository's address (https or ssh, with or without `.git`, any case) or a factory's project,\nand the kind of its source when it says one (`git` names any kind that reads repositories).",
+    "properties": {
+     "container": {
+      "maxLength": 2048,
+      "minLength": 1,
+      "title": "Container",
+      "type": "string"
+     },
+     "kind": {
+      "anyOf": [
+       {
+        "maxLength": 64,
+        "minLength": 1,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kind"
+     }
+    },
+    "required": [
+     "container"
+    ],
+    "title": "PlaceIn",
+    "type": "object"
+   },
+   "ReadAsOut": {
+    "description": "Who read, when it was a registered role (issue #143): the role, by its id and its name, and\nthe person in the turn who asked it, when one did.",
+    "properties": {
+     "person_id": {
+      "anyOf": [
+       {
+        "format": "uuid",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Person Id"
+     },
+     "role": {
+      "title": "Role",
+      "type": "string"
+     },
+     "role_id": {
+      "format": "uuid",
+      "title": "Role Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "role_id",
+     "role",
+     "person_id"
+    ],
+    "title": "ReadAsOut",
+    "type": "object"
+   },
+   "SearchIn": {
+    "additionalProperties": false,
+    "properties": {
+     "as_of": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "excluding": {
+      "items": {
+       "$ref": "#/components/schemas/PlaceIn"
+      },
+      "maxItems": 20,
+      "title": "Excluding",
+      "type": "array"
+     },
+     "kinds": {
+      "anyOf": [
+       {
+        "items": {
+         "$ref": "#/components/schemas/beeverforge_knowledge__plane__graph__Kind"
+        },
+        "maxItems": 14,
+        "type": "array"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Kinds"
+     },
+     "perspective": {
+      "anyOf": [
+       {
+        "maxLength": 40,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Perspective"
+     },
+     "product": {
+      "anyOf": [
+       {
+        "maxLength": 256,
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Product"
+     },
+     "query": {
+      "maxLength": 4000,
+      "minLength": 1,
+      "title": "Query",
+      "type": "string"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "title": "SearchIn",
+    "type": "object"
+   },
+   "SearchOut": {
+    "properties": {
+     "as_of": {
+      "anyOf": [
+       {
+        "format": "date-time",
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of"
+     },
+     "as_of_words": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "As Of Words"
+     },
+     "excluded": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ExcludedOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "hits": {
+      "items": {
+       "$ref": "#/components/schemas/EvidenceOut"
+      },
+      "title": "Hits",
+      "type": "array"
+     },
+     "incomplete": {
+      "default": false,
+      "title": "Incomplete",
+      "type": "boolean"
+     },
+     "left_out": {
+      "items": {
+       "format": "uuid",
+       "type": "string"
+      },
+      "title": "Left Out",
+      "type": "array"
+     },
+     "other_languages_by_meaning": {
+      "default": false,
+      "title": "Other Languages By Meaning",
+      "type": "boolean"
+     },
+     "read_as": {
+      "anyOf": [
+       {
+        "$ref": "#/components/schemas/ReadAsOut"
+       },
+       {
+        "type": "null"
+       }
+      ]
+     },
+     "searched_also_in": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Searched Also In",
+      "type": "array"
+     },
+     "searching_also_in": {
+      "items": {
+       "type": "string"
+      },
+      "title": "Searching Also In",
+      "type": "array"
+     }
+    },
+    "required": [
+     "hits",
+     "left_out"
+    ],
+    "title": "SearchOut",
+    "type": "object"
+   }
+  }
+ },
+ "x-path": "/api/search/stream",
+ "x-vendored-from": "BeeverForge Knowledge, docs/openapi.json, commit 0d8746e3 of story/54-excluding: the search's request and response as the release after K6 publishes them, the first that takes `excluding` (#54)"
+}

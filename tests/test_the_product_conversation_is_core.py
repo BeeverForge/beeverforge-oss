@@ -395,6 +395,8 @@ def panel_turn(monkeypatch):
 
     monkeypatch.setattr(transcript, "record", _record)
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     staging._PENDING.clear()
     staging._EXPIRED_TOMBSTONES.clear()
 
@@ -436,6 +438,8 @@ def chat_turn(monkeypatch):
 
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "ts")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     staging._PENDING.clear()
     staging._EXPIRED_TOMBSTONES.clear()
 
@@ -654,7 +658,7 @@ def test_a_request_typed_in_the_panel_is_STAGED_and_a_typed_yes_there_WRITES_it(
     assert asked is not None and asked.options is not None, "the draft was not offered for a yes"
     assert "proposta" in asked.text and "Relatório mensal" in asked.text, asked.text
     # staged for the person who asked, in the panel's conversation (#266 slice 4)
-    key, staged = staging.find_waiting("t1", "t1")
+    key, staged = staging.find_waiting("t1", "t1", project=project)
     assert staged is not None and staged["kind"] == "draft", staged
     assert asked.options.token == staging.proposal_token(key, staged)
     assert "propose" not in module.calls, "a draft was written before anybody said yes"
@@ -663,7 +667,7 @@ def test_a_request_typed_in_the_panel_is_STAGED_and_a_typed_yes_there_WRITES_it(
 
     # who asked is the person's id, no vendor's mention syntax around it (#266 slice 6)
     assert module.proposed == [("Relatório mensal", "U0APPROVER", "U0CLIENT")], module.proposed
-    assert staging.find_waiting("t1", "t1") == (None, None), "the draft is still staged"
+    assert staging.find_waiting("t1", "t1", project=project) == (None, None), "the draft is still staged"
     assert done is not None and done.options is None
     assert ("agent", done.text) in recorded, recorded
 
@@ -692,6 +696,8 @@ async def test_the_ONE_ROW_hands_the_panel_the_token_of_what_it_staged(monkeypat
     project = _project()
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "ts")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (module, project, None))
     monkeypatch.setattr(module_mod, "ProductModule", lambda project, *, via="": module)
     engine = DoorInProcess(project)
@@ -707,7 +713,7 @@ async def test_the_ONE_ROW_hands_the_panel_the_token_of_what_it_staged(monkeypat
 
         assert outcome.ok, outcome.message
         assert engine.started == ["ConversationWorkflow"], engine.started
-        key, staged = staging.find_waiting("acme", "acme")
+        key, staged = staging.find_waiting("acme", "acme", project=project)
         assert staged is not None and staged["kind"] == "draft", staged
         assert outcome.data["asks"] is True
         assert outcome.data["token"] == staging.proposal_token(key, staged), outcome.data

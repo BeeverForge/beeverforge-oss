@@ -67,7 +67,7 @@ def test_a_refused_preview_key_is_said_on_the_card_not_a_500(refused_key, monkey
     live = preview.Preview(project="acme", unit="12", state=preview.LIVE, expires_at=int(time.time()) + 3600)
     monkeypatch.setattr(preview, "latest", lambda project, unit: live)
     monkeypatch.setattr(demand, "forge_state", lambda *a, **k: None)
-    monkeypatch.setattr(demand, "judge", lambda *a, **k: type("J", (), {"can_start": False, "stale": False, "why": ""})())
+    monkeypatch.setattr(demand, "judge", lambda *a, **k: demand.Judged(False, "", []))
     r = TestClient(app.app, raise_server_exceptions=False).get("/api/preview/acme/12")
     assert r.status_code == 200, r.status_code
     assert "BEEVERFORGE_PREVIEW_SECRET" in r.json()["why"] and not r.json()["live"]

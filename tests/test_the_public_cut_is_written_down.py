@@ -287,6 +287,60 @@ def test_the_two_registries_that_held_a_chat_row_hold_the_panel_only():
         assert (ROOT / door).exists(), f"{door} is gone — this guard names a file that is not there"
 
 
+# ── §10's chat-row sentences, held against the chat registry itself (#104) ───────────────────────
+#
+# The tests above read the tree that carries `addons/` and skip in the public export, which is
+# where a cut of these two sentences survived (the doctrine plan read 14/16 red). These read the
+# registry the sentences are about, so they run in both trees.
+
+def _chat_bullet() -> str:
+    doc = DOC.read_text()
+    start = doc.index("- *The chat connectors are")
+    return doc[start:doc.index("\n\n", start)]
+
+
+def _channel_registry_path() -> str:
+    from beeverforge.adapters.channel import registry
+
+    return pathlib.Path(registry.__file__).resolve().relative_to(
+        ROOT / "beeverforge").as_posix()
+
+
+def test_the_section_names_the_file_that_holds_the_chat_registry_rows():
+    """§10 names the channel registry by the path the code has, not by a path it remembers."""
+    from beeverforge.adapters.channel.registry import CHANNELS
+
+    held = _channel_registry_path()
+    assert (ROOT / "beeverforge" / held).exists()
+    assert CHANNELS, "the channel registry has no rows"
+    bullet = _chat_bullet()
+    assert f"`{held}`" in bullet, (
+        f"§10's chat sentence does not name `{held}`, the file that holds the channel rows")
+    named = set(re.findall(r"`(adapters/channel/[\w/]+\.py)`", bullet))
+    assert named == {held}, (
+        f"§10's chat sentence names {sorted(named)} as the channel registry; the code's is {held}")
+
+
+def test_the_section_says_the_chat_side_is_a_directory_delete_when_no_row_is_a_chat_row():
+    """The sentence follows the rows: a registry holding the panel alone makes the chat side a
+    directory delete; a chat row in the table would make it not one."""
+    from beeverforge.adapters.channel.registry import CHANNELS
+    from beeverforge.adapters.notify.registry import NOTIFIERS
+
+    chat_rows = (set(CHANNELS) | set(NOTIFIERS)) - {"panel"}
+    bullet = _chat_bullet()
+    negated = bool(re.search(r"\bnot a directory delete\b", bullet))
+    if chat_rows:
+        assert negated, (
+            f"the registries hold chat rows {sorted(chat_rows)} but §10 says the chat side is a "
+            f"directory delete")
+    else:
+        assert not negated and re.match(
+            r"- \*The chat connectors are a directory delete too\.\*", bullet), (
+            "the channel and notifier registries hold the panel alone, so §10 must say the chat "
+            "connectors are a directory delete; it says otherwise")
+
+
 # ── the front doors name what STATUS names ──────────────────────────────────────────────────────
 
 def _readme_tree_line(directory: str) -> str:

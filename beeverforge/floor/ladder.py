@@ -39,6 +39,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from beeverforge.floor.words import GATE_ANSWERS
+from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
+
 #: The six words, their short form for a badge, and the treatment a surface should give them.
 #: `level` is deliberately not a severity number: `clock` is not "less bad" than `warn`, it is a
 #: different kind of thing, and a surface that ranked them would paint a self-clearing wait as a
@@ -89,6 +92,9 @@ class FloorInputs:
     connected: bool | None = None             # could the engine be reached at all
     engine_error: str = ""                    # raw, for a detail line — never a headline
     engine_address: str = ""
+    #: `projects` is None because the box read did not return within its deadline (#85), not
+    #: because the registry could not be read: the ladder says which.
+    projects_timed_out: bool = False
     now: datetime | None = None               # injected so a test states a moment
     #: HOW MANY JOBS THE DEPLOYMENT RUNS AT ONCE — `max_concurrent_jobs()`, the number the poller
     #: subtracts the running jobs from (#660). A setting, not an engine read, so `None` is "the
@@ -281,6 +287,71 @@ def need_kind(job: dict) -> str:
     return "impediment"
 
 
+def answers_offered(job: dict) -> list[dict]:
+    """The choices a person is offered about this job, from the row itself — ONE LIST for the inbox
+    and for the job's own row (#783). A front end that drew a card before it had read the inbox
+    built its own, which is the second answer `need_kind` exists to prevent.
+
+    `[]` where the ask carries no list: a decision brings its own options, a production approval is
+    a form, and a rate-limit park waits by itself. In the inbox's order, for `need_kind`'s reason.
+    """
+    act = job.get("action") or {}
+    state = str(job.get("state") or "")
+    if act.get("decision"):
+        return []
+    if state == "awaiting_your_merge":
+        return _merge_gate_answers(act)
+    if state in ("awaiting_prod_approval", "paused"):
+        return []
+    if job.get("wedged"):
+        return [{"key": "stop", "label": "Stop — free the floor",
+                 "consequence": "ends the run and puts the card back; the "
+                                "branch and any commits are untouched"}]
+    if state in ATTENTION_STATES:
+        return [{"key": "resume", "label": "Retry from the top"},
+                {"key": "skip", "label": "Skip — free the floor"}]
+    return []
+
+
+def _merge_gate_answers(act: dict) -> list[dict]:
+    """What a pull request waiting for a person can be answered with (#68, ADR-0038 D2: a wait is a
+    question, never a state)."""
+    def answer(key: str, consequence: str, **more) -> dict:
+        return {"key": key, "label": GATE_ANSWERS[key][0], **more, "consequence": consequence}
+
+    options = [
+        answer("merge", "lands the PR — the forge may still refuse it if "
+                        "branch protection says so, and the job will say why"),
+        answer("adjust", "one more agent pass on the SAME branch and PR, "
+                         "against your own words", needs_text=True),
+        answer("discard", "closes the PR without merging and frees the floor; "
+                          "the branch and its commits are untouched"),
+    ]
+    # NO PASS LEFT, NO "ADJUST" (#448): the budget is the project's and the job says how
+    # much is left; past it the gate's note says a person decides, and the seam refuses.
+    if act.get("adjusts_left") == 0:
+        options = [o for o in options if o["key"] != "adjust"]
+    # THE FOURTH ANSWER, AND ONLY WHERE IT IS REAL (#181). `adjust` fixed what the review
+    # rejected and nothing could ask whether it worked, so the person was left merging on
+    # their own reading of the diff — the work an independent review exists to remove.
+    # WHETHER IT EXISTS IS THE FLOOR'S ANSWER, NOT A SCREEN'S: the job knows whether it
+    # ran with review on, whether a reviewer ever spoke and whether the cap is spent, and
+    # a button offered where none of that holds is advice nobody can take.
+    if act.get("can_review"):
+        options.insert(1, answer(
+            "review", "reads the pull request AS IT STANDS and replaces the verdict "
+                      "on this card — it changes no code, and it costs a model pass"))
+    # AND THE PULL REQUEST'S OWN COMMENTS, WHERE THE FORGE KEEPS THEM (#330). Beside
+    # `adjust`, because it is the same pass with its words taken from the forge; offered
+    # only where the forge row can list them, for `can_review`'s reason.
+    # The same budget as `adjust` (#448): past it, neither is offered.
+    if act.get("can_address") and act.get("adjusts_left") != 0:
+        options.insert([o["key"] for o in options].index("adjust") + 1, answer(
+            "address", "one more agent pass on the SAME branch and PR, against the "
+                       "review comments people left on it that still stand"))
+    return options
+
+
 def _is_asked_of_somebody(act: dict) -> bool:
     """Whether an action payload is a QUESTION — for a person or for a clock — rather than the
     engine describing what it is doing right now (#151).
@@ -386,7 +457,14 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
                          f"this page was served by build {build.get('stamp') or '?'}; the {other} "
                          f"is running a different one, so nothing here can be trusted",
                          kind="unknown",
-                         cmd="docker compose --env-file .env.compose up -d --build"))
+                         # AN INSTALLATION'S COMMANDS (#57): it has no `docker/` to build from. The
+                         # page is served from a container and cannot tell which it is speaking to,
+                         # so the checkout's rebuild is said beside it, as the checkout's.
+                         cmd="docker compose --env-file .env.compose pull && "
+                             "docker compose --env-file .env.compose up -d",
+                         detail="from a checkout, rebuild from its own source instead: "
+                                "docker compose --env-file .env.compose "
+                                "--profile build up -d --build"))
 
     # ── 3. the engine is not answering ──────────────────────────────────────────────────────────
     if inputs.connected is False:
@@ -551,7 +629,9 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
     if ev["verdict"] == "no-interval":
         unread.append("how often the poller ticks, so it cannot say whether it is late")
     if inputs.projects is None:
-        unread.append("which projects exist and whether their boxes are proven")
+        unread.append("which projects exist, because their boxes could not be read in time"
+                      if inputs.projects_timed_out else
+                      "which projects exist and whether their boxes are proven")
     # THE INBOX IS NOT A SEPARATE FACT — it is a RENDERING of the same job rows, with executable
     # options attached. So a missing inbox only leaves us blind when the jobs are missing too;
     # with them in hand the engine's own `attention` flag answers the same question, and calling
@@ -593,6 +673,10 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
                              f"the {who} round is paused — cards still start, nobody reviews "
                              f"between runs" + (f" ({w['note']})" if w.get("note") else ""),
                              kind="needs", project=project, pinned=True))
+        elif w.get("state") == "not_created" and w.get("command"):
+            out.append(Cause(10, "watcher_dark",
+                             f"the {who} round is not created — `{w['command']}` creates it",
+                             kind="unknown", project=project, pinned=True))
         elif w.get("known") is False:
             out.append(Cause(10, "watcher_dark",
                              f"it could not read whether the {who} round is running",

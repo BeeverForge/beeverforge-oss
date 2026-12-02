@@ -31,6 +31,8 @@ from beeverforge.adapters.reviewer.base import (
     WRITTEN_ANSWER_RULE,
     ReviewerAdapter,
     ReviewInput,
+    card_sections,
+    constraint_sections,
 )
 from beeverforge.adapters.sandbox.base import SandboxAdapter, Workspace
 from beeverforge.contracts import ReviewResult
@@ -77,6 +79,7 @@ def build_review_prompt(ri: ReviewInput) -> str:
         _INSTRUCTIONS + " " + EVIDENCE_RULE + " " + WRITTEN_ANSWER_RULE,
         f"\n# Ticket {t.id}: {t.title}\n## Objective\n{t.objective}",
         f"\n## Acceptance criteria\n{crits}",
+        *card_sections(t),
     ]
     # A SPLIT CHILD'S PARENT IS CLOSED (#624): what its author wrote beside the objective and the
     # criteria — the Scope the change is judged against — reaches the reviewer only here. The
@@ -84,8 +87,7 @@ def build_review_prompt(ri: ReviewInput) -> str:
     if t.from_parent:
         parts.append(f"\n## From the parent card\n{t.from_parent}")
     parts.append(f"\n## Platform validation results\n{vals}")
-    if ri.constraints:
-        parts.append("\n## Constraints (ADRs)\n" + "\n\n".join(ri.constraints))
+    parts.extend(constraint_sections(ri.constraints))
     parts.append("\n## Diff\n```diff\n" + ri.diff + "\n```")
     parts.append("\n" + _SCHEMA)
     return "\n".join(parts)

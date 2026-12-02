@@ -6,8 +6,8 @@ owner's page by the credential: a product credential at `/p/<project>/board` was
 page, its chat socket and a column of 403s. Decided for 0.6.0 and refined on 2026-10-11:
 
   - `/p/<project>/board` is the board; the product owner reaches it with the credential they hold,
-    READ ONLY — no new card, nothing moves, and a card opens on their own page, where what they may
-    do to it is (the link the role sends, which their boot already reads, #444);
+    READ ONLY — no new card, nothing moves, and a card opens in place, in a read-only drawer
+    (#482: it opened on their own page, a closed side pane on a narrow screen);
   - `/product/<project>` is the product owner's surface, and a board credential is refused it by
     name, before anything on it is asked;
   - the administrator's credential reaches both, by address;
@@ -128,16 +128,21 @@ def test_the_read_only_board_has_the_way_out_and_says_why_it_arrived():
     assert "Sign out" not in plain and "movedNote" not in plain, plain
 
 
-def test_a_card_on_the_read_only_board_opens_on_the_product_owners_page():
-    got = run("_boardReadOnly=true;_bwire();listeners.click[0]();"
-              "return {events:Object.keys(listeners).sort(),href:location.href}", "_bwire",
-              stubs="const listeners={};let _bd={project:'acme'};"
+def test_a_card_on_the_read_only_board_opens_in_place_not_on_the_product_page():
+    """#482: the click went to `/p/<project>/card/<ref>`, which the product boot rewrites to the
+    product page's home with the card in its side pane — a closed drawer at <=1180 px, so nothing
+    was visible. It opens in place now, in the board's own read-only drawer."""
+    got = run("_boardReadOnly=true;_bwire();listeners.click[0]();await settle();"
+              "return {events:Object.keys(listeners).sort(),href:location.href||'',read}", "_bwire",
+              stubs="const listeners={};let _bd={project:'acme'};const read=[];"
+                    "async function boardReadCard(r){read.push(r)}"
                     "const k={dataset:{ref:'7'},classList:{add(){},remove(){}},"
                     "addEventListener:(e,f)=>{(listeners[e]=listeners[e]||[]).push(f)}};"
                     "nodes['#boardview']={querySelectorAll:s=>s==='.k'?[k]:[]};")
 
     assert got["events"] == ["click", "keydown"], "a card on the read-only board can be dragged"
-    assert got["href"] == "/p/acme/card/7", got
+    assert got["href"] == "", f"the click left the board for {got['href']}"
+    assert got["read"] == ["7"], got
 
 
 # ── the refusal, and the way to the board ───────────────────────────────────────────────────────

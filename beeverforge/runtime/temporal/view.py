@@ -36,6 +36,7 @@ from dataclasses import dataclass
 from temporalio.client import Client, WorkflowExecutionStatus
 
 from beeverforge.contracts.state import JobState
+from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
 from beeverforge.listeners import ENGINE, ENGINE_UI
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.deadlines import read_deadline, unreachable_window
@@ -961,10 +962,12 @@ async def connect() -> Client:
 
     AND THE POOL HOLDS AT MOST ONE ENTRY, TOTAL — not one per key. `fingerprint()` reads
     process-wide environment and the TLS files it names, so a process has exactly one engine target
-    at a time; a target that CHANGES (a moved address, a rotated API key, a cert rewritten in
-    place) yields a different key, and keeping the old entry beside the new one would retain its
-    client for the life of the process. That is #134's leak again, on a deployment's clock instead
-    of a request's — and it would arrive by exactly the path the cert-content digest opens. So a
+    at a time; a target that CHANGES (a moved address, an API key that appears or goes away, a
+    cert rewritten in place) yields a different key — a key whose value rotates does not, and is
+    handed to the one client in place (#657) — and keeping the old entry beside the new one would
+    retain its client for the life of the process. That is #134's leak again, on a deployment's
+    clock instead of a request's — and it would arrive by exactly the path the cert-content digest
+    opens. So a
     new entry EMPTIES the pool rather than joining it. Nothing is evicted from under a coroutine:
     a holder mid-`async with` keeps its own reference.
 
@@ -1017,7 +1020,7 @@ async def connect() -> Client:
         entry = None
     if entry is None:
         # EMPTIED, NOT ADDED TO — this is the "at most one entry, total" line. A stale entry under
-        # a DIFFERENT key (a moved address, a rotated key, a cert rewritten in place) would
+        # a DIFFERENT key (a moved address, a key set or unset, a cert rewritten in place) would
         # otherwise sit beside the live one for ever, holding its client: #134's leak again, on
         # the slow clock of a deployment's re-keying. Dropping it from the dict is enough and is
         # all that is safe — a coroutine mid-`async with` on it holds its own reference and
@@ -1058,13 +1061,10 @@ async def connect() -> Client:
                 # as no attempt at all and the next waiter tries for itself.
                 entry.error, entry.failures = exc, entry.failures + 1
                 raise
-            # AND RELEASED THE MOMENT THE ENGINE ANSWERS. `entry.error` holds the last failure and
-            # its traceback, and a recovered engine has no use for either: measured by #145's
-            # reviewer on 2026-09-15, one failed connect followed by a successful one left the
-            # entry still holding the exception and its 3 traceback frames until the process
-            # restarted. One object, so not a leak — but a retained one nothing can read, since
-            # the branch above is reachable only while `client is None`.
-            entry.error = None
+            # NO SECOND CLEAR HERE (#793): the clear before the attempt already left `entry.error`
+            # empty, and a success writes nothing to it, so a recovered engine holds no failure and
+            # no traceback (#145's measurement on 2026-09-15). The clear that stood here was dead:
+            # the mutation row cutting it alone survived, 10/11.
         return entry.client
 
 
@@ -1119,6 +1119,13 @@ async def intake(client: Client) -> dict:
             state = desc.schedule.state
         except Exception as exc:  # noqa: BLE001 — the panel degrades, it never 500s
             log.warning("could not read the schedule %s (%s)", schedule_id, str(exc)[:120])
+            # A SCHEDULE THAT WAS NEVER CREATED IS NOT AN ENGINE THAT COULD NOT BE READ (#692).
+            # The engine answers `workflow not found for ID: temporal-sys-scheduler:<id>` — it was
+            # asked and it said no. Said apart, with the command that creates the project's rounds.
+            project = _unscheduled_watch_project(schedule_id, exc)
+            if project:
+                return {"known": False, "on": None, "note": "", "state": "not_created",
+                        "command": f"beeverforge act enable -p {project}", **unread}
             return {"known": False, "on": None, "note": "", **unread}
         # THE SWITCH IS THE PART THAT MUST NEVER FAIL; the cadence is the part that is allowed to
         # be unknown. An older Temporal server, and every test double in this suite, exposes
@@ -1144,6 +1151,28 @@ async def intake(client: Client) -> dict:
     # exactly which loop is dark.
     out["watchers"] = {sid: await _one(sid) for sid in _watcher_schedule_ids()}
     return out
+
+
+def _unscheduled_watch_project(schedule_id: str, exc: BaseException) -> str:
+    """The project whose tech-lead round has no schedule, or "" when this is anything else (#692).
+
+    Only the engine's own NOT_FOUND counts, read by its status code and never by the error's text,
+    and not a NOT_FOUND about the NAMESPACE (`actions.catalog._running`'s rule): then the engine is
+    not the one we meant to ask, and creating the rounds would not help. A timeout or a refused
+    connection proves nothing about whether the schedule exists either; all of those stay
+    unreadable."""
+    from temporalio.api.errordetails.v1 import NamespaceNotFoundFailure
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from beeverforge.runtime.temporal.schedule import WATCH_SCHEDULE_PREFIX
+
+    prefix = f"{WATCH_SCHEDULE_PREFIX}-"
+    if (not schedule_id.startswith(prefix) or not isinstance(exc, RPCError)
+            or exc.status != RPCStatusCode.NOT_FOUND):
+        return ""
+    if any(d.Is(NamespaceNotFoundFailure.DESCRIPTOR) for d in exc.grpc_status.details):
+        return ""
+    return schedule_id.removeprefix(prefix)
 
 
 def _cadence(info, spec, unread: dict) -> dict:
@@ -1242,6 +1271,12 @@ async def _enriched(client: Client, wf, namespace: str) -> dict | None:
     # use to raise the alarm. Two readings of "stuck" would disagree by next month, and the
     # one on the button is the one that matters.
     row["wedged"] = is_wedged(row, live=live)
+    # WHY IT NEEDS A PERSON, AND WITH WHAT IT IS ANSWERED (#783): the floor's two answers, which
+    # are the inbox's, on the row a front end draws before it has read the inbox. Both `None` on a
+    # job nobody is asked about; `options` is `[]` where the ask carries no list.
+    asked = waits_on_a_person(row)
+    row["need"] = need_kind(row) if asked else None
+    row["options"] = answers_offered(row) if asked else None
     # surface the post-merge deploy outcome (ADR-0005) so the watch isn't invisible when
     # no external notifier is configured — only merged jobs can have a deploy running.
     row["deploy"] = await _deploy_state(client, row["project"], row["issue"]) \
@@ -1596,13 +1631,18 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
 
     THE MERGE GATE IS NOT A PARK, which is why this exists at all rather than reusing `act_job`.
     During the merge watch `_paused` is never set, so `awaiting_action` is None and every existing
-    answer path refuses. `awaiting_merge` is the gate's own query and this is its own signal."""
+    answer path refuses. `awaiting_merge` is the gate's own query and this is its own signal.
+
+    ONE PARK HEARS `adjust` ALL THE SAME (#746): the question the merge watch asks when a check
+    only a person settles holds a pull request that went to people. It publishes `hears_adjust`,
+    and the answer travels this same seam, seal and signal to the same pass and budget. Every
+    other answer to it, and an adjust to any other park, is still "not waiting on a merge"."""
     if answer not in ("merge", "adjust", "address", "discard", "review"):
         raise ValueError("answer must be 'merge', 'adjust', 'address', 'discard' or 'review'")
     from beeverforge import gate_seal
 
     handle = job_handle(client, project, issue)
-    gate = await handle.query(JobWorkflow.awaiting_merge)
+    gate = await _where_it_hears(handle, answer)
     if not gate:
         raise RuntimeError("this job is not waiting on a merge")
     deaf = gate_cannot_hear(gate)
@@ -1619,6 +1659,25 @@ async def answer_merge_gate(client: Client, project: str, issue: str, *, answer:
     seal = gate_seal.seal(gate_seal.MERGE_GATE, handle.id, answer, instruction, by)
     await handle.signal(JobWorkflow.human_merge_gate, args=[answer, instruction, by, seal])
     return dict(gate)
+
+
+async def _where_it_hears(handle, answer: str) -> dict | None:
+    """The merge gate this job holds — or, for `adjust` with no gate open, the park in the merge
+    watch that hears one (#746). None when neither waits for this answer."""
+    gate = await handle.query(JobWorkflow.awaiting_merge)
+    if gate or answer != "adjust":
+        return gate
+    return await _a_park_that_hears_adjust(handle)
+
+
+async def _a_park_that_hears_adjust(handle) -> dict | None:
+    """What a park in the merge watch publishes when it hears `adjust` (#746) — `{pr_url,
+    adjust_passes, adjusts_left}`, read by the seam as a gate is — or None for any other park, or
+    none. A job parked before it could hear one publishes no `hears_adjust`, and stays refused."""
+    parked = await handle.query(JobWorkflow.awaiting_action)
+    if not isinstance(parked, dict) or parked.get("hears_adjust") is not True:
+        return None
+    return {key: parked.get(key) for key in ("pr_url", "adjust_passes", "adjusts_left")}
 
 
 async def merge_gate(client: Client, project: str, issue: str) -> dict | None:
@@ -1711,6 +1770,26 @@ class AdjustsSpent(RuntimeError):
         super().__init__(f"the {passes} extra passes this project allows for one change are spent")
 
 
+class NotThisParksAnswer(RuntimeError):
+    """The job IS parked, and this answer is not one its park takes (#746): a resume with no
+    answer to the question it asks, or with a choice that is not one of its options.
+
+    A DISTINCT TYPE because the generic RuntimeError of `act_job` means the opposite — the job is
+    not parked at all — and a caller that folded the two told a person whose job was waiting on
+    them that nothing was waiting. A subclass of `RuntimeError` like `GateDeaf`, so a caller that
+    knows neither still refuses; one that knows this one catches it first."""
+
+
+def _adjust_remedy(parked: dict) -> str:
+    """The way back with your own words, said only where it would be heard (#746): a park in the
+    merge watch that hears `adjust` and still has a pass to give. Elsewhere `adjust` would refuse
+    in turn, and a refusal never names an action that refuses."""
+    if parked.get("hears_adjust") is not True or parked.get("adjusts_left") == 0:
+        return ""
+    return (". To send the pull request back for one pass with your own words, use `adjust` "
+            "with what needs changing")
+
+
 def gate_cannot_hear(gate: dict) -> str:
     """Why this merge-wait can never consume an answer, or "" when it can (or when the workflow
     is too old to say).
@@ -1749,6 +1828,12 @@ def gate_cannot_hear(gate: dict) -> str:
     return ""
 
 
+class NotParked(RuntimeError):
+    """`act_job`'s refusal of a job no person's `resume` or `skip` can answer: it runs, waits at
+    another gate, or has ended (#766). Its own type, apart from the refusals of a park that asks a
+    question, so a caller names what ends such a job instead — and only for this one."""
+
+
 @_a_write
 async def act_job(client: Client, project: str, issue: str, *, action: str,
                   choice: str = "") -> None:
@@ -1762,7 +1847,7 @@ async def act_job(client: Client, project: str, issue: str, *, action: str,
     handle = job_handle(client, project, issue)
     parked = await handle.query(JobWorkflow.awaiting_action)
     if not parked:
-        raise RuntimeError("job is not parked (no impediment/pause awaiting an action)")
+        raise NotParked("job is not parked (no impediment/pause awaiting an action)")
     # A PARK THAT ASKS A QUESTION IS NOT RESUMED BLINDLY (#24 item 1). The workflow only injects
     # the picked option when one arrives; a bare resume on a decision park used to be ACCEPTED,
     # run a whole agent pass, and re-park on the same question — the platform reporting it acted
@@ -1773,12 +1858,13 @@ async def act_job(client: Client, project: str, issue: str, *, action: str,
     options = [str(o.get("key") or "") for o in (decision.get("options") or [])]
     if action == "resume" and options:
         if not choice:
-            raise RuntimeError(
+            raise NotThisParksAnswer(
                 "this park asks a question — resuming without an answer would re-park on the "
                 f"same question after a full agent pass. Answer with one of: {', '.join(options)} "
-                f"(in chat: `decision: <option>`; on the panel: the option's button)")
+                f"(in chat: `decision: <option>`; on the panel: the option's button)"
+                f"{_adjust_remedy(parked)}")
         if choice not in options:
-            raise RuntimeError(
-                f"{choice!r} is not one of this park's options ({', '.join(options)}) — "
-                f"the question on the ticket names what each one means")
+            raise NotThisParksAnswer(
+                f"{choice!r} is not one of this park's options: {', '.join(options)} — "
+                f"the question on the ticket names what each one means{_adjust_remedy(parked)}")
     await handle.signal(JobWorkflow.act_on_impediment, args=[action, choice])

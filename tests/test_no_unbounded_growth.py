@@ -158,6 +158,11 @@ def test_the_declared_exemptions_still_exist():
 #: Every module-level dict that gets written by key, and what bounds it. A cache with no bound in
 #: a process that never restarts is a slow leak; a cache bounded "by nature" must say by what.
 _CACHES = {
+    # ADR-0052 D15 — the knowledge sources this process does not ask for a minute after one was down
+    ("beeverforge/product/knowledge_found.py", "_paused"):
+        "one per knowledge-source row kind (`knowledge_source.registry.SOURCES` and the add-ons "
+        "installed), and only the deployment's one switched-on kind is ever written — bounded by "
+        "the code, never by traffic",
     # #681 — each readiness check's last verdict, so the log says a change once, not every poll
     ("beeverforge/observability/health.py", "_LAST"):
         "one per check in `health.CHECKS` — the engine, the registry and the identity provider; "
@@ -167,6 +172,10 @@ _CACHES = {
     ("beeverforge/api/app.py", "_SAID_NEITHER"):
         "one per value the environment has held for one setting — bounded by the environment, "
         "never by traffic",
+    # #86 — each project's box health as the stream last read it, so a tick costs no git
+    ("beeverforge/api/app.py", "_box_memo"):
+        "one per project in the registry — every stream read drops the entries of names the "
+        "registry no longer lists, so it is bounded by the registry, never by traffic",
     # #412 — the projects this process has said run on a store that cannot keep a card's record,
     # so the warning is one line per project
     ("beeverforge/lifecycle/card.py", "_UNRECORDED_SAID"):
@@ -196,6 +205,13 @@ _CACHES = {
     # #266 — of those, the ones not read because their `BEEVERFORGE_*` name held another value.
     ("beeverforge/former_names.py", "_IGNORED"):
         "a subset of `_REPORTED` — bounded by the environment, never by traffic",
+    # #739 — of those, the logins never read under their new names (`NEVER_CARRIED`).
+    ("beeverforge/former_names.py", "_WITHHELD"):
+        "a subset of `NEVER_CARRIED`, four names — bounded by the code, never by traffic",
+    # #769 — the logins said from a mapping of its own, kept apart so they never silence the
+    # process's own warning.
+    ("beeverforge/former_names.py", "_SAID_ASIDE"):
+        "a subset of `NEVER_CARRIED` — bounded by the code, never by traffic",
     # #266 — the add-on distributions still on OpenFactory 0.7's entry-point group, named once.
     ("beeverforge/plugins.py", "_REPORTED_FORMER"):
         "one per installed distribution declaring rows under `openfactory.adapters` — bounded by "
@@ -235,6 +251,12 @@ _CACHES = {
     ("beeverforge/runtime/temporal/connection.py", "_RESTING"):
         "one entry in total: a new rest replaces it (`_rest_after` clears it first), and a client "
         "that lands empties it",
+    # #657 — the refresher of the one client `_HELD` holds
+    ("beeverforge/runtime/temporal/connection.py", "_REFRESHING"):
+        "one entry in total, beside `_HELD`'s: a client that lands, or `forget`, empties it first",
+    ("beeverforge/runtime/temporal/connection.py", "_PRESENTED"):
+        "one entry in total, under one fixed key: the client `_HELD` holds, replaced when another "
+        "is seen",
     ("beeverforge/runtime/temporal/view.py", "_CLIENTS"):
         "exactly one entry — the engine target this process is configured for right now, emptied "
         "and re-filled when that target changes; the environment, not traffic",
@@ -257,6 +279,9 @@ _CACHES = {
     ("beeverforge/adapters/agent/registry.py", "NATIVE_REVIEWERS"):
         "one per harness kind — bounded by the HARNESSES table",
     ("beeverforge/ops/impediment.py", "_LAST"): "BoundedDict(256)",
+    # #493's review — the cause of each item the product role could not read, logged once; an
+    # evicted item only logs its cause once more
+    ("beeverforge/product/readable.py", "_LOGGED"): "BoundedDict(512)",
     # #437's review — the ref each impediment was filed under, and one lock per impediment
     ("beeverforge/ops/impediment.py", "_FILED"): "BoundedDict(256)",
     ("beeverforge/ops/impediment.py", "_LOCKS"):

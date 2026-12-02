@@ -62,6 +62,132 @@ def truncated_tail(text: str, max_chars: int) -> str:
     return text
 
 
+#: Lines kept before each `##[error]` line (#743): enough for the step's command and its output.
+CONTEXT_BEFORE = 40
+#: The token GitHub Actions and Azure Pipelines both write before a step's error. It is matched
+#: anywhere in a line: gh prefixes each line with `<job>\t<step>\t<timestamp> `, Azure with a
+#: timestamp, so a match at the start of a line never fires.
+ERROR_TOKEN = "##[error]"
+_EXCERPT_GAP = "[...]"
+_EXCERPT_TAIL = "[... the end of the log:]"
+
+
+def _excerpt_header(total: int, left_out: int, *, end: bool = True) -> str:
+    """The marker line an error-anchored excerpt opens with. It names no file, so the relatedness
+    rule reads only `LOG_CUT_MARKER` in it. It says "then its end" only when the end is shown:
+    the errors and their context can take the whole budget (the review of #849)."""
+    dropped = f"; {left_out} {ERROR_TOKEN} lines were left out" if left_out else ""
+    then = ", then its end" if end else ""
+    return (f"{LOG_CUT_MARKER} {total} characters in total; shown are its {ERROR_TOKEN} lines "
+            f"with up to {CONTEXT_BEFORE} lines before each{then}{dropped}. "
+            f"It is NOT the whole log.]")
+
+
+class _Excerpt:
+    """The lines an error-anchored excerpt keeps, with what they cost against `max_chars`.
+
+    The cost of the body is the sum of `len(line) + 1` over its lines, gap lines included, which
+    is exactly what `header + "\\n" + "\\n".join(body)` adds to the header. The header is reserved
+    at its longest, so the excerpt never outgrows `max_chars` once the real count is written."""
+
+    def __init__(self, lines: list[str], max_chars: int, errors: list[int]) -> None:
+        self.lines = lines
+        self.max_chars = max_chars
+        self.reserve = len(_excerpt_header(len("\n".join(lines)), len(errors)))
+        self.kept: dict[int, str] = {}
+        self.cost = 0
+        self.errors: list[int] = []
+
+    def add(self, i: int, line: str | None = None) -> bool:
+        line = self.lines[i] if line is None else line
+        windows = 1 - ((i - 1) in self.kept) - ((i + 1) in self.kept) if self.kept else 0
+        delta = len(line) + 1 + windows * (len(_EXCERPT_GAP) + 1)
+        if self.reserve + self.cost + delta > self.max_chars:
+            return False
+        self.kept[i] = line
+        self.cost += delta
+        return True
+
+    def keep_errors(self, errors: list[int]) -> None:
+        """From the first error on: the first is usually the cause. One over the budget alone is
+        cut to fit."""
+        for e in errors:
+            if not self.add(e):
+                break
+        if not self.kept:
+            self.add(errors[0], self.lines[errors[0]][:max(self.max_chars - self.reserve - 1, 0)])
+        self.errors = [e for e in errors if e in self.kept]
+
+    def keep_headings(self, heading: Callable[[str], bool]) -> None:
+        for e in self.errors:
+            h = next((i for i in range(e - 1, -1, -1) if heading(self.lines[i])), None)
+            if h is not None and h not in self.kept:
+                self.add(h)
+
+    def keep_context(self) -> None:
+        """Nearest lines first, round the errors, so the budget drops the farthest first. A line
+        that does not fit ends the context after its own distance, so one long line near one
+        error does not cost the other errors their lines at that distance."""
+        for d in range(1, CONTEXT_BEFORE + 1):
+            ring = [e - d for e in self.errors if e - d >= 0 and e - d not in self.kept]
+            fitted = [self.add(i) for i in ring]  # every line of the ring is tried
+            if not all(fitted):
+                return
+
+    def render(self, total: int, left_out: int) -> str:
+        body: list[str] = []
+        last = -1
+        for i in sorted(self.kept):
+            if body and i != last + 1:
+                body.append(_EXCERPT_GAP)
+            body.append(self.kept[i])
+            last = i
+        out = _excerpt_header(total, left_out) + "\n" + "\n".join(body)
+        rest = "\n".join(self.lines[last + 1:])
+        room = self.max_chars - len(out) - len(_EXCERPT_TAIL) - 2
+        if rest and room > 0:
+            return out + "\n" + _EXCERPT_TAIL + "\n" + rest[-room:]
+        return _excerpt_header(total, left_out, end=False) + "\n" + "\n".join(body)
+
+
+def error_anchored_excerpt(text: str, max_chars: int, *,
+                           heading: Callable[[str], bool] | None = None) -> str:
+    """A failing log cut around its `##[error]` lines, then its end, within `max_chars` (#743).
+
+    `truncated_tail` alone kept the last 6,000 characters. A job that failed on its first step
+    wrote a ~251,000-character log whose last 6,000 were all post-job cleanup, so the repair never
+    saw its `##[error]` line and both of its passes changed nothing. So every `##[error]` line is
+    kept with up to `CONTEXT_BEFORE` lines before it, overlapping windows merged, and the rest of
+    the budget is the log's end, never repeating a line a window shows. Under a tight budget the
+    end goes first, then the farthest context, then the error lines from the last back (the
+    maintainer's scope on #743): the error lines are kept first, their headings and nearest
+    context next, and the end is given only what is left; the header says how many error lines
+    were left out, and names the end only when it is shown. `heading` names a step's opening
+    line (Azure's `### <record>`), kept for each error whose window does not reach it.
+
+    The WHOLE string, markers included, is at most `max_chars` whenever `max_chars` holds the
+    header (about 150 characters; the callers pass 6,000). Below that it is the header and a
+    newline, as `truncated_tail`'s marker also comes on top of a tiny `max_chars`. A log with no
+    `##[error]` line, or one that fits, is exactly `truncated_tail`. The header opens with
+    `LOG_CUT_MARKER`, so the relatedness rule still reads the excerpt as cut. Pass text already
+    redacted."""
+    lines = text.split("\n")
+    errors = [i for i, line in enumerate(lines) if ERROR_TOKEN in line]
+    if not errors or len(text) <= max_chars:
+        return truncated_tail(text, max_chars)
+    excerpt = _Excerpt(lines, max_chars, errors)
+    excerpt.keep_errors(errors)
+    if heading is not None:
+        excerpt.keep_headings(heading)
+    excerpt.keep_context()
+    left_out = len(errors) - len(excerpt.errors)
+    out = excerpt.render(len(text), left_out)
+    log.info("the failing log handed to repair is an error-anchored excerpt: %d %s line(s) found, "
+             "%d kept, %d characters in total, %d shown",
+             len(errors), ERROR_TOKEN, len(excerpt.errors), len(text), len(out))
+    return out
+
+
 def host_of(url: str) -> str:
     """The host an https URL names, lowercased, or `""` for anything else.
 

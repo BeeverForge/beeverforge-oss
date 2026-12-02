@@ -51,7 +51,9 @@ LOOPS = [
 ]
 _answered = open_loop(DECISION, "exportar-csv-depois", owner="product", ts="2026-08-01T10:00:00",
                       context={"asked": "exportar CSV fica para depois?"})
-LOOPS.append(Loop(**{**_answered.__dict__, "state": CLOSED, "outcome": "answered"}))
+# ANSWERED means an answer is written, and the row says where (#687)
+LOOPS.append(Loop(**{**_answered.__dict__, "state": CLOSED, "outcome": "answered",
+                     "context": {**_answered.context, "answered_in": "the fact `csv`"}}))
 
 
 # ── the read ────────────────────────────────────────────────────────────────────────────────────

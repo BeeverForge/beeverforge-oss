@@ -118,11 +118,12 @@ MUTATIONS = [
      '            "existed": bool(getattr(result, "existed", False))}\n',
      BOUNDARY),
     # RE-PINNED 2026-10-21 (#992): the dict gained `waits_for_code` after `refusal`, so the cut
-    # drops the same key from the line that now ends with a comma
+    # drops the same key from the line that now ends with a comma. RE-PINNED (#487): the dict is
+    # built in `_breakdown_row`, one indent less
     ("the breakdown activity's dicts drop the refusal", ACTIVITIES,
-     '             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),\n'
-     '             "refusal": str(getattr(r, "refusal", "") or ""),\n',
-     '             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),\n',
+     '            "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),\n'
+     '            "refusal": str(getattr(r, "refusal", "") or ""),\n',
+     '            "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),\n',
      BOUNDARY),
 
     # 4. a failure is a failure, with a reference
@@ -301,10 +302,11 @@ MUTATIONS = [
      NEVER_500 + "::test_each_decision_the_filing_makes_before_it_writes_names_its_word_not_a_"
      "failure[filing_held_queue]"),
     ("R3.1: a front the review blocked is a failure again", MODULE,
-     "                return WriteResult(ok=False, refusal=NOT_VALID,\n"
-     '                                   detail=breakdown_said("not_vetted",\n',
-     "                return WriteResult(ok=False, refusal=NOT_REFUSED,\n"
-     '                                   detail=breakdown_said("not_vetted",\n',
+     # re-pinned (#476): the refused front's result is built in `_not_vetted` now
+     "    return WriteResult(ok=False, refusal=NOT_VALID,\n"
+     '                       detail=breakdown_said("not_vetted",',
+     "    return WriteResult(ok=False, refusal=NOT_REFUSED,\n"
+     '                       detail=breakdown_said("not_vetted",',
      NEVER_500 + "::test_each_decision_the_filing_makes_before_it_writes_names_its_word_not_a_"
      "failure[not_vetted]"),
 

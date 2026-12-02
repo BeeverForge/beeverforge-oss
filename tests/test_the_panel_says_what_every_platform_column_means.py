@@ -45,3 +45,14 @@ def test_the_panel_has_a_meaning_for_every_column_the_platform_creates():
     described = [row["name"] for row in rows]
     missing = [name for name in column_names() if name not in described]
     assert not missing, f"the panel's _BCOL gives no meaning to {missing}; it names {described}"
+
+
+def test_each_meaning_is_filed_under_the_key_the_platform_gives_that_column():
+    """#229: the board is matched by key, so a row under the wrong key — or under none — draws one
+    column with another's note, or with none."""
+    from beeverforge.adapters.board.columns import BOARD_ORDER, CANONICAL_COLUMNS
+
+    rows = _bcol_rows(PANEL.read_text(encoding="utf-8"))
+
+    assert [row.get("key") for row in rows] == list(BOARD_ORDER)
+    assert {row["key"]: row["name"] for row in rows} == CANONICAL_COLUMNS

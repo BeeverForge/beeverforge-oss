@@ -75,7 +75,7 @@ MUTATIONS = [
      "  python -m beeverforge.cli worker --with-panel --panel-bind 127.0.0.1\n"),
 
     ("the operations page shows the container command apart from the compose stack's", DOCS,
-     "own container:\n\n```bash\ndocker compose --env-file .env.compose up -d --build\n```\n",
+     "own container:\n\n```bash\ndocker compose --env-file .env.compose --profile build up -d --build\n```\n",
      "own container.\n"),
 
     ("a panel flag without --with-panel is dropped, and the worker runs alone with no panel",

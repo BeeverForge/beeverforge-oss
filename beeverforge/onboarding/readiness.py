@@ -96,7 +96,7 @@ exercised on a healthy deployment is a readiness check nobody can show reports i
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 
 log = logging.getLogger("beeverforge.onboarding.readiness")
@@ -486,6 +486,62 @@ def _self_check(report: Report) -> None:
                         f.check)
 
 
+def _held(env: Mapping[str, object], stored: Callable[[str], object],
+          names: Iterable[str]) -> dict[str, str]:
+    """`{name: value}` for each of `names` this report's environment or the credential store
+    answers — the mapping the panel's own door is asked with (`identity.local.closes_the_door`).
+    A BLANK VALUE IS NOT HELD, as the credential store drops one: a withheld login beside a blank
+    new name keeps the panel closed here as it does on the panel itself (#739)."""
+    out: dict[str, str] = {}
+    for name in names:
+        value = env.get(name)
+        if not str(value or "").strip():
+            value = stored(name) or value
+        if str(value or "").strip():
+            out[name] = str(value)
+    return out
+
+
+def _closed_to_everybody(refused: Mapping[str, str], withheld: Mapping[str, str],
+                         on: str) -> Finding | None:
+    """The finding for a panel that admits nobody, the client included: a closing variable the
+    store refuses (#822), or a login withheld under its 0.7 name whose new name is not set (#739)
+    — names and reasons only, never a value. None when neither closes it. The local provider's
+    question only: under single sign-on its caller hands it neither (#769)."""
+    if refused:
+        return _fail(
+            "product_role",
+            f"the credential store refuses {', '.join(sorted(refused))}, which closes the panel to "
+            f"everybody, the client included, until it is fixed — "
+            + "; ".join(f"`{n}`: {why}" for n, why in sorted(refused.items())),
+            "fix what the refusal names, where the secret is kept — nothing is used in its place",
+            on=on)
+    if withheld:
+        return _fail(
+            "product_role",
+            f"this process did not read {', '.join(sorted(withheld))}, OpenFactory 0.7's names "
+            f"for logins, so the panel is closed to everybody, the client included, until this "
+            f"deployment's own are set",
+            f"set {', '.join(withheld[old] for old in sorted(withheld))} where the deployment "
+            f"runs — a 0.7 login is never read under its new name", on=on)
+    return None
+
+
+def _local_logins_closing(refusal: Callable[[str], str],
+                          held: Mapping[str, object]) -> tuple[dict[str, str], dict[str, str]]:
+    """The local provider's closing variables the store refuses, and its logins withheld under
+    their 0.7 names, as `(refused, withheld)`. Asked only of a deployment without single sign-on
+    (#769): its caller skips it there, as the OIDC provider never reads `CLOSING_ENVS`.
+
+    A REFUSED ONE CLOSES THE PANEL TO EVERYBODY (#822), the client included: said as itself. SO
+    DOES A LOGIN WITHHELD UNDER ITS 0.7 NAME (#739) whose new name is not set: the panel counts it
+    as configured and unusable, and admits nobody until that name is set."""
+    from beeverforge.identity.local import CLOSING_ENVS, withheld_logins
+
+    refused = {n: why for n in CLOSING_ENVS if (why := refusal(n))}
+    return refused, withheld_logins(held)
+
+
 def _product_role(p: Probes, on: str) -> tuple[Finding, str]:
     """Is the client's half of this deployment standing — and can anyone reach it?
 
@@ -540,31 +596,30 @@ def _product_role(p: Probes, on: str) -> tuple[Finding, str]:
         CLOSING_ENVS,
         PRODUCT_PEOPLE_ENV,
         PRODUCT_SHARED_ENV,
+        closes_the_door,
     )
     from beeverforge.identity.registry import identity_kind
 
-    # A REFUSED ONE CLOSES THE PANEL TO EVERYBODY (#822), the client included: said as itself.
-    refused = {n: why for n in CLOSING_ENVS if (why := refusal(n))}
-    if refused:
-        return _fail(
-            "product_role",
-            f"the credential store refuses {', '.join(sorted(refused))}, which closes the panel to "
-            f"everybody, the client included, until it is fixed — "
-            + "; ".join(f"`{n}`: {why}" for n, why in sorted(refused.items())),
-            "fix what the refusal names, where the secret is kept — nothing is used in its place",
-            on=on), ""
-
     # AN SSO DEPLOYMENT ISSUES NO TOKEN ROWS (#33). Its door is closed by definition, and "a
     # product credential" there is a provider group mapped to `product` in the row's own map —
-    # asked of the same module that reads it, for the reason the imports above give.
-    sso = identity_kind(env) == oidc.KIND
+    # asked of the same module that reads it, for the reason the imports above give. DECIDED
+    # FIRST (#769), as the panel decides it: the identity kind picks the provider, and the OIDC
+    # provider never reads `CLOSING_ENVS`, so a local login refused or withheld closes nothing.
+    sso = identity_kind(dict(env)) == oidc.KIND
+
+    held = _held(env, stored, CLOSING_ENVS)
+    refused, withheld = ({}, {}) if sso else _local_logins_closing(refusal, held)
+    closed = _closed_to_everybody(refused, withheld, on)
+    if closed:
+        return closed, ""
+
     has_product = (oidc.product_group_is_mapped(env) if sso
                    else _set(PRODUCT_PEOPLE_ENV, PRODUCT_SHARED_ENV))
     # `open_to_everyone`'s condition, asked of THIS report's environment. When nothing at all is
     # configured the deployment is in its local-development default and every request is permitted
     # — there is no credential to issue, so demanding one would be a failure about a world where
     # the client already has access.
-    door_is_closed = sso or has_product or _set(*CLOSING_ENVS)
+    door_is_closed = sso or has_product or closes_the_door(held, withheld=withheld)
     if door_is_closed and not has_product:
         remedy = (
             f"map the identity provider's group for the client to `{oidc.PRODUCT_GROUP}` in "

@@ -16,6 +16,10 @@ here — is `s1_product_builds`, asked once per process at run time, which skips
 naming what was missing. Where `TEST_REQUIRE_DOCKER` says docker is required (CI's integration
 job), neither skips: a missing daemon or an image that cannot be built fails the live tests, and
 a missing daemon fails the reaches-nothing test that shares the cheap guard.
+
+EVERY REAL-DAEMON TEST NAMES ITS IMAGES (#48). `require_images` asks the same question for any
+test's images — `docker image inspect`, then a pull only for what is missing — and skips with the
+sentence naming the one this machine cannot have, or fails with it under `TEST_REQUIRE_DOCKER`.
 """
 
 from __future__ import annotations
@@ -45,9 +49,9 @@ def _docker_and_compose() -> bool:
     WHERE `TEST_REQUIRE_DOCKER` IS SET it answers yes regardless. A `skipif` at import can only
     skip, and CI losing its daemon would then be the live tests skipping in silence; instead they
     run, and `s1_product_builds` fails them with its sentence. What is collected is the same. It is
-    also the guard of `test_a_preview_reaches_nothing_of_the_host.py`'s real-engine test, which has
-    no probe: under the switch that one runs too, and fails on docker's own error rather than
-    skipping — red, as intended, without the sentence."""
+    also the guard of `test_a_preview_reaches_nothing_of_the_host.py`'s real-engine test: under the
+    switch that one runs too, and `require_images` fails it with the sentence naming the image it
+    could not have."""
     if os.environ.get("TEST_REQUIRE_DOCKER"):
         return True
     if not shutil.which("docker"):
@@ -107,8 +111,9 @@ class TheCard:
 
 @dataclass(frozen=True)
 class Probe:
-    """Whether S1's images can be pulled and built on this daemon; if not, `why`, one sentence. And
-    the base images the probe brought, which a test that removes what its run pulled must count."""
+    """Whether a test's images can be had on this daemon (S1's: pulled and built; any other
+    real-daemon test's: pulled); if not, `why`, one sentence. And the base images the probe brought,
+    which a test that removes what its run pulled must count."""
 
     ok: bool
     why: str = ""
@@ -127,6 +132,54 @@ def _tail(cp: subprocess.CompletedProcess) -> str:
     return said[-600:] or f"exit {cp.returncode}"
 
 
+def _listed(run: Runner, env: dict[str, str] | None) -> set[str]:
+    listed = run(["docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
+                 env=env, timeout=60)
+    return set((listed.stdout or "").split()) if listed.returncode == 0 else set()
+
+
+def _pull_the_missing(images: tuple[str, ...], run: Runner, env: dict[str, str] | None) -> str:
+    """Pull each of `images` this daemon lacks (`docker image inspect` first, so a machine with
+    them loaded and no registry passes); "" when all are here, else the sentence naming the one
+    that could not be had."""
+    for image in images:
+        if run(["docker", "image", "inspect", image], env=env, timeout=60).returncode == 0:
+            continue
+        pulled = run(["docker", "pull", image], env=env, timeout=PROBE_TIMEOUT)
+        if pulled.returncode != 0:
+            return f"`{image}` could not be pulled on this daemon: {_tail(pulled)}"
+    return ""
+
+
+def images_can_be_had(images: tuple[str, ...], run: Runner | None = None,
+                      env: dict[str, str] | None = None) -> Probe:
+    """Whether every one of `images` can be had on this daemon: the answer every real-daemon test
+    asks for the images it runs (#48). Nothing is built and nothing is removed."""
+    run = run or _docker
+    try:
+        before = _listed(run, env)
+        why = _pull_the_missing(images, run, env)
+        brought = frozenset((_listed(run, env) - before) & set(images))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return Probe(ok=False, why=f"docker could not be run to get {', '.join(images)} here: {exc}")
+    return Probe(ok=not why, why=why, brought=brought)
+
+
+#: What was asked of the daemon for each set of images, once per process.
+_ASKED: dict[tuple[str, ...], Probe] = {}
+
+
+def require_images(*images: str) -> Probe:
+    """The first line of a real-daemon test, naming the images it runs: it skips with the sentence
+    naming the one this machine cannot have, or fails with it where `TEST_REQUIRE_DOCKER` is set.
+    `tests/test_ci_runs_every_test_exactly_once.py` fails a real-daemon test that names none."""
+    if not images:
+        raise ValueError("require_images was given no image: name what the test runs")
+    if images not in _ASKED:
+        _ASKED[images] = images_can_be_had(images)
+    return required(_ASKED[images])
+
+
 def probe_the_s1_build(run: Runner = _docker) -> Probe:
     """Get what S1 pulls and build what it builds, the way the preview runtime's
     `docker compose up -d --build` will: a base is pulled only when this daemon lacks it, a build
@@ -139,24 +192,10 @@ def probe_the_s1_build(run: Runner = _docker) -> Probe:
     tags = [f"beeverforge-s1-probe-{svc}" for svc in BUILT_FROM]
     with tempfile.TemporaryDirectory(prefix="beeverforge-s1-probe-") as home:
         env = compose._base_env(home)
-
-        def images() -> set[str]:
-            listed = run(["docker", "image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],
-                         env=env, timeout=60)
-            return set((listed.stdout or "").split()) if listed.returncode == 0 else set()
-
         try:
-            before = images()
+            before = _listed(run, env)
             try:
-                why = ""
-                for base in (PULLED, *BUILT_FROM.values()):
-                    if run(["docker", "image", "inspect", base], env=env,
-                           timeout=60).returncode == 0:
-                        continue
-                    pulled = run(["docker", "pull", base], env=env, timeout=PROBE_TIMEOUT)
-                    if pulled.returncode != 0:
-                        why = f"`{base}` could not be pulled on this daemon: {_tail(pulled)}"
-                        break
+                why = _pull_the_missing((PULLED, *BUILT_FROM.values()), run, env)
                 for (svc, base), tag in zip(BUILT_FROM.items(), tags, strict=True):
                     if why:
                         break
@@ -167,7 +206,7 @@ def probe_the_s1_build(run: Runner = _docker) -> Probe:
                                f"{_tail(built)}")
             finally:
                 run(["docker", "image", "rm", "-f", *tags], env=env, timeout=60)
-            brought = frozenset((images() - before) & {PULLED, *BUILT_FROM.values()})
+            brought = frozenset((_listed(run, env) - before) & {PULLED, *BUILT_FROM.values()})
         except (OSError, subprocess.SubprocessError) as exc:
             return Probe(ok=False, why=f"docker could not be run to build S1 here: {exc}")
     return Probe(ok=not why, why=why, brought=brought)

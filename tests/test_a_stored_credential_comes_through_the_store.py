@@ -1071,7 +1071,7 @@ def test_the_board_line_says_a_refused_tracker_credential_instead_of_asking_for_
 
     file_store("ACME_JIRA_TOKEN", SECRET, mode=0o664)
     read: list[object] = []
-    monkeypatch.setattr(factory, "build_board", lambda project, token_provider=None:
+    monkeypatch.setattr(factory, "build_board", lambda project, token=None, token_provider=None:
                         SimpleNamespace(column_names=lambda: read.append(1) or ["To Do"]))
     project = Project(name="acme", repo_path="/tmp/acme",
                       tracker=ProviderRef(kind="jira", repo="ACME",
