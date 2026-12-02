@@ -349,7 +349,8 @@ def _the_search_scope(module, root) -> tuple[str, str, bool]:
 def _the_attachments(module) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
     """The files the turn is handed (#336, #381), for the pack: `({found name: text},
     [(found name, image bytes)])` — and, on the module, the line per file the role is told.
-    Read once per module, which is once per turn; `({}, [])` for a conversation without files.
+    Read once per conversation and set of files, which is once per turn; `({}, [])` for a
+    conversation without files.
 
     THE CONVERSATION'S FILES, NOT THE MESSAGE'S (#381). The files the message being answered
     carries, and after them up to `MAX_PER_MESSAGE` sent earlier in the same conversation, newest
@@ -357,11 +358,19 @@ def _the_attachments(module) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
     the store binds it there, lists it there and serves it back there — and a turn handed only the
     current message's files read in its own history that a screenshot was sent, could not reach it,
     and told the person it never arrived. Both go through `for_the_turn`, so an earlier file is
-    found again as sent in THIS conversation, exactly as the message's own are."""
-    if "_attached_read" in vars(module):
-        return module._attached_read
+    found again as sent in THIS conversation, exactly as the message's own are.
+
+    A READ STANDS ONLY FOR WHAT IT READ (#876). The judge of a pending proposal (`confirmed`)
+    builds the role before the engine hands the module the message's files (`answer`) or its
+    conversation (`answering_in`). Kept "once per module", its empty read was the answer's: a file
+    sent while a proposal waited reached the role as its name alone, and so did every earlier one
+    while the proposal stayed. So the read is reused only for the same conversation and files."""
     files = list(getattr(module, "_attachments", ()) or ())
     conversation = str(getattr(module, "_conversation", "") or "")
+    asked = (conversation, tuple(str(f.get("id", "")) for f in files if isinstance(f, dict)))
+    if "_attached_read" in vars(module) and vars(module).get("_attached_for") == asked:
+        return module._attached_read
+    module._attached_for = asked
     module._attached_listed = []
     module._attached_read = ({}, [])
     earlier = _sent_earlier(module, conversation, files)
