@@ -14,7 +14,9 @@ Not root, or root's own repository: every call is what it was.
 
 TWO FORMS, BECAUSE GIT IS STARTED TWO WAYS. `running_as_owner` is for a git this process starts.
 `upload_pack` and `receive_pack` are for the side git starts itself, in the repository a clone, a
-fetch or a push names: root's side stays root's, and only the served side switches.
+fetch or a push names: root's side stays root's, and only the served side switches. `run_git` is
+the first form with the call made, and `read_as_owner` a read through it that says why it came
+back empty (#733).
 
 THE ENVIRONMENT IS A SHORT LIST, NEVER THE WORKER'S. The repository's hooks and filters run in
 that process, and the worker's environment holds credentials. `HOME` is an empty directory of the
@@ -33,11 +35,13 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
+
+from beeverforge import gitpin
 
 #: How long the one attempt to enter a directory as the owner may take.
 _ENTER_TIMEOUT = 60
@@ -230,6 +234,96 @@ def running_as_owner(path: str) -> Iterator[tuple[str, dict]]:
         return
     with _an_empty_home(owner) as home, _said_as_a_refusal(owner):
         yield os.path.realpath(path), _as(owner, _environment(home))
+
+
+def run_git(path: object, args: Sequence[str], *, options: Sequence[str] = (), timeout: float,
+            input: str | bytes | None = None, text: bool = True) -> subprocess.CompletedProcess:
+    """`git [options] -C <path> args`, started in the repository at `path` as its owner (#733):
+    its streams captured, never raising for git's exit code. Where there is no switch it is the
+    call it always was, from this process's directory and with its environment. Raises `Refused`
+    as `running_as_owner` does, so that each caller says it its own way."""
+    with running_as_owner(str(path)) as (at, how):
+        return subprocess.run(["git", *options, "-C", at, *args], capture_output=True, text=text,
+                              input=input, timeout=timeout, check=False, **how)
+
+
+def read_as_owner(path: object, args: Sequence[str], *, options: Sequence[str] = (),
+                  timeout: float, unstarted: bool = False) -> tuple[str, str]:
+    """`(what git printed, why it is empty)` for a read whose empty answer is survivable: a stamp,
+    a date, a set. `why` is the refusal, or git's failure inside a repository with a remedy, and
+    `""` where nothing was to be said: the read answered, `path` is no repository, its branch has
+    no commit yet, or git is not installed (#733). A git that did not answer in a repository is
+    said too, and with `unstarted` so is a git that could not be started at all."""
+    try:
+        done = run_git(path, args, options=options, timeout=timeout)
+    except Refused as exc:
+        return "", str(exc)
+    except subprocess.TimeoutExpired:
+        return "", timed_out(path, args, timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "", (not_started(exc) if unstarted else "")
+    if done.returncode == 0:
+        return done.stdout or "", ""
+    return "", failed_read(path, args, done)
+
+
+def not_started(exc: BaseException) -> str:
+    """Why a git that could not be started answered nothing, with the remedy (#733)."""
+    return (f"git could not be started ({exc}) — install git on this machine, or put it on "
+            f"the PATH of the process that reads the repository")
+
+
+def failed_read(path: object, args: Sequence[str], done: subprocess.CompletedProcess) -> str:
+    """Why a git that failed in the repository at `path` answered nothing, in git's own words and
+    with the remedy; `""` when `path` is no repository, or its branch has no commit yet: there
+    an empty answer is the truth."""
+    if not is_repository(path):
+        return ""
+    said = done.stderr.decode(errors="replace") if isinstance(done.stderr, bytes) else done.stderr
+    if _no_commits_yet(path, said or ""):
+        return ""
+    words = " ".join((said or "").split()) or f"it exited {done.returncode} and said nothing"
+    return (f"git could not read {path} (`git {shlex.join(args)}` exited {done.returncode}: "
+            f"{words}) — mend what git names, as the repository's owner (`git -C "
+            f"{shlex.quote(str(path))} status` shows it)")
+
+
+#: What git says when a read names HEAD on a branch with no commit yet (#733): `rev-parse HEAD`,
+#: `log -1` and their kin. Words alone never decide it; `_no_commits_yet` asks git too.
+_UNBORN_WORDS = ("does not have any commits yet", "unknown revision",
+                 "ambiguous argument 'HEAD'")
+
+
+def _no_commits_yet(path: object, said: str) -> bool:
+    """Whether a read failed only because the branch HEAD names has no commit yet, as after a
+    fresh `git init` (#733): git said so in its words, and HEAD resolves to nothing (`rev-parse
+    --verify -q HEAD` exits 1, which only a branch with no commit makes it do: a detached HEAD
+    names its object itself). A HEAD that resolves, or a probe that fails otherwise, is a fault."""
+    if not any(words in said for words in _UNBORN_WORDS):
+        return False
+    try:
+        probe = run_git(path, ["rev-parse", "--verify", "-q", "HEAD"], options=gitpin.HOOKLESS,
+                        timeout=10)
+    except (Refused, OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 1
+
+
+def timed_out(path: object, args: Sequence[str], timeout: float) -> str:
+    """Why a git that did not answer in the repository at `path` answered nothing, with the
+    remedy; `""` when `path` is no repository, as `failed_read` (#733)."""
+    if not is_repository(path):
+        return ""
+    return (f"git could not read {path} (`git {shlex.join(args)}` did not answer within "
+            f"{timeout:g}s) — find what holds it (a `.lock` file under its `.git`, a slow or "
+            f"hung filesystem), as the repository's owner (`git -C {shlex.quote(str(path))} "
+            f"status` shows it), and run again")
+
+
+def served_command(option: Sequence[str]) -> str:
+    """The command an `upload_pack` option names, for `remote.<name>.uploadpack`; `""` for
+    none. Never written to a configuration file: it names a home that is gone after the call."""
+    return option[0].partition("=")[2] if option else ""
 
 
 def upload_pack(target: object) -> AbstractContextManager[list[str]]:

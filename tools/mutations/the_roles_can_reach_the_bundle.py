@@ -147,7 +147,8 @@ MUTATIONS = [
      "published to — the distinction cannot be recovered downstream, because by then the exit "
      "code is gone",
      "beeverforge/knowledge/pipeline.py",
-     '        return Fetched(None, "the context repository could not be read")',
+     # RE-PINNED 2026-12-02 (#733): the sentence now carries git's words or the refusal
+     '        return Fetched(None, f"the context repository could not be read: {out}")',
      "        return Fetched(None)",
      "tests/test_knowledge_pipeline.py"),
 

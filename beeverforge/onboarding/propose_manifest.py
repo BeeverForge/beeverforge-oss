@@ -41,7 +41,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from beeverforge import gitcredential, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 
 log = logging.getLogger("beeverforge.onboarding.propose_manifest")
 
@@ -184,22 +184,12 @@ def clone_for_proposal(*, clone_url: str, base: str = "",
     to the shallow clone rather than to nothing: the backfill is then exactly as able as it was
     before this parameter existed, and `read_history` names the shallow checkout rather than
     reporting a quiet repository."""
-    tmp = Path(tempfile.mkdtemp(prefix="beeverforge-manifest-"))
-    shallow = gitpin.pinned(["clone", "--no-local", "--depth", "1",
-                             *(["--branch", base] if base else []), "--", clone_url, str(tmp)])
-    rc, out = (_git(gitpin.pinned(["clone", "--no-local", "--filter=blob:none",
-                                   *(["--branch", base] if base else []), "--", clone_url,
-                                   str(tmp)]))
-               if history else _git(shallow))
-    if history and rc != 0:
-        # `git clone` refuses a target directory that is not empty, and a failed clone leaves one
-        # behind — so the retry cannot reuse `tmp` without this. Same reason as the branch below.
-        log.info("partial clone refused, falling back to a shallow checkout: %s",
-                 scrub(out)[-200:])
-        shutil.rmtree(tmp, ignore_errors=True)
-        tmp = Path(tempfile.mkdtemp(prefix="beeverforge-manifest-"))
-        shallow[-1] = str(tmp)
-        rc, out = _git(shallow)
+    try:
+        # THE PERSON'S REPOSITORY IS SERVED BY ITS OWNER (#733), on both attempts
+        with gitowner.upload_pack(clone_url) as served:
+            tmp, rc, out = _clone(clone_url, base, history, served)
+    except gitowner.Refused as exc:
+        return None, scrub(str(exc))
     if rc != 0:
         # REMOVED HERE, because the caller registers the directory for cleanup only when it gets
         # one back — so a failed clone left an empty directory in /tmp on every retry, and the
@@ -215,6 +205,28 @@ def clone_for_proposal(*, clone_url: str, base: str = "",
     _git(gitpin.pinned(["-C", str(tmp), "remote", "set-url", "--", "origin",
                         re.sub(r"(https://)[^@/\s]+@", r"\1", clone_url)]))
     return tmp, ""
+
+
+def _clone(clone_url: str, base: str, history: bool,
+           served: list[str]) -> tuple[Path, int, str]:
+    """`clone_for_proposal`'s clone, and its shallow retry: `(where, code, what git said)`."""
+    tmp = Path(tempfile.mkdtemp(prefix="beeverforge-manifest-"))
+    shallow = gitpin.pinned(["clone", "--no-local", "--depth", "1", *served,
+                             *(["--branch", base] if base else []), "--", clone_url, str(tmp)])
+    rc, out = (_git(gitpin.pinned(["clone", "--no-local", "--filter=blob:none", *served,
+                                   *(["--branch", base] if base else []), "--", clone_url,
+                                   str(tmp)]))
+               if history else _git(shallow))
+    if history and rc != 0:
+        # `git clone` refuses a target directory that is not empty, and a failed clone leaves one
+        # behind — so the retry cannot reuse `tmp` without this. Same reason as the branch below.
+        log.info("partial clone refused, falling back to a shallow checkout: %s",
+                 scrub(out)[-200:])
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp = Path(tempfile.mkdtemp(prefix="beeverforge-manifest-"))
+        shallow[-1] = str(tmp)
+        rc, out = _git(shallow)
+    return tmp, rc, out
 
 
 def already_proposed(forge, repo: str, branch: str = BRANCH) -> str | None:

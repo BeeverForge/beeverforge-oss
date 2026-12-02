@@ -24,11 +24,14 @@ internal documents it is not shown.
 
 from __future__ import annotations
 
+import logging
 import re
-import subprocess
 from pathlib import Path, PurePosixPath
 
+from beeverforge import gitowner
 from beeverforge.contracts.document import CLIENT, DEFAULT_AUDIENCE, INTERNAL, narrowest
+
+log = logging.getLogger("beeverforge.product.documents")
 
 #: Folder names that label everything under them.
 INTERNAL_FOLDERS = frozenset({"internal", "interno", "interna", "internos", "private", "privado",
@@ -115,15 +118,18 @@ def commit_date(root: Path, path: str) -> str:
     document with no date of its own is dated by, and said to be (`date_from="commit"`).
 
     ONLY WHEN `root` IS THE REPOSITORY'S OWN TOP: a tree that merely sits inside some other
-    repository would otherwise be dated by that repository's history."""
+    repository would otherwise be dated by that repository's history.
+
+    READ AS THE REPOSITORY'S OWNER (#733); a read git refuses there is said with the remedy, and
+    the document goes undated rather than silently so."""
     if not (Path(root) / ".git").exists():
         return ""
-    try:
-        done = subprocess.run(["git", "-C", str(root), "log", "-1", "--format=%cI", "--", path],
-                              capture_output=True, text=True, timeout=15, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return ""
-    return done.stdout.strip()[:10] if done.returncode == 0 else ""
+    said, unread = gitowner.read_as_owner(root, ["log", "-1", "--format=%cI", "--", path],
+                                          timeout=15)
+    if unread:
+        log.warning("%s is undated: the date of its last commit could not be read — %s", path,
+                    unread)
+    return said.strip()[:10]
 
 
 #: `REQ-0041`, `REQ 41`, `req41`; "requirement 41", "requisito nº 41"; `requirements/0041-…`.

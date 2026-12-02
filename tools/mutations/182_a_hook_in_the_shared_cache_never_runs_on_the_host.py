@@ -34,14 +34,16 @@ MUTATIONS = [
 
     ("the knowledge build's `status` runs with the shared cache's hooks (#384's second review)",
      "beeverforge/knowledge/generator.py",
-     '            ["git", *gitpin.HOOKLESS, "-C", str(repo), "status", "--porcelain", "--ignored",',
-     '            ["git", "-C", str(repo), "status", "--porcelain", "--ignored",',
+     # RE-PINNED 2026-12-02 (#733): the read runs as the repository's owner, hooks off in `options`
+     "        options=gitpin.HOOKLESS, timeout=60)",
+     "        timeout=60)",
      TEST + "::test_the_knowledge_build_runs_no_hook_of_the_cache"),
 
     ("the concept renewal reads the cache's history with its hooks (#384's review)",
      "beeverforge/onboarding/history.py",
-     '            ["git", *gitpin.HOOKLESS, "-c", "core.quotePath=false", "-C", str(repo), *args],',
-     '            ["git", "-c", "core.quotePath=false", "-C", str(repo), *args],', CACHE_GUARD),
+     # RE-PINNED 2026-12-02 (#733): the read runs as the repository's owner, hooks off in `options`
+     'options=[*gitpin.HOOKLESS, "-c", "core.quotePath=false"])',
+     'options=["-c", "core.quotePath=false"])', CACHE_GUARD),
 
     ("the system layer reads a source checkout's commit with its hooks (#384's review)",
      "beeverforge/knowledge/system/refresh.py",
@@ -50,8 +52,9 @@ MUTATIONS = [
 
     ("the job-time map reads a job tree's commit with the cache's hooks (#384's review)",
      "beeverforge/knowledge/pipeline.py",
-     '        p = subprocess.run(["git", *gitpin.HOOKLESS, "-C", str(repo_path), "rev-parse", "HEAD"],',
-     '        p = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "HEAD"],', CACHE_GUARD),
+     # RE-PINNED 2026-12-02 (#733): the read runs as the repository's owner, hooks off in `options`
+     "                                          options=gitpin.HOOKLESS, timeout=15)",
+     "                                          timeout=15)", CACHE_GUARD),
 
     ("`_head_of` runs with the shared cache's hooks", ACTIVITIES,
      "def _head_of(repo_path: Path) -> str:\n"

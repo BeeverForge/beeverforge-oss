@@ -50,7 +50,8 @@ MUTATIONS = [
     ("a directory that is not a checkout comes back usable with no files — indistinguishable from "
      "a repository nobody has touched this year",
      "beeverforge/onboarding/history.py",
-     '        out.unavailable = f"{root} is not a git checkout ({(err or \'\').strip()[-120:]})"',
+     # RE-PINNED 2026-12-02 (#733): the sentence is `_not_a_checkout`'s
+     "        out.unavailable = _not_a_checkout(root, err)",
      '        out.unavailable = ""'),
 
     # ── the ticket references: the `asked` tier ─────────────────────────────────────────────────
@@ -167,7 +168,8 @@ MUTATIONS = [
     ("`history=True` clones shallow anyway, so every caller downstream gets the shallow refusal "
      "and the whole path is decoration",
      "beeverforge/onboarding/propose_manifest.py",
-     ('    rc, out = (_git(gitpin.pinned(["clone", "--no-local", "--filter=blob:none",\n'
+     # RE-PINNED 2026-12-02 (#733): the clone moved to `_clone`, and names the served side
+     ('    rc, out = (_git(gitpin.pinned(["clone", "--no-local", "--filter=blob:none", *served,\n'
       '                                   *(["--branch", base] if base else []), "--", clone_url,\n'
       '                                   str(tmp)]))\n'
       '               if history else _git(shallow))'),

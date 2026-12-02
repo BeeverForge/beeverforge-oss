@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 import re
 import shutil
+import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -129,12 +130,31 @@ def rewrite_paths(folder: Path) -> list[str]:
 def outside_references(checkout: Path) -> list[str]:
     """The files OUTSIDE the folder that still spell `.openfactory/` (#470's review): a
     `.gitignore` line, a CI step, a document. This verb does not edit them, so it names them,
-    for the person who merges to fix: once merged they point at a folder that is gone."""
-    from beeverforge.onboarding.propose_manifest import _git
+    for the person who merges to fix: once merged they point at a folder that is gone.
 
-    rc, out = _git(["grep", "-l", "-I", "-F", f"{FORMER_DIR}/", "--", ".",
-                    f":(exclude){namespace.DIR}"], cwd=checkout)
-    return sorted(n for n in out.splitlines() if n.strip()) if rc == 0 else []
+    Read as the checkout's owner (#733). A read git refuses is said with its remedy, so an empty
+    list from it is never taken for "nothing outside" in silence; `git grep` exits 1 for none."""
+    args = ["grep", "-l", "-I", "-F", f"{FORMER_DIR}/", "--", ".", f":(exclude){namespace.DIR}"]
+    return sorted(n for n in _grepped(checkout, args).splitlines() if n.strip())
+
+
+def _grepped(checkout: Path, args: list[str]) -> str:
+    """What `git grep -l` listed in `checkout`, as its owner (#733): `""` for none, and for a read
+    git could not make, which is then said with its cause and remedy."""
+    from beeverforge import gitowner
+    from beeverforge.onboarding.propose_manifest import _GIT_TIMEOUT
+
+    try:
+        done = gitowner.run_git(checkout, args, timeout=_GIT_TIMEOUT)
+    except gitowner.Refused as exc:
+        log.warning("the files outside %s/ that name it are unknown — %s", namespace.DIR, exc)
+        return ""
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    unread = gitowner.failed_read(checkout, args, done) if done.returncode not in (0, 1) else ""
+    if unread:
+        log.warning("the files outside %s/ that name it are unknown — %s", namespace.DIR, unread)
+    return done.stdout if done.returncode == 0 else ""
 
 
 def pr_body(rewritten: list[str], *, project: str, outside: list[str] = ()) -> str:

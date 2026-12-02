@@ -48,10 +48,11 @@ MUTATIONS = [
      '            rc, out = _git(["ls-remote", "--symref", *served, "--", clone_url, "HEAD"],\n'
      '                           env=gitcredential.forge_env(clone_url))'),
     ("the preview's head read reads the machine's transports again", DEMAND,
-     '        done = subprocess.run(gitpin.argv(["ls-remote", "--heads", "--", remote,\n'
-     '                                           f"refs/heads/{branch}"]),',
-     '        done = subprocess.run(["git", "ls-remote", "--heads", "--", remote,\n'
-     '                               f"refs/heads/{branch}"],'),
+     # RE-PINNED 2026-12-02 (#733): the read names the side that serves a person's repository
+     '            return subprocess.run(gitpin.argv(["ls-remote", "--heads", *served, "--", remote,\n'
+     '                                               f"refs/heads/{branch}"]),',
+     '            return subprocess.run(["git", "ls-remote", "--heads", *served, "--", remote,\n'
+     '                                   f"refs/heads/{branch}"],'),
     ("the review workspace's fetch reads the machine's transports again", WORKTREE,
      # RE-PINNED (#91): the review's fetch now runs under the cache key's lock, one indent deeper
      '                rc, said = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--",\n'

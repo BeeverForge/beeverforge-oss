@@ -6893,6 +6893,34 @@ def _semantic_pass(project, checkout: Path, ctx):
 _ASK_COPY_LIMIT = 256 * 1024 * 1024
 
 
+def _listed_by_git(checkout: Path) -> list[str] | None:
+    """What `git ls-files` lists in `checkout`, run as its owner (#733), or None where the tree is
+    walked instead: no git on this machine, or no repository there. Raises `ValueError` with the
+    cause and the remedy for a refusal, a timeout and a listing git fails in a repository."""
+    import subprocess
+
+    args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]
+    unlisted = f"the files of {checkout} could not be listed for the question"
+    try:
+        listed = gitowner.run_git(checkout, args, timeout=60, text=False)
+    except FileNotFoundError:
+        return None                      # no git on this machine: the whole tree, as for a folder
+    except gitowner.Refused as exc:
+        raise ValueError(f"{unlisted}: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(
+            f"git did not list the files of {checkout} within {int(exc.timeout)} seconds, so it "
+            f"could not be copied for the question. Run `beeverforge env context` without `ask`, "
+            f"which reads the checkout itself and needs no copy.") from exc
+    if listed.returncode == 0:
+        return sorted({n for n in listed.stdout.decode("utf-8", "surrogateescape").split("\0")
+                       if n})
+    unread = gitowner.failed_read(checkout, args, listed)
+    if unread:
+        raise ValueError(f"{unlisted}: {unread}")
+    return None
+
+
 def _what_to_copy(checkout: Path) -> list[str]:
     """The paths under `checkout`, relative to it, that a copy for a question holds: in a git
     working tree, what `git ls-files --cached --others --exclude-standard` lists (so `node_modules`,
@@ -6901,25 +6929,15 @@ def _what_to_copy(checkout: Path) -> list[str]:
     there, so it is not listed.
 
     Raises `ValueError`, in one sentence naming the cause and the remedy, when git does not answer
-    in time or the files listed come to more than `_ASK_COPY_LIMIT`."""
-    import os
-    import subprocess
+    in time or the files listed come to more than `_ASK_COPY_LIMIT`.
 
-    try:
-        listed = subprocess.run(
-            ["git", "-C", str(checkout), "ls-files", "-z", "--cached", "--others",
-             "--exclude-standard"], capture_output=True, check=False, timeout=60)
-    except FileNotFoundError:
-        listed = None                    # no git on this machine: the whole tree, as for a folder
-    except subprocess.TimeoutExpired as exc:
-        raise ValueError(
-            f"git did not list the files of {checkout} within {int(exc.timeout)} seconds, so it "
-            f"could not be copied for the question. Run `beeverforge env context` without `ask`, "
-            f"which reads the checkout itself and needs no copy.") from exc
-    if listed is not None and listed.returncode == 0:
-        names = sorted({n for n in listed.stdout.decode("utf-8", "surrogateescape").split("\0")
-                        if n})
-    else:
+    LISTED AS THE CHECKOUT'S OWNER (#733). A refusal, or `ls-files` failing in a repository,
+    raises with its cause and remedy: the walk it fell back to copied what `.gitignore` keeps out,
+    a `.env` among it."""
+    import os
+
+    names = _listed_by_git(checkout)
+    if names is None:
         names = []
         for top, dirs, files in os.walk(checkout):
             dirs[:] = sorted(d for d in dirs if d != ".git")

@@ -44,7 +44,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from beeverforge import gitcredential, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters.forge.registry import repo_of
 from beeverforge.util import scratch
 
@@ -200,6 +200,9 @@ def _comment_history(issue: str, ref: str, *, tracker=None) -> str:
 #: why the token in a clone URL is not always one this module chose and therefore cannot be
 #: redacted by value alone.
 _URL_CREDENTIAL = re.compile(r"(https://)[^@/\s]+@")
+#: The most of a failed clone's sentence the log keeps (#733): git names the path or the URL
+#: before its reason, and 120 characters cut the reason off.
+_CLONE_FAILURE_MOST = 800
 
 
 def _checkout(project, ref: str) -> tuple[Path, bool]:
@@ -225,9 +228,7 @@ def _checkout(project, ref: str) -> tuple[Path, bool]:
         # function's contract is `(tmp, False)` on anything going wrong — never an exception into a
         # diagnosis whose only job is to explain one.
         url = clone_url_for(project, repo, token=token)
-        subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", "--", url, str(tmp)]),
-                       check=True, capture_output=True, timeout=120,
-                       env=gitcredential.forge_env(url))
+        _clone(url, tmp)
         # Scrub the tokened URL from .git/config — the read-only agent CAN read that file, and
         # nothing fetches or pushes this throwaway checkout again. Derived from the URL actually
         # used, because asking the registry for a token-free one does not give one: the Azure row
@@ -242,8 +243,24 @@ def _checkout(project, ref: str) -> tuple[Path, bool]:
         # tokened URL, and truncation is not redaction. The regex first, because it catches a
         # credential the adapter minted and this function never held.
         log.warning("diagnosing %s without a checkout (%s)", ref,
-                    scrubbed(_URL_CREDENTIAL.sub(r"\1***@", gitpin.without_pin(str(exc))), token))
+                    scrubbed(_URL_CREDENTIAL.sub(r"\1***@", gitpin.without_pin(str(exc))), token,
+                             limit=_CLONE_FAILURE_MOST))
         return tmp, False
+
+
+def _clone(url: str, tmp: Path) -> None:
+    """The one-commit clone of `url` into `tmp`. THE PERSON'S REPOSITORY IS SERVED BY ITS OWNER
+    (#733): on the compose stack the worker is root and git refused it a local project's
+    repository, so the diagnosis ran without the code. A failed clone raises with git's own
+    words, which a `CalledProcessError` never held, and a refusal as it is."""
+    with gitowner.upload_pack(url) as served:
+        done = subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", *served, "--",
+                                           url, str(tmp)]),
+                              capture_output=True, text=True, timeout=120, check=False,
+                              env=gitcredential.forge_env(url))
+    if done.returncode != 0:
+        said = " ".join(f"{done.stdout or ''}{done.stderr or ''}".split())
+        raise RuntimeError(f"git clone exited {done.returncode}: {said or 'it said nothing'}")
 
 
 def _final_text(res) -> str:

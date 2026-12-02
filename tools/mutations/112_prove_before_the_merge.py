@@ -66,12 +66,13 @@ MUTATIONS = [
      "        return _worktree_at(local, ref, cache_key or project.name)"),
 
     ("the second checkout claims the branch, so measuring the branch you are on fails", FACTORY,
-     '    rc, out = _git(["-C", str(repo), "worktree", "add", "--detach", str(dest), ref])',
-     '    rc, out = _git(["-C", str(repo), "worktree", "add", str(dest), ref])'),
+     # RE-PINNED 2026-12-02 (#733): the worktree's git runs as the repository's owner
+     '    rc, out = _in_the_repository(repo, ["worktree", "add", "--detach", str(dest), ref])',
+     '    rc, out = _in_the_repository(repo, ["worktree", "add", str(dest), ref])'),
 
     ("a stale worktree is left registered, so measuring one ref twice fails the second time",
-     FACTORY,
-     '        _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])\n'
+     FACTORY,  # RE-PINNED 2026-12-02 (#733): the worktree's git runs as the repository's owner
+     '        _in_the_repository(repo, ["worktree", "remove", "--force", str(dest)])\n'
      "        if dest.exists():\n"
      "            shutil.rmtree(dest, ignore_errors=True)",
      "        pass"),
@@ -80,7 +81,8 @@ MUTATIONS = [
      '    if not (repo / ".git").exists():', "    if False:"),
 
     ("a ref nobody fetched reaches git instead of a sentence naming `git fetch`", FACTORY,
-     '    if _git(["-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"])[0] != 0:',
+     # RE-PINNED 2026-12-02 (#733): the ref is read as the repository's owner
+     '    if _in_the_repository(repo, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"])[0]:',
      "    if False:"),
 
     ("the seam ignores the ref and syncs the base branch whatever the caller asked for", FACTORY,

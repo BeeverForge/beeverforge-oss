@@ -4645,17 +4645,22 @@ class JobRunner:
         the gate judges against; the branch's edits are the change under judgement, not knowledge
         about it. A publish that fails is logged and the re-judgement still runs against the
         fetched bundle — the concepts exist for this job, and the next refresh republishes."""
-        import subprocess
         from datetime import UTC, datetime
 
+        from beeverforge import gitowner
         from beeverforge.knowledge.gate import judge
         from beeverforge.knowledge.pipeline import publish_bundle
         from beeverforge.onboarding.cover import cover_paths
 
         dark = [f.path for f in report.files if f.verdict == "no-concept"]
-        head = subprocess.run(["git", "-C", str(self.repo_path), "rev-parse", "HEAD"],
-                              capture_output=True, text=True, timeout=30, check=False)
-        commit = head.stdout.strip() if head.returncode == 0 else ""
+        # READ AS THE CHECKOUT'S OWNER (#733): root is refused a person's repository, and an empty
+        # commit published the concepts with no source commit while nobody was told
+        head, unread = gitowner.read_as_owner(self.repo_path, ["rev-parse", "HEAD"], timeout=30)
+        commit = head.strip()
+        if unread:
+            log.warning("BEEVERFORGE_KNOWLEDGE_NO_SOURCE_COMMIT ticket=%s (%s)", ticket.id, unread)
+            self._emit(ticket, "note", "knowledge gate: the concepts authored here carry no "
+                                       f"source commit — {unread}")
         covered = cover_paths(self.project, bundle, self.repo_path, dark, commit=commit,
                               generated_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
         self._emit(ticket, "note", f"knowledge gate: {covered.summary()}")

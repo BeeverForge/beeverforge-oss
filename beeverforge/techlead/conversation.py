@@ -57,7 +57,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from beeverforge import gitcredential, gitpin
+from beeverforge import gitpin
 from beeverforge.adapters.forge.registry import repo_of
 from beeverforge.adapters.tracker.base import TicketComment
 from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT as _MERGE_WAIT
@@ -1392,6 +1392,9 @@ def _attach_diffs(project, jobs: list[dict]) -> None:
 #: credential and the Azure row refuses it — so the string that comes back may carry a secret this
 #: function has never seen and could not pass to `scrubbed()`.
 _URL_CREDENTIAL = re.compile(r"(https://)[^@/\s]+@")
+#: The most of a failed clone's sentence the log keeps (#733): git names the path or the URL
+#: before its reason, and 120 characters cut the reason off.
+_CLONE_FAILURE_MOST = 800
 
 
 def clone_repo(project) -> tuple[Path, bool]:
@@ -1406,6 +1409,7 @@ def clone_repo(project) -> tuple[Path, bool]:
     the shape of a clone URL is knowledge only the adapter has."""
     from beeverforge.adapters.forge.registry import clone_url_for
     from beeverforge.credentials import deployment_forge_token, forge_token_for
+    from beeverforge.techlead.diagnosis import _clone
     from beeverforge.util.causes import scrubbed
 
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-techlead-"))
@@ -1420,9 +1424,9 @@ def clone_repo(project) -> tuple[Path, bool]:
         # RAISES on a forge kind it does not know, correctly, and a tech-lead that answered a
         # question with that ValueError would have traded a thin answer for no answer.
         url = clone_url_for(project, repo, token=token)
-        subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", "--", url, str(tmp)]),
-                       check=True, capture_output=True, timeout=120,
-                       env=gitcredential.forge_env(url))
+        # ONE CLONE FOR BOTH OF THE TECH LEAD'S DOORS (#733): served by the owner where the
+        # repository is a person's, and git's own words when it fails
+        _clone(url, tmp)
         # SCRUB THE CREDENTIAL: the clone URL (with the token) is persisted in .git/config, and
         # the read-only chat agent CAN read that file — a prompt-injected question could exfiltrate
         # a live token into whatever channel asked. The checkout never pushes or fetches again, so
@@ -1439,5 +1443,6 @@ def clone_repo(project) -> tuple[Path, bool]:
         # a credential the adapter minted and we never held; `scrubbed` then also covers the one we
         # passed, in case a provider spells its URL in some shape the pattern misses.
         log.warning("could not clone %s for %s: %s", repo, getattr(project, "name", "?"),
-                    scrubbed(_URL_CREDENTIAL.sub(r"\1***@", gitpin.without_pin(str(exc))), token))
+                    scrubbed(_URL_CREDENTIAL.sub(r"\1***@", gitpin.without_pin(str(exc))), token,
+                             limit=_CLONE_FAILURE_MOST))
         return tmp, False

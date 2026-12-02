@@ -44,7 +44,7 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from beeverforge import gitcredential, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.knowledge.bundle import BUNDLE_DIRNAME, MANIFEST_FILE, MODULES_FILE
 from beeverforge.runtime.repo_cache import current_branch
 
@@ -163,19 +163,17 @@ def _head_commit(repo_path: Path) -> str:
     """The commit this checkout is on — provenance for the artefact, not a freshness check.
 
     Nothing depends on it being right: the map is generated from the tree itself, so a repo with
-    no git metadata still produces a usable map with an empty stamp."""
-    import subprocess
+    no git metadata still produces a usable map with an empty stamp.
 
-    try:
-        # hooks off (#182, #384's review): `repo_path` is a job's tree, and a worktree box's
-        # tree is a linked worktree of the shared repo cache, whose hooks and config it shares
-        p = subprocess.run(["git", *gitpin.HOOKLESS, "-C", str(repo_path), "rev-parse", "HEAD"],
-                           capture_output=True, text=True, timeout=15, check=False)
-        return p.stdout.strip() if p.returncode == 0 else ""
-    except Exception as exc:  # noqa: BLE001 — a stamp, never a gate
-        _log.info("knowledge: could not read HEAD of %s (%s) — the map is still valid, its "
-                 "provenance stamp will just be empty", repo_path, exc)
-        return ""
+    READ AS THE CHECKOUT'S OWNER (#733), and an empty stamp from a repository git would not read
+    is said, with the remedy: it was silent."""
+    # hooks off (#182, #384's review): `repo_path` is a job's tree, and a worktree box's tree is a
+    # linked worktree of the shared repo cache, whose hooks and config it shares
+    head, unread = gitowner.read_as_owner(repo_path, ["rev-parse", "HEAD"],
+                                          options=gitpin.HOOKLESS, timeout=15)
+    if unread:
+        _log.warning("knowledge: the map of %s carries no source commit — %s", repo_path, unread)
+    return head.strip()
 
 
 class Fetched(NamedTuple):
@@ -233,14 +231,13 @@ def fetch_bundle(remote_url: str, *, subpath: Path) -> Fetched:
         return Fetched(None)
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-knowledge-"))
     pub = tmp / "pub"
-    rc, out = _git(*gitpin.pinned(["clone", "--no-local", "--depth", "1", "--", remote_url,
-                                   str(pub)]))
+    rc, out = _clone_the_context(remote_url, pub)
     if rc != 0:
-        _log.info("knowledge: could not clone the context repository (%s)", out.strip()[:200])
+        _log.warning("knowledge: could not clone the context repository (%s)", out)
         shutil.rmtree(tmp, ignore_errors=True)
         # THE ONE UNREADABLE. Everything below this line distinguishes shapes of "published
         # nothing"; a clone that did not come back establishes nothing at all about the bundle.
-        return Fetched(None, "the context repository could not be read")
+        return Fetched(None, f"the context repository could not be read: {out}")
     if not current_branch(pub):
         # A context repository with no commits at all — nothing has ever been published, the
         # NORMAL first-run state, not an error.
@@ -254,6 +251,18 @@ def fetch_bundle(remote_url: str, *, subpath: Path) -> Fetched:
         shutil.rmtree(tmp, ignore_errors=True)
         return Fetched(None)
     return Fetched(bundle_dir)
+
+
+def _clone_the_context(remote_url: str, pub: Path) -> tuple[int, str]:
+    """`fetch_bundle`'s one-commit clone: `(code, why)`, `why` git's words cut to a line, or a
+    refusal's cause and remedy whole. A LOCAL CONTEXT REPOSITORY IS SERVED BY ITS OWNER (#733)."""
+    try:
+        with gitowner.upload_pack(remote_url) as served:
+            rc, out = _git(*gitpin.pinned(["clone", "--no-local", "--depth", "1", *served, "--",
+                                           remote_url, str(pub)]))
+    except gitowner.Refused as exc:
+        return 128, _redact(str(exc))
+    return rc, " ".join(out.split())[-300:]
 
 
 def discard_fetched_bundle(bundle_dir: Path | None) -> None:

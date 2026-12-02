@@ -239,18 +239,17 @@ def _source_claim(project) -> str | None:
 
 
 def _head(path) -> str:
-    import subprocess
+    """The commit the checkout is on, read as its owner (#733). No HEAD is survivable; a silent
+    one is not: the HEAD is what staleness is judged against, and without it the corpus looks
+    permanently fresh, which reads as "everything is fine" forever. So a refusal, and a read git
+    fails in a repository, are said with the remedy, and so is a git that cannot be started."""
+    from beeverforge import gitowner
 
-    try:
-        p = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"],
-                           capture_output=True, text=True, timeout=15, check=False)
-        return p.stdout.strip() if p.returncode == 0 else ""
-    except Exception as exc:  # noqa: BLE001 — no HEAD is survivable; a silent one is not
-        # The HEAD is what staleness is judged against. Without it the corpus looks permanently
-        # fresh, which is the failure mode that reads as "everything is fine" forever.
-        log.warning("could not read HEAD of %s (%s) — the corpus cannot be checked for staleness",
-                    path, exc)
-        return ""
+    head, unread = gitowner.read_as_owner(path, ["rev-parse", "HEAD"], timeout=15, unstarted=True)
+    if unread:
+        log.warning("could not read HEAD of %s — the corpus cannot be checked for staleness: %s",
+                    path, unread)
+    return head.strip()
 
 
 def load_product_context(
