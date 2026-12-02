@@ -177,6 +177,22 @@ def test_a_wider_lane_lets_that_many_run(world):
     assert _cut("web", ["2", "3"]) == ["2"]
 
 
+def test_a_card_whose_job_already_runs_takes_no_second_place_in_the_lane(world):
+    """A card stays in TO-DO until its job moves it, and a parked job's card can be dragged back
+    there. Its job is already counted among the running ones, so the card is not waiting: with a
+    lane of two the next card starts beside it. Before, the cut answered the running card, the
+    start skipped it as already started, and a lane of two ran as a lane of one."""
+    world(["beeverforge-web-1"], "2")
+
+    assert _cut("web", ["1", "2", "3"]) == ["2"]
+
+    world(["beeverforge-web-1"], "3")
+    assert _cut("web", ["1", "2", "3"]) == ["2", "3"]
+
+    world(["beeverforge-web-1"], "1")
+    assert _cut("web", ["1", "2"]) == []
+
+
 def test_a_lane_that_holds_cards_back_says_so_in_the_log(world, caplog):
     world(["beeverforge-web-1"], "1")
 
@@ -319,7 +335,18 @@ from tests.test_the_action_layer import (  # noqa: E402
     _FakeBoard,
     _FakeTemporalClient,
     _scan_project,
+    _WorkflowAlreadyStartedError,
 )
+
+
+class _EngineThatStartsNoJobTwice(_FakeTemporalClient):
+    """`_FakeTemporalClient`, and as the engine does it refuses to start a job whose id is among
+    the running ones."""
+
+    async def start_workflow(self, workflow_type, params, *, id, task_queue):  # noqa: A002
+        if id in self._running:
+            raise _WorkflowAlreadyStartedError(id)
+        await super().start_workflow(workflow_type, params, id=id, task_queue=task_queue)
 
 
 @pytest.fixture
@@ -334,10 +361,11 @@ def button(monkeypatch):
     monkeypatch.setattr("beeverforge.factory.resolve_box_image",
                         lambda *_a, **_kw: "beeverforge-python")
 
-    def _set(todo: list[str], running: list[str], lane: str | None, *,
-             floor: int = 3) -> _FakeTemporalClient:
+    def _set(todo: list[str], running: list[str], lane: str | None, *, floor: int = 3,
+             started_since_the_count: tuple[str, ...] = ()) -> _FakeTemporalClient:
         monkeypatch.setattr("beeverforge.runtime.temporal.max_concurrent_jobs", lambda: floor)
-        client = _FakeTemporalClient(running=running)
+        client = _EngineThatStartsNoJobTwice(running=running,
+                                             fail_started=set(started_since_the_count))
         monkeypatch.setattr("beeverforge.adapters.board.build_board",
                             lambda *_a, **_kw: _FakeBoard(todo))
         monkeypatch.setattr("beeverforge.runtime.temporal.view.connect",
@@ -417,6 +445,29 @@ async def test_without_a_lane_the_button_fills_the_floor(button):
     out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
 
     assert out.data["started"] == ["1", "2", "3"]
+
+
+async def test_a_card_whose_job_already_runs_takes_no_second_place_in_the_buttons_lane(button):
+    """#1's job runs and its card is still in TO-DO. The job is counted in the lane of two, so
+    #2 starts beside it. Before, the engine's "already started" for #1 took the lane's last
+    place a second time and nothing started."""
+    client = button(["1", "2", "3"], ["beeverforge-demo-1"], "2")
+
+    out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
+
+    assert out.data["started"] == ["2"] and out.data["skipped"] == ["1", "3"]
+    assert [wf_id for wf_id, _ in client.launched] == ["beeverforge-demo-2"]
+
+
+async def test_a_card_started_since_the_button_counted_still_takes_its_place_in_the_lane(button):
+    """The other side: a job the count did not see (a second press, or the poller's tick, started
+    it a moment ago) is refused by the engine as already started, and that card holds the lane's
+    place. Handing the place to the next card would run two jobs on a lane of one."""
+    client = button(["1", "2"], [], "1", started_since_the_count=("1",))
+
+    out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
+
+    assert out.data["started"] == [] and client.launched == []
 
 
 async def test_the_button_names_the_lane_that_held_the_cards_it_left(button):
