@@ -63,8 +63,11 @@ def test_the_guard_finds_a_fragment_globbed_by_its_issue_number(tmp_path, monkey
     source = tmp_path / "reader.py"
     source.write_text('notes = list((ROOT / "changes").glob("9999.*.md"))\n'
                       'every = list((ROOT / "changes").glob("*.md"))\n'
-                      'other = list((ROOT / "changes").glob("1234.*.md"))\n', encoding="utf-8")
-    assert _fragments_named(source) == ["9999.*.md"]
+                      'other = list((ROOT / "changes").glob("1234.*.md"))\n'
+                      'whole = list(ROOT.glob("changes/9999.*.md"))\n'
+                      'loose = list((ROOT / "changes").glob("9999*.md"))\n'
+                      'any_9 = list((ROOT / "changes").glob("9*.md"))\n', encoding="utf-8")
+    assert _fragments_named(source) == ["9999.*.md", "changes/9999.*.md", "9999*.md"]
 
 
 def test_the_guard_finds_a_fragment_named_as_a_separate_path_component(tmp_path, monkeypatch):
