@@ -704,7 +704,8 @@ def _run_hand_off(tmp_path: Path, bed: the_git_bed.Bed, rebuilt: str
     """The hand-off step's own shell, run as the runner runs it, in a clone of a `main` that holds
     `_MAIN_TABLE`, with `rebuilt` as the artifact the rebuild job uploaded. Returns the run, the
     bare remote it pushes to, and what it wrote to the step summary."""
-    _name, job, step = _hand_off(_workflow(REFRESH))
+    workflow = _workflow(REFRESH)
+    _name, job, step = _hand_off(workflow)
     runner = tmp_path / "runner"
     runner.mkdir()
     config = runner / "gitconfig"
@@ -728,10 +729,17 @@ def _run_hand_off(tmp_path: Path, bed: the_git_bed.Bed, rebuilt: str
     folder.mkdir(parents=True)
     (folder / "shard_durations.json").write_text(rebuilt, encoding="utf-8")
 
+    # AS THE RUNNER STARTS IT. A step that names no `shell:` runs as `bash -e {0}` (the log of run
+    # 45199344687 on main, 2026-11-23: `shell: /usr/bin/bash -e {0}`), so `-u` and `pipefail` are
+    # the step's own to set, here as there.
+    shells = [(scope.get("run") or {}).get("shell")
+              for scope in (workflow.get("defaults") or {}, job.get("defaults") or {})]
+    assert not any([step.get("shell"), *shells]), (
+        "the hand-off names a shell, which this test does not start", step.get("shell"), shells)
     script = runner / "step.sh"
     script.write_text(step["run"], encoding="utf-8")
-    ran = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-                         cwd=tree, env=env, capture_output=True, text=True)
+    ran = subprocess.run(["bash", "-e", str(script)], cwd=tree, env=env, capture_output=True,
+                         text=True)
     summary = runner / "summary.md"
     return ran, remote, summary.read_text(encoding="utf-8") if summary.exists() else ""
 
