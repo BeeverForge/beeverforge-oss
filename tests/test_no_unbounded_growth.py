@@ -279,6 +279,9 @@ _CACHES = {
     ("beeverforge/adapters/agent/registry.py", "NATIVE_REVIEWERS"):
         "one per harness kind — bounded by the HARNESSES table",
     ("beeverforge/ops/impediment.py", "_LAST"): "BoundedDict(256)",
+    # #493's review — the cause of each item the product role could not read, logged once; an
+    # evicted item only logs its cause once more
+    ("beeverforge/product/readable.py", "_LOGGED"): "BoundedDict(512)",
     # #437's review — the ref each impediment was filed under, and one lock per impediment
     ("beeverforge/ops/impediment.py", "_FILED"): "BoundedDict(256)",
     ("beeverforge/ops/impediment.py", "_LOCKS"):

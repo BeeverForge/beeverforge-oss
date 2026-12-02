@@ -2627,11 +2627,19 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
     from beeverforge.product import refresh as knowledge
 
     refreshed = await asyncio.to_thread(knowledge.state, proj)
+    # WHAT THE ROLE CAN READ (#493): its documents, and each declared source's bundle and concepts,
+    # each with its date or None — a product with no concepts is seen on its page, not discovered
+    # when the role answers "no knowledge bundle yet". A context with no checkout here is said.
+    from beeverforge.product import readable
+
+    can_read = await asyncio.to_thread(readable.what_the_role_reads, proj,
+                                       getattr(ctx, "docs_path", None))
     return done(corpus_state(available=bool(available), requirements=len(requirements),
                              promises=len(promises), language=getattr(proj, "language", None)),
                 project=proj.name, available=bool(available),
                 requirements=len(requirements), accepted=len(promises),
                 knowledge=refreshed,
+                readable=can_read,
                 # THE OPERATOR'S LINE IS NOT LOST — it travels for a surface whose reader has a
                 # checkout, and a client-safe sentence that discarded the diagnosis would trade
                 # one bad outcome for nobody able to fix the thing.
