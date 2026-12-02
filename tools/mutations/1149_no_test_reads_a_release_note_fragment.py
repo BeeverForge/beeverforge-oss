@@ -29,17 +29,22 @@ GLOBBED = TEST + "::test_the_guard_finds_a_fragment_globbed_by_its_issue_number"
 
 MUTATIONS = [
     ("THE DEFECT of #889: a glob of one issue's fragment is not seen", TEST,
-     "    if value in names:\n        return True\n    return (",
-     "    if value in names:\n        return True\n    return False and (",
-     GLOBBED),
+     "    return bool(issue) and any(", "    return False and any(", GLOBBED),
 
-    ("every pattern is read as one fragment's, `*.md` included", TEST,
-     "and bool(_ONE_ISSUE.match(value))", "and True", GLOBBED),
+    ("a pattern with its directory is read without it", TEST,
+     "    issue = _ONE_ISSUE.match(value.rsplit(\"/\", 1)[-1])\n",
+     "    issue = _ONE_ISSUE.match(value)\n", GLOBBED),
+
+    ("a pattern with no dot after the issue is not seen", TEST,
+     '(?=[.*?\\[])")', '(?=[.])")', GLOBBED),
+
+    ("a pattern that starts with no fragment's issue is called a reader", TEST,
+     '        name.rsplit("/", 1)[-1].startswith(issue.group(1) + ".")\n',
+     "        True\n", GLOBBED),
 
     ("a pattern of an issue with no fragment is called a reader", TEST,
-     "            and any(fnmatch.fnmatchcase(name, value) for name in names))",
-     "            and True)",
-     GLOBBED),
+     "        and fnmatch.fnmatchcase(name, value) for name in names)",
+     "        and True for name in names)", GLOBBED),
 
     ("the 0.3.0 reader of fragment 528 comes back", "tests/test_the_people_who_may_act_on_a_product_are_set_and_read_by_an_action.py",
      '    assert "product_people_set" in cfg\n',

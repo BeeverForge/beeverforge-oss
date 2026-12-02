@@ -32,18 +32,24 @@ def _docstrings(tree: ast.AST) -> set[int]:
             and isinstance(node.body[0].value, ast.Constant)}
 
 
-#: A pattern that names one issue's fragments: `528.*.md`, not `*.md`.
-_ONE_ISSUE = re.compile(r"^(?:[0-9]+|GHSA-[a-z0-9-]+)\.")
+#: The issue a pattern starts with: `528` in `528.*.md`, `528*.md` and `changes/528.*.md`.
+_ONE_ISSUE = re.compile(r"^([0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})(?=[.*?\[])")
 
 
 def _names(value: str, names: set[str]) -> bool:
     """Whether a string the code evaluates names a fragment of the tree: by its name, or as a
-    pattern that `glob` would match to it (#889)."""
+    `glob` pattern that starts with the issue of a fragment of the tree and matches it, with
+    or without its directory (#889). `9*.md` starts with no fragment's issue, and `*.md` with
+    none at all: neither reads one fragment."""
     value = value.strip()
     if value in names:
         return True
-    return (any(mark in value for mark in "*?[") and bool(_ONE_ISSUE.match(value))
-            and any(fnmatch.fnmatchcase(name, value) for name in names))
+    if not any(mark in value for mark in "*?["):
+        return False
+    issue = _ONE_ISSUE.match(value.rsplit("/", 1)[-1])
+    return bool(issue) and any(
+        name.rsplit("/", 1)[-1].startswith(issue.group(1) + ".")
+        and fnmatch.fnmatchcase(name, value) for name in names)
 
 
 def _fragments_named(path: Path) -> list[str]:
@@ -66,7 +72,8 @@ def test_the_guard_finds_a_fragment_globbed_by_its_issue_number(tmp_path, monkey
                       'other = list((ROOT / "changes").glob("1234.*.md"))\n'
                       'whole = list(ROOT.glob("changes/9999.*.md"))\n'
                       'loose = list((ROOT / "changes").glob("9999*.md"))\n'
-                      'any_9 = list((ROOT / "changes").glob("9*.md"))\n', encoding="utf-8")
+                      'any_9 = list((ROOT / "changes").glob("9*.md"))\n'
+                      'notes = list((ROOT / "changes").glob("9999.*.txt"))\n', encoding="utf-8")
     assert _fragments_named(source) == ["9999.*.md", "changes/9999.*.md", "9999*.md"]
 
 
