@@ -19,7 +19,10 @@ each a row:
   7. the lane sits inside the floor: the scan cuts what the lane let through to the slots free now
      (#614), and a lane that cannot be counted raises instead of letting every card through;
   8. the lane cuts the queue after `pickup_priority` has ordered it (#845), so it keeps the cards
-     the order puts first.
+     the order puts first;
+  9. a card whose job already runs is counted once: it takes no second place in the lane, in the
+     poller's cut or under the button, and a job started since the button counted still takes
+     its place.
 """
 
 TEST = "tests/test_a_project_runs_only_as_many_cards_as_its_lane.py"
@@ -38,27 +41,27 @@ MUTATIONS = [
 
     # 2. whose jobs count
     ("every running job takes this project's lane", ACTIVITIES,
-     "        if parse_job_id(wf.id, known_projects=names)[0] == project_name:\n",
+     "        if name == project_name:\n",
      "        if True:\n"),
     ("a job is read without the registered names (its last hyphen decides)", ACTIVITIES,
-     "        if parse_job_id(wf.id, known_projects=names)[0] == project_name:\n",
-     "        if parse_job_id(wf.id, known_projects=[])[0] == project_name:\n"),
+     "        name, ref = parse_job_id(wf.id, known_projects=names)\n",
+     "        name, ref = parse_job_id(wf.id, known_projects=[])\n"),
 
     # 3. the room
     ("running jobs do not reduce the room", ACTIVITIES,
-     "    room = max(0, lane - running)\n",
+     "    room = max(0, lane - len(running))\n",
      "    room = lane\n"),
     ("the lane is one wider than it says", ACTIVITIES,
-     "    room = max(0, lane - running)\n",
-     "    room = max(0, lane + 1 - running)\n"),
+     "    room = max(0, lane - len(running))\n",
+     "    room = max(0, lane + 1 - len(running))\n"),
     ("the cut takes the last cards, not the first", ACTIVITIES,
-     "    return admitted[:room]\n",
-     "    return admitted[len(admitted) - room:]\n"),
+     "    return waiting[:room]\n",
+     "    return waiting[len(waiting) - room:]\n"),
     ("the lane holds cards back and does not say so in the log", ACTIVITIES,
-     "    if room < len(admitted):\n",
+     "    if room < len(waiting):\n",
      "    if False:\n"),
     ("the lane says it holds cards back when it holds none", ACTIVITIES,
-     "    if room < len(admitted):\n",
+     "    if room < len(waiting):\n",
      "    if True:\n"),
 
     # 4. no lane
@@ -93,11 +96,11 @@ MUTATIONS = [
      "        slots = min(slots, max(0, lane - mine))\n",
      "        pass\n"),
     ("the button counts every running job as this project's", SCAN,
-     "                   if tv.parse_job_id(wf_id, known_projects=names)[0] == proj.name)\n",
-     "                   if True)\n"),
+     "                                        for wf_id in ids) if name == proj.name]\n",
+     "                                        for wf_id in ids) if True]\n"),
     ("the button reads a job without the registered names", SCAN,
-     "                   if tv.parse_job_id(wf_id, known_projects=names)[0] == proj.name)\n",
-     "                   if tv.parse_job_id(wf_id, known_projects=[])[0] == proj.name)\n"),
+     "        theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=names)\n",
+     "        theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=[])\n"),
     ("the button's lane is one wider than it says", SCAN,
      "        slots = min(slots, max(0, lane - mine))\n",
      "        slots = min(slots, max(0, lane + 1 - mine))\n"),
@@ -124,13 +127,15 @@ MUTATIONS = [
     ("a lane that cannot be counted lets every card through", ACTIVITIES,
      "    async for wf in engine_client().list_workflows(\n"
      "            'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'):\n"
-     "        if parse_job_id(wf.id, known_projects=names)[0] == project_name:\n"
-     "            running += 1\n",
+     "        name, ref = parse_job_id(wf.id, known_projects=names)\n"
+     "        if name == project_name:\n"
+     "            running.append(ref)\n",
      "    try:\n"
      "        async for wf in engine_client().list_workflows(\n"
      "                'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'):\n"
-     "            if parse_job_id(wf.id, known_projects=names)[0] == project_name:\n"
-     "                running += 1\n"
+     "            name, ref = parse_job_id(wf.id, known_projects=names)\n"
+     "            if name == project_name:\n"
+     "                running.append(ref)\n"
      "    except Exception:\n"
      "        return admitted\n"),
 
@@ -143,4 +148,16 @@ MUTATIONS = [
      "    admitted = await _within_the_projects_lane(inp.project, admitted)\n"
      "    if priority:\n"
      "        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)\n"),
+
+    # 9. a running card is counted once
+    ("a card whose job already runs takes the lane's next place", ACTIVITIES,
+     "    waiting = [ref for ref in admitted if ref not in running]\n",
+     "    waiting = list(admitted)\n"),
+    ("under the button, a card whose job already runs takes a second place", SCAN,
+     "            if issue in already:\n",
+     "            if False:\n"),
+    ("a job started since the button counted takes no place", SCAN,
+     "                    claimed += 1  # this ticket already holds a slot — don't hand it to "
+     "another\n",
+     "                    pass\n"),
 ]

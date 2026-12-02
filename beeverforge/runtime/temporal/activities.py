@@ -4254,7 +4254,14 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> l
     scan cuts what this returns to the slots free now (`_no_more_than_the_floor_has_free`), and the
     poller starts at most its own count of those. A running job is this project's by
     `view.parse_job_id`, which tries the longest registered name first, so a job of `web-admin` is
-    never `web`'s."""
+    never `web`'s.
+
+    A CARD WHOSE JOB ALREADY RUNS IS NOT WAITING. A card stays in the column until its job moves
+    it, and a parked job's card can be dragged back there. That job is counted among the running
+    ones, so its card is left out of the cut: answered, it took the lane's next place, the start
+    skipped it as already started, and a lane of two ran as a lane of one for as long as the card
+    stayed (review of #479, measured on this function: `web-1` running, `["1", "2"]` waiting, a
+    lane of two, answer `["1"]`)."""
     from beeverforge.runtime.temporal import jobs_per_project
     from beeverforge.runtime.temporal.view import parse_job_id
 
@@ -4262,17 +4269,19 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> l
     if lane <= 0 or not admitted:
         return admitted
     names = [p.name for p in ProjectRegistry().list()]
-    running = 0
+    running: list[str | None] = []  # the refs of this project's running jobs
     async for wf in engine_client().list_workflows(
             'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'):
-        if parse_job_id(wf.id, known_projects=names)[0] == project_name:
-            running += 1
-    room = max(0, lane - running)
-    if room < len(admitted):
+        name, ref = parse_job_id(wf.id, known_projects=names)
+        if name == project_name:
+            running.append(ref)
+    waiting = [ref for ref in admitted if ref not in running]
+    room = max(0, lane - len(running))
+    if room < len(waiting):
         activity.logger.info("BEEVERFORGE_PROJECT_LANE %s: %d of %d running; %d of %d TO-DO "
-                             "card(s) wait their turn", project_name, running, lane,
-                             len(admitted) - room, len(admitted))
-    return admitted[:room]
+                             "card(s) wait their turn", project_name, len(running), lane,
+                             len(waiting) - room, len(waiting))
+    return waiting[:room]
 
 
 async def _prove_an_expired_box(project: str, repo: str, key: str, held: str) -> None:

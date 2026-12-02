@@ -608,12 +608,14 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     # counted as the poller counts them — the longest registered name first, so a job of
     # `web-admin` is never `web`'s.
     lane, mine = jobs_per_project(), 0
+    already: set[str | None] = set()  # with a lane: the refs of this project's running jobs
     if lane > 0:
         from beeverforge.registry import ProjectRegistry
 
         names = [p.name for p in ProjectRegistry().list()]
-        mine = sum(1 for wf_id in ids
-                   if tv.parse_job_id(wf_id, known_projects=names)[0] == proj.name)
+        theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=names)
+                                        for wf_id in ids) if name == proj.name]
+        mine, already = len(theirs), set(theirs)
         slots = min(slots, max(0, lane - mine))
 
     if not todo:
@@ -650,6 +652,13 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     claimed = 0
     try:
         for issue in todo:
+            if issue in already:
+                # ITS JOB RUNS AND IS COUNTED ABOVE, in the lane and in the floor. Asked, the
+                # engine answers "already started" and the card took a second place below: with
+                # a lane of two, that job running and its card still in TO-DO, nothing started.
+                # A job the count did NOT see is still refused by the engine and still claims.
+                skipped.append(issue)
+                continue
             if claimed >= slots:
                 skipped.append(issue)  # deferred — floor full, a later scan/tick picks it up
                 continue
