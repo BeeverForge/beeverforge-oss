@@ -190,6 +190,8 @@ def test_a_front_held_by_a_card_filed_meanwhile_is_named_whole(tmp_path, monkeyp
 
     assert tracker.created == [] and [r.ok for r in results] == [False]
     assert LONG_A in results[0].detail and "#1000077" in results[0].detail, results[0].detail
+    said = _told(results)
+    assert f"Not filed: '{LONG_A}', because" in said and "#1000077" in said, said
 
 
 def test_the_summary_names_120_character_fronts_whole(tmp_path, monkeypatch):

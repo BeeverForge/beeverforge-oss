@@ -102,7 +102,20 @@ def test_a_front_on_one_that_landed_is_filed_as_today(tmp_path, monkeypatch):
 
 def test_the_others_still_go_ahead_and_the_reply_names_every_front_not_opened(tmp_path,
                                                                              monkeypatch):
-    """The reply said the FIRST failure alone; every front not filed is named now (#487)."""
+    """The reply said the FIRST failure alone; the front on it went unnamed behind it. #576 held
+    that front; it is filed waiting now, and named as waiting on the refused one (#487)."""
+    results, tracker, reply = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT)],
+        refused={STORAGE})
+
+    assert tracker.created == [HISTORY, EXPORT]
+    assert reply.startswith("2 de 3 registrados."), reply
+    assert f"Não registrei: '{STORAGE}', porque o critério cita" in reply, reply
+    assert f"Esperando por ela: '{HISTORY}'." in reply, reply
+
+
+def test_every_front_the_review_refuses_is_named_in_the_summary(tmp_path, monkeypatch):
+    """Two fronts not filed, neither on the other: each has its own "not filed" (#487)."""
     results, tracker, reply = _breakdown(
         tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY), _front(EXPORT)],
         refused={STORAGE, HISTORY})
