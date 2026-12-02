@@ -228,6 +228,48 @@ async def test_a_run_whose_only_change_is_the_context_says_it_changed(demo):
     assert "nothing changed" not in out.message, out.message
 
 
+async def test_a_first_proof_of_a_repository_that_declares_everything_is_a_change(
+        demo, monkeypatch):
+    """A repository that already declares its manifest has nothing to propose, and its first
+    onboarding still changes something: the proof this run recorded is what makes it runnable.
+    It is not told that everything was already as an onboarding leaves it. Run again, the proof
+    on record says the same, and that run changed nothing."""
+    proofs = iter([True, False])
+    monkeypatch.setattr(ob, "onboard_source_repo", lambda project, repo, **_kw: SimpleNamespace(
+        repo=repo, ok=True, pr="", existed=False, proof="proven", modules=1, questions=[],
+        manifest_already_there=True, proof_changed=next(proofs),
+        detail=f"{repo} already declares everything — nothing to propose (proof: proven)"))
+
+    with _in_the_shell():
+        first = await actions.perform("onboard", by=_shell(), project="demo", skip_context=True)
+        second = await actions.perform("onboard", by=_shell(), project="demo", skip_context=True)
+
+    (repo,) = first.data["repos"]
+    assert repo["changed"] is True and first.data["changed"] is True, first.data
+    assert "nothing changed" not in first.message, first.message
+    proof = next(s for s in repo["steps"] if s["step"] == "proof")
+    assert proof["state"] == actions.STEP_DONE and proof["recorded"] == "changed", proof
+    assert second.data["changed"] is False and "nothing changed" in second.message, second.data
+    again = next(s for s in second.data["repos"][0]["steps"] if s["step"] == "proof")
+    assert again["state"] == actions.STEP_DONE and again["recorded"] == "same", again
+
+
+async def test_two_runs_are_told_apart_in_the_journal(demo):
+    """The journal of a project holds every onboarding it had, under one id. Each run stamps its
+    events with a `run` of its own, and the answer names it, so a reader takes one run's steps."""
+    with _in_the_shell():
+        first = await actions.perform("onboard", by=_shell(), project="demo", skip_context=True)
+        second = await actions.perform("onboard", by=_shell(), project="demo", skip_context=True)
+
+    assert first.data["run"] and second.data["run"] and first.data["run"] != second.data["run"]
+    runs = [e["data"].get("run") for e in _journal()]
+    assert set(runs) == {first.data["run"], second.data["run"]}, runs
+    for out in (first, second):
+        mine = [e for e in _journal() if e["data"]["run"] == out.data["run"]]
+        assert [e["data"]["step"] for e in mine if e["data"].get("step")] == STEPS, mine
+        assert mine[0]["kind"] == "state" and mine[-1]["message"] == out.message, mine
+
+
 async def test_a_manifest_proposed_and_not_merged_is_said_proposed_on_the_second_run(demo):
     """`already` is a manifest ON THE DEFAULT BRANCH. One this onboarding proposed and nobody has
     merged yet is not there: the second run says it is proposed, in the pull request it names."""
@@ -595,6 +637,7 @@ def test_the_worker_refuses_to_prove_in_its_own_unbounded_box(demo, monkeypatch)
     last = _journal()[-1]
     assert last["kind"] == "error" and last["job_id"] == ob.workflow_id("demo"), last
     assert "Nothing was onboarded." in last["message"], last
+    assert said["run"] and last["data"]["run"] == said["run"], (said, last)
 
 
 def test_the_worker_onboards_in_an_unbounded_box_its_operator_declared_their_own(

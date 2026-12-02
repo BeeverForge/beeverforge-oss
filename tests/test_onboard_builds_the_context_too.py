@@ -265,6 +265,105 @@ def test_a_context_this_run_pushed_is_a_change_and_one_found_open_is_not(tmp_pat
     assert found.ok and found.changed is False, found.detail
 
 
+def _refs(bare: Path) -> str:
+    return subprocess.run(["git", "for-each-ref"], cwd=bare, capture_output=True, text=True,
+                          check=True).stdout
+
+
+def _merged(forge, ctx: Path) -> None:
+    """The review the first run opened merges: the base now holds what its branch held, and the
+    forge answers `merged` for it."""
+    branch = forge.opened[0]["head"]
+    subprocess.run(["git", "update-ref", "refs/heads/main", f"refs/heads/{branch}"], cwd=ctx,
+                   check=True, capture_output=True)
+    forge.pr_for_head = lambda head, repo="": "https://github.com/acme/dsk-context/pull/2"
+    forge.pr_status = lambda *, pr, repo="": "merged"
+
+
+def test_a_context_onboarded_again_after_its_review_merged_changes_nothing_and_opens_nothing(
+        tmp_path, wired, monkeypatch):
+    """The other half of running twice (#237): the first run's review was MERGED, so no review is
+    open for the second to find. A day later the backfill regenerates the same documents from the
+    same sources, and only the time it stamps on them differs: nothing is pushed, nothing is
+    opened, and the run says it changed nothing."""
+    origins, forge, _ = wired
+    origins["acme/api"] = _bare(tmp_path, "api",
+                                seed={"pkg/app.py": "def main():\n    return 1\n"})
+    ctx = origins["acme/dsk-context"] = _bare(tmp_path, "ctx", seed={"README.md": "docs\n"})
+    project = _project("acme/dsk-context")
+
+    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-01T08:00:00Z")
+    first = ob.onboard_product_context(project, sources=["acme/api"])
+    assert first.ok and first.changed is True and len(forge.opened) == 1, first.detail
+    _merged(forge, ctx)
+    stamped = subprocess.run(["git", "grep", "-l", "2031-01-01T08:00:00Z", "main"], cwd=ctx,
+                             capture_output=True, text=True).stdout
+    assert stamped, "the backfill stamps no time on what it writes: this test holds nothing"
+    refs = _refs(ctx)
+
+    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-02T09:30:00Z")
+    second = ob.onboard_product_context(project, sources=["acme/api"])
+
+    assert second.ok and second.changed is False, second.detail
+    assert "nothing new to write" in second.detail, second.detail
+    assert len(forge.opened) == 1, "a second review was opened for a diff of timestamps"
+    assert _refs(ctx) == refs, "the second run pushed to the repository"
+
+
+def test_a_context_whose_source_moved_after_the_merge_is_proposed_again(
+        tmp_path, wired, monkeypatch):
+    """The twin of the test above, and why "only the time differs" is asked of every file: once
+    the source says something new, the second run is a proposal, stamps and all."""
+    origins, forge, _ = wired
+    api = origins["acme/api"] = _bare(tmp_path, "api",
+                                      seed={"pkg/app.py": "def main():\n    return 1\n"})
+    ctx = origins["acme/dsk-context"] = _bare(tmp_path, "ctx", seed={"README.md": "docs\n"})
+    project = _project("acme/dsk-context")
+
+    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-01T08:00:00Z")
+    assert ob.onboard_product_context(project, sources=["acme/api"]).changed is True
+    _merged(forge, ctx)
+    work = tmp_path / "seed-api"
+    (work / "billing").mkdir()
+    (work / "billing" / "invoice.py").write_text("def total(lines):\n    return sum(lines)\n")
+    for args in (["add", "-A"],
+                 ["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "billing"],
+                 ["push", "origin", "main"]):
+        subprocess.run(["git", *args], cwd=work, check=True, capture_output=True)
+    assert api.exists()
+
+    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-02T09:30:00Z")
+    second = ob.onboard_product_context(project, sources=["acme/api"])
+
+    assert second.ok and second.changed is True, second.detail
+    assert len(forge.opened) == 2, "a source that moved was not proposed again"
+    shown = subprocess.run(["git", "grep", "-c", "2031-01-02T09:30:00Z",
+                            forge.opened[1]["head"]], cwd=ctx, capture_output=True, text=True)
+    assert shown.stdout, "the proposal does not carry the time it was generated at"
+
+
+def test_a_context_born_empty_onboarded_again_changes_nothing(tmp_path, wired, monkeypatch):
+    """A repository born empty got the declaration and the backfill as its first commit, on the
+    base. Onboarded again within the same second, the tree is exactly that commit: nothing is
+    committed, pushed or proposed, and the step is not said failed for having nothing to commit."""
+    origins, forge, _ = wired
+    origins["acme/api"] = _bare(tmp_path, "api",
+                                seed={"pkg/app.py": "def main():\n    return 1\n"})
+    ctx = origins["acme/dsk-context"] = _bare(tmp_path, "ctx")
+    project = _project("acme/dsk-context")
+    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-01T08:00:00Z")
+
+    first = ob.onboard_product_context(project, sources=["acme/api"])
+    assert first.ok and first.changed is True, first.detail
+    refs = _refs(ctx)
+
+    second = ob.onboard_product_context(project, sources=["acme/api"])
+
+    assert second.ok and second.changed is False, second.detail
+    assert not forge.opened, "a review was opened for a context that was already there"
+    assert _refs(ctx) == refs, "the second run pushed to the repository"
+
+
 def test_without_a_harness_credential_the_backfill_says_deterministic_and_why(
         tmp_path, wired, monkeypatch):
     """THE BINARY IS PINNED PRESENT, and without that this guard asserts a fact about the machine
