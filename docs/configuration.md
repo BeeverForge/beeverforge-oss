@@ -504,6 +504,7 @@ without re-ranking the board by hand, give the project an ordered list of labels
 
 ```bash
 beeverforge project pickup-priority acme urgent bug    # set: `urgent` first, then `bug`
+beeverforge project pickup-priority acme urgent,bug    # the same list: a comma separates labels
 beeverforge project pickup-priority acme               # show the list in force
 beeverforge project pickup-priority acme --clear       # back to board order
 ```
@@ -524,11 +525,20 @@ How the column is ordered:
   ` urgent ` are the same label. The labels are the board's own: issue labels on GitHub Projects,
   labels on Jira, work item tags on Azure Boards, and the local board's labels. They are read in
   the same query that lists the column (one batch read for the column on Azure Boards, whose
-  column query answers ids only), never once per card. A board an add-on provides that cannot
-  report labels is taken in board order.
+  column query answers ids only), never once per card. On GitHub Projects the first 20 labels of
+  an issue are read, so a listed label past an issue's twentieth does not rank its card. A board
+  an add-on provides that cannot report labels is taken in board order.
 - **A card never goes ahead of a card it waits on.** A card whose `depends_on` names another card
-  in the column is never started before it; the card it waits on rises with it instead. The parts
-  of a split card keep their order, whatever their labels.
+  in the column is never started before it; the card it waits on rises with it instead. While
+  that card cannot start (its repository's box is not proven, for example), the card that waits
+  on it stays in the column with it, and the worker's log names both on a
+  `BEEVERFORGE_PICKUP_WAITS` line. The parts of a split card keep their order, whatever their
+  labels.
+- **This is an order of starting, not a wait for the other card to merge.** Only cards waiting in
+  the column are ordered and held. What keeps the second card back until the first has merged is
+  the floor: with one slot, the default (`BEEVERFORGE_MAX_CONCURRENT_JOBS`), nothing else starts
+  while a job runs or is parked. With more slots both cards can run at the same time, as they can
+  in board order without this setting.
 - **Empty is board order**, exactly as before the setting existed: the poller reads the column the
   way it always did.
 

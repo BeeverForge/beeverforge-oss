@@ -6,7 +6,9 @@ THREE CLAIMS:
      come after every listed one, board order breaks ties, labels match without regard to case,
      and the order is applied in `scan_todo` before the free-slot cut.
   2. **What the cards declare wins.** A card is never put ahead of a card of the column it waits
-     on, and the parts of one split keep their order.
+     on, and the parts of one split keep their order. A card the scan does not start (its
+     repository's box gate holds it) holds the cards that wait on it, down the chain, and the log
+     names the pair.
   3. **The labels come with the column, and only when asked.** Each row answers them in the read
      that lists the column; with the setting empty the queue is read exactly as before.
 """
@@ -24,6 +26,7 @@ JIRA = "beeverforge/adapters/board/jira.py"
 ADO = "beeverforge/adapters/board/azure_devops.py"
 LOCAL = "beeverforge/adapters/board/local.py"
 CATALOG = "beeverforge/actions/catalog.py"
+CLI = "beeverforge/cli.py"
 DOCTOR = "beeverforge/doctor.py"
 
 MUTATIONS = [
@@ -65,6 +68,27 @@ MUTATIONS = [
      "            waits[ref] = [*waits[ref], *earlier]",
      "            waits[ref] = list(waits[ref])"),
 
+    ("a card that waits on a card the box gate holds is started in its place", ACTIVITIES,
+     "    out = [ref for ref in order if ref in chosen and ref not in held]",
+     "    out = [ref for ref in order if ref in chosen]"),
+
+    ("a card the scan did not admit counts as started, so nothing waits for it", ORDER,
+     "        if ref not in chosen:\n            continue\n",
+     ""),
+
+    ("a held card counts as started, so the hold stops at the first card of a chain", ORDER,
+     "        if before is None:\n            starts.add(ref)\n        else:\n"
+     "            held[ref] = before",
+     "        starts.add(ref)\n        if before is not None:\n            held[ref] = before"),
+
+    ("a card is held by a card the order put after it, so a cycle never starts", ORDER,
+     "                       if d in at and at[d] < at[ref] and d not in starts), None)",
+     "                       if d in at and d not in starts), None)"),
+
+    ("a held card is not said in the log", ACTIVITIES,
+     "    for ref, before in held.items():",
+     "    for ref, before in ():"),
+
     # ── 3. the labels come with the column, and only when asked ─────────────────────────────────
     ("the GitHub column query no longer asks for the issue's labels", GITHUB,
      '        issue_labels = " labels(first:20) { nodes { name } }" if labels else ""',
@@ -99,6 +123,10 @@ MUTATIONS = [
     ("the row writes nothing", CATALOG,
      "        changed = ProjectRegistry().set_pickup_priority(found.name, wanted)",
      "        changed = False", SETTING),
+
+    ("the shell verb stores `urgent,bug` as one label", CLI,
+     '    wanted = [part for label in labels or [] for part in label.split(",")]',
+     "    wanted = list(labels or [])", SETTING),
 
     ("a label that is not text is stored", LABELS,
      '        if not isinstance(item, str):\n            raise ValueError(f"{item!r} is not a label '

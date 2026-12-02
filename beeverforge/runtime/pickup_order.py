@@ -15,6 +15,18 @@ parts) is never put ahead of it; the card it waits on rises WITH it instead, so 
 pulls its prerequisite forward rather than being held behind every other card. The parts of one
 split (`[auto-split of #N]`) keep their own order the same way, whatever their labels.
 
+A CARD THAT DOES NOT START HOLDS THE CARDS THAT WAIT ON IT (`held_back`). The order is over the
+whole column, and a scan does not start every card of it: a repository's box gate holds its cards.
+A card that waits on a card held that way stays in the column with it, because started now it
+would have gone before the card it waits on.
+
+WHAT THIS IS NOT: a wait for the other card to FINISH. Only cards waiting in the same column are
+ordered and held; once the card waited on has left the column, nothing here keeps the other back.
+Where it left because its job started, a floor of one slot, the default, starts nothing else until
+that job resolves (ADR-0010: the queue advances only on a clean merge, and a parked job holds the
+floor). On a floor of several slots nothing does, with this setting or without it: both cards can
+run at once, as they can in board order.
+
 Pure functions over what one column read already returned: nothing here reads a board.
 """
 
@@ -24,7 +36,7 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from beeverforge.contracts.labels import label_key, labels_of
 
-__all__ = ["label_key", "labels_of", "ordered", "rank", "said"]
+__all__ = ["held_back", "label_key", "labels_of", "ordered", "rank", "said"]
 
 
 def rank(labels: Iterable[object], priority: Sequence[str]) -> int:
@@ -79,3 +91,30 @@ def ordered(queue: Sequence[tuple[str, Sequence[str]]], priority: Sequence[str],
         taken.add(pick)
         left.remove(pick)
     return out
+
+
+def held_back(order: Sequence[str], admitted: Iterable[str], *,
+              waits_on: Mapping[str, Iterable[str]] | None = None) -> dict[str, str]:
+    """The cards of `admitted` that must not start this scan, each with the card it waits for.
+
+    `order` is the whole column as `ordered` answered it, `admitted` the cards of it the scan
+    would start, and `waits_on` what `ordered` was given. A card is held back when a card it waits
+    on stands AHEAD of it in `order` and does not start: one the scan did not admit, or one held
+    back here, so the hold runs down a chain of waits.
+
+    AHEAD IN `order`, not every card it names: `ordered` takes a cycle of waits in board order, and
+    a card held by a card that comes after it would never start."""
+    at = {ref: i for i, ref in enumerate(order)}
+    chosen = set(admitted)
+    starts: set[str] = set()
+    held: dict[str, str] = {}
+    for ref in order:
+        if ref not in chosen:
+            continue
+        before = next((d for d in (waits_on or {}).get(ref, ())
+                       if d in at and at[d] < at[ref] and d not in starts), None)
+        if before is None:
+            starts.add(ref)
+        else:
+            held[ref] = before
+    return held

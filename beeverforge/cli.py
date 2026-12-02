@@ -311,7 +311,8 @@ def project_set_box_image(
 def project_pickup_priority(
     name: str,
     labels: list[str] = typer.Argument(  # noqa: B008 — typer's own idiom
-        None, help="the labels to pick up first, highest first; none prints the list in force"),
+        None, help="the labels to pick up first, highest first, as separate words or separated "
+                   "by commas; none prints the list in force"),
     clear: bool = typer.Option(False, "--clear", help="take the board's own order again"),
 ) -> None:
     """Which labels this project picks up first, in order — `urgent bug` takes every card
@@ -324,8 +325,10 @@ def project_pickup_priority(
     if clear and labels:
         typer.echo("✗ pass labels or --clear, not both — nothing was changed", err=True)
         raise typer.Exit(2)
-    params: dict[str, object] = {"labels": []} if clear else {"labels": list(labels)} if labels \
-        else {}
+    # A COMMA SEPARATES LABELS HERE AS IN THE ROW'S OWN STRING SPELLING: the shell hands a list,
+    # which the row keeps item by item, so `"urgent,bug"` was stored as one label of that name
+    wanted = [part for label in labels or [] for part in label.split(",")]
+    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}
     _says_the_row(_perform("pickup_priority", project=name, **params), name)
 
 

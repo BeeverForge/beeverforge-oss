@@ -4172,16 +4172,28 @@ def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[
     """`admitted`, ordered by the project's `pickup_priority` (`runtime/pickup_order.py`).
 
     BEFORE THE FREE-SLOT CUT, so the cut keeps the cards the order puts first. ORDERED OVER EVERY
-    OPEN CARD OF THE COLUMN, not only those admitted this tick: a card held by its repository's
-    box gate still holds its place in what the others wait on, so a card that waits on it is not
-    let ahead because the gate held the one it waits for.
+    OPEN CARD OF THE COLUMN, not only those admitted this tick, so a card the scan does not start
+    keeps its place in what the others wait on.
 
     WHAT THE CARDS THEMSELVES DECLARE WINS over a label: a card is never put ahead of a card of
     the column it waits on (`depends_on`), and a split's parts (`[auto-split of #N]`) keep their
     order — the split writes each part's predecessors into its `depends_on`, and parts of one
-    parent are also held in the order they were created, for a part written before it did."""
+    parent are also held in the order they were created, for a part written before it did.
+
+    AND AN ADMITTED CARD THAT WAITS ON A CARD THIS SCAN DOES NOT START IS NOT STARTED EITHER
+    (`pickup_order.held_back`). Ordering alone did not keep that: the filter to the admitted cards
+    dropped a card its repository's box gate held and kept the card that waits on it, which then
+    took the slot. Measured on 2026-12-02 through this activity, before the hold: a column of `7`,
+    `acme/web#9` and `8`, `8` labelled `hotfix` and waiting on `acme/web#9`, the box of `acme/web`
+    unproven, one free slot — the scan answered `8`. The held card stays in the column, and the
+    log names the card it waits for.
+
+    ONLY CARDS OF THIS COLUMN, AND ONLY WHEN THE PROJECT NAMES LABELS. A card whose prerequisite
+    has left the column is not held here. Where it left because its job started, a floor of one
+    slot starts nothing else until that job resolves (ADR-0010); a floor of several slots can
+    start the card that waits while it runs, with or without a `pickup_priority`."""
     from beeverforge.contracts.refs import canonical_ref, ref_sort_key, split_parent_of
-    from beeverforge.runtime.pickup_order import ordered
+    from beeverforge.runtime.pickup_order import held_back, ordered
 
     def key(ref: object) -> str:
         return canonical_ref(ref).upper()
@@ -4204,7 +4216,11 @@ def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[
     order = ordered([(ref, labels_of.get(ref, [])) for ref in open_refs], priority,
                     waits_on=waits)
     chosen = set(admitted)
-    out = [ref for ref in order if ref in chosen]
+    held = held_back(order, admitted, waits_on=waits)
+    for ref, before in held.items():
+        activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: it waits on %s, which "
+                             "is in the pickup column and does not start this scan", ref, before)
+    out = [ref for ref in order if ref in chosen and ref not in held]
     if out != admitted:
         activity.logger.info("BEEVERFORGE_PICKUP_PRIORITY %s → %s (pickup_priority: %s)",
                              admitted, out, ", ".join(priority))
