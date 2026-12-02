@@ -1429,6 +1429,14 @@ def test_a_check_that_fails_is_not_tried_again(rehearsal, tmp_path):
     assert done.returncode != 0 and lost.sleeps() == []
 
 
+def test_the_page_says_what_a_run_tries_again_and_what_it_does_not():
+    page = RELEASING.read_text(encoding="utf-8")
+    assert "**What the network drops is tried again, and nothing else** (#894)" in page
+    assert "15, 30 and 60 seconds apart" in page
+    assert "A step that writes is never run twice" in page
+    assert "A check that fails is an answer and is not tried again" in " ".join(page.split())
+
+
 def test_the_installer_still_ends_the_way_the_rehearsal_reads_it():
     """The rehearsal reads `install.sh` without its last line, which then defines everything and
     runs nothing, and calls the installer's own functions. Both halves of that are the
