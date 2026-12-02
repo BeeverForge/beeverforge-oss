@@ -14,8 +14,11 @@ THE RULE THIS FILE HOLDS:
   2. the page draws a legend of what each status means and allows, from the same table;
   3. the requirements read sends, per requirement, the cards that cite it and how many fronts
      were not filed — counts, never the breakdown's sentences — and the row draws them as one line;
-  4. superseding an accepted requirement keeps that it was agreed, and the head counts that
-     agreement as carried by the live revision awaiting its yes — never as a promise of its own.
+     each front not filed keeps its whole title and its short cause, and the row shows them in a
+     disclosure, so the reason is one click away when the reply that said it is gone;
+  4. superseding an accepted requirement keeps that it was agreed, and the head says that
+     agreement beside the promise count, as waiting to be confirmed again on the live revision —
+     never as a promise: the count and the data both read 0 until somebody accepts the revision.
 """
 
 from __future__ import annotations
@@ -31,7 +34,12 @@ from tests.test_a_refusal_is_not_an_answer import run
 
 ACME = SimpleNamespace(name="acme", language="pt-BR")
 REFUSED = "a frente «Armazenamento» não foi registrada: a revisão recusou o card (sem critério)."
-HELPERS = ("reqStatusRules", "reqFiledLine")
+OUT_OF_TIME = "a frente «Exportação» não foi registrada: o tempo da quebra acabou."
+#: a front's short cause, as the breakdown's summary says it after "because" (#487)
+NO_CRITERION = "falta o critério de aceite"
+NO_TIME = "não deu tempo de revisá-la nesta rodada"
+NO_REASON = "no short reason was recorded"
+HELPERS = ("reqStatusRules", "reqFiledLine", "reqNotFiledWhy")
 ACTS = ("acceptRequirement", "dropRequirement", "breakDownRequirement")
 
 
@@ -99,13 +107,17 @@ def test_cards_are_grouped_by_the_requirement_they_cite():
                _ticket("7", "Todo", "## Objective\n\nnothing cited\n")]
     stages = {"Doing": "in_progress", "Todo": "todo", "Done": "done"}
 
-    got = filed_for(tickets, stages, {66: 2, 9: 1})
+    left = {66: [{"front": "Armazenamento", "why": NO_CRITERION}, {"front": "", "why": ""}],
+            9: [{"front": "Exportação", "why": NO_TIME}]}
+
+    got = filed_for(tickets, stages, left)
 
     assert got == {
         66: {"cards": [{"ref": "#4", "stage": "in_progress", "closed": False},
                        {"ref": "#5", "stage": "todo", "closed": False},
-                       {"ref": "#6", "stage": "done", "closed": True}], "not_filed": 2},
-        9: {"cards": [], "not_filed": 1},
+                       {"ref": "#6", "stage": "done", "closed": True}],
+             "not_filed": 2, "left_out": left[66]},
+        9: {"cards": [], "not_filed": 1, "left_out": left[9]},
     }
 
 
@@ -157,8 +169,9 @@ def test_the_requirements_read_carries_filed_counts_and_no_report_text(ledger, m
     rows = {r["number"]: r for r in out.data["requirements"]}
     assert rows[66]["filed"] == {
         "cards": [{"ref": "#4", "stage": "in_progress", "closed": False},
-                  {"ref": "#5", "stage": "todo", "closed": False}], "not_filed": 1}, rows[66]
-    assert rows[7]["filed"] == {"cards": [], "not_filed": 0}, rows[7]
+                  {"ref": "#5", "stage": "todo", "closed": False}],
+        "not_filed": 1, "left_out": [{"front": "", "why": ""}]}, rows[66]
+    assert rows[7]["filed"] == {"cards": [], "not_filed": 0, "left_out": []}, rows[7]
     assert not any("unfiled" in r for r in rows.values()), rows
     assert "Armazenamento" not in json.dumps(out.data, ensure_ascii=False)
 
@@ -188,8 +201,149 @@ def test_a_board_that_cannot_be_read_costs_the_cards_column_only(ledger, monkeyp
 
     rows = {r["number"]: r for r in out.data["requirements"]}
     assert sorted(rows) == [7, 66]
-    assert rows[66]["filed"] == {"cards": None, "not_filed": 0}, rows[66]
+    assert rows[66]["filed"] == {"cards": None, "not_filed": 0, "left_out": []}, rows[66]
     assert "the board of acme could not be read" in caplog.text
+
+
+def test_a_board_that_cannot_be_read_is_not_an_empty_one_where_fronts_were_left_out(
+        ledger, monkeypatch):
+    """The requirement the ledger knows of got `cards: []` while every other row got `None`: its
+    row read as a requirement with no card, over a board nobody had read."""
+    from beeverforge.product import unfiled
+    from beeverforge.product.authoring import WriteResult
+
+    unfiled.record(ACME, 66, [WriteResult(ok=False, detail=REFUSED)], now="2026-10-11T10:00:00Z")
+
+    def _down(_p, **_k):
+        raise ConnectionError("the tracker is down")
+
+    out = _read(monkeypatch, _down)
+
+    rows = {r["number"]: r for r in out.data["requirements"]}
+    assert rows[66]["filed"]["cards"] is None, rows[66]
+    assert rows[66]["filed"]["not_filed"] == 1, rows[66]
+    assert "the cards could not be read, 1 not filed" in _painted(out.data["requirements"])
+
+
+def test_a_board_that_answers_in_a_sentence_is_logged_by_it_with_no_traceback(
+        ledger, monkeypatch, caplog):
+    """A project that names no tracker is the everyday case of a board that cannot be read: the
+    board answers with its own sentence, and that sentence is the log line — every load of the tab
+    used to write a traceback of an error raised three lines above it."""
+    said = "this deployment does not name a tracker for acme"
+
+    with caplog.at_level(logging.WARNING):
+        out = _read(monkeypatch, lambda _p, **_k: ([], said))
+
+    rows = {r["number"]: r for r in out.data["requirements"]}
+    assert rows[66]["filed"]["cards"] is None, rows[66]
+    told = [r for r in caplog.records if "the board of acme could not be read" in r.getMessage()]
+    assert len(told) == 1 and said in told[0].getMessage(), caplog.text
+    assert told[0].exc_info is None, "the board's own sentence was logged under a traceback"
+
+
+# ── 3b. why a front was not filed: its title and short cause, never the sentence ────────────────
+
+def _left_out_fronts():
+    from beeverforge.product.authoring import WriteResult
+
+    return [WriteResult(ok=True, ref="#40", front="Cadastro"),
+            WriteResult(ok=False, detail=REFUSED, front="Armazenamento", because=NO_CRITERION),
+            WriteResult(ok=False, detail=OUT_OF_TIME, front="Exportação", because=NO_TIME)]
+
+
+def test_a_front_not_filed_keeps_its_title_and_its_short_cause(ledger):
+    from beeverforge.product import unfiled
+
+    unfiled.record(ACME, 66, _left_out_fronts(), now="2026-10-11T10:00:00Z")
+
+    assert unfiled.left_out(ACME) == {66: [{"front": "Armazenamento", "why": NO_CRITERION},
+                                           {"front": "Exportação", "why": NO_TIME}]}
+    # the sentences are kept as they were (#564): the cause rides beside them, not over them
+    assert unfiled.open_fronts(ACME) == {66: [REFUSED, OUT_OF_TIME]}
+
+
+def test_a_front_whose_cause_was_never_kept_is_still_counted(ledger):
+    """A loop written before the cause was kept, and a refusal of the whole breakdown, which names
+    no front: the row still says how many, and says that no short reason was recorded."""
+    from beeverforge.memory.ledger import UNFILED, open_loop
+    from beeverforge.product import unfiled
+    from beeverforge.product.authoring import WriteResult
+
+    ledger.rows.append(open_loop(UNFILED, "7", owner=unfiled.OWNER, ts="2026-10-11T10:00:00Z",
+                                 context={"fronts": json.dumps([REFUSED, OUT_OF_TIME])}))
+    unfiled.record(ACME, 66, [WriteResult(ok=False, detail=REFUSED)], now="2026-10-11T10:00:00Z")
+
+    assert unfiled.left_out(ACME) == {7: [{"front": "", "why": ""}, {"front": "", "why": ""}],
+                                      66: [{"front": "", "why": ""}]}
+
+
+def test_the_read_says_why_each_front_was_not_filed_and_never_in_the_sentence(ledger, monkeypatch):
+    from beeverforge.product import unfiled
+
+    unfiled.record(ACME, 66, _left_out_fronts(), now="2026-10-11T10:00:00Z")
+
+    out = _read(monkeypatch, lambda _p, **_k: ([], ""))
+
+    filed = {r["number"]: r["filed"] for r in out.data["requirements"]}
+    assert filed[66]["left_out"] == [{"front": "Armazenamento", "why": NO_CRITERION},
+                                     {"front": "Exportação", "why": NO_TIME}], filed[66]
+    assert filed[66]["not_filed"] == len(filed[66]["left_out"]) == 2
+    assert filed[7] == {"cards": [], "not_filed": 0, "left_out": []}, filed[7]
+    sent = json.dumps(out.data, ensure_ascii=False)
+    assert "não foi registrada" not in sent, "the breakdown's sentence reached the read"
+
+
+def _row_with(left_out, status="accepted"):
+    return {"number": 66, "title": "req 66", "status": status,
+            "filed": {"cards": [], "not_filed": len(left_out), "left_out": left_out}}
+
+
+def _disclosure(html: str) -> str:
+    assert html.count("<details") == 1, html
+    return html[html.index("<details"):html.index("</details>")]
+
+
+def test_the_row_shows_why_each_front_was_not_filed_in_a_disclosure():
+    html = _painted([_row_with([{"front": "Armazenamento", "why": NO_CRITERION},
+                                {"front": "", "why": ""}])])
+
+    shown = _disclosure(html)
+    assert "<summary>why</summary>" in shown, shown
+    assert f"<b>Armazenamento</b> — {NO_CRITERION}" in shown, shown
+    assert NO_REASON in shown, shown
+    # closed until it is asked for: the row stays one line of counts
+    assert "<details open" not in html and " open>" not in shown, shown
+
+
+def test_a_row_with_no_front_left_out_has_no_disclosure():
+    for filed in ({"cards": [], "not_filed": 0, "left_out": []}, {"cards": [], "not_filed": 0},
+                  None):
+        html = _painted([{"number": 66, "title": "req 66", "status": "accepted", "filed": filed}])
+        assert "<details" not in html, (filed, html)
+
+
+def test_a_cause_reaches_the_row_as_text_never_as_markup():
+    html = _painted([_row_with([{"front": "<img src=x onerror=alert(1)>",
+                                 "why": "<script>alert(2)</script>"}])])
+
+    assert "<img" not in html and "<script" not in html, html
+    assert "&lt;script&gt;alert(2)&lt;/script&gt;" in html, html
+
+
+def test_the_cause_the_read_sends_is_the_cause_the_row_shows(ledger, monkeypatch):
+    """The disclosure's contract crosses from the server to the panel as plain data, like the
+    counts: the read's own rows, painted as they are, name the front and its cause."""
+    from beeverforge.product import unfiled
+
+    unfiled.record(ACME, 66, _left_out_fronts(), now="2026-10-11T10:00:00Z")
+
+    out = _read(monkeypatch, lambda _p, **_k: ([], ""))
+    shown = _disclosure(_painted(out.data["requirements"]))
+
+    assert f"<b>Armazenamento</b> — {NO_CRITERION}" in shown, shown
+    assert f"<b>Exportação</b> — {NO_TIME}" in shown, shown
+    assert "não foi registrada" not in shown, shown
 
 
 def test_the_row_shows_filed_counts_not_the_sentences():
@@ -211,7 +365,22 @@ def test_the_row_shows_filed_counts_not_the_sentences():
     assert "the cards could not be read" in unread and "1 not filed" in unread, unread
 
 
-# ── 4. an agreement superseded by a revision still counts ───────────────────────────────────────
+def test_a_requirement_with_no_card_says_only_what_was_not_filed():
+    """Two fronts left out and nothing on the board read "2 cards: 2 not filed": a count of cards
+    over no card. The total is said when there is a card to count."""
+    html = _painted([{"number": 66, "title": "req 66", "status": "accepted",
+                      "filed": {"cards": [], "not_filed": 2}}])
+
+    assert ">2 not filed — <b>Break down…</b> files what is missing." in html, html
+    assert "2 cards" not in html, html
+
+    one = _painted([{"number": 66, "title": "req 66", "status": "accepted",
+                     "filed": {"cards": [{"ref": "#4", "stage": "todo", "closed": False}],
+                               "not_filed": 2}}])
+    assert "3 cards: #4 queued, 2 not filed" in one, one
+
+
+# ── 4. an agreement superseded by a revision is said beside the count, never in it ──────────────
 
 ACCEPTED_0001 = ("# REQ-0001 — Pacote\n\n- **Status:** accepted\n- **Asked by:** Ana\n"
                  "- **Date:** 2026-12-01\n")
@@ -270,7 +439,14 @@ def test_a_carried_agreement_ends_at_the_live_draft():
     assert [r.number for r in twice.carried_agreements()] == [3]
 
 
-def test_an_agreement_superseded_by_a_renumbered_draft_still_counts(tmp_path, monkeypatch):
+#: the head on the day a renumbered draft replaced the agreed text: no promise, and one agreement
+#: waiting on its revision — the count and the clause say two different things, both true
+HEAD = ("On the product itself: **2** requirements written down, **0** counting as a promise; "
+        "**1** agreement waiting to be confirmed again on its revision.")
+
+
+def test_an_agreement_superseded_by_a_renumbered_draft_is_said_beside_the_count(
+        tmp_path, monkeypatch):
     from beeverforge.actions import catalog
     from beeverforge.actions.base import PRODUCT, Actor
     from beeverforge.product import refresh
@@ -287,14 +463,13 @@ def test_an_agreement_superseded_by_a_renumbered_draft_still_counts(tmp_path, mo
         project="acme", by=Actor(id="ana", display="Ana", via="panel", admin=True,
                                  scopes=frozenset({PRODUCT}))))
 
-    assert "**0** counting as a promise" not in out.message, out.message
-    assert "**1** counting as a promise" in out.message, out.message
-    assert "awaiting" in out.message, out.message
-    assert out.data["accepted"] == 0
+    assert out.message == HEAD
+    # the data agrees with the sentence: the revision is not a promise, and one agreement waits
+    assert (out.data["accepted"], out.data["carried"]) == (0, 1), out.data
 
 
-def test_the_conversation_counts_the_carried_agreement_too(tmp_path, monkeypatch):
-    """The chat's "como estamos?" is the same head said in the conversation: the same count."""
+def test_the_conversation_says_the_carried_agreement_too(tmp_path, monkeypatch):
+    """The chat's "como estamos?" is the same head said in the conversation: the same sentence."""
     from beeverforge.product import engine, followup
     from beeverforge.product.corpus import load_corpus
 
@@ -306,5 +481,32 @@ def test_the_conversation_counts_the_carried_agreement_too(tmp_path, monkeypatch
     reply = engine._run_intent(SimpleNamespace(name="acme", language="en"), "status", {},
                                module=module, lang="en", user="ana", thread="C1", channel="C1")
 
-    assert "**0** counting as a promise" not in reply, reply
-    assert "**1** counting as a promise" in reply and "awaiting" in reply, reply
+    assert reply == HEAD
+
+
+@pytest.mark.parametrize("language,carried,said", [
+    ("en", 1, "**1** counting as a promise; **1** agreement waiting to be confirmed again on its "
+              "revision."),
+    ("en", 2, "**1** counting as a promise; **2** agreements waiting to be confirmed again on "
+              "their revisions."),
+    ("pt-BR", 1, "**1** valendo como promessa; **1** acordo esperando ser confirmado de novo na "
+                 "sua revisão."),
+    ("pt-BR", 2, "**1** valendo como promessa; **2** acordos esperando ser confirmados de novo "
+                 "nas suas revisões."),
+], ids=["en-one", "en-several", "pt-BR-one", "pt-BR-several"])
+def test_a_carried_agreement_is_never_added_to_the_promises(language, carried, said):
+    """A revision awaiting its yes is not a promise (ADR-0019): the factory does not defend it, so
+    the promise count stays what `promises()` is, in both languages and for one or several."""
+    from beeverforge.product.voice import corpus_state
+
+    got = corpus_state(available=True, requirements=4, promises=1, carried=carried,
+                       language=language)
+
+    assert got.endswith(said), got
+
+
+def test_a_corpus_that_carries_no_agreement_reads_as_it_did():
+    from beeverforge.product.voice import corpus_state
+
+    assert corpus_state(available=True, requirements=2, promises=1, language="en") == (
+        "On the product itself: **2** requirements written down, **1** counting as a promise.")

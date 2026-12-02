@@ -13,7 +13,8 @@ THE RULE THIS FILE HOLDS:
   3. the requirements read carries how many there are — a count, never the sentences (#488) — and
      a ledger that cannot be read costs that column only;
   4. the page shows the count on the requirement's row, with the retry, and reloads after a
-     breakdown;
+     breakdown — why each was left out is held by
+     `tests/test_the_requirements_tab_says_what_each_status_allows.py`;
   5. nobody is chased about them: no reader of the product role's loops sees them.
 """
 
@@ -187,7 +188,7 @@ def test_a_ledger_that_cannot_be_read_costs_that_column_only(monkeypatch, caplog
     def _down(_project):
         raise ConnectionError("the sink is down")
 
-    monkeypatch.setattr(unfiled, "open_fronts", _down)
+    monkeypatch.setattr(unfiled, "left_out", _down)
     with caplog.at_level(logging.WARNING):
         assert _read(monkeypatch) == {7: 0, 66: 0}
     assert "could not be read" in caplog.text
@@ -198,7 +199,8 @@ def test_a_ledger_that_cannot_be_read_costs_that_column_only(monkeypatch, caplog
 def _painted(reqs) -> str:
     return run("nodes['#prodReqs']=node();nodes['#prodCount']=node();paintRequirements();"
                "return nodes['#prodReqs'].innerHTML", "paintRequirements", "reqStatusRules",
-               "reqFiledLine", stubs=f"let _prod={{reqs:{json.dumps(reqs)},reqFindings:[]}};")
+               "reqFiledLine", "reqNotFiledWhy",
+               stubs=f"let _prod={{reqs:{json.dumps(reqs)},reqFindings:[]}};")
 
 
 def _row(n=66, status="accepted", left=0):
@@ -209,7 +211,8 @@ def _row(n=66, status="accepted", left=0):
 def test_the_row_says_what_was_not_filed_beside_the_retry():
     html = _painted([_row(left=2)])
 
-    assert "2 cards: 2 not filed — <b>Break down…</b> files what is missing." in html, html
+    # no card on the board to count (#488): the row says what was not filed, and the retry
+    assert ">2 not filed — <b>Break down…</b> files what is missing." in html, html
 
 
 def test_a_row_with_nothing_left_out_says_nothing_of_it():
