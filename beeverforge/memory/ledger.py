@@ -85,11 +85,12 @@ CARD_QUESTION = "card_question"
 #: THE FRONTS A BREAKDOWN DID NOT FILE (#564). A breakdown's reply named the front the vet refused
 #: or the clock cut off, and the reply was a toast: gone in seconds, and with it the only place
 #: the work that does not exist was said. `subject` is the requirement; `context["fronts"]` the
-#: module's sentence for each front not filed, as JSON. Its closing observation is THE
-#: REQUIREMENT'S NEXT BREAKDOWN ENDING, whatever it filed: that one's outcome is the truth now,
-#: and a new loop opens if it too left fronts out (`product/unfiled.py`). Owned by `unfiled.OWNER`,
-#: not by the product role: nobody is chased about it and no agenda lists it — it is shown where
-#: the requirement is shown, beside the retry.
+#: module's sentence for each front not filed, as JSON, and `context["why"]` each one's whole
+#: title and short cause, which is what the requirement's row shows (#488). Its closing
+#: observation is THE REQUIREMENT'S NEXT BREAKDOWN ENDING, whatever it filed: that one's outcome
+#: is the truth now, and a new loop opens if it too left fronts out (`product/unfiled.py`). Owned
+#: by `unfiled.OWNER`, not by the product role: nobody is chased about it and no agenda lists it —
+#: it is shown where the requirement is shown, beside the retry.
 UNFILED = "unfiled"
 KINDS = (REMEDY, FINDING, QUESTION, DELIVERY, ACCEPTANCE, DECISION, CONTEXT, CARD_QUESTION,
          UNFILED)

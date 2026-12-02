@@ -1686,6 +1686,10 @@ def _requirements_views(*responses: dict) -> list[str]:
         + _PANEL_ESC + "\n"
         + _panel_function("loadRequirements") + "\n"
         + _panel_function("paintRequirements") + "\n"
+        # the status table and the filed counts it draws from (#488)
+        + _panel_function("reqStatusRules") + "\n"
+        + _panel_function("reqFiledLine") + "\n"
+        + _panel_function("reqNotFiledWhy") + "\n"
         + "(async () => { const views = [];\n"
         + f"  for (let i = 0; i < {len(responses)}; i++) {{\n"
         + "    await loadRequirements(); paintRequirements();\n"
