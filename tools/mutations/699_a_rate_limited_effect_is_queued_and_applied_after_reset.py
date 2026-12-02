@@ -302,4 +302,44 @@ MUTATIONS = [
      '                            self._changed.add(e["id"])  # kept over the file\'s if the '
      "save fails\n",
      ""),
+
+    # -- cuts the review of #708 at 1b19c23 measured as surviving, each with its guard now --
+    ("the queued line says what the forge said, unredacted "
+     "(test_the_queued_line_redacts_what_the_forge_said)", DEFERRED,
+     "                self._enqueue(key, ref, payload, exc.reset_at, redact(str(exc)))\n",
+     "                self._enqueue(key, ref, payload, exc.reset_at, str(exc))\n"),
+
+    ("a queue file that is not JSON raises out of every tracker built on it "
+     "(test_a_queue_file_that_is_not_json_is_an_empty_queue_said)", DEFERRED,
+     "    except (OSError, ValueError) as exc:\n",
+     "    except OSError as exc:\n"),
+
+    ("an entry whose card record does not answer is applied "
+     "(test_an_entry_the_card_record_cannot_judge_is_dropped_not_applied)", FACTORY,
+     "        moved = record.read(sink, project.name, card).latest_move\n",
+     "        try:\n"
+     "            moved = record.read(sink, project.name, card).latest_move\n"
+     "        except Exception:\n"
+     '            return ""\n'),
+
+    ("a drain that fails raises out of the job "
+     "(test_a_drain_that_fails_never_fails_the_job)", MACHINE,
+     '            log.warning("could not drain the queued tracker effects (%s)", '
+     "str(exc)[:160])\n",
+     "            raise\n"),
+
+    ("the factory tells the queue no home repository "
+     "(test_a_qualified_ref_of_the_products_own_repository_is_the_bare_refs_ticket)", FACTORY,
+     "                            card=card, home=_home_repo(project))\n",
+     '                            card=card, home="")\n'),
+
+    ("the home repository is told apart by its capitals "
+     "(test_a_qualified_ref_of_the_products_own_repository_is_the_bare_refs_ticket)", DEFERRED,
+     "        if not repo or repo.casefold() == self._home.casefold():\n",
+     "        if not repo or repo == self._home:\n"),
+
+    ("the factory gives every tracker one scope, whatever repository it names "
+     "(test_a_runner_leaves_the_entries_queued_for_another_repository_of_the_tracker)", FACTORY,
+     "                            scope=_tracker_scope(project), ",
+     '                            scope="", '),
 ]

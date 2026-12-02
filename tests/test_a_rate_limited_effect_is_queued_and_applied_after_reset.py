@@ -317,10 +317,10 @@ def _no_card_record(monkeypatch, tmp_path):
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "no-registry.json"))
 
 
-def _a_card_runner(tmp_path, monkeypatch, forge, card="#1"):
-    """`build_runner` for `card` of the product `acme`, whose default repository is `acme/api`,
-    on the view the worker builds for it (`card_repo._runner_view`): a card of another repository
-    of the product keeps the product's tracker, which never moves (C-18)."""
+def _a_card_runner(tmp_path, monkeypatch, forge, card="#1", *, tracker_repo="acme/api"):
+    """`build_runner` for `card` of the product `acme`, whose default repository is `acme/api`
+    (or `tracker_repo`), on the view the worker builds for it (`card_repo._runner_view`): a card
+    of another repository of the product keeps the product's tracker, which never moves (C-18)."""
     from beeverforge import factory
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.runtime.card_repo import _runner_view
@@ -331,9 +331,9 @@ def _a_card_runner(tmp_path, monkeypatch, forge, card="#1"):
     monkeypatch.setattr("beeverforge.loader.load_manifest", lambda *a, **k: SimpleNamespace(
         environments={}, post_merge_deploy=None, base_branch="main", setup=[], validation={}))
     product = Project(name="acme", repo_path=str(tmp_path / "acme" / "api"),
-                      tracker=ProviderRef(kind="github", repo="acme/api"))
+                      tracker=ProviderRef(kind="github", repo=tracker_repo))
     view, key = _runner_view(product, card)
-    assert view.tracker.repo == "acme/api"  # the shape production builds
+    assert view.tracker.repo == tracker_repo  # the shape production builds
     return factory.build_runner(view, card, sandbox="worktree", image="", review=False,
                                 repo_key=key)
 
@@ -1062,3 +1062,86 @@ def test_a_limit_met_again_whose_save_failed_is_applied_after_the_new_reset(
         t.flush()
     assert forge.applied == [("comment", "#1", "kept")]
     assert not any("BEEVERFORGE_QUEUED_EFFECT_DROPPED" in r.getMessage() for r in caplog.records)
+
+
+# -- what the review of #708 at 1b19c23 found held by no test: each cut below survived --
+
+def test_the_queued_line_redacts_what_the_forge_said(caplog):
+    forge, clock, t = _tracker()
+
+    def limited(ref, body):
+        raise RateLimited("refused for https://x-access-token:ghs_SECRETVALUE@github.com/acme/api",
+                          reset_at=RESET)
+
+    forge.comment = limited
+    with caplog.at_level(logging.ERROR):
+        t.comment("#1", "words")
+    assert "BEEVERFORGE_EFFECT_QUEUED" in caplog.text
+    assert "ghs_SECRETVALUE" not in caplog.text
+
+
+def test_a_queue_file_that_is_not_json_is_an_empty_queue_said(tmp_path, caplog):
+    path = tmp_path / "queue.json"
+    path.write_text("{not json")
+    with caplog.at_level(logging.ERROR):
+        t = DeferringTracker(_Forge(), clock=_Clock(), path=path)
+    assert t.pending == []
+    assert "BEEVERFORGE_QUEUED_EFFECT_UNREADABLE" in caplog.text
+
+
+def test_an_entry_the_card_record_cannot_judge_is_dropped_not_applied(tmp_path, monkeypatch):
+    from beeverforge.lifecycle import record
+    from beeverforge.observability.query import StoreUnreadable
+
+    forge, clock = _Forge(), _Clock(now=100.0)
+    runner = _a_card_runner(tmp_path, monkeypatch, forge)
+    runner.tracker._clock = clock
+    runner.tracker.set_state("#1", JobState.VALIDATING)
+    monkeypatch.setattr(record, "keyed_sink", lambda: object())
+
+    def unreadable(sink, project, card):
+        raise StoreUnreadable("the store did not answer")
+
+    monkeypatch.setattr(record, "read", unreadable)
+    forge.limited = False
+    clock.now = RESET
+    runner.tracker.flush()
+    assert forge.applied == [] and runner.tracker.pending == []
+
+
+def test_a_drain_that_fails_never_fails_the_job(tmp_path, monkeypatch):
+    runner = _built_runner(tmp_path, monkeypatch, _Forge())
+
+    def broken():
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runner.tracker, "flush", broken)
+    runner._drain_queued_effects("#1", ended=True)
+
+
+def test_a_qualified_ref_of_the_products_own_repository_is_the_bare_refs_ticket(
+        tmp_path, monkeypatch):
+    forge, clock = _Forge(), _Clock()
+    api = _a_card_runner(tmp_path, monkeypatch, forge, "#1")
+    api.tracker._clock = clock
+    api.tracker.comment("#1", "first")
+    forge.limited = False  # the forge would take a write now, but "first" waits for its reset
+    api.tracker.comment("Acme/API#1", "second")  # the same card, qualified, in other capitals
+    assert forge.applied == []
+    assert [e["payload"]["body"] for e in api.tracker.pending] == ["first", "second"]
+
+
+def test_a_runner_leaves_the_entries_queued_for_another_repository_of_the_tracker(
+        tmp_path, monkeypatch):
+    forge, clock = _Forge(), _Clock()
+    was = _a_card_runner(tmp_path, monkeypatch, forge, "#1")
+    was.tracker._clock = clock
+    was.tracker.set_state("#1", JobState.VALIDATING)  # queued for acme/api's issue 1
+    # the product's tracker names another repository since: its issue 1 is another issue
+    now = _a_card_runner(tmp_path, monkeypatch, forge, "#1", tracker_repo="acme/other")
+    now.tracker._clock = clock
+    forge.limited = False
+    clock.now = RESET
+    now.tracker.flush()
+    assert forge.applied == [] and now.tracker.pending == []
+    assert [e["payload"]["state"] for e in was.tracker.pending] == ["validating"]
