@@ -10,7 +10,8 @@ The claims, each held by a test this plan cuts under:
   - a scope of only `project = <key>` declared without either create-side option selects what is
     created, so the doctor says nothing;
   - a scope that does not select what the factory creates FAILS the check, so the verdict is not
-    "OK — can run a ticket"; a scope the doctor cannot read stays a note;
+    "OK — can run a ticket"; a scope the doctor cannot read stays a note, whether or not either
+    create-side option is declared;
   - a tracker whose kind is `Jira` or `JIRA` is checked, as the registry builds it.
 """
 
@@ -46,7 +47,7 @@ MUTATIONS = [
      f"{TEST}::test_a_project_clause_without_a_key_cannot_be_told"),
 
     ("a scope of only the project's own key, with no option, is warned about", DOCTOR,
-     '        if scope_selects(jql, [], "", key):\n            return True, ""\n',
+     '        if bare:\n            return True, ""\n',
      "",
      f"{TEST}::test_the_doctor_says_nothing_when_the_scope_selects_what_is_created"),
 
@@ -56,9 +57,14 @@ MUTATIONS = [
      f"{TEST}::test_a_scope_that_does_not_select_what_is_created_fails_the_doctor"),
 
     ("a scope the doctor cannot read fails the check", DOCTOR,
-     '        return True, (f"the doctor cannot tell whether',
-     '        return False, (f"the doctor cannot tell whether',
+     '        return True, (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} selects "',
+     '        return False, (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} selects "',
      f"{TEST}::test_a_scope_the_doctor_cannot_read_stays_a_note"),
+
+    ("a scope the doctor cannot read, declared with neither option, fails the check", DOCTOR,
+     '            return True, (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} "\n',
+     '            return False, (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} "\n',
+     f"{TEST}::test_a_scope_the_doctor_cannot_read_without_either_option_stays_a_note"),
 
     ("a Jira row spelled Jira or JIRA is not checked", DOCTOR,
      '    if tracker_kind(project) != "jira" or not jql:\n',

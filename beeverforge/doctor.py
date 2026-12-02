@@ -1591,8 +1591,13 @@ def jira_scope_create_line(project) -> tuple[bool, str]:
 def _scope_verdict(jql: str, labels: list[str], component: str, key: str) -> tuple[bool, str]:
     """`jira_scope_create_line`'s comparison of a declared scope with what is created (#810)."""
     if not labels and not component:
-        if scope_selects(jql, [], "", key):
+        bare = scope_selects(jql, [], "", key)
+        if bare:
             return True, ""
+        if bare is None:
+            return True, (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} "
+                          f"selects a ticket created in project {key!r} with no label or "
+                          f"component; check that one such ticket is in the scope")
         return False, ("tracker.options.scope_jql is declared without scope_labels or "
                        "scope_component, so the tickets the factory creates fall outside the "
                        "scope and each retry files them again")

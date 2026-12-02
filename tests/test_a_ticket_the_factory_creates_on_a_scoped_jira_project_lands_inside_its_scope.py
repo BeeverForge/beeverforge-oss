@@ -220,6 +220,21 @@ def test_a_scope_the_doctor_cannot_read_stays_a_note(tmp_path):
     assert doctor.verdict(report, "api").kind == "ok"
 
 
+def test_a_scope_the_doctor_cannot_read_without_either_option_stays_a_note(tmp_path):
+    """Declared with neither create-side option, a scope the doctor cannot read is a note, as it
+    was before #810: only a scope that definitely does not select what is created fails."""
+    project = _project(tmp_path, scope_jql="status = Open")
+    probes = a_fully_pinned_probe_set(
+        jira_scope_create=lambda: doctor.jira_scope_create_line(project))
+
+    report = doctor.diagnose(probes)
+
+    [finding] = [f for f in report.findings if f.check == "jira_scope_create"]
+    assert finding.ok and finding.note and "cannot tell" in finding.message
+    assert "no label or component" in finding.message
+    assert doctor.verdict(report, "api").kind == "ok"
+
+
 @pytest.mark.parametrize("kind", ["Jira", "JIRA"])
 def test_the_doctor_checks_a_jira_tracker_whatever_the_case_of_its_kind(tmp_path, kind):
     """The registry builds a Jira tracker for any case of the kind, so the doctor checks it (#810)."""
