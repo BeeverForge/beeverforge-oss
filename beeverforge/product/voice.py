@@ -2843,12 +2843,11 @@ _BREAKDOWN_SUMMARY = {
 }
 
 
-def _titles_joined(titles: list[str], conjunction: str) -> str:
-    """'A', 'A' and 'B', 'A', 'B' and 'C' — each title whole."""
-    quoted = [f"'{t}'" for t in titles]
-    if len(quoted) < 2:
-        return "".join(quoted)
-    return f"{', '.join(quoted[:-1])} {conjunction} {quoted[-1]}"
+def _joined(items: list[str], conjunction: str) -> str:
+    """A, A and B, A, B and C — each item as the caller wrote it (a quoted title, a ref)."""
+    if len(items) < 2:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} {conjunction} {items[-1]}"
 
 
 def _without_stop(text: object) -> str:
@@ -2873,10 +2872,10 @@ def breakdown_summary(filed: int, total: int, not_filed, language: str | None = 
             out += said("asks" if proposed else "asks_only").format(
                 question=" ".join(question.split()), proposed=_without_stop(proposed))
         if waiting:
-            out += said("waiting").format(titles=_titles_joined(list(waiting), said("and")))
+            out += said("waiting").format(
+                titles=_joined([f"'{t}'" for t in waiting], said("and")))
     if already:
-        out += said("already").format(refs=_refs_joined([ref_label(r) for r in already],
-                                                         said("and")))
+        out += said("already").format(refs=_joined([ref_label(r) for r in already], said("and")))
     return out
 
 
@@ -2897,10 +2896,24 @@ def queue_said(reason: str, *, cards: list | tuple = (), language: str | None = 
 
 
 #: The cards a queue proposal left out because each waits on a front of its breakdown that was
-#: not filed (#487) — one sentence per front waited on, the front named whole.
+#: not filed (#487) — one sentence per front waited on, the front named whole — and the remedy
+#: when that front was filed under another title, so no card on the board carries the one the
+#: mark names (review of PR #867): the person takes the mark out of the card.
 _QUEUE_LEFT_WAITING = {
     "pt-BR": "Deixei de fora {cards}, esperando por '{title}', que ainda não foi registrado.",
     "en": "I left out {cards}, waiting on '{title}', which is not filed yet.",
+}
+_QUEUE_RELEASE_ONE = {
+    "pt-BR": (" Se ele foi registrado com outro título, tire a seção “Waiting on” do card e eu "
+              "volto a oferecê-lo."),
+    "en": (" If it was filed under another title, take the “Waiting on” section out of the card "
+           "and I will offer it again."),
+}
+_QUEUE_RELEASE_MANY = {
+    "pt-BR": (" Se ele foi registrado com outro título, tire a seção “Waiting on” de cada card e "
+              "eu volto a oferecê-los."),
+    "en": (" If it was filed under another title, take the “Waiting on” section out of each card "
+           "and I will offer them again."),
 }
 
 
@@ -2911,15 +2924,9 @@ def queue_left_waiting(waiting: dict, *, language: str | None = None) -> str:
         fronts.setdefault(title, []).append(card)
     conjunction = _pick(_BREAKDOWN_SUMMARY["and"], language)
     return " ".join(_pick(_QUEUE_LEFT_WAITING, language).format(
-        cards=_refs_joined([ref_label(c) for c in cards], conjunction), title=title)
+        cards=_joined([ref_label(c) for c in cards], conjunction), title=title)
+        + _pick(_QUEUE_RELEASE_MANY if len(cards) > 1 else _QUEUE_RELEASE_ONE, language)
         for title, cards in fronts.items())
-
-
-def _refs_joined(refs: list[str], conjunction: str) -> str:
-    """#1, #1 and #2, #1, #2 and #3."""
-    if len(refs) < 2:
-        return "".join(refs)
-    return f"{', '.join(refs[:-1])} {conjunction} {refs[-1]}"
 
 
 #: Why the factory may not be aimed at this text — ONE sentence for the acts that aim it

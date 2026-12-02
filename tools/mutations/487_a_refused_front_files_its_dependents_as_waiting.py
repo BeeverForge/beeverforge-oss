@@ -20,7 +20,8 @@ One row per new check, each aimed at the test that proves it:
      title that carries a closing quote whole;
   7. review of PR #867: a front already on the board is neither recorded as waiting nor counted as
      filed, and is said in its own sentence; the panel's rows carry the front's fields, so the
-     panel says the same summary; a card filed waiting is not ready work.
+     panel says the same summary; a card filed waiting is not ready work; the card left out says
+     how to release it when its front was filed under another title.
 """
 
 TEST = "tests/test_a_refused_front_files_its_dependents_as_waiting.py"
@@ -43,6 +44,7 @@ ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 ON_THE_BOARD = TEST + "::test_a_front_already_on_the_board_is_not_recorded_as_waiting"
 SAID_ALREADY = TEST + "::test_a_front_already_on_the_board_is_said_as_already_there_not_as_filed"
 NOT_READY = TEST + "::test_a_card_filed_waiting_is_not_ready_work"
+RELEASED = TEST + "::test_the_proposal_says_how_to_release_a_card_whose_front_came_back_renamed"
 PANEL = ("tests/test_a_breakdown_says_what_did_not_land_on_every_surface.py"
          "::test_the_acceptance_says_the_same_summary_as_the_conversation")
 
@@ -182,4 +184,8 @@ MUTATIONS = [
      "    out.ready = [n for n in out.ready if n not in held]\n",
      "",
      NOT_READY),
+    ("the card left out says no remedy for a front filed under another title", VOICE,
+     "        + _pick(_QUEUE_RELEASE_MANY if len(cards) > 1 else _QUEUE_RELEASE_ONE, language)\n",
+     "",
+     RELEASED),
 ]

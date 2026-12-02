@@ -370,3 +370,34 @@ def test_a_card_filed_waiting_is_not_ready_work(tmp_path, monkeypatch):
 
     assert state.ready == [], state
     assert not state.wasting_capacity
+
+
+# ── 9. a front filed again under another title releases its cards (review of PR #867) ───────────
+
+RENAMED = "Keep each delivered version"
+
+
+def test_the_proposal_says_how_to_release_a_card_whose_front_came_back_renamed(tmp_path,
+                                                                               monkeypatch):
+    """The refused front is often asked again under another title, so no card on the board ever
+    carries the title the mark names. The sentence leaving the card out says its remedy — take
+    the "Waiting on" section out of the card — and a card without it is offered again."""
+    from beeverforge.product.queue import waiting
+    from beeverforge.product.triage import Ticket
+    from beeverforge.product.voice import queue_left_waiting
+
+    _, tracker, _ = _breakdown(tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1)],
+                               refused={STORAGE})
+    card = Ticket(number="1000001", title=HISTORY, body=tracker.body_of(HISTORY),
+                  column="Backlog")
+    board = [card, Ticket(number="1000002", title=RENAMED, body="b", column="Backlog")]
+
+    left = waiting([card], board)
+    said = queue_left_waiting(left, language="en")
+    assert said == (f"I left out #1000001, waiting on '{STORAGE}', which is not filed yet. If it "
+                    "was filed under another title, take the “Waiting on” section out of the "
+                    "card and I will offer it again."), said
+    assert "“Waiting on”" in queue_left_waiting(left, language="pt-BR")
+
+    unmarked = card.model_copy(update={"body": card.body.split("\n\n## Waiting on")[0]})
+    assert waiting([unmarked], board) == {}
