@@ -1376,8 +1376,11 @@ def waiting_section(waiting_on: str) -> str:
             f"that is not filed yet. Do not start it before that one is.")
 
 
-#: The title a card's `waiting_section` names, read back from the card's body (#487).
-_WAITING_ON = re.compile(r"^## Waiting on[ \t]*\n+This card builds on “([^”]+)”", re.MULTILINE)
+#: The title a card's `waiting_section` names, read back from the card's body (#487). It ends at
+#: the closing quote BEFORE the sentence that follows it, so a title that itself carries ” is read
+#: whole; `waiting_section` writes the title on one line.
+_WAITING_ON = re.compile(r"^## Waiting on[ \t]*\n+This card builds on “([^\n]+?)”, a part of ",
+                         re.MULTILINE)
 
 
 def waiting_on_in(body: str) -> str:

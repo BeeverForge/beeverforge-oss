@@ -1241,6 +1241,21 @@ def _because(result: WriteResult, cause: str) -> WriteResult:
     return replace(result, because=cause)
 
 
+@dataclass(frozen=True)
+class _Filing:
+    """What a breakdown hands `_file_one` for ONE front (#487): who asked, the breakdown's fence,
+    and the whole title of the front not filed that this one waits on (`""` when none). Made anew
+    per front and never changed, so the fence keeps its one job and nothing rides on it between
+    two fronts. A card filed on its own (`_ALONE`) has no actor, no fence and waits on nothing."""
+
+    by: str = ""
+    fence: _Fence | None = None
+    waiting_on: str = ""
+
+
+_ALONE = _Filing()
+
+
 def _as_front(result: WriteResult, fronts, index: int, waits: int | None) -> WriteResult:
     """A breakdown's result, carrying its front's whole title — and, filed waiting, the whole title
     of the front it waits on and that front's position — so the summary never depends on a branch
@@ -3665,9 +3680,10 @@ class ProductModule:
                     breakdown_said("because_out_of_time", language=lang))
             else:
                 waits = _waited_on(draft, filed, root)
-                fence.waiting_on = fronts[waits].title.strip() if waits is not None else ""
+                waiting_on = fronts[waits].title.strip() if waits is not None else ""
                 filed[index] = self._file_one(draft, requirement, tracker, board, vet=vet,
-                                              known_open=known_open, by=actor, fence=fence)
+                                              known_open=known_open,
+                                              filing=_Filing(actor, fence, waiting_on))
                 fence.filed(filed[index])
                 if waits is not None and filed[index].ok:
                     root[index] = waits
@@ -4614,8 +4630,8 @@ class ProductModule:
                           ) + waiting_section(waiting_on)
 
     def _file_one(self, draft, requirement, tracker, board,
-                  *, known_open: set[str] | None = None, vet=None, by: str = "",
-                  fence=None) -> WriteResult:
+                  *, known_open: set[str] | None = None, vet=None,
+                  filing: _Filing = _ALONE) -> WriteResult:
         from beeverforge.product.voice import breakdown_said
 
         lang = getattr(self.project, "language", None)
@@ -4639,17 +4655,16 @@ class ProductModule:
         title = draft.title.strip()
         # A FRONT FILED OUTSIDE ITS REPOSITORY SAYS WHERE IT BELONGS, ON THE CARD (#665), so the
         # queue, the pickup and the pre-flight never run it in this project's repository
-        # A FRONT FILED WAITING ON ONE NOT FILED SAYS SO ON ITS CARD (#487): the fence carries
-        # what the breakdown found this front waits on, the way it carries what it filed
-        body = self._issue_body(draft, requirement, tracker,
-                                waiting_on=getattr(fence, "waiting_on", ""),
+        # A FRONT FILED WAITING ON ONE NOT FILED SAYS SO ON ITS CARD (#487): `filing.waiting_on`
+        # is the whole title of the front not filed that the breakdown found this one waits on
+        body = self._issue_body(draft, requirement, tracker, waiting_on=filing.waiting_on,
                                 belongs_to="" if where else self._home_of(draft))
 
         def _write() -> WriteResult:
             # THE RE-READ AND THE WRITE, UNDER THE PRODUCT'S SEMAPHORE (#563 slice 18d, ADR-0051
             # D7/D8): a card of this requirement filed since the breakdown began holds this front,
             # and nothing here asks a model — the vet above ran before the lock was taken
-            held = fence.before(draft) if fence is not None else None
+            held = filing.fence.before(draft) if filing.fence is not None else None
             if held is not None:
                 return held
             # An existing issue with this title is this operation's own prior result far more often
@@ -4693,7 +4708,7 @@ class ProductModule:
                             "tracker answered no ref for the card it filed", ref)
                 return WriteResult(ok=True, ref=str(ref),
                                    detail=breakdown_said("unplaced_no_ref", language=lang))
-        placed, column = self._filed_through_the_door(str(ref), by=by, tracker=tracker,
+        placed, column = self._filed_through_the_door(str(ref), by=filing.by, tracker=tracker,
                                                       board=board)
         if board is not None and not placed:
             log.warning("BEEVERFORGE_PRODUCT_CARD_NOT_PLACED ref=%s column=%s — the card exists "
@@ -7279,9 +7294,6 @@ class _Fence:
                       else {canonical_ref(t.number) for t in carrying})
         self.own: set[str] = set()
         self.stopped = None
-        #: the whole title of the front not filed that the front filed next waits on (#487), set by
-        #: the breakdown before each front — `""` when it waits on none
-        self.waiting_on = ""
 
     def before(self, draft) -> WriteResult | None:
         """Under the semaphore, just before the write: the held result, or None to file."""

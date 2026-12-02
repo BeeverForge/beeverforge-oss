@@ -297,3 +297,14 @@ def test_the_queue_proposal_offers_no_waiting_front_and_names_it(tmp_path, monke
     _, proposal, _ = mod.propose_queue()
     assert [i.ticket for i in proposal.items] == ["1000001", "1000002", "1000003"], proposal.items
     assert proposal.left_waiting == ""
+
+
+def test_the_waiting_mark_reads_back_a_title_that_carries_a_closing_quote():
+    """A front's title may itself carry ” (a quoted name in the title). The mark reads back the
+    whole title, not the part before that quote, so the queue still knows what the card waits on
+    (#487)."""
+    from beeverforge.product.authoring import waiting_on_in, waiting_section
+
+    title = "Rename the “Draft” column to “In review” on every board"
+    body = "## Objective\n\nSomething." + waiting_section(title)
+    assert waiting_on_in(body) == title

@@ -16,7 +16,8 @@ One row per new check, each aimed at the test that proves it:
      refusal's kind, carried onto the result, and asked in the summary;
   6. #576's concern, kept: the queue proposal leaves out a card filed waiting while the front it
      waits on is not on the board, and names it with what it waits on; and the summary matches a
-     waiting front to the front it waits on by position, never by title.
+     waiting front to the front it waits on by position, never by title; the mark reads back a
+     title that carries a closing quote whole.
 """
 
 TEST = "tests/test_a_refused_front_files_its_dependents_as_waiting.py"
@@ -57,9 +58,8 @@ MUTATIONS = [
      "    if True:\n        return \"\"\n    return (f\"\\n\\n## Waiting on",
      FILED_WAITING),
     ("the breakdown never tells the card what its front waits on", MODULE,
-     "                fence.waiting_on = fronts[waits].title.strip() if waits is not None"
-     " else \"\"\n",
-     '                fence.waiting_on = ""\n',
+     "                waiting_on = fronts[waits].title.strip() if waits is not None else \"\"\n",
+     '                waiting_on = ""\n',
      FILED_WAITING),
 
     # 3. whole titles
@@ -139,4 +139,8 @@ MUTATIONS = [
      "        proposal.left_waiting = said_waiting\n",
      "",
      QUEUE_LEFT),
+    ("the waiting mark stops at the first closing quote inside the title", AUTHORING,
+     'This card builds on “([^\\n]+?)”, a part of ",\n',
+     'This card builds on “([^”]+)”",\n',
+     TEST + "::test_the_waiting_mark_reads_back_a_title_that_carries_a_closing_quote"),
 ]
