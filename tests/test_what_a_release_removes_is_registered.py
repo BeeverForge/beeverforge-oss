@@ -2,7 +2,7 @@
 
 `beeverforge/deprecations.py` is the register: each compatibility path promised "until X" in a
 release note is one entry. This file fails once the package's own version reaches an entry's
-`removed_in`, naming the entry — so the release that is meant to drop it is cut without it.
+`removed_in`, naming the entry — so the release that is meant to drop it ships without it.
 """
 
 from __future__ import annotations

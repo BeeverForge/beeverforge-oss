@@ -191,6 +191,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # No Jira scope that misses what the factory creates (#105, #810), so no `jira_scope_create`
     # line. A test about that line names its own `(ok, sentence)`.
     "jira_scope_create": lambda: (True, ""),
+    # No `pickup_priority`: board order, said on its own green `pickup_priority` line.
+    "pickup_priority": lambda: [],
 }
 
 
