@@ -12,7 +12,7 @@ the remaining count and the never-complete line gone. Rows 12-15 break the confi
 yes on the plan's draft not marking its item written, the agreement and either breakdown not
 moving it. Row 16 links a draft to an item already written, row 17 stages a draft without the
 item it writes, so the yes that reads it back marks nothing, and row 18 says the plan is done while
-items remain.
+items remain. Row 19 leaves a forgotten project's plans behind (`beeverforge project forget`).
 """
 
 TEST = "tests/test_the_role_writes_the_next_item_of_its_plan.py"
@@ -24,6 +24,8 @@ MODULE = "beeverforge/product/module.py"
 ENGINE = "beeverforge/product/engine.py"
 CONFIRM = "beeverforge/product/confirm.py"
 VOICE = "beeverforge/product/voice.py"
+FORGET = "beeverforge/product/forget.py"
+FORGET_TEST = "tests/test_a_project_is_forgotten_in_one_command.py::"
 
 MUTATIONS = [
     # ── the durable record ──
@@ -124,4 +126,10 @@ MUTATIONS = [
      "    if remaining < 0:\n"
      "        return _pick(_PLAN_PROGRESS, language)",
      T + "test_plan_progress_says_done_only_when_nothing_remains"),
+
+    # ── forgetting the project ──
+    ("a forgotten project's plans are left behind", FORGET,
+     '                                    "plans": plans.forget_project(t.project)})\n',
+     '                                    "plans": 0})\n',
+     FORGET_TEST + "test_the_plans_the_role_laid_out_go_with_the_intake_and_another_projects_stay"),
 ]

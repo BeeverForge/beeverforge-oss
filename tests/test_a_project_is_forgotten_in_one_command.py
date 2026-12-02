@@ -589,6 +589,26 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     assert known == forgotten | kept | {PEOPLE}, sorted(known - forgotten - kept - {PEOPLE})
 
 
+def test_the_plans_the_role_laid_out_go_with_the_intake_and_another_projects_stay(remembered):
+    """#485: the plan the role laid out in a conversation is a store of its own (`plans.json`),
+    holding requirement titles drawn from the conversation — forgotten with the intake, read back
+    afresh from disk, and another project's plan left where it is."""
+    from beeverforge.product import plans
+
+    books, shop = remembered["books"], remembered["shop"]
+    plans.record(books, "sala", ["Saldo do mês", "Extrato"], by="ana")
+    plans.record(shop, "sala", ["Carrinho"], by="ana")
+
+    done = _forget("books", "--yes", "--no-backup")
+
+    assert done.exit_code == 0, done.output
+    intake = next(line for line in done.output.splitlines() if line.startswith("✓ intake:"))
+    assert "1 plans" in intake, intake
+    assert plans.current(books, "sala") is None, "a forgotten project's plan was left behind"
+    assert [i.title for i in plans.current(shop, "sala").items] == ["Carrinho"], \
+        "another project's plan went"
+
+
 def test_a_process_that_was_not_restarted_cannot_write_forgotten_cases_back(deployment):
     """The worker that loaded the cases before the forgetting still holds them, and its next save
     merges its bucket into the file — which put every forgotten case back. The store's stamp is

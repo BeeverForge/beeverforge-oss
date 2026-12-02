@@ -365,7 +365,6 @@ def _plan_items(found: re.Match[str] | None) -> list[str]:
             if item]
 
 
-
 def _plan_item(text: str) -> int | None:
     """The item of the recorded plan a `[[ITEM_DO_PLANO: n]]` names — None when there is none."""
     found = _PLAN_ITEM_RE.search(text)

@@ -222,6 +222,26 @@ def advance_requirement(project, number: int, state: str, *, now: float | None =
     _change(project, advanced)
 
 
+def forget_project(project) -> int:
+    """Every plan of `project` forgotten, and how many went (#485, `beeverforge project forget`).
+    RAISES when the store cannot be locked or deleted: "0 plans" from a file nobody could delete
+    reads exactly like a project with none, and its requirement titles came from the
+    conversations a deletion request is about.
+
+    Nothing in any process holds a copy — every read goes to disk — so deleting the file is the
+    whole of forgetting it."""
+    from beeverforge.util.filelock import lock_beside
+
+    path = _path(project)
+    if path is None or not path.is_file():
+        return 0
+    with lock_beside(path).held(timeout=_STORE_WAIT_SECONDS):
+        gone = len(_read(path))
+        path.unlink(missing_ok=True)
+    log.warning("BEEVERFORGE_PRODUCT_PLANS_FORGOTTEN project=%s plans=%d", _name(project), gone)
+    return gone
+
+
 def next_unwritten(plan: Plan | None) -> PlanItem | None:
     """The first item, in plan order, still to write — None when every one is written."""
     return next((i for i in (plan.items if plan else []) if i.state == TO_WRITE), None)
@@ -286,6 +306,7 @@ __all__ = [
     "block",
     "clean_title",
     "current",
+    "forget_project",
     "is_to_write",
     "mark_written",
     "next_unwritten",
