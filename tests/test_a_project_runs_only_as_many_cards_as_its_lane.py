@@ -376,3 +376,34 @@ async def test_without_a_lane_the_button_fills_the_floor(button):
     out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
 
     assert out.data["started"] == ["1", "2", "3"]
+
+
+async def test_the_button_names_the_lane_that_held_the_cards_it_left(button):
+    """#480's own case: an idle floor of three, a lane of one, three cards. The first starts, and
+    the message says what holds the other two — the lane, since the floor had room for them."""
+    button(["1", "2", "3"], [], "1")
+
+    out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
+
+    assert out.data["started"] == ["1"] and out.data["skipped"] == ["2", "3"]
+    assert "2 left in TO-DO" in out.message and "demo's lane of 1" in out.message
+
+
+async def test_the_button_names_no_lane_when_the_floor_held_the_cards_it_left(button):
+    """One slot free on a floor of three, and room in the lane for two: the floor is what left
+    the second card in TO-DO, so the message does not blame the lane."""
+    button(["1", "2", "3"], ["beeverforge-other-1", "beeverforge-other-2"], "2")
+
+    out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
+
+    assert out.data["started"] == ["1"] and out.data["skipped"] == ["2", "3"]
+    assert "2 left in TO-DO" in out.message and "lane" not in out.message
+
+
+async def test_without_a_lane_the_button_names_none(button):
+    button(["1", "2", "3", "4"], [], None)
+
+    out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
+
+    assert out.data["started"] == ["1", "2", "3"] and out.data["skipped"] == ["4"]
+    assert "1 left in TO-DO" in out.message and "lane" not in out.message
