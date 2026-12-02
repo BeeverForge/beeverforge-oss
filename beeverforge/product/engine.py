@@ -1961,6 +1961,26 @@ def _waiting_line(project) -> str:
     return f"\n{line}" if line else ""
 
 
+def _status_answer(project, module, lang: str | None) -> str:
+    """The answer to "como estamos?": the corpus's count, then what she is still waiting on.
+
+    The agreements a revision carries are said here as they are on the panel's head (#488):
+    beside the promise count, never in it."""
+    from beeverforge.product.voice import corpus_state
+
+    ctx = module.context()
+    corpus = getattr(ctx, "corpus", None)
+    if not ctx.available:
+        log.warning("[%s] status asked while the product base is unreadable: %s",
+                    getattr(project, "name", "?"), str(getattr(ctx, "reason", ""))[:200])
+    return corpus_state(
+        available=bool(ctx.available),
+        requirements=len(getattr(corpus, "requirements", []) or []) if corpus else 0,
+        promises=len(corpus.promises()) if corpus else 0,
+        carried=len(getattr(corpus, "carried_agreements", lambda: ())()) if corpus else 0,
+        language=lang) + _waiting_line(project)
+
+
 #: words that carry no identity — a term must not begin or end with one. Portuguese runs on
 #: articles and prepositions, which is why "first six words" produced handles like "a firma usa
 #: Primavera para a": truncated mid-article, unfindable in a glossary, and colliding with every
@@ -2109,18 +2129,7 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
         # and it was the answer this channel gave to "como estamos?", the most-asked question on
         # the surface, every day. The diagnostics still exist and still reach the panel and the log;
         # what changes is who they are written for (ADR-0026).
-        from beeverforge.product.voice import corpus_state
-
-        ctx = module.context()
-        corpus = getattr(ctx, "corpus", None)
-        if not ctx.available:
-            log.warning("[%s] status asked while the product base is unreadable: %s",
-                        getattr(project, "name", "?"), str(getattr(ctx, "reason", ""))[:200])
-        return corpus_state(
-            available=bool(ctx.available),
-            requirements=len(getattr(corpus, "requirements", []) or []) if corpus else 0,
-            promises=len(corpus.promises()) if corpus else 0,
-            language=lang) + _waiting_line(project)
+        return _status_answer(project, module, lang)
 
     if intent == "triage":
         if on_it:

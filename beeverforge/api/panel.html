@@ -732,6 +732,8 @@ body.ps{overflow:hidden}
   color:var(--muted);font-size:var(--t-xs);font-weight:700;text-transform:uppercase;letter-spacing:.06em}
 .pv-folder>summary::-webkit-details-marker{display:none}
 .pv-folder>summary .cnt{margin-left:auto;color:var(--dim)}
+.pv-why>summary{cursor:pointer}
+.pv-why>div{margin-top:2px;overflow-wrap:anywhere}
 .pv-doc{align-items:flex-start;flex-wrap:wrap}
 .pv-doc .grow{min-width:0;flex:1 1 160px}
 .pv-doc b,.pv-doc .sub{overflow-wrap:anywhere;word-break:break-word}
@@ -2357,6 +2359,51 @@ function paintProductHead(){
     :`<div class="row"><div class="grow"><b style="color:var(--txt)">${esc(s.message||"")}</b></div></div>`;
 }
 
+// WHAT EACH STATUS MEANS AND ALLOWS (#488) — ONE TABLE for the row's buttons and the legend under
+// the list, so the two cannot disagree. AN ALLOW-LIST: a status this table does not name (and
+// `superseded`, `dropped`) gets only Ask. Before it, every status but `dropped` and `accepted`
+// drew Accept and Drop, so a superseded text offered to be agreed in place of its replacement.
+function reqStatusRules(){
+  return{
+    proposed:{meaning:"a person asked for it and nobody has agreed it yet",allows:"Accept or Drop",acts:["accept","drop"]},
+    observed:{meaning:"read off the code; nobody has confirmed it",allows:"Accept or Drop",acts:["accept","drop"]},
+    accepted:{meaning:"agreed by a person: the promise the factory defends",allows:"Break down… to file its work",acts:["breakdown"]},
+    superseded:{meaning:"a newer text replaced it",allows:"nothing — read the text that replaced it",acts:[]},
+    dropped:{meaning:"decided against, and nothing replaces it",allows:"nothing",acts:[]},
+  };
+}
+// WHAT WAS FILED FOR A REQUIREMENT, AS COUNTS (#488): the cards citing it, each with where it
+// stands, and how many fronts its last breakdown left out — never the breakdown's sentences,
+// which were told to the conversation that asked for it. `filed.cards` null: the board could not
+// be read, and the row says so rather than "0 cards".
+function reqFiledLine(r){
+  const f=r&&r.filed;if(!f)return"";
+  const left=Number(f.not_filed)||0;
+  const leftWords=left?`${left} not filed`:"";
+  if(!Array.isArray(f.cards))return`the cards could not be read${left?`, ${leftWords}`:""}`;
+  if(!f.cards.length&&!left)return"";
+  // NO CARD TO COUNT: the line is what was not filed — "2 cards: 2 not filed" counted cards over none
+  if(!f.cards.length)return leftWords;
+  const words={backlog:"in backlog",todo:"queued",in_progress:"in progress",in_review:"in review",needs_review:"waiting for review",needs_action:"waiting on a person",done:"done"};
+  const parts=f.cards.map(c=>`${esc(String(c.ref||""))} ${c.closed?"closed":(words[c.stage]||"on the board")}`);
+  if(left)parts.push(leftWords);
+  const total=f.cards.length+left;
+  return`${total} card${total===1?"":"s"}: ${parts.join(", ")}`;
+}
+// WHY EACH FRONT WAS NOT FILED, ONE CLICK AWAY (#488): its whole title and its short cause, the
+// ones the breakdown's summary said — never the breakdown's sentences. A breakdown asked from this
+// page answers in a toast and has no conversation to go back to: with the counts alone the reason
+// was gone in seconds, and the row said only "1 not filed". CLOSED UNTIL ASKED FOR, so the row
+// stays one line of counts. A front the read sends no cause for says so, and is still listed.
+function reqNotFiledWhy(r){
+  const out=r&&r.filed&&Array.isArray(r.filed.left_out)?r.filed.left_out:[];
+  if(!out.length)return"";
+  return`<details class="sub pv-why"><summary>why</summary>${out.map(f=>{
+    const front=String((f&&f.front)||""),why=String((f&&f.why)||"");
+    return`<div>${front?`<b>${esc(front)}</b> — `:""}${why?esc(why):"no short reason was recorded"}</div>`;
+  }).join("")}</details>`;
+}
+
 function paintRequirements(){
   const el=$("#prodReqs");if(!el)return;
   const cnt=$("#prodCount");
@@ -2370,32 +2417,38 @@ function paintRequirements(){
   if(!_prod.reqs.length){
     el.innerHTML=`<div class="empty" style="padding:18px">nothing written yet${findings}</div>`;return;
   }
+  const rules=reqStatusRules();
+  const legend=`<div class="pv-legend" style="margin-top:12px">${Object.entries(rules).map(([st,x])=>
+    `<div class="sub"><b>${esc(st)}</b> — ${esc(x.meaning)}. Allows: ${esc(x.allows)}.</div>`).join("")}</div>`;
   // ACCEPT AND DROP ARE CLICKED, NEVER TYPED. Both rows take a NUMBER, and before this list
   // existed the only instruction possible was "type a number you got from somewhere else" —
   // which is how a client accepts the wrong requirement.
   el.innerHTML=_prod.reqs.map(r=>{
     const st=String(r.status||"");
     const cls=st==="accepted"?"ok":st==="observed"?"warn":"dim";
+    const allowed=(rules[st]&&rules[st].acts)||[];
     // AN ACCEPTED ROW KEEPS ONE ACT (#182): the breakdown, asked for by a person. An acceptance
     // files the work on its own — except for a requirement read off the code, which describes what
     // is already built and rightly gets none. This is the way through when that text was edited
     // into more than the code does, and the retry when an automatic breakdown filed nothing.
     const ask=`<button class="btn sm ghost" data-act="pvAbout" data-n="${esc(r.number)}" title="ask the product role about this requirement">Ask</button>`;
-    const acts=st==="dropped"?ask:ask+(st==="accepted"?
-      `<button class="btn sm plain" data-act="breakDownRequirement" data-n="${esc(r.number)}" title="file the units of work for this requirement onto the board">Break down…</button>`:
-      `<button class="btn sm" data-act="acceptRequirement" data-n="${esc(r.number)}">Accept</button>
-       <button class="btn sm plain" data-act="dropRequirement" data-n="${esc(r.number)}">Drop</button>`);
-    // WHAT THE LAST BREAKDOWN LEFT OUT STAYS HERE (#564), beside the retry: the reply that said it
+    const acts=ask
+      +(allowed.includes("breakdown")?`<button class="btn sm plain" data-act="breakDownRequirement" data-n="${esc(r.number)}" title="file the units of work for this requirement onto the board">Break down…</button>`:"")
+      +(allowed.includes("accept")?`<button class="btn sm" data-act="acceptRequirement" data-n="${esc(r.number)}">Accept</button>`:"")
+      +(allowed.includes("drop")?`<button class="btn sm plain" data-act="dropRequirement" data-n="${esc(r.number)}">Drop</button>`:"");
+    // WHAT WAS FILED STAYS HERE (#564, #488), beside the retry, as counts: the reply that said it
     // was a toast, gone in seconds, and the row looked like everything had been filed.
-    const left=(Array.isArray(r.unfiled)?r.unfiled:[]).filter(Boolean);
-    const notFiled=left.length?`<div class="sub" style="color:var(--warn);margin-top:4px">${left.length===1?"1 front was":`${left.length} fronts were`} not filed by the last breakdown: ${left.map(f=>esc(String(f))).join(" · ")}${st==="accepted"?" — <b>Break down…</b> files what is missing.":""}</div>`:"";
+    const line=reqFiledLine(r);
+    const missing=Number(r.filed&&r.filed.not_filed)||0;
+    const filedLine=(line?`<div class="sub" style="${missing?"color:var(--warn);":""}margin-top:4px">${line}${missing&&allowed.includes("breakdown")?" — <b>Break down…</b> files what is missing.":""}</div>`:"")
+      +reqNotFiledWhy(r);
     return `<div class="row">
-      <span class="tk">${r.number}</span>
+      <span class="tk">${esc(r.number)}</span>
       <div class="grow"><b style="color:var(--txt)">${esc(r.title||r.slug||"")}</b>
-        <div class="sub">${esc(st)}${r.came_from_the_code?" · read from the code":""}${r.asked_by?` · asked by ${esc(r.asked_by)}`:""}${r.date?` · ${esc(r.date)}`:""}</div>${notFiled}</div>
+        <div class="sub">${esc(st)}${r.came_from_the_code?" · read from the code":""}${r.asked_by?` · asked by ${esc(r.asked_by)}`:""}${r.date?` · ${esc(r.date)}`:""}</div>${filedLine}</div>
       <span class="chip ${cls}">${esc(st||"?")}</span>
       <div style="display:flex;gap:8px">${acts}</div></div>`;
-  }).join("")+findings;
+  }).join("")+legend+findings;
 }
 
 // THE PRODUCT'S DOCUMENTS, AS THE REPOSITORY HOLDS THEM (#336): grouped by the folder they sit in —
