@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 
 # the private regexes on purpose: reader and writers must share the ONE pattern object (see the
 # note on `_STATUS_RE` in corpus.py) — a copy here is how the two drifted the first time
@@ -51,6 +51,7 @@ from beeverforge.product.corpus import (
 )
 from beeverforge.product.role import IssueDraft, RequirementDraft
 from beeverforge.product.template import EMPTY, RequirementTemplate, load_template
+from beeverforge.util import utf8
 
 log = logging.getLogger("beeverforge.product")
 
@@ -177,6 +178,21 @@ class WriteResult:
     #: an older worker's dict, which never carried the key, decodes to. Always `""` when `ok`.
     refusal: str = NOT_REFUSED
 
+    #: A BREAKDOWN'S FRONT, SAID IN ONE SUMMARY (#487). `front` is the front's whole title, set on
+    #: every result `file_issues` answers; `because`, for a front not filed, is the short cause in
+    #: the person's language; `waiting_on`, for a front filed in the Backlog, is the whole title
+    #: of the front not filed that it builds on; `question` and `proposed` are the open question a
+    #: refusal asks, and the answer the review proposes for it. All `""` elsewhere, so a row an
+    #: older worker wrote decodes unchanged and is said as before. `waiting_at` is the 1-based
+    #: position, among the breakdown's results, of the front `waiting_on` names — `0` for none —
+    #: so two fronts of one title are never mixed up in the summary.
+    front: str = ""
+    because: str = ""
+    waiting_on: str = ""
+    waiting_at: int = 0
+    question: str = ""
+    proposed: str = ""
+
     def __post_init__(self) -> None:
         # the same shape as `actions.base.refused`'s check: a word outside the vocabulary is a
         # typo at a refusal site, and would otherwise travel as a failure nobody can trace
@@ -185,13 +201,19 @@ class WriteResult:
                 f"unknown refusal {self.refusal!r} — one of {sorted(REFUSALS)}, or empty")
 
 
-def next_number(corpus: Corpus) -> int:
-    """One past the highest number ever used — INCLUDING superseded ones.
+def next_number(corpus: Corpus, retired=()) -> int:
+    """One past the highest number ever used — INCLUDING superseded ones, and every `retired` one.
 
     Reusing a retired number would silently re-point every citation of the old requirement at a new
     and unrelated one, which is the sort of corruption nobody notices until a decision is argued
-    from the wrong document."""
-    return max((r.number for r in corpus.requirements), default=0) + 1
+    from the wrong document.
+
+    THE CORPUS ALONE IS NOT EVERY NUMBER EVER USED (#490): a file removed from the context
+    repository leaves the corpus, and with the highest one gone its number was minted again for a
+    different requirement. `retired` is what else remembers a number — the cards citing it, the
+    ledger's loops, the repository's history (`product.retired`) — gathered by the module
+    (`ProductModule.next_requirement_number`)."""
+    return max((*(r.number for r in corpus.requirements), *retired), default=0) + 1
 
 
 def slugify(title: str, *, limit: int = 48) -> str:
@@ -312,7 +334,8 @@ def render_requirement(
 
 
 def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
-    """One git call, AUTHORED AS THE BOT.
+    """One git call, AUTHORED AS THE BOT. One that reaches a URL carrying the platform's
+    credential (a clone, a push) asks no credential helper (#744).
 
     THE IDENTITY IS CARRIED, NEVER ASSUMED. This module ran `git commit` on the ambient config,
     which is a bet that whoever built the worker image happened to run `git config --global
@@ -331,7 +354,8 @@ def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
     bot = bot_identity()
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
     p = subprocess.run(["git", *ident, *args], cwd=cwd, capture_output=True, text=True,
-                       timeout=_GIT_TIMEOUT, check=False)
+                       timeout=_GIT_TIMEOUT, check=False,
+                       env=gitcredential.forge_env(gitcredential.reached(args)))
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
@@ -1346,6 +1370,32 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
     return "\n".join(parts)
 
 
+def waiting_section(waiting_on: str) -> str:
+    """The section a card of a breakdown ends with when it builds on a front of the same
+    requirement that was not filed (#487) — `""` when it waits on none. Filed in the Backlog, never
+    queued by the breakdown, it says on its face what it waits on, named whole, so nobody starts it
+    on a foundation that is not there."""
+    title = " ".join((waiting_on or "").split())
+    if not title:
+        return ""
+    return (f"\n\n## Waiting on\n\nThis card builds on “{title}”, a part of the same requirement "
+            f"that is not filed yet. Do not start it before that one is.")
+
+
+#: The title a card's `waiting_section` names, read back from the card's body (#487). It ends at
+#: the closing quote BEFORE the sentence that follows it, so a title that itself carries ” is read
+#: whole; `waiting_section` writes the title on one line.
+_WAITING_ON = re.compile(r"^## Waiting on[ \t]*\n+This card builds on “([^\n]+?)”, a part of ",
+                         re.MULTILINE)
+
+
+def waiting_on_in(body: str) -> str:
+    """The whole title of the front a card says it waits on (`waiting_section`) — `""` for a card
+    that waits on none (#487)."""
+    found = _WAITING_ON.search(body or "")
+    return " ".join(found.group(1).split()) if found else ""
+
+
 #: How much of a proposal's diff the sweep reads to see which files it touches. A diff longer than
 #: this is not read whole, so the sweep cannot vouch for it — and leaves it for a person.
 _SWEEP_DIFF_CHARS = 400_000
@@ -1524,6 +1574,40 @@ def land_open_proposals(*, docs_repo: str, forge=None, base: str = "main",
     return landed
 
 
+def _numbered(folder: Path, requirements_dir: str,
+              n: int) -> tuple[Path | None, str | None, str]:
+    """Requirement `n`'s file, found by number prefix, with its text and the decoder's sentence:
+    `(None, None, "")` when there is no such file, `(file, None, sentence)` when its bytes are not
+    UTF-8 text, the file shown as `<requirements_dir>/<name>`."""
+    matches = sorted(folder.glob(f"{n:04d}-*.md")) if folder.is_dir() else []
+    if not matches:
+        return None, None, ""
+    text, unread = utf8.decode(matches[0].read_bytes(),
+                               f"{requirements_dir.strip('/')}/{matches[0].name}")
+    return matches[0], text, unread
+
+
+def unread_requirement(root: Path, requirements_dir: str, n: int) -> str:
+    """Why requirement `n` could not be marked replaced when its file is not UTF-8 — the decoder's
+    sentence, the same `_mark_superseded` logs — and empty otherwise (no such file, or a readable
+    one)."""
+    return _numbered(root / requirements_dir.strip("/"), requirements_dir, n)[2]
+
+
+def _retired(folder: Path, requirements_dir: str, n: int) -> tuple[Path, str] | None:
+    """Requirement `n`'s file and its text, or None, said in the log, when there is no such file
+    or its bytes are not UTF-8 text. NEVER WRITTEN OVER: a file that could not be read is not
+    stamped, and the caller refuses to land half a supersession."""
+    file, text, unread = _numbered(folder, requirements_dir, n)
+    if file is None:
+        log.warning("BEEVERFORGE_PRODUCT_SUPERSEDE_MISSING requirement %04d does not exist", n)
+        return None
+    if text is None:
+        log.warning("BEEVERFORGE_PRODUCT_SUPERSEDE_NOT_UTF8 %s", unread)
+        return None
+    return file, text
+
+
 def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
                      by: int) -> tuple[list[str], list[int]]:
     """Stamp `superseded-by` on each retired requirement — `(paths changed, numbers that FAILED)`.
@@ -1546,13 +1630,11 @@ def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
     failed: list[int] = []
     folder = root / requirements_dir.strip("/")
     for n in numbers or []:
-        matches = sorted(folder.glob(f"{n:04d}-*.md")) if folder.is_dir() else []
-        if not matches:
-            log.warning("BEEVERFORGE_PRODUCT_SUPERSEDE_MISSING requirement %04d does not exist", n)
+        found = _retired(folder, requirements_dir, n)
+        if found is None:
             failed.append(n)
             continue
-        file = matches[0]
-        text = file.read_text(encoding="utf-8")
+        file, text = found
         if re.search(r"superseded[-\s]?by", text, re.IGNORECASE):
             continue
         if _is_dropped(text):
@@ -2238,6 +2320,26 @@ def add_decision_row(text: str, *, day: str, decision: str, who: str,
     return text[:start] + "\n".join([*lines, row]) + "\n" + text[end:], "written"
 
 
+def _requirement_text(target: Path, path: str, *,
+                      missing: WriteResult) -> tuple[str, WriteResult | None]:
+    """The requirement's text, or the writer's refusal: `missing` when there is no file, and the
+    decoder's sentence when its bytes are not UTF-8 text — a file that is then never written over,
+    the person told how to fix it."""
+    if not target.is_file():
+        return "", missing
+    text, unread = utf8.decode(target.read_bytes(), path)
+    if text is None:
+        return "", _unread(path, unread)
+    return text, None
+
+
+def _unread(path: str, sentence: str) -> WriteResult:
+    """A requirement whose bytes are not UTF-8 text, refused with the decoder's `sentence` (the
+    file, the byte, the remedy): a file this module cannot read is a failure, as a status it does
+    not recognise is."""
+    return WriteResult(ok=False, refusal=NOT_REFUSED, ref=path, detail=sentence)
+
+
 def record_decision(*, docs_repo: str, clone_url: str, path: str, number: int,
                     decision: str, decided_by: str, where: str = "", base: str = "main",
                     today: str | None = None,
@@ -2273,10 +2375,10 @@ a conversation that scrolls. The role said it better than anybody: *"if this onl
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
         target = tmp / path
-        if not target.is_file():
-            return WriteResult(ok=False, refusal=NOT_FOUND,
-                               detail=_w(language, "decision_not_found", number=number))
-        text = target.read_text(encoding="utf-8")
+        text, refused = _requirement_text(target, path, missing=WriteResult(
+            ok=False, refusal=NOT_FOUND, detail=_w(language, "decision_not_found", number=number)))
+        if refused:
+            return refused
         updated, outcome = add_decision_row(text, day=day, decision=decision,
                                             who=decided_by, where=where, language=language)
         if outcome == "duplicate":
@@ -2346,10 +2448,10 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
         target = tmp / path
-        if not target.is_file():
-            return WriteResult(ok=False, detail=_w(language, "accept_not_found", number=number),
-                               refusal=NOT_FOUND)
-        text = target.read_text(encoding="utf-8")
+        text, refused = _requirement_text(target, path, missing=WriteResult(
+            ok=False, detail=_w(language, "accept_not_found", number=number), refusal=NOT_FOUND))
+        if refused:
+            return refused
         updated, outcome = _set_status_accepted(text, accepted_by=accepted_by, day=day)
         if outcome == "already":
             return WriteResult(ok=True, ref=path, existed=True,
@@ -2427,10 +2529,10 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
             return WriteResult(ok=False, refusal=NOT_REFUSED,
                                detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
         target = tmp / path
-        if not target.is_file():
-            return WriteResult(ok=False, refusal=NOT_FOUND,
-                               detail=_w(language, "drop_not_found", number=number))
-        text = target.read_text(encoding="utf-8")
+        text, refused = _requirement_text(target, path, missing=WriteResult(
+            ok=False, refusal=NOT_FOUND, detail=_w(language, "drop_not_found", number=number)))
+        if refused:
+            return refused
         updated, outcome = _set_status_dropped(text, dropped_by=dropped_by, day=day, reason=reason)
         if outcome == "already":
             return WriteResult(ok=True, ref=path, existed=True,

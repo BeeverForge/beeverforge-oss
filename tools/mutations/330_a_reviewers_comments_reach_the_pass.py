@@ -23,8 +23,9 @@ REG = "beeverforge/adapters/forge/registry.py"
 
 MUTATIONS = [
     ("THE GAP: the job drops `address`, and the answer reports success and does nothing", WF,
-     '        if answer in ("merge", "adjust", "address", "discard", "review"):',
-     '        if answer in ("merge", "adjust", "discard", "review"):'),
+     # RE-PINNED (#746): the handler's test moved into `JobWorkflow._hears`.
+     '            return answer in ("merge", "adjust", "address", "discard", "review")',
+     '            return answer in ("merge", "adjust", "discard", "review")'),
 
     ("the job sends an empty instruction instead of asking for the comments", WF,
      # re-pinned 2026-10-04: the input also carries which change of the card it is (#448)

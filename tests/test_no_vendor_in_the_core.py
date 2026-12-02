@@ -329,6 +329,7 @@ def test_a_click_on_a_chat_add_on_is_authorised_as_the_person_it_names(monkeypat
     assert speaker.is_guest(asked[1]["user"])
 
 
+@pytest.mark.whole_tree
 def test_nothing_the_core_writes_wears_a_vendor_mention():
     """`asked_by`, `accepted_by`, a closing note, the admins named under a proposal: they named
     the person in one chat vendor's mention syntax, which #279 noted. No string the core BUILDS
@@ -369,7 +370,8 @@ def test_a_draft_records_who_asked_as_the_person(table, ledger):
     try:
         engine.turn(project, Message(project="books", conversation="person:bia", speaker=BIA,
                                      text=REQUEST, mentions_role=True), module=module)
-        _key, staged = staging.find_waiting("person:bia", "person:bia", person=BIA)
+        _key, staged = staging.find_waiting("person:bia", "person:bia", project=project,
+                                            person=BIA)
     finally:
         staging._PENDING.clear()
     assert staged is not None and staged["asked_by"] == BIA and staged["requester"] == BIA

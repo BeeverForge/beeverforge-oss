@@ -342,6 +342,36 @@
       "title": "ChannelMessage",
       "type": "object"
     },
+    "ConfirmationOptions": {
+      "additionalProperties": true,
+      "description": "A proposal's confirmation, including the sentence for an answer typed without buttons.",
+      "properties": {
+        "token": {
+          "title": "Token",
+          "type": "string"
+        },
+        "approve": {
+          "title": "Approve",
+          "type": "string"
+        },
+        "reject": {
+          "title": "Reject",
+          "type": "string"
+        },
+        "typed": {
+          "title": "Typed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "token",
+        "approve",
+        "reject",
+        "typed"
+      ],
+      "title": "ConfirmationOptions",
+      "type": "object"
+    },
     "EarlierData": {
       "additionalProperties": true,
       "description": "The page of turns before the one shown, as the page asked.",
@@ -504,7 +534,7 @@
     },
     "EngineJob": {
       "additionalProperties": true,
-      "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).",
+      "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about.",
       "properties": {
         "workflow_id": {
           "anyOf": [
@@ -626,6 +656,33 @@
           ],
           "default": null,
           "title": "Wedged"
+        },
+        "need": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Need"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Option"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Options"
         }
       },
       "title": "EngineJob",
@@ -1402,7 +1459,7 @@
     },
     "ProjectRow": {
       "additionalProperties": true,
-      "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nand its box's verdict (`box_prove.health`). `board` is the tracker's board option as the\nregistry holds it, a number or a name.",
+      "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number\nor a name.",
       "properties": {
         "name": {
           "anyOf": [
@@ -1503,6 +1560,21 @@
           ],
           "default": null,
           "title": "Box"
+        },
+        "pickup_priority": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pickup Priority"
         }
       },
       "title": "ProjectRow",
@@ -1592,7 +1664,7 @@
     },
     "ReplyData": {
       "additionalProperties": true,
-      "description": "The role answered. `options` are the choices it offers, `null` when it offers none.",
+      "description": "The role answered. `options` is its proposal's confirmation, or `null` without one.",
       "properties": {
         "seq": {
           "title": "Seq",
@@ -1617,14 +1689,12 @@
         "options": {
           "anyOf": [
             {
-              "items": {},
-              "type": "array"
+              "$ref": "#/$defs/ConfirmationOptions"
             },
             {
               "type": "null"
             }
-          ],
-          "title": "Options"
+          ]
         },
         "final": {
           "title": "Final",

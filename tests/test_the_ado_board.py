@@ -102,11 +102,14 @@ class _World:
 
     def __init__(self, *, columns=COLUMNS, boards=BOARDS, project=PROJECT, fields=TEAM_FIELDS,
                  by_column=None, everything=(), cards=None, fail=(), patch=None,
-                 areas_of=None):
+                 areas_of=None, tags_of=None):
         self.calls: list[_Call] = []
         self.columns, self.boards, self.project, self.fields = columns, boards, project, fields
         self.by_column = by_column or {}
         self.areas_of = areas_of or {}
+        #: `System.Tags` per id, as Azure DevOps stores it: ONE `; `-separated string, and no field
+        #: at all on an item with no tags
+        self.tags_of = tags_of or {}
         self.everything = everything
         self.cards = cards or {}
         self.fail = dict(fail)
@@ -153,10 +156,15 @@ class _World:
             # "the board accepts what it mints" then proved it about `'3'`, the one shape that
             # never had the bug. Found by mutating the fix and watching that test stay green.
             ids = [i for i in str((call.params or {}).get("ids", "")).split(",") if i]
+            asked = str((call.params or {}).get("fields", "")).split(",")
             return {"count": len(ids),
                     "value": [{"id": int(i),
                                "fields": {"System.Id": int(i),
-                                          "System.AreaPath": self.areas_of.get(i, "")}}
+                                          **({"System.AreaPath": self.areas_of.get(i, "")}
+                                             if "System.AreaPath" in asked else {}),
+                                          **({"System.Tags": self.tags_of[i]}
+                                             if "System.Tags" in asked and self.tags_of.get(i)
+                                             else {})}}
                               for i in ids]}
         if call.path.startswith("wit/workitems/"):
             number = int(call.path.rsplit("/", 1)[-1])
@@ -276,6 +284,7 @@ def test_a_columns_map_that_will_not_parse_is_LOUD_and_falls_back(caplog):
     assert "not a JSON object" in caplog.text
 
 
+@pytest.mark.whole_tree
 def test_nothing_outside_the_factory_names_this_vendors_board():
     """The same rule the GitHub board is held to: a caller that constructs a vendor board by name
     is a caller a second deployment has to edit."""

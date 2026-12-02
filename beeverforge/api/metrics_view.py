@@ -256,6 +256,46 @@ def _delta(arms: dict) -> dict | None:
 DASHBOARD_KINDS = ("agent_run", "job", _CARD_TRANSITION)
 
 
+BOARD, PRODUCT = "board", "product"
+
+
+def run_kind(run: dict, jobs: dict) -> str:
+    """Whether an `agent_run` is BOARD work or the PRODUCT role's (#605) — the one place that
+    decides, read by the server's totals and sent on every run for the panel's re-aggregation.
+
+    A ticket that ran as a job (`jobs` holds its `job` record) is board work, whatever its passes
+    are called. Otherwise a run is the product role's when its role is (`product_answer`,
+    `product_draft`, …) or its ticket is one of the pseudo-tickets that role records under
+    (`_product_answer_`, …); anything else is a real card's pass."""
+    if str(run.get("ticket")) in jobs:
+        return BOARD
+    if (str(run.get("role") or "").startswith("product")
+            or str(run.get("ticket") or "").startswith("_product")):
+        return PRODUCT
+    return BOARD
+
+
+def _product_section(calls: list[dict]) -> dict:
+    """The product role's calls, apart from the board's: their count by kind, cost, tokens and the
+    average cost of a call. Empty (`calls` 0) for a project whose product role never ran."""
+    by_kind: dict[str, dict] = {}
+    for r in calls:
+        kind = str(r.get("role") or str(r.get("ticket") or "").strip("_") or "unknown")
+        k = by_kind.setdefault(kind, {"calls": 0, "cost_usd": 0.0, "tokens": 0})
+        k["calls"] += 1
+        k["cost_usd"] += r.get("cost_usd") or 0.0
+        k["tokens"] += int(r.get("input_tokens") or 0) + int(r.get("output_tokens") or 0)
+    cost = sum(k["cost_usd"] for k in by_kind.values())
+    return {
+        "calls": len(calls),
+        "by_kind": {k: {**v, "cost_usd": round(v["cost_usd"], 4)}
+                    for k, v in sorted(by_kind.items())},
+        "cost_usd": round(cost, 4),
+        "tokens": sum(k["tokens"] for k in by_kind.values()),
+        "avg_cost_per_call": round(cost / len(calls), 4) if calls else 0.0,
+    }
+
+
 def dashboard(records: list[dict], project: str | None = None) -> dict:
     """The panel's dashboard payload. `projects` lists every key holding a row of a kind the
     dashboard reads (`DASHBOARD_KINDS`, for the selector); everything else is scoped to `project`
@@ -269,7 +309,14 @@ def dashboard(records: list[dict], project: str | None = None) -> dict:
 
     scoped = [r for r in records if str(r.get("pk") or r.get("project") or "") == project]
     runs = [r for r in scoped if r.get("kind") == "agent_run"]
-    jobs = {str(r.get("ticket")): r for r in scoped if r.get("kind") == "job"}
+    # THE ENDING ROW (#609) is the job's last word, not an attempt: it carries no wall clock, and
+    # taken as the ticket's `job` it would blank the attempt's
+    jobs = {str(r.get("ticket")): r for r in scoped
+            if r.get("kind") == "job" and not (r.get("extra") or {}).get("ending")}
+
+    kinds = [run_kind(r, jobs) for r in runs]
+    board_runs = [r for r, k in zip(runs, kinds, strict=True) if k == BOARD]
+    product_runs = [r for r, k in zip(runs, kinds, strict=True) if k == PRODUCT]
 
     def _sum_by(key: str) -> dict:
         out: dict[str, float] = defaultdict(float)
@@ -289,7 +336,7 @@ def dashboard(records: list[dict], project: str | None = None) -> dict:
                                                 "in_tok": 0, "out_tok": 0,
                                                 "calls": 0, "repeats": 0, "refused": 0,
                                                 "read": 0})
-    for r in runs:
+    for r in board_runs:
         tk = str(r.get("ticket"))
         p = per[tk]
         p["cost"] += r.get("cost_usd") or 0.0
@@ -338,12 +385,14 @@ def dashboard(records: list[dict], project: str | None = None) -> dict:
     tasks.sort(key=lambda t: (t["date"], t["ticket"]), reverse=True)
 
     total_cost = round(sum((r.get("cost_usd") or 0.0) for r in runs), 4)
+    board_cost = round(sum((r.get("cost_usd") or 0.0) for r in board_runs), 4)
+    product = _product_section(product_runs)
     walls = [j.get("wall_s") for j in jobs.values() if j.get("wall_s")]
     n = len(per) or len(jobs)
     # raw per-invocation rows so the panel can filter + re-aggregate client-side (instant, no
     # round-trip per filter change). Small (dozens/day).
     runs_out = [{
-        "ticket": str(r.get("ticket")), "ts": str(r.get("ts") or ""),
+        "ticket": str(r.get("ticket")), "kind": kind, "ts": str(r.get("ts") or ""),
         "date": str(r.get("ts") or "")[:10], "role": str(r.get("role") or ""),
         "model": str(r.get("model") or ""), "harness": str(r.get("harness") or ""),
         "cost_usd": round(r.get("cost_usd") or 0.0, 4), "turns": int(r.get("num_turns") or 0),
@@ -355,7 +404,7 @@ def dashboard(records: list[dict], project: str | None = None) -> dict:
         "repeated_calls": _opt_int(r.get("repeated_calls")),
         "refused_calls": _opt_int(r.get("refused_calls")),
         "turns_to_first_edit": _opt_int(r.get("turns_to_first_edit")),
-    } for r in runs]
+    } for r, kind in zip(runs, kinds, strict=True)]
     return {
         "projects": projects,
         "project": project,
@@ -366,15 +415,27 @@ def dashboard(records: list[dict], project: str | None = None) -> dict:
         "by_harness": _sum_by("harness"),
         "by_role": _sum_by("role"),
         "tasks": tasks,
+        "product": product,
         "totals": {
             "cost_usd": total_cost,
+            "board_cost_usd": board_cost,
+            "product_cost_usd": product["cost_usd"],
             "tokens": sum(t["tokens"] for t in tasks),
             "tasks": n,
-            "avg_cost_per_task": round(total_cost / n, 4) if n else 0.0,
+            "avg_cost_per_task": round(board_cost / n, 4) if n else 0.0,
             "avg_wall_s": round(sum(walls) / len(walls), 1) if walls else 0.0,
             "agent_runs": len(runs),
         },
     }
+
+
+def product_labels(language: str | None) -> dict:
+    """The product section's headings, in the project's language (`voice.AUTONOMY`'s `label.*`)."""
+    from beeverforge.techlead import voice
+
+    keys = ("board", "product", "product_calls", "product_kind", "product_cost",
+            "product_tokens", "product_avg")
+    return {k: voice.say(voice.AUTONOMY, f"label.{k}", language) for k in keys}
 
 
 def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
@@ -401,6 +462,7 @@ def cost_dashboard(project: str | None = None, table_name: str | None = None, *,
     payload = dashboard(records, project=project)
     chosen = payload["project"]
     language = language_of(chosen) if (language_of is not None and chosen) else None
+    payload["product"]["said"] = {"labels": product_labels(language)}
     payload["autonomy"] = (unread(chosen, failed, language=language) if failed is not None
                            else autonomy(records, chosen, language=language))
     return payload

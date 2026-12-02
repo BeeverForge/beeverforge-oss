@@ -21,11 +21,11 @@ _TEMPORAL_TEST = "tests/test_temporal_workflow.py"
 _FIRST_HOUR_TEST = "tests/test_the_first_hour_fails_by_name.py"
 
 _FORGE_PROVIDER_OLD = (
-    "                          token_provider=(None if forge_token_for(project)\n"
+    "                                          if forge_tok\n"
     "                                          else deployment_forge_provider(project))),\n"
     "        # WHICH harness writes the code is config, not an import (agent/registry.py)\n")
 _FORGE_PROVIDER_NEW = (
-    "                          token_provider=(None if forge_token_for(project)\n"
+    "                                          if forge_tok\n"
     "                                          else _bot_token_provider())),\n"
     "        # WHICH harness writes the code is config, not an import (agent/registry.py)\n")
 
@@ -86,7 +86,10 @@ MUTATIONS = [
      "    if budget is None or budget == NOT_REPORTED:\n"),
     ("the doctor asks one vendor by name again, with the project's tracker credential",
      "beeverforge/doctor.py",
-     "            return build_tracker(project, token_provider=_board_credential(project)).budget()\n",
+     # RE-PINNED (#737): the budget probe passes the project's tracker token as well, so the call
+     # spans two lines now; the claim is the same one.
+     "            return build_tracker(project, token=budget_token,\n"
+     "                                 token_provider=_board_credential(project)).budget()\n",
      "            from beeverforge.adapters.tracker.github_project import github_rate\n"
      "            return github_rate(_board_credential(project)())\n"),
     # ── the poller and its announcement ─────────────────────────────────────────────────────────

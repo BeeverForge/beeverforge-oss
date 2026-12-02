@@ -33,8 +33,8 @@ repository.
 | `git` | the tests build real repositories (`git init -b main`, so git 2.28 or later) and the guards read `git ls-files` | needed |
 | `make` | the three targets above, and the guards that run the Makefile to read what it does | needed |
 | Docker CLI with Compose plugin | two tests run `docker compose config` over the deployment file; these do not need a daemon | those two tests skip without the CLI |
-| Docker daemon running | the installer's end-to-end container and the container box streaming across `docker exec`; the latter also needs the box image built. The live preview tests also BUILD the S1 sample product, so they need `node:20-slim`, `python:3.12-slim` and `postgres:16` from a reachable registry. One test builds the CLI image with a throwaway root certificate in a copy of its context, so it needs `python:3.12-slim`, `docker:28-cli` and `docker/compose-bin:v2.32.4` from a reachable registry, PyPI, and `openssl` on the host | those tests skip when the daemon does not answer; the live preview tests skip when S1 cannot be built, each naming the image it could not get (CI sets `TEST_REQUIRE_DOCKER=1`, under which the live preview tests fail instead, on a missing daemon too, and so does the preview test that a unit network reaches nothing of the host, which shares their guard; the other daemon tests still skip). The CLI image build skips naming the image it could not pull, or `openssl`; under `TEST_REQUIRE_DOCKER=1` a missing daemon or an image it cannot pull fails it instead. One test builds the worker image's `toolbox` stage to read the pinned codex's own `--help`, so it needs `node:20-slim` and the npm registry; without a daemon it skips, naming docker and `CODEX_PINNED_BIN` (a codex-cli of the pinned version it reads instead); under `TEST_REQUIRE_DOCKER=1` it fails instead, and a build or a run that fails fails it |
-| `shellcheck` | `make lint` checks `install.sh`, `docker/install-addons.sh` and `scripts/*.sh` with a local shellcheck if there is one, else with `koalaman/shellcheck:stable` in Docker | with neither, `make lint` refuses by name and exits non-zero — it does not skip |
+| Docker daemon running | the installer's end-to-end container and the container box streaming across `docker exec`; the latter also needs the box image built. The live preview tests also BUILD the S1 sample product, so they need `node:20-slim`, `python:3.12-slim` and `postgres:16` from a reachable registry. One test builds the CLI image with a throwaway root certificate in a copy of its context, so it needs `python:3.12-slim`, `docker:28-cli` and `docker/compose-bin:v5.8.1` from a reachable registry, PyPI, and `openssl` on the host | those tests skip when the daemon does not answer, and each names the images it runs: the preview test that a unit network reaches nothing of the host needs `alpine:3`, the installer's end-to-end container `debian:12-slim`, and a test whose image cannot be pulled skips naming it; the live preview tests skip when S1 cannot be built, each naming the image it could not get (CI sets `TEST_REQUIRE_DOCKER=1`, under which the live preview tests fail instead, on a missing daemon too, and so does the preview test that a unit network reaches nothing of the host, which shares their guard and fails with the sentence naming its image when that image cannot be pulled; the other daemon tests still skip). The CLI image build skips naming the image it could not pull, or `openssl`; under `TEST_REQUIRE_DOCKER=1` a missing daemon or an image it cannot pull fails it instead. One test builds the worker image's `toolbox` stage to read the pinned codex's own `--help`, so it needs `debian:bookworm-slim`, nodejs.org and the npm registry; without a daemon it skips, naming docker and `CODEX_PINNED_BIN` (a codex-cli of the pinned version it reads instead); under `TEST_REQUIRE_DOCKER=1` it fails instead, and a build or a run that fails fails it. The check that the worker and sandbox images run every Node consumer on the pinned Node is opt-in: it runs the images named by `TEST_WORKER_IMAGE` and `TEST_SANDBOX_IMAGE`, and skips without them or without a daemon. The check that a preview with a `build:` section builds through the worker image's compose and buildx is opt-in: it runs the image named by `TEST_WORKER_IMAGE` on this machine's daemon, needs `busybox:latest`, and skips without the variable or a daemon |
+| `shellcheck` | `make lint` checks `install.sh`, `docker/install-addons.sh`, `docker/install-node.sh` and `scripts/*.sh` with a local shellcheck if there is one, else with `koalaman/shellcheck:stable` in Docker | with neither, `make lint` refuses by name and exits non-zero — it does not skip |
 | `sha256sum` | the tests that drive `install.sh` and assemble a release | those tests skip, naming the missing tool |
 | Node.js (`node`) | the tests that execute the panel's JavaScript | they skip, each saying `node is not on PATH` |
 | Chrome or Chromium (`google-chrome`, `chromium`) | the test laying out the panel at phone widths | it skips, naming the browser |
@@ -51,25 +51,44 @@ names a temporary registry before collection and a separate one for every test, 
 never reads or writes the registry named by your `BEEVERFORGE_REGISTRY` or the default file in
 your home directory. You do not need to unset it. A regression guard runs a known registry writer
 and an import-time writer with a sentinel registry and verifies that the sentinel is unchanged.
+Before collection it also points `HOME` at a directory of its own, deletes every
+`BEEVERFORGE_*`, `TEMPORAL_*` and `OPENFACTORY_*` variable your shell carries, and runs every test
+and every subprocess a test starts under `LC_ALL=C.UTF-8` with `LANGUAGE` cleared, so a tool's
+message reads the same whatever your shell's locale. You do not need to export any of these.
 
 **Running it.** `make test` is `python -m pytest -q`: the whole suite (`tests/`, and
 `addons/*/tests` where the tree has them) in one process, in a random order — pytest-randomly
 shuffles every run. The same suite across every core is `python -m pytest -q -n auto`; the fixed
 order the house rules below also ask for is `python -m pytest -q -n auto -p no:randomly`; one file
-is `python -m pytest -q tests/<the file>.py`. Each xdist worker holds the parsed package once it
-runs a guard that reads it (`tests/the_tree_read_once.py`: ~260 MB, and ~450 MB more in a worker
-that runs a guard reading `tests/` too), so a box running `-n 12` should budget that per worker.
+is `python -m pytest -q tests/<the file>.py`. A worker holds the parsed package only while the test
+module that asked for it runs (`tests/the_tree_read_once.py`: ~260 MB, dropped when the next test
+is in another file), so a box running `-n 12` should budget that per worker at its peak, not for
+the whole run.
+
+**The `whole_tree` marker.** A test that walks or parses this repository's own tree (`rglob`,
+`os.walk` or `git ls-files` over the checkout, directly or through a helper) carries
+`@pytest.mark.whole_tree`, or `pytestmark = pytest.mark.whole_tree` where every test in the module
+does; a walk of a `tmp_path` or a fixture directory is not marked. A gate on a small box — few CPUs,
+little memory — can add `-m "not whole_tree"` to leave those tests out. CI still runs them, in the
+same jobs as before (no job's selection mentions the marker), and a human merges only after that.
+`tests/test_a_whole_tree_test_carries_its_marker.py` fails on a tree-walking test without the marker
+and on a marked test that walks nothing, naming the file and the call, so write the marker when it
+tells you to rather than guessing.
 
 **The shard table.** CI splits the unit run into four jobs with `--shard=k/4`
 (`make test-unit TEST_SHARD=k TEST_SHARDS=4` runs one locally). A shard is whole test files, and a
 shard never imports a file another shard owns. The files are balanced by
 `tests/shard_durations.json`, the measured seconds of each test file. A file the table does not
 list still runs in exactly one shard, picked by its path, so a stale table only costs balance.
-Refresh it after you add or move heavy test files, or when CI's four unit job times drift apart.
-Write the JUnit report outside the tree, then rebuild the table from it:
-
-    python -m pytest -q -n auto -p no:randomly -m "not (owns_its_engine or slow or alone)" --junitxml=/tmp/unit.xml
-    python -m tests.shard_durations /tmp/unit.xml
+The workflow `.github/workflows/refresh-shard-durations.yml` rebuilds it: weekly, and on demand
+from the Actions tab (`workflow_dispatch`). It reads the four unit JUnit reports of the latest green
+`main` run (each `unit` job writes one, `TEST_JUNIT`, and uploads it with its test ids), runs
+`python -m tests.shard_durations --max-unlisted 0.1` on them, and opens a pull request when the
+table changed (none when it did not). It fails, naming the files, when more than 10% of the test
+files are still unlisted after its own rebuild. So do not refresh the table by hand in a change
+that adds a test file; the workflow does it. Its pull request is opened with `GITHUB_TOKEN`, which
+starts no workflow: close and reopen it to run `ci`. Locally, from reports you wrote outside the
+tree: `python -m tests.shard_durations <junit.xml>…`.
 
 **What green looks like.** pytest's last line reads `N passed, M skipped` and some warnings — no
 `failed`, no `error` — and `make test` exits 0. Skips are normal and each says why: in this public
@@ -88,7 +107,7 @@ contributor that is the wrong filter — those pages are your map:
 | [README.md](README.md) §The shape | the package tree in one screen: contracts, adapters, orchestrator, runtime |
 | [docs/architecture.md](docs/architecture.md) | how the pieces fit, and the vocabulary the code uses |
 | the `beeverforge-aws` add-on package | the durable engine realised on one cloud — poller, workflow, activities, replay — is drawn in that package's own documents, outside this tree |
-| [docs/adr/](docs/adr/) | **why** — 58 decision records. Read the one nearest your change before arguing with it |
+| [docs/adr/](docs/adr/) | **why** — 59 decision records. Read the one nearest your change before arguing with it |
 | [docs/engineering-lessons.md](docs/engineering-lessons.md) | the defects this codebase has actually paid for, with their measurements |
 | [docs/STATUS.md](docs/STATUS.md) | what is proven end to end and what is not |
 | [docs/developer-guide.md](docs/developer-guide.md) | why an agent is given the instructions it is given — `beeverforge explain` and the cascade it prints — and where a developer or an AI engineer may change them |
@@ -192,7 +211,8 @@ Every axis is an adapter behind a registry, and an add-on plugs in through the
 table at lookup time, a built-in row wins a collision, and an unknown kind still refuses by
 name. The axis names an entry point may use are `beeverforge/plugins.py::AXES` (board,
 board_setup, box, box_runner, channel, ci, credential, credential_store, embed, event, extract,
-forge, harness, identity, metrics, notifier, preview, role, session_store, token_pool, tracker), and
+forge, harness, identity, knowledge_source, metrics, notifier, preview, role, session_store,
+token_pool, tracker), and
 `tests/test_a_stranger_can_add_an_adapter.py` holds that list equal to what the registries ask
 for — see [docs/core/07-extensibility.md](docs/core/07-extensibility.md), including §10's
 ledger of what is core and what is vendor-owned. The core ships GitHub, Azure DevOps and Jira;
@@ -236,9 +256,9 @@ second URL reads as more modular.
 Small and focused beats large and mixed. State what you measured, not just what you changed.
 CI runs the same ruff + pytest you ran locally.
 
-**Every pull request targets `main`**, even a fix a released version needs: the release manager
-copies it to the release branch afterwards (`backport-X.Y`). The milestone on a pull request says
-which version it may ship in. [docs/RELEASING.md](docs/RELEASING.md) is the whole process.
+**Every pull request targets `main`**, even a fix a released version needs: `main` is released as
+the next minor every night, and a fix that cannot wait ships as a patch as soon as it is merged.
+[docs/RELEASING.md](docs/RELEASING.md) is the whole process.
 
 **A pull request that changes behaviour carries its release note**: the line a person installing
 the release will read about it, in a file of its own, `changes/<issue>.<type>.md`. The reviewer

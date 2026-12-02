@@ -140,6 +140,17 @@ def test_a_checkout_that_builds_its_images_is_told_to_build(by_hand, monkeypatch
     assert line is not None and " --build`" in line, line
 
 
+def test_a_checkout_that_builds_its_images_is_told_the_profile_too(by_hand, monkeypatch):
+    """#58: `base-image` and `sandbox-image` sit behind `profiles: ["build"]` (ADR-0043), so a
+    checkout's `up -d --build` without the profile leaves it with no box image."""
+    monkeypatch.chdir(ROOT)
+
+    line = _then("--out", str(by_hand / ".env.compose"))
+
+    dest = by_hand / ".env.compose"
+    assert line is not None and f"{dest} --profile build up -d --build`" in line, line
+
+
 def _a_project_whose_worker_builds(root: pathlib.Path, build: str, dockerfile: str
                                    ) -> pathlib.Path:
     """A compose file with the worker's `build:` written as `build`, and one Dockerfile at

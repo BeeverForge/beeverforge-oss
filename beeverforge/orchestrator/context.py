@@ -27,6 +27,8 @@ from beeverforge.adapters.agent.base import (
     AgentContext,
     DocumentFit,
     InlinedDocument,
+    _fill_order,
+    _size,
 )
 from beeverforge.contracts import Manifest, Ticket
 from beeverforge.knowledge import load_agent_knowledge
@@ -452,6 +454,75 @@ def _doc_summary(path: Path) -> str:
     return path.stem
 
 
+def _constraint_documents(manifest: Manifest, repo_path: Path,
+                          trace: list[Traced] | None = None) -> list[InlinedDocument]:
+    """The project's declared decision records as a pass inlines them: each cut at
+    `_MAX_DOC_CHARS`, traced when a trace is asked for. The ONE reader — `build_context` and
+    `review_constraints` both come here (#81)."""
+    documents = []
+    for p in _md_files(repo_path, manifest.docs.constraints):
+        relative = p.relative_to(repo_path).as_posix()
+        documents.append(_kept(trace, "docs.constraints", relative,
+                               _read(p, source="docs.constraints", name=relative,
+                                     open_at=relative)))
+    return documents
+
+
+#: `review_constraints`' default: the budget is the operator's, read as the brief reads it.
+_THE_OPERATORS = object()
+
+
+def _records_alone(texts: list[str]) -> int:
+    """`review_constraints`' default measure: the records' own bytes, nothing around them."""
+    return sum(_size(t) for t in texts)
+
+
+def _not_shown(left_out: list[InlinedDocument]) -> str:
+    """The last entry when the budget left records out: each by path and size, as the brief's notice
+    names a document it leaves out (ADR-0056), and read from the base, which the change's own
+    tree may not be."""
+    named = ", ".join(f"{d.path} ({d.chars_on_disk:,} characters)" for d in left_out)
+    return (f"Not shown, under the prompt budget ({PROMPT_BUDGET_VARIABLE}), as the base branch "
+            f"has them (the copy in the change's own tree may be edited by the change): {named}")
+
+
+def review_constraints(manifest: Manifest, repo_path: Path, *,
+                       measure: Callable[[list[str]], int] = _records_alone,
+                       budget: int | None | object = _THE_OPERATORS) -> list[str]:
+    """The decision records the reviewer checks the change against (#81, ADR-0001 D-9): the texts
+    `build_context` resolves from `docs.constraints`, each cut the same way.
+
+    Read from `repo_path` — the base clone the job started from, which is what `build_context`
+    reads — and never from the job's own worktree, so a change cannot rewrite the record it is
+    checked against. A project that declares none gets `[]`, and the review prompt it always had.
+
+    UNDER THE OPERATOR'S PROMPT BUDGET (ADR-0056, `BEEVERFORGE_PROMPT_BUDGET`), OVER THE WHOLE
+    PROMPT: `measure(texts)` is the size of the prompt that carries `texts` as its records — the
+    review's card, diff and validations already in it (`adapters.reviewer.fit.records_for`) — so
+    the fixed parts are counted first and the records fill what is left, as the brief does.
+    Records are tried in the order the brief fills them (`_fill_order`: within one source the last
+    first, so a numbered record that amends an earlier one is the one kept), each kept while the
+    whole still fits, the notice naming the rest included in every trial. A budget turned off
+    keeps every record."""
+    documents = _constraint_documents(manifest, repo_path)
+    if budget is _THE_OPERATORS:
+        budget = prompt_budget()
+    if budget is None:
+        return [d.text for d in documents]
+    kept: set[int] = set()
+
+    def chosen() -> list[str]:
+        texts = [d.text for i, d in enumerate(documents) if i in kept]
+        left_out = [d for i, d in enumerate(documents) if i not in kept]
+        return texts + [_not_shown(left_out)] if left_out else texts
+
+    for i in _fill_order(documents):
+        kept.add(i)
+        if measure(chosen()) > budget:
+            kept.discard(i)
+    return chosen()
+
+
 def build_context(
     manifest: Manifest, repo_path: Path, ticket: Ticket, *, knowledge_map: str | None = None,
     knowledge_path: Path | None = None, knowledge_bundle_dir: Path | None = None,
@@ -469,12 +540,7 @@ def build_context(
     the operator's directory — the box's `guidelines_path` answer — and None pins the operator tier,
     because a document the agent cannot open must not be left out."""
     budget = prompt_budget()
-    constraints = []
-    for p in _md_files(repo_path, manifest.docs.constraints):
-        relative = p.relative_to(repo_path).as_posix()
-        constraints.append(_kept(trace, "docs.constraints", relative,
-                                 _read(p, source="docs.constraints", name=relative,
-                                       open_at=relative)))
+    constraints = _constraint_documents(manifest, repo_path, trace)
     # A declared doc-role that resolves to zero files is almost always a bug (bad glob or
     # missing docs), and it degrades the agent SILENTLY — it just runs with less project
     # knowledge. Surface it (→ stdout → CloudWatch) instead of swallowing it. (This is how

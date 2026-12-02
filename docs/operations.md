@@ -62,7 +62,10 @@ Maps 1:1 to the `JobState` machine. `beeverforge run <project> <issue>` drives:
    until the worktree is removed (at most a day; `BEEVERFORGE_CACHE_HELD` in the log says so).
 4. **IMPLEMENTING** — the **executor** role runs *inside* the sandbox, on whichever harness
    this project declares, and edits code.
-5. commit — the orchestrator commits the agent's work on the branch.
+5. commit — the orchestrator commits the agent's work on the branch. New, untracked binaries
+   and archives at the repository root (`*.whl`, `*.tar.gz`, `*.zip`, executables) that the card
+   does not name are left out of the commit, stay in the worktree, and are listed in the job's
+   journal and the pull request.
 6. **VALIDATING** — the platform (not the agent) runs the manifest's validation
    commands in the sandbox and reads exit codes. Touched components come from the
    real diff.
@@ -127,7 +130,7 @@ get faster on its own buys an empty directory.
 
 Host tools (the orchestrator shells out to these):
 
-- **Python ≥ 3.12** (the platform itself; `pip install -e '.[dev]'`).
+- **Python ≥ 3.12** (the platform itself; `make install`).
 - **git** — worktrees, clones, push.
 - **Docker** — only for `--sandbox container` (the production path).
 - **`gh`** — the GitHub CLI, authenticated (`gh auth login` or `GH_TOKEN`). This is
@@ -211,8 +214,10 @@ The agent acts as a **distinct bot identity**, not as you. Two separate pieces:
 - **Actor** — `BEEVERFORGE_BOT_NAME` / `BEEVERFORGE_BOT_EMAIL` (the git commit author). Falls back
   to "BeeverForge Bot" / `beeverforge-bot@localhost` (`credentials.bot_identity`).
 - **Credentials — one per axis** (the axes are independent):
-  `BEEVERFORGE_BOT_TOKEN` is the default for all; `BEEVERFORGE_TRACKER_TOKEN` / `BEEVERFORGE_FORGE_TOKEN`
-  override per axis when providers differ (e.g. Jira tracker + GitLab forge). Each
+  `BEEVERFORGE_BOT_TOKEN` is the default for GitHub projects and for projects that name no
+  vendor; `BEEVERFORGE_TRACKER_TOKEN` / `BEEVERFORGE_FORGE_TOKEN` override it per axis. A vendor
+  that names its own variable reads that one, or the `token_env` the project names, and never
+  the pair (Jira: `JIRA_API_TOKEN`; Azure DevOps: `AZURE_DEVOPS_PAT`). Each
   token is opaque; how it's minted is per-provider (GitHub App installation token,
   GitLab access token, Jira API token, bot PAT). Tokens come from the env, never the
   registry. `None` → ambient CLI auth (dev only).
@@ -270,6 +275,39 @@ overrides these settings. Do not set it for the core's process.
 This is the first slice of #143. The core's local git calls (`add`, `commit`, `rev-parse`, …)
 and the shell-string git commands the core sends into the box are later slices of #143 and
 are not pinned yet.
+
+### Which git calls ask no credential helper
+
+A git call the core makes on the host with the deployment's own forge credential runs with
+git's credential helper list cleared (`credential.helper` set to empty, appended through
+`GIT_CONFIG_COUNT`, built in `beeverforge/gitcredential.py`). These calls are:
+
+- the repository cache's `ls-remote`, `clone` and `fetch`, and every git process of the sparse
+  cache, including the blob fetches a partial clone makes later;
+- the worktree box's and the container box's fetches from the forge URL (the base, a resumed or
+  reviewed branch, and the rebase);
+- every other clone, probe, fetch and push made with a forge token: the product role's writes to
+  the context repository (requirements, decisions, facts, distillates, documents, capabilities,
+  imports), the knowledge pipeline's fetch and publish, the onboarding's context and manifest
+  proposals, the context declaration and seeding, the tech lead's checkouts, the boxed job's
+  clone, and the preview's head probe, clones and fetches. A push to an `origin` that one of these
+  clones wrote down carries the same credential, so it is treated the same way.
+
+A call is treated this way when its URL carries any user part, not only `user:token`:
+`https://<user>:<token>@…`, as both the GitHub and the Azure DevOps forge hand it to git, and a
+user name alone (`https://<token>@…`, `ssh://git@…`) too, since a token can be passed as the user
+name and a name cannot be told from a token. A URL with no user part, such as a
+`forge: local` path, keeps the machine's configuration. A module that builds its own environment
+for git keeps every entry of it; the empty helper is appended after the entries it counts.
+
+A helper set in the machine's system or user git config (macOS's Command Line Tools set
+`osxkeychain`) is then never asked to store, return or erase the deployment's token, so the token
+does not reach the operator's keychain and no helper can hand git a credential the deployment did
+not choose. A `credential.helper` a deployment sets itself through `GIT_CONFIG_COUNT` is
+overridden on these calls too; its other entries are kept.
+
+The push to the person's own `origin` (no forge URL) keeps the person's helper, since that is
+their own credential. The push with the forge URL reads no system or user config at all.
 
 ### PR posture (merge policy)
 
@@ -386,7 +424,8 @@ No acceptance criteria → the SPEC_VALIDATION gate bounces it to refinement.
   against another base instead (#354). Absent, the manifest's `base_branch` is used.
 - **`depends_on`** is parsed and **not enforced**: nothing orders or holds a ticket by it yet
   (ADR-0010). Stack the work with `base_branch`, and move the next card when its predecessor
-  merges.
+  merges. One ref may be written bare (`depends_on: "#7"`) or as a list; any other shape (a bare
+  number, a mapping) is read as no dependency, with a warning naming the card.
 
 A criterion can also be a Gherkin scenario, and **one scenario is one criterion**, which reaches
 the agent and the reviewer whole. Its steps can be plain lines or one `- ` per step, in English
@@ -444,7 +483,7 @@ Put your root certificate in `docker/extra-ca/` and build normally:
 
 ```bash
 cp /path/to/your-corporate-root.crt docker/extra-ca/
-docker compose --env-file .env.compose up -d --build
+docker compose --env-file .env.compose --profile build up -d --build
 ```
 
 Every image that fetches copies what it finds there into the system trust store and points `npm`
@@ -484,8 +523,17 @@ The compose stack runs the durable engine, its database, the worker and the pane
 own container:
 
 ```bash
-docker compose --env-file .env.compose up -d --build
+docker compose --env-file .env.compose --profile build up -d --build
 ```
+
+The worker and the panel run as root there, so where a local-forge project's repository belongs to
+another user, the box's clone, the repository cache, the job's push and the local forge's git run
+as that owner inside it, and a repository that cannot be reached that way is refused with the
+cause and the remedy.
+
+`project init` reads the branch a checkout is on as the checkout's owner, leaves the manifest and
+any directory it makes for it to that owner, and reports a read that is refused as a failed
+manifest step with the reason, instead of writing `main`.
 
 Where the durable engine already runs somewhere else (a hosted Temporal namespace, or one your
 platform team operates), the published `beeverforge-worker` image runs the worker **and** the

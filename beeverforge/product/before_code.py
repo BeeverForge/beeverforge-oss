@@ -52,7 +52,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 
 log = logging.getLogger("beeverforge.product.before_code")
 
@@ -403,10 +403,13 @@ def _list_in_context(project, would_be, entry: str) -> bool:
     branch = getattr(cfg, "declared_docs_branch", "") or ""
     bot = bot_identity()
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
+    # the clone writes `url`, credential and all, down as `origin`, which the push reaches: both
+    # ask no credential helper (#744)
+    env = gitcredential.forge_env(url)
 
     def git(*args: str, cwd: Path) -> subprocess.CompletedProcess:
         return subprocess.run(["git", "-C", str(cwd), *ident, *args], capture_output=True,
-                              text=True, timeout=_GIT_TIMEOUT, check=False)
+                              text=True, timeout=_GIT_TIMEOUT, check=False, env=env)
 
     try:
         with semaphore.held(project), tempfile.TemporaryDirectory() as tmp:
@@ -414,7 +417,7 @@ def _list_in_context(project, would_be, entry: str) -> bool:
             cloned = subprocess.run(
                 gitpin.argv(["clone", "--no-local", "-q", *(["--branch", branch] if branch else []),
                              "--", url, str(root)]),
-                capture_output=True, text=True, timeout=_GIT_TIMEOUT, check=False)
+                capture_output=True, text=True, timeout=_GIT_TIMEOUT, check=False, env=env)
             if cloned.returncode != 0:
                 raise Refused(UNAVAILABLE, f"{project.name}'s context repository "
                                            f"{cfg.docs_repo} could not be read: "

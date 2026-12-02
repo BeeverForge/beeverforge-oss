@@ -96,6 +96,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
 )
+from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
     from beeverforge.runtime.boxed_job import BoxConfig
@@ -1230,11 +1231,30 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     if manifest.e2e_workflow and manifest.e2e_label.lower() in ticket.labels:
         return degrade("e2e ticket")
 
+    # THE CHECKOUT THE CONTEXT IS READ FROM, whether or not the sizer may explore it (#82, its
+    # review): the job resolves its profile and reads its documents from the synced checkout, so
+    # the sizer does too. `project.repo_path` is the registry's value, which on a worker is not a
+    # checkout (above) — a profile the project keeps in its repository was not found there.
+    checkout = repo_path
     if not manifest.preflight.code_check:
         repo_path = None  # text-only judgment — the sizer gets no checkout to explore
 
     try:
-        ctx = build_context(manifest, repo_path or Path(project.repo_path), ticket)
+        # THE JOB'S OWN CONTEXT (#82): the project's profile, resolved the way the job resolves
+        # it, so a baseline it waives never reaches the sizer; and the operator root where THE
+        # SIZER'S OWN BOX opens the operator directory — the box this pass runs in, asked as the
+        # job asks its own (`guidelines_root`), so a document the budget leaves out is named at a
+        # path the sizer can open (ADR-0056). Judging stays INVEST-only — this changes what the
+        # sizer reads, not how it judges.
+        from beeverforge.orchestrator import operator_guidelines
+        from beeverforge.policy.profiles import resolve_profile
+
+        sandbox = judging_worktree(
+            project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
+        ctx = build_context(manifest, checkout, ticket,
+                            profile=resolve_profile(manifest.profile, project_dir=checkout),
+                            operator_root=operator_guidelines.guidelines_root(
+                                sandbox, operator_guidelines.gather()))
         # Sizing is INVEST-only (owner decision): judge conceptual cohesion — one outcome or
         # several — NOT a file-count budget. So we give the sizer the repo to understand the
         # change, but no numeric budget to tally against.
@@ -1252,8 +1272,6 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # "no code checkout was provided" and its tools are read-only Read/Grep/Glob anyway.
         ws = Workspace(path=repo_path or Path(tempfile.gettempdir()), branch=manifest.base_branch,
                        base_branch=manifest.base_branch)
-        sandbox = judging_worktree(
-            project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
         res = agent.size(sandbox=sandbox, workspace=ws, context=ctx)
         if not res.ok and res.pause_reason:
             return degrade(f"agent paused: {res.pause_reason}")
@@ -1345,7 +1363,8 @@ def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
 
 def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
                 carried: tuple[str, list[tuple[str, str]]] = ("", []),
-                limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "") -> str:
+                limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "",
+                front: dict | None = None, after: list[str] | None = None) -> str:
     # The LLM's specific framing moves to the body (the title is deterministic) so the card
     # still shows WHAT this child covers — as a Focus line, plus the full objective/criteria.
     #
@@ -1362,6 +1381,33 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
     # cut: when it leaves no room for the header and the cut line, nothing is carried and the
     # body is the one written before this change — and if it alone exceeds the limit, the create
     # fails as it did then.
+    #
+    # …AND ITS FRONT MATTER (#62). `parse_ticket_body` reads `base_branch`, `belongs_to`,
+    # `depends_on` and `relevant_docs` from the fence, so a child written without one ran on the
+    # default branch, outside its epic, without what the parent waited for. `front` is the parent's
+    # fence, written as it was (any other key too) ahead of everything; the fence is not part of
+    # the budget the carried block is cut to, so it is counted out of `limit` first (never below
+    # zero: a fence that fills the limit leaves the carried block no room, and it is not carried).
+    # `after` is the split's own ordering — the earlier children — MERGED into the parent's
+    # `depends_on`, never replacing it.
+    fence = ""
+    if front:
+        front = dict(front)
+        theirs = front.get("depends_on") or []
+        # ONE REF WRITTEN BARE (`depends_on: '#7'`) IS ONE REF, never its characters.
+        theirs = [theirs] if isinstance(theirs, str) else list(theirs)
+        waits = [*theirs, *(after or [])]
+        if waits:
+            front["depends_on"] = list(dict.fromkeys(waits))
+        fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
+        limit = max(limit - len(fence), 0)
+    return fence + _child_sections(child, parent_ref, order, total, carried=carried, limit=limit,
+                                   parent_url=parent_url, title=title)
+
+
+def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
+                    carried: tuple[str, list[tuple[str, str]]], limit: int, parent_url: str,
+                    title: str) -> str:
     from beeverforge.adapters.tracker.parse import FROM_THE_PARENT
 
     focus = str(child.get("title", "")).strip()
@@ -1589,9 +1635,10 @@ def _do_split(inp: SplitInput) -> str:
     # WHAT EACH CHILD CARRIES OF ITS PARENT (#624), read once: the sections its author wrote beside
     # the objective and the criteria the sizer rewrote, the tracker's own body limit, and the link
     # a cut line points at. `raw == ""` (a double that does not fill it) carries nothing.
-    from beeverforge.adapters.tracker.parse import carried_sections
+    from beeverforge.adapters.tracker.parse import carried_sections, front_matter_of
 
     carried = carried_sections(getattr(parent, "raw", "") or "")
+    front = front_matter_of(getattr(parent, "raw", "") or "")
     limit = getattr(tracker, "body_limit", None) or CARD_BODY_LIMIT
     try:
         parent_url = tracker.ticket_url(parent_ref) or ""
@@ -1639,7 +1686,8 @@ def _do_split(inp: SplitInput) -> str:
         title = _child_title(parent.title, i, parent_ref)
         ref = tracker.find_ticket(title=title) or tracker.create_ticket(
             title=title, body=_child_body(child, parent_ref, i + 1, n, carried=carried,
-                                          limit=limit, parent_url=parent_url, title=title))
+                                          limit=limit, parent_url=parent_url, title=title,
+                                          front=front, after=list(refs)))
         refs.append(ref)
         _link_safe(tracker, parent_ref, ref)  # native parent→child (traceability + decision idem)
         queued = False
@@ -2350,6 +2398,32 @@ async def check_pr_status(inp: MergeCheckInput) -> str:
 
     forge = _forge_for(ProjectRegistry().get(inp.project))
     return await asyncio.to_thread(lambda: forge.pr_status(pr=inp.pr_url))
+
+
+@activity.defn
+async def pr_ended_by(inp: MergeCheckInput) -> dict:
+    """Read-only: who merged (or closed) the pull request, as its forge names them, and whether
+    that is the factory's own account (#766) — `{"who": "", "by_the_factory": None}` when the forge
+    cannot say. It names the person in the note a job leaves when its pull request was merged or
+    closed while it waited; a forge row without the read, or one that fails, leaves the note
+    without a name and never fails the ending.
+
+    THE FACTORY'S OWN MERGE IS NOT "OUTSIDE THE JOB" (review of #834): an auto-merge armed earlier
+    lands under the factory's account. Whether `who` is that account is known only where the
+    deployment names its bot's login (`BEEVERFORGE_BOT_LOGIN`); elsewhere it is `None`, and the
+    note says neither."""
+    from beeverforge.credentials import bot_identity
+
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    ask = getattr(forge, "pr_ended_by", None)
+    who = ""
+    if callable(ask):
+        try:
+            who = str(await asyncio.to_thread(lambda: ask(pr=inp.pr_url)) or "").strip()
+        except Exception as exc:  # noqa: BLE001 — a name is a courtesy, never the ending's condition
+            activity.logger.info("who ended %s is not known: %s", inp.pr_url, str(exc)[:160])
+    login = str(bot_identity().login or "").strip().lower()
+    return {"who": who, "by_the_factory": (who.lower() == login) if who and login else None}
 
 
 @activity.defn
@@ -3323,6 +3397,14 @@ async def record_outcome(inp: HoldSyncInput) -> str:
         return record_ending(ProjectRegistry().get(inp.project), inp.issue, inp.state,
                              by="the workflow", note=inp.note or "")
 
+    def _the_row() -> bool:
+        # AND ITS ROW IN THE METRICS (#609): the attended driver writes it through the same function
+        from beeverforge.observability.job_record import record_job_ending
+
+        return record_job_ending(project=inp.project, issue=inp.issue, state=inp.state,
+                                 pr_url=inp.pr_url)
+
+    await asyncio.to_thread(_the_row)     # never raises: telemetry is additive
     try:
         recorded = await asyncio.to_thread(_write)
     except Exception as exc:  # noqa: BLE001 — the job ended; the record failing must not undo it
@@ -3887,30 +3969,46 @@ def _pickup_column(project) -> str:
     return got or CANONICAL_COLUMNS["todo"]
 
 
-@activity.defn
-async def available_slots() -> int:
+async def _free_slots(client) -> int:
     """Free slots on the floor = max_concurrent_jobs() minus the JobWorkflows currently RUNNING
-    (globally — the floor is a single shared agent token in v1). The poller starts at most this
-    many new tickets per tick, so a TO-DO batch is picked up ONE at a time in order, never all
-    at once. Excludes the deploy-watch children + the poller itself (WorkflowType filter): a
-    merged job that spawned a deploy-watch has ALREADY freed the floor (ADR-0005)."""
+    (globally — the floor is a single shared agent token in v1) and the box proofs: a proof pulls
+    an image and runs the client's whole suite, so it holds a slot while it runs (#614). Excludes
+    the deploy-watch children + the poller itself (WorkflowType filter): a merged job that
+    spawned a deploy-watch has ALREADY freed the floor (ADR-0005)."""
     from beeverforge.runtime.temporal import max_concurrent_jobs
 
-    # EVERY POLLER TICK runs this, and every tick used to open an engine client to count one
-    # list — see `engine_client`.
-    client = engine_client()
     running = 0
     async for _ in client.list_workflows(
-        'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'
+        'WorkflowType IN ("JobWorkflow", "BoxProveWorkflow") AND ExecutionStatus = "Running"'
     ):
         running += 1
     return max(0, max_concurrent_jobs() - running)
 
 
+async def _floor_free() -> int:
+    """The free slots on the floor, counted now through the worker's engine client."""
+    return await _free_slots(engine_client())
+
+
+@activity.defn
+async def available_slots() -> int:
+    """Free slots on the floor — the poller starts at most this many new tickets per tick, so a
+    TO-DO batch is picked up ONE at a time in order, never all at once. See `_free_slots`."""
+    # EVERY POLLER TICK runs this, and every tick used to open an engine client to count one
+    # list — see `engine_client`.
+    client = engine_client()
+    return await _free_slots(client)
+
+
 @activity.defn
 async def scan_todo(inp: ScanInput) -> list[str]:
     """Issue numbers currently in the board's pickup column (read-only)."""
-    from beeverforge.box_prove import announce_gate, clear_gate_announcement, gate_reason
+    from beeverforge.box_prove import (
+        announce_gate,
+        announce_reproven,
+        clear_gate_announcement,
+        gate_reason,
+    )
     from beeverforge.credentials import tracker_token_for
     from beeverforge.factory import bot_token_provider_for
 
@@ -3953,6 +4051,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     default_held = await _gate()
     if default_held:
         announce_gate(inp.project, default_held, registry_name=inp.project)
+        await _prove_an_expired_box(inp.project, "", inp.project, default_held)
         # BOTH CONTRACTS, precisely: the original gate never spent board quota on a project
         # that cannot run anything, and the per-repo contract says a proven foreign repo must
         # not wait on the default's paperwork. A foreign card is only ever admitted on a proof
@@ -3967,6 +4066,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         if not _bp.foreign_proofs_recorded(inp.project):
             return []
     else:
+        announce_reproven(inp.project, registry_name=inp.project)  # only if the worker proved it
         clear_gate_announcement(inp.project)  # so the NEXT breakage speaks
 
     tok = tracker_token_for(project)
@@ -3983,9 +4083,21 @@ async def scan_todo(inp: ScanInput) -> list[str]:
                                 "configuration, not because nothing is waiting",
                                 inp.board_owner, inp.board_number)
         return []
-    candidates = await asyncio.to_thread(
-        lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
-    )
+    # THE LABELS COME WITH THE COLUMN, AND ONLY WHEN THE PROJECT NAMES SOME (`pickup_priority`):
+    # with the setting empty the queue is read exactly as it always was, so the forge sees the
+    # same calls; with it, the same read answers each card's labels (`board.base.Labelled`).
+    priority = list(getattr(project, "pickup_priority", None) or [])
+    labels_of: dict[str, list[str]] = {}
+    if priority:
+        from beeverforge.adapters.board.base import items_with_labels
+
+        queue = await asyncio.to_thread(items_with_labels, board, inp.pickup_status)
+        candidates = [ref for ref, _ in queue]
+        labels_of = dict(queue)
+    else:
+        candidates = await asyncio.to_thread(
+            lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
+        )
     if not candidates:
         return []
     # A CLOSED ISSUE IN THE PICKUP COLUMN IS A STALE CARD, NOT WORK (found live, 2026-08-04):
@@ -3999,7 +4111,11 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # THE STALE CARD IS ALSO HEALED, best-effort: filtering alone would re-log the same skip
     # every three minutes for ever, and the card's own issue already says where it belongs.
     tracker = _tracker_for(project)
-    open_refs = await _open_refs(tracker, candidates)
+    # THE CARDS READ HERE ARE KEPT when the queue is to be ordered: what each waits on is in the
+    # card the open check already reads, so the order costs no read of its own
+    read: dict[str, object] = {}
+    open_refs = await (_open_refs(tracker, candidates, read=read) if priority
+                       else _open_refs(tracker, candidates))
     for ref in [r for r in candidates if r not in open_refs]:
         try:
             healed = await asyncio.to_thread(_a_closed_card_in_the_queue, project, tracker, board,
@@ -4042,10 +4158,123 @@ async def scan_todo(inp: ScanInput) -> list[str]:
             # per-key marker so repos don't overwrite each other; the NOTIFIER is the
             # project's — a composite key is not a registry name
             announce_gate(key, held_by_repo[card_repo], registry_name=inp.project)
+            await _prove_an_expired_box(inp.project, card_repo, key, held_by_repo[card_repo])
             continue
+        announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
-    return admitted
+    if priority:
+        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
+    return await _no_more_than_the_floor_has_free(admitted)
+
+
+def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[str, list[str]],
+                     read: dict[str, object], priority: list[str]) -> list[str]:
+    """`admitted`, ordered by the project's `pickup_priority` (`runtime/pickup_order.py`).
+
+    BEFORE THE FREE-SLOT CUT, so the cut keeps the cards the order puts first. ORDERED OVER EVERY
+    OPEN CARD OF THE COLUMN, not only those admitted this tick, so a card the scan does not start
+    keeps its place in what the others wait on.
+
+    WHAT THE CARDS THEMSELVES DECLARE WINS over a label: a card is never put ahead of a card of
+    the column it waits on (`depends_on`), and a split's parts (`[auto-split of #N]`) keep their
+    order — the split writes each part's predecessors into its `depends_on`, and parts of one
+    parent are also held in the order they were created, for a part written before it did.
+
+    AND AN ADMITTED CARD THAT WAITS ON A CARD THIS SCAN DOES NOT START IS NOT STARTED EITHER
+    (`pickup_order.held_back`). Ordering alone did not keep that: the filter to the admitted cards
+    dropped a card its repository's box gate held and kept the card that waits on it, which then
+    took the slot. Measured on 2026-12-02 through this activity, before the hold: a column of `7`,
+    `acme/web#9` and `8`, `8` labelled `hotfix` and waiting on `acme/web#9`, the box of `acme/web`
+    unproven, one free slot — the scan answered `8`. The held card stays in the column, and the
+    log names the card it waits for.
+
+    ONLY CARDS OF THIS COLUMN, AND ONLY WHEN THE PROJECT NAMES LABELS. A card whose prerequisite
+    has left the column is not held here. Where it left because its job started, a floor of one
+    slot starts nothing else until that job resolves (ADR-0010); a floor of several slots can
+    start the card that waits while it runs, with or without a `pickup_priority`."""
+    from beeverforge.contracts.refs import canonical_ref, ref_sort_key, split_parent_of
+    from beeverforge.runtime.pickup_order import held_back, ordered
+
+    def key(ref: object) -> str:
+        return canonical_ref(ref).upper()
+
+    here = {key(ref): ref for ref in open_refs}
+    waits: dict[str, list[str]] = {}
+    parts: dict[str, list[str]] = {}
+    for ref in open_refs:
+        ticket = read.get(ref)
+        waits[ref] = [here[key(d)] for d in (getattr(ticket, "depends_on", None) or [])
+                      if key(d) in here]
+        parent = split_parent_of(getattr(ticket, "title", ""))
+        if parent:
+            parts.setdefault(parent, []).append(ref)
+    for siblings in parts.values():
+        earlier: list[str] = []
+        for ref in sorted(siblings, key=ref_sort_key):
+            waits[ref] = [*waits[ref], *earlier]
+            earlier.append(ref)
+    order = ordered([(ref, labels_of.get(ref, [])) for ref in open_refs], priority,
+                    waits_on=waits)
+    chosen = set(admitted)
+    held = held_back(order, admitted, waits_on=waits)
+    for ref, before in held.items():
+        activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: it waits on %s, which "
+                             "is in the pickup column and does not start this scan", ref, before)
+    out = [ref for ref in order if ref in chosen and ref not in held]
+    if out != admitted:
+        activity.logger.info("BEEVERFORGE_PICKUP_PRIORITY %s → %s (pickup_priority: %s)",
+                             admitted, out, ", ".join(priority))
+    return out
+
+
+async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
+    """The cards this scan admits, cut to the slots free NOW. The poller counted its slots before
+    it scanned, and a scan of another project may have started a box proof since (#614): a proof
+    holds a slot, and a box sized for N lanes never runs a proof beside N jobs. A floor that cannot
+    be counted leaves the poller's own count standing."""
+    if not admitted:
+        return admitted
+    try:
+        free = await _floor_free()
+    except Exception as exc:  # the poller's count stands; this only narrows it
+        activity.logger.info("the floor could not be counted after the box gate (%s)", exc)
+        return admitted
+    return admitted[:free]
+
+
+async def _prove_an_expired_box(project: str, repo: str, key: str, held: str) -> None:
+    """Start ONE box proof for an expired hold, on the worker, through the `box_prove` row (#614).
+
+    ONLY AN EXPIRY (`box_prove.Expired`): a box never proven, a proof that FAILED and a manifest
+    not yet merged are held for a person, and proving again would measure the same fault. ONCE PER
+    HOLD REASON, keyed as `announce_gate` keys it, so a failing proof is not a loop; the proof's
+    own lock and the row's single flight keep it to one at a time, and a proof already running is
+    not asked again. ONLY WITH A FREE SLOT: a proof pulls an image and runs the client's whole
+    suite, so it holds a slot while it runs (`_free_slots` counts it) and a tick with none waits.
+
+    NEVER RAISES — it runs on the poller's tick, and the hold it comes from already stands."""
+    from beeverforge import box_prove as bp
+
+    if not isinstance(held, bp.Expired) or not bp.reprove_enabled():
+        return
+    try:
+        if not bp.reprove_due(key, held) or bp.proof_running(key):
+            return
+        if await _floor_free() < 1:
+            return
+        from beeverforge.actions import SYSTEM, perform
+
+        outcome = await perform("box_prove", by=SYSTEM, project=project, repo=repo)
+        if not outcome.ok:
+            activity.logger.warning("the worker could not start the proof of %s's expired box "
+                                    "(%s) — retrying next tick", key, outcome.message)
+            return
+        bp.note_reprove_started(key, held)
+        activity.logger.info("BEEVERFORGE_BOX_REPROVE %s: %s — %s", key, held, outcome.message)
+    except Exception:  # the hold stands, and the next tick asks again
+        activity.logger.warning("the proof of %s's expired box could not be started", key,
+                                exc_info=True)
 
 
 def _taken_out_for_its_repository(project, tracker, board, ref: str) -> bool:
@@ -4076,7 +4305,8 @@ def _taken_out_for_its_repository(project, tracker, board, ref: str) -> bool:
     return True
 
 
-async def _open_refs(tracker, candidates: list[str]) -> list[str]:
+async def _open_refs(tracker, candidates: list[str], *,
+                     read: dict[str, object] | None = None) -> list[str]:
     """Which candidates the tracker still considers OPEN.
 
     Extracted so it can be exercised against the REAL `Ticket`. It could not be before: the check
@@ -4092,6 +4322,8 @@ async def _open_refs(tracker, candidates: list[str]) -> list[str]:
     for ref in candidates:
         try:
             ticket = await asyncio.to_thread(tracker.get_ticket, ref)
+            if read is not None:
+                read[ref] = ticket  # the caller orders the queue by what the card declares
             state = str(getattr(ticket, "state", None) or "open").lower()
         except Exception as exc:  # noqa: BLE001 — an unreadable ticket must not hold the queue
             activity.logger.warning("could not read #%s while scanning TO-DO (%s) — picking it "
@@ -4362,15 +4594,28 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
                if activity.in_activity() else await asyncio.to_thread(_break))
     await _tell_the_breakdown(project, inp, results)
     await _keep_what_was_not_filed(project, inp, results)
-    # THE REFUSAL TRAVELS (#908): a field this dict does not name never reaches the panel, and
-    # there a front the module declined on purpose read as a failure — `""` is "nobody decided".
-    return [{"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
-             "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
-             "existed": bool(getattr(r, "existed", False)),
-             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
-             "refusal": str(getattr(r, "refusal", "") or ""),
-             "waits_for_code": bool(getattr(r, "waits_for_code", False))}
-            for r in (results or [])]
+    return [_breakdown_row(r) for r in (results or [])]
+
+
+#: A breakdown front's own fields (#487), carried so the panel says the conversation's summary.
+_FRONT_FIELDS = ("front", "because", "waiting_on", "question", "proposed")
+
+
+def _breakdown_row(r) -> dict:
+    """One breakdown result as the panel receives it.
+
+    THE REFUSAL TRAVELS (#908): a field this dict does not name never reaches the panel, and there
+    a front the module declined on purpose read as a failure — `""` is "nobody decided". SO DO THE
+    FRONT'S FIELDS (review of PR #867): without them `confirm.breakdown_outcome` fell back to the
+    old per-front sentences on the panel while the conversation said one summary (#487)."""
+    return {"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
+            "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
+            "existed": bool(getattr(r, "existed", False)),
+            "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
+            "refusal": str(getattr(r, "refusal", "") or ""),
+            "waits_for_code": bool(getattr(r, "waits_for_code", False)),
+            **{name: str(getattr(r, name, "") or "") for name in _FRONT_FIELDS},
+            "waiting_at": int(getattr(r, "waiting_at", 0) or 0)}
 
 
 async def _keep_what_was_not_filed(project, inp: ProductBreakdownInput, results) -> None:
@@ -5127,11 +5372,76 @@ def _ref_in(text: str) -> str:
     return m.group(1).lstrip("#") if m else ""
 
 
+def _record_requests(dest: Path, wanted: list, *, project: str, repo: str) -> tuple[list, list]:
+    """Record the requested gaps `wanted` into the bundle at `dest`; return what was recorded and
+    the requests that may now be marked taken.
+
+    A MANIFEST THAT CANNOT BE READ TAKES NO REQUEST: nothing was recorded, so none is marked
+    taken — they stay pending for the round after the file is fixed."""
+    from beeverforge.knowledge.gaps import record_in_bundle
+    from beeverforge.knowledge.okf import ManifestUnreadable
+
+    try:
+        recorded = record_in_bundle(dest, wanted) if wanted else []
+    except ManifestUnreadable as exc:
+        activity.logger.warning("BEEVERFORGE_KNOWLEDGE_REQUESTS_NOT_RECORDED project=%s "
+                                "repo=%s %s", project, repo, exc)
+        recorded, wanted = [], []
+    if recorded:
+        activity.logger.info("BEEVERFORGE_KNOWLEDGE_REQUESTS_RECORDED project=%s repo=%s "
+                             "gaps=%d", project, repo, len(recorded))
+    return recorded, wanted
+
+
+def _published(renewal) -> str:
+    """The word of a round that published: with how many concepts it re-authored, when any."""
+    return f"published+concepts:{renewal.rewritten}" if renewal.rewritten else "published"
+
+
+def _no_concepts_said(word: str, project, repo: str, dest: Path, renewal) -> str:
+    """`word`, followed by `; <sentence>` when the bundle this round publishes for `repo` holds no
+    concept.
+
+    A PRODUCT WITH NO CONCEPTS IS SAID (#493). The refresh regenerates the map and re-authors the
+    concepts that exist; it never makes the first ones — only the onboarding backfill does — so a
+    product onboarded after its code could sit with none while this ran every six hours, silent.
+    A renewal that failed or found a manifest it cannot read is not an absence (ADR-0045), and
+    says nothing of concepts here: its own line says what happened.
+    A COUNT THAT FAILS IS LOGGED, AND `word` STANDS: the round has already pushed, so a count
+    that raised must never turn a published refresh into "failed"."""
+    from beeverforge.knowledge import okf
+    from beeverforge.onboarding import renew
+    from beeverforge.product import readable
+
+    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE):
+        return word
+    product = getattr(project, "product", None)
+    if product is None or not getattr(product, "enabled", True):
+        # ONLY A PRODUCT (the review of #866): every project starts with no concepts and the map is
+        # on by default (ADR-0035), so a warning on each of them is one nobody reads — and the
+        # remedy it names, the product onboarding, does not apply to a project with no product.
+        return word
+    try:
+        counted = okf.read_concepts(dest)
+    except Exception:  # the round's word stands; only the note about concepts is lost
+        activity.logger.warning("could not count the concepts of %s for %s — the refresh's "
+                                "outcome stands", repo, project.name, exc_info=True)
+        return word
+    if counted:
+        return word
+    sentence = readable.no_concepts_said(project.name, [repo])
+    activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",
+                            project.name, repo, sentence)
+    return f"{word}; {sentence}"
+
+
 def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     """The Knowledge Pipeline (§11), post-merge: regenerate the module map from the base branch's
     NEW state and publish it into the project's CONTEXT repository (D-2/D-3 — never the client's
     own source repo). Returns a short outcome word for the log — "off" / "no-repo" /
-    "no-context" / "unchanged" / "published" / "failed".
+    "no-context" / "unchanged" / "published" / "failed". "unchanged" and "published" carry
+    `; <sentence>` when the source's bundle holds no concept, naming the onboarding backfill that
+    makes them and how to run it (#493, `_no_concepts_said`).
 
     Opt-in (`manifest.knowledge_map`) and best-effort throughout: this runs AFTER the ticket has
     merged, so nothing it does may fail the job or hold the floor. The two properties that make
@@ -5156,7 +5466,12 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     from beeverforge.adapters.forge.registry import clone_url_for
     from beeverforge.credentials import deployment_forge_token, forge_token_for
     from beeverforge.knowledge import build_bundle, write_bundle
-    from beeverforge.knowledge.bundle import BUNDLE_DIRNAME, MANIFEST_FILE, MODULES_FILE
+    from beeverforge.knowledge.bundle import (
+        BUNDLE_DIRNAME,
+        MANIFEST_FILE,
+        MODULES_FILE,
+        BundleOverCeiling,
+    )
     from beeverforge.knowledge.pipeline import (
         discard_fetched_bundle,
         fetch_published_bundle,
@@ -5247,7 +5562,13 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         commit = head.stdout.strip() if head.returncode == 0 else ""
         now = datetime.now(UTC).isoformat()
         bundle = build_bundle(Path(repo_path), commit=commit, generated_at=now)
-        map_changed = write_bundle(bundle, Path(repo_path)) is not None
+        try:
+            map_changed = write_bundle(bundle, Path(repo_path)) is not None
+        except BundleOverCeiling as exc:
+            # A map its own readers would refuse is not published: the one before it stays live,
+            # so this round counts it as unchanged (#543), said once, where the size is known.
+            activity.logger.warning("knowledge refresh for %s: %s", inp.project, exc)
+            map_changed = False
         # THE CONCEPTS MOVE WITH THE CODE (ADR-0045; `onboarding/renew.py`). The map above is
         # regenerated for free; a concept that the checker shows no longer matches this checkout is
         # re-authored here, under the project's budget, with the backfill's own harness — and the
@@ -5274,18 +5595,14 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         # gaps merged by key into the manifest this round publishes. Only into a bundle that was
         # published: the request was judged against one, and a source with none owes a backfill.
         from beeverforge.knowledge import requests as asked
-        from beeverforge.knowledge.gaps import record_in_bundle
 
         inbox = asked.inbox_for(project)
         wanted = asked.pending(inbox, repo) if published is not None else []
-        recorded = record_in_bundle(dest, wanted) if wanted else []
-        if recorded:
-            activity.logger.info("BEEVERFORGE_KNOWLEDGE_REQUESTS_RECORDED project=%s repo=%s "
-                                 "gaps=%d", inp.project, repo, len(recorded))
+        recorded, wanted = _record_requests(dest, wanted, project=inp.project, repo=repo)
         if not map_changed and not renewal.wrote and not recorded:
             # nothing new among them: each is in the manifest already, or described since
             asked.taken(inbox, repo, [g.key for g in wanted], at=now)
-            return "unchanged"
+            return _no_concepts_said("unchanged", project, repo, dest, renewal)
         from beeverforge.credentials import bot_identity
 
         bot = bot_identity()
@@ -5297,7 +5614,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
             return "failed"
         # TAKEN ONLY ONCE PUBLISHED: a push that failed leaves them pending for the next round
         asked.taken(inbox, repo, [g.key for g in wanted], at=now)
-        return f"published+concepts:{renewal.rewritten}" if renewal.rewritten else "published"
+        return _no_concepts_said(_published(renewal), project, repo, dest, renewal)
     except Exception:  # noqa: BLE001 — the ticket already merged; knowledge must never break it
         activity.logger.warning("knowledge refresh failed for %s", inp.project, exc_info=True)
         return "failed"
@@ -5425,9 +5742,35 @@ def _do_refresh_product_knowledge(inp: KnowledgeRefreshInput) -> str:
         activity.logger.warning("a knowledge refresh was asked of %s, which has no product role "
                                 "now — nothing was read", inp.project)
         return "off"
-    return knowledge.documents_and_index(project, by=knowledge.ASKED,
-                                         budget_seconds=DOCUMENT_PASS_SECONDS,
-                                         boards=True).sentence()
+    done = knowledge.documents_and_index(project, by=knowledge.ASKED,
+                                         budget_seconds=DOCUMENT_PASS_SECONDS, boards=True)
+    return done.sentence() + _sources_with_no_concepts_said(project, done)
+
+
+def _sources_with_no_concepts_said(project, done) -> str:
+    """`"; <sentence>"` naming every declared source the product role reads no concept of, with the
+    onboarding backfill that makes them (#493) — else "", and "" after a pass with no context or
+    one that failed. Best-effort: a read that fails is logged and says nothing, the pass's
+    sentence stands as it was."""
+    from beeverforge.product import readable
+    from beeverforge.product import refresh as knowledge
+    from beeverforge.product.module import ProductModule
+
+    if done.outcome in (knowledge.NO_CONTEXT, knowledge.FAILED):
+        return ""
+    try:
+        docs = ProductModule(project, via="api").context().docs_path
+        missing = readable.missing_concepts(Path(docs)) if docs else []
+    except Exception:  # what the role reads is told, never a failed refresh
+        activity.logger.warning("could not read what the product role of %s reads", project.name,
+                                exc_info=True)
+        return ""
+    if not missing:
+        return ""
+    sentence = readable.no_concepts_said(project.name, missing)
+    activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",
+                            project.name, ", ".join(missing), sentence)
+    return "; " + sentence
 
 
 @activity.defn
@@ -5439,11 +5782,43 @@ async def refresh_product_knowledge(inp: KnowledgeRefreshInput) -> str:
                           f"refreshing the knowledge of {inp.project}")
 
 
-def _do_prove_box(inp: BoxProveInput) -> str:
+def _record_a_proof_that_raised(project, inp: BoxProveInput, exc: Exception) -> None:
+    """A proof that raised is recorded as a failed one, so the previous green proof stops standing
+    for a box nobody could measure: `gate_reason` then says the last proof FAILED, with the cause
+    in the record. A branch's proof (`ref`) is a measurement that never recorded, and a failure to
+    record is logged — the raise that follows is the signal, and it must not be replaced."""
+    from beeverforge import box_prove
+    from beeverforge.runtime.boxed_job import redact
+
+    if inp.ref:
+        return
+    try:
+        key = project.name
+        if inp.repo:
+            from beeverforge.runtime.card_repo import _runner_view
+
+            _, key = _runner_view(project, f"{inp.repo}#0")
+        cause = redact(f"{type(exc).__name__}: {exc}")[:200]
+        box_prove.save(box_prove.Proof(
+            project=key, image=inp.image, ok=False, at=box_prove._now(),
+            findings=[box_prove.Finding(
+                "proof", False, f"the proof raised ({cause})",
+                f"look at the worker's log, then run `beeverforge box prove {project.name}`")]))
+    except Exception:
+        activity.logger.warning("the failed box proof of %s could not be recorded", inp.project,
+                                exc_info=True)
+
+
+def _do_prove_box(inp: BoxProveInput, abandoned=None) -> str:
     """One project's box proven on the worker, because somebody asked through the `box_prove` row
     (#237): `box_prove.prove_the_box`, the body the shell's own `box prove` runs, recorded where
     the poller and the doctor read it. Returns the run's sentence — a project unregistered since
-    the ask is said, never raised: the row already answered, and nobody is waiting on a raise."""
+    the ask is said, never raised: the row already answered, and nobody is waiting on a raise.
+
+    `abandoned` is set by `_turning` when the engine gave the activity up — the workflow's ceiling
+    passed, which a manifest whose setup and gate limits add up to more than it will reach. The
+    proof then stops running commands, lets go of the key and records nothing, so a proof the
+    workflow has already failed cannot later replace the record or keep a second one out."""
     from beeverforge import box_prove
 
     try:
@@ -5452,8 +5827,13 @@ def _do_prove_box(inp: BoxProveInput) -> str:
         activity.logger.warning("a box proof was asked of %s, which is not registered now — "
                                 "nothing was proven", inp.project)
         return f"{inp.project} is not registered now — nothing was proven"
-    run = box_prove.prove_the_box(project, repo=inp.repo, ref=inp.ref, image=inp.image,
-                                  sandbox=inp.sandbox)
+    try:
+        run = box_prove.prove_the_box(project, repo=inp.repo, ref=inp.ref, image=inp.image,
+                                      sandbox=inp.sandbox, abandoned=abandoned)
+    except Exception as exc:
+        if abandoned is None or not abandoned.is_set():
+            _record_a_proof_that_raised(project, inp, exc)
+        raise
     activity.logger.info("BEEVERFORGE_BOX_PROOF %s: %s", run.key, run.sentence())
     return run.sentence()
 
@@ -5463,7 +5843,7 @@ async def prove_box(inp: BoxProveInput) -> str:
     """#237 — an asked box proof, on the worker. It pulls an image and runs the client's whole
     suite, so it HEARTBEATS while it runs (`_turning`): a worker that dies mid-proof is noticed
     within `box_prove.PROOF_HEARTBEAT`, not at the proof's ceiling."""
-    return await _turning(lambda _abandoned: _do_prove_box(inp),
+    return await _turning(lambda abandoned: _do_prove_box(inp, abandoned),
                           f"proving the box of {inp.project}")
 
 

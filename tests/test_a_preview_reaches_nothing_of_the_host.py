@@ -30,7 +30,7 @@ from beeverforge import preview
 from beeverforge.adapters.preview import compose
 from beeverforge.adapters.preview.base import refusals
 from beeverforge.adapters.preview.compose import Ran
-from tests.one_live_preview import _docker_and_compose
+from tests.one_live_preview import _docker_and_compose, require_images
 from tests.test_the_compose_row_runs_what_was_admitted import Daemon, _runtime
 from tests.test_the_shape_is_read_and_admitted import (
     S1_CFG,
@@ -197,6 +197,7 @@ def test_on_a_real_engine_a_unit_network_reaches_nothing_of_the_host():
     a unit's edge is, which must reach none of the host's addresses."""
     import os
 
+    require_images(compose.UTILITY_IMAGE)
     env = dict(os.environ)
     unhonoured = compose.isolation_unhonoured(env)
     if unhonoured:

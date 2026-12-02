@@ -81,6 +81,13 @@ class Memory:
     def recent(self, project, *, thread, channel="", budget=0):
         return list(self.turns.get(thread, []))
 
+    def recent_window(self, project, *, thread, channel="", excluding="", **_kw):
+        # the role's read since #713: the arriving turn is taken out by the window itself
+        from beeverforge.memory.transcript import Window
+
+        return Window(turns=[t for t in self.recent(project, thread=thread)
+                             if not (excluding and t.ts == excluding)])
+
 
 class Role:
     """A product module that remembers what conversation it was handed — with the few verbs the
@@ -114,6 +121,7 @@ def worker(monkeypatch):
     memory = Memory()
     monkeypatch.setattr(transcript, "record", memory.record)
     monkeypatch.setattr(transcript, "recent", memory.recent)
+    monkeypatch.setattr(transcript, "recent_window", memory.recent_window)
     monkeypatch.setattr(product_module, "ProductModule", Role)
     Role.handed = []
     Role.reply = SimpleNamespace(ok=True, text="resposta", is_request=False)

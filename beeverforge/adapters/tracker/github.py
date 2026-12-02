@@ -8,15 +8,23 @@ label. Runs as the bot when a token is provided (GH_TOKEN), else ambient auth.
 
 from __future__ import annotations
 
-import errno
 import json
 import logging
 import os
 import subprocess
 import time
+from collections.abc import Callable
 
-from beeverforge.adapters.agent.base import MAX_ARG_STRLEN
-from beeverforge.adapters.github_cli import credential_of, nothing_named, refused
+from beeverforge.adapters.github_cli import (
+    BODY_LIMIT,
+    argv_too_long,
+    body_too_long,
+    credential_of,
+    marked,
+    nothing_named,
+    refused,
+)
+from beeverforge.adapters.rate_limit import RateLimited, rate_limited
 from beeverforge.adapters.tracker.base import (
     Budget,
     TicketComment,
@@ -67,27 +75,6 @@ def _summary(row: dict, *, ref: str) -> TicketSummary:
     )
 
 
-def _argv_too_long(args: list[str], exc: OSError) -> subprocess.CompletedProcess[str]:
-    """An argv the kernel refused (`E2BIG`, #130), answered as a failed call the way `refused()`
-    answers one, so a text too long for one argument fails by name instead of as a traceback.
-    Any other `OSError` is not this one and is raised unchanged."""
-    if exc.errno != errno.E2BIG:
-        raise exc
-    command = " ".join(["gh", *args[:2]])
-    if args[:2] == ["issue", "close"]:
-        # `gh issue close` has no `--body-file` (only `-c/--comment`, `--duplicate-of`,
-        # `-r/--reason`), so its remedy is the comment on stdin first, then the bare close.
-        remedy = ("so the reason must be posted first as a comment on stdin "
-                  "(`gh issue comment --body-file -`), then the issue closed without `--comment`")
-    else:
-        remedy = "so the text must go to `gh` on stdin with `--body-file -`"
-    why = (f"`{command}` was refused by the kernel before it started (E2BIG): one argument is "
-           f"over the {MAX_ARG_STRLEN:,}-byte argv ceiling, {remedy}.")
-    log.warning("BEEVERFORGE_GH_ARGV_TOO_LONG %s: an argument over %s bytes (MAX_ARG_STRLEN)",
-                command, f"{MAX_ARG_STRLEN:,}")
-    return refused(args, why)
-
-
 class GitHubIssuesTracker(TrackerAdapter):
     #: WHAT THIS ROW CAN REPORT OF A CHANGE MADE ON GITHUB ITSELF (ADR-0055 D8,
     #: `tracker/base.py::observes`): a close and why (`stateReason`, on every summary), a reopen,
@@ -96,11 +83,9 @@ class GitHubIssuesTracker(TrackerAdapter):
     observes = frozenset({"closed", "reopened", "promoted", "reordered"})
 
     #: THE LONGEST BODY GITHUB ACCEPTS, in characters (#624; read by the split through `getattr`,
-    #: `activities.CARD_BODY_LIMIT`). GitHub does not document it; its API refuses a longer issue,
-    #: pull request or comment body with "body is too long (maximum is 65536 characters)", as
-    #: reported in golang/go#45998 (2021) and w3c/webref#245. Not measured here: no scratch
-    #: repository was at hand on 2026-10-17.
-    body_limit = 65_536
+    #: `activities.CARD_BODY_LIMIT`). Where the figure comes from is cited at
+    #: `github_cli.BODY_LIMIT`, which the forge checks a pull-request text against too.
+    body_limit = BODY_LIMIT
 
     def __init__(
         self,
@@ -142,7 +127,7 @@ class GitHubIssuesTracker(TrackerAdapter):
 
     _RATE_MARKERS = ("rate limit", "abuse detection", "submitted too quickly", "retry your request")
 
-    def _gh(self, args: list[str], timeout: int = 60, *,
+    def _gh(self, args: list[str], timeout: float = 60, *,
             stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         # A LONG TEXT GOES ON STDIN (`stdin=`, with `--body-file -`), never as one argv element:
         # Linux refuses an element of 131,072 bytes or more (MAX_ARG_STRLEN, the terminating NUL
@@ -170,7 +155,7 @@ class GitHubIssuesTracker(TrackerAdapter):
                 "Install it (https://cli.github.com) and run `gh auth login` (or set "
                 "BEEVERFORGE_BOT_TOKEN / the GitHub App variables).") from None
         except OSError as exc:
-            return _argv_too_long(args, exc)
+            return argv_too_long(args, exc, log)
         # RESILIENCE: GitHub's SECONDARY / abuse-detection limits clear in seconds — one brief
         # backoff + retry rides them out instead of failing the whole ticket. (A primary limit,
         # minutes away, still fails here and the caller degrades; the poller's own budget check
@@ -184,10 +169,19 @@ class GitHubIssuesTracker(TrackerAdapter):
                 env=self._env(),
             )
         except OSError as exc:
-            return _argv_too_long(args, exc)
+            return argv_too_long(args, exc, log)
         return p
 
-    def _write(self, args: list[str], timeout: int = 60) -> subprocess.CompletedProcess[str]:
+    #: The clock a rate limit's reset is read against (#698); a test injects its own.
+    clock: Callable[[], float] = time.time
+
+    def _failure(self, p: subprocess.CompletedProcess[str], message: str) -> RuntimeError:
+        """The error a failed `gh` call raises: `RateLimited`, with its reset, when the limit
+        is what refused it (#698); otherwise the generic `message`, as before."""
+        return rate_limited(p, message, clock=self.clock) or RuntimeError(message)
+
+    def _write(self, args: list[str], timeout: int = 60, *,
+               stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         """Run a mutating `gh` call and RAISE when the forge refused it.
 
         `gh` reports failure only in its exit code, and this adapter had no one place that read it —
@@ -199,11 +193,11 @@ class GitHubIssuesTracker(TrackerAdapter):
         change is on the ticket, and best-effort is the CALLER's decision, written as a `try` where
         the next reader can see it.
         """
-        p = self._gh(args, timeout=timeout)
+        p = self._gh(args, timeout=timeout, stdin=stdin)
         if p.returncode != 0:
-            raise RuntimeError(
-                f"gh {' '.join(args[:2])} failed ({p.returncode}): "
-                f"{(p.stderr or p.stdout or '')[-300:]}")
+            raise self._failure(
+                p, f"gh {' '.join(args[:2])} failed ({p.returncode}): "
+                   f"{(p.stderr or p.stdout or '')[-300:]}")
         return p
 
     def _locate(self, ref: str) -> tuple[str, str]:
@@ -227,7 +221,7 @@ class GitHubIssuesTracker(TrackerAdapter):
              "--json", "number,title,body,labels,author,state,stateReason"]
         )
         if p.returncode != 0:
-            raise RuntimeError(f"gh issue view failed: {p.stderr}")
+            raise self._failure(p, f"gh issue view failed: {p.stderr}")
         data = json.loads(p.stdout)
         ticket = parse_ticket_body(
             id=f"#{data['number']}", title=data["title"],
@@ -338,7 +332,21 @@ class GitHubIssuesTracker(TrackerAdapter):
 
     def comment(self, ref: str, body: str) -> None:
         repo, num = self._locate(ref)
-        self._write(["issue", "comment", num, "--repo", repo, "--body", body])
+        self._post_comment(repo, num, body, what="the comment")
+
+    def _post_comment(self, repo: str, num: str, text: str, *, what: str) -> None:
+        """`gh issue comment --body-file -` with `text` on STDIN, never as an argument (#128).
+
+        GitHub accepts 65,536 characters; one argv element holds 131,072 bytes, so a 3-byte script
+        text GitHub would take was refused by the kernel from about 43,690 characters. A text over
+        GitHub's limit is refused by name before `gh` runs, never cut, and a lone surrogate is
+        marked U+FFFD (`github_cli.marked`): the forge's rules for a pull-request text (#127).
+        Through `_write`, so a refusal raises and `_gh`'s guards still apply."""
+        why = body_too_long(text, what)
+        if why:
+            raise RuntimeError(why)
+        self._write(["issue", "comment", num, "--repo", repo, "--body-file", "-"],
+                    stdin=marked(text))
 
     def comments(self, ref: str, *, limit: int = 0) -> list[TicketComment] | None:
         """`gh issue view --json comments`, which answers OLDEST FIRST (verified live on #81 of
@@ -469,6 +477,34 @@ class GitHubIssuesTracker(TrackerAdapter):
             return None
         return _summary(row, ref=qualify_ref(repo, row.get("number") or num, self.repo))
 
+    def closed_among(self, refs: list[str], timeout: float) -> set[str] | None:
+        """Which of `refs` (plain issue numbers of THIS repository) are closed — one GraphQL call
+        asking for the `state` of each and nothing else, no bodies — or `None` when it could not be
+        read (#651). A ref that is not a plain number (a qualified one, anything else) is not asked
+        and so is not called closed. `timeout` bounds the call itself."""
+        numbers = [r for r in dict.fromkeys(str(r) for r in refs) if r.isascii() and r.isdigit()]
+        if not numbers:
+            return set()
+        owner, _, name = self.repo.partition("/")
+        fields = " ".join(f"i{n}: issue(number: {int(n)}) {{ state }}" for n in numbers)
+        query = ("query($owner: String!, $name: String!) "
+                 f"{{ repository(owner: $owner, name: $name) {{ {fields} }} }}")
+        p = self._gh(["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}",
+                      "-f", f"name={name}"], timeout=timeout)
+        if p.returncode != 0:
+            log.warning("could not read the state of %d tickets of %s (%s)", len(numbers),
+                        self.repo, (p.stderr or "")[-200:])
+            return None
+        try:
+            found = ((json.loads(p.stdout or "{}") or {}).get("data") or {}).get("repository")
+        except ValueError:
+            log.warning("gh answered unparseable JSON reading ticket states of %s", self.repo)
+            return None
+        if not isinstance(found, dict):
+            return None
+        return {n for n in numbers
+                if str((found.get(f"i{int(n)}") or {}).get("state", "")).upper() == "CLOSED"}
+
     def ticket_url(self, ref: str) -> str:
         """The web URL for this issue, honouring the ref's own repository (C-18) and the host.
 
@@ -539,7 +575,7 @@ class GitHubIssuesTracker(TrackerAdapter):
         p = self._gh(["issue", "view", num, "--repo", repo, "--json", "assignees"])
         if p.returncode != 0:
             # "nobody is assigned" is an ANSWER, and it decides who a parked ticket goes back to.
-            raise RuntimeError(f"gh issue view (assignees) failed: {(p.stderr or '')[-200:]}")
+            raise self._failure(p, f"gh issue view (assignees) failed: {(p.stderr or '')[-200:]}")
         return [a["login"] for a in json.loads(p.stdout).get("assignees", [])]
 
     def set_assignees(self, ref: str, logins: list[str]) -> None:
@@ -589,7 +625,7 @@ class GitHubIssuesTracker(TrackerAdapter):
         p = self._gh(["issue", "create", "--repo", target,
                       "--title", title, "--body-file", "-"], stdin=body)
         if p.returncode != 0:
-            raise RuntimeError(f"gh issue create failed: {p.stderr[:300]}")
+            raise self._failure(p, f"gh issue create failed: {p.stderr[:300]}")
         url = (p.stdout or "").strip().splitlines()[-1].strip()
         num = url.rstrip("/").rsplit("/", 1)[-1]
         if self.board is not None:
@@ -613,7 +649,7 @@ class GitHubIssuesTracker(TrackerAdapter):
             # so conflating them files the duplicate it exists to prevent. GitHub's search carries
             # a far lower limit than issue creation, so it failing while `create` still works is
             # the ordinary case, not the exotic one.
-            raise RuntimeError(f"gh issue list (search) failed: {(p.stderr or '')[-200:]}")
+            raise self._failure(p, f"gh issue list (search) failed: {(p.stderr or '')[-200:]}")
         for it in json.loads(p.stdout or "[]"):
             if (it.get("title") or "").strip() == title.strip():
                 return f"#{it['number']}"
@@ -636,18 +672,50 @@ class GitHubIssuesTracker(TrackerAdapter):
             # The only write here that replaces rather than appends: reporting it as landed when it
             # did not is how a card keeps criteria written against a retired requirement while
             # everybody is told it was realigned.
-            raise RuntimeError(f"gh issue edit (body) failed: {(p.stderr or '')[-300:]}")
+            raise self._failure(p, f"gh issue edit (body) failed: {(p.stderr or '')[-300:]}")
 
     def close_ticket(self, ref: str, reason: str, *, delivered: bool = True) -> None:
         # `--reason` AND `--comment` ARE DIFFERENT FIELDS, and only the comment was ever set. The
         # prose went into a comment and GitHub defaulted `stateReason` to COMPLETED — so a card
         # closed as a duplicate was indistinguishable, to every reader downstream, from one that
         # shipped. `not_planned` is what `Ticket.delivered` reads.
+        #
+        # THE REASON IS A COMMENT ON STDIN, POSTED FIRST (#128): `gh issue close` has no file form
+        # for `--comment`, and a reason in argv was refused by the kernel from about 43,690 3-byte
+        # characters. Readers see it before the close, as they did; a refused comment closes
+        # nothing, and a blank reason is not posted.
         repo, num = self._locate(ref)
-        self._write(["issue", "close", num, "--repo", repo,
-                     "--reason", "completed" if delivered else "not planned",
-                     "--comment", reason])
+        if self._post_reason(repo, num, reason):
+            self._close_after_reason(repo, num, delivered=delivered)
+        else:
+            self._close_bare(repo, num, delivered=delivered)
         self._off_the_queue(ref, delivered=delivered)
+
+    def _post_reason(self, repo: str, num: str, reason: str) -> bool:
+        """Post a close reason as a comment, and say whether one was posted: a blank reason is
+        not, since an empty comment tells a reader nothing."""
+        if not reason.strip():
+            return False
+        self._post_comment(repo, num, reason, what="the close reason")
+        return True
+
+    def _close_after_reason(self, repo: str, num: str, *, delivered: bool) -> None:
+        """The close of an issue whose reason is already posted. A refusal says so, since the
+        issue then carries a reason for a close that did not happen."""
+        try:
+            self._close_bare(repo, num, delivered=delivered)
+        except RateLimited:
+            raise  # its type and its reset are what a caller waits on (#698)
+        except RuntimeError as exc:
+            raise RuntimeError(
+                f"the close reason was posted as a comment but the issue is still open ({exc}); "
+                f"close it by hand, or give the factory's credential the right to close issues "
+                f"in {repo}.") from exc
+
+    def _close_bare(self, repo: str, num: str, *, delivered: bool) -> None:
+        """`gh issue close --reason`, with no `--comment`. A refusal raises `gh`'s own error."""
+        self._write(["issue", "close", num, "--repo", repo,
+                     "--reason", "completed" if delivered else "not planned"])
 
     def _off_the_queue(self, ref: str, *, delivered: bool) -> None:
         """A CLOSED CARD LEAVES ITS COLUMN WITH ITS CLOSE (#414), as the local row's close moves it

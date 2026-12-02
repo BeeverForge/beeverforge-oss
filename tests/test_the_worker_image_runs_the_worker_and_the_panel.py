@@ -338,7 +338,7 @@ def test_operations_shows_the_container_command_beside_the_compose_stacks(engine
                                                                             monkeypatch):
     section = _container_section()
 
-    assert "docker compose --env-file .env.compose up" in section
+    assert "docker compose --env-file .env.compose --profile build up" in section
     assert "TEMPORAL_ADDRESS" in section
     assert "--panel-host 127.0.0.1" in section
 

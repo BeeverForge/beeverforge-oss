@@ -161,8 +161,9 @@ MUTATIONS = [
      '    if stands.get("state") == OVERHEARD:', "    if False:"),
 
     # ── never in the prompt ──────────────────────────────────────────────────────────────────────
+    # RE-PINNED 2026-12-01 (#713): the same filter, now followed by the arrival's exclusion
     ("the read a prompt is built from reads what the room said to others", TRANSCRIPT,
-     "                   and (overheard or _addressed(r))),", "                   ),"),
+     "                   and (overheard or _addressed(r))\n", ""),
     ("the recall a turn reads finds what the room said to others", RECALL,
      "            and (overheard or h.said.addressed)\n", ""),
     ("the recall index forgets which lines were not for the role", RECALL,
@@ -170,10 +171,10 @@ MUTATIONS = [
      "                        addressed=True,"),
     # RE-PINNED 2026-09-25 (#335): the history is read into `before`, which the clock also reads
     # RE-PINNED 2026-11-06 (#437): the same call, now inside `_not_the_platform(...)`
+    # RE-PINNED 2026-12-01 (#713): the same read, now `recent_window`, which names what it left out
     ("the turn asks its history for what was not addressed to the role", ENGINE,
-     "        [t for t in transcript.recent(project, thread=ex.thread, channel=ex.channel)",
-     "        [t for t in transcript.recent(project, thread=ex.thread, channel=ex.channel,\n"
-     "                                      overheard=True)"),
+     "                                      excluding=arrival_ts)",
+     "                                      excluding=arrival_ts, overheard=True)"),
     ("the turn asks the recall for what was not addressed to the role", ENGINE,
      "                      partition=transcript.partition(project))",
      "                      partition=transcript.partition(project), overheard=True)"),

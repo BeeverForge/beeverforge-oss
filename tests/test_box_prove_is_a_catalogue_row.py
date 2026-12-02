@@ -286,7 +286,7 @@ async def test_away_from_the_host_it_starts_the_proof_on_the_worker_and_answers_
     (started,) = engine.started
     assert started["name"] == "BoxProveWorkflow" and started["task_queue"] == TASK_QUEUE
     assert started["arg"].project == "demo"
-    assert started["id"] == bp.workflow_id("demo") == out.data["handle"]
+    assert started["id"] == bp.workflow_id("demo", "", "", "container") == out.data["handle"]
     assert started["execution_timeout"] == bp.PROOF_FLIGHT
     assert out.data["state"] == bp.RUNNING and out.data["proof"] is None
     assert demo.boxes == [], "the request proved the box itself"
@@ -298,7 +298,7 @@ async def test_a_shell_s_act_away_from_box_prove_proves_on_the_worker_too(demo, 
     and the doctor would hold the next pickup as if it never ran."""
     out = await actions.perform("box_prove", by=_shell(), project="demo")
 
-    assert out.ok and out.data["handle"] == bp.workflow_id("demo"), out.message
+    assert out.ok and out.data["handle"] == bp.workflow_id("demo", "", "", "container"), out.message
     assert len(engine.started) == 1 and demo.boxes == []
     assert bp.load("demo") is None, "a proof was recorded by the process that asked"
 
@@ -392,15 +392,21 @@ async def test_a_repository_s_proof_on_the_worker_is_its_own_flight(demo, engine
     other = await actions.perform("box_prove", by=_panel(), project="demo", repo="acme/web")
 
     assert default.ok and other.ok, (default.message, other.message)
-    assert other.data["key"] == key and other.data["handle"] == bp.workflow_id(key)
+    assert other.data["key"] == key
+    assert other.data["handle"] == bp.workflow_id(key, "", "", "container")
     assert other.data["handle"] != default.data["handle"] and other.data["joined"] is False
-    assert [s["id"] for s in engine.started] == [bp.workflow_id("demo"), bp.workflow_id(key)]
+    assert [s["id"] for s in engine.started] == [bp.workflow_id("demo", "", "", "container"),
+                                                 bp.workflow_id(key, "", "", "container")]
     assert engine.started[1]["arg"].repo == "acme/web"
 
 
 def test_a_ref_and_a_repository_are_their_own_proofs():
-    ids = {bp.workflow_id("demo"), bp.workflow_id("demo", "feat/x"),
-           bp.workflow_id("demo--org--web"), bp.workflow_id("demo", "feat/y")}
+    """Spelled as the row starts a flight: with the ask's image and the box it checked, which for
+    a plain ask is `container`. An id built with fewer arguments is one no flight runs under."""
+    ids = {bp.workflow_id("demo", "", "", "container"),
+           bp.workflow_id("demo", "feat/x", "", "container"),
+           bp.workflow_id("demo--org--web", "", "", "container"),
+           bp.workflow_id("demo", "feat/y", "", "container")}
 
     assert len(ids) == 4
 
@@ -443,6 +449,64 @@ def test_the_worker_proves_and_records_it_driven_synchronously(demo):
     assert bp.load("demo").ok and demo.boxes[0]["key"] == "demo"
 
 
+def test_a_worker_proof_that_raises_replaces_the_previous_green_proof(demo, monkeypatch):
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import BoxProveInput
+
+    bp.save(Proof(project="demo", image="img:1", ok=True, findings=[]))
+    assert bp.load("demo").ok
+
+    def _raises(*_a, **_k):
+        raise RuntimeError("the daemon went away")
+
+    monkeypatch.setattr(bp, "prove_the_box", _raises)
+    with pytest.raises(RuntimeError, match="the daemon went away"):
+        acts._do_prove_box(BoxProveInput(project="demo"))
+
+    recorded = bp.load("demo")
+    assert not recorded.ok
+    assert any("the daemon went away" in f.message for f in recorded.failures())
+    reason = bp.gate_reason(SimpleNamespace(name="demo"), sandbox="container")
+    assert reason and "FAILED" in reason
+
+
+def test_a_repository_proof_that_raises_replaces_the_green_proof_under_that_repository_s_key(
+        demo, monkeypatch):
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.card_repo import _runner_view
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import BoxProveInput
+
+    _view, key = _runner_view(ProjectRegistry().get("demo"), "acme/web#0")
+    assert key != "demo"
+    bp.save(Proof(project=key, image="img:1", ok=True, findings=[]))
+    bp.save(Proof(project="demo", image="img:1", ok=True, findings=[]))
+
+    def _raises(*_a, **_k):
+        raise RuntimeError("the clone went away")
+
+    monkeypatch.setattr(bp, "prove_the_box", _raises)
+    with pytest.raises(RuntimeError, match="the clone went away"):
+        acts._do_prove_box(BoxProveInput(project="demo", repo="acme/web"))
+
+    assert not bp.load(key).ok
+    assert any("the clone went away" in f.message for f in bp.load(key).failures())
+    assert bp.load("demo").ok
+
+
+def test_a_ref_proof_that_raises_leaves_the_recorded_proof_alone(demo, monkeypatch):
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import BoxProveInput
+
+    bp.save(Proof(project="demo", image="img:1", ok=True, findings=[]))
+    monkeypatch.setattr(bp, "prove_the_box", lambda *_a, **_k: 1 / 0)
+
+    with pytest.raises(ZeroDivisionError):
+        acts._do_prove_box(BoxProveInput(project="demo", ref="feature"))
+
+    assert bp.load("demo").ok
+
+
 def test_the_worker_says_an_unknown_project_and_raises_nothing(demo):
     from beeverforge.runtime.temporal import activities as acts
     from beeverforge.runtime.temporal.io import BoxProveInput
@@ -482,7 +546,7 @@ async def test_the_worker_s_proof_heartbeats_while_it_runs(monkeypatch):
         if len(beats) >= 3:
             heard.set()
 
-    def proving(inp):
+    def proving(inp, _abandoned=None):
         heard.wait(timeout=5)
         return f"PROVEN — {inp.project}"
 
@@ -494,6 +558,248 @@ async def test_the_worker_s_proof_heartbeats_while_it_runs(monkeypatch):
 
     assert said == "PROVEN — demo"
     assert len(beats) >= 3 and all("demo" in b for b in beats), beats
+
+
+# ── a proof the workflow gave up on stops (#576) ───────────────────────────────────────────────
+
+def test_an_abandoned_proof_is_not_recorded(demo, monkeypatch):
+    """The workflow's ceiling passed while the body still ran: the engine sets `abandoned`, and the
+    proof that finishes afterwards records nothing, so it cannot replace the standing record."""
+    import threading
+
+    from beeverforge.registry import ProjectRegistry
+
+    abandoned = threading.Event()
+    bp.save(Proof(project="demo", image="img:1", ok=True, findings=[]))
+
+    def late(key, image, _probes, *, on_stage=None):
+        abandoned.set()   # the engine gave the activity up while a gate was running
+        return Proof(project=key, image=image, ok=False, findings=[Finding("setup", False, "x", "y")])
+
+    monkeypatch.setattr(bp, "prove", late)
+    run = bp.prove_the_box(ProjectRegistry().get("demo"), abandoned=abandoned)
+
+    assert run.refused and run.proof is None and run.recorded_at is None
+    assert bp.load("demo").ok, "the abandoned proof replaced the record"
+
+
+def test_an_abandoned_worker_proof_that_raises_records_nothing(demo, monkeypatch):
+    import threading
+
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import BoxProveInput
+
+    abandoned = threading.Event()
+    abandoned.set()
+    bp.save(Proof(project="demo", image="img:1", ok=True, findings=[]))
+    monkeypatch.setattr(bp, "prove_the_box", lambda *_a, **_k: 1 / 0)
+
+    with pytest.raises(ZeroDivisionError):
+        acts._do_prove_box(BoxProveInput(project="demo"), abandoned)
+
+    assert bp.load("demo").ok
+
+
+def _busy_for_another_thread(key: str) -> bool:
+    """Whether a proof of `key` started by somebody else now would be refused (the lock is
+    re-entrant for the thread that holds it, so the asking is done from another one)."""
+    import threading
+
+    answer: list[bool] = []
+
+    def ask():
+        try:
+            bp._let_go(bp._hold_the_proof_of(key))
+            answer.append(False)
+        except bp.ProveBusy:
+            answer.append(True)
+
+    t = threading.Thread(target=ask)
+    t.start()
+    t.join()
+    return answer[0]
+
+
+def test_an_abandoned_proof_runs_no_more_commands_and_lets_go_of_the_key(tmp_path, monkeypatch):
+    """The real `box_probes` over a box that records what it was asked: after the abandonment the
+    manifest's remaining setup and gates (whose limits add up to more than the ceiling) are not run,
+    and the key's lock is free the moment the box is cleaned up."""
+    import threading
+
+    from beeverforge import factory, loader
+    from beeverforge.adapters.sandbox import registry as boxes
+
+    ran: list[str] = []
+    cleaned: list[object] = []
+
+    class _Box:
+        def prepare(self, **_kw):
+            return "ws"
+
+        def run(self, *, workspace, command, timeout, on_output=None):
+            ran.append(command)
+            return 0, ""
+
+        def cleanup(self, *, workspace):
+            cleaned.append(workspace)
+
+    manifest = SimpleNamespace(setup=["pip install -e ."], base_branch="main",
+                               validation={"test": {"command": "pytest", "timeout_minutes": 180}})
+    monkeypatch.setattr(bp, "PROOF_DIR", tmp_path / "proofs")
+    monkeypatch.setattr(boxes, "build_sandbox", lambda *_a, **_k: _Box())
+    monkeypatch.setattr(factory, "box_knobs", lambda _p: {})
+    monkeypatch.setattr(factory, "resolve_repo_path", lambda *_a, **_k: tmp_path)
+    monkeypatch.setattr(loader, "load_manifest", lambda *_a, **_k: manifest)
+    abandoned = threading.Event()
+
+    with bp.box_probes(SimpleNamespace(name="demo"), "img:1", key="demo", sandbox="container",
+                       abandoned=abandoned) as probes:
+        assert probes.run_in_box("pip install -e .")[0] == 0
+        assert _busy_for_another_thread("demo"), "the key was not held while the proof ran"
+        abandoned.set()   # the ceiling passed
+        rc, said = probes.run_gate("pytest", 180 * 60, lambda _line: None)
+
+    assert rc != 0 and "abandoned" in said
+    assert ran == ["pip install -e ."], "a command started after the proof was abandoned"
+    assert cleaned and set(cleaned) == {"ws"}   # the watcher may have removed it first
+    assert not _busy_for_another_thread("demo"), "the abandoned proof kept the key's lock"
+
+
+def test_an_abandoned_proof_ends_the_run_in_flight_and_frees_the_key(tmp_path, monkeypatch):
+    """A gate is usually MID-RUN when the ceiling passes. The run blocks until its box is taken away
+    (no clock: it waits on an event the cleanup sets), so the key is free only if the abandonment
+    itself ended it — not after the gate's own `timeout_minutes`."""
+    import threading
+
+    from beeverforge import factory, loader
+    from beeverforge.adapters.sandbox import registry as boxes
+
+    started, removed = threading.Event(), threading.Event()
+
+    class _Box:
+        def prepare(self, **_kw):
+            return "ws"
+
+        def run(self, *, workspace, command, timeout, on_output=None):
+            started.set()
+            removed.wait(timeout=30)   # a failsafe only: the cleanup is what ends it
+            return (1, "killed") if removed.is_set() else (0, "ran to its own timeout")
+
+        def cleanup(self, *, workspace):
+            removed.set()
+
+    manifest = SimpleNamespace(setup=[], base_branch="main",
+                               validation={"test": {"command": "pytest", "timeout_minutes": 180}})
+    monkeypatch.setattr(bp, "PROOF_DIR", tmp_path / "proofs")
+    monkeypatch.setattr(boxes, "build_sandbox", lambda *_a, **_k: _Box())
+    monkeypatch.setattr(factory, "box_knobs", lambda _p: {})
+    monkeypatch.setattr(factory, "resolve_repo_path", lambda *_a, **_k: tmp_path)
+    monkeypatch.setattr(loader, "load_manifest", lambda *_a, **_k: manifest)
+    abandoned = threading.Event()
+    got: list[tuple[int, str]] = []
+
+    def prove_it():
+        with bp.box_probes(SimpleNamespace(name="demo"), "img:1", key="demo", sandbox="container",
+                           abandoned=abandoned) as probes:
+            got.append(probes.run_gate("pytest", 180 * 60, lambda _line: None))
+
+    proving = threading.Thread(target=prove_it)
+    proving.start()
+    assert started.wait(timeout=30)
+    assert _busy_for_another_thread("demo")
+    abandoned.set()   # the ceiling passed while the gate runs
+    proving.join(timeout=30)
+
+    assert not proving.is_alive(), "the run in flight outlived the abandonment"
+    assert got and got[0][0] != 0
+    assert not _busy_for_another_thread("demo"), "the abandoned proof kept the key's lock"
+
+
+def test_an_abandoned_proof_stops_a_box_whose_cleanup_kills_nothing(tmp_path, monkeypatch):
+    """The worktree box's `cleanup` removes the tree and ends no process: the gate runs on to its
+    own timeout and the key stays locked. The run here ends ONLY on the box's `Stop` (no clock), so
+    the key is free only if the proof gave its box a stop and the watcher requested it."""
+    import threading
+
+    from beeverforge import factory, loader
+    from beeverforge.adapters.sandbox import registry as boxes
+
+    started = threading.Event()
+    cleaned: list[str] = []
+
+    class _Box:
+        stop = None
+
+        def prepare(self, **_kw):
+            return "ws"
+
+        def run(self, *, workspace, command, timeout, on_output=None):
+            started.set()
+            stop = self.stop
+            if stop is None:
+                return 0, "no stop was given: ran to its own timeout"
+            stop._event.wait(timeout=30)   # a failsafe only: the stop is what ends it
+            return (1, "killed") if stop.requested else (0, "ran to its own timeout")
+
+        def cleanup(self, *, workspace):
+            cleaned.append(workspace)   # kills nothing, like the worktree box's
+
+    manifest = SimpleNamespace(setup=[], base_branch="main",
+                               validation={"test": {"command": "pytest", "timeout_minutes": 180}})
+    monkeypatch.setattr(bp, "PROOF_DIR", tmp_path / "proofs")
+    monkeypatch.setattr(boxes, "build_sandbox", lambda *_a, **_k: _Box())
+    monkeypatch.setattr(factory, "box_knobs", lambda _p: {})
+    monkeypatch.setattr(factory, "resolve_repo_path", lambda *_a, **_k: tmp_path)
+    monkeypatch.setattr(loader, "load_manifest", lambda *_a, **_k: manifest)
+    abandoned = threading.Event()
+    got: list[tuple[int, str]] = []
+
+    def prove_it():
+        with bp.box_probes(SimpleNamespace(name="demo"), "img:1", key="demo", sandbox="worktree",
+                           abandoned=abandoned) as probes:
+            got.append(probes.run_gate("pytest", 180 * 60, lambda _line: None))
+
+    proving = threading.Thread(target=prove_it)
+    proving.start()
+    assert started.wait(timeout=30)
+    abandoned.set()
+    proving.join(timeout=30)
+
+    assert not proving.is_alive(), "the run in flight outlived the abandonment"
+    assert got and got[0][0] != 0
+    assert not _busy_for_another_thread("demo"), "the abandoned proof kept the key's lock"
+
+
+async def test_prove_box_hands_the_turn_s_event_to_the_body_and_sets_it_on_cancel(monkeypatch):
+    """The wiring: `prove_box` gives `_do_prove_box` the event `_turning` sets when the activity is
+    cancelled. Cut to `_do_prove_box(inp)` and every body test above stays green."""
+    import asyncio
+    import threading
+
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import BoxProveInput
+
+    seen: list[threading.Event] = []
+    inside = threading.Event()
+
+    def proving(_inp, abandoned=None):
+        seen.append(abandoned)
+        inside.set()
+        abandoned.wait(timeout=30)   # returns when the event is set; the bound is a failsafe
+        return "stopped"
+
+    monkeypatch.setattr(acts.activity, "heartbeat", lambda *_a: None)
+    monkeypatch.setattr(acts, "_TURN_PULSE", 0)
+    monkeypatch.setattr(acts, "_do_prove_box", proving)
+
+    task = asyncio.ensure_future(acts.prove_box(BoxProveInput(project="demo")))
+    while not inside.is_set():
+        await asyncio.sleep(0)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert len(seen) == 1 and isinstance(seen[0], threading.Event) and seen[0].is_set()
 
 
 class _Worker:
@@ -533,6 +839,13 @@ def test_the_worker_serves_the_box_proof(monkeypatch):
     monkeypatch.setattr("beeverforge.namespace.announce_build", lambda *_a, **_k: None)
     monkeypatch.setattr("beeverforge.runtime.temporal.schedule.ensure_all", _nothing)
 
+    async def _the_upgrade():
+        return type("_Decided", (), {"poll_former": True, "listed": True, "to_retire": ()})()
+
+    # the boot's decision about 0.7's install, made without dialling an engine
+    monkeypatch.setattr("beeverforge.runtime.temporal.schedule.decide_former", _the_upgrade,
+                        raising=False)
+
     asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
 
     assert _Worker.built, "the worker built no worker"
@@ -553,7 +866,7 @@ def test_through_the_panel_s_route_it_answers_the_handle(demo, engine, monkeypat
     r = TestClient(app).post("/api/act/box_prove", json={"params": {"project": "demo"}})
 
     assert r.status_code == 200, r.text
-    assert r.json()["data"]["handle"] == bp.workflow_id("demo")
+    assert r.json()["data"]["handle"] == bp.workflow_id("demo", "", "", "container")
     assert len(engine.started) == 1
     assert "action=box_prove" in caplog.text, "the audit line was not written"
 
@@ -590,7 +903,8 @@ def test_through_the_shell_s_act_it_answers_the_handle(demo, engine, caplog):
 
     assert result.exit_code == 0, result.output
     body = json.loads(result.output)
-    assert body["data"]["handle"] == bp.workflow_id("demo") and body["data"]["proof"] is None
+    assert body["data"]["handle"] == bp.workflow_id("demo", "", "", "container")
+    assert body["data"]["proof"] is None
     assert len(engine.started) == 1 and demo.boxes == []
     assert "action=box_prove" in caplog.text, "the audit line was not written"
 
@@ -657,3 +971,90 @@ async def test_the_doctor_s_box_proof_reads_what_the_row_recorded(demo):
     found = check()
     assert found.check == "box_proof" and found.ok and "img:1" in found.message
     assert asyncio.iscoroutinefunction(catalog.CATALOG["box_prove"].run)
+
+
+# ── #577: the asks are checked ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture
+def keyed(demo, tmp_path, monkeypatch):
+    """The registry key `shop` for a project whose own name is `demo`."""
+    reg = tmp_path / "keyed.yaml"
+    reg.write_text(json.dumps({"projects": {"shop": {
+        "name": "demo", "repo": "acme/demo",
+        "repo_path": "https://github.com/acme/demo.git"}}}))
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(reg))
+    return demo
+
+
+async def test_a_registry_key_that_differs_from_the_name_still_proves_in_place(keyed, engine):
+    from beeverforge.registry import ProjectRegistry
+
+    with bp.proving_here(ProjectRegistry().get("shop"), record=bp.save, name="shop"):
+        out = await actions.perform("box_prove", by=_shell(), project="shop")
+
+    assert out.ok and out.data["state"] == bp.PROVEN and out.data["handle"] is None, out.message
+    assert engine.started == [] and len(keyed.boxes) == 1
+
+
+def test_the_cli_refuses_a_running_answer_instead_of_rendering_a_verdict(keyed, monkeypatch):
+    from beeverforge import cli
+    from beeverforge.actions.base import done
+
+    monkeypatch.setattr(cli, "_perform", lambda *_a, **_k: done(
+        "the proof is running on the worker", state=bp.RUNNING, proof=None, key="demo",
+        recorded_at=None, handle="h", joined=False))
+
+    result = CliRunner().invoke(cli.app, ["box", "prove", "shop"])
+
+    assert result.exit_code == 1, result.output
+    assert "running on the worker" in result.output
+    assert "NOT PROVEN" not in result.output and "PROVEN —" not in result.output
+
+
+@pytest.mark.parametrize("bad", ["../x/y", "acme", "acme/web#3", "a/b/c", "acme/we b", "-a/b"])
+async def test_a_malformed_repo_is_refused_on_the_worker_before_anything_starts(demo, engine, bad):
+    out = await actions.perform("box_prove", by=_panel(), project="demo", repo=bad)
+
+    assert not out.ok and out.code == actions.INVALID, out.message
+    assert repr(bad) in out.message and engine.started == []
+
+
+async def test_a_second_ask_with_another_image_or_box_has_its_own_flight(demo, engine):
+    plain = await actions.perform("box_prove", by=_panel(), project="demo")
+    other_image = await actions.perform("box_prove", by=_panel(), project="demo", image="img:2")
+    again = await actions.perform("box_prove", by=_panel(), project="demo", image="img:2")
+
+    assert plain.ok and other_image.ok and again.ok
+    assert plain.data["handle"] != other_image.data["handle"]
+    assert other_image.data["joined"] is False
+    assert again.data["handle"] == other_image.data["handle"] and again.data["joined"] is True
+
+
+async def test_a_second_ask_in_another_box_has_its_own_flight(demo, engine, monkeypatch):
+    """A proof in the `worktree` box measures something the `container` one does not: joining the
+    running one would answer a box nobody proved."""
+    monkeypatch.setenv("BEEVERFORGE_OWN_WORK", "1")
+
+    plain = await actions.perform("box_prove", by=_panel(), project="demo")
+    other_box = await actions.perform("box_prove", by=_panel(), project="demo", sandbox="worktree")
+    again = await actions.perform("box_prove", by=_panel(), project="demo", sandbox="worktree")
+
+    assert plain.ok and other_box.ok and again.ok, (plain.message, other_box.message)
+    assert plain.data["handle"] != other_box.data["handle"]
+    assert other_box.data["joined"] is False
+    assert again.data["handle"] == other_box.data["handle"] and again.data["joined"] is True
+    assert [s["arg"].sandbox for s in engine.started] == ["container", "worktree"]
+
+
+async def test_a_repository_at_its_bound_starts_and_one_past_it_is_refused(demo, engine):
+    """The bound is the repository's own: a repository it lets through still makes a ticket the
+    qualified form accepts once `#` and a ref are put on it, which is how the row hands it on."""
+    at = "acme/" + "w" * (actions._REPO_MAX - len("acme/"))
+    assert actions._clean_ref(f"{at}#1") == (f"{at}#1", ""), "the bound outgrew the ticket form"
+
+    fits = await actions.perform("box_prove", by=_panel(), project="demo", repo=at)
+    past = await actions.perform("box_prove", by=_panel(), project="demo", repo=at + "w")
+
+    assert fits.ok and engine.started[0]["arg"].repo == at, fits.message
+    assert not past.ok and past.code == actions.INVALID, past.message
+    assert len(engine.started) == 1, "the repository past the bound was started"

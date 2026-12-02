@@ -49,7 +49,9 @@ call — whichever process wrote, whatever it wrote, including a writer nobody h
 
 from __future__ import annotations
 
+import functools
 import logging
+import re
 import threading
 import time
 from datetime import UTC, datetime
@@ -130,11 +132,14 @@ def _credential(project, token: str | None) -> str | None:
     variable, so every GitHub project that exists behaves byte for byte as it did. The caller's
     token is consulted only after that — the one case being a worker with no ambient tracker
     credential at all, where `ProductModule.token` may be carrying a freshly minted GitHub App
-    token and dropping it would turn a working board read into a failing one. Same order,
-    deliberately, as `ProductModule._board()`."""
-    from beeverforge.credentials import tracker_token_for
+    token and dropping it would turn a working board read into a failing one — AND ONLY FOR A
+    TRACKER ROW THAT NAMES NO VARIABLE (#101): on a Jira-tracker, GitHub-forge project this door
+    handed the Jira board the module's GitHub token after `tracker_token_for` had rightly answered
+    None (measured in the review of openfactory-core#1142). Same rule, deliberately, as
+    `ProductModule._board()`: `credentials.tracker_token_or_held` is the one place both read it."""
+    from beeverforge.credentials import tracker_token_or_held
 
-    return tracker_token_for(project) or token
+    return tracker_token_or_held(project, token)
 
 
 def _tracker(project, credential: str | None):
@@ -566,6 +571,119 @@ def parked_with_diagnosis(project, *, token: str | None = None, limit: int = 10,
 #: history of every board that has been running, which is the silent kind of regression: nothing
 #: fails, the classifier just quietly stops finding the comment it was written to find.
 _DIAGNOSIS_MARKERS = ("🔧", "tech lead", "tech-lead", "diagnóstico", "diagnosis", "impediment")
+
+
+def is_diagnosis(body: str) -> bool:
+    """Whether a comment is the tech-lead's diagnosis — BY ITS SHAPE (#482): its first line opens
+    with the legacy marker (`_DIAGNOSIS_MARKERS[0]`), or is a heading carrying one of
+    `_DIAGNOSIS_MARKERS` (`### Tech-lead triage — …`, `contracts/decision.py::handoff_to_markdown`).
+    A person's comment that merely mentions "the tech lead's diagnosis" in a sentence is not one.
+    The public seam a reader of a card's thread asks, so the markers stay this module's."""
+    first = next((line.strip() for line in (body or "").splitlines() if line.strip()), "")
+    if first.startswith(_DIAGNOSIS_MARKERS[0]):
+        return True
+    return first.startswith("#") and any(m in first.lower() for m in _DIAGNOSIS_MARKERS)
+
+
+#: A catalogued sentence's `{placeholder}`, which any text on its line may fill.
+_PLACEHOLDER = re.compile(r"\{[a-z_]+\}")
+#: The italic sentence a door note opens with (`_Closed {by_who}._`): up to its closing `_`, a
+#: placeholder's own underscores (`{by_who}`) not closing it.
+_ITALIC_OPENING = re.compile(r"_(?:\{[a-z_]+\}|[^_{])+_")
+
+
+def _as_pattern(form: str) -> str:
+    """A catalogued sentence as a pattern: its words as written, each placeholder any text."""
+    return r"[^\n]+?".join(re.escape(part) for part in _PLACEHOLDER.split(form))
+
+
+@functools.cache
+def _platform_opening() -> re.Pattern[str]:
+    """How the platform's own notes OPEN, for a row whose posting identity is not known (a hosted
+    tracker written through a person's token, with no `BEEVERFORGE_BOT_LOGIN`): the door's notes,
+    each by its catalogued italic sentence (`voice.door_note_forms`) and not by any italic
+    opening — a person who opens with emphasis is a person — and the gather's question
+    (`knowledge.gather.MARKER`). Compiled once: the catalogues do not change while it runs."""
+    from beeverforge.knowledge.gather import MARKER
+    from beeverforge.product.voice import door_note_forms
+
+    openings = {m.group(0) for m in map(_ITALIC_OPENING.match, door_note_forms()) if m}
+    forms = [_as_pattern(o) for o in sorted(openings)] + [re.escape(MARKER)]
+    return re.compile("^(?:" + "|".join(forms) + ")")
+
+
+@functools.cache
+def _signature_opening() -> re.Pattern[str]:
+    """The product role's signature on a card, in every language it signs in (`voice.signature`:
+    `**Product:**`, `**Nina (product):**`), read from its catalogue (`voice.signature_forms`)."""
+    from beeverforge.product.voice import signature_forms
+
+    forms = [_as_pattern(form) for form in signature_forms()]
+    return re.compile("^(?:" + "|".join(forms) + ")", re.IGNORECASE)
+
+
+@functools.cache
+def _hold_frame() -> re.Pattern[str]:
+    """The job's hold comment, `{mention}{verb} — {reason}` in every language it is said in
+    (`techlead/voice.py` `job.hold`, `job.on-hold`): the verbs read from that catalogue
+    (`hold_verbs`), so a new language's hold is matched without a word here."""
+    from beeverforge.techlead.voice import hold_verbs
+
+    alternation = "|".join(sorted((re.escape(v) for v in hold_verbs()), key=len, reverse=True))
+    return re.compile(rf"^(?:@\S+\s+)?(?:{alternation}) — ", re.IGNORECASE)
+
+
+def _platform_authors() -> set[str]:
+    """The platform's own posting identities, lower-cased: the local row's signature
+    (`BOT_AUTHOR`) and the login the deployment names for its bot (`BEEVERFORGE_BOT_LOGIN`)."""
+    from beeverforge.adapters.tracker.local import BOT_AUTHOR
+    from beeverforge.credentials import bot_identity
+
+    return {a.strip().lower() for a in (BOT_AUTHOR, bot_identity().login or "") if a.strip()}
+
+
+def by_the_platform(author: str, body: str) -> bool:
+    """Whether the platform itself wrote a comment (#482): by its own posting identity — one it
+    names, an app's `…[bot]` login, or one carrying a diagnosis marker (the tech-lead signing as
+    itself) — or, where that is not known, by its own marks: the tech-lead's diagnosis, the job's
+    hold comment, the door's note, the product role's signature, the gather's question. PURE but
+    for the deployment's environment."""
+    who = (author or "").strip().lower()
+    if who.endswith("[bot]") or who in _platform_authors():
+        return True
+    if any(m in who for m in _DIAGNOSIS_MARKERS):
+        return True
+    first = (body or "").lstrip()
+    return (is_diagnosis(first) or bool(_platform_opening().match(first))
+            or bool(_signature_opening().match(first))
+            or bool(_hold_frame().match(first)))
+
+
+#: How many of a card's latest comments written by people its product-side view carries (#482).
+PEOPLE_SAID = 5
+
+
+def said_by_people(thread, *, limit: int = PEOPLE_SAID) -> list[dict] | None:
+    """A card's latest comments written by people, oldest first, for the product side (#482) —
+    `None` when the thread could not be read (never "nobody commented").
+
+    PEOPLE'S COMMENTS ARE COMMENTS PEOPLE WROTE (the maintainer's comment on #482): every comment
+    the platform itself wrote is left out (`by_the_platform`) — the tech-lead's triage, which is an
+    engineer's in private (ADR-0052 D10), and the job's hold comment with its raw technical reason,
+    the door's notes, everything posted under its own identity. A comment with no author is not
+    known to be a person's, and is left out too. What people said is shown, credentials withheld.
+    PURE but for the deployment's environment."""
+    from beeverforge.product.model import scrub_credentials
+
+    if thread is None:
+        return None
+    kept = [c for c in thread if str(getattr(c, "author", "") or "").strip()
+            and not by_the_platform(str(getattr(c, "author", "") or ""),
+                                    str(getattr(c, "body", "") or ""))]
+    return [{"author": str(getattr(c, "author", "") or ""),
+             "body": scrub_credentials(str(getattr(c, "body", "") or "")),
+             "created_at": str(getattr(c, "created_at", "") or "")}
+            for c in kept[-limit:]] if limit > 0 else []
 
 
 #: What the classifier is told when the ticket's history could NOT be read.

@@ -67,6 +67,13 @@ def say(table: dict[str, dict[str, str]], key: str, language: str | None, **para
         return pick(entry, language)
 
 
+
+def hold_verbs() -> frozenset[str]:
+    """Every verb the job's hold comment opens its frame with (`job.hold`, `job.on-hold`), in every
+    language (#482) — read by whoever tells the platform's comments from people's."""
+    return frozenset(said for key, by_lang in NARRATION.items() if key.startswith("job.verb.")
+                     for said in by_lang.values())
+
 # ── what a failure IS, in the taxonomy's own terms (`Verdict.detail`) ────────────────────────────
 #
 # Short noun phrases: they are interpolated into a sentence ("Isso é {detail} e passa sozinho"),
@@ -687,6 +694,11 @@ NARRATION: dict[str, dict[str, str]] = {
     "gate.pickup-held": {
         "en": "⏸️ *{project}* — tickets are not being picked up.\n{reason}",
         "pt-BR": "⏸️ *{project}* — os tickets não estão sendo pegos.\n{reason}"},
+    "gate.box-reproven": {
+        "en": "✅ *{project}* — the box was proven again and tickets are being picked up.\n"
+              "It had to be proven because: {reason}",
+        "pt-BR": "✅ *{project}* — o box foi provado de novo e os tickets voltaram a ser pegos.\n"
+                 "Precisou ser provado porque: {reason}"},
     # ── the promotion chain, on the ticket and in the channel ────────────────────────────────────
     #
     # THESE REACH THE TICKET, which is the one surface every project has whether or not a channel
@@ -911,6 +923,15 @@ AUTONOMY: dict[str, dict[str, str]] = {
                     "pt-BR": "por que os cards pararam — classificado pela nota registrada"},
     "label.cause": {"en": "cause", "pt-BR": "causa"},
     "label.count": {"en": "parks", "pt-BR": "paradas"},
+    # ── the Cost panel's product section (#605): the product role's calls, apart from the board's ─
+    "label.board": {"en": "board", "pt-BR": "board"},
+    "label.product": {"en": "product owner — calls, not tasks",
+                      "pt-BR": "product owner — chamadas, não tarefas"},
+    "label.product_calls": {"en": "calls", "pt-BR": "chamadas"},
+    "label.product_kind": {"en": "kind", "pt-BR": "tipo"},
+    "label.product_cost": {"en": "cost", "pt-BR": "custo"},
+    "label.product_tokens": {"en": "tokens", "pt-BR": "tokens"},
+    "label.product_avg": {"en": "average cost / call", "pt-BR": "custo médio / chamada"},
     # ── the classes a park's note is read into (`techlead/classify.py`) ──────────────────────────
     "cause.transient": {"en": "passes on its own", "pt-BR": "passa sozinho"},
     "cause.credential": {"en": "a credential", "pt-BR": "uma credencial"},

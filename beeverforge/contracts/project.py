@@ -506,6 +506,41 @@ class Project(BaseModel):
     #: keeps exactly the admins it had.
     release_by_requester: bool = False
 
+    #: THE LABELS THIS PROJECT PICKS UP FIRST, in order — empty by default, and empty is board
+    #: order, exactly as before the setting existed. A card ranks by the first label of the list it
+    #: carries (of several, the highest wins), a card with none of them comes after every card with
+    #: one, and board order breaks every tie; labels match without regard to case or surrounding
+    #: space (`runtime/pickup_order.py`). It orders which card takes the NEXT free slot: no slot is
+    #: reserved and no running job is interrupted, and a card never goes ahead of a card it waits
+    #: on. THE OPERATOR'S, in the registry and never the manifest, for the reason `adjust_passes`
+    #: is: it decides what the factory spends its slots on, and the agent edits the manifest.
+    #: Every deployment that shares one board should carry the same list, or each takes the queue
+    #: in its own order.
+    pickup_priority: list[str] = Field(default_factory=list)
+
+    @field_validator("pickup_priority", mode="before")
+    @classmethod
+    def _pickup_priority_is_a_list_of_labels(cls, v):
+        """Trimmed, without empty or repeated labels — and an entry that is not a label is DROPPED
+        and said, never a project that cannot load: one bad line in a registry nobody can open must
+        not take the project off the floor (`_adjust_passes_in_bounds`)."""
+        from beeverforge.contracts.labels import labels_of
+
+        if v is None:
+            return []
+        if isinstance(v, str):
+            return labels_of(v)  # the comma-separated spelling a person writes by hand
+        items = v if isinstance(v, list | tuple) else None
+        if items is None:
+            log.warning("BEEVERFORGE_PICKUP_PRIORITY_REFUSED %r is not a list of labels — this "
+                        "project picks up in board order", v)
+            return []
+        kept = [x for x in items if isinstance(x, str)]
+        if len(kept) != len(items):
+            log.warning("BEEVERFORGE_PICKUP_PRIORITY_REFUSED %r holds entries that are not "
+                        "labels — they are ignored", v)
+        return labels_of(kept)
+
     @field_validator("adjust_passes", mode="before")
     @classmethod
     def _adjust_passes_in_bounds(cls, v):

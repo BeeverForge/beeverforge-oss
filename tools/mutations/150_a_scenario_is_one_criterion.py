@@ -84,8 +84,8 @@ MUTATIONS = [
      "        elif False:"),
 
     ("a blank line no longer ends a wrapped bullet, so the next paragraph is glued onto it", PARSE,
-     "        else:\n            open_item = False\n    return items",
-     "        elif stripped:\n            open_item = False\n    return items"),
+     "        else:\n            open_item = False\n            unlisted.append(line.rstrip())\n    return items, unlisted",
+     "        elif stripped:\n            open_item = False\n            unlisted.append(line.rstrip())\n    return items, unlisted"),
 
     # ── 2. one opinion ─────────────────────────────────────────────────────────────────────────
     ("THE DRIFT BACK: triage and the queue search the body for substrings again, and call ready "

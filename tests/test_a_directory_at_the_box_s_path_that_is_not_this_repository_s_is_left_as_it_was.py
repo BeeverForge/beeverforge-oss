@@ -1,7 +1,8 @@
 """Whatever is at the box's path that is not provably this repository's is left as it was, and the
 job refuses by name before it writes anything.
 
-THE RULE #746 KEEPS FROM #623. The box's path is `root / <branch>`, and in production the root
+THE RULE #746 KEEPS FROM #623. The box's path is `root / <repository key> / <branch>` (#79; it was
+`root / <branch>`), and in production the root
 (`<cache>/.beeverforge-worktrees`, `factory.py`) is shared by every project the cache serves, so
 the directory at that path can be another repository's working tree of a branch with the same
 name, a clone somebody made there, or anything a person put there. The issue's literal fix, an
@@ -163,7 +164,7 @@ def root(tmp_path, request):
 
 def _taken(case: str, door_name: str, tmp_path: Path, root: Path, bed: the_git_bed.Bed):
     door = _door(door_name, tmp_path, root, bed)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     other = _put(case, wt, tmp_path, bed)
     return door, wt, other
 
@@ -191,7 +192,7 @@ def test_an_empty_directory_at_the_box_s_path_is_used(tmp_path, root, door_name,
     """C2, reverse. REVERSE GUARD: green on c0a50f3. Git accepts an empty directory as the add's
     path (rc 0, 2.34.1 and 2.43.0, measured), so the refusal of a taken path must not refuse it."""
     door = _door(door_name, tmp_path, root, git_bed)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     wt.mkdir(parents=True)
     ws = door.prepare()
     assert ws.path == wt
@@ -332,10 +333,10 @@ def test_a_symbolic_link_at_the_box_s_path_is_refused_and_nothing_is_checked_out
     directory, with what had been written into it since. It is refused by name, and the link and
     what it names are left as they were."""
     door = _door(door_name, tmp_path, root, git_bed)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     theirs = tmp_path / "a directory of theirs"
     theirs.mkdir()
-    root.mkdir(parents=True, exist_ok=True)
+    wt.parent.mkdir(parents=True, exist_ok=True)
     os.symlink(theirs, wt)
     error = _refusal(door)
     said = str(error)
@@ -373,8 +374,8 @@ def test_a_symbolic_link_at_the_box_s_path_to_a_person_s_own_tree_of_this_reposi
     mine = tmp_path / "my own tree"
     _git(door.repo, "worktree", "add", "-q", "-b", "mine", str(mine))
     (mine / "unsaved.txt").write_text("a person's uncommitted work\n")
-    wt = root / BRANCH.replace("/", "-")
-    root.mkdir(parents=True, exist_ok=True)
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
+    wt.parent.mkdir(parents=True, exist_ok=True)
     os.symlink(mine, wt)
     said = str(_refusal(door))
     assert "a symbolic link" in said, said
@@ -389,8 +390,8 @@ def test_a_symbolic_link_at_the_box_s_path_to_a_person_s_own_tree_is_kept_when_t
     mine = tmp_path / "my own tree"
     _git(door.repo, "worktree", "add", "-q", "-b", "mine", str(mine))
     (mine / "unsaved.txt").write_text("a person's uncommitted work\n")
-    wt = root / BRANCH.replace("/", "-")
-    root.mkdir(parents=True, exist_ok=True)
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
+    wt.parent.mkdir(parents=True, exist_ok=True)
     os.symlink(mine, wt)
     monkeypatch.setattr(worktree_box, "_working_trees", lambda repo_path: None)
     _refusal(door)

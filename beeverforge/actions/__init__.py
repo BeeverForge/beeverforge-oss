@@ -42,6 +42,7 @@ implemented by none of them.**
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import inspect
 import logging
 import re
@@ -345,7 +346,8 @@ async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
         # outright. Asking `admin` first would let that credential through on every row it happens
         # to satisfy.
         if not by.may_enter(found.scope):
-            log.warning("DENIED_SCOPE %s (%s) by %s (%s)", key, found.scope, by, _loggable(params))
+            log.warning("DENIED_SCOPE %s (%s) by %s (%s)", key, found.scope, by,
+                        _loggable(key, params))
             # AN INSTALLATION ROW NAMES THE ADMINISTRATOR, NOT THE AREA (#741): a row that changes
             # the installation is refused to a credential of ANY area, so sending a product
             # credential to "somebody whose credential covers the floor" is the wrong remedy — a
@@ -368,7 +370,7 @@ async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
         # panel's own token and its per-person rows, an invitation to neither area, and a shell on
         # the host.
         if found.installation and by.scopes is not None:
-            log.warning("DENIED_INSTALLATION %s by %s (%s)", key, by, _loggable(params))
+            log.warning("DENIED_INSTALLATION %s by %s (%s)", key, by, _loggable(key, params))
             return refused(
                 DENIED,
                 f"{key} changes this installation, which is the administrator's; this credential "
@@ -378,7 +380,7 @@ async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
             )
 
         if found.needs_admin and not by.admin:
-            log.warning("DENIED %s by %s (%s)", key, by, _loggable(params))
+            log.warning("DENIED %s by %s (%s)", key, by, _loggable(key, params))
             return refused(
                 DENIED,
                 f"{by} is not allowed to {key} — ask somebody listed as an admin for this project.",
@@ -392,7 +394,7 @@ async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
         if waits_for_code(found):
             waiting = _waiting_for_its_code(params.get("project"), key)
             if waiting:
-                log.info("NO_CODE_YET %s by %s (%s)", key, by, _loggable(params))
+                log.info("NO_CODE_YET %s by %s (%s)", key, by, _loggable(key, params))
                 return refused(CONFLICT, waiting, reason=NO_CODE_YET)
 
         from beeverforge.runtime.temporal.vocabulary import EngineUnreachable
@@ -431,7 +433,7 @@ async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
         label = str(getattr(by, "label", "") or "")
         log.info("action=%s by=%s%s ok=%s code=%s params=%s", key, by,
                  f" label={label!r}" if label else "", outcome.ok, outcome.code or "-",
-                 _loggable(params))
+                 _loggable(key, params, outcome))
         return outcome
     except asyncio.CancelledError:
         raise  # a cancellation is the caller's, never an outcome
@@ -447,6 +449,31 @@ async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
 #: approver's password, and this module writes an audit line on every call including the refusals —
 #: which is precisely the path a wrong password takes.
 _SECRET = frozenset({"password", "token", "secret", "key"})
+
+#: What a log line holds of a person's words (#205): how much was said and a digest that proves
+#: which words, never the words. A message refused at the gate, or accepted, is not something a log
+#: line a deployment ships off the host should hold.
+#: The ONLY parameters whose value a log line prints as given (#205): ids, numbers, enums, booleans,
+#: and project, issue, repository and board names. The list fails closed: a parameter that is not
+#: here is digested whatever it is called, so a new parameter that takes a person's words is never
+#: logged whole by omission. `tests/test_a_refused_message_reaches_no_log_line.py` walks the catalog
+#: and fails on a string parameter that is neither listed here nor digested.
+_SAFE = frozenset({
+    "accept", "ado_project", "agent_name", "approver", "auto_start", "before", "board",
+    "board_number", "board_owner", "capability", "card", "choice", "ci", "column", "cpus",
+    "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
+    "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
+    "organization", "origin", "path", "people", "pickup", "pr", "product", "project", "promote",
+    "provider", "ref", "repo", "repo_path", "repository", "required", "role", "room", "sandbox",
+    "session", "severity", "source", "target", "thread", "token_env", "unit", "version", "wait",
+    "work_item_type", "write", "yes",
+})
+
+
+def _words(value: object) -> dict[str, object]:
+    """The audit record's view of free text: its length and its digest, from one computation."""
+    text = value if isinstance(value, str) else repr(value)
+    return {"chars": len(text), "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
 def _why(exc: Exception) -> str:
@@ -472,8 +499,24 @@ def _why(exc: Exception) -> str:
     return first_message(exc)
 
 
-def _loggable(params: dict[str, object]) -> dict[str, object]:
-    return {k: ("***" if k in _SECRET else v) for k, v in params.items()}
+def _says(value: object) -> bool:
+    """Whether a value can hold a person's words: any non-empty string, list or object."""
+    return isinstance(value, (str, list, tuple, dict)) and bool(value)
+
+
+def _loggable(key: str, params: dict[str, object],
+              outcome: Outcome | None = None) -> dict[str, object]:
+    out = {k: ("***" if k in _SECRET else v if k in _SAFE or not _says(v) else _words(v))
+           for k, v in params.items()}
+    if key == "product_people_set" and "people" in out:
+        # THE COUNTS, THE DIGEST AND THE PEOPLE CHANGED (#528): the line is the record of who was
+        # added and removed; the list as a whole is not repeated, and no credential is in it
+        from beeverforge.product.people import loggable
+
+        said = outcome.data if outcome is not None and outcome.ok else {}
+        out["people"] = loggable(out["people"], {r: said[r] for r in ("admins", "engineers")
+                                                 if r in said})
+    return out
 
 
 def _check_params(found: ActionSpec, params: dict[str, object]) -> str:
@@ -550,13 +593,20 @@ _ISSUE_RE = re.compile(r"^[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$")
 #: a SECOND, fully-anchored pattern rather than by loosening the first: `/` and `#` reach a
 #: workflow id and a filename, and the way to allow exactly two segments and one hash is to spell
 #: that out, not to add characters to a class and hope.
-_QUALIFIED_RE = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*#[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$")
+_REPO_PATTERN = r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*"
+_QUALIFIED_RE = re.compile(rf"^{_REPO_PATTERN}#[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*$")
+#: A repository named without a ticket (`box_prove --repo`). Built from the same part as the
+#: qualified form rather than cut out of its compiled text, so the two cannot drift apart.
+_REPO_RE = re.compile(rf"^{_REPO_PATTERN}$")
 _ISSUE_MAX = 64
 #: The qualified form needs room for `owner/name#` on top of the ref itself. A SEPARATE bound, so
 #: widening it here cannot quietly widen what a bare ref may be — the bound is what keeps a ref
 #: from becoming an unreasonable workflow id or filename, and each shape deserves its own.
 _QUALIFIED_MAX = 160
+#: A bare repository is handed on as `owner/name#0`, a qualified ref, so it is bounded by what
+#: that form leaves once the shortest `#ref` is on it: a repository accepted here is never one
+#: the qualified bound then refuses.
+_REPO_MAX = _QUALIFIED_MAX - len("#0")
 
 
 def _clean_ref(issue: str) -> tuple[str, str]:

@@ -63,9 +63,11 @@ MUTATIONS = [
      "        if True:"),
 
     # ── 3. every source, through the one indexer ──────────────────────────────────────────────────
+    # RE-PINNED 2026-12-01 (#493): the pass is kept as `done` so its sentence can name the sources
+    # with no concepts; `boards=True` is on the call's last line now
     ("an asked pass reads no board", ACTIVITIES,
-     "                                         boards=True).sentence()",
-     "                                         boards=False).sentence()"),
+     "                                         budget_seconds=DOCUMENT_PASS_SECONDS, boards=True)",
+     "                                         budget_seconds=DOCUMENT_PASS_SECONDS, boards=False)"),
 
     ("an asked pass reads only the board of the project it was asked through", REFRESH,
      "    for member in members(project):",
@@ -105,10 +107,11 @@ MUTATIONS = [
      "    out[\"running_since\"] = None"),
 
     ("a record that cannot be read reads as a product never refreshed", REFRESH,
-     "        out[\"degraded\"] = [\"the record of the product's knowledge refreshes could not be "
+     "        out[\"degraded\"] = [str(exc) if isinstance(exc, _NotUtf8) else\n"
+     "                           \"the record of the product's knowledge refreshes could not be "
      "read — \"\n"
      "                           \"when it was last brought up to date is unknown, not never\"]\n",
-     ""),
+     "        out[\"degraded\"] = [str(exc)] if isinstance(exc, _NotUtf8) else []\n"),
 
     ("a partial refresh is not counted as a refresh", REFRESH,
      "        if done.outcome in (REFRESHED, DEGRADED):",

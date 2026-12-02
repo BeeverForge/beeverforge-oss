@@ -668,6 +668,31 @@ def _preview_key(b: Bench, name: str) -> None:
         preview.mint("acme", "1", expires=4_102_444_800)
 
 
+def _knowledge_source(b: Bench, name: str) -> None:
+    """The token a product's role is known to BeeverForge Knowledge by (ADR-0052 D15), a reference
+    its registry entry names: refused, the service is searched for nothing — the variable of the
+    same name is never sent in its place."""
+    import httpx
+
+    from beeverforge.adapters.knowledge_source.base import NotAsked
+    from beeverforge.adapters.knowledge_source.service import KnowledgeService
+
+    b.monkeypatch.setenv(name, FALLBACK)
+    sent: list[httpx.Request] = []
+    row = KnowledgeService(url="https://knowledge.example", token_env=name,
+                           transport=httpx.MockTransport(lambda r: sent.append(r) or
+                                                         httpx.Response(200, text="")))
+    with pytest.raises(NotAsked, match=name):
+        list(row.search("What holds today?"))
+    assert sent == [], "a refused token's variable was sent in its place"
+
+
+def _knowledge_names() -> tuple[str, ...]:
+    """A product's own reference, as `product.knowledge.token_env` names it: no name of the
+    code's — the deployment has no token of its own for the service."""
+    return (PROJECT_NAME,)
+
+
 def _engine(b: Bench, name: str) -> None:
     from beeverforge.runtime.temporal import connection
 
@@ -1211,6 +1236,8 @@ CONSUMERS = {
                                         _merge_gate),
     "another pass, at either gate": Consumer("beeverforge/product/adjust.py", _gate_names,
                                              _another_pass),
+    "the knowledge source's token": Consumer("beeverforge/adapters/knowledge_source/service.py",
+                                             _knowledge_names, _knowledge_source),
     "certify's panel control": Consumer("beeverforge/certify/controls.py",
                                         lambda: __import__("beeverforge.certify.controls",
                                                            fromlist=["x"])._PANEL_TOKENS,
@@ -1316,6 +1343,7 @@ def falls_back_without_asking(root: pathlib.Path = PACKAGE) -> list[tuple[str, i
     return out
 
 
+@pytest.mark.whole_tree
 def test_every_construction_point_asks_the_refusal_before_it_falls_back():
     """THE RULE AT EVERY CONSTRUCTION POINT (review of #822): the worker built its tracker and
     forge with the App minter, and Jira's row with `JIRA_API_TOKEN`, after the project's own
@@ -1329,6 +1357,7 @@ def test_every_construction_point_asks_the_refusal_before_it_falls_back():
         + "\n  ".join(f"{path}:{line}: {what}()" for path, line, what in offenders))
 
 
+@pytest.mark.whole_tree
 def test_the_construction_rule_sees_the_worker_and_every_builder(tmp_path):
     """Its verifiers: the points the review named are among those it reads, and a fall-back planted
     without the question is seen while one that asks is not."""
@@ -1362,8 +1391,10 @@ def test_the_construction_rule_sees_the_worker_and_every_builder(tmp_path):
 NOT_A_CONSUMER: dict[str, str] = {
     module: "held by `test_every_construction_point_asks_the_refusal_before_it_falls_back`: its "
             "fall-back to the deployment's own asks `axis_refusal` first"
-    for module in ("beeverforge/runtime/temporal/view.py", "beeverforge/product/module.py",
-                   "beeverforge/runtime/boxed_job.py", "beeverforge/factory.py")
+    # `runtime/boxed_job.py` and `factory.py` left this list with #101: neither has a fall-back of
+    # its own any more — the box's `forge_credential_of` is `forge_token_for` then the mint, and
+    # `bot_token_provider_for` is the vendor row's provider; each of those refuses on its own
+    for module in ("beeverforge/runtime/temporal/view.py", "beeverforge/product/module.py")
 } | {
     "beeverforge/certify/pack.py": "it REDACTS what the store holds, and hiding a value opens no "
                                    "door: a refusal there is one value fewer to hide, never a "
@@ -1391,6 +1422,7 @@ NOT_A_CONSUMER: dict[str, str] = {
 }
 
 
+@pytest.mark.whole_tree
 def test_every_module_that_asks_the_store_is_a_consumer_here():
     """A new reader of the store — or a new place that hands an adapter the deployment's own when
     the project holds nothing — joins `CONSUMERS` or fails here by name, so the next door is held
@@ -1483,6 +1515,7 @@ def gh_starts(root: pathlib.Path = PACKAGE) -> set[tuple[str, str]]:
     return found
 
 
+@pytest.mark.whole_tree
 def test_every_gh_the_package_starts_is_reached_by_a_case_after_a_refusal():
     """A NEW `gh` CALL JOINS A CASE (review of 1b5ec71d): the CI observer and board creation still
     ran `gh` on the machine's own login after a refusal because no case reached them. Each `gh`
@@ -1496,6 +1529,7 @@ def test_every_gh_the_package_starts_is_reached_by_a_case_after_a_refusal():
     assert set(GH_STARTS.values()) <= set(CONSUMERS), sorted(set(GH_STARTS.values()) - set(CONSUMERS))
 
 
+@pytest.mark.whole_tree
 def test_the_gh_reading_sees_a_call_written_or_bound_and_nothing_else(tmp_path):
     pkg = tmp_path / "beeverforge"
     pkg.mkdir()

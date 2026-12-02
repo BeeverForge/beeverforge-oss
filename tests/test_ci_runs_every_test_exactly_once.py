@@ -43,7 +43,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests.the_tree_read_once import parsed
+from tests.the_tree_read_once import fact, parsed
 
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -254,9 +254,12 @@ def test_the_longest_file_goes_to_the_least_loaded_shard_ties_by_path():
     assert _shard_owners(dict(reversed(table.items())), 3) == _shard_owners(table, 3)
 
 
+@pytest.mark.whole_tree
 def test_every_file_of_the_tree_lands_in_one_shard_for_any_n():
     """Every test file of every test root, a file added tomorrow that the table does not list,
-    and a listed file that is gone: each in exactly one shard of 1..N, with the committed table."""
+    and a listed file that is gone: each in exactly one shard of 1..N, with the committed table.
+    How many files the table lists is not asked here: a stale table costs balance, not correctness,
+    so the refresh workflow holds that share (`--max-unlisted`), not each change."""
     from tests.conftest import SHARD_TABLE, _shard_of, _shard_owners, _shard_table
 
     table = _shard_table(SHARD_TABLE)
@@ -270,9 +273,6 @@ def test_every_file_of_the_tree_lands_in_one_shard_for_any_n():
         owners = _shard_owners({**table, "tests/test_gone_since.py": 9.9}, count)
         for key in keys:
             assert _shard_of(key, owners, count) in range(1, count + 1), (key, count)
-    assert sum(key not in table for key in files) < len(files) / 10, (
-        f"{SHARD_TABLE} lists too few of the tree's test files to balance them; rebuild it with "
-        f"`python -m tests.shard_durations <junit.xml>`")
 
 
 @pytest.mark.skipif(importlib.util.find_spec("xdist") is None, reason="pytest-xdist not installed")
@@ -300,7 +300,7 @@ def test_under_xdist_each_started_test_is_written_once(probe):
     under `--dist loadgroup`, as CI's integration job runs, xdist suffixes a grouped test's id
     with `@<group>`, which the collection does not carry."""
     path = probe.out / "ran-xdist.txt"
-    done = probe("-n", "2", "--dist", "loadgroup", f"--record-ids={path}")
+    done = probe("-n", "2", "--dist", "loadgroup", "-vv", f"--record-ids={path}")
     assert done.returncode == 0, done.stdout[-1500:]
     alone = probe.out / "ran-alone.txt"
     assert probe(f"--record-ids={alone}").returncode == 0
@@ -308,6 +308,73 @@ def test_under_xdist_each_started_test_is_written_once(probe):
     assert sorted(_ids(path)) == sorted(_ids(alone)), "xdist and one process ran different tests"
     assert any("test_grouped[a@b]" in nodeid for nodeid in _ids(path)), "the grouped test ran nowhere"
     assert len(_ids(path)) == len(set(_ids(path))), "a test was written twice under xdist"
+    if "]@together" not in done.stdout:
+        pytest.skip("the installed pytest and pytest-xdist put no `@<group>` suffix on a grouped "
+                    "test's id, so the suffix rule was not exercised by this run; "
+                    "`test_the_group_suffix_is_cut_only_where_it_trails_the_last_bracket` pins it")
+
+
+GROUPED_WORKERS = textwrap.dedent("""\
+    import os
+
+    import pytest
+
+
+    @pytest.mark.xdist_group("together")
+    @pytest.mark.parametrize("n", [1, 2])
+    def test_grouped(n):
+        with open(os.environ["PROBE_WORKERS"], "a", encoding="utf-8") as log:
+            log.write(os.environ["PYTEST_XDIST_WORKER"] + "\\n")
+""")
+
+
+@pytest.mark.skipif(importlib.util.find_spec("xdist") is None, reason="pytest-xdist not installed")
+def test_two_tests_of_one_xdist_group_run_on_one_worker(tmp_path_factory):
+    """`--dist loadgroup` is what keeps the real-daemon tests off each other's compose projects.
+    pytest 9.2.0 stopped handing xdist the group, and the tests spread over both workers."""
+    where = tmp_path_factory.mktemp("group-workers")
+    assert ROOT not in where.resolve().parents, "the probe is inside the tree under test"
+    (where / "test_grouped.py").write_text(GROUPED_WORKERS, encoding="utf-8")
+    workers = tmp_path_factory.mktemp("group-workers-out") / "workers.txt"
+    done = subprocess.run(
+        [sys.executable, "-m", "pytest", str(where), "-c", str(ROOT / "pyproject.toml"), "-q",
+         "-p", "no:cacheprovider", "-p", "no:randomly", "--no-header", f"--rootdir={where}",
+         "-n", "2", "--dist", "loadgroup"],
+        capture_output=True, text=True, cwd=str(ROOT), timeout=300,
+        env={**os.environ, "PROBE_WORKERS": str(workers)})
+    assert done.returncode == 0, done.stdout[-1500:]
+
+    assert len(_ids(workers)) == 2, _ids(workers)
+    assert len(set(_ids(workers))) == 1, f"one group ran on {sorted(set(_ids(workers)))}"
+
+
+@pytest.mark.parametrize("nodeid, recorded", [
+    ("a.py::t@docker", "a.py::t"),
+    ("a.py::t[a@b]@together", "a.py::t[a@b]"),
+    ("a.py::t[a@b]", "a.py::t[a@b]"),
+    ("a.py::t", "a.py::t"),
+])
+def test_the_group_suffix_is_cut_only_where_it_trails_the_last_bracket(nodeid, recorded):
+    from tests.conftest import _without_the_group
+
+    assert _without_the_group(nodeid) == recorded
+
+
+@pytest.mark.parametrize("nodeid, recorded", [
+    ("a.py::t@docker", "a.py::t"),
+    ("a.py::t[a@b]@together", "a.py::t[a@b]"),
+])
+def test_the_recorder_writes_a_grouped_report_without_its_suffix(tmp_path, nodeid, recorded):
+    """Drives the recorder itself with a fake report: no xdist, no subprocess, so it holds on a
+    pytest that gives no suffix too."""
+    from types import SimpleNamespace
+
+    from tests.conftest import _RecordIds
+
+    path = tmp_path / "ran.txt"
+    _RecordIds(str(path)).pytest_runtest_logreport(SimpleNamespace(when="setup", nodeid=nodeid))
+
+    assert path.read_text(encoding="utf-8").splitlines() == [recorded]
 
 
 def test_ids_written_inside_the_tree_are_refused(probe):
@@ -382,6 +449,36 @@ def test_the_table_is_rebuilt_from_a_junit_report(tmp_path):
     assert out.read_text(encoding="utf-8") == json.dumps(
         {"tests/test_a.py": 1.3, "tests/test_b.py": 2.1, "tests/test_c.py": 0.1},
         indent=1, sort_keys=True) + "\n"
+
+
+def test_the_refresh_fails_when_too_many_files_are_unlisted_and_names_them(tmp_path, capsys):
+    """After its own rebuild the refresh counts the tree's test files the table does not list: over
+    the given share it exits 1 naming them, at or under it exits 0. The table is written either way."""
+    from tests.shard_durations import main
+
+    root = tmp_path / "root"
+    (root / "tests").mkdir(parents=True)
+    (root / "pyproject.toml").write_text(
+        '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n', encoding="utf-8")
+    for name in ("test_a.py", "test_b.py", "test_c.py", "test_d.py", "a_test.py"):
+        (root / "tests" / name).write_text("", encoding="utf-8")
+    report = tmp_path / "run.xml"
+    report.write_text(
+        '<testsuites><testsuite name="pytest">'
+        '<testcase classname="tests.test_a" name="t" time="1"/>'
+        '<testcase classname="tests.test_b" name="t" time="1"/>'
+        '</testsuite></testsuites>', encoding="utf-8")
+    out = tmp_path / "table.json"
+    args = [str(report), "--out", str(out), "--root", str(root)]
+
+    assert main([*args, "--max-unlisted", "0.6"]) == 0
+    assert main([*args, "--max-unlisted", "0.5"]) == 1
+    said = capsys.readouterr().err
+    for name in ("tests/test_c.py", "tests/test_d.py", "tests/a_test.py"):
+        assert name in said, said
+    assert "tests/test_a.py" not in said, said
+    assert json.loads(out.read_text(encoding="utf-8")) == {"tests/test_a.py": 1.0,
+                                                           "tests/test_b.py": 1.0}
 
 
 # ── 2. the proof ────────────────────────────────────────────────────────────────────────────────
@@ -530,9 +627,34 @@ def test_the_unit_slices_are_the_matrixs_and_each_job_records_what_it_ran():
                             _env_of(jobs[name], command)["TEST_IDS"])
 
 
-def _make_n(target: str) -> str:
-    return subprocess.run(["make", "-n", target], cwd=ROOT, capture_output=True, text=True,
-                          timeout=60).stdout
+def test_the_unit_run_writes_a_junit_report_when_asked_and_not_otherwise():
+    """The shard-table refresh reads CI's four unit reports (`TEST_JUNIT`, beside the test ids).
+    Each case builds its own environment: CI's unit job sets `TEST_JUNIT` for this very process."""
+    unset = {key: value for key, value in os.environ.items() if key != "TEST_JUNIT"}
+    assert "--junitxml=/tmp/unit-1.xml" in _make_n(
+        "test-unit", env={**unset, "TEST_JUNIT": "/tmp/unit-1.xml"})
+    assert "--junitxml" not in _make_n("test-unit", env=unset)
+
+
+def test_each_unit_job_writes_its_junit_report_into_the_artifact_it_uploads():
+    """CI's side of the hook: each unit shard sets `TEST_JUNIT` to a file of its own inside the
+    directory it uploads with its test ids, so the report travels in that artifact, kept as long."""
+    unit = _jobs()["unit"]
+    junit = _env_of(unit, "make test-unit").get("TEST_JUNIT", "")
+    uploads = [step for step in unit["steps"]
+               if str(step.get("uses", "")).startswith("actions/upload-artifact@")]
+
+    assert junit.endswith(".xml") and "${{ matrix.shard }}" in junit, junit
+    assert not Path(junit).name.startswith("ran-"), "the proof would read the report as test ids"
+    assert len(uploads) == 1, uploads
+    folder = uploads[0]["with"]["path"].rstrip("/")
+    assert str(Path(junit).parent) == folder, (junit, folder)
+    assert uploads[0].get("if") == "always()", uploads[0]
+
+
+def _make_n(target: str, env: dict[str, str] | None = None) -> str:
+    return subprocess.run(["make", "-n", *target.split()], cwd=ROOT, capture_output=True, text=True,
+                          timeout=60, env=env).stdout
 
 
 def test_the_unit_integration_and_alone_runs_split_the_suite_without_overlap():
@@ -566,18 +688,29 @@ def _marked_alone(decorators: list[ast.expr]) -> bool:
     return any("alone" in ast.unparse(d) for d in decorators)
 
 
+def _cpu_readers_unmarked_in(tree: ast.Module) -> tuple[str, ...]:
+    """The tests of one module that read their own CPU time without `alone`: names, never nodes,
+    so the answer `fact` keeps holds nothing of the tree (#619)."""
+    module_alone = any(isinstance(n, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
+        and "alone" in ast.unparse(n.value) for n in tree.body)
+    return tuple(node.name for node in tree.body
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 and node.name.startswith("test_") and _reads_cpu_time(node)
+                 and not (module_alone or _marked_alone(node.decorator_list)))
+
+
+def _unmarked_cpu_readers(root: Path = ROOT) -> list[str]:
+    """Every test under `root/tests` that reads its own CPU time and is not marked `alone`. It
+    reads every test file, so it asks each one a `fact` and keeps no tree (#619: through the cache
+    the trees of all 961 files stayed in the worker, +345 MB with the guard below)."""
+    return [f"{path.relative_to(root).as_posix()}::{name}"
+            for path in sorted((root / "tests").glob("test_*.py"))
+            for name in fact(path, _cpu_readers_unmarked_in)]
+
+
 def test_every_test_that_asserts_its_own_cpu_time_is_marked_alone():
-    unmarked = []
-    for path in sorted((ROOT / "tests").glob("test_*.py")):
-        tree = parsed(path)
-        module_alone = any(isinstance(n, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
-            and "alone" in ast.unparse(n.value) for n in tree.body)
-        for node in tree.body:
-            if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and node.name.startswith("test_") and _reads_cpu_time(node)
-                    and not (module_alone or _marked_alone(node.decorator_list))):
-                unmarked.append(f"{path.relative_to(ROOT)}::{node.name}")
+    unmarked = _unmarked_cpu_readers()
 
     assert not unmarked, (f"{unmarked} read their own CPU time beside xdist neighbours, where it "
                           f"is inflated: mark them `alone`")
@@ -595,7 +728,8 @@ def test_the_reader_sees_a_cpu_clock_and_a_mark():
 # ── 5. the real-daemon tests run one at a time ─────────────────────────────────────────────────
 
 def _needs_the_daemon(decorators: list[ast.expr]) -> bool:
-    return any("skipif" in ast.unparse(d) and "_docker_and_compose" in ast.unparse(d)
+    return any("skipif" in ast.unparse(d)
+               and ("_docker_and_compose" in ast.unparse(d) or "_HAS_DOCKER_DAEMON" in ast.unparse(d))
                for d in decorators)
 
 
@@ -604,21 +738,28 @@ def _in_the_docker_group(decorators: list[ast.expr]) -> bool:
                                   'pytest.mark.xdist_group("docker")') for d in decorators)
 
 
-def _real_daemon_tests() -> dict[str, bool]:
-    """Every test gated on a real Docker daemon, and whether it is in the `docker` group: by the
-    module's `pytestmark`, or by its own decorators."""
-    found = {}
-    for path in sorted((ROOT / "tests").glob("test_*.py")):
-        tree = parsed(path)
-        marks = next((n.value.elts for n in tree.body if isinstance(n, ast.Assign)
-                      and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
-                      and isinstance(n.value, ast.List)), [])
-        for node in tree.body:
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
-                every = [*marks, *node.decorator_list]
-                if _needs_the_daemon(every):
-                    found[f"{path.relative_to(ROOT)}::{node.name}"] = _in_the_docker_group(every)
-    return found
+def _daemon_tests_in(tree: ast.Module) -> tuple[tuple[str, bool], ...]:
+    """The tests of one module gated on a real Docker daemon, and whether each is in the `docker`
+    group: names and flags, never nodes, so the answer `fact` keeps holds nothing of the tree."""
+    marks = next((n.value.elts for n in tree.body if isinstance(n, ast.Assign)
+                  and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
+                  and isinstance(n.value, ast.List)), [])
+    found = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_"):
+            every = [*marks, *node.decorator_list]
+            if _needs_the_daemon(every):
+                found.append((node.name, _in_the_docker_group(every)))
+    return tuple(found)
+
+
+def _real_daemon_tests(root: Path = ROOT) -> dict[str, bool]:
+    """Every test under `root/tests` gated on a real Docker daemon, and whether it is in the
+    `docker` group: by the module's `pytestmark`, or by its own decorators. A `fact` per file, so
+    no tree stays in the worker (#619)."""
+    return {f"{path.relative_to(root).as_posix()}::{name}": grouped
+            for path in sorted((root / "tests").glob("test_*.py"))
+            for name, grouped in fact(path, _daemon_tests_in)}
 
 
 def test_every_test_on_the_real_daemon_is_in_the_docker_group():
@@ -640,3 +781,64 @@ def test_the_reader_finds_the_real_daemon_tests_by_module_and_by_function():
     assert any(name.startswith("tests/test_a_preview_runs_on_a_real_daemon.py::") for name in found)
     assert ("tests/test_a_preview_reaches_nothing_of_the_host.py::"
             "test_on_a_real_engine_a_unit_network_reaches_nothing_of_the_host") in found
+    assert ("tests/test_the_end_to_end_install_is_a_script_the_suite_can_run.py::"
+            "test_the_container_the_job_builds_has_docker_and_no_python") in found
+
+
+# ── 6. every real-daemon test names the images it needs ────────────────────────────────────────
+
+def _names_its_images(node: ast.AST) -> bool:
+    """A call to `require_images` with at least one argument, or the `s1_product_builds` request."""
+    for sub in ast.walk(node):
+        if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+                and sub.func.id == "require_images" and (sub.args or sub.keywords)):
+            return True
+        if isinstance(sub, ast.arg) and sub.arg == "s1_product_builds":
+            return True
+    return False
+
+
+def _daemon_tests_naming_no_image_in(tree: ast.Module) -> tuple[str, ...]:
+    """The real-daemon tests of one module that name no image: names, never nodes. A test names
+    its images by its own `require_images(...)` call, or by requesting `s1_product_builds` itself
+    or through an autouse fixture of its module."""
+    module_names = any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and "autouse" in ast.unparse(n.decorator_list) and _names_its_images(n)
+                       for n in tree.body)
+    daemon = {name for name, _ in _daemon_tests_in(tree)}
+    return tuple(node.name for node in tree.body
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 and node.name in daemon and not module_names and not _names_its_images(node))
+
+
+def _real_daemon_tests_naming_no_image(root: Path = ROOT) -> list[str]:
+    """Every real-daemon test under `root/tests` that does not name the images it runs: a `fact`
+    per file, so no tree stays in the worker (#619)."""
+    return [f"{path.relative_to(root).as_posix()}::{name}"
+            for path in sorted((root / "tests").glob("test_*.py"))
+            for name in fact(path, _daemon_tests_naming_no_image_in)]
+
+
+def test_every_test_on_the_real_daemon_names_the_images_it_needs():
+    nameless = _real_daemon_tests_naming_no_image()
+
+    assert not nameless, (f"{nameless} run on a real Docker daemon and name no image: call "
+                          f"`require_images(...)` from tests/one_live_preview.py first, so a "
+                          f"machine that cannot pull them skips with a sentence naming the image")
+
+
+def test_the_image_guard_reads_a_test_that_names_none_and_one_that_does(tmp_path: Path) -> None:
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_daemon.py").write_text(
+        "import pytest\n"
+        "@pytest.mark.skipif(not _docker_and_compose(), reason='no daemon')\n"
+        "def test_bare():\n    pass\n"
+        "@pytest.mark.skipif(not _docker_and_compose(), reason='no daemon')\n"
+        "def test_named():\n    require_images('alpine:3')\n"
+        "@pytest.mark.skipif(not _docker_and_compose(), reason='no daemon')\n"
+        "def test_empty():\n    require_images()\n"
+        "@pytest.mark.skipif(not _docker_and_compose(), reason='no daemon')\n"
+        "def test_by_fixture(s1_product_builds):\n    pass\n", encoding="utf-8")
+
+    assert _real_daemon_tests_naming_no_image(tmp_path) == [
+        "tests/test_daemon.py::test_bare", "tests/test_daemon.py::test_empty"]

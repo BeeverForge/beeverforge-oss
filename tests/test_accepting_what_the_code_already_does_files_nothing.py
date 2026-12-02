@@ -489,6 +489,8 @@ def test_the_chat_s_own_gesture_IS_an_explicit_request(origin, monkeypatch):
 
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(staging, "_PENDING", {})
     mod, harness, tracker = _module(origin, monkeypatch, language="pt-BR")
     run_here(monkeypatch, mod)   # the breakdown runs on the worker (#563 slice 18b)
@@ -839,6 +841,8 @@ def _accepted_in_the_conversation(mod, monkeypatch, number: int) -> str:
 
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     # THE ROLE'S READING OF THE GESTURE (#565): agreeing is an act the role proposes with its
     # marker, so that is the turn's answer here — what this pins is what the yes does after it
     from beeverforge.product.role import read_answer

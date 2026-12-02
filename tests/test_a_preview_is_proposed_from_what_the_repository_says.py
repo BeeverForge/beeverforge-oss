@@ -956,6 +956,7 @@ def _callers(name: str) -> set[str]:
     return found
 
 
+@pytest.mark.whole_tree
 def test_no_job_opens_a_proposal_only_a_person_does():
     """Opening a proposal is always in a person's name: `beeverforge preview propose`, and the
     `onboard` row's `with_preview` — from the shell, the panel or `act`. A job, a workflow or the

@@ -25,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.the_tree_read_once import forget as forget_the_trees
+
 #: Everything that would let a test ACT on real infrastructure. Deliberately not "every secret" —
 #: the criterion is authority, not confidentiality.
 LIVE_CREDENTIALS = (
@@ -148,10 +150,25 @@ class _HandDown:
 #: calls an entry point that deployment's live credentials under the new names.
 OPERATOR_PREFIXES = ("BEEVERFORGE_", "TEMPORAL_", "OPENFACTORY_")
 
+#: THE SUITE'S OWN LOCALE, for every test and every subprocess one starts. A tool speaks the
+#: machine's language: under `LANG=pt_BR.UTF-8` git said `Permissão negada` where
+#: `test_a_file_the_scan_could_not_READ_is_never_reported_as_a_CREDENTIAL` looks for
+#: `Permission denied`, and that test was red on an untouched tree — and the next test that reads a
+#: tool's sentence would fail the same way. `C.UTF-8` is English messages with UTF-8 text; where a
+#: libc lacks it, the C library falls back to `C`, still English. `LANGUAGE` is deleted beside it,
+#: because GNU gettext reads it AHEAD of `LC_ALL` for its message catalogues: a pinned `LC_ALL`
+#: under the shell's `LANGUAGE=pt_BR` still speaks Portuguese.
+#: `tests/test_the_suite_pins_its_own_locale.py` is the guard.
+SUITE_LOCALE = "C.UTF-8"
+#: The operator's own `LC_ALL`/`LANGUAGE` (None when unset), put back by `pytest_unconfigure`.
+#: Locale names, not secrets, so the values themselves are kept.
+_OPERATOR_LOCALE: dict[str, str | None] = {}
+
 
 def _isolate_the_operator(suite_home: Path, workerinput: dict | None = None) -> None:
     """Capture the operator's home and ambient `BEEVERFORGE_*`/`TEMPORAL_*`, then take both away:
-    point `HOME` at a directory of the suite's own and delete every one of those variables.
+    point `HOME` at a directory of the suite's own and delete every one of those variables. Pin
+    the locale too (`SUITE_LOCALE`), so a tool's sentence reads the same on every machine.
 
     Called from `pytest_configure`, BEFORE collection — the same window the registry hook below
     runs in, and for the same reason: a module or a module-scoped fixture that resolves a default
@@ -181,6 +198,16 @@ def _isolate_the_operator(suite_home: Path, workerinput: dict | None = None) -> 
     gh_config = suite_home / ".config" / "gh"
     gh_config.mkdir(parents=True, exist_ok=True)
     os.environ["GH_CONFIG_DIR"] = str(gh_config)
+    _pin_the_locale()
+
+
+def _pin_the_locale() -> None:
+    """`SUITE_LOCALE` for everything the suite starts, whatever the shell had (`SUITE_LOCALE`
+    says why). A constant, so an xdist worker pins it for itself and nothing is handed down."""
+    for name in ("LC_ALL", "LANGUAGE"):
+        _OPERATOR_LOCALE.setdefault(name, os.environ.get(name))
+    os.environ["LC_ALL"] = SUITE_LOCALE
+    os.environ.pop("LANGUAGE", None)
 
 
 def _digest(value: str) -> str:
@@ -320,9 +347,26 @@ def _git_asks_this_suite_who_it_is() -> object:
     patch = pytest.MonkeyPatch()
     patch.setenv("GIT_CONFIG_GLOBAL", str(config))
     patch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    forget_the_runners_git_config(patch)
     yield
     patch.undo()
     shutil.rmtree(config.parent, ignore_errors=True)
+
+
+def forget_the_runners_git_config(patch) -> None:
+    """Remove the git configuration the RUNNER's environment carries (#748): `GIT_CONFIG_COUNT`,
+    every `GIT_CONFIG_KEY_<n>` and `GIT_CONFIG_VALUE_<n>`, and `GIT_CONFIG_PARAMETERS` — never only
+    the count set to `0` with the keys and values left behind.
+
+    WHY IN THE SUITE AND NOT THE CODE. The platform's own (unswitched) git inherits the deployment's
+    environment-set configuration on purpose (`repo_cache._credential_env` keeps the entries a
+    deployment set through `GIT_CONFIG_COUNT`). A runner that marks its directories safe that way
+    — a container setting `safe.directory` through `GIT_CONFIG_KEY_<n>` — must not be read as the
+    platform adding it: `test_no_changed_call_passes_safe_directory` failed 4 of 16 there."""
+    for name in list(os.environ):
+        if name in ("GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS") or name.startswith(
+                ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            patch.delenv(name, raising=False)
 
 
 #: A CACHE ROOT PER WORKER (#185). `RepoCache()` built with no root asks `default_root()`, whose
@@ -358,6 +402,22 @@ def _the_suite_never_reads_the_operators_registry(monkeypatch, tmp_path_factory)
     names its own registry still wins, because it sets the variable after this runs."""
     monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(
         tmp_path_factory.getbasetemp() / "registries" / f"{uuid.uuid4().hex}.yaml"))
+
+
+@pytest.fixture(autouse=True)
+def _the_streams_box_memo_starts_empty() -> None:
+    """The panel stream's box-health memo (`api.app._box_memo`, #86) is module state: a stream test
+    that ticks leaves a project's verdict behind for a minute of the next test's fake clock, and
+    under random order that test is served a box it never read. Emptied before and after each."""
+    import sys
+
+    app = sys.modules.get("beeverforge.api.app")
+    if app is not None:
+        app._box_memo.clear()
+    yield
+    app = sys.modules.get("beeverforge.api.app")
+    if app is not None:
+        app._box_memo.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -811,12 +871,27 @@ def pytest_configure(config) -> None:
     _the_shard(config)
 
 
+@pytest.hookimpl(trylast=True)
+def pytest_runtest_teardown(item, nextitem) -> None:
+    """A TEST MODULE'S TREES GO WITH IT (#619). When the next test is in another file, or there is
+    none, the tree cache drops what this module parsed and undoes its freezes
+    (`tests/the_tree_read_once.forget`). Without it one process running the unit selection ended
+    at 1,887 MB, holding every tree any guard had parsed. `trylast`, so the runner's own teardown
+    has already released the module's fixtures, and with them any tree a fixture held."""
+    if nextitem is None or nextitem.path != item.path:
+        forget_the_trees()
+
+
 def pytest_unconfigure(config) -> None:
     home = _SESSION_REGISTRY.pop("home", None)
     if home is not None:
         shutil.rmtree(home, ignore_errors=True)
     if _OPERATOR_HOME is not None:
         os.environ["HOME"] = str(_OPERATOR_HOME)
+    for name, value in _OPERATOR_LOCALE.items():
+        os.environ.pop(name, None)
+        if value is not None:
+            os.environ.setdefault(name, value)
 
 
 @pytest.fixture(autouse=True)

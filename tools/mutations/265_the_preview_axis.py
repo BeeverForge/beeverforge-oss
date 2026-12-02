@@ -179,6 +179,7 @@ MUTATIONS = [
     ("the panel's container is not the name the worker connects", "docker-compose.yml",
      "    container_name: beeverforge-panel\n", "    container_name: panel\n", DEPLOY_TEST),
     ("the worker image loses the compose plugin", "docker/worker.Dockerfile",
-     "COPY --from=compose-plugin /docker-compose /usr/local/lib/docker/cli-plugins/"
+     # re-pinned for #753: the plugin is copied per platform from the compose-plugin stage
+     "COPY --from=compose-plugin /${TARGETARCH}/docker-compose /usr/local/lib/docker/cli-plugins/"
      "docker-compose\n", "", DEPLOY_TEST),
 ]

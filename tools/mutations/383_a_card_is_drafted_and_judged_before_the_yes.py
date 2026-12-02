@@ -91,13 +91,13 @@ MUTATIONS = [
      "        if False:"),
 
     ("a product's template that would lose every card is used", CARDS,
-     "        problem = template_problem(text, kind)",
-     '        problem = ""'),
+     "    return text, template_problem(text, kind)\n",
+     '    return text, ""\n'),
 
     ("an unreadable product rubric is used instead of refused", CARDS,
-     '            return Rubric.parse(own.read_text(), source=f"{OVERRIDE_DIR}/{RUBRIC_FILE}")\n'
+     '            return Rubric.parse(utf8.text_of(own, str(own)), source=f"{OVERRIDE_DIR}/{RUBRIC_FILE}")\n'
      "        except Exception as exc:",
-     '            return Rubric.parse(own.read_text(), source=f"{OVERRIDE_DIR}/{RUBRIC_FILE}")\n'
+     '            return Rubric.parse(utf8.text_of(own, str(own)), source=f"{OVERRIDE_DIR}/{RUBRIC_FILE}")\n'
      "        except ZeroDivisionError as exc:"),
 
     ("the verdict is left to a log line a warnings-only worker never writes", CARDS,
@@ -178,8 +178,9 @@ MUTATIONS = [
      "                filed[index] = self._file_one(draft, requirement, tracker, board, vet=None,"),
 
     # RE-PINNED 2026-10-12 (#677): what a person is told is the review's words for them
+    # re-pinned (#476): the refusal's sentence is built in `_refused_why` now
     ("a requirement's card the judge blocks is filed anyway", CARDS,
-     '    return None, "; ".join(review_said(feedback, said, language))',
+     '    return None, _refused_why(feedback, said, language)',
      '    return fields, ""'),
 
     ("the judge is not told its source is a requirement", CARDS,

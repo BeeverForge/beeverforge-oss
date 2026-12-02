@@ -1474,12 +1474,12 @@ def test_the_map_whose_checkout_staged_anything_else_publishes_nothing(tmp_path,
 
     real = pipeline._git
 
-    def git(*args, cwd=None, author=None):
+    def git(*args, cwd=None, author=None, forge=""):
         if args[:2] == ("add", "-A") and cwd is not None:
             (Path(cwd) / ".beeverforge").mkdir(exist_ok=True)
             (Path(cwd) / ".beeverforge" / "preview.compose.yml").write_text("services: {}\n")
             real("add", "--", ".beeverforge/preview.compose.yml", cwd=cwd)
-        return real(*args, cwd=cwd, author=author)
+        return real(*args, cwd=cwd, author=author, forge=forge)
 
     monkeypatch.setattr(pipeline, "_git", git)
     caplog.clear()

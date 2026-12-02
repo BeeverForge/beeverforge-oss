@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.github_cli import LoginRefused, credential_of, nothing_named, refused
+from beeverforge.adapters.rate_limit import RateLimited, rate_limited
 from beeverforge.adapters.tracker.base import Budget, BudgetUnreadable
 from beeverforge.contracts import JobState
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
@@ -136,7 +137,8 @@ def _run_gh(args: list[str], token: str | None):
 def _gh_json(args: list[str], token: str | None = None) -> dict:
     p = _run_gh(args, token)
     if p.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args)} failed: {p.stderr}")
+        message = f"gh {' '.join(args)} failed: {p.stderr}"
+        raise rate_limited(p, message) or RuntimeError(message)
     return json.loads(p.stdout)
 
 
@@ -304,6 +306,10 @@ class GitHubProjectBoard:
             log.info("gh could not type the owner of %s/%s — resolving the project through "
                      "GraphQL, organisation first and user second", self.owner, self.number)
             proj, fields = self._meta_via_graphql(exc)
+        self._learn_meta(proj["id"], fields)
+
+    def _learn_meta(self, project_id: str, fields: list[dict]) -> None:
+        """Remember the project id and the Status options, from whichever read carried them."""
         for f in fields:
             if f.get("name") == "Status":
                 self._status_field_id = f["id"]
@@ -311,7 +317,7 @@ class GitHubProjectBoard:
         # The early-return key is written LAST: a raise on either fetch above must leave the
         # instance untouched so the next call retries, not half-initialised forever (a one-blip
         # rate limit used to poison every subsequent set_column on this instance).
-        self._project_id = proj["id"]
+        self._project_id = project_id
 
     def _meta_via_graphql(self, first: Exception) -> tuple[dict, list[dict]]:
         """`(project, fields)` for a board `gh` could not address — one query, no owner typing.
@@ -376,9 +382,9 @@ class GitHubProjectBoard:
             # `gh api graphql` exits non-zero whenever the response carries GraphQL errors, so
             # the code is a reliable verdict — no payload to parse for a mutation whose result
             # this caller does not use.
-            raise RuntimeError(
-                f"adding {issue_url} to the board {self.owner}/{self.number} failed: "
-                f"{(p.stderr or '').strip()[:300]}")
+            message = (f"adding {issue_url} to the board {self.owner}/{self.number} failed: "
+                       f"{(p.stderr or '').strip()[:300]}")
+            raise rate_limited(p, message) or RuntimeError(message)
 
     def _content_id(self, issue_url: str) -> str:
         """The issue's own node id — what `addProjectV2ItemById` takes, since a URL is not an id.
@@ -401,8 +407,10 @@ class GitHubProjectBoard:
             raise RuntimeError(f"could not read the id of {issue_url}")
         return str(node)
 
-    def _board_items(self) -> list[dict]:
+    def _board_items(self, *, labels: bool = False) -> list[dict]:
         """Every card as `{id, number, status}` — ONE GraphQL page per 100, not one per card.
+        With `labels`, each card also carries its issue's `labels`, in the same pages (`Labelled`):
+        the pages are asked for them, and the plain read is called exactly as it always was.
 
         MEASURED, 2026-07-28, on a 256-card board: `gh project item-list` cost **303 GraphQL
         points** per read because the CLI issues a request PER ITEM; the same data through a
@@ -427,6 +435,8 @@ class GitHubProjectBoard:
         # `_board_items_via_graphql` raises `BoardUnreadable` for the second, and it is deliberately
         # NOT caught here: paying a hundredfold to re-ask a forge that just refused us is the worst
         # possible answer to a 503, and the poller already knows how to skip a tick it cannot read.
+        if labels:
+            return self._labelled_board_items()
         for root in ("organization", "user"):
             items = self._board_items_via_graphql(root)
             if items is not None:
@@ -436,7 +446,19 @@ class GitHubProjectBoard:
                     self.owner, self.number)
         return self._board_items_via_cli()
 
-    def _board_items_via_graphql(self, root: str) -> list[dict] | None:
+    def _labelled_board_items(self) -> list[dict]:
+        """`_board_items`, with each issue's labels in the same pages — both roots tried in the
+        same order and the same CLI fallback, which reads labels off the CLI's own item shape."""
+        for root in ("organization", "user"):
+            items = self._board_items_via_graphql(root, labels=True)
+            if items is not None:
+                return items
+        log.warning("board %s/%s could not be read as an organisation OR a user project — "
+                    "falling back to the CLI path (100x costlier per read)",
+                    self.owner, self.number)
+        return self._board_items_via_cli()
+
+    def _board_items_via_graphql(self, root: str, *, labels: bool = False) -> list[dict] | None:
         """One page-per-100 read under `organization` or `user` — or None when the board is not
         under THIS root. RAISES `BoardUnreadable` when the call itself failed (#132).
 
@@ -449,16 +471,27 @@ class GitHubProjectBoard:
         query failed for a reason that had nothing to do with roots, and the platform answered by
         spending a hundredfold more quota — accelerating its own burn at exactly the moment the
         forge was unhealthy and the budget mattered most. The tick then failed anyway, so the
-        points bought nothing at all."""
+        points bought nothing at all.
+
+        THE LABELS ARE ASKED ONLY WHEN WANTED, so the plain read is the query it always was. Asked,
+        they cost nothing per card: GitHub bills a call by the connections it may have to fetch,
+        `items(first:100)` plus one `labels(first:20)` per item is 101 requests, which is one point
+        a page — the price of the page without them (#728). A card with more than twenty labels is
+        read by its first twenty."""
+        issue_labels = " labels(first:20) { nodes { name } }" if labels else ""
         query = f"""
         query($owner:String!, $number:Int!, $cursor:String) {{
           {root}(login:$owner) {{ projectV2(number:$number) {{
+            id
+            field(name:"Status") {{
+              ... on ProjectV2SingleSelectField {{ id options {{ id name }} }}
+            }}
             items(first:100, after:$cursor) {{
               pageInfo {{ hasNextPage endCursor }}
               nodes {{
                 id
                 content {{
-                  ... on Issue {{ number repository {{ nameWithOwner }} }}
+                  ... on Issue {{ number repository {{ nameWithOwner }}{issue_labels} }}
                   ... on PullRequest {{ number repository {{ nameWithOwner }} }}
                 }}
                 fieldValueByName(name:"Status") {{
@@ -478,6 +511,8 @@ class GitHubProjectBoard:
                 args += ["-f", f"cursor={cursor}"]
             try:
                 data = _gh_json(args, self.token)
+            except RateLimited:
+                raise  # a spent budget is neither "wrong root" nor "unreadable"
             except RuntimeError as exc:
                 # `gh api graphql` exits non-zero whenever the response carries GraphQL errors,
                 # and a project that is not under THIS root arrives exactly that way
@@ -496,13 +531,24 @@ class GitHubProjectBoard:
                 log.info("board %s/%s: the %s root carried no project",
                          self.owner, self.number, root)
                 return None
+            # THE COLUMNS THAT EXIST TRAVEL WITH THE CARDS THEY HOLD. The same document that places
+            # the cards names the Status options, so a view that wants both (`board_view`) pays
+            # for the pages once and `_ensure_meta` has nothing left to fetch.
+            status = project.get("field") or {}
+            if project.get("id") and not self._project_id:
+                self._learn_meta(project["id"], [{"name": "Status", "id": status["id"],
+                                                  "options": status.get("options") or []}]
+                                 if status.get("id") else [])
             items = project.get("items") or {}
             for node in items.get("nodes") or []:
                 content = node.get("content") or {}
                 field = node.get("fieldValueByName") or {}
                 out.append({"id": node.get("id"), "number": content.get("number"),
                             "repo": (content.get("repository") or {}).get("nameWithOwner") or "",
-                            "status": field.get("name") or ""})
+                            "status": field.get("name") or "",
+                            "labels": [str(n.get("name")) for n in
+                                       ((content.get("labels") or {}).get("nodes") or [])
+                                       if n and n.get("name")]})
             page = items.get("pageInfo") or {}
             if not page.get("hasNextPage"):
                 return out
@@ -521,7 +567,8 @@ class GitHubProjectBoard:
         ).get("items", [])
         return [{"id": it.get("id"), "number": (it.get("content") or {}).get("number"),
                  "repo": (it.get("content") or {}).get("repository") or "",
-                 "status": it.get("status") or ""} for it in items]
+                 "status": it.get("status") or "",
+                 "labels": [str(x) for x in (it.get("labels") or []) if x]} for it in items]
 
     def _item_id(self, issue_number: int, issue_url: str, repo: str = "") -> str | None:
         """The project item id for (number, repo). The repo is part of the identity (C-18): on a
@@ -599,6 +646,14 @@ class GitHubProjectBoard:
         tracker call, the board move) acts on the card's own repo."""
         return [qualify_ref(it.get("repo") or "", it["number"], self._default_repo)
                 for it in self._board_items()
+                if it.get("status") == status and it.get("number")]
+
+    def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
+        """`items_in_status`, each card with its issue's labels — read in the same GraphQL pages
+        that list the column, so the read costs what the plain one costs (`Labelled`, #728)."""
+        return [(qualify_ref(it.get("repo") or "", it["number"], self._default_repo),
+                 list(it.get("labels") or []))
+                for it in self._board_items(labels=True)
                 if it.get("status") == status and it.get("number")]
 
 

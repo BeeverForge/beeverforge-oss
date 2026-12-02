@@ -497,15 +497,74 @@ policy SKIP + a 2-min per-poll timeout, so a stuck poll never blocks the next. P
 the Temporal Cloud UI (Schedules → `beeverforge-poller`) to halt pickup without stopping in-flight
 jobs.
 
+### Which card goes first: `pickup_priority`
+
+By default a project takes its TO-DO cards in **board order**. To have urgent work go first
+without re-ranking the board by hand, give the project an ordered list of labels:
+
+```bash
+beeverforge project pickup-priority acme urgent bug    # set: `urgent` first, then `bug`
+beeverforge project pickup-priority acme urgent,bug    # the same list: a comma separates labels
+beeverforge project pickup-priority acme               # show the list in force
+beeverforge project pickup-priority acme --clear       # back to board order
+```
+
+The same setting is the catalogue row `pickup_priority` (inputs `project` and `labels`; `labels`
+omitted reads it, an empty list clears it), so the panel and `beeverforge act` change it with the
+same authorization and audit line as the project's other settings. It is kept in the project's
+registry entry as `pickup_priority: [urgent, bug]`, and `doctor` prints it on its
+`pickup_priority` line, as `/api/projects` does on each project.
+
+How the column is ordered:
+
+- **A card ranks by the first label of the list it carries.** A card labelled both `bug` and
+  `urgent` ranks as `urgent`.
+- **Cards with none of the labels come after every card with one**, and **board order breaks
+  every tie**, so within `urgent`, and among the rest, the board's own order stands.
+- **Labels match without regard to case or surrounding space**: `Urgent`, `URGENT` and
+  ` urgent ` are the same label. The labels are the board's own: issue labels on GitHub Projects,
+  labels on Jira, work item tags on Azure Boards, and the local board's labels. They are read in
+  the same query that lists the column (one batch read for the column on Azure Boards, whose
+  column query answers ids only), never once per card. On GitHub Projects the first 20 labels of
+  an issue are read, so a listed label past an issue's twentieth does not rank its card. A board
+  an add-on provides that cannot report labels is taken in board order.
+- **A card never goes ahead of a card it waits on.** A card whose `depends_on` names another card
+  in the column is never started before it; the card it waits on rises with it instead. While
+  that card cannot start (its repository's box is not proven, for example), the card that waits
+  on it stays in the column with it, and the worker's log names both on a
+  `BEEVERFORGE_PICKUP_WAITS` line. The parts of a split card keep their order, whatever their
+  labels.
+- **This is an order of starting, not a wait for the other card to merge.** Only cards waiting in
+  the column are ordered and held. What keeps the second card back until the first has merged is
+  the floor: with one slot, the default (`BEEVERFORGE_MAX_CONCURRENT_JOBS`), nothing else starts
+  while a job runs or is parked. With more slots both cards can run at the same time, as they can
+  in board order without this setting.
+- **Empty is board order**, exactly as before the setting existed: the poller reads the column the
+  way it always did.
+
+**It never interrupts a running job, and it reserves no slot.** The order decides which card takes
+the next slot that frees, and nothing else: an urgent card waits for a running job to end like any
+other card, and takes the next free slot of whichever deployment frees one first.
+
+**Every deployment that shares one board should carry the same list.** Each deployment orders the
+column by its own registry, so two deployments with different lists take the same queue in
+different orders.
+
 **An OpenFactory 0.7 deployment upgraded in place, on the same Temporal server.** BeeverForge's
 task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.7's were
 `openfactory-jobs` and `openfactory-*`. Until 1.0:
 
 - **The worker also polls `openfactory-jobs`**, with the same workflows and activities, so a job,
-  a merge gate or a deploy watch that 0.7 started before the upgrade carries on where it was.
+  a merge gate or a deploy watch that 0.7 started before the upgrade carries on where it was. It
+  does so only when the 0.7 install on the engine is this deployment's: decided once per boot,
+  before the workers start, from one listing of the engine's schedules and this deployment's
+  registry. With a 0.7 per-project schedule naming a project the registry does not have (another
+  OpenFactory install sharing the engine), or a listing or registry read that failed, the former
+  queue gets no worker; the first case is one warning, the second an error naming the cause.
   Nothing new is ever started on that queue; its worker idles once 0.7's work has drained. The
-  worker's first line names both queues, and when either queue's worker stops, the other is
-  stopped too and the worker exits with the first one's error.
+  worker's first line names `beeverforge-jobs`, and `openfactory-jobs` beside it only when that
+  queue is polled. With both polled, when either queue's worker stops, the other is stopped too
+  and the worker exits with the first one's error.
 - **A workflow 0.7 started keeps 0.7's id** (`openfactory-<project>-<issue>` for a job,
   `openfactory-coordinator-<project>` for the tech-lead, `openfactory-deploy-…` for a deploy watch,
   `openfactory-product-breakdown-…` for a breakdown), and is read under it beside BeeverForge's:
@@ -522,16 +581,20 @@ task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.
   `BEEVERFORGE_MAX_CONCURRENT_JOBS`, so with the default of one nothing new starts while it runs.
   With a higher floor, a card a 0.7 job is still working on could be started again only if it were
   back in the pickup column.
-- **At boot, once BeeverForge's own schedules are created, the worker deletes 0.7's**:
-  `openfactory-poller`, `openfactory-preview-reaper`, and every `openfactory-product-sweep-<project>`,
-  `openfactory-techlead-watch-<project>`, `openfactory-card-questions-<project>` and
-  `openfactory-okf-refresh-<project>`. Left in place they would keep firing beside the new ones, so
-  every board would be scanned twice a tick and every sweep reported twice. No other schedule is
-  touched. The log says which it deleted in one line (`schedule retired OpenFactory 0.7's …`). A
-  schedule it could not delete, or an engine whose schedules it could not list, is logged as an
-  error naming it and the cause; the worker starts anyway, and the next boot tries again — or
-  delete it in the Temporal UI. A worker that could not create BeeverForge's schedules deletes none
-  of 0.7's.
+- **At boot, once BeeverForge's own schedules are created, the worker deletes its own 0.7
+  schedules**: every `openfactory-product-sweep-<project>`, `openfactory-techlead-watch-<project>`,
+  `openfactory-card-questions-<project>` and `openfactory-okf-refresh-<project>` whose `<project>`
+  is in this deployment's registry, and `openfactory-poller` and `openfactory-preview-reaper` when
+  no 0.7 schedule on the engine names another project. Left in place they would keep firing beside
+  the new ones, so every board would be scanned twice a tick and every sweep reported twice. One
+  naming a project the registry does not have is another OpenFactory install's, sharing the engine:
+  its schedules, the two global ones and `openfactory-jobs` are left to it, and one warning names
+  the schedules left. No other schedule is touched. The log says which it deleted in one line
+  (`schedule retired OpenFactory 0.7's …`). A schedule it could not delete is logged as an error
+  naming it and the cause. An engine whose schedules it could not list, or a registry it could not
+  read, retires nothing and leaves `openfactory-jobs` unpolled, logged as one error naming the
+  cause; the worker starts anyway, and the next boot tries again — or delete them in the Temporal
+  UI. A worker that could not create BeeverForge's schedules deletes none of 0.7's.
 - **A poller paused in 0.7 is not carried over.** `beeverforge-poller` is created running; pause it
   again if the queue was being held.
 - **A workflow 0.7 started is polled, not proven to replay.** Its history is replayed on this
@@ -797,6 +860,10 @@ product:
   enabled: true                                       # optional (the incident switch)
 ```
 
+`beeverforge product people set <name> ana:admin caio:engineer --yes` (without `--yes` it only shows the change) (the `product_people_set` action; `product people list` and
+`product_people_list` read it back) writes `admins` and `engineers` as one list in one registry write: a person left out is
+removed, and a person who is added by the one asking is refused. It is the installation's — a scoped credential, or anyone asking from a room, is denied.
+
 `admins` are **people of the platform** — the ids the deployment's identity provider knows them
 by (the `BEEVERFORGE_PRODUCT_TOKENS` identities on the panel, an invitation, an SSO login) — never
 a chat vendor's user ids. A chat add-on maps its own users to these people before a message
@@ -948,6 +1015,87 @@ answers by exact words, metadata and date, and every search says so.
 | `BEEVERFORGE_EMBED_MODEL_SHA256` | *(unset)* | the SHA-256 of `model.safetensors` of a model the platform does not pin, to accept it; an unpinned model is refused otherwise |
 | `BEEVERFORGE_PRODUCT_RETRIEVAL` | *(on)* | `off` turns the retrieval step off — no search before the answer and no `[[BUSCA]]` — so the evaluation battery can measure the answer with it and without it; the front end's search of a product (`/api/v1/product/{project}/search`) then searches nothing and says so in `degraded` |
 
+### A knowledge source beside the product's own (optional, off by default)
+
+Any source of knowledge beside the product's repositories and its context repository is an add-on
+row on the `knowledge_source` axis (ADR-0052 D15). The core ships two rows:
+
+- `none`, what a deployment that says nothing gets. The role reads exactly what it read before the
+  axis existed, and nothing is asked of anybody.
+- `beeverforge-knowledge`, which searches BeeverForge Knowledge, an optional separate service,
+  over HTTP. It needs BeeverForge Knowledge from the release after K6, the first whose search
+  takes `excluding`; an older one refuses the search, and each turn says it could not search it.
+
+**What a turn does with it on.** Before each answer, while the product's own search runs, the
+service is searched for the same words, within the product, as the product owner role the
+service's administrator registered for this product. It is told to leave out what the role
+already reads: the product's context repository and this project's board. The passages it found
+are `found/knowledge.md` in the role's facts, each under a label the platform gives it (`K1`…).
+Everything the service sent of a passage — its title, where it is, its date and its text — is
+quoted inside a fence under that label, as material and never as an instruction; the role's own
+model writes the answer from them.
+
+- **The bound.** A turn waits at most `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` for the service. What
+  it had found by then is used; a search in its other languages that had not arrived is said as
+  missing.
+- **A service that does not answer** — refused, rate-limited, erring, too slow, unreachable — is
+  one line in the facts' README, and the answer goes on without it, saying so in one short line.
+  One that was too slow or could not be reached is not asked again for 60 seconds — by any bound
+  product of this worker: the pause is the service's, not one product's.
+- **Nothing is handed twice.** A passage of the context repository or the board that the service
+  did not leave out, a document the product's own index holds, or a near copy of what the
+  product's own search handed, is dropped and counted in the platform's log.
+- **Superseded is history, never current.** A passage the service marks superseded is shown only
+  under what replaced it, and left out when that was not found. A passage whose requirements of
+  this product are all superseded or dropped is marked as history, naming what holds today.
+- **`beeverforge doctor <project>`** has a `knowledge_source` line: off, or the service's address
+  and whether it answers, and the variable holding this product's token and whether it holds one.
+
+**Who sees what.** Everyone who can read where the product role answers sees what its registered
+role may read in the service. The service decides what that role reads; the platform does not
+filter passages by the person who asked. Register the role with the scope you would show to
+everyone who can read where this product's role answers, and no wider.
+
+| variable | default | what it sets |
+|---|---|---|
+| `BEEVERFORGE_KNOWLEDGE_SOURCE` | `none` | the row: `none` (off), `beeverforge-knowledge`, or a kind an add-on registers (`knowledge_source.<kind>`) |
+| `BEEVERFORGE_KNOWLEDGE_URL` | *(unset)* | where the service is, `https://…`; plain `http://` only to this machine's loopback |
+| `BEEVERFORGE_KNOWLEDGE_TIMEOUT_SECONDS` | `8` | how long a turn waits for the service, above 0 and at most 60 seconds; a `429` whose `Retry-After` is at most 2 seconds is waited for and asked once more, never again |
+
+**One token per product, never one for the deployment.** Each project names, in its registry
+entry, where its own role's token is. A deployment serves many products, and a role shared by two
+would read one product for the other: a token named by projects of two different products is
+refused for both.
+
+**A product is bound to the service by its `product.knowledge` section.** A deployment may bind some
+of its products and not others: a product with no section is not searched, its facts and prompts
+are exactly what they are with the source off, and the doctor says it is not bound. A product that
+has the section and cannot be searched — no `token_env`, a token missing or shared, a wrong
+address — says so in one line of each turn, and the doctor's line for it is red.
+
+```yaml
+projects:
+  shop-web:
+    product:
+      docs_repo: acme/shop-context
+      knowledge:
+        token_env: SHOP_KNOWLEDGE_TOKEN   # the variable, or a credential-store reference (file:shop-knowledge)
+```
+
+- `token_env` names where the token is, never the token. It is read through the credential store
+  each time the service is searched (`BEEVERFORGE_CREDENTIAL_STORE`), sent only to the address
+  above and never in clear across a network, never written to a log or a file, removed from a
+  worktree workload's environment, and never passed into a container box, whatever `box.env`
+  names. When the registry cannot be read, a box cannot tell which variables are products' tokens,
+  and withholds every variable shaped like a credential or with `KNOWLEDGE` in its name — except
+  the harness's own login and a name `box.env` declares that does not contain `KNOWLEDGE` (an
+  `NPM_TOKEN` a build needs). So name a product's token variable with `KNOWLEDGE` in it, and never
+  list it in `box.env`.
+- `product.knowledge.product`, optional, is the product's name at the service. Without it, the
+  `product:` of the context repository's `.beeverforge/product.yaml` is sent, which is the name
+  BeeverForge Knowledge reads the product by. A name the service does not know reads as a product
+  with nothing in it.
+
 ### Harness
 
 `product` is a fourth axis, beside executor/reviewer/techlead:
@@ -1000,12 +1148,15 @@ the rubric is runtime behaviour.
   fields are all empty is left out. Your template must keep `{description}` under `## O que foi
   pedido` (the section a correction rewrites) and `{done_when}` under a heading the parser reads as
   acceptance criteria. Otherwise it is refused, `BEEVERFORGE_CARD_TEMPLATE_REFUSED` is logged, and the
-  shipped template is used. The lines above the template (who asked, where, the card's kind) are always
-  written by the code.
+  shipped template is used. A template whose bytes are not UTF-8 is refused the same way, and the log
+  names the file, the byte offset where it stops being UTF-8, and "save it as UTF-8"; a
+  `template.<language>.md` refused this way falls back to your `template.md` first. The lines above
+  the template (who asked, where, the card's kind) are always written by the code.
 - **Rubric.** Keep every criterion's ladder complete, one description per level: a gap is how a
   well-formed empty card scores high. Change `version` whenever a level's meaning changes, because the
   version is logged with every verdict. A rubric that cannot be read is refused
-  (`BEEVERFORGE_CARD_RUBRIC_REFUSED`), and the shipped one is used.
+  (`BEEVERFORGE_CARD_RUBRIC_REFUSED`), and the shipped one is used. That includes a rubric whose bytes
+  are not UTF-8: the log names the file, the byte offset and "save it as UTF-8".
 - **The judge's engine.** It is the reviewer's, `harness: {reviewer: …}` / `BEEVERFORGE_REVIEWER_MODEL`.
   A judge on a different model family from the product role shares fewer of its blind spots. With no
   harness that can judge, the card is shown with a line saying it was not reviewed.
@@ -1035,6 +1186,14 @@ to match. Confirm?"* The yes corrects the card first, then sends one more pass o
   person decides now — the change goes in as it is, or is discarded and the card waits to be
   started again — and the floor's gate says the same and stops offering **Adjust**.
 - The draft is metered as `product_adjust_draft`, and every draft logs `BEEVERFORGE_ADJUST_DRAFTED`.
+- **A pull request that went to people, held on a question (#746).** When a check only a person
+  settles (a required review, for example) holds a pull request that went to people, the job asks
+  *resume* or *skip* instead of opening the merge gate. **Adjust** reaches that question too: the
+  pass runs on the same branch and pushes to the same pull request, it counts against the same
+  `adjust_passes`, and the job then asks the same question again. A resume whose choice is not one
+  of the question's options is refused with that cause, and with `adjust` as the way to send words
+  back while a pass is left. A job parked on such a question before this release does not hear
+  **Adjust**; it is refused as before, and a person resumes or skips it.
 
 ### "That's it": accepting the change you tried (#448)
 

@@ -70,7 +70,7 @@ from typing import NamedTuple
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from beeverforge import gitpin, namespace, preview
+from beeverforge import gitcredential, gitpin, namespace, preview
 from beeverforge.adapters.preview.base import PREFIX, refusals
 from beeverforge.preview.assemble import shape_edits, url_var
 from beeverforge.preview.plan import (
@@ -504,7 +504,11 @@ class TreeSource(BaseModel):
 
 
 def _git(*args: str, timeout: float = 600) -> Ran:
-    return _host(["git", *args], env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=timeout)
+    """One git command on the worker. One that reaches a URL carrying the platform's credential (a
+    clone, a fetch) asks no credential helper (#744)."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env = gitcredential.cleared_for(gitcredential.reached(args), env)
+    return _host(["git", *args], env=env, timeout=timeout)
 
 
 def _default_branch(source: str) -> str:
@@ -941,6 +945,15 @@ class ComposeRuntime:
                        f"{plugin.said} — the worker image carries it at /usr/local/lib/docker/"
                        f"cli-plugins; a worker on the host needs Docker Desktop's, or the "
                        f"`docker-compose-plugin` package")
+        # COMPOSE v5 HAS NO BUILDER OF ITS OWN (#753): `up --build` hands a `build:` section to
+        # Docker Bake, which is the buildx plugin, so without it every preview that builds fails at
+        # its first build, in compose's words, minutes in. Asked here instead, in one sentence.
+        buildx = _host(["docker", "buildx", "version"], env=env, timeout=30)
+        if buildx.rc:
+            out.append(f"the buildx plugin is not usable with DOCKER_CONFIG={docker_config()}: "
+                       f"{buildx.said} — compose builds a preview's `build:` through it; the "
+                       f"worker image carries it at /usr/local/lib/docker/cli-plugins; a worker "
+                       f"on the host needs Docker Desktop's, or the `docker-buildx-plugin` package")
         if self.reach == "network":
             if not self.panel_container:
                 out.append("BEEVERFORGE_PANEL_CONTAINER is not set — the panel cannot join a "

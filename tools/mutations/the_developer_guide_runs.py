@@ -72,9 +72,9 @@ MUTATIONS = [
     ("a constraint is traced by its absolute path, not the checkout path the manifest's glob "
      "matched",
      CONTEXT,
-     # re-pinned 2026-10-18: the relative path is named once, for the trace and the document
-     '        constraints.append(_kept(trace, "docs.constraints", relative,',
-     '        constraints.append(_kept(trace, "docs.constraints", str(p),'),
+     # re-pinned for #81: the one reader of the records moved to `_constraint_documents`
+     '        documents.append(_kept(trace, "docs.constraints", relative,',
+     '        documents.append(_kept(trace, "docs.constraints", str(p),'),
 
     ("a profile's own added guideline is traced as the framework's",
      CONTEXT,

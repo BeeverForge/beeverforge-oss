@@ -52,10 +52,13 @@ import ast
 import functools
 import pathlib
 
+import pytest
 from test_the_environment_carries_the_products_name import _holds_a_credential
 
 from beeverforge import environ
 from tests.the_tree_read_once import parsed
+
+pytestmark = pytest.mark.whole_tree
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / "beeverforge"
@@ -334,8 +337,6 @@ THROUGH_A_MAPPING: dict[tuple[str, str], str] = {
         "the same two mappings as `_pool_in`",
     ("beeverforge/identity/local.py", "identify"):
         "`self._env` is the store's snapshot (`held(CLOSING_ENVS)`), or a mapping a caller hands in",
-    ("beeverforge/identity/local.py", "open_to_everyone"):
-        "the same snapshot as `identify`",
     ("beeverforge/identity/oidc.py", "get"):
         "`Settings.from_env` reads the mapping `_environment()` builds, whose client secret is the "
         "store's (`held`)",
@@ -411,6 +412,11 @@ class _Scope:
                 home = self.pkg.scopes.get(where[0], self)
                 return home.names(ast.Tuple(elts=self.pkg.tables[where], ctx=ast.Load()),
                                   depth + 1)
+            # a name the other module imported in turn (`identity/local.py`'s from `login_names`)
+            # means what it means where it is defined
+            home = self.pkg.scopes.get(where[0])
+            if home is not None and home is not self and where[1] in home.imported:
+                return home.names(ast.Name(id=where[1], ctx=ast.Load()), depth + 1)
             return None
         if isinstance(node, (ast.Tuple, ast.List, ast.Set)):
             out: list[str] = []

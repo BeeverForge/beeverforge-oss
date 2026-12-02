@@ -269,16 +269,35 @@ cannot parse otherwise — an `ORDER BY` inside it — is answered `400`
 empty, the pickup queue picks up nothing, and the warning names the `scope_jql` it searched with.
 A condition that parses but selects nothing is an empty queue, and nothing says so yet.
 
-**The factory's own new tickets must match the scope.** Its create writes only the project, the
-summary, the description and the issue type, so a split's children, the product role's cards and
-an impediment it files carry no label of yours. Outside the scope, the poller never picks them up,
-the panel and the product role do not see them, and the search for an earlier filing does not
-find them, so each retry files another. Scope by something every new issue of this project
-receives on create — a label or a component that a Jira automation rule sets on each issue the
-project's own account creates (one `email` and `token_env` per project, so the rule can tell them
-apart) — rather than by a label nobody writes. This is the Jira counterpart of
-the team area paths an Azure Boards board reads (`docs/setup/azure-devops.md`); there, what the
-factory creates is put in the area, so it stays inside what it reads.
+**The factory's own new tickets land inside the scope with `scope_labels` and `scope_component`.**
+Its create writes the project, the summary, the description and the issue type, and nothing the
+scope selects — so a split's children, the product role's cards and an impediment it files would
+carry no label of yours, and outside the scope the poller never picks them up, the panel and the
+product role do not see them, and the search for an earlier filing does not find them, so each
+retry files another. Two tracker options say what a created ticket carries:
+
+```yaml
+scope_jql: 'labels = "bf-api"'
+scope_labels: '["bf-api"]'     # a JSON list of labels, written to `fields.labels` on create
+scope_component: "API"         # a component, written to `fields.components` on create
+```
+
+Declare the ones your `scope_jql` selects by: `scope_labels` for a label scope, `scope_component`
+for a component scope. Options are strings, so the labels are a JSON list, single-quoted in YAML. A
+label may contain no space, because Jira refuses one, so a value that is not a list of non-empty
+strings without spaces is refused when the tracker is built, naming the option. Unset, the create is
+what it was. `beeverforge doctor` compares `scope_jql` with what a created ticket carries: its
+labels, its component, and a `project` clause against the tracker's `project_key` (compared without
+regard to case, as Jira compares keys), since the scope is ANDed after `project = "<project_key>"`.
+A scope that does not select it — a `labels` or `component` clause with neither option declared, a
+label copied from a sibling project, a `project` clause naming another project or the project's
+name instead of its key — fails
+the check in one line, so the doctor does not say "OK — can run a ticket". A scope the doctor cannot
+read (anything but `labels`, `component` and `project` clauses with `=` or `in`, joined by `AND` and
+`OR`) is a note asking you to check one ticket. This is the Jira counterpart of the area path an
+Azure Boards create writes (`docs/setup/azure-devops.md`). A scope that selects by something else —
+a field a Jira automation rule sets, say — still needs that rule, since the factory writes only
+labels and a component.
 
 **The queue needs a status of its own.** Jira creates a new issue in its workflow's first status,
 and its create cannot be told another — so where `todo` names that status (`To Do`, `A Fazer`, on
@@ -444,7 +463,15 @@ held: the PEM for `BEEVERFORGE_GH_APP_KEY_CONTENT`, a path for `BEEVERFORGE_GH_A
 
 - `BEEVERFORGE_CREDENTIAL_DIR` is the directory, `/run/secrets` for a compose stack's `secrets:`
   and a mounted cluster secret volume alike. A reference names one file in it, never a path.
-- **Read at each use, kept by nobody.** A rotated file is the next use's.
+- **Read when it is asked for, kept by nobody.** A rotated file is the next read's. The one
+  reader that holds what it read is a GitHub forge and tracker: a job reads their token when its
+  runner is composed and, when a store other than the environment holds it, again every five
+  minutes, so a push made after a rewrite carries the new token within five minutes of it.
+  Nothing is read more often than that, however many calls the job makes; a read that fails is
+  tried again at most once a minute. When a re-read fails, the token read before it is used until
+  `BEEVERFORGE_STORED_TOKEN_TTL` (an hour unset) has passed since it was read, and then the push
+  refuses by name. A GitHub PAT, and another vendor's token,
+  are read once, when the runner is composed.
 - **Refused by name**, and never replaced by the variable, when:
   - a directory on the name's way may be written by anyone but its owner, on a mount that accepts
     writes. Those directories are the credential directory, the directory the file is in, each
@@ -522,6 +549,14 @@ ask for a variable that is already set.
 
 Secrets and deployment coordinates. The ones you will actually set:
 
+**Two files, in precedence order.** The command line's own environment load and `serve` read the
+`.env` in the working directory, and then `~/.beeverforge/env`, which fills in only what is still
+unset. Those two loads read only the working directory's own `.env`: never one in a directory above
+it, and never one above the installed package, so a clone inside a larger workspace does not pick
+up another project's `.env` through them. Not yet the Temporal entry points: `beeverforge worker`,
+the starter and the schedule still search for a `.env` upwards from the package and fill in what is
+still unset, until a follow-up fixes them.
+
 **An OpenFactory 0.7 deployment's `OPENFACTORY_*` variables are read until BeeverForge 1.1.** Each
 process reads an `OPENFACTORY_<NAME>` as `BEEVERFORGE_<NAME>` when that name is unset, after loading
 `.env` and `~/.beeverforge/env`, and removes the old name from its environment, so no box receives
@@ -532,7 +567,7 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 |---|---|
 | `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` | the harness. Irreducible |
 | `BEEVERFORGE_GH_APP_ID` · `BEEVERFORGE_GH_APP_KEY` *(path)* or `BEEVERFORGE_GH_APP_KEY_CONTENT` *(the PEM)* · `BEEVERFORGE_GH_APP_INSTALLATION_ID` | the GitHub App |
-| `BEEVERFORGE_BOT_TOKEN` | a static forge/tracker token instead of the App. `BEEVERFORGE_TRACKER_TOKEN` / `BEEVERFORGE_FORGE_TOKEN` override per axis |
+| `BEEVERFORGE_BOT_TOKEN` | a static forge/tracker token instead of the App, for GitHub projects and projects that name no vendor. `BEEVERFORGE_TRACKER_TOKEN` / `BEEVERFORGE_FORGE_TOKEN` override per axis. A vendor that names its own variable (`JIRA_API_TOKEN`, `AZURE_DEVOPS_PAT`) never reads these |
 | `BEEVERFORGE_BOT_NAME` · `BEEVERFORGE_BOT_EMAIL` · `BEEVERFORGE_BOT_LOGIN` | who the factory commits as |
 | *(the chat channel's variables)* | **not read by the core.** The rows that read them ship in the `beeverforge-slack` add-on package and declare their own names (`plugins.environment`); the package's README lists them. Setting them on a core without the package switches nothing on — the channel is the panel and the notifier is the panel's |
 | `BEEVERFORGE_PANEL_TOKEN` | **unset means the panel is OPEN** — and it is the SHARED token; approvals recorded under it have no name |
@@ -547,8 +582,9 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `BEEVERFORGE_PROD_APPROVERS` | deployment-wide release allowlist (the manifest's `prod_approvers` is the per-project form) |
 | `BEEVERFORGE_APPROVERS` / `BEEVERFORGE_APPROVERS_FILE` | the hashed release passwords, when `~/.beeverforge/approvers.json` cannot be mounted. `BEEVERFORGE_APPROVERS` (JSON, login → hash) wins: while it is set the file is neither read nor written, and a value that is not a JSON object means nobody can approve — `beeverforge approver list` says which. Mint an entry with `BEEVERFORGE_APPROVERS= beeverforge approver add <login>` and copy it from the file |
 | `BEEVERFORGE_SANDBOX` | which box every job runs in: `worktree` \| `container` \| the kind an installed box add-on registers (`fargate`, from the AWS add-on). Unset → `container`. **Never inferred** — a cloud deployment DECLARES `BEEVERFORGE_SANDBOX=fargate`; setting only the add-on's cluster coordinates leaves every job in a local container |
-| `BEEVERFORGE_CREDENTIAL_STORE` | which store the deployment's own credentials are asked of before the environment: `env` (unset means this — the environment alone) \| `file` \| the kind an installed add-on registers. Never inferred; a kind nobody installed refuses every credential by name rather than falling back ([the credential store](#the-credential-store)). An installed add-on's kind is a supported value: its package registers `credential_store.<kind>` in the `beeverforge.adapters` entry-point group, the store is asked before the environment, and its refusal is final — nothing falls back to the variable. What a worker asks for at start is the engine's credential: `TEMPORAL_API_KEY`, and `TEMPORAL_TLS_KEY` when no API key answers; the forge's `BEEVERFORGE_FORGE_TOKEN` / `BEEVERFORGE_BOT_TOKEN` and the harness's `BEEVERFORGE_AGENT_TOKENS` / `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` are asked of the same store when a job or a check needs them |
+| `BEEVERFORGE_CREDENTIAL_STORE` | which store the deployment's own credentials are asked of before the environment: `env` (unset means this — the environment alone) \| `file` \| the kind an installed add-on registers. Never inferred; a kind nobody installed refuses every credential by name rather than falling back ([the credential store](#the-credential-store)). An installed add-on's kind is a supported value: its package registers `credential_store.<kind>` in the `beeverforge.adapters` entry-point group, the store is asked before the environment, and its refusal is final — nothing falls back to the variable. What a worker asks for at start is the engine's credential: `TEMPORAL_API_KEY`, and `TEMPORAL_TLS_KEY` beside it or in its place; the forge's `BEEVERFORGE_FORGE_TOKEN` / `BEEVERFORGE_BOT_TOKEN` and the harness's `BEEVERFORGE_AGENT_TOKENS` / `CLAUDE_CODE_OAUTH_TOKEN` / `ANTHROPIC_API_KEY` are asked of the same store when a job or a check needs them |
 | `BEEVERFORGE_CREDENTIAL_DIR` | the file store's directory, where the deployment's secret files are mounted (`/run/secrets`). A reference `file:<name>` names one file in it. Withheld from a worktree workload |
+| `BEEVERFORGE_STORED_TOKEN_TTL` | how many seconds a GitHub forge or tracker token answered by a store other than the environment (`file`, an installed one) may still be used after it was read while the store answers nothing better; past it the push and the `gh` call refuse by name. The store is read again every five minutes, or every half of this lifetime when it is under ten minutes. Unset → `3600`, the hour a GitHub App installation token lives, since GitHub carries no expiry in the token; a value that is not a finite number of seconds above zero and at most a day (`86400`) is said and the hour used. A re-read that fails is tried again at most once a minute, said once each time in one sentence. A GitHub PAT (`ghp_…`, `github_pat_…`), a token from the environment, and the token of a vendor whose credential row names its own variable or resolves its own credential (Jira, Azure DevOps, an add-on that declares one) are read once, when the job's runner is composed. It is also how long the durable engine's `TEMPORAL_API_KEY` is still presented after the store last answered it, while the store answers nothing; a store that refuses it ends it at once (`TEMPORAL_AUTH_REFRESH_SECONDS`) |
 | `BEEVERFORGE_TOKEN_POOL_SOURCE` | where the panel reads the agent-token pool from (count and ids, never a value): `env` (the default — this process's environment) \| the kind an installed add-on registers (`ssm`, from the AWS add-on). Unset → `env`. Never inferred — the reference cloud deployment declares `ssm` |
 | `BEEVERFORGE_SANDBOX_IMAGE` | deployment-wide box image; a project's `box.image` wins |
 | `BEEVERFORGE_METRICS_SINK` · `BEEVERFORGE_METRICS_DB` | `sqlite` locally, `dynamodb` in the cloud, `null` for neither |
@@ -564,11 +600,16 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `BEEVERFORGE_HEALTH_HOST` | the address the worker answers `/healthz` and `/readyz` on, when `BEEVERFORGE_HEALTH_PORT` is set. Unset → `127.0.0.1`, the default `beeverforge serve` binds the panel to: only this machine (or this container) can ask. Set `0.0.0.0` where a supervisor probes from outside, such as an orchestrator's probe of a container; the compose file needs neither, because its healthcheck runs inside the container. The probe asks `127.0.0.1`, which `0.0.0.0` includes; where this names one other address, give the probe that address with `--host` |
 | `BEEVERFORGE_ENGINE_DEADLINE` | how long the worker and the panel wait for the durable engine to answer one read, and to take a connection, in seconds (a worker being born waits for its first connection as long as `BEEVERFORGE_ENGINE_STARTS_IN` allows instead). Unset, or not a positive number → `3`. `/readyz` waits twice that and one second more for any one check (7 s by default), and the probe a healthcheck runs (`python -m beeverforge.observability.health`) waits two seconds more than `/readyz` (9 s), so a deployment that raises it raises its healthchecks' `timeout:` with it, above twice the deadline plus three seconds: the compose file's is `10s`, which holds the default. A timeout shorter than that kills the probe before it prints which check failed |
 | `BEEVERFORGE_ENGINE_UNREACHABLE_FOR` | how long the panel leaves the durable engine alone after a read it did not answer in time, in seconds: reads in that window are answered at once with the engine unreachable, instead of each waiting `BEEVERFORGE_ENGINE_DEADLINE` again. With `BEEVERFORGE_LOG_FORMAT=json` it is also the first wait after a connect that failed once the address had taken it, which doubles after each attempt that fails again, up to a minute. Unset, or not a positive number → `3` |
+| `BEEVERFORGE_PROJECTS_DEADLINE` | how long a floor read waits for the projects' box read (git per project, then the image or harness check) before reporting the projects as not read, in seconds; floor reads asking together share one box read. Unset, or not a positive number → `20` |
 | `BEEVERFORGE_IMAGE_DIGEST` | the digest of the image this process runs from, as the deployment that pulled it by digest names it; `/api/v1/version` answers it as `image.digest`. An image cannot carry its own digest (writing it in would change it), so only its deployment can say it. Unset → `null`, beside the build stamp the image wrote itself |
 | `BEEVERFORGE_SESSION_STORE` · `BEEVERFORGE_RESUME_DIR` | where a paused agent session waits so the next run continues it instead of replanning: `file` (the default — a directory on this machine) or `s3`. Unset → `s3` if `BEEVERFORGE_RESUME_BUCKET` is set, else `file` |
 | `BEEVERFORGE_REGISTRY` · `BEEVERFORGE_REGISTRY_SEED` | where the registry is read and what seeds it on first boot |
 | `BEEVERFORGE_TOOLBOX` · `BEEVERFORGE_TOOLBOX_VOLUME` | the harness toolbox: where the worker keeps it, and the docker volume name it mounts into boxes |
 | `TEMPORAL_ADDRESS` · `TEMPORAL_NAMESPACE` | the durable engine. Compose sets these to its own container |
+| `TEMPORAL_API_KEY` | the key the engine connection sends as its bearer token (Temporal Cloud's API key, or a JWT a self-hosted server's authorizer reads), over TLS. Read through the credential store, like every deployment credential. Unset → no key is sent |
+| `TEMPORAL_TLS_CERT` · `TEMPORAL_TLS_KEY` | the paths of the client certificate and its private key the engine connection presents (mutual TLS). `TEMPORAL_TLS_KEY` is read through the credential store. A file either names that cannot be read refuses the connection in one sentence naming the setting and the path, as an unreadable `TEMPORAL_TLS_SERVER_CA_CERT` does. With `TEMPORAL_API_KEY` set as well, the connection presents the certificate **and** sends the key — a self-hosted server with mutual TLS and a JWT authorizer asks for both. Either alone is used alone |
+| `TEMPORAL_TLS_SERVER_CA_CERT` | the path (a path only, not a credential-store reference: a CA is not a secret) of the CA the engine's server certificate is checked against, for the engine connection alone: the rest of the process keeps its own trust store. Set, it **replaces** the system's trust store for this connection rather than adding to it, so a server certificate any other CA signed is refused at the handshake, a public CA's included (temporalio's client core hands this CA to its TLS connector as the only root, and asks for the system's roots only when none is set). Unset → the system's trust store, as before. Used with any of the three settings above, or with none of them for a server that asks for no credential but speaks TLS |
+| `TEMPORAL_AUTH_REFRESH_SECONDS` | how often the worker and the panel read `TEMPORAL_API_KEY` again from where it is stored (a file rewritten in place, a store that answers a fresh token). A key that changed is handed to the client they already hold: no reconnect, no restart. Set it below a short-lived token's lifetime. A re-read the store refuses drops the key at once: the client presents no key from that read on, as a new connection would be refused. A re-read that answers nothing — the key gone from the store, or the store not answering (unreachable, a timeout) — keeps the key the client has for `BEEVERFORGE_STORED_TOKEN_TTL` after the store last answered one, then the client presents no key; either way the engine then refuses what needs one. Each change of state is said once in the log, a refusal apart from a store that did not answer and from a key nobody holds, by name and never by value. Read when the client is made: a changed interval applies to the next client, not to the one already held. Unset, or not a finite number of seconds above zero → `60` |
 | `BEEVERFORGE_MAX_CONCURRENT_JOBS` · `BEEVERFORGE_MAX_TURNS` · `BEEVERFORGE_AGENT_TIMEOUT` | the floor and the job's limits: [below](#the-floor-the-limits-and-the-state-directory), with their defaults |
 | `BEEVERFORGE_PREVIEW_RUNTIME` | which runtime runs a preview: `compose` \| `none` \| the kind an installed add-on registers. Unset → `none`; the compose stack's file sets `compose`. The deployment's to name, never a repository's ([setup/previews.md](../setup/previews.md)) |
 | `BEEVERFORGE_PREVIEW_REACH` · `BEEVERFORGE_PANEL_CONTAINER` · `BEEVERFORGE_PREVIEW_PORTS` | how the panel reaches a preview: `network` (unset means this) — the worker joins the panel's container, `beeverforge-panel` on the compose stack, to each preview's own network — or `loopback`, one machine: exposed services on 127.0.0.1 at ports within `lo-hi` |
@@ -579,6 +620,7 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `BEEVERFORGE_SOURCES_PARALLEL` | how many of a product's sources are brought up at once — for a turn of the product role and for the system layer's refresh. Each is one git process talking to its forge. Unset → `8`; a value that is not a positive number is 8, said once in the log |
 | `BEEVERFORGE_LIST_CONCURRENCY` | how many recent jobs the job list asks the engine about at once — the list the panel, the floor and the tech-lead read. Each running job is a describe plus up to three queries a worker answers by replaying its history; readers asking the same question together share one scan. Unset → `8`; a value that is not a positive number is 8, said once in the log |
 | `BEEVERFORGE_SOURCES_FRESH_SECONDS` | how long a source brought up for the product role is served again without asking its forge, so a conversation's back-and-forth costs one question per source per window instead of per message. Unset → `60`; `0` asks on every turn; a value that is not a number of seconds is 60, said once. A commit pushed inside the window reaches the role on the first turn after it. Never applied to the system layer's refresh, which publishes the map right after a merge |
+| `BEEVERFORGE_BOX_REPROVE` | whether the worker proves an *expired* box proof itself, once per hold reason and only when the floor has a free job slot ([prove the box](../ONBOARDING.md#5--prove-the-box--and-watch-it)). Unset → on; `off`, `0`, `false` or `no` turns it off, and a person runs `beeverforge box prove` by hand. A box never proven, or whose last proof failed, is never proven by the worker either way |
 | `BEEVERFORGE_EMBED` · `BEEVERFORGE_EMBED_MODEL` · `BEEVERFORGE_EMBED_MODEL_SHA256` | the product's search by meaning (#337). `local` (unset means this) reads a model from the folder `BEEVERFORGE_EMBED_MODEL` names — the worker image carries `minishlab/potion-multilingual-128M` at a pinned revision and names it — and loads only a model whose weights' SHA-256 the platform pins or `…_SHA256` declares. Nothing is downloaded and no text leaves the machine. `none` turns it off on purpose; the search then runs by exact words, metadata and time, and `beeverforge doctor` says so |
 | `BEEVERFORGE_OCR_LANGS` · `BEEVERFORGE_EXTRACT_ROWS` | how the product's documents are read: the languages OCR reads a scanned PDF in (`por+eng` unset; only those installed are asked for), and which row reads each document type as `type=row` pairs — images are described by the product role's model unset (charged per image), `image=ocr` reads them by OCR |
 

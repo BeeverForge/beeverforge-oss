@@ -123,6 +123,8 @@ def _clean_stage(monkeypatch):
     monkeypatch.setattr(_staging, "_EXPIRED_TOMBSTONES", {})
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     yield
 
 
@@ -145,7 +147,7 @@ def _say(role: _Role, text: str, user: str = ADMIN, project: _Project | None = N
 
 
 def _staged() -> dict | None:
-    return pc.find_waiting(KEY, KEY)[1]
+    return pc.find_waiting(KEY, KEY, project=_Project())[1]
 
 
 # ── the run ─────────────────────────────────────────────────────────────────────────────────────

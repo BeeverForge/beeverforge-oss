@@ -555,6 +555,10 @@ _cli() {
     # root inside a container it would be a file the person cannot edit without `sudo`, which would
     # put back at the last step exactly the thing this install removed from the first.
     set -- -u "$(id -u):$(id -g)" "$@"
+    # THE DIRECTORY AS THIS MACHINE KNOWS IT, for `init`'s lines: inside the container the mount is
+    # `/out`, a path nobody reading them has (#56). AN ENVIRONMENT VARIABLE AND NOT A FLAG, for the
+    # reason `BEEVERFORGE_INSTALLER` is.
+    set -- -e "BEEVERFORGE_HOST_DIR=$(cd "$DIR" && pwd)" "$@"
     set -- -v "$(cd "$DIR" && pwd):/out" "$@"
     set -- --rm -i "$@"
     #  <flags> <image> <command>

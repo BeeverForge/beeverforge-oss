@@ -283,6 +283,7 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
         return [], 0
     name = getattr(project, "name", "") or ""
     agent, language = events._agent(project), events._language(project)
+    corpus = _corpus_if_filed(project, delivered)
     written: list = []
     missed = 0
     try:
@@ -294,7 +295,8 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
                          and (cards is None or events.issues_of(x) & cards)]:
                 where = (str((loop.context or {}).get("conversation") or "")
                          or events.room_of(project))
-                text = (followup.delivered_text(loop, agent_name=agent, language=language)
+                text = (followup.delivered_text(loop, agent_name=agent, language=language,
+                                                corpus=corpus)
                         + followup.acceptance_question(loop, agent_name=agent,
                                                        language=language))
                 if not events._tell(project, id=events._event_id(events.DELIVERED, project,
@@ -320,6 +322,32 @@ def announce(project, *, delivered: set[str], cards: set[str] | None = None) -> 
                     "announce stay open for the next", name, events._WAIT_SECONDS, exc)
         missed = max(missed, 1)
     return written, missed
+
+
+def _corpus_if_filed(project, delivered: set[str]):
+    """The product's corpus when a delivery due now recorded the requirement it was filed from —
+    what tells whether that requirement is gone, so it is announced as it was filed and never by a
+    number another text may carry now (#490, `followup.delivered_text`). Read BEFORE the telling
+    lock, as `_delivered_elsewhere` is (#492). None when no due delivery recorded one, or when the
+    corpus cannot be read: the delivery is announced as it always was. Never raises."""
+    from beeverforge.memory import store as loop_store
+    from beeverforge.memory.ledger import waiting
+    from beeverforge.product import events, followup
+
+    try:
+        open_now = waiting(loop_store.read(getattr(project, "name", "") or ""), owner=events.OWNER)
+        due = followup.delivered(open_now, delivered)
+        if not any(followup.filed_from(x)[0] for x in open_now
+                   if (x.kind, x.subject, x.about) in due):
+            return None
+        from beeverforge.product.module import ProductModule
+
+        ctx = ProductModule(project).context()
+        return ctx.corpus if ctx.available else None
+    except Exception as exc:  # the announcement goes out as it always did
+        log.info("[%s] the corpus was not read for the announcement (%s)",
+                 getattr(project, "name", "?"), exc)
+        return None
 
 
 def release_asked(project, card: str, asked: dict, *, theirs: bool) -> str:

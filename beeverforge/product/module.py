@@ -110,6 +110,7 @@ from beeverforge.product.authoring import (
     next_number,
     propose_requirement,
     requirement_file,
+    waiting_section,
 )
 from beeverforge.product.corpus import requester_identity
 from beeverforge.product.loader import ProductContext, load_product_context
@@ -186,12 +187,20 @@ def _docs_root(module, *, default: str) -> Path | None:
     return Path(root) if at == "." else Path(root) / at
 
 
-def _with_facts(out: dict[str, str], facts, root) -> dict[str, str]:
+def _with_facts(out: dict[str, str], facts, root, *, knowledge: bool = False) -> dict[str, str]:
     """`mounted` plus the `facts` door — ONLY when its manifest is on disk (#33). The same rule
     the `okf` key follows one line up: the prompt is built in a process that does not stand in
-    the workspace, so the existence question is answered here, where the absolute path is."""
+    the workspace, so the existence question is answered here, where the absolute path is.
+
+    AND THE KNOWLEDGE SOURCE'S DOOR (ADR-0052 D15) — `knowledge`, the file of what it found, only
+    when this pass's pack holds that file or the line saying the source could not be searched: a
+    prompt names the file only for a pack that has it (`_write_facts`, `_knowledge_said`)."""
     if facts and root and (Path(facts) / "README.md").is_file():
         out["facts"] = os.path.relpath(str(facts), str(root))
+        if knowledge:
+            from beeverforge.product.knowledge_found import FILE
+
+            out["knowledge"] = os.path.relpath(str(Path(facts) / FILE), str(root))
     return out
 
 
@@ -341,7 +350,8 @@ def _the_search_scope(module, root) -> tuple[str, str, bool]:
 def _the_attachments(module) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
     """The files the turn is handed (#336, #381), for the pack: `({found name: text},
     [(found name, image bytes)])` — and, on the module, the line per file the role is told.
-    Read once per module, which is once per turn; `({}, [])` for a conversation without files.
+    Read once per conversation and set of files, which is once per turn; `({}, [])` for a
+    conversation without files.
 
     THE CONVERSATION'S FILES, NOT THE MESSAGE'S (#381). The files the message being answered
     carries, and after them up to `MAX_PER_MESSAGE` sent earlier in the same conversation, newest
@@ -349,11 +359,19 @@ def _the_attachments(module) -> tuple[dict[str, str], list[tuple[str, bytes]]]:
     the store binds it there, lists it there and serves it back there — and a turn handed only the
     current message's files read in its own history that a screenshot was sent, could not reach it,
     and told the person it never arrived. Both go through `for_the_turn`, so an earlier file is
-    found again as sent in THIS conversation, exactly as the message's own are."""
-    if "_attached_read" in vars(module):
-        return module._attached_read
+    found again as sent in THIS conversation, exactly as the message's own are.
+
+    A READ STANDS ONLY FOR WHAT IT READ (#876). The judge of a pending proposal (`confirmed`)
+    builds the role before the engine hands the module the message's files (`answer`) or its
+    conversation (`answering_in`). Kept "once per module", its empty read was the answer's: a file
+    sent while a proposal waited reached the role as its name alone, and so did every earlier one
+    while the proposal stayed. So the read is reused only for the same conversation and files."""
     files = list(getattr(module, "_attachments", ()) or ())
     conversation = str(getattr(module, "_conversation", "") or "")
+    asked = (conversation, tuple(str(f.get("id", "")) for f in files if isinstance(f, dict)))
+    if "_attached_read" in vars(module) and vars(module).get("_attached_for") == asked:
+        return module._attached_read
+    module._attached_for = asked
     module._attached_listed = []
     module._attached_read = ({}, [])
     earlier = _sent_earlier(module, conversation, files)
@@ -456,7 +474,232 @@ def _the_search_before_the_turn(module, root) -> tuple[dict[str, str], list[str]
             "not look, never that nothing was found"])
         return module._found_before
     module._found_before = ({f"{retrieval.FOUND_DIR}/{retrieval.BEFORE}": text}, [])
+    # THE HITS THEMSELVES, for a knowledge source's safety net (`_the_knowledge_found`): what this
+    # search handed the role is never handed again by another source
+    module._found_before_hits = list(getattr(_found, "hits", None) or [])
     return module._found_before
+
+
+def _the_knowledge_search(module):
+    """THE SEARCH OF A KNOWLEDGE SOURCE FOR THIS MESSAGE (ADR-0052 D15), started now and running
+    beside the rest of the pack — or None, with nothing read, asked or started, when no source is
+    switched on, this pass answers nobody, or the message has no words
+    (`product/knowledge_found.py`).
+
+    THE ENGINE'S OWN QUERY (`retrieval.query_of`): the message, and the lines before it when it is
+    too short to carry its subject — the same words the product's own search runs, so the two are
+    two sources of one search. WITHIN THE PRODUCT, as the registry or the context repository names
+    it; LEAVING OUT what the role reads natively — the context repository and this project's board.
+
+    ONCE PER MODULE, which is once per turn, as the search before the turn: the role is built again
+    for a draft or a judgement after the answer, and that pack carries the same file — the source
+    is not searched a second time."""
+    from beeverforge.adapters.knowledge_source import registry
+
+    question = str(getattr(module, "_question", "") or "")
+    if (not hasattr(module, "_facts_for") or not registry.reads_for(module.project)
+            or not question.strip()):
+        return None
+    if "_knowledge_asked" not in vars(module):
+        from beeverforge.product import knowledge_found
+        from beeverforge.product.index.retrieval import query_of
+
+        module._knowledge_asked = knowledge_found.ask(
+            query_of(question, str(getattr(module, "_said_before", "") or "")),
+            project=module.project, product=_the_knowledge_product(module),
+            excluding=_read_natively(module))
+    return module._knowledge_asked
+
+
+def _the_knowledge_found(module) -> tuple[dict[str, str], list[str]]:
+    """What the knowledge source had found by its bound: `found/knowledge.md` in the facts pack, or
+    one gap in its manifest — and `({}, [])` when no search was started (`_the_knowledge_search`).
+    Waited for once per module; the packs after the first carry the same file.
+
+    LESS WHAT THE ROLE READS NATIVELY (the safety net, `knowledge_found.Native`): asked AFTER the
+    product's own search, so the hits it handed this turn are known — the source was told to leave
+    the same places out, and a passage that slipped through is dropped here and counted."""
+    if "_known_before" not in vars(module):
+        asked = _the_knowledge_search(module)
+        # THE NET IS READ ONLY WHEN THERE ARE PASSAGES TO WEIGH: a source off, paused or not
+        # configured here costs the turn no read of the index
+        module._known_before = (asked.found(lambda: _read_natively_this_turn(module))
+                                if asked is not None else ({}, []))
+    return module._known_before
+
+
+def _read_natively_this_turn(module):
+    """What the role reads natively this turn, for the safety net: the context repository, the
+    board's cards, the paths and texts of what the product's own search handed, the paths its
+    index holds and their texts — asked only for the tails of the addresses weighed — the
+    standing of the product's requirements, and the product's own repositories.
+
+    THE PATHS ARE THE INDEX'S, THE TEXTS ARE THE TURN'S. A path is looked up in the index by the
+    tails of the passages' addresses, in one question, and a document's text is read only for a
+    path one ends in — and a path alone never drops a passage (`knowledge_found.Native`). A near
+    copy of another path is compared with the hits handed this turn: comparing every passage with
+    every item the index holds would cost each turn a read of the whole product. The source's own
+    leaving-out already removes the context repository and its copies; this net catches what
+    slipped through where the role would read it twice."""
+    from beeverforge.product.index.items import CARD
+    from beeverforge.product.knowledge_found import Native, place_of
+
+    repositories = {place.container for place in _read_natively(module) if place.kind == "git"}
+    link = getattr(module.project, "product", None)
+    repositories.add(str(getattr(link, "docs_repo", "") or ""))
+    tracker = str(getattr(getattr(module.project, "tracker", None), "repo", "") or "")
+    try:
+        cards = module._board_cards() or []
+    except Exception:  # noqa: BLE001 — the other checks still stand
+        log.debug("the board could not be read for the knowledge source's safety net",
+                  exc_info=True)
+        cards = []
+    hits = list(getattr(module, "_found_before_hits", None) or [])
+    return Native(
+        repositories=frozenset(place_of(each) for each in repositories if each),
+        cards=frozenset(f"{place_of(tracker)}/issues/{str(card.number).lstrip('#')}"
+                        for card in cards if tracker and getattr(card, "number", "")),
+        paths=frozenset(str(hit.source).lower() for hit in hits if hit.kind != CARD),
+        texts=tuple(str(hit.text) for hit in hits),
+        requirements=_requirements_standing(module),
+        text_at=functools.partial(_text_the_index_holds, module.project),
+        index_paths=functools.partial(_paths_the_index_holds, module.project),
+        own=frozenset(place_of(each) for each in _the_products_own(module) if each))
+
+
+def _the_products_own(module) -> set[str]:
+    """The product's own repositories, `owner/name`: this project's, and every source its context
+    repository declares — {} when neither can be said."""
+    own: set[str] = set()
+    try:
+        from beeverforge.adapters.forge.registry import repo_of
+
+        own.add(str(repo_of(module.project) or ""))
+    except Exception:  # noqa: BLE001 — a project shape with no repository names none
+        log.debug("this project names no repository of its own", exc_info=True)
+    try:
+        docs = getattr(module.context(), "docs", None)
+        own.update(str(each) for each in (getattr(docs, "sources", None) or []))
+    except Exception:  # noqa: BLE001 — the project's own still stands
+        log.debug("the product's sources could not be read", exc_info=True)
+    return own
+
+
+#: How many paths one question to the index names: SQLite's bound on a statement's parameters.
+_PATHS_PER_QUESTION = 500
+
+
+def _paths_the_index_holds(project, paths: frozenset[str]) -> frozenset[str]:
+    """Which of `paths` the product's index holds a document, decision or requirement at — asked
+    for those alone, never the whole index; empty when it has none yet, or cannot be read: never
+    an index created by asking."""
+    from beeverforge.product.index.items import DECISION, DOCUMENT, REQUIREMENT
+    from beeverforge.product.index.store import Index
+    from beeverforge.product.key import product_key
+
+    asked = sorted(paths)
+    held: set[str] = set()
+    try:
+        index = Index(product_key(project))
+        if not asked or not index.path.is_file():
+            return frozenset()
+        with index.open() as con:
+            for at in range(0, len(asked), _PATHS_PER_QUESTION):
+                part = asked[at:at + _PATHS_PER_QUESTION]
+                rows = con.execute(
+                    f"SELECT DISTINCT lower(source) AS source FROM items WHERE kind IN (?, ?, ?) "
+                    f"AND lower(source) IN ({', '.join('?' * len(part))})",
+                    (DOCUMENT, DECISION, REQUIREMENT, *part)).fetchall()
+                held.update(str(row["source"]) for row in rows)
+    except Exception:  # noqa: BLE001 — the hits handed this turn still stand
+        log.debug("the product's index could not be read for the knowledge source's safety net",
+                  exc_info=True)
+        return frozenset()
+    return frozenset(held)
+
+
+def _text_the_index_holds(project, path: str) -> str:
+    """Every text the product's index holds of the document at `path`, one after the other — ""
+    when it holds none, or cannot be read."""
+    from beeverforge.product.index.items import DECISION, DOCUMENT, REQUIREMENT
+    from beeverforge.product.index.store import Index
+    from beeverforge.product.key import product_key
+
+    try:
+        index = Index(product_key(project))
+        if not index.path.is_file():
+            return ""
+        with index.open() as con:
+            rows = con.execute("SELECT text FROM items WHERE lower(source) = ? AND kind IN "
+                               "(?, ?, ?)", (path, DOCUMENT, DECISION, REQUIREMENT)).fetchall()
+    except Exception:  # noqa: BLE001 — a document whose text cannot be read is never dropped
+        log.debug("the product's index could not be read for a document's text", exc_info=True)
+        return ""
+    return "\n".join(str(row["text"]) for row in rows)
+
+
+def _requirements_standing(module) -> dict:
+    """The product's requirements as the index reads their standing — number → `{"status",
+    "successor"}` — from the corpus this turn read; {} when it has none."""
+    from beeverforge.product.corpus import DROPPED as REQ_DROPPED
+    from beeverforge.product.corpus import SUPERSEDED as REQ_SUPERSEDED
+    from beeverforge.product.index.items import CURRENT, DROPPED, SUPERSEDED
+
+    try:
+        ctx = module.context()
+        corpus = ctx.corpus if ctx.available else None
+    except Exception:  # noqa: BLE001 — without the corpus no passage is called history
+        log.debug("the corpus could not be read for the knowledge source's supersession",
+                  exc_info=True)
+        return {}
+    standing = {}
+    for requirement in getattr(corpus, "requirements", None) or []:
+        status = (SUPERSEDED if requirement.status == REQ_SUPERSEDED
+                  else DROPPED if requirement.status == REQ_DROPPED else CURRENT)
+        standing[int(requirement.number)] = {
+            "status": status,
+            "successor": requirement.superseded_by if status == SUPERSEDED else None}
+    return standing
+
+
+def _the_knowledge_product(module) -> str:
+    """The product the source is searched within: the registry's `product.knowledge.product`, else
+    the `product:` the context repository's own manifest declares — the name BeeverForge Knowledge
+    reads a product by — else "" and the role's scope alone decides."""
+    from beeverforge.adapters.knowledge_source import registry
+
+    named = registry.product_named_by(module.project)
+    if named:
+        return named
+    try:
+        docs = getattr(module.context(), "docs", None)
+    except Exception:  # noqa: BLE001 — no name is survivable: the role's own scope still bounds it
+        log.debug("the product's context could not be read for its name", exc_info=True)
+        return ""
+    return str(getattr(docs, "product", "") or "").strip()
+
+
+def _read_natively(module) -> tuple:
+    """The places whose documents the role reads natively, for the source to leave out: the
+    product's context repository, by the address a person opens it at (its coordinate when the
+    forge cannot say one), and this project's board, by the project's name."""
+    from beeverforge.adapters.knowledge_source.base import Place
+    from beeverforge.product.config import normalize_repo
+
+    places = []
+    address = ""
+    try:
+        address = module._docs_url() if hasattr(module, "_docs_url") else ""
+    except Exception:  # noqa: BLE001 — the coordinate below still names it
+        log.debug("the context repository's address could not be said", exc_info=True)
+    link = getattr(module.project, "product", None)
+    address = address or normalize_repo(str(getattr(link, "docs_repo", "") or ""))
+    if address:
+        places.append(Place(kind="git", container=address))
+    name = str(getattr(module.project, "name", "") or "")
+    if name:
+        places.append(Place(kind="factory", container=name))
+    return tuple(places)
 
 
 def _takes(fn, name: str) -> bool:
@@ -470,6 +713,74 @@ def _takes(fn, name: str) -> bool:
         return False
     return name in params or any(p.kind is inspect.Parameter.VAR_KEYWORD
                                  for p in params.values())
+
+
+def _breakdown_inputs(module, issues_for, carrying, sources: list) -> dict:
+    """The keywords the decomposition is handed beyond the requirement — each only when its
+    `issues_for` takes it, so a role or double written before it is called as before: the cards
+    that already execute the requirement (#563) and what each source repository decided and must
+    pass (#486). `sources` is the list the breakdown already read, never read a second time."""
+    out = {"carrying": carrying} if _takes(issues_for, "carrying") else {}
+    if _takes(issues_for, "rules"):
+        out["rules"] = _sizing_rules(
+            sources, getattr(module, "_mounted_sources", None) or {},
+            getattr(module, "_missing_sources", None) or {},
+            project=getattr(module, "project", None), own=_own_repo(module))
+    return out
+
+
+#: What a source reads as when the reader itself broke; why is in the operator's log (#486).
+_SIZING_READER_BROKE = ("the platform's reader failed (the operator's log names why), so it was "
+                        "not read")
+
+
+def _own_repo(module) -> str:
+    """The project's own source repository, or "" when it cannot be said — then no source is read
+    with the registry's row, and each is read at the default manifest path."""
+    try:
+        return module._source_repo() or ""
+    except Exception:  # a source repo that cannot be named costs the row, never the breakdown
+        log.warning("BEEVERFORGE_PRODUCT_SIZING_NO_OWN_SOURCE project=%s — the project's own "
+                    "source could not be named, so every source is read at the default manifest "
+                    "path", getattr(getattr(module, "project", None), "name", "?"), exc_info=True)
+        return ""
+
+
+def _of(table: dict, repo: str):
+    """`table[repo]` — the spelling `sources:` declares, then the same repo written another way
+    (an Azure URL beside a bare name)."""
+    from beeverforge.product.config import repo_match
+
+    if repo in table:
+        return table[repo]
+    return next((v for k, v in table.items() if k and repo_match(k, repo)), None)
+
+
+def _sizing_rules(sources: list, mounted: dict, missing: dict, *, project, own: str = "") -> list:
+    """What each source repository decided and must pass, for the breakdown's prompt (#486): its
+    ADRs, conventions and declared gates, read from the checkout `_workspace()` mounted for this
+    turn (`mounted`, repo to path) or unread with why it was not mounted (`missing`, repo to
+    reason). The project's own source (`own`) is read with the registry's row (`project`).
+
+    NEVER A STOPPED BREAKDOWN, AND ONE SOURCE AT A TIME: a source not mounted reads as unread with
+    why; a reader that fails anyway on one source gives that source an unread reason and logs the
+    failure, every other source is still read, and the breakdown still drafts and files."""
+    return [_one_source(repo, mounted, missing, project=project, own=own) for repo in sources]
+
+
+def _one_source(repo: str, mounted: dict, missing: dict, *, project, own: str):
+    from beeverforge.product import sizing
+
+    try:
+        from beeverforge.product.config import repo_match
+
+        row = project if own and repo_match(repo, own) else None
+        return sizing.read_rules(repo, _of(mounted, repo), _of(missing, repo) or "", project=row)
+    except Exception:  # whatever broke, the breakdown sizes without this source
+        log.warning("BEEVERFORGE_PRODUCT_SIZING_UNREAD project=%s source=%s — its ADRs, "
+                    "conventions and gates could not be read, so the breakdown sizes without them",
+                    getattr(project, "name", "?"), repo, exc_info=True)
+        return sizing.unread(repo, _SIZING_READER_BROKE)
 
 
 def _the_view_s_gap(module) -> list[str]:
@@ -592,35 +903,64 @@ def _asked_of(person: str, conversation: str) -> dict[str, str]:
     reads `context["person"]` to address a reminder in the product's room. What scoping needs is
     to COMPARE a speaker with the person asked, so a digest is all that is kept: nobody's name
     reaches another conversation from here, and no reminder starts naming people it did not."""
-    from beeverforge.product.conversation import owner_of
+    from beeverforge.product.conversation import is_private, owner_of, session_of
+    from beeverforge.product.sessions import FIRST
     from beeverforge.product.speaker import sealed
 
     who = sealed(person)
     if not who:
         return {}
     # A PRIVATE ONE BY ITS OWNER (#335): asked in one of a person's sessions, it is on their agenda
-    # and answered from any of them — the reading it had when a person had one conversation
-    return {"asked_of": who, "asked_in": sealed(owner_of(conversation))}
+    # in every one of them
+    scope = {"asked_of": who, "asked_in": sealed(owner_of(conversation))}
+    # …AND ANSWERED WHERE IT WAS ASKED (#718): which of them, as its session id — `FIRST` for the
+    # person's first conversation. Read as "any of them", a message about something else in one
+    # session closed, as answered, two decisions asked in another that nobody had answered: they
+    # left the Pending tab and the chase stopped (measured on a deployment, 2026-11-26). The id
+    # names nobody — the key it belongs to is the owner's, sealed above, and the server refuses a
+    # session of anybody else's key (`conversation.session_key`) — and it is what the Pending tab
+    # opens (#717, `agenda.Item.session`).
+    if is_private(conversation):
+        scope["asked_session"] = session_of(conversation) or FIRST
+    return scope
 
 
 def _scope_of(loop) -> dict[str, str]:
     ctx = loop.context or {}
     who = str(ctx.get("asked_of") or "")
-    return {"asked_of": who, "asked_in": str(ctx.get("asked_in") or "")} if who else {}
+    if not who:
+        return {}
+    scope = {"asked_of": who, "asked_in": str(ctx.get("asked_in") or "")}
+    session = str(ctx.get("asked_session") or "")
+    if session:
+        scope["asked_session"] = session
+    return scope
 
 
 def _answered_by(loop, *, person: str, where: tuple[str, ...], room: str) -> bool:
     """Whether `person`, speaking in `where` (the conversation, and the room it lives in), is who
     this decision was asked of, there. A loop that records nobody — opened before #266 slice 4 —
-    is answered by a message in its own room, which is the narrowest the old rows allow."""
-    from beeverforge.product.conversation import owner_of
+    is answered by a message in its own room, which is the narrowest the old rows allow.
+
+    THERE IS ONE CONVERSATION (#718): a loop that records which of its owner's conversations it
+    was asked in is answered in that one alone. One recorded before that, which cannot say, keeps
+    the owner's reading — any of their conversations — because leaving it open for ever would be
+    the other silent failure."""
+    from beeverforge.product.conversation import owner_of, session_of
+    from beeverforge.product.sessions import FIRST
     from beeverforge.product.speaker import sealed
 
     scope = _scope_of(loop)
     if not scope:
         return loop.about == room
-    return (scope["asked_of"] == sealed(person)
-            and scope["asked_in"] in {sealed(owner_of(w)) for w in where if w})
+    if scope["asked_of"] != sealed(person):
+        return False
+    session = scope.get("asked_session")
+    if session:
+        # a room in `where` is nobody's owner key, so it never matches `asked_in`
+        return any(sealed(owner_of(w)) == scope["asked_in"]
+                   and (session_of(w) or FIRST) == session for w in where if w)
+    return scope["asked_in"] in {sealed(owner_of(w)) for w in where if w}
 
 
 def _acceptances_here(project, ledger, conversation: str | None) -> list:
@@ -658,6 +998,40 @@ def _loops_seen_in(project, conversation: str, name: str) -> list:
 
     return agenda.visible(loop_store.read(name), agenda.Viewer(own=conversation),
                           room=events.room_of(project))
+
+
+def _parked_for_the_role(project, *, diagnosed: bool) -> dict | None:
+    """`{ref: parked.Parked}` for every parked card of `project` (#482) — `None` when that could
+    not be read, which the role's prompt says rather than reading the board's column as the
+    truth. Each carries the park's `asks`, so the role tells how a park that asks a decision is
+    answered (with one of its options), as `parked_view` does. The tech-lead's recommendation is
+    read only when `diagnosed` — an engineer, in a private conversation (ADR-0052 D10); every
+    other turn's map carries `""` for it."""
+    from beeverforge.product import parked
+
+    found = parked.read(project, diagnosed=diagnosed)
+    return None if found is None else dict(found)
+
+
+def _hand_the_role_its_parked(role, module, *, register: str) -> None:
+    """The role's parked cards (#482), SAID IN THE TURN'S REGISTER (ADR-0052 D10): the tech-lead's
+    recommendation is read for an engineer in private alone; a turn nobody's register is known for
+    is a client's.
+
+    READ ONCE PER MODULE, which is once per turn (`_the_read_model`'s rule): the role is built more
+    than once inside one, and each build read the engine's list and every parked card's thread
+    again — the tracker's quota (#478). Kept by whether the diagnosis was read, so a turn's two
+    registers never share a map."""
+    from beeverforge.product.speaker import CLIENT, ENGINEER
+
+    role.parked_register = register or CLIENT
+    diagnosed = role.parked_register == ENGINEER
+    # declared on `ProductModule`; a stand-in module the role is built for (the tests' namespaces)
+    # gets its own here
+    read = vars(module).setdefault("_parked_read", {})
+    if diagnosed not in read:
+        read[diagnosed] = _parked_for_the_role(module.project, diagnosed=diagnosed)
+    role.parked = read[diagnosed]
 
 
 def may_act(project, user_id: str, *, via: str = "api") -> bool:
@@ -846,6 +1220,62 @@ def _filing_order(fronts) -> list[int]:
     return order
 
 
+def _waited_on(draft, filed: dict, root: dict) -> int | None:
+    """The front not filed that `draft` waits on (#487) — the first base, in `builds_on` order,
+    that was not filed, or the front a base filed waiting itself waits on — or None."""
+    for base in [b - 1 for b in getattr(draft, "builds_on", None) or []]:
+        if base in filed and not filed[base].ok:
+            return base
+        if base in root:
+            return root[base]
+    return None
+
+
+def _not_waiting(candidates: list, tickets: list, lang) -> tuple[list, str]:
+    """`(candidates, sentence)`: the queue's candidates without a card filed waiting on a front not
+    filed (`queue.waiting`), and the sentence naming those left out with what they wait on — `""`
+    when none was (#487)."""
+    from beeverforge.product.queue import waiting
+    from beeverforge.product.voice import queue_left_waiting
+
+    left = waiting(candidates, tickets)
+    candidates = [t for t in candidates if t.number not in left]
+    return candidates, queue_left_waiting(left, language=lang)
+
+
+def _because(result: WriteResult, cause: str) -> WriteResult:
+    """A breakdown front not filed, with its short cause for the summary (#487)."""
+    from dataclasses import replace
+
+    return replace(result, because=cause)
+
+
+@dataclass(frozen=True)
+class _Filing:
+    """What a breakdown hands `_file_one` for ONE front (#487): who asked, the breakdown's fence,
+    and the whole title of the front not filed that this one waits on (`""` when none). Made anew
+    per front and never changed, so the fence keeps its one job and nothing rides on it between
+    two fronts. A card filed on its own (`_ALONE`) has no actor, no fence and waits on nothing."""
+
+    by: str = ""
+    fence: _Fence | None = None
+    waiting_on: str = ""
+
+
+_ALONE = _Filing()
+
+
+def _as_front(result: WriteResult, fronts, index: int, waits: int | None) -> WriteResult:
+    """A breakdown's result, carrying its front's whole title — and, filed waiting, the whole title
+    of the front it waits on and that front's position — so the summary never depends on a branch
+    remembering, nor on two fronts having different titles (#487)."""
+    from dataclasses import replace
+
+    return replace(result, front=fronts[index].title.strip(),
+                   waiting_on=fronts[waits].title.strip() if waits is not None else "",
+                   waiting_at=waits + 1 if waits is not None else 0)
+
+
 def _could_not(sentence: str, *, act: str, cause: object = "", ref: str = "") -> WriteResult:
     """The one way this module reports a write that did not happen.
 
@@ -884,14 +1314,49 @@ def _could_not(sentence: str, *, act: str, cause: object = "", ref: str = "") ->
 
 
 def _held(sentence: str, *, act: str, why: str) -> WriteResult:
-    """A write the module DECIDED not to start — a front held on the one it builds on (#576), a
-    front past the breakdown's budget, a card the board would start building on its own (#536's
+    """A write the module DECIDED not to start — a front past the breakdown's budget, a front a
+    card filed meanwhile stopped, a card the board would start building on its own (#536's
     `filing_held("queue")`, a decision since #908) — reported as a refusal (`NOT_WAITING`, #908),
     never as the failure `_could_not` reports, and logged as what it is (review of #586): whoever
     counts `BEEVERFORGE_PRODUCT_WRITE_FAILED` counts writes that were tried and did not happen,
-    never a hold."""
+    never a hold. A front that builds on one not filed is no longer held here: it is filed,
+    waiting on it (#487)."""
     log.info("BEEVERFORGE_PRODUCT_WRITE_HELD act=%s — %s", act, why)
     return WriteResult(ok=False, refusal=NOT_WAITING, detail=sentence)
+
+
+def _not_vetted(draft, why: str, lang: str | None) -> WriteResult:
+    """A front the vet refused (#392). THE REVIEW'S DECISION, NOT A WRITE THAT FAILED (#908):
+    nothing was tried, the review blocked the card's content — `NOT_VALID`. Logged under its own
+    name, so neither `BEEVERFORGE_PRODUCT_WRITE_FAILED` nor `…_WRITE_HELD` counts it. The front is
+    named WHOLE, never by a cut (#476). A refusal that decides an open question carries the
+    question and the proposed answer, for the breakdown's summary to ask (#487)."""
+    from beeverforge.product.cards import Problem
+    from beeverforge.product.voice import breakdown_said
+
+    log.info("BEEVERFORGE_PRODUCT_FRONT_NOT_VETTED act=vet a requirement's card — %s", why)
+    if isinstance(why, Problem) and why.kind == "title_too_long":
+        # NO DRAFT WITHIN THE TITLE BOUND (#476): the front is named by its last drafted title,
+        # with its length and the limit as the cause — the old sentence named it by a blind
+        # `[:80]` cut of the very title that was too long, under "did not pass the review"
+        over = why.fields
+        return WriteResult(ok=False, refusal=NOT_VALID, detail=breakdown_said(
+            "title_too_long", title=over["title"], length=over["length"], limit=over["limit"],
+            language=lang), because=str(why))
+    asks = _asked(why)
+    return WriteResult(ok=False, refusal=NOT_VALID,
+                       detail=breakdown_said("not_vetted", title=draft.title.strip(), why=why,
+                                             language=lang),
+                       because=str(why), question=asks.get("question", ""),
+                       proposed=asks.get("proposed", ""))
+
+
+def _asked(why) -> dict:
+    """The open question a refusal of the vet asks, and the answer it proposes (#487) — `{}` when
+    the refusal is not one."""
+    from beeverforge.product.cards import Problem
+
+    return why.fields if isinstance(why, Problem) and why.kind == "open_question" else {}
 
 
 def _the_door_said(moved, *, ref: str, existed: bool = False) -> WriteResult:
@@ -1274,6 +1739,11 @@ def awaiting_of(requirement) -> str:
 class ProductModule:
     """One project's product module: the corpus it reasons over, and the actions it may take."""
 
+    #: THE PLAN THE ROLE LAID OUT IN THIS TURN'S CONVERSATION, rendered (#485): told by the engine
+    #: to `answer`, handed to the role `_role` builds; "" for none — a class default, so a module
+    #: built without `__init__` builds its role as before
+    _plan_block: str = ""
+
     def __init__(self, project, *, token: str | None = None, context: ProductContext | None = None,
                  agent=None, tracker=None, board=None, via: str = "api",
                  card_judge=None) -> None:
@@ -1302,6 +1772,14 @@ class ProductModule:
         #: judges on the reviewer's axis (`cards.build_judge`).
         self._handed_card_judge = card_judge
         self._board_tickets: list = []
+        self._board_read_empty = False   # a board read that found no card, kept (`_board_cards`)
+        #: THE TURN'S REGISTER FOR ITS PARKED CARDS (#482), set by the turn's setup from who speaks
+        #: (`parked.register_of`); empty until then, which `_hand_the_role_its_parked` reads as a
+        #: client's
+        self._parked_register: str = ""
+        #: THE PARKED CARDS READ THIS TURN (#482), by whether the diagnosis was read: the role is
+        #: built more than once per turn, and each build re-reading them spent the tracker's quota
+        self._parked_read: dict[bool, dict | None] = {}
 
     @property
     def token(self) -> str | None:
@@ -1516,7 +1994,7 @@ class ProductModule:
         # THE FACTS, AS FILES, BEFORE THE PROMPT DESCRIBES THE WORKSPACE (#33): written here so
         # `mounted()` below can report the door only when it is really on disk.
         self._facts_dir = self._write_facts()
-        return ProductRole(agent, corpus=self.context().corpus,
+        role = ProductRole(agent, corpus=self.context().corpus,
                            project_name=getattr(self.project, "name", "") or "",
                            language=getattr(self.project, "language", "") or "",
                            pending_proposal=pending,
@@ -1555,6 +2033,12 @@ class ProductModule:
                            # an answer whose facts pack is on disk, where its hits are written
                            search=(getattr(self, "_search_for_the_role", None)
                                    if _may_search(self) else None))
+        # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
+        # progress"
+        _hand_the_role_its_parked(role, self, register=getattr(self, "_parked_register", ""))
+        # THE PLAN IT LAID OUT IN THIS CONVERSATION (#485), as the engine told it
+        role.plan = getattr(self, "_plan_block", "")
+        return role
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
         """The role's `[[BUSCA: …]]` searches of one round (#269 slice 2): run with the turn's
@@ -1596,6 +2080,10 @@ class ProductModule:
         root = getattr(self, "_combined", None)
         if not root:
             return None
+        # WHAT A KNOWLEDGE SOURCE FINDS FOR THIS MESSAGE (ADR-0052 D15), when a deployment switched
+        # one on: searched from here, beside everything below, so its bound is spent while the rest
+        # of the pack is gathered; off, nothing is read, asked or started
+        _the_knowledge_search(self)
         name = getattr(self.project, "name", "") or ""
         seen_here = functools.partial(_loops_seen_in, self.project,
                                       str(getattr(self, "_conversation", "") or ""))
@@ -1609,12 +2097,19 @@ class ProductModule:
         # WHAT THE MESSAGE CARRIED (#336): each file's reading beside what the search found, and
         # through the same withholdings; an image is written as itself once the pack stands
         attached, images = _the_attachments(self)
-        found = {**found, **attached}
+        # …AND WHAT IT HAD FOUND BY ITS BOUND: one file beside what the engine found, or one gap
+        known, known_gaps = _the_knowledge_found(self)
+        found = {**found, **attached, **known}
         files, gaps = facts.gather(name, self._board_cards(), read=seen_here,
                                    **({"chain": chain} if chain else {}),
                                    **({"found": found} if found else {}), **read_model)
         into = facts.write_facts(Path(root), files=files,
-                                 gaps=[*gaps, *found_gaps, *_the_view_s_gap(self)])
+                                 gaps=[*gaps, *found_gaps, *known_gaps, *_the_view_s_gap(self)])
+        # WHAT THIS PASS'S PACK SAYS OF A KNOWLEDGE SOURCE — its file or its one line — so the
+        # prompt names the file for this pack alone (`mounted`): an answer's pack, and a draft's
+        # or a judgement's after it in the same turn, which carry the same file; never a pass in a
+        # turn that searched nothing
+        self._knowledge_said = bool(into) and bool(known or known_gaps)
         for image, data in images if into else ():
             if not facts.add_image(into, image, data):
                 self._attached_listed = [
@@ -1675,8 +2170,12 @@ class ProductModule:
         objects, has had that rule since eleven cards were closed as `not_planned` in one sitting.
         Handing the whole ticket over is what lets `Ticket.delivered` govern both surfaces instead
         of one.
+
+        AN EMPTY BOARD IS READ ONCE TOO (#490). `_role()` asks twice — the corpus note's removed
+        requirements (`corpus_findings`) and the cards it hands the role — and an empty list is
+        falsy, so a board with no cards was read again by the second ask.
         """
-        if self._board_tickets:
+        if self._board_loaded():
             return list(self._board_tickets)
         tickets, error = self._read_board()
         if error:
@@ -1684,7 +2183,12 @@ class ProductModule:
                      getattr(self.project, "name", "?"), error)
             return None
         self._board_tickets = tickets
+        self._board_read_empty = not tickets
         return list(tickets)
+
+    def _board_loaded(self) -> bool:
+        """Whether this module already holds the board: cards, or a read that found none."""
+        return bool(self._board_tickets) or getattr(self, "_board_read_empty", False)
 
     def _workspace(self):
         """What the role can READ during a conversation: the documentation repo AND the code.
@@ -1737,7 +2241,7 @@ class ProductModule:
         from beeverforge.adapters.sandbox.base import Workspace
         from beeverforge.adapters.sandbox.registry import judging_worktree
         from beeverforge.product.sources import NOT_CHECKED_OUT
-        from beeverforge.product.workspace import compose
+        from beeverforge.product.workspace import compose, hold_views
 
         docs = self.context().docs_path
         branch = getattr(getattr(self.project, "product", None), "docs_branch", "main")
@@ -1773,6 +2277,10 @@ class ProductModule:
             # never a fetch: every source was brought up before it.
             with _view_lock(root):
                 ws = compose(docs_checkout=docs, sources=checkouts.placed, root=root)
+                # THE TURN HOLDS THE CHECKOUTS ITS VIEWS STAND ON (#92), from the moment they are
+                # composed to `release()`, under a marker of its own (`_hold_token`)
+                self._held_views = [*getattr(self, "_held_views", ()),
+                                    *hold_views(ws.sources.values(), holder=self._hold_token())]
                 mine = self._own_view(turns, docs=ws.docs, sources=dict(ws.sources),
                                       shared=str(ws.path))
         except Exception as exc:  # noqa: BLE001 — a workspace problem degrades, never raises
@@ -1921,14 +2429,26 @@ class ProductModule:
         self._turn_view = str(made)
         return str(made)
 
+    def _hold_token(self) -> str:
+        """The name of this module's own marker on the views it holds (#92): one per module, so two
+        turns over the same views each hold, and let go of, only their own."""
+        token = self.__dict__.get("_hold_name")
+        if token is None:
+            import uuid
+
+            token = self.__dict__["_hold_name"] = uuid.uuid4().hex[:16]
+        return token
+
     def release(self) -> None:
         """The view this module made for its turn, removed — and forgotten, so a later read makes
         a fresh one rather than reading a directory that is gone.
 
         ONLY WHAT `_workspace` MADE ITSELF. A view somebody handed this module (a test's fixture, a
         caller that set `_combined`) is not its to delete, and is left exactly as it was."""
-        from beeverforge.product.workspace import release_turn_view
+        from beeverforge.product.workspace import release_turn_view, release_views
 
+        # the end of the turn, whatever else is left: the hold never outlives it (#92)
+        release_views(self.__dict__.pop("_held_views", ()), holder=self._hold_token())
         made = getattr(self, "_turn_view", None)
         if not made:
             return
@@ -2092,8 +2612,10 @@ class ProductModule:
         # placed beside it — the project's own or another of the product's (#268) — and at the root
         # of a documentation-only view
         docs = _docs_root(self, default="docs" if code else ".")
+        # WHETHER THIS PASS'S PACK HOLDS WHAT A KNOWLEDGE SOURCE FOUND, or said it could not
+        knowledge = bool(getattr(self, "_knowledge_said", False))
         if not root or docs is None:
-            return _with_facts({"docs": ".", "code": ""}, facts, root)
+            return _with_facts({"docs": ".", "code": ""}, facts, root, knowledge=knowledge)
         out = {"docs": os.path.relpath(str(docs), root),
                "code": os.path.relpath(str(code), str(root)) if code else ""}
         # THE KNOWLEDGE BUNDLE, AND ONLY WHEN IT IS REALLY THERE — the rule `code` above already
@@ -2119,9 +2641,15 @@ class ProductModule:
         flows = docs / OKF_DIRNAME / FLOWS_DIRNAME / OKF_INDEX_FILE
         if flows.is_file():
             out["flows"] = os.path.relpath(str(flows.parent), root)
-        return _with_facts(out, facts, root)
+        return _with_facts(out, facts, root, knowledge=knowledge)
 
     # ---- reading ----------------------------------------------------------------------------
+
+    def hand_the_plan(self, block: str) -> None:
+        """The plan the role laid out in the conversation this turn answers in, rendered
+        (`plans.block`, #485) — told by the engine before the answer, and handed to the role
+        `_role` builds, so "the next requirement" is the plan's next unwritten item."""
+        self._plan_block = str(block or "")
 
     def answering_in(self, conversation: str) -> None:
         """The KEY of the conversation this module's turn answers in (#267 slice 3) — so the
@@ -2169,6 +2697,10 @@ class ProductModule:
         from beeverforge.product.briefing import raw_for
 
         self._raw_diagnosis = raw_for(speaker, private=private)
+        # …AND A PARKED CARD IN THEIRS (#482): diagnosis, need or meaning
+        from beeverforge.product.parked import register_of
+
+        self._parked_register = register_of(speaker, private=private)
         # AND WHAT THE ENGINE SEARCHES THE PRODUCT'S MEMORY FOR BEFORE THE TURN (#269 slice 2): the
         # message, and the lines before it when it is too short to carry its subject
         self._question = question
@@ -2434,7 +2966,7 @@ class ProductModule:
         — on a message in its own room. A caller that names nobody closes the old way, too.
         """
         from beeverforge.memory import store as loop_store
-        from beeverforge.memory.ledger import DECISION, close_by_observation, waiting
+        from beeverforge.memory.ledger import DECISION, REPLIED, close_by_observation, waiting
         from beeverforge.product.followup import OWNER
 
         try:
@@ -2453,17 +2985,112 @@ class ProductModule:
         # same decision in one room hold loops that share `(kind, subject, about)`, and a close
         # keyed by that triple over the whole ledger would answer both
         rows = close_by_observation(
-            live, {(DECISION, x.subject, x.about): "answered" for x in live})
+            live, {(DECISION, x.subject, x.about): REPLIED for x in live})
         if rows:
             loop_store.write(self.project.name, rows)
         return len(rows)
+
+    def close_decisions_written(self, *, place: str, text: str, channel: str = "",
+                                person: str = "") -> int:
+        """An answer was WRITTEN DOWN (#687) — the one thing that makes a decision ANSWERED.
+
+        `place` is where: a requirement's decision register, an accepted requirement, a fact. It
+        answers the decisions asked of `person` (their digest; a loop that records nobody, of
+        `channel`'s room) that `text` is about — the question and the written words share at least
+        what `asked.already_asked` calls a lead — and that are still open or were only REPLIED to.
+        A written answer to something else answers nothing: marking it would be the defect again.
+        Appended as a newer row of the same loop, never an edit of the old one."""
+        from dataclasses import replace
+
+        from beeverforge.memory import store as loop_store
+        from beeverforge.memory.ledger import (
+            ANSWERED,
+            ANSWERED_IN,
+            CLOSED,
+            DECISION,
+            decision_ended,
+        )
+        from beeverforge.memory.ledger import fold as fold_loops
+        from beeverforge.product.asked import _plausible, overlap, tokens
+        from beeverforge.product.followup import OWNER
+        from beeverforge.product.speaker import sealed
+
+        place = " ".join(str(place or "").split())[:200]
+        if not place:
+            return 0
+        try:
+            ledger = loop_store.read(self.project.name)
+        except Exception:  # bookkeeping: a ledger that cannot be read answers nothing
+            log.warning("could not read the ledger to record a written answer", exc_info=True)
+            return 0
+        written = tokens(text)
+        rows = []
+        for loop in fold_loops(ledger):
+            if loop.kind != DECISION or loop.owner != OWNER or decision_ended(loop) == ANSWERED:
+                continue
+            scope = _scope_of(loop)
+            theirs = scope["asked_of"] == sealed(person) if scope else loop.about == channel
+            if not theirs:
+                continue
+            asked = str((loop.context or {}).get("asked", "") or "")
+            if not _plausible(*overlap(tokens(asked), written)):
+                continue
+            rows.append(replace(loop, state=CLOSED, outcome=ANSWERED,
+                                context={**(loop.context or {}), ANSWERED_IN: place}))
+        if rows:
+            loop_store.write(self.project.name, rows)
+        return len(rows)
+
+    def next_requirement_number(self) -> int:
+        """The floor the next requirement is minted from: one past every number ever used (#490).
+
+        The corpus holds only the files the context repository has now, so a removed requirement's
+        number was minted again. Here every source that still remembers one retires it
+        (`product.retired`): the cards on the board citing it, open or closed; the ledger's loops;
+        and the context repository's history. A source that cannot be read is logged and skipped —
+        the others still count — and this never raises: the mint under the semaphore can only
+        raise the floor it is handed (`propose_requirement`)."""
+        from beeverforge.memory import store as loop_store
+        from beeverforge.product import retired
+
+        ctx = self.context()
+        cards = self._board_cards()
+        if cards is None:
+            log.warning("[%s] the board was not read, so the numbers its cards cite are not "
+                        "retired for this mint", getattr(self.project, "name", "?"))
+        cited = {n for n in (_cited_requirement(getattr(t, "body", "") or "")
+                             for t in cards or []) if n is not None}
+        history = retired.numbers_in_history(ctx.docs_path, ctx.requirements_dir)
+        return next_number(ctx.corpus, retired=retired.retired(
+            # an unreadable ledger reads as none, and says so where it is read (`store.read`)
+            cited, retired.numbers_in_ledger(loop_store.read(self.project.name)), history))
+
+    def corpus_findings(self) -> list:
+        """The corpus's own findings, and a requirement removed while delivered cards cite it
+        (#490, `corpus.removed_requirements`): the removal happens in the context repository, so
+        it is said here, naming the cards. The cards are the board's, read once per module
+        (`_board_cards`); an unreadable board adds nothing, and says so."""
+        from beeverforge.product.corpus import removed_requirements
+
+        ctx = self.context()
+        cards = self._board_cards()
+        if cards is None:
+            log.info("[%s] the board was not read, so no removed requirement is reported",
+                     getattr(self.project, "name", "?"))
+        cited: dict[tuple[int, str], list[str]] = {}
+        for card in cards or []:
+            filed = _cited_identity(getattr(card, "body", "") or "")
+            if filed is not None and filed.path and getattr(card, "delivered", False):
+                cited.setdefault((filed.number, filed.path), []).append(
+                    ref_label(str(card.number)))
+        return [*ctx.corpus.findings, *removed_requirements(ctx.corpus, cited)]
 
     def _corpus_note(self) -> str:
         """Problems with the corpus travel WITH every operation (via `_role()`'s wrapper — the one
         seam every prompt passes through). A role reasoning over a corpus with dangling references
         or two live versions of one promise should say so rather than draft, judge or queue
         confidently from a broken map."""
-        errors = self.context().corpus.errors
+        errors = _errors_in(self.corpus_findings())
         if not errors:
             return ""
         listed = "; ".join(f"{f.path}: {f.message}" for f in errors[:5])
@@ -2494,17 +3121,9 @@ class ProductModule:
             return ""
         try:
             sandbox, ws = self._workspace()
-            marks = loop.context or {}
-            if marks.get("ticket"):
-                # A CARD SOMEBODY ASKED FOR IS NOT A REQUIREMENT (#481): the judge is told about
-                # the card, as the person was — the loop's subject is only a handle
-                title = str(marks.get("title") or "")
-                delivered = "the card they asked for" + (f": {title}" if title else "")
-            else:
-                delivered = f"requirement {loop.subject}" + (
-                    " (a reported defect)" if marks.get("defect") else "")
             verdict = self._role().judge_acceptance(
-                sandbox=sandbox, workspace=ws, reply=text, delivered=delivered)
+                sandbox=sandbox, workspace=ws, reply=text,
+                delivered=_delivered_as(loop, ctx.corpus))
         except Exception:  # noqa: BLE001
             log.warning("could not judge an acceptance", exc_info=True)
             return ""
@@ -2685,7 +3304,7 @@ class ProductModule:
                     forge=self._forge(),
                     # a floor, not the mint: the writer mints from the base its own clone holds,
                     # under the semaphore (`propose_requirement`)
-                    number=next_number(ctx.corpus),
+                    number=self.next_requirement_number(),
                     requirements_dir=ctx.requirements_dir, asked_by=asked_by, date=date,
                     source=source, base=cfg.docs_branch, language=lang),
                 # a number minted is a number saved, landed or not: the next writer must see it
@@ -3070,15 +3689,17 @@ class ProductModule:
         # and a breakdown of a delivered requirement must not file that work again. The
         # decomposition is handed them in their own words (#567), and a front it says one of them
         # carries is verified against them, closed ones included.
-        carrying = None if shown is None else _executing(shown, requirement.number)
+        carrying = None if shown is None else _executing(shown, requirement.number,
+                                                         path=getattr(requirement, "path", ""))
         if known_open is not None:
             known_open = known_open | {t.number for t in carrying or []}
 
         sandbox, ws = self._workspace()
         issues_for = self._role().issues_for
+        sources = self._sources()
         drafts = issues_for(
-            sandbox=sandbox, workspace=ws, requirement=requirement, sources=self._sources(),
-            **({"carrying": carrying} if _takes(issues_for, "carrying") else {}))
+            sandbox=sandbox, workspace=ws, requirement=requirement, sources=sources,
+            **_breakdown_inputs(self, issues_for, carrying, sources))
         if not drafts.ok:
             # the ROLE's own words about its harness, and they used to be the client's sentence
             return [_could_not(breakdown_said("unbroken", language=lang),
@@ -3095,40 +3716,50 @@ class ProductModule:
         from beeverforge.product.cards import BREAKDOWN_BUDGET_SECONDS
 
         started = time.monotonic()
-        # A FRONT IS FILED AFTER THE FRONTS IT BUILDS ON, AND NOT AT ALL WHEN ONE OF THEM WAS NOT
-        # (#576). A run whose first front the review refused filed the second anyway — built on
-        # the first's rows — and the pre-flight parked it a move later. The decomposition says what
-        # each front builds on (`IssueDraft.builds_on`); a front standing on one that was refused,
-        # ran out of time, failed to file or was itself held is held, and said with the front it
-        # waits on. The results keep the decomposition's order, whatever order they were filed in.
+        # A FRONT IS FILED AFTER THE FRONTS IT BUILDS ON (#576), AND WHEN ONE OF THEM WAS NOT FILED
+        # IT IS FILED WAITING ON IT (#487). A DECISION, REVERSING #576's HOLD: #576 held every
+        # front standing on one that was refused, ran out of time or failed to file, because a run
+        # had filed the second front of a refused first one and the pre-flight parked it a move
+        # later. Held, the work was lost from the board — one requirement filed 1 card out of 6 —
+        # and the reply was a chain of "held" sentences. A front filed waiting goes through the
+        # same review and the same Backlog door as any other, and its card names the front it
+        # waits on (`waiting_section`). #576's concern is kept: the breakdown never
+        # queues or promotes a card, and no pre-flight runs a Backlog card, so none parks it. The
+        # front named is the ROOT not filed: down a chain, every waiting front names the refused
+        # one. A waiting front that is itself refused is its own front not filed. The decomposition
+        # says what each front builds on (`IssueDraft.builds_on`); the results keep its order,
+        # whatever order they were filed in, and each carries its front's whole title.
         fronts = drafts.issues
         filed: dict[int, WriteResult] = {}
-        fence = _Fence(self, requirement.number, carrying)
+        root: dict[int, int] = {}
+        fence = _Fence(self, requirement.number, carrying, getattr(requirement, "path", ""))
         for index in _filing_order(fronts):
             draft = fronts[index]
-            waits_on = next((fronts[b - 1] for b in getattr(draft, "builds_on", None) or []
-                             if b - 1 in filed and not filed[b - 1].ok), None)
             if fence.stopped is not None:
                 # A CARD OF THIS REQUIREMENT APPEARED WHILE IT WAS BROKEN DOWN, and every front not
                 # yet filed is held, naming it: the next breakdown starts from the list that now
                 # includes it
                 filed[index] = fence.held(draft)
-            elif waits_on is not None:
-                filed[index] = _held(
-                    breakdown_said("held", title=draft.title.strip()[:80],
-                                   base=waits_on.title.strip()[:80], language=lang),
-                    act="break a requirement into work",
-                    why=f"front {index + 1} builds on one that was not filed")
             elif time.monotonic() - started > BREAKDOWN_BUDGET_SECONDS:
                 # PAST THE BUDGET, NOTHING NEW IS STARTED (review of #390): the fronts not reached
                 # are said, and nothing of them was written — asking again files what is missing
-                filed[index] = _held(
-                    breakdown_said("out_of_time", title=draft.title.strip()[:80], language=lang),
-                    act="break a requirement into work", why="breakdown budget spent")
+                filed[index] = _because(_held(
+                    breakdown_said("out_of_time", title=draft.title.strip(), language=lang),
+                    act="break a requirement into work", why="breakdown budget spent"),
+                    breakdown_said("because_out_of_time", language=lang))
             else:
+                waits = _waited_on(draft, filed, root)
+                waiting_on = fronts[waits].title.strip() if waits is not None else ""
                 filed[index] = self._file_one(draft, requirement, tracker, board, vet=vet,
-                                              known_open=known_open, by=actor, fence=fence)
+                                              known_open=known_open,
+                                              filing=_Filing(actor, fence, waiting_on))
                 fence.filed(filed[index])
+                # A CARD ALREADY ON THE BOARD IS NOT WAITING (review of PR #867): its body never got
+                # the waiting mark, so the queue offers it — the summary must not say it waits
+                if waits is not None and filed[index].ok and not filed[index].existed:
+                    root[index] = waits
+        filed = {index: _as_front(result, fronts, index, root.get(index))
+                 for index, result in filed.items()}
         results = [filed[index] for index in range(len(fronts))]
         self._open_delivery(requirement, results, by=actor, tracker=tracker,
                             conversation=conversation, requester=requester)
@@ -3217,12 +3848,19 @@ class ProductModule:
                         number, getattr(self.project, "name", "?"), exc_info=True)
             return False
 
+    def _live_path(self, number: int) -> str:
+        """The file the corpus holds under `number` now — "" when none does."""
+        return getattr(self.context().corpus.by_number(number), "path", "")
+
     def _cards_executing(self, number: int) -> list[str]:
         """The open cards whose `## Source` says they execute requirement `number`, as the board
-        reads them — none when the board cannot be read, which `_read_board` reports."""
+        reads them — none when the board cannot be read, which `_read_board` reports. Only the
+        cards filed from the file the corpus holds under `number` now (#490): one filed from a
+        removed requirement under the same number is not this one's."""
         tickets, error = self._read_board()
         if error:
             return []
+        tickets = _cards_filed_from_the_file(tickets, self._live_path(number))
         return [ref_label(str(t.number)) for t in tickets or []
                 if str(getattr(t, "state", "") or "open") != "closed"
                 and _cited_requirement(getattr(t, "body", "") or "") == number]
@@ -3470,7 +4108,7 @@ class ProductModule:
                      requester=requester)
 
     def _track_requirement(self, number, cards, *, conversation: str = "",
-                           requester: str = "") -> dict:
+                           requester: str = "", path: str = "", commit: str = "") -> dict:
         """A delivery loop on a requirement's work, so "está pronto" is said when ALL of it is
         delivered — in the conversation it was asked in, when there is one (#267 slice 3).
         RETURNED, NOT WRITTEN: every card of the breakdown carries it through its door as
@@ -3479,8 +4117,15 @@ class ProductModule:
 
         Subject: the requirement's number, as it always was — the sweep, the agenda and the
         announcement read it so. `issues`: EVERY card of the breakdown, filed or reused, so the
-        promise is the same whichever card opens it."""
-        return _owed(str(number), {"issues": ",".join(str(c) for c in cards)},
+        promise is the same whichever card opens it.
+
+        `path` and `commit`: WHERE IT WAS FILED FROM (#490), as the cards' `## Source` cites it — a
+        number is reused when its requirement is removed, so the loop is resolved by these
+        (`followup.requirement_of`), never by the number alone."""
+        from beeverforge.product.followup import filed_marks
+
+        return _owed(str(number), {"issues": ",".join(str(c) for c in cards),
+                                   **filed_marks(path, commit)},
                      conversation=conversation, requester=requester)
 
     def _track_ticket(self, ref: str, *, title: str = "", conversation: str = "",
@@ -3651,8 +4296,9 @@ class ProductModule:
                     "already", language=lang, origin=origin, id=ident))
             the_plan = importing.plan(
                 brought, root=root, requirements_dir=ctx.requirements_dir,
-                first=importing.first_number(root, ctx.requirements_dir, branches), ident=ident,
-                origin=origin, existing_terms=ctx.domain)
+                first=importing.first_number(root, ctx.requirements_dir, branches,
+                                             self.next_requirement_number()),
+                ident=ident, origin=origin, existing_terms=ctx.domain)
         except Exception as exc:  # noqa: BLE001 — a plan that cannot be made writes nothing
             return _could_not(import_said("failed", language=lang, origin=origin),
                               act="plan an import", cause=exc)
@@ -3671,6 +4317,7 @@ class ProductModule:
         planned again and NOTHING is written — the new plan comes back for a new yes. Every
         requirement it lands is noted as saved in the product's write sequence, so a conversation
         drafting the same title at this moment is told it was just written."""
+        from beeverforge.product import importing
         from beeverforge.product.voice import import_said
 
         lang = getattr(self.project, "language", None)
@@ -3694,7 +4341,8 @@ class ProductModule:
                     clone_url=self._clone_url(ctx.link.docs_repo), brought=brought,
                     forge=self._forge(), requirements_dir=ctx.requirements_dir,
                     base=getattr(cfg, "docs_branch", "main"), by=actor, origin=origin,
-                    token=token, language=lang)))
+                    agreed=importing.Agreed(token=token, floor=self.next_requirement_number()),
+                    language=lang)))
         except Exception as exc:  # noqa: BLE001 — nothing landed, and the person is told
             return _could_not(import_said("failed", language=lang, origin=origin),
                               act="import requirements", cause=exc)
@@ -3798,7 +4446,7 @@ class ProductModule:
 
         files = milestone_files(
             baseline, product=self.project.name,
-            first_number=next_number(ctx.corpus),
+            first_number=self.next_requirement_number(),
             requirements_dir=ctx.requirements_dir,
             date=datetime.now(UTC).date().isoformat())
         try:
@@ -3917,7 +4565,8 @@ class ProductModule:
             from beeverforge.lifecycle.ports import Ports
 
             owed = self._track_requirement(requirement.number, cards,
-                                           conversation=conversation, requester=requester)
+                                           conversation=conversation, requester=requester,
+                                           **_filed_as(self, requirement))
             # THE BOARD IS NOT READ (`columns={}`): a promise moves nothing, and whether a card may
             # join one is the tracker's word on whether it is open — so a board that cannot be
             # read does not cost a promise this opened before without it
@@ -3986,9 +4635,12 @@ class ProductModule:
                         claimed, draft.title.strip()[:60])
             return None
         # A CARD THAT ALREADY EXECUTES THIS REQUIREMENT SAYS SO in its own `## Source` (#563 slice
-        # 18d): nothing is noted on it, and a closed one is not woken by a comment
+        # 18d): nothing is noted on it, and a closed one is not woken by a comment. By its FILE too
+        # (#490): a card filed from a removed requirement under this number executes another text,
+        # and is told it serves this one, as any other requirement's card is
         if claimed in {canonical_ref(t.number) for t in _executing(
-                getattr(self, "_board_tickets", None) or [], requirement.number)}:
+                getattr(self, "_board_tickets", None) or [], requirement.number,
+                path=getattr(requirement, "path", ""))}:
             return claimed
         # The reuse is only half of it: a card serving a requirement that does not SAY so has the
         # same problem the duplicate had — the link exists in one chat message and nowhere a person
@@ -4053,7 +4705,8 @@ class ProductModule:
             return self._handed_card_judge
         return cards.build_judge(self.project)
 
-    def _issue_body(self, draft, requirement, tracker, *, belongs_to: str = "") -> str:
+    def _issue_body(self, draft, requirement, tracker, *, belongs_to: str = "",
+                    waiting_on: str = "") -> str:
         return issue_body(draft, requirement_path=self._requirement_path(requirement),
                           belongs_to=belongs_to,
                           docs_repo=self.context().link.docs_repo,
@@ -4065,11 +4718,12 @@ class ProductModule:
                           requester=getattr(requirement, "asked_by", "") or "",
                           requester_forge=forge_identity_for(
                               getattr(self, "project", None),
-                              getattr(requirement, "asked_by", "") or "", tracker))
+                              getattr(requirement, "asked_by", "") or "", tracker)
+                          ) + waiting_section(waiting_on)
 
     def _file_one(self, draft, requirement, tracker, board,
-                  *, known_open: set[str] | None = None, vet=None, by: str = "",
-                  fence=None) -> WriteResult:
+                  *, known_open: set[str] | None = None, vet=None,
+                  filing: _Filing = _ALONE) -> WriteResult:
         from beeverforge.product.voice import breakdown_said
 
         lang = getattr(self.project, "language", None)
@@ -4084,15 +4738,7 @@ class ProductModule:
         if vet is not None:
             vetted, why = vet(draft)
             if vetted is None:
-                # THE REVIEW'S DECISION, NOT A WRITE THAT FAILED (#908): nothing was tried, the
-                # judge blocked the card's content — `NOT_VALID`. Logged under its own name, so
-                # neither `BEEVERFORGE_PRODUCT_WRITE_FAILED` nor `…_WRITE_HELD` counts it
-                log.info("BEEVERFORGE_PRODUCT_FRONT_NOT_VETTED act=vet a requirement's card — %s",
-                         why)
-                return WriteResult(ok=False, refusal=NOT_VALID,
-                                   detail=breakdown_said("not_vetted",
-                                                         title=draft.title.strip()[:80],
-                                                         why=why, language=lang))
+                return _not_vetted(draft, why, lang)
             draft = vetted
         where, elsewhere = self._filing_repo(draft, tracker)
         # IN THE TERMS OF THE REPOSITORY IT IS FILED IN (journey 0, #640): the role wrote its
@@ -4101,14 +4747,16 @@ class ProductModule:
         title = draft.title.strip()
         # A FRONT FILED OUTSIDE ITS REPOSITORY SAYS WHERE IT BELONGS, ON THE CARD (#665), so the
         # queue, the pickup and the pre-flight never run it in this project's repository
-        body = self._issue_body(draft, requirement, tracker,
+        # A FRONT FILED WAITING ON ONE NOT FILED SAYS SO ON ITS CARD (#487): `filing.waiting_on`
+        # is the whole title of the front not filed that the breakdown found this one waits on
+        body = self._issue_body(draft, requirement, tracker, waiting_on=filing.waiting_on,
                                 belongs_to="" if where else self._home_of(draft))
 
         def _write() -> WriteResult:
             # THE RE-READ AND THE WRITE, UNDER THE PRODUCT'S SEMAPHORE (#563 slice 18d, ADR-0051
             # D7/D8): a card of this requirement filed since the breakdown began holds this front,
             # and nothing here asks a model — the vet above ran before the lock was taken
-            held = fence.before(draft) if fence is not None else None
+            held = filing.fence.before(draft) if filing.fence is not None else None
             if held is not None:
                 return held
             # An existing issue with this title is this operation's own prior result far more often
@@ -4126,8 +4774,9 @@ class ProductModule:
                 write=_write, saved=_saved_on_the_board, against=_CARD_KINDS,
                 found=_the_card_just_asked_for)
         except Exception as exc:  # noqa: BLE001 — one bad issue must not lose the others
-            return _could_not(breakdown_said("file_failed", title=title, language=lang),
-                              act=f"file work: {title[:60]}", cause=exc)
+            return _because(_could_not(breakdown_said("file_failed", title=title, language=lang),
+                                       act=f"file work: {title[:60]}", cause=exc),
+                            breakdown_said("because_unrecorded", language=lang))
         if not written.ok or written.existed:
             return written
         ref = written.ref
@@ -4151,7 +4800,7 @@ class ProductModule:
                             "tracker answered no ref for the card it filed", ref)
                 return WriteResult(ok=True, ref=str(ref),
                                    detail=breakdown_said("unplaced_no_ref", language=lang))
-        placed, column = self._filed_through_the_door(str(ref), by=by, tracker=tracker,
+        placed, column = self._filed_through_the_door(str(ref), by=filing.by, tracker=tracker,
                                                       board=board)
         if board is not None and not placed:
             log.warning("BEEVERFORGE_PRODUCT_CARD_NOT_PLACED ref=%s column=%s — the card exists "
@@ -4648,9 +5297,15 @@ class ProductModule:
         by_number = {t.number: t for t in tickets}
         # TO-DO is included in the ordering, not just the backlog: the poller pulls in board order,
         # so an unordered queue is the factory doing the right work at the wrong time.
-        candidates = [by_number[n] for n in (state.todo + state.ready) if n in by_number]
+        candidates = [by_number[n] for n in (state.todo + state.ready + state.waiting)
+                      if n in by_number]
+        # A CARD FILED WAITING ON A FRONT NOT FILED IS NEVER OFFERED (#487): left out of the
+        # candidates — so out of what the confirmation queues — and named, with what it waits on.
+        # `readiness` keeps it apart from the ready work (`state.waiting`); it is handed here only
+        # to be named
+        candidates, said_waiting = _not_waiting(candidates, tickets, lang)
         if not candidates:
-            return state, QueueProposal(), ""
+            return state, QueueProposal(left_waiting=said_waiting), ""
 
         sandbox, ws = self._workspace()
         answer = self._role().ask_json(
@@ -4669,6 +5324,7 @@ class ProductModule:
             return state, None, queue_said("unproposed", language=lang)
 
         proposal = QueueProposal(**_in_repository_terms(self, answer))
+        proposal.left_waiting = said_waiting
         # never propose something that is not a candidate: a model naming a ticket that is parked,
         # unrefined or imaginary would have a person approving work that cannot start
         allowed = {t.number for t in candidates}
@@ -4966,12 +5622,13 @@ class ProductModule:
             # board in GitHub Projects or somewhere else is the registry's business, not the
             # product role's.
             from beeverforge.adapters.board import build_board
-            from beeverforge.credentials import tracker_token_for
+            from beeverforge.credentials import tracker_token_or_held
 
             # Per project, for the reason spelled out at `_tracker`: the board axis reads the
             # tracker's credential, and a deployment's GitHub PAT offered to an Azure Boards board
-            # is the same wrong-system 401 wearing a different call site.
-            inner = build_board(self.project, token=tracker_token_for(self.project) or self.token)
+            # is the same wrong-system 401 wearing a different call site. The module's own forge
+            # token stands in only for a tracker row that names no variable (#101).
+            inner = build_board(self.project, token=tracker_token_or_held(self.project, self.token))
         return None if inner is None else _WatchedWrites(inner, self._write_outcome)
 
     def _board_to_ask(self, *, unbuilt=None):
@@ -5820,6 +6477,179 @@ class ProductModule:
                 "criteria": criteria,
                 "words": adjust_controls(left=gate.left, passes=gate.passes, language=lang)}
 
+    # ---- a card whose work stopped and waits on a person (#482) --------------------------------
+
+    def may_resume_parked(self, actor: str, *, vouched: bool = False) -> bool:
+        """WHO MAY answer a parked card from the product page: a product admin (`may_act`) or an
+        operator a row vouches for. The requester alone does not count (`may_send_back` would):
+        restarting stopped work is the product's decision, which is the admins' (#482)."""
+        return vouched or may_act(self.project, actor, via=self._via)
+
+    def _card_body(self, number: str) -> str | None:
+        try:
+            return getattr(self._tracker().get_ticket(f"#{number}"), "raw", "") or ""
+        except Exception as exc:  # a card that cannot be read is said, never guessed
+            log.info("could not read #%s for its parked acts (%s)", number, exc)
+            return None
+
+    def parked_view(self, number: str, *, actor: str, vouched: bool = False,
+                    asks: tuple[str, ...] | list[str] = ()) -> dict:
+        """What the product page's acts on a parked card need (#482): whether they are offered to
+        THIS person, whether the card's bar may be narrowed, its criteria to edit and the words —
+        or, when nothing is offered, the sentence saying why (`adjust_view`'s shape). `asks` is the
+        park's options: a park that asks a question is answered with one of them, on the floor."""
+        from beeverforge.adapters.tracker.parse import parse_ticket_body
+        from beeverforge.product.voice import parked_controls, parked_said
+
+        number = canonical_ref(number)
+        lang = getattr(self.project, "language", None)
+        # WHERE THEY ARE ANSWERED (#482): the read-only board's drawer says it, and links there
+        where = {"open": parked_said("open", ref=number, language=lang)}
+        if not self.may_resume_parked(actor, vouched=vouched):
+            approvers = approvers_of(self.project)
+            return {**where, "offered": False,
+                    "note": parked_said("not_yours", ref=number, language=lang,
+                                        approvers=approvers),
+                    "may": parked_said("may_ask", ref=number, language=lang, approvers=approvers)}
+        if asks:
+            note = parked_said("decision", ref=number, options=asks, language=lang)
+            return {**where, "offered": False, "note": note, "may": note}
+        body = self._card_body(number) or ""
+        return {**where, "offered": True,
+                "may": parked_said("may_here", ref=number, language=lang),
+                "corrects": may_narrow(body),
+                "criteria": [c.text for c in parse_ticket_body(id="", title="", body=body,
+                                                               repo="").acceptance_criteria],
+                "words": parked_controls(lang)}
+
+    def _resume_refused(self, number: str, *, actor: str, said: str, bar: list[str],
+                        vouched: bool) -> WriteResult | None:
+        """Who may, then what was given — the cheap refusals, before the engine is asked."""
+        from beeverforge.product import adjust
+        from beeverforge.product.voice import parked_said
+
+        lang, limit = getattr(self.project, "language", None), adjust.INSTRUCTION_LIMIT
+        if not self.may_resume_parked(actor, vouched=vouched):
+            return WriteResult(ok=False, refusal=NOT_YOURS, ref=f"#{number}", detail=parked_said(
+                "not_yours", ref=number, language=lang, approvers=approvers_of(self.project)))
+        if not said and not bar:
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}",
+                               detail=parked_said("empty", ref=number, language=lang))
+        if len(said) > limit:
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}", detail=parked_said(
+                "too_long", ref=number, length=len(said), limit=limit, language=lang))
+        return None
+
+    def _the_park_refused(self, number: str) -> WriteResult | None:
+        """The engine's word on the card: parked on a person, and not on a question."""
+        from beeverforge.product import parked
+        from beeverforge.product.voice import parked_said
+
+        lang = getattr(self.project, "language", None)
+        found = parked.read(self.project, tracker=self._tracker(), only=number)
+        if found is None:
+            return WriteResult(ok=False, refusal=NOT_REFUSED, ref=f"#{number}",
+                               detail=parked_said("unreadable", ref=number, language=lang))
+        if number not in found:
+            return WriteResult(ok=False, refusal=NOT_WAITING, ref=f"#{number}",
+                               detail=parked_said("not_parked", ref=number, language=lang))
+        if found[number].asks:
+            # A DECISION PARK TAKES ONE OF ITS OPTIONS, never an instruction: a bare resume would
+            # re-park on the same question after a whole pass (`view.act_job`)
+            return WriteResult(ok=False, refusal=NOT_WAITING, ref=f"#{number}", detail=parked_said(
+                "decision", ref=number, options=found[number].asks, language=lang))
+        return None
+
+    def resume_parked(self, number: str, *, actor: str, instruction: str = "",
+                      criteria: list[str] | tuple[str, ...] = (),
+                      vouched: bool = False) -> WriteResult:
+        """Send a card whose work stopped and waits on a person back to work from the product page
+        (#482): the instruction for the next attempt and/or the narrower criteria written on the
+        card, then the job resumed.
+
+        IN THIS ORDER, AND EACH STEP IS WHY THE NEXT IS SAFE:
+
+            who may      a product admin, or a vouched operator (`may_resume_parked`);
+            the park     the ENGINE's word that the job on this card is parked on a person, and
+                         not on a question with its own options (`parked.read`);
+            the bar      narrowed only where `correct_card` may move it — a card this role opened
+                         from a request or a defect;
+            the card     the instruction (`_with_the_instruction`) and the bar (`_with_the_bar`):
+                         `resume` carries no text, and the resumed run reads the card again;
+            the resume   `parked.resume`, through the seam every surface's resume crosses.
+
+        THROUGH THE CARD'S DOOR (ADR-0055): `resumed`, whose act is the write and the resume. A
+        resume refused after the card was written says both: what the person wrote stands, and
+        what is left is to restart the work."""
+        number = canonical_ref(number)
+        said = (instruction or "").strip()
+        bar = [str(c).strip() for c in criteria or () if str(c).strip()]
+        refused = (self._resume_refused(number, actor=actor, said=said, bar=bar, vouched=vouched)
+                   or self._the_park_refused(number))
+        if refused is not None:
+            return refused
+        body = self._card_body(number)
+        refused = self._the_body_refused(number, body, bar)
+        if refused is not None:
+            return refused
+        return self._resumed_through_the_door(number, body or "", said=said, bar=bar,
+                                              actor=actor)
+
+    def _the_body_refused(self, number: str, body: str | None,
+                          bar: list[str]) -> WriteResult | None:
+        """The card as the tracker holds it: readable, and narrowed only where its bar may move."""
+        from beeverforge.product.voice import parked_said
+
+        lang = getattr(self.project, "language", None)
+        if body is None:
+            return WriteResult(ok=False, refusal=NOT_FOUND, ref=f"#{number}",
+                               detail=parked_said("not_found", ref=number, language=lang))
+        if bar and not may_narrow(body):
+            return WriteResult(ok=False, refusal=NOT_VALID, ref=f"#{number}",
+                               detail=parked_said("bar", ref=number, language=lang))
+        return None
+
+    def _resumed_through_the_door(self, number: str, body: str, *, said: str, bar: list[str],
+                                  actor: str) -> WriteResult:
+        """`resumed` through the card's door (ADR-0055), whose act writes the card and resumes."""
+        from beeverforge.lifecycle import CardEvent, transition
+        from beeverforge.product.voice import parked_note, parked_said
+
+        lang = getattr(self.project, "language", None)
+        moved = transition(self.project, f"#{number}", CardEvent.RESUMED,
+                           by=actor, why=" ".join(said.split())[:280],
+                           facts={"gate": "park", "note": parked_note(who=actor, language=lang)},
+                           act=lambda: self._written_and_resumed(number, body, said=said, bar=bar,
+                                                                 actor=actor),
+                           tracker=self._tracker())
+        if isinstance(moved.answer, WriteResult):
+            return moved.answer
+        if moved.refused:
+            return _the_door_said(moved, ref=f"#{number}")
+        return WriteResult(ok=True, ref=f"#{number}",
+                           detail=parked_said("sent", ref=number, language=lang))
+
+    def _written_and_resumed(self, number: str, body: str, *, said: str, bar: list[str],
+                             actor: str) -> WriteResult | None:
+        """The door's act (#482): the card, then the resume. Its refusal is the person's answer,
+        and nothing is recorded."""
+        from beeverforge.product import parked
+        from beeverforge.product.board import forget_board
+        from beeverforge.product.voice import correction_refused
+
+        lang = getattr(self.project, "language", None)
+        after = _with_the_bar(body, bar)[0] if bar else body
+        after = _with_the_instruction(after, said) if said else after
+        try:
+            self._tracker().update_body(f"#{number}", after)
+        except Exception as exc:  # a press must not see a traceback
+            return _could_not(correction_refused("failed", number=number, language=lang),
+                              act=f"write the next attempt on #{number}", cause=exc,
+                              ref=f"#{number}")
+        forget_board(getattr(self.project, "name", ""))     # what we cached is now wrong
+        why = parked.resume(self.project, number, by=actor)
+        return _resume_not_sent(number, why, language=lang) if why else None
+
     # ---- "that's it": the requester accepts the change they tried (#448 slice 3) ---------------
 
     def prepare_acceptance(self, number: str, *, actor: str, language: str | None = None):
@@ -6357,6 +7187,13 @@ def _without_section(body: str, heading: str) -> str:
 #: the conversation's language, so a correction finds it in whichever one the card was written in.
 _WHAT_WAS_ASKED = {"request": "What was asked", "defect": "What is happening"}
 
+
+def may_narrow(body: str) -> bool:
+    """Whether a parked card's bar may be narrowed from the product page (#482): only a card this
+    role opened from a request or a defect — never one a person wrote, nor a requirement's copy.
+    The one answer `parked_view`, `resume_parked` and the role's prompt share."""
+    return filed_by_the_product_role(body) in _WHAT_WAS_ASKED
+
 #: The sections `_with_criteria` appends when `refine` writes criteria from a card's own text.
 _REFINED_FROM_THE_TEXT = ("Acceptance criteria", "Out of scope", "Open questions")
 
@@ -6403,6 +7240,36 @@ def _with_the_bar(body: str, criteria: list[str]) -> tuple[str, list[str]]:
     named = old.split("\n", 1)[0].lstrip("#").strip() if old else "Acceptance criteria"
     listed = "\n".join(f"- {c}" for c in criteria)
     return _with_section(body, "Acceptance criteria", f"## {named}\n\n{listed}"), before
+
+
+def _resume_not_sent(number: str, why: str, *, language: str | None) -> WriteResult:
+    """A resume the engine did not take AFTER the card was written (#482) — said whole: why, and
+    that what the person wrote stays on the card. An engine that could not be asked is a failure;
+    a job no longer parked, or parked on a question, is a refusal."""
+    from beeverforge.product import parked
+    from beeverforge.product.voice import parked_said
+
+    if why == parked.UNREACHABLE:
+        return WriteResult(ok=False, refusal=NOT_REFUSED, ref=f"#{number}", detail=parked_said(
+            "unreachable_written", ref=number, language=language))
+    return WriteResult(ok=False, refusal=NOT_WAITING, ref=f"#{number}", detail=parked_said(
+        "decision_written" if why == parked.DECISION else "not_parked_written", ref=number,
+        language=language))
+
+
+#: The section a parked card's instruction for the next attempt is written under (#482). A heading
+#: the ticket parser names no field for, so the agent's brief carries it as written
+#: (`parse.unnamed_text`, `agent.base._also_written`): `resume` carries no text, and the resumed
+#: run reads the card again.
+_NEXT_ATTEMPT = "Instruction for the next attempt"
+
+
+def _with_the_instruction(body: str, text: str) -> str:
+    """`body` with its instruction for the next attempt replaced by `text`, added when it has none
+    (#482). One instruction at a time: the next attempt is told what to do now, not every past
+    answer. Headings inside `text` are flattened, so it can never open a section of its own."""
+    said = "\n".join(re.sub(r"^\s*#+\s*", "", line) for line in (text or "").strip().splitlines())
+    return _with_section(body, _NEXT_ATTEMPT, f"## {_NEXT_ATTEMPT}\n\n{said}")
 
 
 def _rewritten(body: str, canonical: str, headings: tuple[str, ...]) -> str:
@@ -6486,9 +7353,11 @@ def only_in(closing: str, staying: str, *, at_most: int = 5) -> Carried:
                    stated=bool(its_own) or executes is not None)
 
 
-def _executing(tickets, number: int) -> list:
+def _executing(tickets, number: int, path: str = "") -> list:
     """The cards whose `## Source` says they execute requirement `number` — open and closed, in the
-    board's order (#563 slice 18d)."""
+    board's order (#563 slice 18d). With the requirement's `path`, not a card filed from another
+    file under the same number (#490, `_cards_filed_from_the_file`)."""
+    tickets = _cards_filed_from_the_file(tickets, path)
     return [t for t in tickets or [] if _cited_requirement(getattr(t, "body", "") or "") == number]
 
 
@@ -6516,8 +7385,10 @@ class _Fence:
     be read when the breakdown began, or now, cannot tell new from old, and files as before: a
     duplicate beats work silently dropped (`_reused_card`'s rule)."""
 
-    def __init__(self, module, number: int, carrying) -> None:
-        self.module, self.number = module, number
+    def __init__(self, module, number: int, carrying, path: str = "") -> None:
+        #: the requirement's file (#490): a card filed from another file under its number is no
+        #: card of it, before the breakdown began (`carrying`) or since
+        self.module, self.number, self.path = module, number, path
         self.known = (None if carrying is None
                       else {canonical_ref(t.number) for t in carrying})
         self.own: set[str] = set()
@@ -6532,7 +7403,7 @@ class _Fence:
             log.warning("BEEVERFORGE_PRODUCT_BREAKDOWN_UNFENCED req=%s — the board could not be "
                         "read before a card; filing it as before", self.number)
             return None
-        arrived = [t for t in _executing(tickets, self.number)
+        arrived = [t for t in _executing(tickets, self.number, path=self.path)
                    if canonical_ref(t.number) not in self.known | self.own]
         if not arrived:
             return None
@@ -6546,10 +7417,12 @@ class _Fence:
         from beeverforge.product.voice import breakdown_said
 
         lang = getattr(getattr(self.module, "project", None), "language", None)
-        return _held(breakdown_said("carried_meanwhile", title=draft.title.strip()[:80],
-                                    ref=self.stopped.number, language=lang),
-                     act="break a requirement into work",
-                     why=f"a card of REQ-{self.number} appeared while it was broken down")
+        ref = getattr(self.stopped, "number", "")
+        return _because(_held(breakdown_said("carried_meanwhile", title=draft.title.strip(),
+                                             ref=ref, language=lang),
+                              act="break a requirement into work",
+                              why=f"a card of REQ-{self.number} appeared while it was broken down"),
+                        breakdown_said("because_meanwhile", ref=ref, language=lang))
 
     def filed(self, result: WriteResult) -> None:
         """A card this breakdown filed — never a stranger to its own next re-read."""
@@ -6588,6 +7461,77 @@ def _cited_requirement(body: str) -> int | None:
         return int(m.group(1))
     m = _DEFECT_CITES_RE.search(body or "")
     return int(m.group(1)) if m else None
+
+
+#: The citation a card's `## Source` writes after the requirement's number: its path in backticks
+#: and, when one was read, `@` and the commit in backticks (`authoring.issue_body`).
+_FILED_AT_RE = re.compile(r"`(?P<path>[^`\s]+\.md)`(?:\s*@\s*`(?P<commit>[0-9a-f]+)`)?")
+
+
+@dataclass(frozen=True)
+class Cited:
+    """What a card says it executes, as its `## Source` records it (#490): the requirement's number,
+    and where it was filed from — `path` and `commit` are `""` when the card does not record them
+    (a defect's heading, a card written by hand)."""
+
+    number: int
+    path: str = ""
+    commit: str = ""
+
+
+def _cited_identity(body: str) -> Cited | None:
+    """The requirement a card executes, WITH the identity it was filed from (#490) — None when it
+    cites none. `_cited_requirement` is its number; a number alone is reused when its requirement
+    is removed, the path and commit are not."""
+    number = _cited_requirement(body)
+    if number is None:
+        return None
+    source = _section_of(body or "", "Source")
+    at = source.find(f"REQ-{number:04d}")
+    m = _FILED_AT_RE.search(source, at) if at >= 0 else None
+    return Cited(number=number, path=m.group("path") if m else "",
+                 commit=(m.group("commit") or "") if m else "")
+
+
+def _cards_filed_from_the_file(tickets, path: str) -> list:
+    """`tickets` less any card whose `## Source` records a requirement file other than `path` —
+    all of them when `path` is "" or a card records none (#490). Compared by file name: the corpus
+    reads bare names, a card cites the directory too."""
+    from beeverforge.product.corpus import file_name
+
+    if not file_name(path):
+        return list(tickets or [])
+    out = []
+    for t in tickets or []:
+        cited = _cited_identity(getattr(t, "body", "") or "")
+        if cited is None or not cited.path or file_name(cited.path) == file_name(path):
+            out.append(t)
+    return out
+
+
+def _delivered_as(loop, corpus) -> str:
+    """What the acceptance judge is told was delivered — what the person was told."""
+    from beeverforge.product import followup
+
+    marks = loop.context or {}
+    if marks.get("ticket"):
+        # A CARD SOMEBODY ASKED FOR IS NOT A REQUIREMENT (#481): the judge is told about the card,
+        # as the person was — the loop's subject is only a handle
+        title = str(marks.get("title") or "")
+        return "the card they asked for" + (f": {title}" if title else "")
+    if followup.gone_from(loop, corpus):
+        # THE REQUIREMENT IT WAS FILED FROM IS GONE (#490): another text may carry its number now,
+        # and "requirement N" would ask about that one
+        cards = ", ".join(ref_label(r.strip()) for r in str(marks.get("issues") or "").split(",")
+                          if r.strip())
+        return (f"the cards {cards} of the requirement filed as "
+                f"{followup.filed_from(loop)[0]}, since removed")
+    return f"requirement {loop.subject}" + (" (a reported defect)" if marks.get("defect") else "")
+
+
+def _errors_in(findings) -> list:
+    """The findings that say a requirement cannot be trusted."""
+    return [f for f in findings if f.level == "error"]
 
 
 def _successor(corpus, number: int) -> int | None:
@@ -6705,6 +7649,16 @@ def _owed(subject: str, marks: dict[str, str], *, conversation: str, requester: 
     from beeverforge.product.followup import delivered_to
 
     return {"subject": subject, "context": {**marks, **delivered_to(conversation, requester)}}
+
+
+def _filed_as(module, requirement) -> dict[str, str]:
+    """The requirement's identity as its cards cite it in `## Source` (`_issue_body`): its path
+    and the commit, twelve characters, they were filed at (#490) — nothing for a requirement that
+    names no file, which is then followed by its number alone, as before."""
+    if not getattr(requirement, "path", ""):
+        return {}
+    return {"path": module._requirement_path(requirement),
+            "commit": str(module.context().docs_commit or "")[:12]}
 
 
 def _promised_id(project: str, card: str, owed: dict) -> str:

@@ -99,6 +99,14 @@ vendor, built from what the row does declare — a credential row that names `AC
 `when_missing` is still told to set `ACME_TOKEN`. A callable that raises is logged and read as
 silence.
 
+A row that names its variable is answered by it, or by the `token_env` the project names, and by
+nothing after it: the deployment's own `BEEVERFORGE_FORGE_TOKEN` / `BEEVERFORGE_TRACKER_TOKEN` /
+`BEEVERFORGE_BOT_TOKEN` is the credential of the row that names none (GitHub's), and the re-minting
+provider a construction point hands an adapter is the vendor row's own `provider` — a row that
+declares none is handed none. The `token` / `token_provider` a builder receives are still the
+caller's resolution, so a builder reads its own `options.token_env` (or its declared `env`) first,
+as [docs/core/07-extensibility.md](core/07-extensibility.md) says.
+
 ## 2. Write the two files
 
 `pyproject.toml`:
@@ -169,6 +177,7 @@ that matters:
 | `board_setup` | `builder()` | a `BoardCreator` |
 | `role` | `builder()` | a `RoleSpec` (a value, not a client) |
 | `preview` | `builder()` | a `(PreviewTraits, factory)` row; `factory(**kw)` → a `PreviewRuntime` (§3b) |
+| `knowledge_source` | `builder(project=None)` | a `KnowledgeSource`: `search(query, *, product, excluding)` yields a `Found` (the passages so far, best first) each time it knows more, or raises `NotAsked` with one sentence saying why; a `search` that also takes `stop` is handed a `threading.Event` the turn sets when it stops waiting, and closes what it opened there |
 
 The safe shape is **accept what your axis passes, then `**_kw`** — a keyword the core grows
 later then arrives as ignorable instead of as a `TypeError` on a live path.

@@ -19,8 +19,9 @@ CLI = "beeverforge/cli.py"
 INSTALLER = "install.sh"
 INSTALLER_TEST = "tests/test_the_installer_builds_the_commands_it_says_it_does.py"
 
-_LINE = ('        typer.echo(f"\\nthen: `docker compose --env-file {_named_as_passed(out)} '
-         'up -d{build}`")\n')
+# RE-PINNED 2026-11-29 (#56): the closing line is built by `_where_to_start`, which names a file
+# under the container's mount from the directory the person mounted.
+_LINE = '        typer.echo(f"\\nthen: {_where_to_start(out, build)}")\n'
 _GUARD = ('    if (os.environ.get("BEEVERFORGE_INSTALLER") or "").strip():\n'
           '        return\n')
 

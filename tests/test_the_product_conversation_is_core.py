@@ -131,6 +131,7 @@ def _work_done_in(packages) -> list[str]:
     return hits
 
 
+@pytest.mark.whole_tree
 def test_the_walk_covers_every_channel_package_the_tree_ships():
     """A guard that walks nothing passes for ever — so what the tree SHIPS decides what must be
     walked, not a name written here. A channel add-on is a `runtime/<kind>/` package whose
@@ -168,6 +169,7 @@ def test_the_walk_can_SEE_a_channel_doing_the_work(tmp_path):
     assert all("render" not in h for h in hits), hits
 
 
+@pytest.mark.whole_tree
 def test_no_channel_package_does_the_product_role_s_work():
     """ADR-0038 D3 as code. Measured at zero on 2026-08-25, the day the conversation left the
     Slack package; a hit here is a capability growing back inside a transport."""
@@ -178,6 +180,7 @@ def test_no_channel_package_does_the_product_role_s_work():
         + "\n  ".join(hits))
 
 
+@pytest.mark.whole_tree
 def test_the_product_package_imports_no_channel_package():
     """The other direction of the same line: core may not reach INTO a channel add-on, at module
     scope or inside a function. The Slack package is one import away from being unremovable."""
@@ -253,6 +256,7 @@ RESCUED = ("settle_acceptance", "close_decisions_answered", "record_decisions",
            "proposal_expired", "consume", "release")
 
 
+@pytest.mark.whole_tree
 def test_the_rescued_capabilities_are_reached_from_the_panel_s_OWN_entry_point():
     """From `conversation_turn` — the activity every conversation's turn runs on the worker, the
     panel's `product_say` included since #266 slice 3 put it through the door (it was
@@ -273,6 +277,7 @@ def test_the_rescued_capabilities_are_reached_from_the_panel_s_OWN_entry_point()
     assert "deliver" not in alive, "the panel turn goes through the chat adapter — two paths again"
 
 
+@pytest.mark.whole_tree
 def test_the_chat_handler_and_the_panel_turn_share_ONE_settling_stage():
     """Two transports, one implementation (ADR-0038 D3, C-23's bar): both callers reach the ONE
     turn engine (#266 slice 2), which settles, and `settle_acceptance` is called by exactly one
@@ -390,6 +395,8 @@ def panel_turn(monkeypatch):
 
     monkeypatch.setattr(transcript, "record", _record)
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     staging._PENDING.clear()
     staging._EXPIRED_TOMBSTONES.clear()
 
@@ -431,6 +438,8 @@ def chat_turn(monkeypatch):
 
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "ts")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     staging._PENDING.clear()
     staging._EXPIRED_TOMBSTONES.clear()
 
@@ -649,7 +658,7 @@ def test_a_request_typed_in_the_panel_is_STAGED_and_a_typed_yes_there_WRITES_it(
     assert asked is not None and asked.options is not None, "the draft was not offered for a yes"
     assert "proposta" in asked.text and "Relatório mensal" in asked.text, asked.text
     # staged for the person who asked, in the panel's conversation (#266 slice 4)
-    key, staged = staging.find_waiting("t1", "t1")
+    key, staged = staging.find_waiting("t1", "t1", project=project)
     assert staged is not None and staged["kind"] == "draft", staged
     assert asked.options.token == staging.proposal_token(key, staged)
     assert "propose" not in module.calls, "a draft was written before anybody said yes"
@@ -658,7 +667,7 @@ def test_a_request_typed_in_the_panel_is_STAGED_and_a_typed_yes_there_WRITES_it(
 
     # who asked is the person's id, no vendor's mention syntax around it (#266 slice 6)
     assert module.proposed == [("Relatório mensal", "U0APPROVER", "U0CLIENT")], module.proposed
-    assert staging.find_waiting("t1", "t1") == (None, None), "the draft is still staged"
+    assert staging.find_waiting("t1", "t1", project=project) == (None, None), "the draft is still staged"
     assert done is not None and done.options is None
     assert ("agent", done.text) in recorded, recorded
 
@@ -687,6 +696,8 @@ async def test_the_ONE_ROW_hands_the_panel_the_token_of_what_it_staged(monkeypat
     project = _project()
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "ts")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (module, project, None))
     monkeypatch.setattr(module_mod, "ProductModule", lambda project, *, via="": module)
     engine = DoorInProcess(project)
@@ -702,7 +713,7 @@ async def test_the_ONE_ROW_hands_the_panel_the_token_of_what_it_staged(monkeypat
 
         assert outcome.ok, outcome.message
         assert engine.started == ["ConversationWorkflow"], engine.started
-        key, staged = staging.find_waiting("acme", "acme")
+        key, staged = staging.find_waiting("acme", "acme", project=project)
         assert staged is not None and staged["kind"] == "draft", staged
         assert outcome.data["asks"] is True
         assert outcome.data["token"] == staging.proposal_token(key, staged), outcome.data
@@ -718,6 +729,7 @@ async def test_the_ONE_ROW_hands_the_panel_the_token_of_what_it_staged(monkeypat
 STAGING_PRODUCERS = ("remember", "offer_draft", "_run_intent")
 
 
+@pytest.mark.whole_tree
 def test_EVERY_staging_producer_is_on_the_panel_s_path():
     """THE GAP, MEASURED — AND CLOSED (#266 slice 2). With the Slack package out of the graph, no
     seed reached a staging producer for a year while the panel's turn reached the consumer side
@@ -737,6 +749,7 @@ def test_EVERY_staging_producer_is_on_the_panel_s_path():
     assert consumers <= panel, f"the consumer side left the panel's turn: {consumers - panel}"
 
 
+@pytest.mark.whole_tree
 def test_the_walk_can_SEE_a_staging_producer():
     """The twin: the same reader sees `remember(...)` and `staging.remember(...)` inside a
     function — so the zero above measures the panel deployment and not a blind walker — and on a

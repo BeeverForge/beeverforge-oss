@@ -5,9 +5,10 @@
   </picture>
 </p>
 
-# BeeverForge
+# BeeverForge Community
 
-**An autonomous software factory.** It takes tickets from your board and returns reviewed pull
+**An autonomous software factory.** BeeverForge Community, the open-source edition of
+BeeverForge, takes tickets from your board and returns reviewed pull
 requests — planned, implemented, validated by *your* test suite, independently reviewed, and
 merged under the policy you chose. Humans stop authorising every step and start evaluating
 results; production stays behind a human gate, always.
@@ -98,8 +99,8 @@ and only the pinned version moves. Your data lives in named volumes, which only 
 removes.
 
 **A specific version, or a release candidate.** `--version <tag>` installs that release instead of
-the newest (`… | sh -s -- --version v0.1.0`). A release candidate (`v0.1.0-rc.1`), published
-before a version so it can be tested, is installed **only** this way: the one line above, the
+the newest (`… | sh -s -- --version v0.1.0`). A release candidate (`v0.1.0-rc.1`), sometimes
+published before a version so it can be tried, is installed **only** this way: the one line above, the
 wheel on PyPI and every other "newest" keep giving the last final release. How to install, test
 and leave a candidate: [Installing a candidate](docs/RELEASING.md#installing-a-candidate).
 
@@ -223,7 +224,7 @@ form:
 | [docs/reference/cli.md](docs/reference/cli.md) | every command (the `env`/`box`/`product` surfaces are walked in ONBOARDING) |
 | [docs/reference/product-role.md](docs/reference/product-role.md) | switching on the product owner |
 | [docs/writing-an-addon.md](docs/writing-an-addon.md) | your deployment needs a provider the core does not ship — a row, end to end, editing nothing here |
-| [docs/adr/](docs/adr/) | why it is built this way (58 decision records) |
+| [docs/adr/](docs/adr/) | why it is built this way (59 decision records) |
 
 ## Status
 

@@ -26,8 +26,9 @@ MUTATIONS = [
      'FORMER_TASK_QUEUE = "openfactory-jobs"',
      'FORMER_TASK_QUEUE = "openfactory-job"'),
     ("the worker polls only its own queue", WORKER,
-     "    ) for queue in (TASK_QUEUE, FORMER_TASK_QUEUE)]",
-     "    ) for queue in (TASK_QUEUE,)]"),
+     # RE-PINNED 2026-11-28 (#739): the queues follow the boot's decision about 0.7's install
+     "        return (TASK_QUEUE, FORMER_TASK_QUEUE)\n",
+     "        return (TASK_QUEUE,)\n"),
     # RE-PINNED 2026-11-09 (#500): the two workers are run by `run_together` now
     ("the former queue's worker is built and never run", WORKER,
      "    await run_together(workers)",
@@ -51,7 +52,8 @@ MUTATIONS = [
      "from beeverforge.runtime.temporal import FORMER_TASK_QUEUE as TASK_QUEUE\n"),
     # ── 0.7's schedules are retired ──
     ("ensure_all retires none of 0.7's schedules", SCHEDULE,
-     "    out += await retire_former_schedules()\n",
+     # RE-PINNED 2026-11-28 (#739): it is handed the boot's decision
+     "    out += await retire_former_schedules(former)\n",
      ""),
     ("0.7's schedules are retired before BeeverForge's are ensured", SCHEDULE,
      "    out.append(await ensure_retention())\n    out.append(await ensure_poller())",
@@ -82,12 +84,13 @@ MUTATIONS = [
     ("a schedule that could not be retired is not said", SCHEDULE,
      "    log.error(\"could not retire OpenFactory 0.7's schedule %s",
      "    log.debug(\"could not retire OpenFactory 0.7's schedule %s"),
+    # RE-PINNED 2026-11-28 (#739): the listing is the boot's decision's (`decide_former`)
     ("a listing that failed ends the boot's reconcile", SCHEDULE,
-     "    except Exception as exc:  # noqa: BLE001 — a boot that ensured the new ones must go on",
+     "    except Exception as exc:  # a boot that ensured the new ones must go on",
      "    except ZeroDivisionError as exc:"),
     ("a listing that failed is not said", SCHEDULE,
-     "        log.error(\"could not list the engine's schedules to retire OpenFactory 0.7's",
-     "        log.debug(\"could not list the engine's schedules to retire OpenFactory 0.7's"),
+     "    log.error(\"could not %s to decide which OpenFactory 0.7 schedules",
+     "    log.debug(\"could not %s to decide which OpenFactory 0.7 schedules"),
     ("what was retired is not said", SCHEDULE,
      "    if not retired:\n        return []\n",
      "    return []\n"),
@@ -166,10 +169,12 @@ MUTATIONS = [
      "    prefixes = (prefix,)"),
     ("the floor counts BeeverForge's jobs only", ACTIVITIES,
      "    async for _ in client.list_workflows(\n"
-     "        'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'\n"
+     "        'WorkflowType IN (\"JobWorkflow\", \"BoxProveWorkflow\") AND ExecutionStatus = "
+     "\"Running\"'\n"
      "    ):\n        running += 1",
      "    async for _ in client.list_workflows(\n"
-     "        'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'\n"
+     "        'WorkflowType IN (\"JobWorkflow\", \"BoxProveWorkflow\") AND ExecutionStatus = "
+     "\"Running\"'\n"
      "        ' AND WorkflowId STARTS_WITH \"beeverforge-\"'\n"
      "    ):\n        running += 1"),
 

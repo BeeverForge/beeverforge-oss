@@ -64,8 +64,8 @@ MUTATIONS = [
      PROVENANCE),
 
     ("the brief's marker is drawn without looking at it", BASE,
-     "*criteria, *t.out_of_scope, t.from_parent)",
-     "*criteria, *t.out_of_scope)",
+     "*criteria, *t.out_of_scope, t.from_parent,",
+     "*criteria, *t.out_of_scope,",
      PROVENANCE),
 
     ("the harness reviewer no longer sees it", HARNESS,
