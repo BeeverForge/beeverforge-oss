@@ -1,0 +1,324 @@
+"""`main` is released every night by a workflow, and a hotfix is one action (#879), proven by
+breaking it.
+
+Run:  .venv/bin/python tools/mutate.py tools/mutations/879_main_is_released_every_night.py
+
+Every step of a release was taken by hand. Now `.github/workflows/nightly-release.yml` takes them,
+each decision being a function of `scripts/nightly_release.py`, and the upgrade rehearsal being
+`scripts/rehearse-upgrade.sh`. The claims, each put back the way it could break:
+
+  the hour       one run a night, the one that is 02:00 in Lisbon
+  the plan       nothing without a fragment or during a candidate; never over a release left half
+                 made; a patch only when `main` carries nothing but fixes
+  the checks     a release merges on all of CI and the review, on the latest run of each check,
+                 and never on the note check that could not read the label
+  the pull       the App's, on a branch that is not a release line; one rerun and no more; never
+  request        merged over a refusal, a moved `main`, or a head it did not check
+  the release    from a green CI only; no fragment left at the tagged commit; published and Latest
+  the rehearsal  marks what a real installation holds, fails on any loss, runs this tree's CLI
+                 the way the installer does, and removes what it made
+  the workflow   the order of the jobs, who can read the App's key, and a night that says why
+"""
+
+TEST = "tests/test_main_is_released_every_night.py"
+SCRIPT = "scripts/nightly_release.py"
+MARKS = "scripts/rehearse_upgrade.py"
+REHEARSAL = "scripts/rehearse-upgrade.sh"
+WORKFLOW = ".github/workflows/nightly-release.yml"
+RELEASING = "docs/RELEASING.md"
+
+MUTATIONS = [
+    # ── the hour ────────────────────────────────────────────────────────────────────────────
+    ("THE DEFECT: both runs of a night release", SCRIPT,
+     "    return offset == dt.timedelta(hours=CRONS[schedule])\n",
+     "    return True\n"),
+
+    ("the summer line is read as the winter one", SCRIPT,
+     '    "0 1 * * *": 1,\n',
+     '    "0 1 * * *": 0,\n'),
+
+    ("the workflow starts at an hour the script does not know", WORKFLOW,
+     '    - cron: "0 1 * * *"\n',
+     '    - cron: "0 3 * * *"\n'),
+
+    # ── the plan ────────────────────────────────────────────────────────────────────────────
+    ("a night with no fragment releases", SCRIPT,
+     "        if not fragments:\n            return Plan(False,",
+     "        if False:\n            return Plan(False,"),
+
+    ("the night releases over a candidate being tried", SCRIPT,
+     "        if _CANDIDATE.match(declared):\n",
+     "        if False:\n"),
+
+    ("a release left half made is released over", SCRIPT,
+     '    if _FINAL.match(declared) and f"v{declared}" not in [tag.strip() for tag in tags]:\n',
+     "    if False:\n"),
+
+    ("the last release is the newest tag, not the highest", SCRIPT,
+     "    return max(finals) if finals else None\n",
+     "    return finals[-1] if finals else None\n"),
+
+    ("a candidate counts as a release", SCRIPT,
+     '_FINAL_TAG = re.compile(r"^v(\\d+)\\.(\\d+)\\.(\\d+)$")\n',
+     '_FINAL_TAG = re.compile(r"^v(\\d+)\\.(\\d+)\\.(\\d+)")\n'),
+
+    ("a hotfix ships the features main carries", SCRIPT,
+     "        if beyond:\n            raise Stop(",
+     "        if False:\n            raise Stop("),
+
+    ("an upgrade note passes as a fix without the fix it belongs to", SCRIPT,
+     '(found["type"] in WITH_A_FIX and found["ref"] in fixed)',
+     '(found["type"] in WITH_A_FIX)'),
+
+    ("a hotfix is numbered as a minor", SCRIPT,
+     '                    f"{last[0]}.{last[1]}.{last[2] + 1}", previous)\n',
+     '                    f"{last[0]}.{last[1] + 1}.0", previous)\n'),
+
+    ("after a release main declares the next patch, not the next minor", SCRIPT,
+     '    return f"{found.group(1)}.{int(found.group(2)) + 1}.0.dev0"\n',
+     '    return f"{found.group(1)}.{found.group(2)}.{int(found.group(3)) + 1}.dev0"\n'),
+
+    ("the version is written in one of the two files", SCRIPT,
+     "        (root / PACKAGE, r'^__version__ = \"[^\"]+\"$', f'__version__ = \"{version}\"'),\n",
+     ""),
+
+    ("a command that stops does not say why in its output", SCRIPT,
+     '        if os.environ.get("GITHUB_OUTPUT"):\n',
+     "        if False:\n"),
+
+    # ── the checks ──────────────────────────────────────────────────────────────────────────
+    ("THE DEFECT: the review alone merges a release", SCRIPT,
+     '    red = {name: run for name, run in latest.items() if run.get("conclusion") not in PASSED}\n',
+     "    red = {}\n"),
+
+    ("it is green before CI's last job exists", SCRIPT,
+     "    unfinished += [name for name in EXPECTED if name not in latest]\n",
+     ""),
+
+    ("it is green or red while a check still runs", SCRIPT,
+     '    if unfinished:\n        return Checks("waiting", tuple(unfinished))\n',
+     ""),
+
+    ("it merges without the review", SCRIPT,
+     '    if review != "success":\n        return Checks("waiting", (REVIEW,))\n',
+     ""),
+
+    ("a review that refuses is waited out instead of stopping", SCRIPT,
+     '    if review in ("failure", "error"):\n        return Checks("refused", (REVIEW,))\n',
+     ""),
+
+    ("the first run of a check is read, not the latest", SCRIPT,
+     'if held is None or (run.get("started_at") or "", run["id"]) > (',
+     'if held is None or (run.get("started_at") or "", run["id"]) < ('),
+
+    ("a check run that was set aside is read", SCRIPT,
+     '        if run["id"] in ignore:\n            continue\n',
+     ""),
+
+    # ── the pull request ────────────────────────────────────────────────────────────────────
+    ("the label goes on before the note check that cannot read it is known", SCRIPT,
+     "        while not unlabelled:\n",
+     "        while False:\n"),
+
+    ("the note check that read no label is read", SCRIPT,
+     '            runs(), api(f"repos/{repo}/commits/{head}/statuses?per_page=100"), unlabelled\n',
+     '            runs(), api(f"repos/{repo}/commits/{head}/statuses?per_page=100"), frozenset()\n'),
+
+    ("THE DEFECT: it merges though main moved under its notes", SCRIPT,
+     "        if now != base:\n",
+     "        if False:\n"),
+
+    ("a development version waits on main as a release does", SCRIPT,
+     "    if final:\n        now = api(",
+     "    if True:\n        now = api("),
+
+    ("a development version assembles the notes", SCRIPT,
+     "    if final:\n        used = len(",
+     "    if True:\n        used = len("),
+
+    ("the merge is not held to the head that was checked", SCRIPT,
+     '                 "-f", f"sha={head}", "-f", f"commit_title={title} (#{number})")\n',
+     '                 "-f", f"commit_title={title} (#{number})")\n'),
+
+    ("a failed check stops the night at once, with no rerun", SCRIPT,
+     "            if reran:\n                raise Stop(",
+     "            if True:\n                raise Stop("),
+
+    ("a check that fails again is started again for ever", SCRIPT,
+     "            if reran:\n                raise Stop(",
+     "            if False:\n                raise Stop("),
+
+    ("the failed run GitHub still lists is taken for a second failure", SCRIPT,
+     '        if seen.state == "red" and not seen.failed <= reran:\n',
+     '        if seen.state == "red":\n'),
+
+    ("the branch is a release line, which a ruleset keeps", SCRIPT,
+     '    branch = f"version/{version}"\n',
+     '    branch = f"release/{version}"\n'),
+
+    ("git does not push with the App's token", SCRIPT,
+     '        run(["gh", "auth", "setup-git"])\n',
+     ""),
+
+    ("the description closes the tracking issue at the merge", SCRIPT,
+     '    tracked = f", tracked in #{issue}" if issue else ""\n',
+     '    tracked = f", closes #{issue}" if issue else ""\n'),
+
+    ("a description longer than GitHub holds is sent", SCRIPT,
+     "    if len(whole) <= 60000:\n",
+     "    if True:\n"),
+
+    ("main moving is an ordinary failure, so nothing is tried again", SCRIPT,
+     "        return MOVED\n",
+     "        return 1\n"),
+
+    # ── the release ─────────────────────────────────────────────────────────────────────────
+    ("THE DEFECT: a release starts from a red CI", SCRIPT,
+     '            if found["conclusion"] == "success":\n                return found["url"]\n',
+     '            if True:\n                return found["url"]\n'),
+
+    ("a pull request's CI run passes for main's", SCRIPT,
+     '"--commit", sha, "--event", "push", repo=repo)',
+     '"--commit", sha, repo=repo)'),
+
+    ("the fragments are read at the checkout, not at the commit to be tagged", SCRIPT,
+     '    listed = run(["git", "ls-tree", "--name-only", sha, f"{FRAGMENTS}/"])\n',
+     '    listed = run(["git", "ls-tree", "--name-only", "HEAD", f"{FRAGMENTS}/"])\n'),
+
+    ("a release workflow that failed passes for a publication", SCRIPT,
+     '            if found["conclusion"] != "success":\n',
+     "            if False:\n"),
+
+    ("a release that is not Latest passes", SCRIPT,
+     "    if latest != tag:\n",
+     "    if False:\n"),
+
+    # ── the rehearsal: what it writes and reads back ────────────────────────────────────────
+    ("the ports are left on their defaults, so one put back is not seen", MARKS,
+     "    wanted.update(MOVED_PORTS)\n",
+     ""),
+
+    ("a credential the previous release wrote no row for is not marked", MARKS,
+     "    for key in list(rows(text)) + list(ALWAYS_MARKED):\n",
+     "    for key in list(rows(text)):\n"),
+
+    ("no row is added by hand", MARKS,
+     "    wanted[HAND_ROW[0]] = HAND_ROW[1]\n",
+     ""),
+
+    ("THE DEFECT: a value the upgrade changed passes", MARKS,
+     "        elif now[key] != value:\n",
+     "        elif False:\n"),
+
+    ("a pin that did not move passes", MARKS,
+     "    if now.get(PIN) != version:\n",
+     "    if False:\n"),
+
+    ("a file already pinned to the new version passes", MARKS,
+     "    if was.get(PIN) == version:\n",
+     "    if False:\n"),
+
+    ("a port Compose does not publish passes", MARKS,
+     "            if port not in serving:\n",
+     "            if False:\n"),
+
+    ("quotes alone are a value lost", MARKS,
+     "        return value[1:-1]\n",
+     "        return value\n"),
+
+    ("the comparison never fails the rehearsal", MARKS,
+     "    return 1 if found else 0\n",
+     "    return 0\n"),
+
+    # ── the rehearsal: the script ───────────────────────────────────────────────────────────
+    ("the new CLI is built from wherever the script is run", REHEARSAL,
+     'docker build --quiet -f "$ROOT/docker/cli.Dockerfile"',
+     'docker build --quiet -f "docker/cli.Dockerfile"'),
+
+    ("the upgrade is run without --force", REHEARSAL,
+     'init_as_the_installer_does "$ROOT/install.sh" "$rehearsal_to" 1 )',
+     'init_as_the_installer_does "$ROOT/install.sh" "$rehearsal_to" 0 )'),
+
+    ("the previous release's CLI is run under the new version", REHEARSAL,
+     'init_as_the_installer_does "$rehearsal_scratch/previous/install.sh" "$rehearsal_from" 0\n',
+     'init_as_the_installer_does "$rehearsal_scratch/previous/install.sh" "$rehearsal_to" 0\n'),
+
+    ("the rehearsal leaves its images and its directory behind", REHEARSAL,
+     "trap cleanup EXIT\n",
+     ""),
+
+    ("a version something published is rehearsed, and its image removed", REHEARSAL,
+     'if docker image inspect "$rehearsal_new_cli" >/dev/null 2>&1; then\n',
+     "if false; then\n"),
+
+    ("an installer that does not match its release is run", REHEARSAL,
+     "    || stop \"the installer of $rehearsal_from does not match its release's SHA256SUMS\"\n",
+     "    || true\n"),
+
+    ("a rehearsal that found a loss passes", REHEARSAL,
+     'exit "$rehearsal_result"\n',
+     "exit 0\n"),
+
+    ("a CLI that was given is removed like one that was built", REHEARSAL,
+     '    say "given: $rehearsal_cli"\n',
+     '    say "given: $rehearsal_cli"\n    rehearsal_built=1\n'),
+
+    # ── the workflow ────────────────────────────────────────────────────────────────────────
+    ("a step that pipes a failed command into tee passes", WORKFLOW,
+     "    shell: bash\n",
+     "    shell: sh\n"),
+
+    ("a second run cancels a release half made", WORKFLOW,
+     "  cancel-in-progress: false\n",
+     "  cancel-in-progress: true\n"),
+
+    ("THE DEFECT: the tag does not wait for the rehearsal", WORKFLOW,
+     "    needs: [plan, version, rehearse]\n",
+     "    needs: [plan, version]\n"),
+
+    ("the rehearsal job can read the App's key", WORKFLOW,
+     "    name: the upgrade rehearsal\n    needs: [plan, version]\n",
+     "    name: the upgrade rehearsal\n    needs: [plan, version]\n    environment: release\n"),
+
+    ("the second try runs whether main moved or not", WORKFLOW,
+     "        name: once more, because main moved while the first was checked\n"
+     "        if: steps.first.outputs.moved == 'true'\n",
+     "        name: once more, because main moved while the first was checked\n"),
+
+    ("a commit that still holds a fragment is tagged", WORKFLOW,
+     '        run: python scripts/nightly_release.py left "$SHA"\n',
+     "        run: true\n"),
+
+    ("the tag is pushed with the workflow's own token, which starts no release", WORKFLOW,
+     "          GH_TOKEN: ${{ steps.app.outputs.token }}\n"
+     "          AUTHOR: ${{ steps.app.outputs.app-slug }}\n"
+     "        run: |\n          gh auth setup-git\n",
+     "          GH_TOKEN: ${{ github.token }}\n"
+     "          AUTHOR: ${{ steps.app.outputs.app-slug }}\n"
+     "        run: |\n          gh auth setup-git\n"),
+
+    ("the checkout of the tag job keeps a token in the repository's configuration", WORKFLOW,
+     "          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n",
+     "          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: true\n"),
+
+    ("the publication is not waited for", WORKFLOW,
+     '        run: python3 scripts/nightly_release.py published "$TAG"\n',
+     "        run: true\n"),
+
+    ("a night that could not start tells nobody", WORKFLOW,
+     "    if: failure()\n",
+     "    if: false\n"),
+
+    ("a fork's schedule releases too", WORKFLOW,
+     "    if: github.repository == 'BeeverForge/beeverforge-oss'\n",
+     ""),
+
+    # ── the installer and the docs ──────────────────────────────────────────────────────────
+    ("the installer no longer ends with the line the rehearsal cuts", "install.sh",
+     'main "$@"\n',
+     'main "$@"\nexit 0\n'),
+
+    ("the page still says the night is made by hand", RELEASING,
+     "**The nightly release runs by itself**",
+     "**The nightly release is made by hand**"),
+]

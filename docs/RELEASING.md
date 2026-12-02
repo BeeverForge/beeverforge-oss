@@ -27,14 +27,16 @@ BeeverForge is a beta (0.x). What `main` carries reaches the people who install 
 - **A candidate (`-rc.N`) is optional**, at the release manager's call: for a change worth trying on
   a real installation before everybody gets it.
 
-**The nightly release is meant to run by itself**, from a scheduled workflow (#879). Until that
-workflow exists, a release manager makes it by hand at the end of the day, with the agent. The steps
-are [Making a release](#making-a-release).
+**The nightly release runs by itself**, from `.github/workflows/nightly-release.yml`, at 02:00 in
+Lisbon (`Europe/Lisbon`), summer and winter: [The night, by itself](#the-night-by-itself). Nobody
+gives it a go: its checks stand in for one. It takes the steps of
+[Making a release](#making-a-release), which are also the steps of a release made by hand.
 
-When a release is made by hand, every step that cannot be undone (a branch, a tag, a merge, a
-publication, a setting) waits for the release manager's explicit **go**. Every result is written in
-the release's **tracking issue** (`Release x.y.z`), so anybody can see where the release stands and
-pick it up from there.
+When a release is made by hand (a candidate, a hotfix that needs a release branch, a night the
+workflow could not finish), every step that cannot be undone (a branch, a tag, a merge, a
+publication, a setting) waits for the release manager's explicit **go**. By hand or by the
+workflow, every result is written in the release's **tracking issue** (`Release x.y.z`), so anybody
+can see where the release stands and pick it up from there.
 
 ### The words this page uses
 
@@ -57,7 +59,8 @@ pick it up from there.
 
 | role | who, today | what they decide or do |
 |---|---|---|
-| may tag (release manager) | the `release-managers` team (@hcristia, @guilhermelfranco, @robertocsp, @hermesfelipe) and the repository admins | make the nightly release while it is made by hand, decide a hotfix, cut a release branch when one is needed, tag, and give every go. Whoever tags a release is its release manager. The rulesets `release tag creation` and `release branch creation` let only the team and the admin role create a `v*` tag or a `release/*` branch ([One-time setup](#one-time-setup-done-once-per-repository-by-an-admin)) |
+| may tag (release manager) | the `release-managers` team (@hcristia, @guilhermelfranco, @robertocsp, @hermesfelipe) and the repository admins | start a hotfix, decide a candidate, finish a release the nightly workflow could not, cut a release branch when one is needed, tag, and give every go. Whoever tags a release is its release manager. The rulesets `release tag creation` and `release branch creation` let only the team and the admin role create a `v*` tag or a `release/*` branch ([One-time setup](#one-time-setup-done-once-per-repository-by-an-admin)) |
+| the nightly workflow | `.github/workflows/nightly-release.yml`, writing as the release App | makes the nightly release, and a hotfix from `main` when a maintainer starts it, with no go: it opens the two version pull requests, merges them through `main`'s checks, and pushes the tag. The release App is the one actor besides the team and the admin role that `release tag creation` lets through |
 | reviewer | @hermesfelipe | reviews every pull request, the version and backport pull requests included |
 | release agent | `release-manager` | checks, prepares the pull requests, runs the rehearsals, previews and assembles the notes. It never tags, publishes, merges or changes a setting without the release manager's explicit go |
 
@@ -180,10 +183,57 @@ standard library only:
 6. **Only a maintainer who may tag creates a tag or a release branch**, and only on a commit whose
    CI is green.
 
+## The night, by itself
+
+`.github/workflows/nightly-release.yml` starts every night at 02:00 in Lisbon. GitHub's cron runs
+in UTC, so the workflow starts at 01:00 and at 02:00 UTC, and `scripts/nightly_release.py due` lets
+through the one run that is 02:00 in Lisbon that night. A maintainer starts the same workflow by
+hand, from Actions → nightly release → Run workflow, on `main`: `minor` is tonight's release now,
+and `patch` is [a hotfix](#a-hotfix).
+
+What a run does, each step being the one [Making a release](#making-a-release) describes:
+
+1. **It plans.**
+   - No fragment in `changes/`: the run ends green and says so. A candidate being tried: it waits
+     for the final.
+   - Otherwise the version is the next minor of the last final tag, or its next patch for `patch`.
+   - `main`'s CI has to be green on the commit the release starts from.
+2. **The version pull request**, from `version/x.y.z` to `main`, as the release App: the version
+   line, `docs/reference/openapi.json`, the assembled notes, the label `no-release-note`. It merges
+   when every check of its head passed and the review passed, and never otherwise:
+   - a check that fails is started again once, and a second failure stops the release;
+   - the review refusing it stops the release;
+   - `main` moving while it is checked stops the merge. The branch is built again from `main`,
+     once, so the notes carry what merged meanwhile.
+3. **The commit to be tagged**: no fragment left in `changes/`, then the upgrade rehearsal, with
+   the CLI built from that commit.
+4. **The tag**, pushed by the release App. `release.yml` publishes it as it does a tag made by
+   hand; the run waits for it and checks that the release is Latest.
+5. **`main` declares the next development version**, in a second pull request of the App, and the
+   tracking issue is closed.
+
+**What it leaves to a person:**
+- The site's installer (step 4 of [The tag](#4-the-tag)), until
+  BeeverForge/beeverforge-website#45.
+- The end-to-end journey (#21, #35), a candidate, and a patch on a release branch.
+
+**It does not lock `main`.** A pull request that merges after the version pull request is not in
+the release. One that merged beside it with a fragment stops the tag (step 3).
+
+**A night that cannot release says why in an issue**, and takes no further step:
+- before the release has a tracking issue (a red CI on `main`, a release left half made, a hotfix
+  `main` cannot carry), in the issue `The nightly release did not start`, one comment a night;
+- after that, in the tracking issue, which then stays open.
+
+A release that stopped after its version pull request merged leaves `main` declaring a final
+version that has no tag. The next night does not release over it: finish that release by hand from
+[step 3](#3-verifying-the-commit-to-be-tagged), or revert the version pull request.
+
 ## Making a release
 
-These are the steps of every release made by hand: the nightly minor until its workflow exists
-(#879), a hotfix from `main`, and a candidate.
+These are the steps of every release. The nightly workflow takes them by itself
+([The night, by itself](#the-night-by-itself)). A release manager takes them by hand for a
+candidate, and for a night or a hotfix the workflow could not finish.
 
 ### 1. Before the version pull request
 
@@ -264,7 +314,10 @@ tracking issue.
   - for a release from `main`, the last final release;
   - for a patch on a release branch, that line's last release (`0.5.3` is rehearsed from `0.5.2`).
 
-  The steps:
+  `sh scripts/rehearse-upgrade.sh --from v<previous> --to vx.y.z` runs it, from a checkout of the
+  commit to be tagged. It builds that commit's CLI itself, or takes `:main`'s by its digest with
+  `--cli-image`, and `--report <file>` writes the result as the tracking issue carries it. Its
+  steps:
   1. In a scratch directory, write an `.env.compose` with the previous release's published CLI
      (`install.sh --version <previous> --no-run`).
   2. Fill in marker credentials, a moved port and a row added by hand.
@@ -417,8 +470,9 @@ it is merged:
 
 1. **Merge the fix on `main`**, with its fragment, like any pull request.
 2. **From `main`, when `main` carries nothing but fixes since the last release:**
-   [Making a release](#making-a-release), steps 1 to 4, with `x.y.(z+1)`. "Nothing but fixes" reads
-   the fragments in `changes/`:
+   [Making a release](#making-a-release), steps 1 to 4, with `x.y.(z+1)`. Actions → nightly release
+   → Run workflow, with `patch`, takes those steps by itself, and refuses when `main` carries more
+   than fixes. "Nothing but fixes" reads the fragments in `changes/`:
    - every one is a `fix` or a `security`;
    - or it is an `upgrade` or a `limitation` with the issue number of one of those, since that line
      belongs to the fix.
@@ -511,13 +565,24 @@ release manager decides so.
   release branch could never be cut. The ruleset forbids creation, and lets exactly two actors
   through: the `release-managers` team and the repository admin role.
 - **Two tag rulesets on `v*`:**
-  - `release tag creation` forbids creating a tag, and lets the same two actors through: the
-    `release-managers` team and the admin role.
+  - `release tag creation` forbids creating a tag, and lets three actors through: the
+    `release-managers` team, the admin role, and the release App.
   - `release tags are frozen` forbids updating and deleting one, with no bypass at all, so a
     published release is frozen for admins too.
 
   Those bypass lists are the whole of who may tag or cut a release branch. They change only by a
-  maintainer's decision recorded in an issue, as the nightly workflow's will be (#879).
+  maintainer's decision recorded in an issue, as the release App's is (#879).
+- **The release App**, which the nightly workflow writes as. A pull request or a tag made with a
+  workflow's own token starts no workflow, so neither the version pull request's checks nor
+  `release.yml` would run.
+  - A GitHub App of the organisation, private, installed on this repository only. Its
+    permissions: `contents: write`, `pull requests: write`, `actions: write` (to start a failed
+    check again), and `checks` and `commit statuses` read.
+  - Its id is the variable `RELEASE_APP_ID` and its private key the secret
+    `RELEASE_APP_PRIVATE_KEY`, both of the **environment `release`**. That environment is deployed
+    from `main` only, so a workflow on another branch cannot read the key.
+  - It is a bypass actor of `release tag creation` and of no other ruleset. Its pull requests
+    merge under `main`'s rules like anybody's, and it cannot move or delete a tag.
 - **The labels** `backport-x.y`, one per release branch that exists (`backport-0.1`,
   `backport-0.2`), and
   `no-release-note`, which exempts a pull request from the release-note check.
@@ -528,7 +593,8 @@ release manager decides so.
 
 ## The release tracking issue
 
-Opened for every release made by hand (the nightly minor, a hotfix, a candidate), `Release x.y.z`:
+Opened for every release, `Release x.y.z`. The nightly workflow opens its own and writes each
+step's result as a comment. A release made by hand carries this list:
 
 ```markdown
 - [ ] Notes previewed from the fragments; every merged pull request carries one or `no-release-note`
