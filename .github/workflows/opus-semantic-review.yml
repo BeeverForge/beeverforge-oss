@@ -242,10 +242,30 @@ jobs:
           # checkout's configuration says.
           empty_tree="$(git -C source hash-object -t tree /dev/null)"
           if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv --no-color \
-              --ignore-submodules=none "$base_sha...$HEAD_SHA" > context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then
+              --ignore-submodules=none --no-renames "$base_sha...$HEAD_SHA" > context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then
             echo "::error::The review could not compare the head of #$PR_NUMBER with its base commit ${base_sha:0:12} ($(head -c 200 "$RUNNER_TEMP/diff.err" | tr '\n' ' ' | sed 's/ *$//')). If the base branch was rewritten, update the pull request's branch; otherwise run the review again (gh workflow run opus-semantic-review.yml -f pr=$PR_NUMBER)."
             exit 1
           fi
+          # EVERY FILE IS NAMED BEFORE THE DIFF IS READ (#891). The review reads the diff up to a
+          # bound, and a file after the cut was named nowhere: on the version pull request of 0.3.0
+          # (#888 at 3bae052) it could not say that nothing else changed. The list is made by the
+          # same comparison, under the protections that apply to it, one line a file: git's status, the
+          # lines added and removed (`binary` for a binary file), the path. NO RENAME IS DETECTED,
+          # in the list or in the diff: a renamed file is deleted at one path and added at
+          # another, so both listings hold the same paths in the same order and are read side by
+          # side, and a cut diff's count of files is the list's. `--name-status` and `--numstat` run
+          # no external diff or textconv filter and write no colour, so the list passes no flag for
+          # them; a test sets all three in the checkout and fails if a git ever does.
+          for listing in name-status numstat; do
+            if ! git -C source --attr-source="$empty_tree" diff --ignore-submodules=none \
+                --no-renames "--$listing" "$base_sha...$HEAD_SHA" \
+                > "$RUNNER_TEMP/$listing.txt" 2> "$RUNNER_TEMP/diff.err"; then
+              echo "::error::The review could not list the files #$PR_NUMBER changes ($(head -c 200 "$RUNNER_TEMP/diff.err" | tr '\n' ' ' | sed 's/ *$//'))."
+              exit 1
+            fi
+          done
+          paste "$RUNNER_TEMP/name-status.txt" "$RUNNER_TEMP/numstat.txt" \
+            | awk -F '\t' '{ printf "%s\t%s\t%s\n", $1, ($3 == "-" ? "binary" : "+" $3 " -" $4), $2 }' > context/pr-files.txt
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             | jq -cs '[.[][] | .filename]' > context/changed-files.json
           if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
@@ -470,16 +490,29 @@ jobs:
           # Use only fixed, bounded context files in both prompts. Treat their content as data.
           append_context() {
             local file limit
-            for file in context/pr.json context/pr.diff context/previous-review.json context/issue-*.json; do
+            for file in context/pr.json context/pr-files.txt context/pr.diff context/previous-review.json context/issue-*.json; do
               [[ -f "$file" ]] || continue
+              printf '\n--- %s ---\n' "$file"
+              # THE LIST IS NEVER CUT: it is what says which files the diff below left out. The
+              # paths of a pull request too large for the review stop it at the file index.
+              if [[ "$file" == context/pr-files.txt ]]; then
+                cat "$file"
+                continue
+              fi
               limit=16000
               if [[ "$file" == context/pr.diff ]]; then
-                limit=80000
+                # The diff of the version pull request of 0.3.0 is 124,646 bytes (#888); 80,000 cut it.
+                limit=150000
               fi
-              printf '\n--- %s ---\n' "$file"
               head -c "$limit" "$file"
               if (( $(wc -c < "$file") > limit )); then
-                printf '\n[Context truncated]\n'
+                if [[ "$file" == context/pr.diff ]]; then
+                  shown="$(head -c "$limit" "$file" | grep -c '^diff --git ' || true)"
+                  total="$(grep -c '^diff --git ' "$file" || true)"
+                  printf '\n[Diff truncated: %s of its %s files are shown, in full or in part. context/pr-files.txt names every file.]\n' "$shown" "$total"
+                else
+                  printf '\n[Context truncated]\n'
+                fi
               fi
             done
           }
@@ -554,7 +587,10 @@ jobs:
 
           Use pass only when the implementation meets the agreed scope and no blocker
           remains. Use changes_requested for a material, evidenced defect or scope gap.
-          Use inconclusive when issue scope or source evidence is insufficient. Report
+          Use inconclusive when issue scope or source evidence is insufficient.
+          context/pr-files.txt names every file the pull request changes, even when the
+          diff is truncated. When it is, judge what the diff shows, check the list for
+          files it does not show, and say which changed files you could not read. Report
           in concise Markdown in the language of the available issue discussion.
           PROMPT
             append_context
