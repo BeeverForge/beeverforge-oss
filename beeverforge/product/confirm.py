@@ -101,6 +101,7 @@ _SAID = {
 
 
 def _said(lang) -> dict:
+    # the conversation's language, resolved by its variant in `_pick` (#491): `pt` reads pt-BR
     from beeverforge.product.voice import _pick
 
     return _pick(_SAID, lang)

@@ -641,7 +641,7 @@ NARRATION: dict[str, dict[str, str]] = {
     "gather.answered": {
         "en": "Thank you, {who} — recorded in the product's context ({where}); picking the card "
               "up again.",
-        "pt-BR": "Obrigada, {who} — registado no contexto do produto ({where}); volto a pegar "
+        "pt-BR": "Obrigada, {who} — registrado no contexto do produto ({where}); volto a pegar "
                  "no cartão."},
     "gather.on-card-only": {
         "en": "Thank you, {who} — the answer stays on this card only ({why}); picking the card "
