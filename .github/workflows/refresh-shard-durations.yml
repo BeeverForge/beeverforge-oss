@@ -20,6 +20,11 @@
 # warning naming the branch marks the run in the Actions list. The run stays green: a changed
 # table is the expected outcome. Open the pull request from that link, then add the label
 # `no-release-note`. It is the maintainer's pull request, so `ci` runs on it like on any other.
+#
+# A RE-RUN OF A RUN THAT HANDED OFF FAILS AT ITS PUSH. The run id names the branch and a re-run
+# keeps the id, so the branch is already on the remote and the re-run's commit is another one.
+# Measured with the step run twice against one bare remote: `! [rejected] … (fetch first)`, exit
+# 1. Nothing is lost: open the pull request from the first attempt's summary, or start a new run.
 name: refresh-shard-durations
 on:
   workflow_dispatch:
