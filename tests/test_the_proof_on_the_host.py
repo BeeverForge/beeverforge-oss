@@ -15,7 +15,7 @@ WHAT IS PROVEN HERE:
   · the proofs are recorded where this operator can write, and an explicit path still wins;
   · the harness remedy names PATH rather than a mount that does not exist here;
   · the harness is ASKED ONE REAL QUESTION, because on this box the credential is a login that no
-    variable reveals — and an isolating box is never asked, because there the variable is it.
+    variable reveals (a box that runs an image is asked too since #740 — see its own test file).
 """
 
 from __future__ import annotations
@@ -222,32 +222,8 @@ def test_a_harness_that_answers_is_RECORDED_as_having_answered():
     assert answer.ok and "READY" in answer.message
 
 
-def test_an_ISOLATING_box_is_never_asked():
-    """There the variable IS the credential, the station above it already proves it arrives, and
-    an agent call is the most expensive thing this platform can do. A proof that spent tokens on
-    every container would be a worse trade than the one it fixes."""
-    from beeverforge.box_prove import Probes, prove
-
-    def _explode():
-        raise AssertionError("a container proof spent an agent call")
-
-    base = dict(
-        resolve_digest=lambda img: "sha256:" + "a" * 64,
-        image_platform=lambda img: ("linux", "arm64", "glibc"),
-        toolbox_stamp=lambda: {"variant": "linux-arm64-glibc", "harnesses": ["claude"]},
-        contract=lambda img: {},
-        run_in_box=lambda cmd: (0, ""),
-        harness_reachable=lambda: (True, "200"),
-        setup_commands=list,
-        validate_commands=lambda: {"test": "true"},
-        harness_name=lambda: "claude",
-        harness_answers=_explode,
-    )
-
-    proof = prove("myapp", "an-image", Probes(**base))
-
-    assert proof.ok, [f.message for f in proof.findings if not f.ok]
-    assert not any(f.check == "harness answer" for f in proof.findings)
+# RETIRED 2026-12-01: #740 asks on every box — see
+# tests/test_740_box_prove_asks_the_harness_in_an_image_box.py
 
 
 def test_a_harness_with_no_read_only_primitive_is_a_GAP_not_a_failure():
@@ -350,7 +326,12 @@ def test_the_question_is_asked_INSIDE_the_box_the_proof_prepared():
     source = inspect.getsource(box_prove.box_probes)
     asked = source[source.index("def _answers"):]
 
-    assert "sandbox=box" in asked and "workspace=workspace" in asked
+    # RE-PINNED 2026-12-02 (#740): the harness is handed the proof's box with the question's own
+    # wall on it (`_OneQuestionBox(box, …)`), so the line reads `sandbox=walled`. The same claim
+    # is held by running it: `tests/test_740_box_prove_asks_the_harness_in_an_image_box.py`,
+    # `test_the_question_is_run_in_the_box_the_proof_built_and_its_cost_is_recorded`.
+    assert "walled = _OneQuestionBox(box, " in asked
+    assert "sandbox=walled" in asked and "workspace=workspace" in asked
     assert "build_executor(project)" in asked, (
         "the proof asks some other harness than the one that will write this project's code")
 

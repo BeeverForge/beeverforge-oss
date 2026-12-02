@@ -32,6 +32,7 @@ from __future__ import annotations
 import logging
 import threading
 
+from beeverforge.language import variant
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.ops")
@@ -166,12 +167,13 @@ def title_for(project: str, cause: str) -> str:
 
 def title_on(project, cause: str) -> str:
     """The title the impediment is FILED under: in the project's language on the person's own
-    board (#671), the identity (`title_for`) on a factory board of its own."""
+    board (#671), the identity (`title_for`) on a factory board of its own. The language is
+    resolved by its variant (#491): a `pt` project's title was the English one."""
     name = getattr(project, "name", "?")
     if not _the_persons_own_board(project):
         return title_for(name, cause)
-    lang = (getattr(project, "language", None) or "").strip()
-    said = _TITLES_SAID.get(cause, {}).get(lang)
+    by_language = _TITLES_SAID.get(cause, {})
+    said = by_language.get(variant.serving(by_language, getattr(project, "language", None)))
     return f"[beeverforge] {name}: {said}" if said else title_for(name, cause)
 
 
