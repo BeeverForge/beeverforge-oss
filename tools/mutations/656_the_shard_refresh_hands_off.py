@@ -7,10 +7,10 @@ The claims, each a row:
   1. no job of the refresh may write pull requests, and no step opens, approves or merges one,
      by `gh` or by an action;
   2. the hand-off job writes contents only, and runs no code from the tree;
-  3. the hand-off step, run in a scratch clone, pushes `refresh-shard-durations/<run id>` holding
-     the rebuilt table, writes the compare link and the label to the step summary, raises one
-     warning naming the branch, and stays green; when main already holds the table it pushes
-     nothing and links nothing.
+  3. the hand-off step, run in a scratch clone whose git names nobody, says who commits, pushes
+     `refresh-shard-durations/<run id>` holding the rebuilt table, writes the compare link and the
+     label to the step summary, raises one warning naming the branch, and stays green; when main
+     already holds the table it pushes nothing and links nothing.
 
 The rows on the workflow's schedule, its other permissions, its shell expressions and the rebuild's
 diff stay in ci_runs_every_test_exactly_once.py, re-pinned there for #656.
@@ -65,6 +65,8 @@ MUTATIONS = [
      NO_CODE),
 
     # 3. what the hand-off step does, run
+    ("the hand-off commits without naming who commits", WORKFLOW,
+     '          git config user.name "github-actions[bot]"\n', "", HANDS_OFF),
     ("the hand-off pushes no branch", WORKFLOW, PUSH, "", HANDS_OFF),
     ("the hand-off pushes to main", WORKFLOW,
      PUSH, '          git push origin "$branch:main"\n', HANDS_OFF),

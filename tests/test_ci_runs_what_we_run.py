@@ -33,7 +33,10 @@ from pathlib import Path
 
 import pytest
 
+from tests import the_git_bed
 from tests.the_tree_read_once import parsed
+
+git_bed = the_git_bed.git_bed
 
 ROOT = Path(__file__).resolve().parent.parent
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -654,17 +657,43 @@ _CONTEXT = {"${{ github.repository }}": "example-owner/example-repo"}
 _MAIN_TABLE = '{\n  "tests/test_a.py": 1.0\n}\n'
 _REBUILT_TABLE = '{\n  "tests/test_a.py": 2.5,\n  "tests/test_b.py": 0.5\n}\n'
 _RUN_ID = "4242"
+#: git's configuration in the hand-off's run. It names nobody, as the runner's does, and git may
+#: not guess a name from the machine (`user.useConfigOnly`), so a step that commits must say who it
+#: is whichever machine runs this test. git's automatic maintenance is off, as in every repository
+#: of this suite (#592, `tests/conftest.py`).
+_THE_RUNNERS_GIT = ("[user]\n\tuseConfigOnly = true\n"
+                    "[maintenance]\n\tauto = false\n"
+                    "[gc]\n\tauto = 0\n"
+                    "[receive]\n\tautogc = false\n")
 
 
-def _run_hand_off(tmp_path: Path, rebuilt: str) -> tuple[subprocess.CompletedProcess[str], Path, str]:
+def _a_checkout_of_main(where: Path, _env: pytest.MonkeyPatch) -> None:
+    """The bed's shape for the hand-off: `seed`, where a `main` that holds `_MAIN_TABLE` was
+    written; `origin.git`, a bare remote whose one branch is that `main`; and `tree`, the clone of
+    it that the job's checkout leaves the step."""
+    where.mkdir()
+    seed, remote, tree = where / "seed", where / "origin.git", where / "tree"
+    the_git_bed._card_repository(seed, the_git_bed.WORK)
+    (seed / "tests").mkdir()
+    the_git_bed._card_commit(seed, "tests/shard_durations.json", _MAIN_TABLE,
+                             "main holds the table")
+    subprocess.run(["git", "clone", "-q", "--bare", "--single-branch", "--branch", "main",
+                    str(seed), str(remote)], check=True, capture_output=True)
+    subprocess.run(["git", "clone", "-q", str(remote), str(tree)], check=True, capture_output=True)
+
+
+def _run_hand_off(tmp_path: Path, bed: the_git_bed.Bed, rebuilt: str
+                  ) -> tuple[subprocess.CompletedProcess[str], Path, str]:
     """The hand-off step's own shell, run as the runner runs it, in a clone of a `main` that holds
     `_MAIN_TABLE`, with `rebuilt` as the artifact the rebuild job uploaded. Returns the run, the
     bare remote it pushes to, and what it wrote to the step summary."""
     _name, job, step = _hand_off(_workflow(REFRESH))
     runner = tmp_path / "runner"
     runner.mkdir()
+    config = runner / "gitconfig"
+    config.write_text(_THE_RUNNERS_GIT, encoding="utf-8")
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_CONFIG_GLOBAL": os.devnull, "GITHUB_RUN_ID": _RUN_ID, "RUNNER_TEMP": str(runner),
+           "GIT_CONFIG_GLOBAL": str(config), "GITHUB_RUN_ID": _RUN_ID, "RUNNER_TEMP": str(runner),
            "GITHUB_STEP_SUMMARY": str(runner / "summary.md"),
            "GITHUB_OUTPUT": str(runner / "output"),
            "GITHUB_REPOSITORY": _CONTEXT["${{ github.repository }}"]}
@@ -672,20 +701,9 @@ def _run_hand_off(tmp_path: Path, rebuilt: str) -> tuple[subprocess.CompletedPro
         assert value in _CONTEXT, f"the hand-off reads {key}={value}, which this test does not hand"
         env[key] = _CONTEXT[value]
 
-    def git(*argv: str, cwd: Path) -> str:
-        return subprocess.run(["git", *argv], cwd=cwd, env=env, check=True, capture_output=True,
-                              text=True).stdout
-
-    remote, tree = tmp_path / "origin.git", tmp_path / "tree"
-    git("init", "-q", "--bare", "-b", "main", str(remote), cwd=tmp_path)
-    git("init", "-q", "-b", "main", str(tree), cwd=tmp_path)
-    (tree / "tests").mkdir()
-    (tree / "tests" / "shard_durations.json").write_text(_MAIN_TABLE, encoding="utf-8")
-    git("add", "-A", cwd=tree)
-    git("-c", "user.name=main", "-c", "user.email=main@example.invalid", "commit", "-q", "-m",
-        "main", cwd=tree)
-    git("remote", "add", "origin", str(remote), cwd=tree)
-    git("push", "-q", "origin", "main", cwd=tree)
+    scene = bed.copy("a-checkout-of-a-main-that-holds-the-shard-table", tmp_path / "scene",
+                     _a_checkout_of_main)
+    remote, tree = scene / "origin.git", scene / "tree"
 
     download = next(step for step in job["steps"]
                     if str(step.get("uses", "")).startswith("actions/download-artifact@"))
@@ -710,8 +728,9 @@ def _branches(remote: Path) -> list[str]:
     return _in_remote(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
 
 
-def test_the_hand_off_pushes_the_branch_and_links_the_form_that_opens_its_pull_request(tmp_path):
-    ran, remote, summary = _run_hand_off(tmp_path, _REBUILT_TABLE)
+def test_the_hand_off_pushes_the_branch_and_links_the_form_that_opens_its_pull_request(
+        tmp_path, git_bed):
+    ran, remote, summary = _run_hand_off(tmp_path, git_bed, _REBUILT_TABLE)
     branch = f"refresh-shard-durations/{_RUN_ID}"
 
     # green: a changed table is the outcome the run exists for, not a failure
@@ -728,8 +747,8 @@ def test_the_hand_off_pushes_the_branch_and_links_the_form_that_opens_its_pull_r
     assert len(warnings) == 1 and branch in warnings[0], ran.stdout
 
 
-def test_the_hand_off_pushes_nothing_when_main_already_holds_the_table(tmp_path):
-    ran, remote, summary = _run_hand_off(tmp_path, _MAIN_TABLE)
+def test_the_hand_off_pushes_nothing_when_main_already_holds_the_table(tmp_path, git_bed):
+    ran, remote, summary = _run_hand_off(tmp_path, git_bed, _MAIN_TABLE)
 
     assert ran.returncode == 0, (ran.stdout, ran.stderr)
     assert _branches(remote) == ["main"], _branches(remote)
