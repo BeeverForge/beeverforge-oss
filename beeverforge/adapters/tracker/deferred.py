@@ -38,11 +38,12 @@ THE RULES OF THE QUEUE
   - Never backwards (ADR-0055 D5): before an entry is applied, `superseded(entry)` is asked; a
     reason it gives drops the entry, logged `BEEVERFORGE_QUEUED_EFFECT_SUPERSEDED`. The factory
     answers it from the card's record (`factory._a_newer_move`): a move recorded after the entry
-    was queued decided where the card is now, and supersedes a state, the ADD of a label, and an
-    assignee set that does not know the assignees it replaces. A comment, the REMOVAL of a label
-    and an assignee set that knows them are no move backwards, and no move supersedes them: a
-    parked job's hand-back and the removal of its working label are queued before the park is
-    recorded. An assignee set that knows the assignees it replaces is dropped when the ticket's
+    was queued decided where the card is now, and supersedes a state, the ADD of a label, an
+    assignee set that assigns the platform itself (a pickup's claim), and an assignee set that
+    does not know the assignees it replaces. A comment, the REMOVAL of a label and a hand-back
+    that knows them are no move backwards, and no move supersedes them: a parked job's
+    hand-back and the removal of its working label are queued before the park is recorded. An
+    assignee set that knows the assignees it replaces is dropped when the ticket's
     are no longer those: a person changed them meanwhile. The set this tracker had queued for
     the ticket before counts as the platform's own: another tracker of the project may have
     applied it since.
@@ -51,6 +52,7 @@ THE RULES OF THE QUEUE
     rate limit goes back with the new reset; any other failure drops it, logged — a retry that
     cannot succeed must not wait forever (guideline 8). A claim older than `CLAIM_EXPIRES` is a
     runner that stopped while applying it: the entry is dropped, logged, never applied again.
+    A claim's age counts from the moment it was made, not from the start of its flush.
 
 THE LOCK IS HELD FOR THE FILE, NEVER FOR THE FORGE (review of #708 at 48ff615). Every runner of a
 project shares one file, so each read or change of it takes an exclusive lock on a sidecar
@@ -415,7 +417,11 @@ class DeferringTracker:
                 waiting.add(ticket)
                 continue
             entry["claimed"] = f"{os.getpid()}-{id(self)}"
-            entry["claimed_at"] = now
+            # WHEN IT IS CLAIMED, NOT WHEN ITS FLUSH STARTED (review of #708 at 75e069d): one
+            # flush applies many entries, each up to a minute of forge call. Stamped with the
+            # flush's start, a claim made ten minutes in was already expired for another runner,
+            # which dropped it and said it was not applied again while its owner applied it
+            entry["claimed_at"] = self._clock()
             if not self._save():  # claimed in the file before it is applied: at most once
                 entry.pop("claimed", None)
                 entry.pop("claimed_at", None)  # as the file still holds it

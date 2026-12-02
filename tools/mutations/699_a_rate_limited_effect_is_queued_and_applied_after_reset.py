@@ -13,7 +13,9 @@ own wait, and the copy. From the reviews of #708 at 1b19c23: what a newer move s
 what it does not (a label's removal, an assignee set that knows what it replaces), a repository
 written with capitals, a paused job's mark at its end, a promotion's refused mark, and an entry
 put back while its save failed. And, measured on this branch: an assignee set queued after
-another tracker applied the one this tracker had queued before. Each is killed by a named test.
+another tracker applied the one this tracker had queued before. From the semantic review at
+75e069d: a pickup's claim told from a hand-back, and the time a claim is stamped with. Each is
+killed by a named test.
 """
 
 TEST = "tests/test_a_rate_limited_effect_is_queued_and_applied_after_reset.py"
@@ -255,7 +257,8 @@ MUTATIONS = [
      "        if False:\n"),
 
     ("a rate-limited board move answers False, and the label is written instead "
-     "(test_a_rate_limited_board_move_on_the_github_row_is_queued)",
+     "(test_a_rate_limited_board_move_on_the_github_row_is_queued, and "
+     "test_the_doors_move_a_limited_board_refuses_is_a_failed_effect_and_nothing_else_is_written)",
      "beeverforge/adapters/tracker/github_project.py",
      "            if limited is not None:\n                raise limited\n",
      ""),
@@ -266,10 +269,10 @@ MUTATIONS = [
      '        if kind == "label" and payload.get("op") == "remove":\n            return ""\n',
      ""),
 
-    ("a newer move supersedes an assignee set that knows the assignees it replaces "
+    ("a newer move supersedes a hand-back that knows the assignees it replaces "
      "(test_a_parked_jobs_hand_back_and_label_removal_are_applied_after_the_park)", FACTORY,
-     '        if kind == "assignees" and payload.get("before") is not None:\n'
-     '            return ""\n',
+     '        if kind == "assignees" and not claims(payload) and payload.get("before") is not '
+     'None:\n            return ""\n',
      ""),
 
     ("no move supersedes the add of a label, so the working label reaches a card that moved "
@@ -279,8 +282,9 @@ MUTATIONS = [
 
     ("no move supersedes an assignee set, even one that cannot be judged otherwise "
      "(test_a_queued_state_is_not_applied_over_a_move_the_card_record_holds_since)", FACTORY,
-     '        if kind == "assignees" and payload.get("before") is not None:\n',
-     '        if kind == "assignees":\n'),
+     '        if kind == "assignees" and not claims(payload) and payload.get("before") is not '
+     "None:\n",
+     '        if kind == "assignees" and not claims(payload):\n'),
 
     ("the queue folds the case of a card's repository, and the card's record does not "
      "(test_a_card_of_a_repository_written_with_capitals_is_judged_by_its_own_record)", DEFERRED,
@@ -341,8 +345,8 @@ MUTATIONS = [
 
     ("the factory gives every tracker one scope, whatever repository it names "
      "(test_a_runner_leaves_the_entries_queued_for_another_repository_of_the_tracker)", FACTORY,
-     "                            scope=_tracker_scope(project), ",
-     '                            scope="", '),
+     "                            scope=_tracker_scope(project),\n",
+     '                            scope="",\n'),
 
     # -- measured on this branch: the platform's own queued claim read as a person's change --
     ("a hand-back forgets the set this tracker queued before, which another tracker applied "
@@ -362,4 +366,26 @@ MUTATIONS = [
      DEFERRED,
      "([sorted(queued)] if queued is not None else [])\n",
      "([sorted(queued)] if queued else [])\n"),
+
+    # -- the semantic review of #708 at 75e069d --
+    ("no move supersedes a pickup's claim, which carries the assignees it replaces "
+     "(test_a_claim_queued_at_the_pickup_is_not_applied_after_the_card_stopped)", FACTORY,
+     ' and not claims(payload) and payload.get("before") is not None:\n',
+     ' and payload.get("before") is not None:\n'),
+
+    ("the factory tells the rule no platform login, so no assignee set is a claim "
+     "(test_a_claim_queued_at_the_pickup_is_not_applied_after_the_card_stopped)", FACTORY,
+     'platform=bot_identity().login or ""),\n',
+     'platform=""),\n'),
+
+    ("every assignee set is a claim, so a newer move supersedes a hand-back "
+     "(test_a_hand_back_to_the_owner_is_applied_after_the_park_whoever_the_platform_is)",
+     FACTORY,
+     '        return bool(platform) and platform in (payload.get("logins") or [])\n',
+     "        return True\n"),
+
+    ("a claim is stamped with the time its flush started "
+     "(test_a_claim_made_late_in_a_long_flush_is_not_taken_for_one_its_runner_left)", DEFERRED,
+     '            entry["claimed_at"] = self._clock()\n',
+     '            entry["claimed_at"] = now\n'),
 ]
