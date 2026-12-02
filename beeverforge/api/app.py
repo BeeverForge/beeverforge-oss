@@ -77,8 +77,11 @@ def _load_environment() -> None:
 
     The `.env` read here again may still carry an OpenFactory 0.7 deployment's names, so they are
     carried over to their new names after it, as the command line's entry does (#264).
+
+    Only the working directory's own `.env` is read, never one above the installed package or the
+    working directory: a bare `load_dotenv()` walked up from the package's directory (#738).
     """
-    load_dotenv()
+    load_dotenv(Path.cwd() / ".env")
     former_names.warn(former_names.carry_over())
 
 # NO KEY IS WRITTEN TO DISK AT IMPORT (#742). This block copied an App key delivered as content
