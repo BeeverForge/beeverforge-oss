@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 
 # the private regexes on purpose: reader and writers must share the ONE pattern object (see the
 # note on `_STATUS_RE` in corpus.py) — a copy here is how the two drifted the first time
@@ -313,7 +313,8 @@ def render_requirement(
 
 
 def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
-    """One git call, AUTHORED AS THE BOT.
+    """One git call, AUTHORED AS THE BOT. One that reaches a URL carrying the platform's
+    credential (a clone, a push) asks no credential helper (#744).
 
     THE IDENTITY IS CARRIED, NEVER ASSUMED. This module ran `git commit` on the ambient config,
     which is a bet that whoever built the worker image happened to run `git config --global
@@ -332,7 +333,8 @@ def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
     bot = bot_identity()
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
     p = subprocess.run(["git", *ident, *args], cwd=cwd, capture_output=True, text=True,
-                       timeout=_GIT_TIMEOUT, check=False)
+                       timeout=_GIT_TIMEOUT, check=False,
+                       env=gitcredential.forge_env(gitcredential.reached(args)))
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 

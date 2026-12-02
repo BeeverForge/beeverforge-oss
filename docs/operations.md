@@ -276,6 +276,39 @@ This is the first slice of #143. The core's local git calls (`add`, `commit`, `r
 and the shell-string git commands the core sends into the box are later slices of #143 and
 are not pinned yet.
 
+### Which git calls ask no credential helper
+
+A git call the core makes on the host with the deployment's own forge credential runs with
+git's credential helper list cleared (`credential.helper` set to empty, appended through
+`GIT_CONFIG_COUNT`, built in `beeverforge/gitcredential.py`). These calls are:
+
+- the repository cache's `ls-remote`, `clone` and `fetch`, and every git process of the sparse
+  cache, including the blob fetches a partial clone makes later;
+- the worktree box's and the container box's fetches from the forge URL (the base, a resumed or
+  reviewed branch, and the rebase);
+- every other clone, probe, fetch and push made with a forge token: the product role's writes to
+  the context repository (requirements, decisions, facts, distillates, documents, capabilities,
+  imports), the knowledge pipeline's fetch and publish, the onboarding's context and manifest
+  proposals, the context declaration and seeding, the tech lead's checkouts, the boxed job's
+  clone, and the preview's head probe, clones and fetches. A push to an `origin` that one of these
+  clones wrote down carries the same credential, so it is treated the same way.
+
+A call is treated this way when its URL carries any user part, not only `user:token`:
+`https://<user>:<token>@…`, as both the GitHub and the Azure DevOps forge hand it to git, and a
+user name alone (`https://<token>@…`, `ssh://git@…`) too, since a token can be passed as the user
+name and a name cannot be told from a token. A URL with no user part, such as a
+`forge: local` path, keeps the machine's configuration. A module that builds its own environment
+for git keeps every entry of it; the empty helper is appended after the entries it counts.
+
+A helper set in the machine's system or user git config (macOS's Command Line Tools set
+`osxkeychain`) is then never asked to store, return or erase the deployment's token, so the token
+does not reach the operator's keychain and no helper can hand git a credential the deployment did
+not choose. A `credential.helper` a deployment sets itself through `GIT_CONFIG_COUNT` is
+overridden on these calls too; its other entries are kept.
+
+The push to the person's own `origin` (no forge URL) keeps the person's helper, since that is
+their own credential. The push with the forge URL reads no system or user config at all.
+
 ### PR posture (merge policy)
 
 Default `merge_policy: human` — the bot opens the PR, posts the reviewer's verdict

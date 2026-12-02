@@ -236,6 +236,10 @@ tracking issue.
    Actions → installer → Run workflow (it also runs every hour). Then check that
    `curl -fsSL https://beeverforge.com/install.sh | sha256sum` equals the `install.sh` line of the
    release's `SHA256SUMS`.
+   Until that workflow exists (BeeverForge/beeverforge-website#45), open a pull request in
+   `beeverforge-website` that replaces its `install.sh` with this release's asset, checked with
+   `sha256sum -c` against `SHA256SUMS`, as BeeverForge/beeverforge-website#44 did for 0.2.0; its
+   merge deploys the site, and the check above applies.
 5. **`main` goes back to a development version** in a pull request (see [Versions](#versions)),
    merged right after the tag.
 6. **Close the tracking issue.** A milestone, where one is used, only groups work: its due date is
