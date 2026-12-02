@@ -1273,3 +1273,33 @@ def test_a_claim_made_late_in_a_long_flush_is_not_taken_for_one_its_runner_left(
     assert [c[2] for c in forge.applied] == ["first", "second"]
     assert waiting == [1], "a claim still being applied was dropped as its runner's leftover"
     assert not any("BEEVERFORGE_QUEUED_EFFECT_DROPPED" in r.getMessage() for r in caplog.records)
+
+
+def test_the_doors_move_a_limited_board_refuses_is_a_failed_effect_and_nothing_else_is_written(
+        monkeypatch):
+    """Every caller of the GitHub row's `set_state` outside the job's queue: the promotion (its
+    own test above) and the card's door, whose executor records what an effect raised and whose
+    hourly sweep applies it again."""
+    from beeverforge.lifecycle import executor, record
+    from beeverforge.lifecycle.ports import Ports
+    from beeverforge.lifecycle.table import Column
+
+    tracker, accepted = _a_github_row_whose_board_move_is_limited(monkeypatch)
+    ports = Ports(SimpleNamespace(name="acme"), tracker=tracker, board=tracker.board, columns={})
+    row = record.Row(card="1", seq=1, event_id="e1", event="delivered", by="the workflow")
+    done = executor.apply(ports, row, (Column("done"),))  # never raises
+    assert [outcome.split(":")[0] for _, outcome in done] == [executor.FAILED]
+    assert "rate limit" in done[0][1]
+    assert accepted == []  # neither the state's label nor the close: the sweep applies all of it
+
+
+def test_a_close_stands_when_the_board_refuses_to_move_the_closed_card(monkeypatch, caplog):
+    """The third caller of the GitHub board's move outside the job's queue (`_off_the_queue`):
+    the issue is closed, and the column that did not follow is said by name."""
+    tracker, accepted = _a_github_row_whose_board_move_is_limited(monkeypatch)
+    with caplog.at_level(logging.ERROR):
+        tracker.close_ticket("#1", "", delivered=True)  # never raises
+    assert [argv[1:3] for argv in accepted] == [["issue", "close"]]
+    not_moved = [r.getMessage() for r in caplog.records
+                 if "BEEVERFORGE_CLOSED_CARD_NOT_MOVED" in r.getMessage()]
+    assert len(not_moved) == 1 and "rate limit" in not_moved[0]
