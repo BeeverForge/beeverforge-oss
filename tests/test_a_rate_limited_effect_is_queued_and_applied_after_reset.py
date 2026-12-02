@@ -1303,3 +1303,27 @@ def test_a_close_stands_when_the_board_refuses_to_move_the_closed_card(monkeypat
     not_moved = [r.getMessage() for r in caplog.records
                  if "BEEVERFORGE_CLOSED_CARD_NOT_MOVED" in r.getMessage()]
     assert len(not_moved) == 1 and "rate limit" in not_moved[0]
+
+
+def test_a_claim_is_one_for_a_drain_that_does_not_know_the_platforms_login(
+        tmp_path, monkeypatch, caplog):
+    """The runner that queues a claim knows whom the platform assigns; the process that drains
+    the file later (the worker's hourly round, a job of another shell) may not."""
+    from beeverforge import factory
+
+    monkeypatch.setenv("BEEVERFORGE_BOT_LOGIN", "bot")
+    forge = _Forge()
+    runner = _a_card_runner(tmp_path, monkeypatch, forge)
+    runner.tracker._clock = _Clock(now=100.0)
+    forge.current["#1"] = ["owner"]
+    assert runner.tracker.assignees("#1") == ["owner"]
+    runner.tracker.set_assignees("#1", ["bot"])  # the claim meets the limit
+    _a_card_record(monkeypatch, {"1": [("stopped", 500.0)]})  # a person stopped the job after
+    forge.limited = False
+    monkeypatch.delenv("BEEVERFORGE_BOT_LOGIN")  # the draining process was told no login
+    with caplog.at_level(logging.WARNING):
+        applied = factory.drain_queued_effects(runner.project, tracker_for=lambda p: forge,
+                                               clock=lambda: RESET)
+    assert (applied, forge.applied) == (0, []), "the platform was assigned to a stopped card"
+    assert sum("BEEVERFORGE_QUEUED_EFFECT_SUPERSEDED" in r.getMessage()
+               for r in caplog.records) == 1
