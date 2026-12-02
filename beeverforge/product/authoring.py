@@ -186,13 +186,19 @@ class WriteResult:
                 f"unknown refusal {self.refusal!r} — one of {sorted(REFUSALS)}, or empty")
 
 
-def next_number(corpus: Corpus) -> int:
-    """One past the highest number ever used — INCLUDING superseded ones.
+def next_number(corpus: Corpus, retired=()) -> int:
+    """One past the highest number ever used — INCLUDING superseded ones, and every `retired` one.
 
     Reusing a retired number would silently re-point every citation of the old requirement at a new
     and unrelated one, which is the sort of corruption nobody notices until a decision is argued
-    from the wrong document."""
-    return max((r.number for r in corpus.requirements), default=0) + 1
+    from the wrong document.
+
+    THE CORPUS ALONE IS NOT EVERY NUMBER EVER USED (#490): a file removed from the context
+    repository leaves the corpus, and with the highest one gone its number was minted again for a
+    different requirement. `retired` is what else remembers a number — the cards citing it, the
+    ledger's loops, the repository's history (`product.retired`) — gathered by the module
+    (`ProductModule.next_requirement_number`)."""
+    return max((*(r.number for r in corpus.requirements), *retired), default=0) + 1
 
 
 def slugify(title: str, *, limit: int = 48) -> str:
