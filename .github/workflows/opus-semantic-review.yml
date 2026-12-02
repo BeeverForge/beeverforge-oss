@@ -222,8 +222,10 @@ jobs:
           # above 300 files, and `gh pr diff` refuses a diff that holds a terminal escape
           # sequence: either one left a pull request with "Review unavailable" (#661 at fbeb832,
           # #849 at bf8ad7b, both on 2026-12-01). What is compared is what GitHub compares, the
-          # pinned head with its merge base on the pull request's base commit: on 2026-12-02 the
-          # two counted the same files for each of the 308 pull requests this repository had.
+          # pinned head with its merge base on the pull request's base commit. On 2026-12-02 the
+          # diff made this way was GitHub's own, line for line, for each of the 308 pull requests
+          # this repository had, but for two things: git abbreviates the object ids of the
+          # `index` lines, and it adds to a hunk's `@@` line the line it names the hunk by.
           #
           # THE BASE IS A COMMIT ID AND NOTHING ELSE. A name would be read as whatever this
           # checkout calls by it, and a word that starts with a dash as an option of git's.
