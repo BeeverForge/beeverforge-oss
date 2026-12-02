@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TypedDict
 
 log = logging.getLogger(__name__)
 
@@ -43,11 +44,24 @@ def no_concepts_said(project_name: str, repos: list[str]) -> str:
     return f"{', '.join(repos)} {verb} no concepts published: {backfill_remedy(project_name)}"
 
 
-def _source(repo: str, home: Path | None) -> dict:
+class SourceRead(TypedDict):
+    """One declared source as the role reads it — the contract the refresh, doctor and the page
+    share. `bundle` is whether its front door is present; `bundle_at` and `concepts_at` are ISO
+    dates or None; `why` says what could not be read, "" when everything could."""
+
+    repo: str
+    bundle: bool
+    bundle_at: str | None
+    concepts: int
+    concepts_at: str | None
+    why: str
+
+
+def _source(repo: str, home: Path | None) -> SourceRead:
     """One declared source as the role reads it."""
     from beeverforge.knowledge import okf
 
-    out = {"repo": repo, "bundle": home is not None, "bundle_at": None, "concepts": 0,
+    out: SourceRead = {"repo": repo, "bundle": home is not None, "bundle_at": None, "concepts": 0,
            "concepts_at": None, "why": ""}
     if home is None:
         return out
@@ -78,12 +92,17 @@ def _declared(docs_root: Path) -> tuple[list[str], str]:
                          if found.error else "")
 
 
-def sources_read(docs_root: Path) -> list[dict]:
+def sources_read(docs_root: Path) -> list[SourceRead]:
     """Every declared source: whether it has a bundle, the bundle's date, its concept count and
     the latest concept's date, and why when something could not be read. Never raises."""
+    repos, _why = _declared(docs_root)
+    return _sources_of(docs_root, repos)
+
+
+def _sources_of(docs_root: Path, repos: list[str]) -> list[SourceRead]:
+    """`repos` as the role reads them in the checkout at `docs_root`. Never raises."""
     from beeverforge.product.sight import bundles_of
 
-    repos, _why = _declared(docs_root)
     try:
         homes = bundles_of(Path(docs_root), repos)
     except Exception as exc:  # a failed read is a why, never a raise
@@ -93,9 +112,14 @@ def sources_read(docs_root: Path) -> list[dict]:
     return [_source(repo, homes.get(repo)) for repo in repos]
 
 
+def lacking_concepts(sources: list[SourceRead]) -> list[str]:
+    """Those of `sources` with no bundle, or a bundle that holds no concept."""
+    return [s["repo"] for s in sources if not s["bundle"] or not s["concepts"]]
+
+
 def missing_concepts(docs_root: Path) -> list[str]:
     """The declared sources with no bundle, or a bundle that holds no concept."""
-    return [s["repo"] for s in sources_read(docs_root) if not s["bundle"] or not s["concepts"]]
+    return lacking_concepts(sources_read(docs_root))
 
 
 def _documents(project) -> dict:
@@ -123,8 +147,8 @@ def what_the_role_reads(project, docs_root: Path | str | None) -> dict:
                 "bundle": {"at": None, "missing": [], "why": NO_CHECKOUT},
                 "concepts": {"count": None, "at": None, "why": NO_CHECKOUT},
                 "sources": []}
-    _repos, declared_why = _declared(Path(docs_root))
-    sources = sources_read(Path(docs_root))
+    repos, declared_why = _declared(Path(docs_root))
+    sources = _sources_of(Path(docs_root), repos)
     whys = [declared_why] if declared_why else []
     whys += [f"{s['repo']}: {s['why']}" for s in sources if s["why"]]
     return {"documents": documents,

@@ -58,6 +58,7 @@ from beeverforge import namespace
 
 if TYPE_CHECKING:
     from beeverforge.adapters.agent.base import DocumentFit
+    from beeverforge.product.readable import SourceRead
 
 log = logging.getLogger("beeverforge.doctor")
 
@@ -2658,6 +2659,12 @@ def _resolve_link(project):
     for a project with no `product:` section — the overwhelmingly common case — so the diagnostic
     does not clone a documentation repository to discover there isn't one.
     """
+    return _product_context(project).link
+
+
+def _product_context(project):
+    """`load_product_context` for `project`, called the way the product role calls it — the one
+    place `_resolve_link` and the `knowledge_bundle` line resolve the context."""
     from beeverforge.product.loader import load_product_context
 
     # Minted only when there is something to authenticate FOR. `load_product_context` short
@@ -2665,12 +2672,10 @@ def _resolve_link(project):
     # order to learn there is no documentation repository — in the diagnostic somebody runs
     # BECAUSE their machine is not working. Erring the other way (minting when unsure) costs one
     # call; erring toward None would break the checkout, so the condition matches the callee's.
-    cfg = getattr(project, "product", None)
-    enabled = cfg is not None and getattr(cfg, "enabled", True)
     claim = getattr(load_manifest_quietly(project), "docs_repo", None)
     return load_product_context(
-        project, token=_forge_credential() if enabled else None, source_claim=claim
-    ).link
+        project, token=_forge_credential() if _a_product(project) else None, source_claim=claim
+    )
 
 
 def _forge_credential() -> str | None:
@@ -3776,11 +3781,7 @@ def _knowledge_bundle_probe(project) -> Callable[[], tuple[bool, str, str]] | No
 def _context_checkout(project) -> pathlib.Path | None:
     """The product's context checkout, resolved the way `_resolve_link` resolves it — or None when
     there is none here or the link is not active (the `product_link` line says why)."""
-    from beeverforge.product.loader import load_product_context
-
-    claim = getattr(load_manifest_quietly(project), "docs_repo", None)
-    ctx = load_product_context(project, token=_forge_credential() if _a_product(project) else None,
-                               source_claim=claim)
+    ctx = _product_context(project)
     return pathlib.Path(ctx.docs_path) if ctx.link.active and ctx.docs_path else None
 
 
@@ -3803,13 +3804,22 @@ def knowledge_bundle_line(project) -> tuple[bool, str, str]:
     sources = readable.sources_read(docs)
     if not sources:
         return True, NOT_APPLICABLE + "the product declares no source in its `sources:`", ""
-    missing = [s["repo"] for s in sources if not s["bundle"] or not s["concepts"]]
+    missing = readable.lacking_concepts(sources)
     if missing:
         verb = "has" if len(missing) == 1 else "have"
         return (False, f"{', '.join(missing)} {verb} no knowledge bundle (or no concepts) the "
                        f"product role can read", readable.backfill_remedy(project.name))
-    return True, "; ".join(f"{s['repo']}: bundle of {s['bundle_at'] or 'an unknown date'}, "
-                           f"{s['concepts']} concept(s)" for s in sources), ""
+    return True, "; ".join(_bundle_said(s) for s in sources), ""
+
+
+def _bundle_said(source: SourceRead) -> str:
+    """One source's part of the green `knowledge_bundle` line: its bundle's date and concept count,
+    and — when its manifest could not be read — that, with why, never only "an unknown date"."""
+    said = (f"{source['repo']}: bundle of {source['bundle_at'] or 'an unknown date'}, "
+            f"{source['concepts']} concept(s)")
+    if source["why"]:
+        said += f" (its manifest could not be read: {source['why']})"
+    return said
 
 
 def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:

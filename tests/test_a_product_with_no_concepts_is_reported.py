@@ -226,6 +226,21 @@ def test_the_doctor_line_is_green_naming_the_bundle_date_and_concepts(tmp_path: 
     assert remedy == ""
 
 
+def test_the_doctor_line_says_an_unreadable_bundle_manifest_as_such(tmp_path: Path, monkeypatch):
+    from beeverforge.doctor import knowledge_bundle_line
+    from beeverforge.knowledge.okf import OKF_MANIFEST_FILE
+
+    root = _docs_root(tmp_path, "acme/web")
+    home = _bundle(root, "acme/web")
+    (home / OKF_MANIFEST_FILE).write_bytes(b"\xff\xfe: [not yaml")
+    project = _linked(monkeypatch, root)
+
+    ok, message, _remedy = knowledge_bundle_line(project)
+
+    assert ok is True, message
+    assert "could not be read" in message, message
+
+
 def test_diagnose_reports_the_knowledge_bundle_line():
     from beeverforge.doctor import diagnose
     from tests.pinned_probes import a_fully_pinned_probe_set

@@ -8,6 +8,7 @@ file would go red too (or stay green over a different claim):
 
   - R1, R2: the map refresh and the asked product refresh say nothing of a source with no concepts.
   - D1, D2, D3: doctor's line is never red, `diagnose` drops it, `probes_for` never wires it.
+  - D4: doctor's green line says an unreadable bundle manifest only as "an unknown date".
   - S1: `product_status` stops answering what the role can read.
   - B1: the remedy stops naming the backfill.
   - U1: an unreadable bundle manifest is said as "none", with no why.
@@ -45,6 +46,11 @@ MUTATIONS = [
      '    if missing:\n        verb = "has" if len(missing) == 1 else "have"\n',
      '    if False:\n        verb = "has" if len(missing) == 1 else "have"\n',
      f"{NEW}::test_the_doctor_line_is_red_for_a_source_with_no_bundle_and_names_the_backfill"),
+
+    ("D4: doctor's green line drops why a bundle manifest could not be read", DOCTOR,
+     '    if source["why"]:\n        said += ',
+     '    if False:\n        said += ',
+     f"{NEW}::test_the_doctor_line_says_an_unreadable_bundle_manifest_as_such"),
 
     ("D2: `diagnose` drops the knowledge_bundle line", DOCTOR,
      "    line = probes.knowledge_bundle\n    if line is None:\n        return []\n",
