@@ -178,6 +178,21 @@ class WriteResult:
     #: an older worker's dict, which never carried the key, decodes to. Always `""` when `ok`.
     refusal: str = NOT_REFUSED
 
+    #: A BREAKDOWN'S FRONT, SAID IN ONE SUMMARY (#487). `front` is the front's whole title, set on
+    #: every result `file_issues` answers; `because`, for a front not filed, is the short cause in
+    #: the person's language; `waiting_on`, for a front filed in the Backlog, is the whole title
+    #: of the front not filed that it builds on; `question` and `proposed` are the open question a
+    #: refusal asks, and the answer the review proposes for it. All `""` elsewhere, so a row an
+    #: older worker wrote decodes unchanged and is said as before. `waiting_at` is the 1-based
+    #: position, among the breakdown's results, of the front `waiting_on` names — `0` for none —
+    #: so two fronts of one title are never mixed up in the summary.
+    front: str = ""
+    because: str = ""
+    waiting_on: str = ""
+    waiting_at: int = 0
+    question: str = ""
+    proposed: str = ""
+
     def __post_init__(self) -> None:
         # the same shape as `actions.base.refused`'s check: a word outside the vocabulary is a
         # typo at a refusal site, and would otherwise travel as a failure nobody can trace
@@ -186,13 +201,19 @@ class WriteResult:
                 f"unknown refusal {self.refusal!r} — one of {sorted(REFUSALS)}, or empty")
 
 
-def next_number(corpus: Corpus) -> int:
-    """One past the highest number ever used — INCLUDING superseded ones.
+def next_number(corpus: Corpus, retired=()) -> int:
+    """One past the highest number ever used — INCLUDING superseded ones, and every `retired` one.
 
     Reusing a retired number would silently re-point every citation of the old requirement at a new
     and unrelated one, which is the sort of corruption nobody notices until a decision is argued
-    from the wrong document."""
-    return max((r.number for r in corpus.requirements), default=0) + 1
+    from the wrong document.
+
+    THE CORPUS ALONE IS NOT EVERY NUMBER EVER USED (#490): a file removed from the context
+    repository leaves the corpus, and with the highest one gone its number was minted again for a
+    different requirement. `retired` is what else remembers a number — the cards citing it, the
+    ledger's loops, the repository's history (`product.retired`) — gathered by the module
+    (`ProductModule.next_requirement_number`)."""
+    return max((*(r.number for r in corpus.requirements), *retired), default=0) + 1
 
 
 def slugify(title: str, *, limit: int = 48) -> str:
@@ -1347,6 +1368,32 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
         "decision belongs in the document first.",
     ]
     return "\n".join(parts)
+
+
+def waiting_section(waiting_on: str) -> str:
+    """The section a card of a breakdown ends with when it builds on a front of the same
+    requirement that was not filed (#487) — `""` when it waits on none. Filed in the Backlog, never
+    queued by the breakdown, it says on its face what it waits on, named whole, so nobody starts it
+    on a foundation that is not there."""
+    title = " ".join((waiting_on or "").split())
+    if not title:
+        return ""
+    return (f"\n\n## Waiting on\n\nThis card builds on “{title}”, a part of the same requirement "
+            f"that is not filed yet. Do not start it before that one is.")
+
+
+#: The title a card's `waiting_section` names, read back from the card's body (#487). It ends at
+#: the closing quote BEFORE the sentence that follows it, so a title that itself carries ” is read
+#: whole; `waiting_section` writes the title on one line.
+_WAITING_ON = re.compile(r"^## Waiting on[ \t]*\n+This card builds on “([^\n]+?)”, a part of ",
+                         re.MULTILINE)
+
+
+def waiting_on_in(body: str) -> str:
+    """The whole title of the front a card says it waits on (`waiting_section`) — `""` for a card
+    that waits on none (#487)."""
+    found = _WAITING_ON.search(body or "")
+    return " ".join(found.group(1).split()) if found else ""
 
 
 #: How much of a proposal's diff the sweep reads to see which files it touches. A diff longer than

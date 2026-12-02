@@ -1381,25 +1381,41 @@ def allowed(requirements_dir: str) -> list[str]:
     return [requirements_dir.strip("/") or "requirements", *FACTS, f"{IMPORTED_FOLDER}/"]
 
 
-def first_number(root: Path, requirements_dir: str, branches: list[tuple[int, str]]) -> int:
+def first_number(root: Path, requirements_dir: str, branches: list[tuple[int, str]],
+                 floor: int = 0) -> int:
     """The first number this import mints: past everything the checkout ever numbered and every
-    proposal branch not yet landed — `authoring.first_free`, the one formula."""
+    proposal branch not yet landed — `authoring.first_free`, the one formula — and never below
+    `floor`, the one a proposal mints from (`ProductModule.next_requirement_number`): a requirement
+    removed from the checkout keeps its number retired (#490)."""
     from beeverforge.product.authoring import _next_in, first_free
 
-    return first_free(_next_in(root, requirements_dir), [n for n, _ in branches])
+    return first_free(max(_next_in(root, requirements_dir), int(floor)), [n for n, _ in branches])
+
+
+@dataclass(frozen=True)
+class Agreed:
+    """The plan a person said yes to, as the landing checks it: its `token` (`Plan.token`), and
+    the `floor` its numbers were minted from (`ProductModule.next_requirement_number`) — the
+    landing re-plans from that same floor, so the same base gives the same plan (#490)."""
+
+    token: str = ""
+    floor: int = 0
 
 
 def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
                 requirements_dir: str = "requirements", base: str = "main", by: str = "",
-                origin: str = "", token: str = "", language: str | None = None,
+                origin: str = "", agreed: Agreed = Agreed(), language: str | None = None,
                 today: str | None = None) -> Imported:
     """Plan `brought` against the base as it is NOW, and land it: ONE commit, pushed ONCE.
 
     Runs under the product's semaphore (`ProductModule.import_requirements`), so the clone is the
-    latest base and the numbers it mints nobody else is minting. `token` is the plan a person said
-    yes to: when the plan made here is another one, nothing is written and the new plan is handed
-    back. A push the context repository refuses is said, and never retried — the next attempt is a
-    new plan from a new base, and its person's new yes."""
+    latest base and the numbers it mints nobody else is minting. `agreed.token` is the plan a person
+    said yes to: when the plan made here is another one, nothing is written and the new plan is
+    handed back. A push the context repository refuses is said, and never retried — the next
+    attempt is a new plan from a new base, and its person's new yes.
+
+    `agreed.floor` is the lowest number it may mint (`first_number`): what the product retired,
+    which a fresh clone of the base alone cannot see (#490)."""
     import shutil
     from datetime import UTC, datetime
 
@@ -1413,6 +1429,7 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
     )
     from beeverforge.product.voice import import_said
 
+    token, floor = agreed.token, agreed.floor
     now = datetime.now(UTC)
     day = today or now.date().isoformat()
     ident = import_id(brought, day)
@@ -1438,7 +1455,7 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
                             detail=import_said("already", language=language, origin=origin,
                                                id=ident))
         the_plan = plan(brought, root=tmp, requirements_dir=requirements_dir,
-                        first=first_number(tmp, requirements_dir, branches), ident=ident,
+                        first=first_number(tmp, requirements_dir, branches, floor), ident=ident,
                         origin=origin)
         if token and token != the_plan.token:
             return Imported(ok=False, refusal=NOT_WAITING, moved=True, plan=the_plan,
@@ -1513,6 +1530,7 @@ def _failure_values(done: Landed) -> dict[str, str]:
 
 
 __all__ = [
+    "Agreed",
     "BESIDE",
     "CHANGE",
     "DECISION",

@@ -122,6 +122,8 @@ GREEN_ANSWERS: dict[str, Any] = {
                                        "project names no credential of its own", ""),
     # No knowledge source switched on (ADR-0052 D15) — what a deployment that says nothing runs.
     "knowledge_source": lambda: (True, "no knowledge source is switched on", ""),
+    # Every declared source has a bundle with concepts the product role reads (#493).
+    "knowledge_bundle": lambda: (True, "acme/web: bundle of 2026-11-20, 3 concept(s)", ""),
     # A deployment whose jobs run in a local box: no launcher is handed anything (#903). A test
     # about a remote box or a stored secret names it.
     "launcher_credentials": lambda: (True, "this deployment's jobs run in the `worktree` box, "

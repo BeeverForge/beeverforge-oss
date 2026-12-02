@@ -2627,11 +2627,19 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
     from beeverforge.product import refresh as knowledge
 
     refreshed = await asyncio.to_thread(knowledge.state, proj)
+    # WHAT THE ROLE CAN READ (#493): its documents, and each declared source's bundle and concepts,
+    # each with its date or None — a product with no concepts is seen on its page, not discovered
+    # when the role answers "no knowledge bundle yet". A context with no checkout here is said.
+    from beeverforge.product import readable
+
+    can_read = await asyncio.to_thread(readable.what_the_role_reads, proj,
+                                       getattr(ctx, "docs_path", None))
     return done(corpus_state(available=bool(available), requirements=len(requirements),
                              promises=len(promises), language=getattr(proj, "language", None)),
                 project=proj.name, available=bool(available),
                 requirements=len(requirements), accepted=len(promises),
                 knowledge=refreshed,
+                readable=can_read,
                 # THE OPERATOR'S LINE IS NOT LOST — it travels for a surface whose reader has a
                 # checkout, and a client-safe sentence that discarded the diagnosis would trade
                 # one bad outcome for nobody able to fix the thing.
@@ -2680,6 +2688,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     # is accepted with NO work filed — and the page's confirm dialog says which of the two things
     # a click will do from this field alone. A page that guessed from `status == "observed"` would
     # agree today and drift the day the rule learns something the status does not say.
+    findings = await asyncio.to_thread(_corpus_findings, module, corpus, proj.name)
     rows = [{"number": r.number, "title": r.title, "status": r.status, "slug": r.slug,
              "asked_by": r.asked_by, "date": r.date, "path": r.path,
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
@@ -2692,8 +2701,20 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
                 # THE CORPUS'S OWN COMPLAINTS travel with it. A requirement that contradicts
                 # another is a thing the person reading this list is the one who can settle.
                 findings=[{"level": f.level, "message": f.message, "path": getattr(f, "path", "")}
-                          for f in corpus.findings],
+                          for f in findings],
                 measured_on=_measured_on(by))
+
+
+def _corpus_findings(module, corpus, name: str) -> list:
+    """What the requirements list warns a person of: the corpus's own findings and a requirement
+    removed while delivered cards cite it (#490, `ProductModule.corpus_findings`) — the removal
+    happens in the context repository, and this list is where a person sees it. A board that
+    cannot be read costs that warning only, and the log says so; the corpus's own still show."""
+    try:
+        return list(module.corpus_findings())
+    except Exception:  # the list stands without this warning, and the log says why
+        log.warning("the removed requirements of %s could not be read", name, exc_info=True)
+        return list(corpus.findings)
 
 
 #: How long one ingestion started from a row may read before it answers — inside a request a

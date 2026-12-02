@@ -149,11 +149,10 @@ MUTATIONS = [
     ("the approvers are not named where they may confirm for the reporter", ENGINE,
      "    if not theirs and not may_act(project, user):\n",
      "    if False:\n"),
+    # re-pinned by #490: which loop is a requirement's is one rule, `followup.a_requirements_loop`
     ("a requirement's defect cites no promise", ENGINE,
-     "    violates = (int(owed) if owed.isdigit() and not ctx.get(\"defect\") "
-     "and not ctx.get(\"ticket\")\n",
-     "    violates = (None if owed.isdigit() and not ctx.get(\"defect\") "
-     "and not ctx.get(\"ticket\")\n"),
+     "    violates = int(loop.subject) if a_requirements_loop(loop) else None\n",
+     "    violates = None\n"),
     ("the requester's own yes is refused like a stranger's", CONFIRM,
      '    if _their_delivery_did_not_work(entry, user):\n        return ""\n',
      '    if False:\n        return ""\n'),

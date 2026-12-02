@@ -39,10 +39,11 @@ MUTATIONS = [
     ("a front a closed carrier carries is filed again", MODULE,
      "            known_open = known_open | {t.number for t in carrying or []}",
      "            known_open = known_open"),
+    # RE-PINNED (#490): the check reads the requirement's file too
     ("a card that already executes the requirement is told so again", MODULE,
-     "                getattr(self, \"_board_tickets\", None) or [], requirement.number)}:\n"
+     "                path=getattr(requirement, \"path\", \"\"))}:\n"
      "            return claimed\n",
-     "                getattr(self, \"_board_tickets\", None) or [], requirement.number)}:\n"
+     "                path=getattr(requirement, \"path\", \"\"))}:\n"
      "            pass\n"),
     ("the prompt carries no card", ROLE,
      "            + carried\n            + \"## Source repositories for this product\\n\"",

@@ -50,6 +50,7 @@ from tests.test_knowledge_pipeline import (
     _context_repo,
     _git,
     _patch_activity,
+    _word,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -368,7 +369,7 @@ def test_the_merge_time_refresh_re_authors_and_publishes(tmp_path, monkeypatch):
     context = _context_repo(tmp_path, with_docs=True)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     inp = KnowledgeRefreshInput(project="p", issue="1")
-    assert acts._do_refresh_knowledge(inp) == "published"        # the map, as before
+    assert _word(acts._do_refresh_knowledge(inp)) == "published"        # the map, as before
     _seed_concepts(context, work, tmp_path)
     rewrite = json.dumps({
         "type": "policy", "title": "Decision rules", "what_it_does": "Decides by doubling.",
@@ -410,7 +411,7 @@ def test_a_broken_concept_alone_is_reason_to_publish(tmp_path, monkeypatch):
     context = _context_repo(tmp_path, with_docs=True)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     inp = KnowledgeRefreshInput(project="p", issue="1")
-    assert acts._do_refresh_knowledge(inp) == "published"
+    assert _word(acts._do_refresh_knowledge(inp)) == "published"
     clone = tmp_path / "ctx-clone"
     subprocess.run(["git", "clone", "-q", str(context), str(clone)], check=True)
     wrong = Concept(type="policy", title="Decision rules", status="draft",

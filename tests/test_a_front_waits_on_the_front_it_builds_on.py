@@ -1,5 +1,5 @@
-"""A front that builds on one the breakdown did not file is held, and said with the front it waits on
-(#576).
+"""A front is filed after the fronts it builds on (#576), and one that builds on a front the
+breakdown did not file is filed waiting on it (#487).
 
 The run (#564's): requirement 66 broke into three fronts. The review refused the first, the
 per-version storage, so its card was not filed. The second was filed anyway, as #1000010, its first
@@ -8,17 +8,16 @@ pre-flight parked it a move later: "REQ-0066 per-version persistence doesn't exi
 decomposition had no way to say what a front builds on, and filing none to ask.
 
 Now the decomposition says it (`IssueDraft.builds_on`, by position in its own list), and
-`file_issues` files a front after the ones it builds on — and not at all when one of them was not
-filed, saying both in one sentence. These run the real `file_issues` and `_file_one`, with a
-tracker, a review and a decomposition of the test's own.
+`file_issues` files a front after the ones it builds on. #576 held a front whose base was not
+filed; #487 reverses that decision — held, the work was lost from the board — and files it in the
+Backlog, waiting on its base, which the breakdown never queues. These run the real `file_issues`
+and `_file_one`, with a tracker, a review and a decomposition of the test's own.
 """
 
 from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
-
-import pytest
 
 from beeverforge.product import confirm
 from beeverforge.product.role import IssueDraft
@@ -80,14 +79,17 @@ def _breakdown(tmp_path, monkeypatch, fronts, *, refused=()):
     return results, tracker, confirm._breakdown_reply(results, 66, "", "pt-BR")
 
 
-def test_TODAYS_RUN_a_front_on_a_refused_one_is_held_and_both_are_named(tmp_path, monkeypatch):
+def test_TODAYS_RUN_a_front_on_a_refused_one_is_filed_waiting_and_both_are_named(tmp_path,
+                                                                                monkeypatch):
+    """#487 reverses #576's hold: the front on a refused one is filed, waiting on it."""
     results, tracker, reply = _breakdown(
         tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1)], refused={STORAGE})
 
-    assert tracker.created == [], "a front was filed on a foundation nobody filed"
-    assert [r.ok for r in results] == [False, False]
-    assert f"“{STORAGE}” não foi aberta, então segurei “{HISTORY}”" in results[1].detail
-    assert STORAGE in reply and HISTORY in reply, reply
+    assert tracker.created == [HISTORY]
+    assert [r.ok for r in results] == [False, True]
+    assert results[1].waiting_on == STORAGE
+    assert f"Não registrei: '{STORAGE}'" in reply and f"Esperando por ela: '{HISTORY}'" in reply, (
+        reply)
 
 
 def test_a_front_on_one_that_landed_is_filed_as_today(tmp_path, monkeypatch):
@@ -100,15 +102,43 @@ def test_a_front_on_one_that_landed_is_filed_as_today(tmp_path, monkeypatch):
 
 def test_the_others_still_go_ahead_and_the_reply_names_every_front_not_opened(tmp_path,
                                                                              monkeypatch):
-    """The reply said the FIRST failure alone; the held front went unnamed behind it."""
+    """The reply said the FIRST failure alone; the front on it went unnamed behind it. #576 held
+    that front; it is filed waiting now, and named as waiting on the refused one (#487)."""
     results, tracker, reply = _breakdown(
         tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT)],
         refused={STORAGE})
 
+    assert tracker.created == [HISTORY, EXPORT]
+    assert reply.startswith("2 de 3 registrados."), reply
+    assert f"Não registrei: '{STORAGE}', porque o critério cita" in reply, reply
+    assert f"Esperando por ela: '{HISTORY}'." in reply, reply
+
+
+def test_every_front_the_review_refuses_is_named_in_the_summary(tmp_path, monkeypatch):
+    """Two fronts not filed, neither on the other: each has its own "not filed" (#487)."""
+    results, tracker, reply = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY), _front(EXPORT)],
+        refused={STORAGE, HISTORY})
+
     assert tracker.created == [EXPORT]
-    assert "2 não deu para registrar" in reply
-    assert f"“{STORAGE}” não passou na revisão automática" in reply
-    assert f"segurei “{HISTORY}”" in reply
+    assert reply.startswith("1 de 3 registrados."), reply
+    assert f"Não registrei: '{STORAGE}', porque o critério cita" in reply, reply
+    assert f"Não registrei: '{HISTORY}', porque o critério cita" in reply, reply
+
+
+def test_a_row_with_no_front_names_every_front_not_opened_as_before():
+    """A row an older worker wrote carries no front (#487): it is said as before, every front not
+    opened in its own sentence, whether another landed or none did."""
+    from beeverforge.product.authoring import WriteResult
+
+    refused = [WriteResult(ok=False, detail=f"“{STORAGE}” não passou."),
+               WriteResult(ok=False, detail=f"“{HISTORY}” não passou.")]
+
+    some = confirm._breakdown_reply([*refused, WriteResult(ok=True, ref="#1")], 66, "", "pt-BR")
+    none = confirm._breakdown_reply(refused, 66, "", "pt-BR")
+
+    for reply in (some, none):
+        assert STORAGE in reply and HISTORY in reply, reply
 
 
 def test_a_front_listed_before_the_one_it_builds_on_is_filed_after_it(tmp_path, monkeypatch):
@@ -120,13 +150,35 @@ def test_a_front_listed_before_the_one_it_builds_on_is_filed_after_it(tmp_path, 
     assert [r.ref for r in results] == ["#1000002", "#1000001"]
 
 
-def test_a_hold_carries_down_the_chain_naming_the_front_each_one_waits_on(tmp_path, monkeypatch):
+def test_a_wait_carries_down_the_chain_naming_the_front_not_filed(tmp_path, monkeypatch):
     results, tracker, _reply = _breakdown(
         tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT, 2)],
         refused={STORAGE})
 
-    assert tracker.created == []
-    assert f"“{HISTORY}” não foi aberta, então segurei “{EXPORT}”" in results[2].detail
+    assert tracker.created == [HISTORY, EXPORT]
+    assert [r.waiting_on for r in results] == ["", STORAGE, STORAGE]
+
+
+def test_a_waiting_front_the_review_refuses_is_its_own_front_not_filed(tmp_path, monkeypatch):
+    """The front on it waits on IT, the root not filed nearest to it."""
+    results, tracker, reply = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT, 2)],
+        refused={STORAGE, HISTORY})
+
+    assert tracker.created == [EXPORT]
+    assert [r.waiting_on for r in results] == ["", "", HISTORY]
+    assert f"'{HISTORY}', porque o critério cita um código que o requisito não nomeia. " \
+           f"Esperando por ela: '{EXPORT}'." in reply, reply
+
+
+def test_a_front_on_one_that_landed_and_one_that_did_not_waits_on_the_one_not_filed(
+        tmp_path, monkeypatch):
+    results, tracker, _reply = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY), _front(EXPORT, 1, 2)],
+        refused={HISTORY})
+
+    assert tracker.created == [STORAGE, EXPORT]
+    assert results[2].waiting_on == HISTORY
 
 
 def test_fronts_that_build_on_one_another_in_a_circle_are_filed_in_their_own_order(
@@ -160,46 +212,16 @@ def test_a_position_outside_its_own_breakdown_is_read_as_no_dependency_and_logge
     assert '"builds_on": [int]' in harness.prompts[0], "the decomposition is never asked"
 
 
-@pytest.mark.parametrize("language, held", [
-    ("pt-BR", f"“{STORAGE}” não foi aberta, então segurei “{HISTORY}”"),
-    ("en", f"“{STORAGE}” was not opened, so I held “{HISTORY}”")])
-def test_the_held_sentence_names_both_fronts_in_each_language(language, held):
-    """The base is named as the front NOT OPENED — the sentence names it a second time, in what
-    to wait for, so its mere presence proves nothing (review of #586)."""
-    from beeverforge.product.voice import breakdown_said
-
-    said = breakdown_said("held", title=HISTORY, base=STORAGE, language=language)
-
-    assert said.startswith(held) and "{" not in said
-
-
-@pytest.mark.parametrize("language, waits", [
-    ("pt-BR", f"peça a quebra de novo quando “{STORAGE}” puder ser aberta"),
-    ("en", f"ask for the breakdown again once “{STORAGE}” can be opened")])
-def test_the_held_sentence_promises_nothing_a_second_ask_cannot_keep(language, waits):
-    """THE ISSUE'S OWN CASE (review of #586): the base was refused by the review, and asking again
-    runs the same review on the same requirement. "Ask again and both are opened" was a promise
-    of two cards to a person who would get the same refusal and the same hold."""
-    from beeverforge.product.voice import breakdown_said
-
-    said = breakdown_said("held", title=HISTORY, base=STORAGE, language=language)
-
-    assert waits in said
-    assert "as duas são abertas" not in said and "both are opened" not in said
-
-
-def test_a_hold_is_logged_as_a_hold_never_as_a_write_that_failed(tmp_path, monkeypatch, caplog):
-    """`BEEVERFORGE_PRODUCT_WRITE_FAILED` counts writes that were tried and did not happen (review
-    of #586): a front held on its base, and a front past the budget, were never tried."""
+def test_a_front_waiting_on_one_not_filed_is_filed_never_logged_as_held(tmp_path, monkeypatch,
+                                                                         caplog):
+    """`BEEVERFORGE_PRODUCT_WRITE_HELD` counts writes the module decided not to start (review of
+    #586): a front on one not filed is started now (#487), so nothing is logged as held."""
     with caplog.at_level(logging.INFO, logger="beeverforge.product"):
         _breakdown(tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1)],
                    refused={STORAGE})
 
-    held = [r for r in caplog.records if "BEEVERFORGE_PRODUCT_WRITE_HELD" in r.getMessage()]
-    assert [r.levelno for r in held] == [logging.INFO]
-    assert "front 2 builds on one that was not filed" in held[0].getMessage()
-    assert not [r for r in caplog.records if "WRITE_FAILED" in r.getMessage()
-                and "builds on" in r.getMessage()]
+    assert "BEEVERFORGE_PRODUCT_WRITE_HELD" not in caplog.text
+    assert "WRITE_FAILED" not in caplog.text
 
 
 def test_a_front_past_the_budget_is_logged_as_held(tmp_path, monkeypatch, caplog):
