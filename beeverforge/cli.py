@@ -312,6 +312,31 @@ def project_set_box_image(
     _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
 
 
+@project_app.command("pickup-priority")
+def project_pickup_priority(
+    name: str,
+    labels: list[str] = typer.Argument(  # noqa: B008 — typer's own idiom
+        None, help="the labels to pick up first, highest first, as separate words or separated "
+                   "by commas; none prints the list in force"),
+    clear: bool = typer.Option(False, "--clear", help="take the board's own order again"),
+) -> None:
+    """Which labels this project picks up first, in order — `urgent bug` takes every card
+    labelled `urgent`, then every card labelled `bug`, then the rest, in board order within each.
+
+    It orders which card takes the next free slot and nothing else: no slot is kept for a label and
+    a running job is never interrupted. Every deployment that shares this board should carry the
+    same list, or each takes the queue in its own order."""
+    # A MAPPING ONTO THE `pickup_priority` ROW: the row reads, writes and answers the list
+    if clear and labels:
+        typer.echo("✗ pass labels or --clear, not both — nothing was changed", err=True)
+        raise typer.Exit(2)
+    # A COMMA SEPARATES LABELS HERE AS IN THE ROW'S OWN STRING SPELLING: the shell hands a list,
+    # which the row keeps item by item, so `"urgent,bug"` was stored as one label of that name
+    wanted = [part for label in labels or [] for part in label.split(",")]
+    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}
+    _says_the_row(_perform("pickup_priority", project=name, **params), name)
+
+
 @project_app.command("set-preview")
 def project_set_preview(
     name: str,
@@ -1238,11 +1263,13 @@ def box_prove_cmd(
                             "— a pull request's, before it is merged. MEASURED, NEVER RECORDED: "
                             "the gate that holds pickup is a fact about the base branch."),
 ) -> None:
-    """Prove this project's box BEFORE a ticket runs — no agent, no tokens spent.
+    """Prove this project's box BEFORE a ticket runs — no agent work, one one-word question.
 
     Resolves the image to a digest, checks the image contract by name, checks the harness toolbox
     can execute in it, then runs the project's OWN `setup:` and `validate:` against untouched
-    `main`. Green means your tests passed inside the factory (ADR-0037 D3).
+    `main`. It asks the harness one read-only question inside the box (a few tokens, recorded as
+    spend) so a credential the harness refuses fails here, not on the first card.
+    Green means your tests passed inside the factory (ADR-0037 D3).
     """
     from beeverforge.actions.base import CONFLICT, INVALID, NO_CODE_YET, NOT_FOUND
     from beeverforge.box_prove import (
@@ -1363,9 +1390,10 @@ def box_answer_cmd(
 ) -> None:
     """Ask the agent one question and read the reply — THIS SPENDS a few tokens.
 
-    `box prove` proves the box and deliberately spends nothing; `doctor` reports that a credential
-    is present. Neither makes a call, and on the published v0.2.0 images both were green while no
-    ticket could run at all. This is the only check that asks.
+    `doctor` reports that a credential is present and makes no call. `box prove` asks the harness
+    for one word, to learn whether it accepts that credential inside the box, and only a refused
+    credential fails it. This is the check that asks with the model the tickets run and reads a
+    computed answer back, so a call that cannot complete end to end is reported here.
 
     Run it once after an install or an upgrade, not per pickup.
     """

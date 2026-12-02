@@ -135,7 +135,7 @@ class JiraProjectBoard:
 
         return name_for(key, renamed=getattr(self._tracker, "status_map", None) or {})
 
-    def _search(self, jql: str) -> list[dict] | None:
+    def _search(self, jql: str, *, fields: str = "status") -> list[dict] | None:
         """Issues matching `jql`, or None when the search could not be made at all.
 
         `None` versus `[]` is the protocol's hardest rule and this is where it is decided: an
@@ -144,7 +144,7 @@ class JiraProjectBoard:
         from beeverforge.adapters.tracker.jira import scope_named
 
         query = urllib.parse.urlencode({
-            "jql": jql, "maxResults": _MAX_ISSUES, "fields": "status",
+            "jql": jql, "maxResults": _MAX_ISSUES, "fields": fields,
         })
         try:
             data = self._tracker._call("GET", f"{_SEARCH_PATH}?{query}")
@@ -345,9 +345,20 @@ class JiraProjectBoard:
         `[]` on an unreadable project rather than a raise: this is the poller's hottest read, and
         `scan_todo` already treats an empty queue as "nothing to do this tick". The warning in
         `_search` is what says which of the two happened."""
+        return [str(i.get("key")) for i in (self._queue(status) or []) if i.get("key")]
+
+    def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
+        """`items_in_status`, each issue with its `labels` — asked as one more field of the SAME
+        search, so the queue and its labels are one call (`Labelled`)."""
+        return [(str(i.get("key")),
+                 [str(x) for x in ((i.get("fields") or {}).get("labels") or []) if x])
+                for i in (self._queue(status, fields="status,labels") or []) if i.get("key")]
+
+    def _queue(self, status: str, *, fields: str = "status") -> list[dict] | None:
+        """The search behind the pickup queue, in the backlog's own rank order."""
         safe = str(status).replace('"', '\\"')
-        issues = self._search(f'{self._issues_where()} AND status = "{safe}" ORDER BY Rank ASC')
-        return [str(i.get("key")) for i in (issues or []) if i.get("key")]
+        return self._search(f'{self._issues_where()} AND status = "{safe}" ORDER BY Rank ASC',
+                            fields=fields)
 
     def add_item(self, *, issue_url: str) -> None:
         """A Jira issue is ON its project's board by existing — there is nothing to add.

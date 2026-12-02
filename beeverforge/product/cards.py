@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from beeverforge.language import variant
 from beeverforge.util import utf8, yaml_io
 from beeverforge.util.bounded import BoundedDict
 
@@ -383,18 +384,32 @@ def _shipped(name: str) -> str:
     return (_DEFAULTS / name).read_text(encoding="utf-8")
 
 
-def _in_language(name: str, language: str | None) -> str:
-    """`template.md` as `template.<language>.md`; the name itself for no language."""
+def _in_language(name: str, language: str | None, where: Path | None = None, *,
+                 another_region: bool = True) -> str:
+    """`template.md` as `template.<language>.md`; the name itself for no language.
+
+    With `where`, the file of that directory whose code serves the language (#491), by the
+    resolver the phrasebooks use: `template.pt-BR.md` for a `pt` conversation. The name was built
+    from the code as typed, so `pt` asked for `template.pt.md`, which nobody ships, and the card
+    of a Portuguese conversation got English headings. `another_region` is the resolver's."""
     lang = (language or "").strip()
     if not lang:
         return name
     stem, dot, ext = name.rpartition(".")
-    return f"{stem}.{lang}.{ext}" if dot else f"{name}.{lang}"
+    if not dot:
+        return f"{name}.{lang}"
+    if where is not None:
+        files = {p.name[len(stem) + 1:-len(ext) - 1]: p.name
+                 for p in where.glob(f"{stem}.*.{ext}")}
+        served = variant.serving(files, lang, another_region=another_region)
+        if served:
+            return files[served]
+    return f"{stem}.{lang}.{ext}"
 
 
 def _shipped_for(name: str, language: str | None) -> str:
     """The shipped layout for `language` — its own file when one ships, the default's otherwise."""
-    own = _in_language(name, language)
+    own = _in_language(name, language, _DEFAULTS)
     return _shipped(own) if (_DEFAULTS / own).is_file() else _shipped(name)
 
 
@@ -431,7 +446,12 @@ def load_template(docs_path: str = "", kind: str = "ticket", language: str | Non
     that renamed the criteria heading to one the parser does not know would otherwise make every
     card fail the floor — and the product would never get a card at all."""
     name = _TEMPLATES[kind]
-    for candidate in dict.fromkeys((_in_language(name, language), name)):
+    theirs = Path(docs_path) / OVERRIDE_DIR if docs_path else None
+    # THE PRODUCT'S OWN TIER NEVER REACHES FOR ANOTHER REGION (#491): a product that keeps only
+    # `template.pt-PT.md` would give that layout to a Brazilian conversation, ahead of its own
+    # `template.md` and of the Brazilian layout that ships. The shipped tier, the last, does.
+    in_language = _in_language(name, language, theirs, another_region=False)
+    for candidate in dict.fromkeys((in_language, name)):
         own = _own(docs_path, candidate)
         if own is None:
             continue

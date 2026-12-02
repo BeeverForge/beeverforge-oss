@@ -215,6 +215,31 @@ class LocalBoard:
             return []
         return [str(r["ref"]) for r in rows]
 
+    def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
+        """`items_in_status`, each card with its labels — the `labels` table joined into the same
+        query, so the column and its labels are one read (`Labelled`)."""
+        wanted = (status or "").strip()
+        if not wanted:
+            return []
+        try:
+            with connect(self._db()) as conn:
+                rows = conn.execute(
+                    "SELECT c.ref AS ref, l.label AS label FROM cards c JOIN columns col "
+                    "ON col.project = c.project AND col.key = c.column_key "
+                    "LEFT JOIN labels l ON l.project = c.project AND l.ref = c.ref "
+                    "WHERE c.project = ? AND c.state = 'open' AND col.name = ? "
+                    "ORDER BY c.position ASC, c.ref ASC, l.label ASC",
+                    (self.project, wanted)).fetchall()
+        except Exception:  # noqa: BLE001 — one bad read must not stop the tick
+            log.warning("could not read %s's %r column", self.project, wanted, exc_info=True)
+            return []
+        out: dict[str, list[str]] = {}
+        for r in rows:
+            out.setdefault(str(r["ref"]), [])
+            if r["label"]:
+                out[str(r["ref"])].append(str(r["label"]))
+        return list(out.items())
+
     def poll_seconds(self) -> int:
         """Three seconds — `Watchable`, and this board is the reason that protocol exists.
 

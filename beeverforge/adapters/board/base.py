@@ -177,6 +177,32 @@ class Staged(Protocol):
 
 
 @runtime_checkable
+class Labelled(Protocol):
+    """A board that answers its pickup column WITH each card's labels, in the read that lists it.
+
+    A FIFTH PROTOCOL, FOR `Rankable`'S EXACT REASON: not every board keeps labels a client of this
+    platform reads, and a method bolted onto `BoardAdapter` would make every double, every
+    conformance fake and every client's own adapter claim it or fail `isinstance`. Generic code
+    asks through `items_with_labels` below, which keeps today's queue for a row that is silent.
+
+    ONE READ, NEVER ONE PER CARD. A project's `pickup_priority` orders the queue by label, and the
+    poller reads the queue every few minutes: the labels ride in the query that lists the column
+    (GitHub's issue labels in the same GraphQL page, Jira's `labels` in the same search, the local
+    board's table joined in) or, where the column query answers ids alone, in one batch read for
+    the whole column (Azure DevOps's `System.Tags`). A row that could read the column and not its
+    labels answers the column with none, loudly — a queue in board order is a working queue, and an
+    empty one is a factory standing still.
+
+    ASKED ONLY WHEN THE PROJECT NAMES LABELS. With the setting empty the poller calls
+    `items_in_status`, so the forge sees exactly the calls it saw before this existed."""
+
+    def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
+        """`(ref, labels)` for each card in column `status`, in board order — the refs exactly as
+        `items_in_status` answers them, the labels as the board spells them."""
+        ...
+
+
+@runtime_checkable
 class BoardAdapter(Protocol):
     """A column-based view of tickets. Optional per deployment: a project with no board configured
     has no adapter at all, and every caller already handles that."""
@@ -584,3 +610,19 @@ def option_line(option: str, mapping: dict[str, str]) -> str:
 
     value = json.dumps({str(k): str(v) for k, v in mapping.items()}, ensure_ascii=False)
     return f"{option}: '{value.replace(chr(39), chr(39) * 2)}'"
+
+
+def items_with_labels(board, status: str) -> list[tuple[str, list[str]]]:
+    """The pickup column `status` of `board` as `(ref, labels)`, in board order — the ONE place
+    generic code asks for a queue with its labels (`Labelled`).
+
+    A ROW THAT CANNOT SAY KEEPS TODAY'S QUEUE: its cards are answered with no labels, so a
+    `pickup_priority` has nothing to order by and the queue stays in board order — said once per
+    read in the log, because a priority that silently does nothing is a setting nobody can trust."""
+    if callable(getattr(board, "items_in_status_with_labels", None)):
+        return [(str(ref), [str(x) for x in (labels or ())])
+                for ref, labels in board.items_in_status_with_labels(status)]
+    log.info("BEEVERFORGE_BOARD_READS_NO_LABELS %s does not answer its column with labels — the "
+             "queue is taken in board order, whatever the project's pickup_priority says",
+             type(board).__name__)
+    return [(str(ref), []) for ref in board.items_in_status(status)]

@@ -2618,6 +2618,8 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
     corpus = getattr(ctx, "corpus", None)
     requirements = list(getattr(corpus, "requirements", None) or ())
     promises = list(getattr(corpus, "promises", lambda: ())() or ()) if corpus is not None else []
+    # AN AGREEMENT A REVISION CARRIES IS STILL SAID (#488) — beside the promises, never one of them
+    carried = len(getattr(corpus, "carried_agreements", lambda: ())())
     if not available:
         log.warning("[%s] the product corpus is unreadable: %s", proj.name, str(health)[:400])
     # WHEN THE PRODUCT'S KNOWLEDGE WAS LAST BROUGHT UP TO DATE, AND HOW (#1004): the record every
@@ -2635,15 +2637,57 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
     can_read = await asyncio.to_thread(readable.what_the_role_reads, proj,
                                        getattr(ctx, "docs_path", None))
     return done(corpus_state(available=bool(available), requirements=len(requirements),
-                             promises=len(promises), language=getattr(proj, "language", None)),
+                             promises=len(promises), language=getattr(proj, "language", None),
+                             carried=carried),
                 project=proj.name, available=bool(available),
-                requirements=len(requirements), accepted=len(promises),
+                # THE DATA AGREES WITH THE SENTENCE (#488): `accepted` is the promises alone, and
+                # an agreement waiting on its revision is `carried`, never added to it
+                requirements=len(requirements), accepted=len(promises), carried=carried,
                 knowledge=refreshed,
                 readable=can_read,
                 # THE OPERATOR'S LINE IS NOT LOST — it travels for a surface whose reader has a
                 # checkout, and a client-safe sentence that discarded the diagnosis would trade
                 # one bad outcome for nobody able to fix the thing.
                 detail=str(health or ""), measured_on=_measured_on(by))
+
+
+async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
+    """What was filed for each requirement (#488) — the cards citing it, from the board, and the
+    fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
+    with neither. COUNTS, NEVER THE BREAKDOWN'S SENTENCES: those were told to the conversation
+    that asked for the breakdown, and pasted onto the row they were hundreds of words nobody could
+    act on. Each front left out travels as its whole title and its short cause
+    (`unfiled.left_out`), so the reason stays one click away on the row.
+
+    A board or a ledger that cannot be read costs its own column, never the list: the cards come
+    back as `None` (the page says they could not be read), the fronts left out as none."""
+    import asyncio
+
+    from beeverforge.product import board, unfiled
+    from beeverforge.product.filed import filed_for, nothing_filed
+
+    try:
+        left_out = await asyncio.to_thread(unfiled.left_out, proj)
+    except Exception:  # the list stands without the not-filed counts, and the log says why
+        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
+        left_out = {}
+    tickets, stages = None, {}
+    try:
+        read, error = await asyncio.to_thread(board.read_board, proj, limit=0)
+        if error and not read:
+            # THE BOARD'S OWN SENTENCE IS THE LOG LINE: a project that names no tracker answers
+            # this on every load, and raising it to log it wrote a traceback each time
+            log.warning("the board of %s could not be read, so each requirement's cards are "
+                        "left out of the list: %s", proj.name, error)
+        else:
+            stages = await asyncio.to_thread(board.stages_for, proj, read) if read else {}
+            tickets = read
+    except Exception:  # the list stands without the cards, and the log says why
+        log.warning("the board of %s could not be read, so each requirement's cards are left "
+                    "out of the list", proj.name, exc_info=True)
+        tickets, stages = None, {}
+    return (filed_for(tickets, stages, left_out),
+            nothing_filed(None if tickets is None else []))
 
 
 async def _product_requirements(*, project: str, by: Actor) -> Outcome:
@@ -2673,16 +2717,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
                        project=proj.name)
     corpus = ctx.corpus
-    # WHAT THE LAST BREAKDOWN OF EACH LEFT OUT (#564), read beside the corpus: the reply that said
-    # it was a toast, and the row went on looking like everything had been filed. A ledger that
-    # cannot be read costs this column, never the list.
-    from beeverforge.product import unfiled
-
-    try:
-        left_out = await asyncio.to_thread(unfiled.open_fronts, proj)
-    except Exception:  # noqa: BLE001 — the list stands without it, and the log says why
-        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
-        left_out = {}
+    filed, nothing_filed = await _filed_by_requirement(proj)
     # `came_from_the_code` IS THE SERVER'S VERDICT, sent so no surface derives its own (#182). It is
     # the predicate `ProductModule.accept` decides on — an entry a baseline pass read off the code
     # is accepted with NO work filed — and the page's confirm dialog says which of the two things
@@ -2694,7 +2729,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
-             "unfiled": left_out.get(r.number, [])}
+             "filed": filed.get(r.number, nothing_filed)}
             for r in sorted(corpus.requirements, key=lambda r: r.number)]
     return done(corpus.summary(), project=proj.name, requirements=rows,
                 accepted=len(corpus.promises()), observed=len(corpus.observed()),
@@ -8569,6 +8604,42 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
     return done(said, project=found.name, image=wanted, changed=changed, stale=marked)
 
 
+async def _pickup_priority(*, project: str, by: Actor, labels: object = None) -> Outcome:
+    """The labels this project picks up first, in order — `Project.pickup_priority`. Without
+    `labels` it answers the list in force and changes nothing; with them it writes the list, and
+    an empty one clears it back to board order. The answer is always the list now in force.
+
+    ONE ORDER, NEVER A RESERVATION: the list decides which card of the pickup column takes the
+    next free slot (`runtime/pickup_order.py`). Nothing is interrupted and no slot is kept for a
+    label, so a change here takes effect on the next poll, with no restart (the registry is read
+    per scan). A label is text, matched without regard to case or surrounding space; one that is
+    not text is refused, `INVALID`, and nothing is written."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.pickup_order import labels_of
+    from beeverforge.runtime.pickup_order import said as _pickup_said
+
+    found, bad = _project(project)
+    if bad:
+        return _no_such_project(project, so="nothing was set")
+    if labels is None:
+        held = list(found.pickup_priority)
+        return done(f"{found.name} picks up " + _pickup_said(held), project=found.name,
+                    pickup_priority=held, changed=False)
+    try:
+        wanted = labels_of(labels)
+    except ValueError as exc:
+        return refused(INVALID, f"{found.name}'s pickup priority was not set — {exc}. Nothing "
+                                f"was changed", project=found.name)
+    try:
+        changed = ProjectRegistry().set_pickup_priority(found.name, wanted)
+    except KeyError:
+        return _no_such_project(project, so="nothing was set")
+    said = f"{found.name} picks up " + _pickup_said(wanted)
+    said += (" — as it was; nothing was changed" if not changed else
+             " — from the next poll, no restart needed; a running job is never interrupted")
+    return done(said, project=found.name, pickup_priority=wanted, changed=changed)
+
+
 def _either(value: object) -> bool | None:
     """A yes or a no a caller handed in any spelling — `None` when it handed neither, which a
     policy reads as "keep what is there". Consent is `_said_yes`'s; this adds the no."""
@@ -10937,6 +11008,24 @@ CATALOG: dict[str, ActionSpec] = {
             needs_code=False,
             params={"image": "an image reference, e.g. `ghcr.io/acme/box:1.2`; empty clears it "
                              "back to the deployment's default"},
+        ),
+        ActionSpec(
+            name="pickup_priority",
+            summary="read or set the labels a project picks up first, in order; empty takes the "
+                    "board's own order",
+            run=_pickup_priority,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project",),
+            # OPTIONAL BECAUSE ABSENT IS AN ANSWER: without `labels` the row answers the list in
+            # force, and an empty list — what a required parameter would call missing — clears it
+            optional=("labels",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): this is the registry's row for it, and
+            # reads nothing of the code
+            needs_code=False,
+            params={"labels": "the labels to pick up first, highest first — a list, or labels "
+                              "separated by commas; matched without regard to case; empty "
+                              "clears it, omitted reads it"},
         ),
         ActionSpec(
             name="project_set_preview",

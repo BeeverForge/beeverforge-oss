@@ -4082,9 +4082,21 @@ async def scan_todo(inp: ScanInput) -> list[str]:
                                 "configuration, not because nothing is waiting",
                                 inp.board_owner, inp.board_number)
         return []
-    candidates = await asyncio.to_thread(
-        lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
-    )
+    # THE LABELS COME WITH THE COLUMN, AND ONLY WHEN THE PROJECT NAMES SOME (`pickup_priority`):
+    # with the setting empty the queue is read exactly as it always was, so the forge sees the
+    # same calls; with it, the same read answers each card's labels (`board.base.Labelled`).
+    priority = list(getattr(project, "pickup_priority", None) or [])
+    labels_of: dict[str, list[str]] = {}
+    if priority:
+        from beeverforge.adapters.board.base import items_with_labels
+
+        queue = await asyncio.to_thread(items_with_labels, board, inp.pickup_status)
+        candidates = [ref for ref, _ in queue]
+        labels_of = dict(queue)
+    else:
+        candidates = await asyncio.to_thread(
+            lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
+        )
     if not candidates:
         return []
     # A CLOSED ISSUE IN THE PICKUP COLUMN IS A STALE CARD, NOT WORK (found live, 2026-08-04):
@@ -4098,7 +4110,11 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # THE STALE CARD IS ALSO HEALED, best-effort: filtering alone would re-log the same skip
     # every three minutes for ever, and the card's own issue already says where it belongs.
     tracker = _tracker_for(project)
-    open_refs = await _open_refs(tracker, candidates)
+    # THE CARDS READ HERE ARE KEPT when the queue is to be ordered: what each waits on is in the
+    # card the open check already reads, so the order costs no read of its own
+    read: dict[str, object] = {}
+    open_refs = await (_open_refs(tracker, candidates, read=read) if priority
+                       else _open_refs(tracker, candidates))
     for ref in [r for r in candidates if r not in open_refs]:
         try:
             healed = await asyncio.to_thread(_a_closed_card_in_the_queue, project, tracker, board,
@@ -4146,7 +4162,69 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
+    if priority:
+        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
     return await _no_more_than_the_floor_has_free(admitted)
+
+
+def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[str, list[str]],
+                     read: dict[str, object], priority: list[str]) -> list[str]:
+    """`admitted`, ordered by the project's `pickup_priority` (`runtime/pickup_order.py`).
+
+    BEFORE THE FREE-SLOT CUT, so the cut keeps the cards the order puts first. ORDERED OVER EVERY
+    OPEN CARD OF THE COLUMN, not only those admitted this tick, so a card the scan does not start
+    keeps its place in what the others wait on.
+
+    WHAT THE CARDS THEMSELVES DECLARE WINS over a label: a card is never put ahead of a card of
+    the column it waits on (`depends_on`), and a split's parts (`[auto-split of #N]`) keep their
+    order — the split writes each part's predecessors into its `depends_on`, and parts of one
+    parent are also held in the order they were created, for a part written before it did.
+
+    AND AN ADMITTED CARD THAT WAITS ON A CARD THIS SCAN DOES NOT START IS NOT STARTED EITHER
+    (`pickup_order.held_back`). Ordering alone did not keep that: the filter to the admitted cards
+    dropped a card its repository's box gate held and kept the card that waits on it, which then
+    took the slot. Measured on 2026-12-02 through this activity, before the hold: a column of `7`,
+    `acme/web#9` and `8`, `8` labelled `hotfix` and waiting on `acme/web#9`, the box of `acme/web`
+    unproven, one free slot — the scan answered `8`. The held card stays in the column, and the
+    log names the card it waits for.
+
+    ONLY CARDS OF THIS COLUMN, AND ONLY WHEN THE PROJECT NAMES LABELS. A card whose prerequisite
+    has left the column is not held here. Where it left because its job started, a floor of one
+    slot starts nothing else until that job resolves (ADR-0010); a floor of several slots can
+    start the card that waits while it runs, with or without a `pickup_priority`."""
+    from beeverforge.contracts.refs import canonical_ref, ref_sort_key, split_parent_of
+    from beeverforge.runtime.pickup_order import held_back, ordered
+
+    def key(ref: object) -> str:
+        return canonical_ref(ref).upper()
+
+    here = {key(ref): ref for ref in open_refs}
+    waits: dict[str, list[str]] = {}
+    parts: dict[str, list[str]] = {}
+    for ref in open_refs:
+        ticket = read.get(ref)
+        waits[ref] = [here[key(d)] for d in (getattr(ticket, "depends_on", None) or [])
+                      if key(d) in here]
+        parent = split_parent_of(getattr(ticket, "title", ""))
+        if parent:
+            parts.setdefault(parent, []).append(ref)
+    for siblings in parts.values():
+        earlier: list[str] = []
+        for ref in sorted(siblings, key=ref_sort_key):
+            waits[ref] = [*waits[ref], *earlier]
+            earlier.append(ref)
+    order = ordered([(ref, labels_of.get(ref, [])) for ref in open_refs], priority,
+                    waits_on=waits)
+    chosen = set(admitted)
+    held = held_back(order, admitted, waits_on=waits)
+    for ref, before in held.items():
+        activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: it waits on %s, which "
+                             "is in the pickup column and does not start this scan", ref, before)
+    out = [ref for ref in order if ref in chosen and ref not in held]
+    if out != admitted:
+        activity.logger.info("BEEVERFORGE_PICKUP_PRIORITY %s → %s (pickup_priority: %s)",
+                             admitted, out, ", ".join(priority))
+    return out
 
 
 async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
@@ -4226,7 +4304,8 @@ def _taken_out_for_its_repository(project, tracker, board, ref: str) -> bool:
     return True
 
 
-async def _open_refs(tracker, candidates: list[str]) -> list[str]:
+async def _open_refs(tracker, candidates: list[str], *,
+                     read: dict[str, object] | None = None) -> list[str]:
     """Which candidates the tracker still considers OPEN.
 
     Extracted so it can be exercised against the REAL `Ticket`. It could not be before: the check
@@ -4242,6 +4321,8 @@ async def _open_refs(tracker, candidates: list[str]) -> list[str]:
     for ref in candidates:
         try:
             ticket = await asyncio.to_thread(tracker.get_ticket, ref)
+            if read is not None:
+                read[ref] = ticket  # the caller orders the queue by what the card declares
             state = str(getattr(ticket, "state", None) or "open").lower()
         except Exception as exc:  # noqa: BLE001 — an unreadable ticket must not hold the queue
             activity.logger.warning("could not read #%s while scanning TO-DO (%s) — picking it "
@@ -6653,10 +6734,10 @@ def _repointed_text(cards: list[str], requirement: int, *,
     debt also accumulates across rounds whose post was dropped — earns two sentences, not a list of
     numbers glued into a sentence written for one. Taking the requirement as an argument is what
     makes the plural unwritable rather than merely unwritten."""
-    from beeverforge.product.voice import DEFAULT_LANGUAGE
+    from beeverforge.product.voice import _pick
 
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    table = _ORPHANS_REPOINTED.get(lang) or _ORPHANS_REPOINTED[DEFAULT_LANGUAGE]
+    # the client's phrasebook resolves the code by its variant (#491): `pt` read this in English
+    table = _pick(_ORPHANS_REPOINTED, language)
     # SORTED AS REFS AND RENDERED AS THE PROVIDER WRITES THEM (C-05). `sorted` on strings puts
     # "#10" before "#9", and `f"#{c}"` turns a Jira `CONT-412` into `#CONT-412` — punctuation
     # nobody on that board uses and a ref a reader cannot paste back.
