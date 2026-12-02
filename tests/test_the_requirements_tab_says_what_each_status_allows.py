@@ -163,6 +163,22 @@ def test_the_requirements_read_carries_filed_counts_and_no_report_text(ledger, m
     assert "Armazenamento" not in json.dumps(out.data, ensure_ascii=False)
 
 
+def test_what_the_read_sends_is_what_the_row_draws(ledger, monkeypatch):
+    """The `filed` contract crosses from the server to the panel as plain data: the read's own
+    rows, painted as they are, give the counts line — so neither side can change its shape alone."""
+    from beeverforge.product import unfiled
+    from beeverforge.product.authoring import WriteResult
+
+    unfiled.record(ACME, 66, [WriteResult(ok=False, detail=REFUSED)], now="2026-10-11T10:00:00Z")
+    tickets = [_ticket("4", "Doing", CITES_66), _ticket("5", "Todo", CITES_66)]
+
+    out = _read(monkeypatch, lambda _p, **_k: (tickets, ""))
+    html = _painted(out.data["requirements"])
+
+    assert "3 cards: #4 in progress, #5 queued, 1 not filed" in html, html
+    assert "Armazenamento" not in html, html
+
+
 def test_a_board_that_cannot_be_read_costs_the_cards_column_only(ledger, monkeypatch, caplog):
     def _down(_p, **_k):
         raise ConnectionError("the tracker is down")
@@ -275,3 +291,20 @@ def test_an_agreement_superseded_by_a_renumbered_draft_still_counts(tmp_path, mo
     assert "**1** counting as a promise" in out.message, out.message
     assert "awaiting" in out.message, out.message
     assert out.data["accepted"] == 0
+
+
+def test_the_conversation_counts_the_carried_agreement_too(tmp_path, monkeypatch):
+    """The chat's "como estamos?" is the same head said in the conversation: the same count."""
+    from beeverforge.product import engine, followup
+    from beeverforge.product.corpus import load_corpus
+
+    corpus = load_corpus(_superseded_folder(tmp_path))
+    module = SimpleNamespace(
+        context=lambda: SimpleNamespace(available=True, reason="", corpus=corpus))
+    monkeypatch.setattr(followup, "waiting_line", lambda _name, **_k: "")
+
+    reply = engine._run_intent(SimpleNamespace(name="acme", language="en"), "status", {},
+                               module=module, lang="en", user="ana", thread="C1", channel="C1")
+
+    assert "**0** counting as a promise" not in reply, reply
+    assert "**1** counting as a promise" in reply and "awaiting" in reply, reply

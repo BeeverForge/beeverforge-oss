@@ -14,7 +14,7 @@ The claims, each a row:
      draws one counts line from it;
   4. superseding an accepted requirement keeps that it was agreed, and the head counts it as
      carried by the live revision awaiting its yes — never a chain that ends at a promise or a
-     dead text.
+     dead text; the conversation's "como estamos?" says the same count.
 
 The chain's cycle guard has no row: breaking it loops forever rather than going red, and a cycle
 whose end it returned would be a superseded text the live check already refuses.
@@ -27,6 +27,7 @@ FILED = "beeverforge/product/filed.py"
 AUTHORING = "beeverforge/product/authoring.py"
 CORPUS = "beeverforge/product/corpus.py"
 VOICE = "beeverforge/product/voice.py"
+ENGINE = "beeverforge/product/engine.py"
 
 MUTATIONS = [
     # 1. the actions follow the status
@@ -94,4 +95,8 @@ MUTATIONS = [
     ("the head does not say the agreement is carried by a revision", VOICE,
      "    if carried <= 0:\n        return \"\"", "    if True:\n        return \"\"",
      f"{TEST}::test_an_agreement_superseded_by_a_renumbered_draft_still_counts"),
+    ("the conversation's \"como estamos?\" leaves the carried agreements out", ENGINE,
+     '        carried=len(getattr(corpus, "carried_agreements", lambda: ())()) if corpus else 0,',
+     "        carried=0,",
+     f"{TEST}::test_the_conversation_counts_the_carried_agreement_too"),
 ]

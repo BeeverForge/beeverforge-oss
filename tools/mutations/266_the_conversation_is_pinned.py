@@ -397,8 +397,9 @@ MUTATIONS = [
      '    if intent == "status":', '    if intent == "status-cut":'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
+    # RE-PINNED 2026-12-01 (#488): the status answer moved to `engine._status_answer`
     ("the status forgets what she is still waiting on", ENGINE,
-     "            language=lang) + _waiting_line(project)", "            language=lang)"),
+     "        language=lang) + _waiting_line(project)", "        language=lang)"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a status closes the decisions she asked for", ENGINE,

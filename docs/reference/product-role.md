@@ -376,7 +376,8 @@ it as counts — "4 cards: #4 in progress, #5 queued, 2 not filed" — from the 
 cite it and the fronts its last breakdown left out; the breakdown's own report stays in the
 conversation that asked for it. When a revision supersedes a requirement a person had accepted,
 the retired text keeps `(was accepted)` on its status line, and the head counts that agreement as
-carried by the revision awaiting its yes, rather than "0 counting as a promise". The revision
+carried by the revision awaiting its yes, rather than "0 counting as a promise"; asking the role
+"como estamos?" in the conversation gives the same count. The revision
 is not a promise until somebody accepts it.
 
 The panel identifies people by token. Two shapes, and the difference is the whole point:
