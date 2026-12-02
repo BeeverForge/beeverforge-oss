@@ -4512,15 +4512,28 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
                if activity.in_activity() else await asyncio.to_thread(_break))
     await _tell_the_breakdown(project, inp, results)
     await _keep_what_was_not_filed(project, inp, results)
-    # THE REFUSAL TRAVELS (#908): a field this dict does not name never reaches the panel, and
-    # there a front the module declined on purpose read as a failure — `""` is "nobody decided".
-    return [{"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
-             "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
-             "existed": bool(getattr(r, "existed", False)),
-             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
-             "refusal": str(getattr(r, "refusal", "") or ""),
-             "waits_for_code": bool(getattr(r, "waits_for_code", False))}
-            for r in (results or [])]
+    return [_breakdown_row(r) for r in (results or [])]
+
+
+#: A breakdown front's own fields (#487), carried so the panel says the conversation's summary.
+_FRONT_FIELDS = ("front", "because", "waiting_on", "question", "proposed")
+
+
+def _breakdown_row(r) -> dict:
+    """One breakdown result as the panel receives it.
+
+    THE REFUSAL TRAVELS (#908): a field this dict does not name never reaches the panel, and there
+    a front the module declined on purpose read as a failure — `""` is "nobody decided". SO DO THE
+    FRONT'S FIELDS (review of PR #867): without them `confirm.breakdown_outcome` fell back to the
+    old per-front sentences on the panel while the conversation said one summary (#487)."""
+    return {"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
+            "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
+            "existed": bool(getattr(r, "existed", False)),
+            "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
+            "refusal": str(getattr(r, "refusal", "") or ""),
+            "waits_for_code": bool(getattr(r, "waits_for_code", False)),
+            **{name: str(getattr(r, name, "") or "") for name in _FRONT_FIELDS},
+            "waiting_at": int(getattr(r, "waiting_at", 0) or 0)}
 
 
 async def _keep_what_was_not_filed(project, inp: ProductBreakdownInput, results) -> None:

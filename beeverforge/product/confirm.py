@@ -1212,11 +1212,17 @@ def _breakdown_reply(results, number: int, name: str, lang=None, project=None, *
     So: the residue goes through `_still_to_say`, like every other two-write branch. The card that
     was already there needs the reply ITSELF to say so, because `_unfinished` stays deliberately
     quiet on `existed` — the same split `defect_filed(existed=True)` makes one layer up.
+
+    A FRONT NOT FILED IS SAID IN ONE SUMMARY (#487): when the results carry their fronts
+    (`WriteResult.front`), "k of n filed", each front not filed with its cause, and the fronts filed
+    waiting on it — `_summary`. A row that carries no front (an older worker's) is said as before.
     """
     from beeverforge.product.voice import column_said
 
     head = f"{name}: " if name else ""
     failed = [r for r in results if not r.ok]
+    if _in_one_summary(failed, results):
+        return _summary(results, head, lang, project=project)
     # EVERY FRONT THAT WAS NOT OPENED, each in its own sentence (#576): the first alone was said,
     # and a front held because the one it builds on was refused went unnamed behind it
     told = list(dict.fromkeys(_client_detail(r.detail, lang, project=project) for r in failed))
@@ -1263,14 +1269,54 @@ def _breakdown_reply(results, number: int, name: str, lang=None, project=None, *
     # written for. First result only, like the failure line below: one voice per outcome — so when
     # the batch has siblings that DID land, the cards it is about have to be named, or the client
     # reads a caveat with no subject and cannot tell which of them to go and look at.
-    unplaced = [r for r in fresh if _unfinished(r)]
-    if unplaced:
-        if len(landed) > 1:
-            out += said["about"].format(refs=", ".join(r.ref for r in unplaced if r.ref))
-        out = _still_to_say(out, unplaced[0], lang, project=project)
+    out, unplaced = _about_the_unplaced(out, fresh, landed, lang)
+    if unplaced is not None:
+        out = _still_to_say(out, unplaced, lang, project=project)
     if failed:
         out += said["not_registered_some"].format(n=len(failed)) + " ".join(told)
     return out
+
+
+def _about_the_unplaced(out: str, fresh, landed, lang) -> tuple[str, object]:
+    """`out`, and the first card filed and not placed — whose sentence the module wrote for the
+    person, said through `_still_to_say` — or None. First result only, like the failure line: one
+    voice per outcome — so when the batch has siblings that DID land, the cards it is about are
+    named, or the client reads a caveat with no subject and cannot tell which to go and look at."""
+    unplaced = [r for r in fresh if _unfinished(r)]
+    if not unplaced:
+        return out, None
+    if len(landed) > 1:
+        out += _said(lang)["about"].format(refs=", ".join(r.ref for r in unplaced if r.ref))
+    return out, unplaced[0]
+
+
+def _in_one_summary(failed, results) -> bool:
+    """Whether a breakdown is said as one summary (#487): a front was not filed, and every result
+    carries its front — a row an older worker wrote carries none, and is said as before."""
+    return bool(failed) and all(getattr(r, "front", "") for r in results)
+
+
+def _summary(results, head: str, lang, *, project=None) -> str:
+    """A breakdown that did not file every front, in one summary (#487): `voice.breakdown_summary`
+    over the fronts not filed, each with the fronts filed waiting on it — and then what the module
+    still has to say about a card it filed and could not place (`_still_to_say`)."""
+    from beeverforge.product.voice import breakdown_summary
+
+    landed = [r for r in results if r.ok]
+    # BY POSITION, NEVER BY TITLE (#487): two fronts of one title would each be said with the
+    # other's waiting fronts
+    not_filed = [(r.front, _client_detail(r.because or r.detail, lang, project=project),
+                  [w.front for w in landed if getattr(w, "waiting_at", 0) == at],
+                  getattr(r, "question", ""), getattr(r, "proposed", ""))
+                 for at, r in enumerate(results, 1) if not r.ok]
+    # "k OF n FILED" COUNTS WHAT THIS BREAKDOWN FILED (review of PR #867): a card already on the
+    # board is said in its own sentence, by its ref, never counted as filed
+    fresh = [r for r in landed if not getattr(r, "existed", False)]
+    already = [r.ref or f"'{r.front}'" for r in landed if getattr(r, "existed", False)]
+    out = head + breakdown_summary(len(fresh), len(results), not_filed, language=lang,
+                                   already=already)
+    out, unplaced = _about_the_unplaced(out, fresh, landed, lang)
+    return out if unplaced is None else _still_to_say(out, unplaced, lang, project=project)
 
 
 def breakdown_outcome(rows, *, number: int, project=None, backlog: str = "") -> str:

@@ -2761,16 +2761,16 @@ _BREAKDOWN_SAID = {
                "{limit}. Ask for the breakdown again so it comes back with a shorter title.")},
     "title_exists": {"pt-BR": "já existe um cartão com esse título",
                      "en": "a card with that title already exists"},
-    # A FRONT HELD WITH THE ONE IT WAITS ON (#576), in one sentence: filed alone, it stood on a
-    # foundation nobody had filed, and the pre-flight parked it a move later. IT PROMISES NOTHING
-    # (review of #586): a base the review refused is refused again by the same review on a second
-    # ask, so "both are opened" was false in the very case this exists for. What makes the base
-    # openable is said by the base's own sentence beside it
-    "held": {
-        "pt-BR": ("“{base}” não foi aberta, então segurei “{title}”, que é construída em cima "
-                  "dela — peça a quebra de novo quando “{base}” puder ser aberta."),
-        "en": ("“{base}” was not opened, so I held “{title}”, which builds on it — ask for the "
-               "breakdown again once “{base}” can be opened.")},
+    # THE SHORT CAUSES OF A FRONT NOT FILED, said after "because" in the breakdown's summary
+    # (#487). A front that builds on one not filed is no longer held (#576's "held" sentence): it
+    # is filed in the Backlog, waiting on it, and the summary names it under that front
+    "because_out_of_time": {"pt-BR": "não deu tempo de revisá-la nesta rodada",
+                            "en": "there was no time to review it this round"},
+    "because_meanwhile": {
+        "pt-BR": "o card {ref} foi aberto para o requisito enquanto eu o quebrava",
+        "en": "card {ref} was opened for the requirement while I was breaking it down"},
+    "because_unrecorded": {"pt-BR": "não consegui registrá-la agora, e o time foi avisado",
+                           "en": "I could not record it just now, and the team has been told"},
     # A CARD OF THE REQUIREMENT APPEARED WHILE IT WAS BROKEN DOWN (#563 slice 18d): filed by hand
     # or by another surface, it may carry what this front would have — so the front is held,
     # naming the card, and the next breakdown starts from the list that includes it
@@ -2825,8 +2825,7 @@ class _Unsaid(dict):
 
 #: The values a breakdown sentence may be handed: any other is a misspelling at the call site, and
 #: is refused rather than said as nothing (review of #476).
-_BREAKDOWN_VALUES = frozenset({"title", "why", "number", "target", "home", "base", "length",
-                               "limit"})
+_BREAKDOWN_VALUES = frozenset({"title", "why", "number", "target", "home", "length", "limit"})
 
 
 def _only_known(values: dict) -> None:
@@ -2839,14 +2838,70 @@ def breakdown_said(reason: str, *, ref: object = "", default: str = "",
                    language: str | None = None, **values: object) -> str:
     """What filing a requirement's cards answers for itself (#513). `default` is the repository a
     card was filed in, said in backticks — or, when the product names none, in words. `values`
-    are the sentence's own: `title`, `why`, `number`, `target`, `home`, `base` (the front a held
-    one builds on, #576), and `length` and `limit` (a front's title length and the bound it is
-    over, #476); one not handed is said as nothing, and one it does not know is refused
-    (`TypeError`)."""
+    are the sentence's own: `title`, `why`, `number`, `target`, `home`, and `length` and `limit`
+    (a front's title length and the bound it is over, #476); one not handed is said as nothing,
+    and one it does not know is refused (`TypeError`)."""
     _only_known(values)
     where = f"`{default}`" if default else _pick(_BREAKDOWN_SAID["the_default"], language)
     return _pick(_BREAKDOWN_SAID[reason], language).format_map(
         _Unsaid(values, ref=ref_label(ref), default=where))
+
+
+#: A BREAKDOWN THAT DID NOT FILE EVERY FRONT, said as ONE SUMMARY (#487): how many were filed, each
+#: front not filed with its cause — and the open question it asks, with the answer proposed — and
+#: the fronts filed in the Backlog waiting on it. It replaced a chain of "A was not opened, so I
+#: held B…" sentences, two of which cut every title at 80 characters. Titles are said WHOLE.
+_BREAKDOWN_SUMMARY = {
+    "head": {"pt-BR": "{filed} de {total} registrados.", "en": "{filed} of {total} filed."},
+    "not_filed": {"pt-BR": " Não registrei: '{title}', porque {because}.",
+                  "en": " Not filed: '{title}', because {because}."},
+    "asks": {
+        "pt-BR": (" {question} Minha proposta: {proposed}. Diga se está certo e peça a quebra de "
+                  "novo."),
+        "en": (" {question} My proposal: {proposed}. Tell me if that is right, and ask for the "
+               "breakdown again.")},
+    "asks_only": {"pt-BR": " {question} Me diga, e peça a quebra de novo.",
+                  "en": " {question} Tell me, and ask for the breakdown again."},
+    "waiting": {"pt-BR": " Esperando por ela: {titles}.", "en": " Waiting on it: {titles}."},
+    "already": {"pt-BR": " No quadro desde antes: {refs}.", "en": " Already on the board: {refs}."},
+    "and": {"pt-BR": "e", "en": "and"},
+}
+
+
+def _joined(items: list[str], conjunction: str) -> str:
+    """A, A and B, A, B and C — each item as the caller wrote it (a quoted title, a ref)."""
+    if len(items) < 2:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} {conjunction} {items[-1]}"
+
+
+def _without_stop(text: object) -> str:
+    """A clause said inside a sentence that ends it: its own final stop would read as `..`."""
+    return " ".join(str(text or "").split()).rstrip(".")
+
+
+def breakdown_summary(filed: int, total: int, not_filed, language: str | None = None, *,
+                      already=()) -> str:
+    """The breakdown's summary (#487): `filed` of `total` filed, then each front in `not_filed` —
+    `(title, because, waiting_titles, question, proposed)`, in the decomposition's order — with
+    its cause, its open question and proposed answer when it has one, and the fronts filed waiting
+    on it. `filed` counts the cards this breakdown wrote; `already` names, by ref, the fronts whose
+    card was on the board before it, in a sentence of their own (review of PR #867)."""
+    def said(key: str) -> str:
+        return _pick(_BREAKDOWN_SUMMARY[key], language)
+
+    out = said("head").format(filed=filed, total=total)
+    for title, because, waiting, question, proposed in not_filed:
+        out += said("not_filed").format(title=title, because=_without_stop(because))
+        if question:
+            out += said("asks" if proposed else "asks_only").format(
+                question=" ".join(question.split()), proposed=_without_stop(proposed))
+        if waiting:
+            out += said("waiting").format(
+                titles=_joined([f"'{t}'" for t in waiting], said("and")))
+    if already:
+        out += said("already").format(refs=_joined([ref_label(r) for r in already], said("and")))
+    return out
 
 
 #: What `propose_queue` answers for itself: a proposal the role could not put together, and the
@@ -2863,6 +2918,40 @@ _QUEUE_SAID = {
 def queue_said(reason: str, *, cards: list | tuple = (), language: str | None = None) -> str:
     return _pick(_QUEUE_SAID[reason], language).format(
         cards=", ".join(ref_label(c) for c in cards))
+
+
+#: The cards a queue proposal left out because each waits on a front of its breakdown that was
+#: not filed (#487) — one sentence per front waited on, the front named whole — and the remedy
+#: when that front was filed under another title, so no card on the board carries the one the
+#: mark names (review of PR #867): the person takes the mark out of the card.
+_QUEUE_LEFT_WAITING = {
+    "pt-BR": "Deixei de fora {cards}, esperando por '{title}', que ainda não foi registrado.",
+    "en": "I left out {cards}, waiting on '{title}', which is not filed yet.",
+}
+_QUEUE_RELEASE_ONE = {
+    "pt-BR": (" Se ele foi registrado com outro título, tire a seção “Waiting on” do card e eu "
+              "volto a oferecê-lo."),
+    "en": (" If it was filed under another title, take the “Waiting on” section out of the card "
+           "and I will offer it again."),
+}
+_QUEUE_RELEASE_MANY = {
+    "pt-BR": (" Se ele foi registrado com outro título, tire a seção “Waiting on” de cada card e "
+              "eu volto a oferecê-los."),
+    "en": (" If it was filed under another title, take the “Waiting on” section out of each card "
+           "and I will offer them again."),
+}
+
+
+def queue_left_waiting(waiting: dict, *, language: str | None = None) -> str:
+    """`waiting` is `{card: the title it waits on}` (`queue.waiting`); `""` when it is empty."""
+    fronts: dict[str, list] = {}
+    for card, title in waiting.items():
+        fronts.setdefault(title, []).append(card)
+    conjunction = _pick(_BREAKDOWN_SUMMARY["and"], language)
+    return " ".join(_pick(_QUEUE_LEFT_WAITING, language).format(
+        cards=_joined([ref_label(c) for c in cards], conjunction), title=title)
+        + _pick(_QUEUE_RELEASE_MANY if len(cards) > 1 else _QUEUE_RELEASE_ONE, language)
+        for title, cards in fronts.items())
 
 
 #: Why the factory may not be aimed at this text — ONE sentence for the acts that aim it
@@ -2949,6 +3038,12 @@ def _in_staged_order(proposal, numbers: list[str] | None) -> list:
     return [items.get(canonical_ref(n)) or Proposed(ticket=str(n)) for n in numbers]
 
 
+def _left_waiting_lines(proposal) -> list[str]:
+    """The lines naming the cards a proposal left out as waiting (#487) — `[]` for none."""
+    waiting = getattr(proposal, "left_waiting", "")
+    return ["", waiting] if waiting else []
+
+
 def queue_proposal(readiness, proposal, *, titles: dict[str, str] | None = None,
                    language: str | None = None, agent_name: str = "",
                    numbers: list[str] | None = None) -> str:
@@ -2960,10 +3055,12 @@ def queue_proposal(readiness, proposal, *, titles: dict[str, str] | None = None,
     titles = titles or {}
     sig = f"{agent_name.strip()}: " if agent_name.strip() else ""
 
+    waiting = _left_waiting_lines(proposal)
     if not proposal or not proposal.items:
         if readiness.blocked_by_refinement:
-            return sig + _pick(_QUEUE_BLOCKED, language).format(n=len(readiness.needs_refinement))
-        return sig + _pick(_QUEUE_EMPTY, language)
+            return "\n".join([sig + _pick(_QUEUE_BLOCKED, language).format(
+                n=len(readiness.needs_refinement)), *waiting])
+        return "\n".join([sig + _pick(_QUEUE_EMPTY, language), *waiting])
 
     head = _QUEUE_IDLE if readiness.wasting_capacity else _QUEUE_BUSY
     lines = [sig + _pick(head, language), ""]
@@ -2987,6 +3084,7 @@ def queue_proposal(readiness, proposal, *, titles: dict[str, str] | None = None,
         lines += [f"• {ref_label(h.ticket)} — {h.why}" for h in proposal.held_back[:5]]
     if proposal.note:
         lines += ["", proposal.note]
+    lines += waiting
     if readiness.needs_refinement:
         lines += ["", _pick(_QUEUE_REFINE, language).format(n=len(readiness.needs_refinement))]
     lines += ["", _pick(_QUEUE_ASK, language)]

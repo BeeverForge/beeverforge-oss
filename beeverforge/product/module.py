@@ -110,6 +110,7 @@ from beeverforge.product.authoring import (
     next_number,
     propose_requirement,
     requirement_file,
+    waiting_section,
 )
 from beeverforge.product.corpus import requester_identity
 from beeverforge.product.loader import ProductContext, load_product_context
@@ -1219,6 +1220,62 @@ def _filing_order(fronts) -> list[int]:
     return order
 
 
+def _waited_on(draft, filed: dict, root: dict) -> int | None:
+    """The front not filed that `draft` waits on (#487) — the first base, in `builds_on` order,
+    that was not filed, or the front a base filed waiting itself waits on — or None."""
+    for base in [b - 1 for b in getattr(draft, "builds_on", None) or []]:
+        if base in filed and not filed[base].ok:
+            return base
+        if base in root:
+            return root[base]
+    return None
+
+
+def _not_waiting(candidates: list, tickets: list, lang) -> tuple[list, str]:
+    """`(candidates, sentence)`: the queue's candidates without a card filed waiting on a front not
+    filed (`queue.waiting`), and the sentence naming those left out with what they wait on — `""`
+    when none was (#487)."""
+    from beeverforge.product.queue import waiting
+    from beeverforge.product.voice import queue_left_waiting
+
+    left = waiting(candidates, tickets)
+    candidates = [t for t in candidates if t.number not in left]
+    return candidates, queue_left_waiting(left, language=lang)
+
+
+def _because(result: WriteResult, cause: str) -> WriteResult:
+    """A breakdown front not filed, with its short cause for the summary (#487)."""
+    from dataclasses import replace
+
+    return replace(result, because=cause)
+
+
+@dataclass(frozen=True)
+class _Filing:
+    """What a breakdown hands `_file_one` for ONE front (#487): who asked, the breakdown's fence,
+    and the whole title of the front not filed that this one waits on (`""` when none). Made anew
+    per front and never changed, so the fence keeps its one job and nothing rides on it between
+    two fronts. A card filed on its own (`_ALONE`) has no actor, no fence and waits on nothing."""
+
+    by: str = ""
+    fence: _Fence | None = None
+    waiting_on: str = ""
+
+
+_ALONE = _Filing()
+
+
+def _as_front(result: WriteResult, fronts, index: int, waits: int | None) -> WriteResult:
+    """A breakdown's result, carrying its front's whole title — and, filed waiting, the whole title
+    of the front it waits on and that front's position — so the summary never depends on a branch
+    remembering, nor on two fronts having different titles (#487)."""
+    from dataclasses import replace
+
+    return replace(result, front=fronts[index].title.strip(),
+                   waiting_on=fronts[waits].title.strip() if waits is not None else "",
+                   waiting_at=waits + 1 if waits is not None else 0)
+
+
 def _could_not(sentence: str, *, act: str, cause: object = "", ref: str = "") -> WriteResult:
     """The one way this module reports a write that did not happen.
 
@@ -1257,12 +1314,13 @@ def _could_not(sentence: str, *, act: str, cause: object = "", ref: str = "") ->
 
 
 def _held(sentence: str, *, act: str, why: str) -> WriteResult:
-    """A write the module DECIDED not to start — a front held on the one it builds on (#576), a
-    front past the breakdown's budget, a card the board would start building on its own (#536's
+    """A write the module DECIDED not to start — a front past the breakdown's budget, a front a
+    card filed meanwhile stopped, a card the board would start building on its own (#536's
     `filing_held("queue")`, a decision since #908) — reported as a refusal (`NOT_WAITING`, #908),
     never as the failure `_could_not` reports, and logged as what it is (review of #586): whoever
     counts `BEEVERFORGE_PRODUCT_WRITE_FAILED` counts writes that were tried and did not happen,
-    never a hold."""
+    never a hold. A front that builds on one not filed is no longer held here: it is filed,
+    waiting on it (#487)."""
     log.info("BEEVERFORGE_PRODUCT_WRITE_HELD act=%s — %s", act, why)
     return WriteResult(ok=False, refusal=NOT_WAITING, detail=sentence)
 
@@ -1271,7 +1329,8 @@ def _not_vetted(draft, why: str, lang: str | None) -> WriteResult:
     """A front the vet refused (#392). THE REVIEW'S DECISION, NOT A WRITE THAT FAILED (#908):
     nothing was tried, the review blocked the card's content — `NOT_VALID`. Logged under its own
     name, so neither `BEEVERFORGE_PRODUCT_WRITE_FAILED` nor `…_WRITE_HELD` counts it. The front is
-    named WHOLE, never by a cut (#476)."""
+    named WHOLE, never by a cut (#476). A refusal that decides an open question carries the
+    question and the proposed answer, for the breakdown's summary to ask (#487)."""
     from beeverforge.product.cards import Problem
     from beeverforge.product.voice import breakdown_said
 
@@ -1283,10 +1342,21 @@ def _not_vetted(draft, why: str, lang: str | None) -> WriteResult:
         over = why.fields
         return WriteResult(ok=False, refusal=NOT_VALID, detail=breakdown_said(
             "title_too_long", title=over["title"], length=over["length"], limit=over["limit"],
-            language=lang))
+            language=lang), because=str(why))
+    asks = _asked(why)
     return WriteResult(ok=False, refusal=NOT_VALID,
                        detail=breakdown_said("not_vetted", title=draft.title.strip(), why=why,
-                                             language=lang))
+                                             language=lang),
+                       because=str(why), question=asks.get("question", ""),
+                       proposed=asks.get("proposed", ""))
+
+
+def _asked(why) -> dict:
+    """The open question a refusal of the vet asks, and the answer it proposes (#487) — `{}` when
+    the refusal is not one."""
+    from beeverforge.product.cards import Problem
+
+    return why.fields if isinstance(why, Problem) and why.kind == "open_question" else {}
 
 
 def _the_door_said(moved, *, ref: str, existed: bool = False) -> WriteResult:
@@ -3646,40 +3716,50 @@ class ProductModule:
         from beeverforge.product.cards import BREAKDOWN_BUDGET_SECONDS
 
         started = time.monotonic()
-        # A FRONT IS FILED AFTER THE FRONTS IT BUILDS ON, AND NOT AT ALL WHEN ONE OF THEM WAS NOT
-        # (#576). A run whose first front the review refused filed the second anyway — built on
-        # the first's rows — and the pre-flight parked it a move later. The decomposition says what
-        # each front builds on (`IssueDraft.builds_on`); a front standing on one that was refused,
-        # ran out of time, failed to file or was itself held is held, and said with the front it
-        # waits on. The results keep the decomposition's order, whatever order they were filed in.
+        # A FRONT IS FILED AFTER THE FRONTS IT BUILDS ON (#576), AND WHEN ONE OF THEM WAS NOT FILED
+        # IT IS FILED WAITING ON IT (#487). A DECISION, REVERSING #576's HOLD: #576 held every
+        # front standing on one that was refused, ran out of time or failed to file, because a run
+        # had filed the second front of a refused first one and the pre-flight parked it a move
+        # later. Held, the work was lost from the board — one requirement filed 1 card out of 6 —
+        # and the reply was a chain of "held" sentences. A front filed waiting goes through the
+        # same review and the same Backlog door as any other, and its card names the front it
+        # waits on (`waiting_section`). #576's concern is kept: the breakdown never
+        # queues or promotes a card, and no pre-flight runs a Backlog card, so none parks it. The
+        # front named is the ROOT not filed: down a chain, every waiting front names the refused
+        # one. A waiting front that is itself refused is its own front not filed. The decomposition
+        # says what each front builds on (`IssueDraft.builds_on`); the results keep its order,
+        # whatever order they were filed in, and each carries its front's whole title.
         fronts = drafts.issues
         filed: dict[int, WriteResult] = {}
+        root: dict[int, int] = {}
         fence = _Fence(self, requirement.number, carrying, getattr(requirement, "path", ""))
         for index in _filing_order(fronts):
             draft = fronts[index]
-            waits_on = next((fronts[b - 1] for b in getattr(draft, "builds_on", None) or []
-                             if b - 1 in filed and not filed[b - 1].ok), None)
             if fence.stopped is not None:
                 # A CARD OF THIS REQUIREMENT APPEARED WHILE IT WAS BROKEN DOWN, and every front not
                 # yet filed is held, naming it: the next breakdown starts from the list that now
                 # includes it
                 filed[index] = fence.held(draft)
-            elif waits_on is not None:
-                filed[index] = _held(
-                    breakdown_said("held", title=draft.title.strip(),
-                                   base=waits_on.title.strip(), language=lang),
-                    act="break a requirement into work",
-                    why=f"front {index + 1} builds on one that was not filed")
             elif time.monotonic() - started > BREAKDOWN_BUDGET_SECONDS:
                 # PAST THE BUDGET, NOTHING NEW IS STARTED (review of #390): the fronts not reached
                 # are said, and nothing of them was written — asking again files what is missing
-                filed[index] = _held(
-                    breakdown_said("out_of_time", title=draft.title.strip()[:80], language=lang),
-                    act="break a requirement into work", why="breakdown budget spent")
+                filed[index] = _because(_held(
+                    breakdown_said("out_of_time", title=draft.title.strip(), language=lang),
+                    act="break a requirement into work", why="breakdown budget spent"),
+                    breakdown_said("because_out_of_time", language=lang))
             else:
+                waits = _waited_on(draft, filed, root)
+                waiting_on = fronts[waits].title.strip() if waits is not None else ""
                 filed[index] = self._file_one(draft, requirement, tracker, board, vet=vet,
-                                              known_open=known_open, by=actor, fence=fence)
+                                              known_open=known_open,
+                                              filing=_Filing(actor, fence, waiting_on))
                 fence.filed(filed[index])
+                # A CARD ALREADY ON THE BOARD IS NOT WAITING (review of PR #867): its body never got
+                # the waiting mark, so the queue offers it — the summary must not say it waits
+                if waits is not None and filed[index].ok and not filed[index].existed:
+                    root[index] = waits
+        filed = {index: _as_front(result, fronts, index, root.get(index))
+                 for index, result in filed.items()}
         results = [filed[index] for index in range(len(fronts))]
         self._open_delivery(requirement, results, by=actor, tracker=tracker,
                             conversation=conversation, requester=requester)
@@ -4625,7 +4705,8 @@ class ProductModule:
             return self._handed_card_judge
         return cards.build_judge(self.project)
 
-    def _issue_body(self, draft, requirement, tracker, *, belongs_to: str = "") -> str:
+    def _issue_body(self, draft, requirement, tracker, *, belongs_to: str = "",
+                    waiting_on: str = "") -> str:
         return issue_body(draft, requirement_path=self._requirement_path(requirement),
                           belongs_to=belongs_to,
                           docs_repo=self.context().link.docs_repo,
@@ -4637,11 +4718,12 @@ class ProductModule:
                           requester=getattr(requirement, "asked_by", "") or "",
                           requester_forge=forge_identity_for(
                               getattr(self, "project", None),
-                              getattr(requirement, "asked_by", "") or "", tracker))
+                              getattr(requirement, "asked_by", "") or "", tracker)
+                          ) + waiting_section(waiting_on)
 
     def _file_one(self, draft, requirement, tracker, board,
-                  *, known_open: set[str] | None = None, vet=None, by: str = "",
-                  fence=None) -> WriteResult:
+                  *, known_open: set[str] | None = None, vet=None,
+                  filing: _Filing = _ALONE) -> WriteResult:
         from beeverforge.product.voice import breakdown_said
 
         lang = getattr(self.project, "language", None)
@@ -4665,14 +4747,16 @@ class ProductModule:
         title = draft.title.strip()
         # A FRONT FILED OUTSIDE ITS REPOSITORY SAYS WHERE IT BELONGS, ON THE CARD (#665), so the
         # queue, the pickup and the pre-flight never run it in this project's repository
-        body = self._issue_body(draft, requirement, tracker,
+        # A FRONT FILED WAITING ON ONE NOT FILED SAYS SO ON ITS CARD (#487): `filing.waiting_on`
+        # is the whole title of the front not filed that the breakdown found this one waits on
+        body = self._issue_body(draft, requirement, tracker, waiting_on=filing.waiting_on,
                                 belongs_to="" if where else self._home_of(draft))
 
         def _write() -> WriteResult:
             # THE RE-READ AND THE WRITE, UNDER THE PRODUCT'S SEMAPHORE (#563 slice 18d, ADR-0051
             # D7/D8): a card of this requirement filed since the breakdown began holds this front,
             # and nothing here asks a model — the vet above ran before the lock was taken
-            held = fence.before(draft) if fence is not None else None
+            held = filing.fence.before(draft) if filing.fence is not None else None
             if held is not None:
                 return held
             # An existing issue with this title is this operation's own prior result far more often
@@ -4690,8 +4774,9 @@ class ProductModule:
                 write=_write, saved=_saved_on_the_board, against=_CARD_KINDS,
                 found=_the_card_just_asked_for)
         except Exception as exc:  # noqa: BLE001 — one bad issue must not lose the others
-            return _could_not(breakdown_said("file_failed", title=title, language=lang),
-                              act=f"file work: {title[:60]}", cause=exc)
+            return _because(_could_not(breakdown_said("file_failed", title=title, language=lang),
+                                       act=f"file work: {title[:60]}", cause=exc),
+                            breakdown_said("because_unrecorded", language=lang))
         if not written.ok or written.existed:
             return written
         ref = written.ref
@@ -4715,7 +4800,7 @@ class ProductModule:
                             "tracker answered no ref for the card it filed", ref)
                 return WriteResult(ok=True, ref=str(ref),
                                    detail=breakdown_said("unplaced_no_ref", language=lang))
-        placed, column = self._filed_through_the_door(str(ref), by=by, tracker=tracker,
+        placed, column = self._filed_through_the_door(str(ref), by=filing.by, tracker=tracker,
                                                       board=board)
         if board is not None and not placed:
             log.warning("BEEVERFORGE_PRODUCT_CARD_NOT_PLACED ref=%s column=%s — the card exists "
@@ -5212,9 +5297,15 @@ class ProductModule:
         by_number = {t.number: t for t in tickets}
         # TO-DO is included in the ordering, not just the backlog: the poller pulls in board order,
         # so an unordered queue is the factory doing the right work at the wrong time.
-        candidates = [by_number[n] for n in (state.todo + state.ready) if n in by_number]
+        candidates = [by_number[n] for n in (state.todo + state.ready + state.waiting)
+                      if n in by_number]
+        # A CARD FILED WAITING ON A FRONT NOT FILED IS NEVER OFFERED (#487): left out of the
+        # candidates — so out of what the confirmation queues — and named, with what it waits on.
+        # `readiness` keeps it apart from the ready work (`state.waiting`); it is handed here only
+        # to be named
+        candidates, said_waiting = _not_waiting(candidates, tickets, lang)
         if not candidates:
-            return state, QueueProposal(), ""
+            return state, QueueProposal(left_waiting=said_waiting), ""
 
         sandbox, ws = self._workspace()
         answer = self._role().ask_json(
@@ -5233,6 +5324,7 @@ class ProductModule:
             return state, None, queue_said("unproposed", language=lang)
 
         proposal = QueueProposal(**_in_repository_terms(self, answer))
+        proposal.left_waiting = said_waiting
         # never propose something that is not a candidate: a model naming a ticket that is parked,
         # unrefined or imaginary would have a person approving work that cannot start
         allowed = {t.number for t in candidates}
@@ -7325,10 +7417,12 @@ class _Fence:
         from beeverforge.product.voice import breakdown_said
 
         lang = getattr(getattr(self.module, "project", None), "language", None)
-        return _held(breakdown_said("carried_meanwhile", title=draft.title.strip()[:80],
-                                    ref=self.stopped.number, language=lang),
-                     act="break a requirement into work",
-                     why=f"a card of REQ-{self.number} appeared while it was broken down")
+        ref = getattr(self.stopped, "number", "")
+        return _because(_held(breakdown_said("carried_meanwhile", title=draft.title.strip(),
+                                             ref=ref, language=lang),
+                              act="break a requirement into work",
+                              why=f"a card of REQ-{self.number} appeared while it was broken down"),
+                        breakdown_said("because_meanwhile", ref=ref, language=lang))
 
     def filed(self, result: WriteResult) -> None:
         """A card this breakdown filed — never a stranger to its own next re-read."""
