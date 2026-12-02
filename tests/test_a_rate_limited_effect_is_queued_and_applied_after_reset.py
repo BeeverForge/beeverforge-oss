@@ -1203,3 +1203,73 @@ def test_a_queued_set_of_nobody_another_tracker_applied_is_the_platforms_own_too
     forge.limited = False
     job.flush()
     assert forge.current["#1"] == ["bot"] and job.pending == []
+
+
+# -- the semantic review of #708 at 75e069d --
+
+def test_a_claim_queued_at_the_pickup_is_not_applied_after_the_card_stopped(
+        tmp_path, monkeypatch, caplog):
+    monkeypatch.setenv("BEEVERFORGE_BOT_LOGIN", "bot")  # who the platform assigns at a pickup
+    forge = _Forge()
+    clock = _Clock(now=100.0)
+    runner = _a_card_runner(tmp_path, monkeypatch, forge)
+    runner.tracker._clock = clock
+    forge.current["#1"] = ["owner"]
+    assert runner.tracker.assignees("#1") == ["owner"]  # read at the pickup, as `_owner_of` does
+    runner.tracker.set_assignees("#1", ["bot"])  # the claim meets the limit
+    _a_card_record(monkeypatch, {"1": [("stopped", 500.0)]})  # a person stopped the job after
+    forge.limited = False
+    clock.now = RESET
+    with caplog.at_level(logging.WARNING):
+        runner.tracker.flush()
+    assert forge.applied == [], "the platform was assigned to a card a person had stopped"
+    assert runner.tracker.pending == []
+    assert sum("BEEVERFORGE_QUEUED_EFFECT_SUPERSEDED" in r.getMessage()
+               for r in caplog.records) == 1
+
+
+def test_a_hand_back_to_the_owner_is_applied_after_the_park_whoever_the_platform_is(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_BOT_LOGIN", "bot")
+    forge = _Forge()
+    clock = _Clock(now=100.0)
+    runner = _a_card_runner(tmp_path, monkeypatch, forge)
+    runner.tracker._clock = clock
+    forge.current["#1"] = ["bot"]
+    assert runner.tracker.assignees("#1") == ["bot"]
+    runner.tracker.set_assignees("#1", ["owner"])  # hands the ticket to somebody else: no claim
+    _a_card_record(monkeypatch, {"1": [("parked", 500.0)]})
+    forge.limited = False
+    clock.now = RESET
+    runner.tracker.flush()
+    assert forge.applied == [("assignees", "#1", ("owner",))]
+
+
+def test_a_claim_made_late_in_a_long_flush_is_not_taken_for_one_its_runner_left(
+        tmp_path, caplog):
+    forge, clock, t = _tracker(tmp_path)
+    path = tmp_path / "queue.json"
+    other = DeferringTracker(forge, clock=clock, path=path)  # another runner of the project
+    t.comment("#1", "first")
+    t.comment("#2", "second")
+    real = forge.comment
+    waiting: list[int] = []
+
+    def comment(ref, body):  # each apply takes minutes: `gh`, its retries, a slow forge
+        if body == "first":
+            clock.now += 400
+        else:  # 650 s after the flush started, 250 s after this entry was claimed
+            clock.now += 250
+            if _the_lock_is_free(path):  # never wait on a lock the test holds
+                other.flush()
+            waiting.append(len(other.pending))
+        real(ref, body)
+
+    forge.comment = comment
+    forge.limited = False
+    clock.now = RESET
+    with caplog.at_level(logging.ERROR):
+        t.flush()
+    assert [c[2] for c in forge.applied] == ["first", "second"]
+    assert waiting == [1], "a claim still being applied was dropped as its runner's leftover"
+    assert not any("BEEVERFORGE_QUEUED_EFFECT_DROPPED" in r.getMessage() for r in caplog.records)
