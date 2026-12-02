@@ -467,6 +467,88 @@ def test_a_credential_in_a_defect_s_words_never_reaches_the_journal(demo, monkey
     assert "ghs_NOT_FOR_THE_JOURNAL" not in json.dumps(_journal())
 
 
+def _a_provider_refuses(*_args, **_kwargs):
+    """A forge that answered no, in its own words — a token refused, at any step that asks it."""
+    raise RuntimeError("gh api failed: HTTP 401: Bad credentials")
+
+
+def _declares_everything(project, repo, **_kw):
+    """A repository whose manifest is on its default branch, so its preview is proposed now."""
+    return ob.RepoOutcome(repo=repo, ok=True, proof="proven", modules=1,
+                          manifest_already_there=True,
+                          detail=f"{repo} already declares everything — nothing to propose")
+
+
+async def test_a_provider_that_refuses_the_context_is_its_failed_step(demo, monkeypatch):
+    """The context step asks the forge too — for its token, its clone, the review it opens. A
+    provider that answers no there is the context's failed step, in the sentence that names the
+    remedy: the repositories keep their answers, the journal ends, and nothing raises."""
+    monkeypatch.setattr(ob, "onboard_product_context", _a_provider_refuses)
+
+    with _in_the_shell():
+        out = await actions.perform("onboard", by=_shell(), project="demo")
+
+    assert out.ok and out.data["ok"] is False, out.message
+    assert out.data["repos"][0]["pr"], "the repositories already onboarded lost their answers"
+    context = out.data["context"]
+    assert context["ok"] is False and context["docs_repo"] == "acme/demo-context", context
+    assert "gh auth login" in context["detail"] and "Bad credentials" in context["detail"]
+    assert ("acme/demo-context", "context", actions.STEP_FAILED) in [
+        (e["data"].get("repo"), e["data"].get("step"), e["data"].get("state")) for e in _journal()]
+    assert _journal()[-1]["message"] == out.message, _journal()[-1]
+
+
+async def test_a_provider_that_refuses_a_preview_is_its_failed_step(demo, monkeypatch):
+    """The preview's proposal asks the forge as well. Refused there, it is that repository's
+    failed preview, with the remedy, and the next repository is still onboarded."""
+    from beeverforge.onboarding import preview_propose
+
+    monkeypatch.setattr(preview_propose, "propose_preview", _a_provider_refuses)
+    monkeypatch.setattr(ob, "onboard_source_repo", _declares_everything)
+
+    with _in_the_shell():
+        out = await actions.perform("onboard", by=_shell(), project="demo", sources="acme/web",
+                                    with_preview=True, skip_context=True)
+
+    assert out.ok, out.message
+    assert [r["repo"] for r in out.data["repos"]] == ["acme/demo", "acme/web"], out.data
+    for repo in out.data["repos"]:
+        preview = next(s for s in repo["steps"] if s["step"] == "preview")
+        assert preview["state"] == actions.STEP_FAILED, preview
+        assert "gh auth login" in preview["said"] and "Bad credentials" in preview["said"]
+
+
+@pytest.mark.parametrize("where", ["context", "preview"])
+def test_a_defect_on_the_worker_after_the_repositories_ends_the_journal_with_an_error(
+        demo, monkeypatch, where):
+    """Wherever a defect strikes — in a repository, its preview or the context — the run keeps
+    its traceback and the journal's last line says it stopped: a run that went quiet reads as one
+    still going. What ran before it is journaled too."""
+    from beeverforge.onboarding import preview_propose
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import OnboardInput
+
+    def defect(*_args, **_kwargs):
+        raise TypeError("'NoneType' object is not subscriptable")
+
+    monkeypatch.setattr(ob, "onboard_source_repo", _declares_everything)
+    if where == "context":
+        monkeypatch.setattr(ob, "onboard_product_context", defect)
+    else:
+        monkeypatch.setattr(preview_propose, "propose_preview", defect)
+
+    with pytest.raises(TypeError):
+        acts._do_onboard(OnboardInput(project="demo", sources=["acme/demo"], asked_by="ana",
+                                      via="panel", with_preview=where == "preview",
+                                      skip_context=where != "context"))
+
+    last = _journal()[-1]
+    assert last["kind"] == "error" and "TypeError" in last["message"], _journal()
+    assert "the onboarding stopped" in last["message"], last
+    assert ("acme/demo", "pull_request") in [
+        (e["data"].get("repo"), e["data"].get("step")) for e in _journal()], _journal()
+
+
 async def test_a_context_repository_nobody_declared_is_created_through_product_init(
         demo, tmp_path, monkeypatch):
     """The installation is changed by `product_init`'s row, asked by whoever asked for this one —
@@ -1000,3 +1082,33 @@ def test_the_verb_refuses_a_malformed_source_and_exits_2(demo):
     assert result.exit_code == 2, result.output
     assert "'../../etc'" in result.output and "Nothing was done" in result.output
     assert demo.asked == []
+
+
+@pytest.mark.parametrize("where", ["repository", "preview", "context"])
+def test_the_verb_names_a_provider_s_refusal_and_its_remedy_wherever_it_strikes(
+        demo, monkeypatch, where):
+    """Before the row, `@speaks_plainly` turned a provider's refusal anywhere in the verb into the
+    sentence that names its cause and remedy. The row runs inside `perform`, which catches what
+    raises, so the decorator never sees one: each step says it itself, and the verb prints it,
+    with no traceback, and goes on to the summary."""
+    from beeverforge.cli import app as cli
+    from beeverforge.onboarding import preview_propose
+
+    args = ["onboard", "demo", "--yes"]
+    if where == "repository":
+        monkeypatch.setattr(ob, "onboard_source_repo", _a_provider_refuses)
+        args.append("--skip-context")
+    elif where == "preview":
+        monkeypatch.setattr(ob, "onboard_source_repo", _declares_everything)
+        monkeypatch.setattr(preview_propose, "propose_preview", _a_provider_refuses)
+        args += ["--with-preview", "--skip-context"]
+    else:
+        monkeypatch.setattr(ob, "onboard_product_context", _a_provider_refuses)
+
+    result = CliRunner().invoke(cli, args)
+
+    assert "gh auth login" in result.output and "Bad credentials" in result.output, result.output
+    assert "Traceback" not in result.output and "reference=" not in result.output, result.output
+    assert "── the product, repository by repository" in result.output, result.output
+    if where != "preview":  # a preview that did not open fails no repository, as before the row
+        assert result.exit_code == 1, result.output
