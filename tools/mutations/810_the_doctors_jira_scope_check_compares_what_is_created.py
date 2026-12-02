@@ -12,7 +12,8 @@ The claims, each held by a test this plan cuts under:
   - a scope that does not select what the factory creates FAILS the check, so the verdict is not
     "OK — can run a ticket"; a scope the doctor cannot read stays a note, whether or not either
     create-side option is declared;
-  - a tracker whose kind is `Jira` or `JIRA` is checked, as the registry builds it.
+  - a tracker whose kind is `Jira` or `JIRA` is checked, as the registry builds it;
+  - a scope that selects what is created passes silently, with no note on its finding.
 """
 
 TEST = "tests/test_a_ticket_the_factory_creates_on_a_scoped_jira_project_lands_inside_its_scope.py"
@@ -70,4 +71,9 @@ MUTATIONS = [
      '    if tracker_kind(project) != "jira" or not jql:\n',
      '    if getattr(tracker, "kind", "") != "jira" or not jql:\n',
      f"{TEST}::test_the_doctor_checks_a_jira_tracker_whatever_the_case_of_its_kind"),
+
+    ("the silent pass carries the note meant for a sentence", DOCTOR,
+     '    if not said:\n        return ""\n',
+     "",
+     f"{TEST}::test_a_scope_that_selects_what_is_created_carries_no_note"),
 ]

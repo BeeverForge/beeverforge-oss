@@ -12,8 +12,8 @@ Unset, the create body is what it was. A value that is not a list of non-empty s
 when the tracker is built, naming the option. `beeverforge doctor` compares `scope_jql` with what
 a created ticket carries — its labels, its component, and a `project` clause against the tracker's
 `project_key`, since the adapter ANDs `project = "<project_key>"` in front of the scope (#810). A
-scope that does not select it, or one declared with neither option, FAILS the check, so the
-verdict is not "OK — can run a ticket"; a scope the doctor cannot read is a note. The kind is
+scope that does not select it, with or without either option, FAILS the check, so the verdict is
+not "OK — can run a ticket"; a scope the doctor cannot read is a note, with or without either. The kind is
 read as the registry reads it, so a `Jira` or `JIRA` row is checked too (#810).
 
 DRIVEN through `build_tracker` from registry options, against a fake at `urllib.request.urlopen`
@@ -233,6 +233,17 @@ def test_a_scope_the_doctor_cannot_read_without_either_option_stays_a_note(tmp_p
     assert finding.ok and finding.note and "cannot tell" in finding.message
     assert "no label or component" in finding.message
     assert doctor.verdict(report, "api").kind == "ok"
+
+
+def test_a_scope_that_selects_what_is_created_carries_no_note(tmp_path):
+    """The silent pass is silent all through: no note rides on the line `diagnose` leaves out."""
+    project = _project(tmp_path, scope_jql=SCOPE, scope_labels='["of-api"]')
+    probes = a_fully_pinned_probe_set(
+        jira_scope_create=lambda: doctor.jira_scope_create_line(project))
+
+    finding = doctor._jira_scope_create(probes)
+
+    assert finding.ok and finding.message == "" and finding.note == ""
 
 
 @pytest.mark.parametrize("kind", ["Jira", "JIRA"])

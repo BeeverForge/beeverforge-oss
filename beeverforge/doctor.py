@@ -1616,6 +1616,15 @@ def _scope_verdict(jql: str, labels: list[str], component: str, key: str) -> tup
                    f"scope and each retry files them again")
 
 
+def _scope_note(said: str) -> str:
+    """The note on a passing scope check: only a sentence said gets one, so the silent pass
+    `diagnose` leaves out carries nothing it does not mean (#810)."""
+    if not said:
+        return ""
+    return ("set tracker.options.scope_labels (a JSON list of labels) or scope_component to what "
+            "scope_jql selects")
+
+
 def _jira_scope_create(p: Probes) -> Finding:
     """A FAILURE when the scope does not select what the factory creates: every split child,
     product card and impediment would fall outside it and be filed again on each retry, so the
@@ -1625,9 +1634,7 @@ def _jira_scope_create(p: Probes) -> Finding:
     assert p.jira_scope_create is not None
     ok, said = p.jira_scope_create()
     if ok:
-        return Finding("jira_scope_create", True, said,
-                       note="set tracker.options.scope_labels (a JSON list of labels) or "
-                            "scope_component to what scope_jql selects")
+        return Finding("jira_scope_create", True, said, note=_scope_note(said))
     return Finding("jira_scope_create", False, said,
                    remedy="set tracker.options.scope_labels (a JSON list of labels, none with a "
                           "space) or scope_component to what scope_jql selects, and make any "
