@@ -704,7 +704,9 @@ def test_a_base_commit_git_cannot_compare_stops_the_review_in_gits_own_words(
     ran = _collect_the_diff(runner, base=base, head=_git(source, "rev-parse", "large"))
 
     assert ran.returncode == 1, ran.stdout + ran.stderr
-    said = next(line for line in ran.stdout.splitlines() if line.startswith("::error::"))
+    errors = [line for line in ran.stdout.splitlines() if line.startswith("::error::")]
+    assert len(errors) == 1, "the run stops at the diff, and lists no file"
+    said = errors[0]
     assert said.startswith(f"::error::The review could not compare the head of #9 with its base "
                            f"commit {base[:12]} (fatal: ")
     assert why in said
@@ -820,8 +822,10 @@ def test_the_list_names_a_submodule_its_gitmodules_says_to_ignore(runner, git_be
 
 
 def test_nothing_the_runners_git_is_set_up_to_run_reaches_the_list(runner, git_bed):
-    """The checkout's own attributes send every file to a textconv filter, which would count the
-    lines of its output and not of the file. The list runs no program, as the diff runs none."""
+    """The checkout's own configuration sets an external diff, colours, and a textconv filter
+    for every file, which would count the lines of its output and not of the file. The list runs
+    no program and writes no colour. It passes no flag for that: `--name-status` and `--numstat`
+    run neither program and colour nothing (git 2.43). This test is what fails if a git does."""
     source = _the_checkout(git_bed, runner, "hides")
     ran_at_all = runner.tmp / "a-program-ran"
     program = runner.bin / "a-program"
