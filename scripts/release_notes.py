@@ -83,8 +83,9 @@ TYPES: tuple[tuple[str, str], ...] = (
 )
 
 #: The label that exempts a pull request which changes nothing a reader of the notes would notice:
-#: documents only, tests only, and the release's own version and notes pull requests. A LABEL, not
-#: a rule about paths, so the exemption is a decision the reviewer sees and can question.
+#: documents only, tests only, process changes, and the release's own version and notes pull
+#: requests. A LABEL, not a rule about paths, so the exemption is a decision the reviewer sees and
+#: can question.
 LABEL = "no-release-note"
 
 FRAGMENTS = Path("changes")

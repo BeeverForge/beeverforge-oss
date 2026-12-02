@@ -223,11 +223,19 @@ No test and no mutation plan reads a fragment: the final's commit removes the on
 reads the document a text lives in for good. The reviewer approves the pull request, and it is
 squash-merged.
 
+**Merge it as soon as its checks pass.** A pull request that merges on `main` after those checks
+ran may bring a fragment the notes did not assemble. If `main` moved since they ran, update the
+branch and let them run again: the check `release-note` then refuses the fragment left behind.
+
 ### 3. Verifying the commit to be tagged
 
 Every item is run on the version pull request's merge commit, and its result is written in the
 tracking issue.
 
+- **For a final, `changes/` holds no fragment at that commit.** One left there merged while the
+  version pull request was open: its change would ship in this release, and its line would only be
+  in the next one's notes. Do not tag. Revert the version pull request, and open it again from
+  `main`.
 - **The new version's CLI, built from the commit to be tagged.** No release has published that
   commit yet, so its CLI image comes from one of two places:
   - **`main`'s own build of it.** Every push to `main` publishes
@@ -248,7 +256,12 @@ tracking issue.
     ```
 
   Write the commit and the image's digest, or the built image's id, in the tracking issue.
-- **The upgrade rehearsal** (rule 2), from the last final release, with that CLI:
+- **The upgrade rehearsal** (rule 2), with that CLI, from the release an installation would
+  upgrade from:
+  - for a release from `main`, the last final release;
+  - for a patch on a release branch, that line's last release (`0.5.3` is rehearsed from `0.5.2`).
+
+  The steps:
   1. In a scratch directory, write an `.env.compose` with the previous release's published CLI
      (`install.sh --version <previous> --no-run`).
   2. Fill in marker credentials, a moved port and a row added by hand.
@@ -517,6 +530,7 @@ Opened for every release made by hand (the nightly minor, a hotfix, a candidate)
 ```markdown
 - [ ] Notes previewed from the fragments; every merged pull request carries one or `no-release-note`
 - [ ] Version declared, notes assembled for a final (#…), from main at <sha> (CI green)
+- [ ] For a final: no fragment left in `changes/` at the commit to be tagged
 - [ ] CLI of the commit to be tagged <sha>: <digest of :main, or id of the image built from it>
 - [ ] Upgrade rehearsal from v<previous>, with that CLI: <result>
 - [ ] End-to-end journey on that commit, where it exists: <result>
