@@ -99,8 +99,8 @@ and only the pinned version moves. Your data lives in named volumes, which only 
 removes.
 
 **A specific version, or a release candidate.** `--version <tag>` installs that release instead of
-the newest (`… | sh -s -- --version v0.1.0`). A release candidate (`v0.1.0-rc.1`), published
-before a version so it can be tested, is installed **only** this way: the one line above, the
+the newest (`… | sh -s -- --version v0.1.0`). A release candidate (`v0.1.0-rc.1`), sometimes
+published before a version so it can be tried, is installed **only** this way: the one line above, the
 wheel on PyPI and every other "newest" keep giving the last final release. How to install, test
 and leave a candidate: [Installing a candidate](docs/RELEASING.md#installing-a-candidate).
 

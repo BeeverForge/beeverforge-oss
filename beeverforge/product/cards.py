@@ -51,6 +51,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from beeverforge.language import variant
 from beeverforge.util import utf8, yaml_io
 from beeverforge.util.bounded import BoundedDict
 
@@ -61,6 +62,10 @@ log = logging.getLogger(__name__)
 #: confirmed reached the board cut mid-word. Nothing slices it now: a longer title is a floor
 #: problem and the draft is asked again.
 TITLE_LIMIT = 80
+
+#: The rubric's critical failure for a card that decides what its requirement leaves open (#487):
+#: a refusal naming it asks the judge's question, with the answer it proposes.
+OPEN_QUESTION = "decides_open_question"
 
 #: One draft, and one redraft with what the floor or the judge found — ADR-0006's bound. A third try
 #: at the same conversation is a loop; what is missing then is information only the person has.
@@ -379,18 +384,32 @@ def _shipped(name: str) -> str:
     return (_DEFAULTS / name).read_text(encoding="utf-8")
 
 
-def _in_language(name: str, language: str | None) -> str:
-    """`template.md` as `template.<language>.md`; the name itself for no language."""
+def _in_language(name: str, language: str | None, where: Path | None = None, *,
+                 another_region: bool = True) -> str:
+    """`template.md` as `template.<language>.md`; the name itself for no language.
+
+    With `where`, the file of that directory whose code serves the language (#491), by the
+    resolver the phrasebooks use: `template.pt-BR.md` for a `pt` conversation. The name was built
+    from the code as typed, so `pt` asked for `template.pt.md`, which nobody ships, and the card
+    of a Portuguese conversation got English headings. `another_region` is the resolver's."""
     lang = (language or "").strip()
     if not lang:
         return name
     stem, dot, ext = name.rpartition(".")
-    return f"{stem}.{lang}.{ext}" if dot else f"{name}.{lang}"
+    if not dot:
+        return f"{name}.{lang}"
+    if where is not None:
+        files = {p.name[len(stem) + 1:-len(ext) - 1]: p.name
+                 for p in where.glob(f"{stem}.*.{ext}")}
+        served = variant.serving(files, lang, another_region=another_region)
+        if served:
+            return files[served]
+    return f"{stem}.{lang}.{ext}"
 
 
 def _shipped_for(name: str, language: str | None) -> str:
     """The shipped layout for `language` — its own file when one ships, the default's otherwise."""
-    own = _in_language(name, language)
+    own = _in_language(name, language, _DEFAULTS)
     return _shipped(own) if (_DEFAULTS / own).is_file() else _shipped(name)
 
 
@@ -427,7 +446,12 @@ def load_template(docs_path: str = "", kind: str = "ticket", language: str | Non
     that renamed the criteria heading to one the parser does not know would otherwise make every
     card fail the floor — and the product would never get a card at all."""
     name = _TEMPLATES[kind]
-    for candidate in dict.fromkeys((_in_language(name, language), name)):
+    theirs = Path(docs_path) / OVERRIDE_DIR if docs_path else None
+    # THE PRODUCT'S OWN TIER NEVER REACHES FOR ANOTHER REGION (#491): a product that keeps only
+    # `template.pt-PT.md` would give that layout to a Brazilian conversation, ahead of its own
+    # `template.md` and of the Brazilian layout that ships. The shipped tier, the last, does.
+    in_language = _in_language(name, language, theirs, another_region=False)
+    for candidate in dict.fromkeys((in_language, name)):
         own = _own(docs_path, candidate)
         if own is None:
             continue
@@ -496,6 +520,9 @@ class Ruling:
     #: the findings as the PERSON is told them, in their language (#677) — `()` when the judge
     #: gave none; `findings` stay the redraft's
     told: tuple[str, ...] = ()
+    #: the answer the judge proposes to its own `ask` when the card decides an open question
+    #: (#487) — `""` when it proposed none
+    proposed: str = ""
 
 
 def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
@@ -529,6 +556,9 @@ def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
         "words; at most three `findings`, one line each. Nothing outside the JSON.\n"
         "- Describing a screen, a control or a message by what it shows is as good as its name: "
         "never mark a card down for a name the conversation did not give.\n"
+        "- `proposed`: ONLY with an `ask`, when the card decides something the requirement leaves "
+        "open — the answer you would propose to that question, in the person's language, one "
+        "line. Otherwise \"\".\n"
         f"- `ask`: ONLY when a fact without which an implementer cannot start, or cannot tell "
         f"when the work is done, was never said in the conversation — the ONE question that gets "
         f"it, in the person's language. Never for a name, a label or wording. Otherwise \"\".\n\n"
@@ -551,6 +581,7 @@ def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
         "## Answer\n\nReturn ONLY a JSON object (no prose, no code fences):\n"
         f'{{"scores": {{{ids}}}, "evidence": {{"<criterion id>": str}}, '
         '"critical": ["<critical failure id>"], "findings": [str], "told": [str], "ask": str}\n'
+        "The object also carries `\"proposed\": str`. "
         "`findings` are what the author must change, one per line, most important first. "
         f"`told` is the same findings said to the person who asked, one line each, in "
         f"{_told_in(language)} — plain words, no criterion ids; empty when `findings` is."
@@ -605,8 +636,14 @@ def ruling(answer: str | None, rubric: Rubric) -> Ruling | None:
                  if isinstance(raw.get("told"), list) and str(t).strip())
     return Ruling(scores=scores, evidence={str(k): str(v) for k, v in evidence.items()},
                   critical=critical, findings=findings,
+                  proposed=_one_line(raw.get("proposed")),
                   ask=" ".join(str(raw.get("ask") or "").split()), average=average,
                   passed=not because, because=tuple(because), told=told)
+
+
+def _one_line(value: object) -> str:
+    """A value of the judge's answer as one line of text — `""` for none."""
+    return " ".join(str(value or "").split())
 
 
 def in_a_room(project, harness, phase: str) -> Judge:
@@ -1158,8 +1195,25 @@ def _refused_why(feedback: list[str], said: Ruling | None, language: str | None)
     and that draft's title WHOLE (#476), so the breakdown names the front and the cause instead of
     a generic "did not pass the review". The text is the same sentence either way. Only when the
     length is ALL the floor found: with other gaps beside it, the plain refusal names every gap,
-    never only "ask for a shorter title" (review of #476)."""
+    never only "ask for a shorter title" (review of #476).
+
+    A RULING THAT DECIDES AN OPEN QUESTION (#487) — the rubric's `decides_open_question`, with the
+    judge's one question — is a `Problem` of kind `open_question` carrying the question and the
+    answer the judge proposes, so the breakdown asks it in the same message."""
     why = "; ".join(review_said(feedback, said, language))
+    asked = _open_question(why, said)
+    return asked if asked is not None else _over_the_limit(why, feedback)
+
+
+def _open_question(why: str, said: Ruling | None) -> Problem | None:
+    """The refusal as an open question to ask (#487), or None when the ruling is not one."""
+    if said is None or OPEN_QUESTION not in said.critical or not said.ask:
+        return None
+    return Problem(why, "open_question", question=said.ask, proposed=said.proposed)
+
+
+def _over_the_limit(why: str, feedback: list[str]) -> str:
+    """The refusal as a title over the limit (#476), or `why` as it is."""
     [over] = feedback if len(feedback) == 1 else [None]
     if not (isinstance(over, Problem) and over.kind == "title_too_long"):
         return why

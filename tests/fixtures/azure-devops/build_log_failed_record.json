@@ -1,0 +1,28 @@
+{
+  "record": {
+    "name": "Validate branch name",
+    "result": "failed",
+    "log": {
+      "id": 9
+    }
+  },
+  "log": {
+    "count": 14,
+    "value": [
+      "2026-11-28T14:05:00.0000000Z ##[section]Starting: Validate branch name",
+      "2026-11-28T14:05:01.7654321Z ==============================================================================",
+      "2026-11-28T14:05:02.5308642Z Task         : Bash",
+      "2026-11-28T14:05:03.2962963Z Description  : Run a Bash script on macOS, Linux, or Windows",
+      "2026-11-28T14:05:04.0617284Z Version      : 3.259.0",
+      "2026-11-28T14:05:05.8271605Z Author       : Microsoft Corporation",
+      "2026-11-28T14:05:06.5925926Z ==============================================================================",
+      "2026-11-28T14:05:07.3580247Z Generating script.",
+      "2026-11-28T14:05:08.1234568Z ========================== Starting Command Output ===========================",
+      "2026-11-28T14:05:09.8888889Z [command]/usr/bin/bash /home/vsts/work/_temp/7f1c2d9e.sh",
+      "2026-11-28T14:05:10.6543210Z branch: refs/heads/feature/quick-fix",
+      "2026-11-28T14:05:11.4197531Z ##[error]branch name feature/quick-fix does not match issue-*",
+      "2026-11-28T14:05:12.1851852Z ##[error]Bash exited with code '255'.",
+      "2026-11-28T14:05:13.9506173Z ##[section]Finishing: Validate branch name"
+    ]
+  }
+}

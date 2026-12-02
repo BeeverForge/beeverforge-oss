@@ -36,7 +36,7 @@ import tempfile
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 from beeverforge.adapters import gitworktrees
 from beeverforge.adapters.sandbox.base import (
     BranchHeldElsewhere,
@@ -911,6 +911,18 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     # never kept, whatever `box.env` says: no harness authenticates with the preview key
     for var in _PANEL_SECRET_VARS:
         env.pop(var, None)
+    # …NOR WITH A PRODUCT'S BEEVERFORGE KNOWLEDGE TOKEN (ADR-0052 D15), stripped from the day they
+    # exist: each product names the variable holding its own role's token in the registry, the
+    # framework searches the service before the role runs and writes what it found as a file, so
+    # nothing the agent does needs one — and a workload of one product holding another's could read
+    # that product as its role (`adapters/knowledge_source/service.py::withheld_from`), and every
+    # name one could be when the registry cannot say which
+    from beeverforge.adapters.knowledge_source.service import withheld_from
+    from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS as _HARNESS_LOGIN
+
+    withheld = withheld_from(env, spare=_HARNESS_LOGIN, declared=kept)
+    for var in withheld:
+        env.pop(var, None)
     # A NAME `box.env` DECLARES IS A DEPLOYMENT CREDENTIAL (#742): one held in a mounted file
     # reaches the workload exactly as the container box hands it over, read through the store.
     # With no store declared this is the variable already in `env`, so nothing moves.
@@ -922,7 +934,7 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS
 
     if kept or deployment_store() != "env":
-        for var in sorted((kept | set(_AUTH_ENV_VARS)) - set(_PANEL_SECRET_VARS)):
+        for var in sorted((kept | set(_AUTH_ENV_VARS)) - set(_PANEL_SECRET_VARS) - withheld):
             found = lookup(var)
             if found.refused:
                 env.pop(var, None)
@@ -1142,7 +1154,8 @@ class WorktreeSandbox(SandboxAdapter):
         elif checkout_existing:
             source = remote_url or "origin"
             rc, out = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--", source,
-                                        f"+{branch}:refs/remotes/origin/{branch}"]), timeout=180)
+                                        f"+{branch}:refs/remotes/origin/{branch}"]), timeout=180,
+                           env=gitcredential.forge_env(remote_url))
             if rc == 0:
                 start = f"origin/{branch}"
                 lease = _tip(repo_path, f"refs/remotes/origin/{branch}")
@@ -1292,7 +1305,7 @@ class WorktreeSandbox(SandboxAdapter):
                 rc, said = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--",
                                              remote_url or "origin",
                                              f"+{branch}:refs/remotes/origin/{branch}"]),
-                                timeout=180)
+                                timeout=180, env=gitcredential.forge_env(remote_url))
                 if rc == 0:
                     start = f"origin/{branch}"
                 elif _remote_has_no_such_branch(said):
@@ -1435,7 +1448,8 @@ class WorktreeSandbox(SandboxAdapter):
         and branch are removed first, so a retry starts clean."""
         wp = str(wt)
         rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", remote_url,
-                                    f"refs/heads/{base_branch}"]), timeout=180)
+                                    f"refs/heads/{base_branch}"]), timeout=180,
+                       env=gitcredential.forge_env(remote_url))
         read = rc == 0
         if read and from_base:
             rc, out = _run(["git", "-C", wp, "reset", "--hard", "--quiet", "FETCH_HEAD"])
@@ -1719,7 +1733,8 @@ class WorktreeSandbox(SandboxAdapter):
         # "conflict" (textual conflict → aborted, tree left clean for a human).
         wp = str(workspace.path)
         target = remote_url or "origin"
-        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180)
+        rc, out = _run(gitpin.argv(["-C", wp, "fetch", "--", target, base]), timeout=180,
+                       env=gitcredential.forge_env(remote_url))
         if rc != 0:
             raise RuntimeError(f"fetch failed: {_redact(out)}")
         # already on top of the latest base? (fetched base is an ancestor of HEAD)

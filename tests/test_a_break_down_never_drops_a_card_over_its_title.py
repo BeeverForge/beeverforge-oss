@@ -12,7 +12,7 @@ What these tests pin:
 - an over-long front is redrafted with its length problem and the shorter title is filed whole;
 - when no draft within the limit comes back, the refusal names the front whole, its length and the
   limit — in the module's sentence and in the break-down's report;
-- no title is ever cut: not on the board, not in a held front's sentence.
+- no title is ever cut: not on the board, not in the breakdown's summary.
 """
 
 from __future__ import annotations
@@ -204,7 +204,11 @@ def test_a_sentence_handed_a_value_it_does_not_say_refuses_it():
 
 # ── 3. a title is never cut ──────────────────────────────────────────────────────────────────────
 
-def test_a_held_front_names_the_front_it_waits_on_whole(tmp_path, monkeypatch):
+def test_a_front_on_one_not_filed_is_named_whole(tmp_path, monkeypatch):
+    """Filed waiting on its base since #487 — and this one, itself too long, is its own front
+    not filed, named whole beside its base in the breakdown's summary."""
+    from beeverforge.product.confirm import _breakdown_reply
+
     held = ("Somar no CSV os totais do mês de cada categoria de despesa, com o total geral na "
             "última linha")
     assert len(held) > TITLE_LIMIT
@@ -213,7 +217,9 @@ def test_a_held_front_names_the_front_it_waits_on_whole(tmp_path, monkeypatch):
     results, tracker, _ = _break_down(tmp_path, monkeypatch, [FRONT, second], None)
 
     assert [r.ok for r in results] == [False, False]
-    assert LONG in results[1].detail and held in results[1].detail, results[1].detail
+    assert held in results[1].detail, results[1].detail
+    said = _breakdown_reply(results, 7, "", "pt-BR")
+    assert f"Não registrei: '{LONG}'" in said and f"Não registrei: '{held}'" in said, said
     assert tracker.created == []
 
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from packaging.version import Version
 
 import beeverforge
 from beeverforge.knowledge.bundle import build_bundle, read_bundle_dir, write_bundle_dir
@@ -23,7 +24,9 @@ def repo(tmp_path: Path) -> Path:
 
 
 def _release(version: str) -> tuple[int, int, int]:
-    major, minor, patch = (int(piece) for piece in version.split(".")[:3])
+    """The release a version names, read the way PyPI reads it: `0.3.0-rc.1` (0.3.0rc1) and
+    `0.3.0.dev0` are both 0.3.0. Splitting on dots read `0-rc` as a number and raised."""
+    major, minor, patch = (Version(version).release + (0, 0))[:3]
     return major, minor, patch
 
 
@@ -85,9 +88,10 @@ def test_a_bundle_with_no_recorded_version_is_stale_and_still_read(repo, tmp_pat
     assert is_stale(read, repo) is True
 
 
-@pytest.fixture(params=["as-built", "0.3.0.dev0", "1.0.0"])
+@pytest.fixture(params=["as-built", "0.3.0.dev0", "0.3.0-rc.1", "1.0.0"])
 def running(request, monkeypatch) -> str:
-    """The running generator's version: the real one, then two a bump could land on."""
+    """The running generator's version: the real one, then three a bump could land on. A release
+    candidate's (`0.3.0-rc.1`) is among them: a release branch declares one before every tag."""
     if request.param != "as-built":
         monkeypatch.setattr(beeverforge, "__version__", request.param)
     return beeverforge.__version__

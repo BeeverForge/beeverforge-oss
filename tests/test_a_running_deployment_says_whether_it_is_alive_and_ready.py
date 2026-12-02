@@ -305,12 +305,28 @@ async def test_a_check_that_answers_again_is_said_once(deployment, engine, monke
 
 # ── readiness: bounded, and kind to the engine ──────────────────────────────────────────────────
 
-#: The readiness deadline of a case where one check HANGS. It bounds only the hung check: every
-#: other check is `_answer_at_once`, so nothing that should answer can run past it, however loaded
-#: the runner (#367's review: with the real registry and identity reads, a fresh process under a
-#: `-n 4` suite at a load of 15-18 named them beside the hung one in 4 of 8 runs). So a case waits
-#: this out, not the 1.5 s, or 0.3 s a poll, it used to.
+#: The readiness deadline of a case where one check HANGS, and ONLY THE HUNG CHECK'S (#806): every
+#: other check is `_answer_at_once` and bounded by `NEVER_S` (`_only_the_hung_check_is_short`).
+#: One 0.2 s bound for every check still named the at-once doubles beside the hung one on a busy
+#: CI runner (#806: `['engine', 'registry', 'identity'] == ['engine']`), as the real reads did
+#: before them (#367's review: 4 of 8 runs under a `-n 4` suite at a load of 15-18). So a case
+#: waits this out, not the 1.5 s, or 0.3 s a poll, it used to.
 HUNG_DEADLINE = 0.2
+
+#: The bound for "never happened" (#806): the 10 s this file's hang doubles already wait
+#: (`asyncio.sleep(10)`, `gate.wait(10)`), longer than every wait a hung case makes (6 s, 8 s), so
+#: a check bounded by it that does not answer is the case's own failure, never a pass.
+NEVER_S = 10.0
+
+
+def _only_the_hung_check_is_short(monkeypatch, hung: str) -> None:
+    """Only `hung` is bounded by `HUNG_DEADLINE`; every other check by `NEVER_S` (#806), so a
+    loaded runner cannot make a check that answers at once miss its bound. `deadline` is `NEVER_S`
+    too: a path that bypassed the per-check bound would give even the hung check the never bound,
+    and the case's own wait then fails, whatever the engine's deadline is set to."""
+    monkeypatch.setattr(health, "deadline_for",
+                        lambda name: HUNG_DEADLINE if name == hung else NEVER_S)
+    monkeypatch.setattr(health, "deadline", lambda: NEVER_S)
 
 
 def _answer_at_once(monkeypatch, hung: str) -> None:
@@ -331,7 +347,7 @@ async def test_a_check_that_hangs_is_named_within_the_deadline(deployment, monke
         await asyncio.sleep(10)
 
     _answer_at_once(monkeypatch, slow)
-    monkeypatch.setattr(health, "deadline", lambda: HUNG_DEADLINE)
+    _only_the_hung_check_is_short(monkeypatch, slow)
     monkeypatch.setitem(health.CHECKS, slow, hangs)
 
     started = time.monotonic()
@@ -479,7 +495,7 @@ async def test_a_hung_check_starves_no_request_and_blames_no_other_check(deploym
 
     monkeypatch.setenv("BEEVERFORGE_PANEL_TOKEN", "the-operator")
     _answer_at_once(monkeypatch, hung)
-    monkeypatch.setattr(health, "deadline", lambda: HUNG_DEADLINE)
+    _only_the_hung_check_is_short(monkeypatch, hung)
     loop = asyncio.get_running_loop()
     loop.set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=1))
     entered, release = HANG[hung](monkeypatch, engine)
@@ -536,7 +552,7 @@ async def test_polls_that_give_up_on_a_hung_check_share_its_one_question(deploym
     on keeps the slot, so the next poll joins it: the dependency is asked once, and at most one
     thread of readiness's waits on it, however many polls give up."""
     _answer_at_once(monkeypatch, hung)
-    monkeypatch.setattr(health, "deadline", lambda: HUNG_DEADLINE)
+    _only_the_hung_check_is_short(monkeypatch, hung)
     entered, release = HANG[hung](monkeypatch, engine)
     try:
         for _ in range(POLLS):
@@ -561,7 +577,7 @@ async def test_a_check_that_hangs_is_said_once_however_many_polls_give_up(deploy
     cause an operator has nowhere else to read). Polls in new windows each give up and name it;
     readiness says why once."""
     _answer_at_once(monkeypatch, hung)
-    monkeypatch.setattr(health, "deadline", lambda: HUNG_DEADLINE)
+    _only_the_hung_check_is_short(monkeypatch, hung)
     clock = [1000.0]
     monkeypatch.setattr(health, "_clock", lambda: clock[0])
     entered, release = HANG[hung](monkeypatch, engine)

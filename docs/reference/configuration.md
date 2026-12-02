@@ -283,12 +283,20 @@ scope_component: "API"         # a component, written to `fields.components` on 
 ```
 
 Declare the ones your `scope_jql` selects by: `scope_labels` for a label scope, `scope_component`
-for a component scope. Options are strings, so the labels are a JSON list, single-quoted in YAML.
-A value that is not a list of non-empty strings is refused when the tracker is built, naming the
-option. Unset, the create is what it was, and `beeverforge doctor` says in one line that a project
-declares `scope_jql` without either option. This is the Jira counterpart of the area path an Azure
-Boards create writes (`docs/setup/azure-devops.md`). A scope that selects by something else — a
-field a Jira automation rule sets, say — still needs that rule, since the factory writes only
+for a component scope. Options are strings, so the labels are a JSON list, single-quoted in YAML. A
+label may contain no space, because Jira refuses one, so a value that is not a list of non-empty
+strings without spaces is refused when the tracker is built, naming the option. Unset, the create is
+what it was. `beeverforge doctor` compares `scope_jql` with what a created ticket carries: its
+labels, its component, and a `project` clause against the tracker's `project_key` (compared without
+regard to case, as Jira compares keys), since the scope is ANDed after `project = "<project_key>"`.
+A scope that does not select it — a `labels` or `component` clause with neither option declared, a
+label copied from a sibling project, a `project` clause naming another project or the project's
+name instead of its key — fails
+the check in one line, so the doctor does not say "OK — can run a ticket". A scope the doctor cannot
+read (anything but `labels`, `component` and `project` clauses with `=` or `in`, joined by `AND` and
+`OR`) is a note asking you to check one ticket. This is the Jira counterpart of the area path an
+Azure Boards create writes (`docs/setup/azure-devops.md`). A scope that selects by something else —
+a field a Jira automation rule sets, say — still needs that rule, since the factory writes only
 labels and a component.
 
 **The queue needs a status of its own.** Jira creates a new issue in its workflow's first status,
@@ -412,7 +420,17 @@ mirrors whatever language the human just wrote in, regardless of this. It lives 
 in the manifest because it is about how the factory talks to *this project's humans* — the same
 axis as `channel`, not the code — and it reaches every human-facing role (tech-lead and
 product); the coding phases are untouched. `beeverforge project add --language <code>` sets it from the
-CLI too.
+CLI too. The code is resolved by its variant, the same way by everything that reads it: the
+platform's fixed sentences (the product role's and the tech lead's templates, card and impediment
+notices, confirmations, buttons), the card layouts and the dialect rule given to the model. In
+order: the code itself in any spelling (`pt-br`, `pt_BR`); its language's own entry; for a code
+that names no region, the product's variant — a bare `pt` is Brazilian Portuguese, whatever
+order a table is written in; then another region of the same language, so `pt-PT` reads its own
+wording where there is one and Brazilian Portuguese where there is not; then English. Two
+readers stop before "another region". The dialect rule: a `pt-AO` product is told neither "write
+Brazilian" nor "write European". And a product's own card layout: its `cards/template.pt-PT.md`
+serves a `pt-PT` conversation only, and a Brazilian one keeps the product's `cards/template.md`
+or the Brazilian layout that ships. A model is told to write in `pt-BR` for a bare `pt`.
 
 **An unknown key here is IGNORED and reported by name**, not fatal — the opposite of the manifest,
 and for a concrete reason: this file is often gitignored and baked into a worker image, so nobody
@@ -540,6 +558,14 @@ ask for a variable that is already set.
 ## The environment
 
 Secrets and deployment coordinates. The ones you will actually set:
+
+**Two files, in precedence order.** The command line's own environment load and `serve` read the
+`.env` in the working directory, and then `~/.beeverforge/env`, which fills in only what is still
+unset. Those two loads read only the working directory's own `.env`: never one in a directory above
+it, and never one above the installed package, so a clone inside a larger workspace does not pick
+up another project's `.env` through them. Not yet the Temporal entry points: `beeverforge worker`,
+the starter and the schedule still search for a `.env` upwards from the package and fill in what is
+still unset, until a follow-up fixes them.
 
 **An OpenFactory 0.7 deployment's `OPENFACTORY_*` variables are read until BeeverForge 1.1.** Each
 process reads an `OPENFACTORY_<NAME>` as `BEEVERFORGE_<NAME>` when that name is unset, after loading

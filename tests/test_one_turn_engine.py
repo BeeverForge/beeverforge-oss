@@ -102,6 +102,8 @@ def _quiet_memory(monkeypatch):
                         lambda project, *, thread, role, text, **_k: said.append((role, text))
                         or f"ts{len(said)}")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(engine, "_with_elsewhere", lambda project, conversation, *a, **k:
                         conversation)
     return said

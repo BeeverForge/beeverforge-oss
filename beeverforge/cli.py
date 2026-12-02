@@ -81,8 +81,13 @@ def _load_environment() -> None:
     that is already set, so loading the deployment's file second is what makes it the FLOOR rather
     than the ceiling: a person debugging with one exported variable does not have to edit a file
     to be heard.
+
+    ONLY THE WORKING DIRECTORY'S OWN `.env` (#738). A bare `load_dotenv()` walked up from the
+    PACKAGE's directory to the root, so a clone inside a larger workspace read that workspace's
+    `.env` — another project's credentials. The file is named here instead, never searched for:
+    `find_dotenv(usecwd=True)` is not used either, because it still walks up to the root.
     """
-    load_dotenv()
+    load_dotenv(Path.cwd() / ".env")
     # UNDER `~/.openfactory/` on a 0.7 machine that has only that directory (#266).
     load_dotenv(_host_env())
     # AN OPENFACTORY 0.7 ENVIRONMENT IS READ UNDER ITS NEW NAMES (#264), both files included, so
@@ -307,6 +312,31 @@ def project_set_box_image(
     _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
 
 
+@project_app.command("pickup-priority")
+def project_pickup_priority(
+    name: str,
+    labels: list[str] = typer.Argument(  # noqa: B008 — typer's own idiom
+        None, help="the labels to pick up first, highest first, as separate words or separated "
+                   "by commas; none prints the list in force"),
+    clear: bool = typer.Option(False, "--clear", help="take the board's own order again"),
+) -> None:
+    """Which labels this project picks up first, in order — `urgent bug` takes every card
+    labelled `urgent`, then every card labelled `bug`, then the rest, in board order within each.
+
+    It orders which card takes the next free slot and nothing else: no slot is kept for a label and
+    a running job is never interrupted. Every deployment that shares this board should carry the
+    same list, or each takes the queue in its own order."""
+    # A MAPPING ONTO THE `pickup_priority` ROW: the row reads, writes and answers the list
+    if clear and labels:
+        typer.echo("✗ pass labels or --clear, not both — nothing was changed", err=True)
+        raise typer.Exit(2)
+    # A COMMA SEPARATES LABELS HERE AS IN THE ROW'S OWN STRING SPELLING: the shell hands a list,
+    # which the row keeps item by item, so `"urgent,bug"` was stored as one label of that name
+    wanted = [part for label in labels or [] for part in label.split(",")]
+    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}
+    _says_the_row(_perform("pickup_priority", project=name, **params), name)
+
+
 @project_app.command("set-preview")
 def project_set_preview(
     name: str,
@@ -420,6 +450,16 @@ def project_list() -> None:
         typer.echo(f"{p.name}\t{p.repo_path}\t[{axes}]{flag}")
 
 
+def _forget_the_plans(members) -> None:
+    """THE PLANS THE ROLE LAID OUT IN THE CONVERSATIONS (#485), deleted for every registry project
+    of the product: their requirement titles are the conversations' words. `project forget`
+    deletes them in its intake layer; `forget-conversations`, which has no intake layer, here."""
+    from beeverforge.product import plans
+
+    planned = sum(plans.forget_project(member) for member in members)
+    typer.echo(f"deleted {planned} plan(s) the role laid out in them")
+
+
 @project_app.command("forget-conversations")
 def project_forget_conversations(
     name: str,
@@ -472,6 +512,7 @@ def project_forget_conversations(
         named = counts["people who named them"]
         typer.echo(f"erased {counts['files sent in them']} file(s) sent in them, and the names "
                    f"{named} person(s) gave them")
+    _forget_the_plans(members)
     # AND THE RUNS THAT STILL HOLD THEM (#533): a conversation's run stays open until its next
     # turns roll it over, which a forgotten conversation never takes, so the engine's retention
     # never reached what was said in it. Closed here, the same way `project forget` closes them.
@@ -1222,11 +1263,13 @@ def box_prove_cmd(
                             "— a pull request's, before it is merged. MEASURED, NEVER RECORDED: "
                             "the gate that holds pickup is a fact about the base branch."),
 ) -> None:
-    """Prove this project's box BEFORE a ticket runs — no agent, no tokens spent.
+    """Prove this project's box BEFORE a ticket runs — no agent work, one one-word question.
 
     Resolves the image to a digest, checks the image contract by name, checks the harness toolbox
     can execute in it, then runs the project's OWN `setup:` and `validate:` against untouched
-    `main`. Green means your tests passed inside the factory (ADR-0037 D3).
+    `main`. It asks the harness one read-only question inside the box (a few tokens, recorded as
+    spend) so a credential the harness refuses fails here, not on the first card.
+    Green means your tests passed inside the factory (ADR-0037 D3).
     """
     from beeverforge.actions.base import CONFLICT, INVALID, NO_CODE_YET, NOT_FOUND
     from beeverforge.box_prove import (
@@ -1347,9 +1390,10 @@ def box_answer_cmd(
 ) -> None:
     """Ask the agent one question and read the reply — THIS SPENDS a few tokens.
 
-    `box prove` proves the box and deliberately spends nothing; `doctor` reports that a credential
-    is present. Neither makes a call, and on the published v0.2.0 images both were green while no
-    ticket could run at all. This is the only check that asks.
+    `doctor` reports that a credential is present and makes no call. `box prove` asks the harness
+    for one word, to learn whether it accepts that credential inside the box, and only a refused
+    credential fails it. This is the check that asks with the model the tickets run and reads a
+    computed answer back, so a call that cannot complete end to end is reported here.
 
     Run it once after an install or an upgrade, not per pickup.
     """
@@ -4738,6 +4782,26 @@ def product_requirements_cmd(
         raise typer.Exit(1)
 
 
+def _echo_under_a_pending_row(row: dict) -> None:
+    """The line `product pending` prints under a row — none when it has nothing to say.
+
+    THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed: it
+    identifies the proposal that was SHOWN, and a reply naming a position in this list would land
+    on its replacement. A PARKED CARD CARRIES NONE (#482): it is answered on the card, so the line
+    under it is what the stop means, never an empty token."""
+    under = row.get("token") or row.get("means") or ""
+    if under:
+        typer.echo(f"             {under}")
+
+
+def _without_its_ref(text: str, ref: str) -> str:
+    """A pending row's text without the card's ref it opens with — the ref has its own column, and
+    a parked card's line says "#7 needs you: …" (#482), which printed `#7  #7 needs you`."""
+    if ref and text.startswith(ref) and text[len(ref):len(ref) + 1] in (" ", ":"):
+        return text[len(ref):].lstrip(" :")
+    return text
+
+
 @product_app.command("pending")
 def product_pending_cmd(
     name: str = typer.Argument(..., help="A registered project"),
@@ -4751,15 +4815,12 @@ def product_pending_cmd(
     typer.echo(outcome.message if outcome.ok else f"{outcome.code}: {outcome.message}")
     for row in (outcome.data.get("pending") or []):
         number = row.get("number")
+        ref = f"#{number}" if number else ""
         # A ROW'S LINES SIT UNDER THE ROW (#825), at the token's indentation: printed at column 0,
         # its criteria read as if they belonged to no row
         text = str(row.get("text", "")).replace("\n", "\n             ")
-        typer.echo(f"  {row.get('kind',''):<10} {('#' + str(number)) if number else '':<7} "
-                   f"{text}")
-        # THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed:
-        # it identifies the proposal that was SHOWN, and a reply naming a position in this list
-        # would land on its replacement.
-        typer.echo(f"             {row.get('token','')}")
+        typer.echo(f"  {row.get('kind',''):<10} {ref:<7} {_without_its_ref(text, ref)}")
+        _echo_under_a_pending_row(row)
     if not outcome.ok:
         raise typer.Exit(1)
 

@@ -86,7 +86,10 @@ MUTATIONS = [
      "    if budget is None or budget == NOT_REPORTED:\n"),
     ("the doctor asks one vendor by name again, with the project's tracker credential",
      "beeverforge/doctor.py",
-     "            return build_tracker(project, token_provider=_board_credential(project)).budget()\n",
+     # RE-PINNED (#737): the budget probe passes the project's tracker token as well, so the call
+     # spans two lines now; the claim is the same one.
+     "            return build_tracker(project, token=budget_token,\n"
+     "                                 token_provider=_board_credential(project)).budget()\n",
      "            from beeverforge.adapters.tracker.github_project import github_rate\n"
      "            return github_rate(_board_credential(project)())\n"),
     # ── the poller and its announcement ─────────────────────────────────────────────────────────

@@ -1459,7 +1459,7 @@
     },
     "ProjectRow": {
       "additionalProperties": true,
-      "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nand its box's verdict (`box_prove.health`). `board` is the tracker's board option as the\nregistry holds it, a number or a name.",
+      "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number\nor a name.",
       "properties": {
         "name": {
           "anyOf": [
@@ -1560,6 +1560,21 @@
           ],
           "default": null,
           "title": "Box"
+        },
+        "pickup_priority": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pickup Priority"
         }
       },
       "title": "ProjectRow",

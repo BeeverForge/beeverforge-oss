@@ -211,7 +211,8 @@ Every axis is an adapter behind a registry, and an add-on plugs in through the
 table at lookup time, a built-in row wins a collision, and an unknown kind still refuses by
 name. The axis names an entry point may use are `beeverforge/plugins.py::AXES` (board,
 board_setup, box, box_runner, channel, ci, credential, credential_store, embed, event, extract,
-forge, harness, identity, metrics, notifier, preview, role, session_store, token_pool, tracker), and
+forge, harness, identity, knowledge_source, metrics, notifier, preview, role, session_store,
+token_pool, tracker), and
 `tests/test_a_stranger_can_add_an_adapter.py` holds that list equal to what the registries ask
 for — see [docs/core/07-extensibility.md](docs/core/07-extensibility.md), including §10's
 ledger of what is core and what is vendor-owned. The core ships GitHub, Azure DevOps and Jira;
@@ -255,9 +256,9 @@ second URL reads as more modular.
 Small and focused beats large and mixed. State what you measured, not just what you changed.
 CI runs the same ruff + pytest you ran locally.
 
-**Every pull request targets `main`**, even a fix a released version needs: the release manager
-copies it to the release branch afterwards (`backport-X.Y`). The milestone on a pull request says
-which version it may ship in. [docs/RELEASING.md](docs/RELEASING.md) is the whole process.
+**Every pull request targets `main`**, even a fix a released version needs: `main` is released as
+the next minor every night, and a fix that cannot wait ships as a patch as soon as it is merged.
+[docs/RELEASING.md](docs/RELEASING.md) is the whole process.
 
 **A pull request that changes behaviour carries its release note**: the line a person installing
 the release will read about it, in a file of its own, `changes/<issue>.<type>.md`. The reviewer

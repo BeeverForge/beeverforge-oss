@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeeverForge",
-    "version": "0.2.0.dev0"
+    "version": "0.3.0.dev0"
   },
   "paths": {
     "/api/v1/preview/{project}/{unit}": {
@@ -8289,12 +8289,26 @@
               }
             ],
             "title": "Box"
+          },
+          "pickup_priority": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Priority"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "ProjectRow",
-        "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nand its box's verdict (`box_prove.health`). `board` is the tracker's board option as the\nregistry holds it, a number or a name."
+        "description": "One project this deployment runs: the kind of each axis, its board, whether pickup is on,\nthe labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict\n(`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number\nor a name."
       },
       "ProjectsRead": {
         "items": {

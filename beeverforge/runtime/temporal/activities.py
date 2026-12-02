@@ -4082,9 +4082,21 @@ async def scan_todo(inp: ScanInput) -> list[str]:
                                 "configuration, not because nothing is waiting",
                                 inp.board_owner, inp.board_number)
         return []
-    candidates = await asyncio.to_thread(
-        lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
-    )
+    # THE LABELS COME WITH THE COLUMN, AND ONLY WHEN THE PROJECT NAMES SOME (`pickup_priority`):
+    # with the setting empty the queue is read exactly as it always was, so the forge sees the
+    # same calls; with it, the same read answers each card's labels (`board.base.Labelled`).
+    priority = list(getattr(project, "pickup_priority", None) or [])
+    labels_of: dict[str, list[str]] = {}
+    if priority:
+        from beeverforge.adapters.board.base import items_with_labels
+
+        queue = await asyncio.to_thread(items_with_labels, board, inp.pickup_status)
+        candidates = [ref for ref, _ in queue]
+        labels_of = dict(queue)
+    else:
+        candidates = await asyncio.to_thread(
+            lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
+        )
     if not candidates:
         return []
     # A CLOSED ISSUE IN THE PICKUP COLUMN IS A STALE CARD, NOT WORK (found live, 2026-08-04):
@@ -4098,7 +4110,11 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # THE STALE CARD IS ALSO HEALED, best-effort: filtering alone would re-log the same skip
     # every three minutes for ever, and the card's own issue already says where it belongs.
     tracker = _tracker_for(project)
-    open_refs = await _open_refs(tracker, candidates)
+    # THE CARDS READ HERE ARE KEPT when the queue is to be ordered: what each waits on is in the
+    # card the open check already reads, so the order costs no read of its own
+    read: dict[str, object] = {}
+    open_refs = await (_open_refs(tracker, candidates, read=read) if priority
+                       else _open_refs(tracker, candidates))
     for ref in [r for r in candidates if r not in open_refs]:
         try:
             healed = await asyncio.to_thread(_a_closed_card_in_the_queue, project, tracker, board,
@@ -4146,7 +4162,69 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
+    if priority:
+        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
     return await _no_more_than_the_floor_has_free(admitted)
+
+
+def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[str, list[str]],
+                     read: dict[str, object], priority: list[str]) -> list[str]:
+    """`admitted`, ordered by the project's `pickup_priority` (`runtime/pickup_order.py`).
+
+    BEFORE THE FREE-SLOT CUT, so the cut keeps the cards the order puts first. ORDERED OVER EVERY
+    OPEN CARD OF THE COLUMN, not only those admitted this tick, so a card the scan does not start
+    keeps its place in what the others wait on.
+
+    WHAT THE CARDS THEMSELVES DECLARE WINS over a label: a card is never put ahead of a card of
+    the column it waits on (`depends_on`), and a split's parts (`[auto-split of #N]`) keep their
+    order — the split writes each part's predecessors into its `depends_on`, and parts of one
+    parent are also held in the order they were created, for a part written before it did.
+
+    AND AN ADMITTED CARD THAT WAITS ON A CARD THIS SCAN DOES NOT START IS NOT STARTED EITHER
+    (`pickup_order.held_back`). Ordering alone did not keep that: the filter to the admitted cards
+    dropped a card its repository's box gate held and kept the card that waits on it, which then
+    took the slot. Measured on 2026-12-02 through this activity, before the hold: a column of `7`,
+    `acme/web#9` and `8`, `8` labelled `hotfix` and waiting on `acme/web#9`, the box of `acme/web`
+    unproven, one free slot — the scan answered `8`. The held card stays in the column, and the
+    log names the card it waits for.
+
+    ONLY CARDS OF THIS COLUMN, AND ONLY WHEN THE PROJECT NAMES LABELS. A card whose prerequisite
+    has left the column is not held here. Where it left because its job started, a floor of one
+    slot starts nothing else until that job resolves (ADR-0010); a floor of several slots can
+    start the card that waits while it runs, with or without a `pickup_priority`."""
+    from beeverforge.contracts.refs import canonical_ref, ref_sort_key, split_parent_of
+    from beeverforge.runtime.pickup_order import held_back, ordered
+
+    def key(ref: object) -> str:
+        return canonical_ref(ref).upper()
+
+    here = {key(ref): ref for ref in open_refs}
+    waits: dict[str, list[str]] = {}
+    parts: dict[str, list[str]] = {}
+    for ref in open_refs:
+        ticket = read.get(ref)
+        waits[ref] = [here[key(d)] for d in (getattr(ticket, "depends_on", None) or [])
+                      if key(d) in here]
+        parent = split_parent_of(getattr(ticket, "title", ""))
+        if parent:
+            parts.setdefault(parent, []).append(ref)
+    for siblings in parts.values():
+        earlier: list[str] = []
+        for ref in sorted(siblings, key=ref_sort_key):
+            waits[ref] = [*waits[ref], *earlier]
+            earlier.append(ref)
+    order = ordered([(ref, labels_of.get(ref, [])) for ref in open_refs], priority,
+                    waits_on=waits)
+    chosen = set(admitted)
+    held = held_back(order, admitted, waits_on=waits)
+    for ref, before in held.items():
+        activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: it waits on %s, which "
+                             "is in the pickup column and does not start this scan", ref, before)
+    out = [ref for ref in order if ref in chosen and ref not in held]
+    if out != admitted:
+        activity.logger.info("BEEVERFORGE_PICKUP_PRIORITY %s → %s (pickup_priority: %s)",
+                             admitted, out, ", ".join(priority))
+    return out
 
 
 async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
@@ -4226,7 +4304,8 @@ def _taken_out_for_its_repository(project, tracker, board, ref: str) -> bool:
     return True
 
 
-async def _open_refs(tracker, candidates: list[str]) -> list[str]:
+async def _open_refs(tracker, candidates: list[str], *,
+                     read: dict[str, object] | None = None) -> list[str]:
     """Which candidates the tracker still considers OPEN.
 
     Extracted so it can be exercised against the REAL `Ticket`. It could not be before: the check
@@ -4242,6 +4321,8 @@ async def _open_refs(tracker, candidates: list[str]) -> list[str]:
     for ref in candidates:
         try:
             ticket = await asyncio.to_thread(tracker.get_ticket, ref)
+            if read is not None:
+                read[ref] = ticket  # the caller orders the queue by what the card declares
             state = str(getattr(ticket, "state", None) or "open").lower()
         except Exception as exc:  # noqa: BLE001 — an unreadable ticket must not hold the queue
             activity.logger.warning("could not read #%s while scanning TO-DO (%s) — picking it "
@@ -4512,15 +4593,28 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
                if activity.in_activity() else await asyncio.to_thread(_break))
     await _tell_the_breakdown(project, inp, results)
     await _keep_what_was_not_filed(project, inp, results)
-    # THE REFUSAL TRAVELS (#908): a field this dict does not name never reaches the panel, and
-    # there a front the module declined on purpose read as a failure — `""` is "nobody decided".
-    return [{"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
-             "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
-             "existed": bool(getattr(r, "existed", False)),
-             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
-             "refusal": str(getattr(r, "refusal", "") or ""),
-             "waits_for_code": bool(getattr(r, "waits_for_code", False))}
-            for r in (results or [])]
+    return [_breakdown_row(r) for r in (results or [])]
+
+
+#: A breakdown front's own fields (#487), carried so the panel says the conversation's summary.
+_FRONT_FIELDS = ("front", "because", "waiting_on", "question", "proposed")
+
+
+def _breakdown_row(r) -> dict:
+    """One breakdown result as the panel receives it.
+
+    THE REFUSAL TRAVELS (#908): a field this dict does not name never reaches the panel, and there
+    a front the module declined on purpose read as a failure — `""` is "nobody decided". SO DO THE
+    FRONT'S FIELDS (review of PR #867): without them `confirm.breakdown_outcome` fell back to the
+    old per-front sentences on the panel while the conversation said one summary (#487)."""
+    return {"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
+            "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
+            "existed": bool(getattr(r, "existed", False)),
+            "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
+            "refusal": str(getattr(r, "refusal", "") or ""),
+            "waits_for_code": bool(getattr(r, "waits_for_code", False)),
+            **{name: str(getattr(r, name, "") or "") for name in _FRONT_FIELDS},
+            "waiting_at": int(getattr(r, "waiting_at", 0) or 0)}
 
 
 async def _keep_what_was_not_filed(project, inp: ProductBreakdownInput, results) -> None:
@@ -5298,11 +5392,55 @@ def _record_requests(dest: Path, wanted: list, *, project: str, repo: str) -> tu
     return recorded, wanted
 
 
+def _published(renewal) -> str:
+    """The word of a round that published: with how many concepts it re-authored, when any."""
+    return f"published+concepts:{renewal.rewritten}" if renewal.rewritten else "published"
+
+
+def _no_concepts_said(word: str, project, repo: str, dest: Path, renewal) -> str:
+    """`word`, followed by `; <sentence>` when the bundle this round publishes for `repo` holds no
+    concept.
+
+    A PRODUCT WITH NO CONCEPTS IS SAID (#493). The refresh regenerates the map and re-authors the
+    concepts that exist; it never makes the first ones — only the onboarding backfill does — so a
+    product onboarded after its code could sit with none while this ran every six hours, silent.
+    A renewal that failed or found a manifest it cannot read is not an absence (ADR-0045), and
+    says nothing of concepts here: its own line says what happened.
+    A COUNT THAT FAILS IS LOGGED, AND `word` STANDS: the round has already pushed, so a count
+    that raised must never turn a published refresh into "failed"."""
+    from beeverforge.knowledge import okf
+    from beeverforge.onboarding import renew
+    from beeverforge.product import readable
+
+    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE):
+        return word
+    product = getattr(project, "product", None)
+    if product is None or not getattr(product, "enabled", True):
+        # ONLY A PRODUCT (the review of #866): every project starts with no concepts and the map is
+        # on by default (ADR-0035), so a warning on each of them is one nobody reads — and the
+        # remedy it names, the product onboarding, does not apply to a project with no product.
+        return word
+    try:
+        counted = okf.read_concepts(dest)
+    except Exception:  # the round's word stands; only the note about concepts is lost
+        activity.logger.warning("could not count the concepts of %s for %s — the refresh's "
+                                "outcome stands", repo, project.name, exc_info=True)
+        return word
+    if counted:
+        return word
+    sentence = readable.no_concepts_said(project.name, [repo])
+    activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",
+                            project.name, repo, sentence)
+    return f"{word}; {sentence}"
+
+
 def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     """The Knowledge Pipeline (§11), post-merge: regenerate the module map from the base branch's
     NEW state and publish it into the project's CONTEXT repository (D-2/D-3 — never the client's
     own source repo). Returns a short outcome word for the log — "off" / "no-repo" /
-    "no-context" / "unchanged" / "published" / "failed".
+    "no-context" / "unchanged" / "published" / "failed". "unchanged" and "published" carry
+    `; <sentence>` when the source's bundle holds no concept, naming the onboarding backfill that
+    makes them and how to run it (#493, `_no_concepts_said`).
 
     Opt-in (`manifest.knowledge_map`) and best-effort throughout: this runs AFTER the ticket has
     merged, so nothing it does may fail the job or hold the floor. The two properties that make
@@ -5463,7 +5601,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         if not map_changed and not renewal.wrote and not recorded:
             # nothing new among them: each is in the manifest already, or described since
             asked.taken(inbox, repo, [g.key for g in wanted], at=now)
-            return "unchanged"
+            return _no_concepts_said("unchanged", project, repo, dest, renewal)
         from beeverforge.credentials import bot_identity
 
         bot = bot_identity()
@@ -5475,7 +5613,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
             return "failed"
         # TAKEN ONLY ONCE PUBLISHED: a push that failed leaves them pending for the next round
         asked.taken(inbox, repo, [g.key for g in wanted], at=now)
-        return f"published+concepts:{renewal.rewritten}" if renewal.rewritten else "published"
+        return _no_concepts_said(_published(renewal), project, repo, dest, renewal)
     except Exception:  # noqa: BLE001 — the ticket already merged; knowledge must never break it
         activity.logger.warning("knowledge refresh failed for %s", inp.project, exc_info=True)
         return "failed"
@@ -5603,9 +5741,35 @@ def _do_refresh_product_knowledge(inp: KnowledgeRefreshInput) -> str:
         activity.logger.warning("a knowledge refresh was asked of %s, which has no product role "
                                 "now — nothing was read", inp.project)
         return "off"
-    return knowledge.documents_and_index(project, by=knowledge.ASKED,
-                                         budget_seconds=DOCUMENT_PASS_SECONDS,
-                                         boards=True).sentence()
+    done = knowledge.documents_and_index(project, by=knowledge.ASKED,
+                                         budget_seconds=DOCUMENT_PASS_SECONDS, boards=True)
+    return done.sentence() + _sources_with_no_concepts_said(project, done)
+
+
+def _sources_with_no_concepts_said(project, done) -> str:
+    """`"; <sentence>"` naming every declared source the product role reads no concept of, with the
+    onboarding backfill that makes them (#493) — else "", and "" after a pass with no context or
+    one that failed. Best-effort: a read that fails is logged and says nothing, the pass's
+    sentence stands as it was."""
+    from beeverforge.product import readable
+    from beeverforge.product import refresh as knowledge
+    from beeverforge.product.module import ProductModule
+
+    if done.outcome in (knowledge.NO_CONTEXT, knowledge.FAILED):
+        return ""
+    try:
+        docs = ProductModule(project, via="api").context().docs_path
+        missing = readable.missing_concepts(Path(docs)) if docs else []
+    except Exception:  # what the role reads is told, never a failed refresh
+        activity.logger.warning("could not read what the product role of %s reads", project.name,
+                                exc_info=True)
+        return ""
+    if not missing:
+        return ""
+    sentence = readable.no_concepts_said(project.name, missing)
+    activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",
+                            project.name, ", ".join(missing), sentence)
+    return "; " + sentence
 
 
 @activity.defn
@@ -6570,10 +6734,10 @@ def _repointed_text(cards: list[str], requirement: int, *,
     debt also accumulates across rounds whose post was dropped — earns two sentences, not a list of
     numbers glued into a sentence written for one. Taking the requirement as an argument is what
     makes the plural unwritable rather than merely unwritten."""
-    from beeverforge.product.voice import DEFAULT_LANGUAGE
+    from beeverforge.product.voice import _pick
 
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    table = _ORPHANS_REPOINTED.get(lang) or _ORPHANS_REPOINTED[DEFAULT_LANGUAGE]
+    # the client's phrasebook resolves the code by its variant (#491): `pt` read this in English
+    table = _pick(_ORPHANS_REPOINTED, language)
     # SORTED AS REFS AND RENDERED AS THE PROVIDER WRITES THEM (C-05). `sorted` on strings puts
     # "#10" before "#9", and `f"#{c}"` turns a Jira `CONT-412` into `#CONT-412` — punctuation
     # nobody on that board uses and a ref a reader cannot paste back.

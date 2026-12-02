@@ -31,7 +31,10 @@ TEN CLAIMS, one row each:
 RE-PINNED 2026-09-15, in the PR that answered the review of #145: rows 2, 3 and 5 anchored on
 lines that review replaced. Row 2's anchor also lost its `or entry.loop.is_closed()` term — a
 mutation deleting that term SURVIVED the guard whole (`10 passed`), which in this repository means
-the code was dead, so it was removed rather than guarded.
+the code was dead, so it was removed rather than guarded. RE-PINNED 2026-12-01 (#793): the
+retained-failure row cut only the clear after success, which the clear before every attempt made
+invisible — so that clear was dead, and it was removed rather than guarded, as row 2's term was;
+the row now cuts the one clear left, before each attempt.
 
 The guard under test is `tests/test_the_panel_holds_one_engine_client.py`.
 """
@@ -89,11 +92,13 @@ MUTATIONS = [
      "            raise entry.error.with_traceback(None)",
      "            raise entry.error"),
 
+    # re-pinned 2026-12-01 (#793): the clear after success was dead and is gone; the row cuts the
+    # one clear left, before each attempt
     ("the failure the pool retained is never let go, so a recovered engine leaves an exception "
      "and its traceback frames held for the life of the process",
      VIEW,
-     "            entry.error = None\n        return entry.client",
-     "        return entry.client"),
+     "            entry.error = None\n            try:\n",
+     "            try:\n"),
 
     # ── 9-11. what is in the key, and what must never be ───────────────────────────────────────
     ("the engine target is not part of the key, so a moved engine is read through the old client",

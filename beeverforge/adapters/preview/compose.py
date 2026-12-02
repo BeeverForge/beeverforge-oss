@@ -70,7 +70,7 @@ from typing import NamedTuple
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from beeverforge import gitpin, namespace, preview
+from beeverforge import gitcredential, gitpin, namespace, preview
 from beeverforge.adapters.preview.base import PREFIX, refusals
 from beeverforge.preview.assemble import shape_edits, url_var
 from beeverforge.preview.plan import (
@@ -504,7 +504,11 @@ class TreeSource(BaseModel):
 
 
 def _git(*args: str, timeout: float = 600) -> Ran:
-    return _host(["git", *args], env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=timeout)
+    """One git command on the worker. One that reaches a URL carrying the platform's credential (a
+    clone, a fetch) asks no credential helper (#744)."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env = gitcredential.cleared_for(gitcredential.reached(args), env)
+    return _host(["git", *args], env=env, timeout=timeout)
 
 
 def _default_branch(source: str) -> str:

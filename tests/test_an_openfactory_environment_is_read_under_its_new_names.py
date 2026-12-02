@@ -434,14 +434,12 @@ def test_serve_loading_env_twice_warns_once(monkeypatch, tmp_path, caplog):
     """The real `serve` sequence: the command line's callback, then the panel's own `.env` load.
     The second load puts `.env`'s `OPENFACTORY_SANDBOX` back, the new name is set to another value,
     so both loads find it ignored — and the process says so once."""
-    import dotenv.main
-
     from beeverforge import cli
     from beeverforge.api import app
 
     env_file = tmp_path / ".env"
     env_file.write_text("OPENFACTORY_SANDBOX=worktree\n")
-    monkeypatch.setattr(dotenv.main, "find_dotenv", lambda *_a, **_k: str(env_file))
+    monkeypatch.chdir(tmp_path)
     _absent(monkeypatch, "OPENFACTORY_SANDBOX")
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "container")
 

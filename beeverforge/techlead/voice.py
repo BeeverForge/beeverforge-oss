@@ -33,6 +33,8 @@ file.
 
 from __future__ import annotations
 
+from beeverforge.language import variant
+
 #: English, because a deployment that never says otherwise is not a Brazilian one — the same
 #: default `product/voice.py` settled on.
 DEFAULT_LANGUAGE = "en"
@@ -43,9 +45,12 @@ def pick(catalogue: dict[str, str], language: str | None) -> str:
 
     A language nobody has translated for gets understandable English rather than a KeyError in a
     channel listener — the failure mode matters more here than in a test: this runs on the path
-    that reports that the factory is stuck."""
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    return catalogue.get(lang) or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
+    that reports that the factory is stuck.
+
+    THE CODE IS RESOLVED BY ITS VARIANT (#491), by the resolver the client's phrasebook uses: an
+    exact key answered a `pt` or `pt_BR` project's operators in English."""
+    found = catalogue.get(variant.serving(catalogue, language or DEFAULT_LANGUAGE))
+    return found or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
 
 
 def say(table: dict[str, dict[str, str]], key: str, language: str | None, **params: object) -> str:
@@ -66,6 +71,13 @@ def say(table: dict[str, dict[str, str]], key: str, language: str | None, **para
         # crash inside a park announcement — and the shape is obvious to whoever reads it.
         return pick(entry, language)
 
+
+
+def hold_verbs() -> frozenset[str]:
+    """Every verb the job's hold comment opens its frame with (`job.hold`, `job.on-hold`), in every
+    language (#482) — read by whoever tells the platform's comments from people's."""
+    return frozenset(said for key, by_lang in NARRATION.items() if key.startswith("job.verb.")
+                     for said in by_lang.values())
 
 # ── what a failure IS, in the taxonomy's own terms (`Verdict.detail`) ────────────────────────────
 #
@@ -608,9 +620,9 @@ NARRATION: dict[str, dict[str, str]] = {
         "en": "{marker}\n{mention} — to move on I need to know:\n{questions}\n\nAnswer here, "
               "on the card. I will record the answer in the product's context and pick the card "
               "up again; nothing is being built until then.",
-        "pt-BR": "{marker}\n{mention} — para avançar preciso de saber:\n{questions}\n\nResponda "
-                 "aqui, no cartão. Registo a resposta no contexto do produto e volto a pegar no "
-                 "cartão; nada está a ser construído até lá."},
+        "pt-BR": "{marker}\n{mention} — para avançar preciso saber:\n{questions}\n\nResponda "
+                 "aqui, no cartão. Registro a resposta no contexto do produto e volto a pegar o "
+                 "cartão; nada está sendo construído até lá."},
     "gather.question": {
         "en": "What is `{path}` for, and which business rules govern a change to it? Nothing in "
               "the published knowledge describes it, and the code alone did not settle it.",
@@ -622,30 +634,30 @@ NARRATION: dict[str, dict[str, str]] = {
               "knows, answer here and I will record it.",
         "pt-BR": "Antes de começar, o código e o contexto do produto não resolveram:\n{questions}"
                  "\n\nO cartão não nomeia ninguém que este tracker consiga notificar, por isso o "
-                 "trabalho avança; quem souber, responda aqui e eu registo."},
+                 "trabalho avança; quem souber, responda aqui e eu registro."},
     "gather.not-parked": {
         "en": "I could not move this card to Needs Action on this tracker (no state is mapped for "
               "it), so I am not waiting on the question above — the work proceeds. Map the state "
               "in the project's tracker options for the factory to wait next time.",
         "pt-BR": "Não consegui mover este cartão para Needs Action neste tracker (nenhum estado "
-                 "está mapeado), por isso não fico à espera da pergunta acima — o trabalho "
-                 "avança. Mapeie o estado nas opções do tracker do projeto para a fábrica esperar "
-                 "da próxima vez."},
+                 "está mapeado), por isso não fico esperando a resposta à pergunta acima — o "
+                 "trabalho avança. Mapeie o estado nas opções do tracker do projeto para a "
+                 "fábrica esperar da próxima vez."},
     "gather.answered": {
         "en": "Thank you, {who} — recorded in the product's context ({where}); picking the card "
               "up again.",
-        "pt-BR": "Obrigada, {who} — registado no contexto do produto ({where}); volto a pegar "
-                 "no cartão."},
+        "pt-BR": "Obrigada, {who} — registrado no contexto do produto ({where}); volto a pegar "
+                 "o cartão."},
     "gather.on-card-only": {
         "en": "Thank you, {who} — the answer stays on this card only ({why}); picking the card "
               "up again.",
-        "pt-BR": "Obrigada, {who} — a resposta fica só neste cartão ({why}); volto a pegar no "
+        "pt-BR": "Obrigada, {who} — a resposta fica só neste cartão ({why}); volto a pegar o "
                  "cartão."},
     "gather.chase": {
         "en": "{mention} — still waiting on the question above; the card stays with you until "
               "it is answered.",
-        "pt-BR": "{mention} — continuo à espera da pergunta acima; o cartão fica consigo até "
-                 "ser respondida."},
+        "pt-BR": "{mention} — continuo esperando a resposta à pergunta acima; o cartão fica "
+                 "com você até ela ser respondida."},
     "preflight.too-large": {
         "en": "Pre-flight: too large for one ticket ({why})\nProposed split:\n{children}",
         "pt-BR": "Pré-voo: grande demais para um ticket só ({why})\nDivisão proposta:"

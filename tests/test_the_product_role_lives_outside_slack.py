@@ -929,7 +929,7 @@ def test_the_asking_turn_is_EXCLUDED_from_its_own_history():
     # THE FILTER ITSELF, not the operator that happens to express it. The first version of this
     # asserted `"!=" in body` and failed on `not (… == …)`, which is the same reading written the
     # other way round — a guard that pins spelling instead of behaviour.
-    comprehension = body.split("transcript.recent(")[1].split("]")[0]
+    comprehension = body.split("transcript.recent_window(")[1].split(")")[0]
     assert "arrival" in comprehension, (
         "the history handed to the prompt is not filtered by the arriving turn, so the role is "
         f"asked about a message that is already in its own conversation:\n{comprehension}")
@@ -1686,6 +1686,10 @@ def _requirements_views(*responses: dict) -> list[str]:
         + _PANEL_ESC + "\n"
         + _panel_function("loadRequirements") + "\n"
         + _panel_function("paintRequirements") + "\n"
+        # the status table and the filed counts it draws from (#488)
+        + _panel_function("reqStatusRules") + "\n"
+        + _panel_function("reqFiledLine") + "\n"
+        + _panel_function("reqNotFiledWhy") + "\n"
         + "(async () => { const views = [];\n"
         + f"  for (let i = 0; i < {len(responses)}; i++) {{\n"
         + "    await loadRequirements(); paintRequirements();\n"

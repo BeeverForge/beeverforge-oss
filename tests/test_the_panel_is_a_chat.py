@@ -76,6 +76,13 @@ class Memory:
         # what the room said to somebody else is read only by a caller that shows the room
         return [t for t in self.turns.get(thread, []) if overheard or t.addressed]
 
+    def recent_window(self, project, *, thread, channel="", excluding="", **_kw):
+        # the role's read since #713: the arriving turn is taken out by the window itself
+        from beeverforge.memory.transcript import Window
+
+        return Window(turns=[t for t in self.recent(project, thread=thread)
+                             if not (excluding and t.ts == excluding)])
+
     def page(self, project, *, thread, before="", limit=40):
         # the page SHOWS the room — every line, a page at a time (#566); one page holds it here
         return list(self.turns.get(thread, [])), ""
@@ -229,6 +236,7 @@ def chat(monkeypatch, tmp_path):
     memory = Memory()
     monkeypatch.setattr(transcript, "record", memory.record)
     monkeypatch.setattr(transcript, "recent", memory.recent)
+    monkeypatch.setattr(transcript, "recent_window", memory.recent_window)
     monkeypatch.setattr(transcript, "page", memory.page)
     monkeypatch.setattr(product_module, "ProductModule", Role)
     monkeypatch.setattr(trackers, "build_tracker", lambda *_a, **_k: Tracker())

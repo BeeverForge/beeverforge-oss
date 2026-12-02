@@ -1,4 +1,4 @@
-"""A ticket the factory creates on a scoped Jira project lands inside its scope (#105).
+"""A ticket the factory creates on a scoped Jira project lands inside its scope (#105, #810).
 
 THE GAP. `scope_jql` narrows every read of a Jira project's board and `find_ticket` (#752), but
 `JiraTracker.create_ticket` wrote only the project, summary, description and issue type — so under
@@ -9,8 +9,12 @@ it, and `find_ticket` did not find it, so a retry filed a duplicate.
 WHAT IS NOW TRUE. Two tracker options say what a created ticket carries to land in the scope:
 `scope_labels` (added to `fields.labels`) and `scope_component` (added to `fields.components`).
 Unset, the create body is what it was. A value that is not a list of non-empty strings is refused
-when the tracker is built, naming the option. `beeverforge doctor` says, in one line, when a
-project declares `scope_jql` and neither option.
+when the tracker is built, naming the option. `beeverforge doctor` compares `scope_jql` with what
+a created ticket carries — its labels, its component, and a `project` clause against the tracker's
+`project_key`, since the adapter ANDs `project = "<project_key>"` in front of the scope (#810). A
+scope that does not select it, with or without either option, FAILS the check, so the verdict is
+not "OK — can run a ticket"; a scope the doctor cannot read is a note, with or without either. The kind is
+read as the registry reads it, so a `Jira` or `JIRA` row is checked too (#810).
 
 DRIVEN through `build_tracker` from registry options, against a fake at `urllib.request.urlopen`
 (no network) that keeps the issues a create made and answers `search/jql` by the label the JQL
@@ -77,9 +81,9 @@ def site(monkeypatch) -> _Site:
     return jira
 
 
-def _project(tmp_path, **options) -> Project:
+def _project(tmp_path, kind="jira", **options) -> Project:
     return Project(name="api", repo_path=str(tmp_path / "api"),
-                   tracker=ProviderRef(kind="jira", repo=KEY, options={
+                   tracker=ProviderRef(kind=kind, repo=KEY, options={
                        "site": SITE, "email": "alice@acme.ai", **options}))
 
 
@@ -155,7 +159,13 @@ def test_the_doctor_warns_in_one_line_when_a_scope_has_no_create_side_option(tmp
 @pytest.mark.parametrize("options", [
     {}, {"scope_jql": SCOPE, "scope_labels": '["of-api"]'},
     {"scope_jql": 'component = "API"', "scope_component": "API"},
-    {"scope_jql": 'project = BF AND labels in ("of-api", "of-web")', "scope_labels": '["of-web"]'}])
+    # #810: a `project` clause is compared with the key the adapter ANDs in front of the scope,
+    # without regard to case, as Jira compares keys; the `project_key` option wins over `repo`.
+    {"scope_jql": 'project = DAR AND labels = "of-api"', "scope_labels": '["of-api"]'},
+    {"scope_jql": 'project = dar AND labels = "of-api"', "scope_labels": '["of-api"]'},
+    {"scope_jql": 'project = BF AND labels = "of-api"', "scope_labels": '["of-api"]',
+     "project_key": "BF"},
+    {"scope_jql": "project = DAR"}])
 def test_the_doctor_says_nothing_when_the_scope_selects_what_is_created(tmp_path, options):
     assert _line(_project(tmp_path, **options)) == []
 
@@ -166,11 +176,82 @@ def test_the_doctor_says_nothing_when_the_scope_selects_what_is_created(tmp_path
 @pytest.mark.parametrize("options", [
     {"scope_jql": SCOPE, "scope_labels": '["of-web"]'},
     {"scope_jql": 'component = "API"', "scope_labels": '["of-api"]'},
-    {"scope_jql": 'labels = "of-api" AND component = "API"', "scope_labels": '["of-api"]'}])
+    {"scope_jql": 'labels = "of-api" AND component = "API"', "scope_labels": '["of-api"]'},
+    # #810: the adapter sends `project = "DAR" AND (project = BF AND ...)`, which matches nothing.
+    {"scope_jql": 'project = BF AND labels in ("of-api", "of-web")', "scope_labels": '["of-web"]'}])
 def test_the_doctor_says_when_the_scope_does_not_select_what_is_created(tmp_path, options):
     [finding] = _line(_project(tmp_path, **options))
 
     assert "does not select" in finding.message and "\n" not in finding.message
+
+
+def test_a_project_clause_without_a_key_cannot_be_told():
+    """With no key to compare it with, a `project` clause is never read as selecting (#810)."""
+    assert doctor.scope_selects("project = BF", [], "", "") is None
+
+
+@pytest.mark.parametrize("options", [{"scope_jql": SCOPE, "scope_labels": '["of-web"]'},
+                                     {"scope_jql": SCOPE}])
+def test_a_scope_that_does_not_select_what_is_created_fails_the_doctor(tmp_path, options):
+    """Every split child, product card and impediment would be filed again on each retry, so the
+    doctor does not close with "OK — can run a ticket" (#810)."""
+    project = _project(tmp_path, **options)
+    probes = a_fully_pinned_probe_set(
+        jira_scope_create=lambda: doctor.jira_scope_create_line(project))
+
+    report = doctor.diagnose(probes)
+
+    [finding] = [f for f in report.findings if f.check == "jira_scope_create"]
+    assert not finding.ok
+    assert "scope_labels" in finding.remedy and "project_key" in finding.remedy
+    assert doctor.verdict(report, "api").kind != "ok"
+
+
+def test_a_scope_the_doctor_cannot_read_stays_a_note(tmp_path):
+    """The doctor cannot tell, so it does not fail a project it may be wrong about (#810)."""
+    project = _project(tmp_path, scope_jql='labels != "of-web"', scope_labels='["of-api"]')
+    probes = a_fully_pinned_probe_set(
+        jira_scope_create=lambda: doctor.jira_scope_create_line(project))
+
+    report = doctor.diagnose(probes)
+
+    [finding] = [f for f in report.findings if f.check == "jira_scope_create"]
+    assert finding.ok and finding.note and "cannot tell" in finding.message
+    assert doctor.verdict(report, "api").kind == "ok"
+
+
+def test_a_scope_the_doctor_cannot_read_without_either_option_stays_a_note(tmp_path):
+    """Declared with neither create-side option, a scope the doctor cannot read is a note, as it
+    was before #810: only a scope that definitely does not select what is created fails."""
+    project = _project(tmp_path, scope_jql="status = Open")
+    probes = a_fully_pinned_probe_set(
+        jira_scope_create=lambda: doctor.jira_scope_create_line(project))
+
+    report = doctor.diagnose(probes)
+
+    [finding] = [f for f in report.findings if f.check == "jira_scope_create"]
+    assert finding.ok and finding.note and "cannot tell" in finding.message
+    assert "no label or component" in finding.message
+    assert doctor.verdict(report, "api").kind == "ok"
+
+
+def test_a_scope_that_selects_what_is_created_carries_no_note(tmp_path):
+    """The silent pass is silent all through: no note rides on the line `diagnose` leaves out."""
+    project = _project(tmp_path, scope_jql=SCOPE, scope_labels='["of-api"]')
+    probes = a_fully_pinned_probe_set(
+        jira_scope_create=lambda: doctor.jira_scope_create_line(project))
+
+    finding = doctor._jira_scope_create(probes)
+
+    assert finding.ok and finding.message == "" and finding.note == ""
+
+
+@pytest.mark.parametrize("kind", ["Jira", "JIRA"])
+def test_the_doctor_checks_a_jira_tracker_whatever_the_case_of_its_kind(tmp_path, kind):
+    """The registry builds a Jira tracker for any case of the kind, so the doctor checks it (#810)."""
+    [finding] = _line(_project(tmp_path, kind=kind, scope_jql=SCOPE, scope_labels='["of-web"]'))
+
+    assert "does not select" in finding.message
 
 
 def test_the_doctor_says_when_it_cannot_read_the_scope(tmp_path):
@@ -190,4 +271,6 @@ def test_the_real_doctor_asks_the_scope_of_the_project_it_diagnoses(tmp_path):
     be tested and reached by nothing (the review of #809)."""
     probes = doctor.probes_for(_project(tmp_path, scope_jql=SCOPE, scope_labels='["of-web"]'))
 
-    assert "does not select" in probes.jira_scope_create()
+    ok, sentence = probes.jira_scope_create()
+
+    assert ok is False and "does not select" in sentence

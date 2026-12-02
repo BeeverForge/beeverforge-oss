@@ -1,17 +1,24 @@
 """`beeverforge box answer` — the one check that asks the agent a question and reads the reply.
 
-WHY THIS IS NOT PART OF `box prove` (#129). That command's contract, stated in its own help and
-relied on by the pickup gate, is *no agent, no tokens spent*. It is right: a gate that runs before
-every card must not bill anybody. This is the other claim, and it has the other cadence — an
-INSTALLATION fact, checked once after an install or an upgrade, not once per pickup. Keeping them
-in separate modules is so nobody wires this into that gate by reaching for a function that was
-simply nearby.
+WHY THIS IS NOT PART OF `box prove` (#129). That command's contract was *no agent, no tokens
+spent*, and the pickup gate reads the proof it saved: the gate itself makes no call and bills
+nobody. This is the other claim, and it has the other cadence — an INSTALLATION fact, checked once
+after an install or an upgrade, not once per pickup. Keeping them in separate modules is so nobody
+wires this into that gate by reaching for a function that was simply nearby.
+
+`box prove` NOW ASKS THE HARNESS ONE QUESTION TOO — on a box that runs no image since #109, on
+every box since #740 (ADR-0037, addendum of 2026-12-02) — and the two are still not one check.
+The proof's question is one word, on the planner tier, and it answers *does the harness accept
+the credential it has in the box*: only an authentication failure fails the proof, and anything
+else is advisory. This command asks with the model the tickets run, wants a sum it has to
+compute, and reports anything short of that answer as REFUSED or NOT ATTEMPTED — *does a ticket's
+call complete end to end*.
 
 WHAT IT COST TO NOT HAVE THIS. On the published `v0.2.0` images no ticket could run — the extra-CA
 file was empty and the harness runtime refuses an empty PEM (#122). Five checks watched it happen:
 
     doctor          → OK, 13/13          (asks whether the binary is on PATH)
-    box prove       → PROVEN             (promises not to make the call)
+    box prove       → PROVEN             (promised, then, not to make the call)
     the network station → the endpoint answers   (probes with `curl`, which reads the SYSTEM trust
                                                   store and never looks at the harness's variable)
     the poller      → running

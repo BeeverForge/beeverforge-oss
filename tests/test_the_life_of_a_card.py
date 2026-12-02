@@ -345,7 +345,10 @@ def test_pending_is_what_waits_on_the_person_and_what_is_owed_is_on_the_card(dep
     page = (pathlib.Path(__file__).resolve().parent.parent / "beeverforge" / "api"
             / "panel.html").read_text(encoding="utf-8")
     assert 'tab("agenda","Pending"' in page
-    assert 'data-act="pvPendingCard"' in page and "pvPendingCard: d=>{pvTab(\"board\")" in page
+    # the item opens the Board tab, and the card on it — and the side pane, where it is a closed
+    # drawer (#482)
+    assert 'data-act="pvPendingCard"' in page and "pvPendingCard: d=>pvPendingCard(d.r)" in page
+    assert 'function pvPendingCard(ref){\n  pvTab("board");' in page
     assert "c.owed?" in page, "the card does not draw what the role owes about it"
 
 

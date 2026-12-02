@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from beeverforge import gitowner, gitpin, namespace
+from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.actions.base import (
     CONFLICT,
     DENIED,
@@ -2618,6 +2618,8 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
     corpus = getattr(ctx, "corpus", None)
     requirements = list(getattr(corpus, "requirements", None) or ())
     promises = list(getattr(corpus, "promises", lambda: ())() or ()) if corpus is not None else []
+    # AN AGREEMENT A REVISION CARRIES IS STILL SAID (#488) — beside the promises, never one of them
+    carried = len(getattr(corpus, "carried_agreements", lambda: ())())
     if not available:
         log.warning("[%s] the product corpus is unreadable: %s", proj.name, str(health)[:400])
     # WHEN THE PRODUCT'S KNOWLEDGE WAS LAST BROUGHT UP TO DATE, AND HOW (#1004): the record every
@@ -2627,15 +2629,65 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
     from beeverforge.product import refresh as knowledge
 
     refreshed = await asyncio.to_thread(knowledge.state, proj)
+    # WHAT THE ROLE CAN READ (#493): its documents, and each declared source's bundle and concepts,
+    # each with its date or None — a product with no concepts is seen on its page, not discovered
+    # when the role answers "no knowledge bundle yet". A context with no checkout here is said.
+    from beeverforge.product import readable
+
+    can_read = await asyncio.to_thread(readable.what_the_role_reads, proj,
+                                       getattr(ctx, "docs_path", None))
     return done(corpus_state(available=bool(available), requirements=len(requirements),
-                             promises=len(promises), language=getattr(proj, "language", None)),
+                             promises=len(promises), language=getattr(proj, "language", None),
+                             carried=carried),
                 project=proj.name, available=bool(available),
-                requirements=len(requirements), accepted=len(promises),
+                # THE DATA AGREES WITH THE SENTENCE (#488): `accepted` is the promises alone, and
+                # an agreement waiting on its revision is `carried`, never added to it
+                requirements=len(requirements), accepted=len(promises), carried=carried,
                 knowledge=refreshed,
+                readable=can_read,
                 # THE OPERATOR'S LINE IS NOT LOST — it travels for a surface whose reader has a
                 # checkout, and a client-safe sentence that discarded the diagnosis would trade
                 # one bad outcome for nobody able to fix the thing.
                 detail=str(health or ""), measured_on=_measured_on(by))
+
+
+async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
+    """What was filed for each requirement (#488) — the cards citing it, from the board, and the
+    fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
+    with neither. COUNTS, NEVER THE BREAKDOWN'S SENTENCES: those were told to the conversation
+    that asked for the breakdown, and pasted onto the row they were hundreds of words nobody could
+    act on. Each front left out travels as its whole title and its short cause
+    (`unfiled.left_out`), so the reason stays one click away on the row.
+
+    A board or a ledger that cannot be read costs its own column, never the list: the cards come
+    back as `None` (the page says they could not be read), the fronts left out as none."""
+    import asyncio
+
+    from beeverforge.product import board, unfiled
+    from beeverforge.product.filed import filed_for, nothing_filed
+
+    try:
+        left_out = await asyncio.to_thread(unfiled.left_out, proj)
+    except Exception:  # the list stands without the not-filed counts, and the log says why
+        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
+        left_out = {}
+    tickets, stages = None, {}
+    try:
+        read, error = await asyncio.to_thread(board.read_board, proj, limit=0)
+        if error and not read:
+            # THE BOARD'S OWN SENTENCE IS THE LOG LINE: a project that names no tracker answers
+            # this on every load, and raising it to log it wrote a traceback each time
+            log.warning("the board of %s could not be read, so each requirement's cards are "
+                        "left out of the list: %s", proj.name, error)
+        else:
+            stages = await asyncio.to_thread(board.stages_for, proj, read) if read else {}
+            tickets = read
+    except Exception:  # the list stands without the cards, and the log says why
+        log.warning("the board of %s could not be read, so each requirement's cards are left "
+                    "out of the list", proj.name, exc_info=True)
+        tickets, stages = None, {}
+    return (filed_for(tickets, stages, left_out),
+            nothing_filed(None if tickets is None else []))
 
 
 async def _product_requirements(*, project: str, by: Actor) -> Outcome:
@@ -2665,35 +2717,39 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
         return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
                        project=proj.name)
     corpus = ctx.corpus
-    # WHAT THE LAST BREAKDOWN OF EACH LEFT OUT (#564), read beside the corpus: the reply that said
-    # it was a toast, and the row went on looking like everything had been filed. A ledger that
-    # cannot be read costs this column, never the list.
-    from beeverforge.product import unfiled
-
-    try:
-        left_out = await asyncio.to_thread(unfiled.open_fronts, proj)
-    except Exception:  # noqa: BLE001 — the list stands without it, and the log says why
-        log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
-        left_out = {}
+    filed, nothing_filed = await _filed_by_requirement(proj)
     # `came_from_the_code` IS THE SERVER'S VERDICT, sent so no surface derives its own (#182). It is
     # the predicate `ProductModule.accept` decides on — an entry a baseline pass read off the code
     # is accepted with NO work filed — and the page's confirm dialog says which of the two things
     # a click will do from this field alone. A page that guessed from `status == "observed"` would
     # agree today and drift the day the rule learns something the status does not say.
+    findings = await asyncio.to_thread(_corpus_findings, module, corpus, proj.name)
     rows = [{"number": r.number, "title": r.title, "status": r.status, "slug": r.slug,
              "asked_by": r.asked_by, "date": r.date, "path": r.path,
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
-             "unfiled": left_out.get(r.number, [])}
+             "filed": filed.get(r.number, nothing_filed)}
             for r in sorted(corpus.requirements, key=lambda r: r.number)]
     return done(corpus.summary(), project=proj.name, requirements=rows,
                 accepted=len(corpus.promises()), observed=len(corpus.observed()),
                 # THE CORPUS'S OWN COMPLAINTS travel with it. A requirement that contradicts
                 # another is a thing the person reading this list is the one who can settle.
                 findings=[{"level": f.level, "message": f.message, "path": getattr(f, "path", "")}
-                          for f in corpus.findings],
+                          for f in findings],
                 measured_on=_measured_on(by))
+
+
+def _corpus_findings(module, corpus, name: str) -> list:
+    """What the requirements list warns a person of: the corpus's own findings and a requirement
+    removed while delivered cards cite it (#490, `ProductModule.corpus_findings`) — the removal
+    happens in the context repository, and this list is where a person sees it. A board that
+    cannot be read costs that warning only, and the log says so; the corpus's own still show."""
+    try:
+        return list(module.corpus_findings())
+    except Exception:  # the list stands without this warning, and the log says why
+        log.warning("the removed requirements of %s could not be read", name, exc_info=True)
+        return list(corpus.findings)
 
 
 #: How long one ingestion started from a row may read before it answers — inside a request a
@@ -2851,15 +2907,70 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
             "thread": q.token.partition("|")[0],
         })
 
+    # AND THE CARDS WHOSE WORK STOPPED AND WAIT ON THIS PERSON (#482): a product admin's alone —
+    # answered on the card, so they carry no token, and counted in their own words; `None` when
+    # they could not be read, which is said (ADR-0041)
+    stopped = await asyncio.to_thread(_parked_rows, proj, by)
     # THE CLIENT'S LANGUAGE, AND NO INTERNAL SLUGS. This answered "2 proposal(s) waiting on a
     # person (accept, draft)" — English, in a thread whose every other line is the product's
     # Portuguese voice, listing routing keys nobody outside this codebase has a meaning for. The
     # kinds still travel in `pending` for a surface that wants to group by them.
-    from beeverforge.product.voice import waiting_on_you
+    said, unread, stopped = _waiting_said(proj, staged=len(rows), stopped=stopped)
+    return done(said, project=proj.name, pending=rows + stopped,
+                count=len(rows) + len(stopped), unread=unread, measured_on=_measured_on(by))
 
-    return done(waiting_on_you(count=len(rows), language=getattr(proj, "language", None)),
-                project=proj.name, pending=rows, count=len(rows),
-                measured_on=_measured_on(by))
+
+def _waiting_said(proj, *, staged: int,
+                  stopped: list[dict] | None) -> tuple[str, str, list[dict]]:
+    """`product_pending`'s sentence, the one saying the parked cards could not be read (`""` when
+    they were) — which it carries too, never "nothing is parked" (#482, ADR-0041) — and the parked
+    rows it counted."""
+    from beeverforge.product.voice import parked_unread, waiting_with_the_parked
+
+    language = getattr(proj, "language", None)
+    unread = parked_unread(language) if stopped is None else ""
+    if unread and not staged:
+        # NOTHING IS KNOWN TO BE WAITING, SO NOTHING IS SAID TO BE (ADR-0041, the review of #837):
+        # "nothing waiting on you right now" before "could not be read" is the empty answer the
+        # rule forbids. The Pending tab already says the unread sentence alone.
+        return unread, unread, []
+    said = waiting_with_the_parked(count=staged, parked=len(stopped or []), language=language)
+    return f"{said} {unread}".strip(), unread, stopped or []
+
+
+def _vouched(by: Actor) -> bool:
+    """Whether this row vouches for `by` as an operator: an admin who may enter the floor."""
+    return bool(by.admin) and by.may_enter(FLOOR)
+
+
+def _answers_parks(proj, by: Actor) -> bool:
+    """Whether `by` answers a parked card, asked of the module's own decision
+    (`ProductModule.may_resume_parked`, #482), so the wording and the act cannot drift: "#n needs
+    you" is said to them alone. Building the module reads nothing; it only holds the project."""
+    from beeverforge.product.module import ProductModule
+
+    module = ProductModule(proj, via=getattr(by, "via", "") or "api")
+    return module.may_resume_parked(by.id, vouched=_vouched(by))
+
+
+def _parked_rows(proj, by: Actor) -> list[dict] | None:
+    """`product_pending`'s row for each parked card waiting on `by` (#482) — `None` when they could
+    not be read, which is said, never "nothing is parked" (ADR-0041).
+
+    A PRODUCT ADMIN'S ALONE (the maintainer's decision on #482): a parked card waits on whoever can
+    act on it, and Pending is what is waited on from you (ADR-0052); anybody else reads that it is
+    stopped on the card itself."""
+    from beeverforge.product.voice import parked_agenda, parked_said
+
+    found = _parked_for(proj, by)
+    if found is None:
+        return None
+    language = getattr(proj, "language", None)
+    return [{"kind": "parked", "number": p.ref, "card": p.ref, "since": p.since,
+             # WHAT THE STOP MEANS, never the tech-lead's triage (ADR-0052 D10)
+             "means": parked_said("means", ref=p.ref, language=language),
+             "text": parked_agenda(p.ref, p.title, language=language)}
+            for p in found.values()]
 
 
 #: How a staged proposal may be answered, and the third thing is never accepted. Named here rather
@@ -3591,11 +3702,42 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     language = getattr(proj, "language", None)
     found = [*agenda.pending(rows, viewer, room=events.room_of(proj), language=language),
              *agenda.from_the_import(review, viewer, language=language)]
+    # AND EVERY CARD WHOSE WORK STOPPED AND WAITS ON THIS PERSON (#482), read from the engine now
+    # — a product admin's alone; `None` when it could not be read, which is said (ADR-0041)
+    stopped = await asyncio.to_thread(_parked_for, proj, by)
+    found += agenda.from_the_parked(stopped, viewer, language=language)
+    unread = _parked_unread(stopped, language=language)
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
-    return done(agenda.render(found, language=language), project=proj.name,
+    return done(_agenda_said(found, unread, language=language), project=proj.name,
                 measured_on=_measured_on(by), items=[item.as_dict() for item in found],
                 about=agenda_about(agent_name=agent, language=language),
-                empty=agenda_empty(language))
+                empty=agenda_empty(language), unread=unread)
+
+
+def _parked_for(proj, by: Actor):
+    """The parked cards that wait on `by` (#482): `parked.read`'s answer for a product admin —
+    `None` when it could not be read — and `{}` for anybody else, whose Pending they are not
+    (ADR-0052), so the engine is not asked for them."""
+    from beeverforge.product import parked
+
+    return parked.read(proj) if _answers_parks(proj, by) else {}
+
+
+def _parked_unread(stopped, *, language: str | None) -> str:
+    """The sentence saying the parked cards could not be read — `""` when they were (#482)."""
+    from beeverforge.product.voice import parked_unread
+
+    return parked_unread(language) if stopped is None else ""
+
+
+def _agenda_said(found: list, unread: str, *, language: str | None) -> str:
+    """The agenda as text, and the sentence saying the parked cards could not be read — in place
+    of "nothing is waiting", never beside it (#482, ADR-0041)."""
+    from beeverforge.product import agenda
+
+    if unread and not found:
+        return unread
+    return f"{agenda.render(found, language=language)}\n{unread}".strip()
 
 
 async def _product_cases(*, project: str, by: Actor, thread: str = "") -> Outcome:
@@ -4826,6 +4968,7 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
                           "owed": _owed_line(proj, by, wanted, column=column or "", board=board),
+                          "comments": _people_comments(tracker, wanted),
                           **card_view(proj, tracker, board, wanted, opened_by=opened,
                                       column=column, state=state)}
         return {"cards": cards, "card": detail}
@@ -4852,8 +4995,80 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         shown["queue"] = await asyncio.to_thread(
             lambda: module.queue_view(shown["ref"], actor=by.id, column=shown.get("column", ""),
                                       board=board))
+    # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
+    # viewer may do about it — the module says (`ProductModule.parked_view`)
+    read["card"] = await asyncio.to_thread(_with_its_park, module, proj, shown, by)
     count ="could not be read" if read["cards"] is None else f"{len(read['cards'])} open"
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
+
+
+def _people_comments(tracker, ref: str) -> list[dict] | None:
+    """The card's latest comments written by people (#482), the tech-lead's triage left out
+    (`board.said_by_people`) — `None` when its thread could not be read."""
+    from beeverforge.product.board import said_by_people
+
+    try:
+        thread = tracker.comments(ref)
+    except Exception:  # the card stands without its thread, and says it was not read
+        log.info("the product view could not read the thread of card %r", ref, exc_info=True)
+        return None
+    return said_by_people(thread)
+
+
+def _with_its_park(module, proj, shown: dict | None, by: Actor) -> dict | None:
+    """A copy of the card view `shown` with `parked` for an open card whose job is parked on a
+    person (#482) — `shown` itself, untouched, for any other card or when whether it is parked
+    could not be read."""
+    if not (shown and shown.get("readable") and shown.get("open")):
+        return shown
+    stopped = _parked_on_the_card(module, proj, shown["ref"], by)
+    return shown if stopped is None else {**shown, "parked": stopped}
+
+
+def _parked_on_the_card(module, proj, ref: str, by: Actor) -> dict | None:
+    """The card's park (#482) — what the stop means, what is needed from this viewer and what they
+    may do about it — or `None` when it is not parked or that could not be read.
+
+    NEVER THE TECH-LEAD'S TRIAGE (ADR-0052 D10): a raw diagnosis goes only to an engineer, in a
+    private conversation, and the product page is shared — so no recommendation is read here
+    (`parked.of_card`), and the card's comments leave the triage out (`_people_comments`). A client
+    is told what the stop means; a product admin also what is needed from them to move it.
+
+    EVERYONE READS IT HERE (the maintainer's decision on #482): a parked card is in a product
+    admin's Pending alone, so a person who cannot act on it reads on the card that it waits on a
+    product admin, named — unless it asks a question of its own, answered on the factory's."""
+    from beeverforge.product import parked
+
+    found = parked.of_card(proj, ref)
+    if found is None:
+        return None
+    vouched = _vouched(by)
+    view = module.parked_view(ref, actor=by.id, vouched=vouched, asks=found.asks)
+    admin = module.may_resume_parked(by.id, vouched=vouched)
+    line = _parked_line(module, proj, ref, view, admin=admin, asks=found.asks)
+    if not admin and not found.asks:
+        # THE LINE NAMES WHOM IT WAITS ON: the `not_yours` note would name them twice, and its
+        # "Nothing changed" answers an attempt this person never made
+        view = {k: v for k, v in view.items() if k != "note"}
+    return {"since": found.since, "asks": list(found.asks), "line": line, **view}
+
+
+def _parked_line(module, proj, ref: str, view: dict, *, admin: bool, asks) -> str:
+    """What the stop means, then what is needed from a product admin who may act (`view`'s
+    offer), or whom it waits on for a person who may not."""
+    from beeverforge.product.module import approvers_of
+    from beeverforge.product.voice import parked_said
+
+    language = getattr(proj, "language", None)
+    line = parked_said("means", ref=ref, language=language)
+    if view.get("offered"):
+        needed = "needed" if view.get("corrects") else "needed_instruction"
+        return f"{line} {parked_said(needed, ref=ref, language=language)}"
+    if not admin and not asks:
+        waits = parked_said("waits_on", ref=ref, language=language,
+                            approvers=approvers_of(module.project))
+        return f"{line} {waits}"
+    return line
 
 
 def _owed_line(proj, by: Actor, card: str, *, column: str, board) -> str:
@@ -4978,6 +5193,33 @@ async def _product_adjust(*, project: str, number: str, instruction: str, by: Ac
     return done("\n\n".join(filter(None, [said, str(result.detail or "")])), project=project,
                 issue=ref, through="product", pass_number=result.pass_number,
                 passes=result.passes, corrected=result.corrected)
+
+
+async def _product_resume_parked(*, project: str, number: str, by: Actor, instruction: str = "",
+                                 criteria: str = "") -> Outcome:
+    """Send a card whose work stopped and waits on a person back to work, with an instruction for
+    the next attempt or narrower criteria — from the card on the product view (#482).
+
+    THE PRODUCT PAGE'S ANSWER TO A PARK. The floor's `resume`/`skip` are the operator's, and the
+    tech-lead's triage told the product person to reply `resume #n` somewhere they could not. WHO
+    MAY is the module's answer (`resume_parked`) — a product admin, or an operator this row vouches
+    for — so no `needs_admin`. `criteria` is the card's bar as the person narrowed it, one per line;
+    the module writes both onto the card through its door, then resumes the job."""
+    import asyncio
+
+    module, _proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(number or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card.")
+    bar = [line.strip().lstrip("-*").strip() for line in str(criteria or "").splitlines()]
+    vouched = _vouched(by)
+    result = await asyncio.to_thread(
+        lambda: module.resume_parked(ref, actor=by.id, instruction=str(instruction or ""),
+                                     criteria=[c for c in bar if c], vouched=vouched))
+    return _write_outcome(result, did=f"send #{ref} back to work", project=project, issue=ref,
+                          through="product")
 
 
 async def _product_accept_change(*, project: str, number: str, by: Actor,
@@ -8362,6 +8604,42 @@ async def _project_set_box_image(*, project: str, by: Actor, image: str = "") ->
     return done(said, project=found.name, image=wanted, changed=changed, stale=marked)
 
 
+async def _pickup_priority(*, project: str, by: Actor, labels: object = None) -> Outcome:
+    """The labels this project picks up first, in order — `Project.pickup_priority`. Without
+    `labels` it answers the list in force and changes nothing; with them it writes the list, and
+    an empty one clears it back to board order. The answer is always the list now in force.
+
+    ONE ORDER, NEVER A RESERVATION: the list decides which card of the pickup column takes the
+    next free slot (`runtime/pickup_order.py`). Nothing is interrupted and no slot is kept for a
+    label, so a change here takes effect on the next poll, with no restart (the registry is read
+    per scan). A label is text, matched without regard to case or surrounding space; one that is
+    not text is refused, `INVALID`, and nothing is written."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.pickup_order import labels_of
+    from beeverforge.runtime.pickup_order import said as _pickup_said
+
+    found, bad = _project(project)
+    if bad:
+        return _no_such_project(project, so="nothing was set")
+    if labels is None:
+        held = list(found.pickup_priority)
+        return done(f"{found.name} picks up " + _pickup_said(held), project=found.name,
+                    pickup_priority=held, changed=False)
+    try:
+        wanted = labels_of(labels)
+    except ValueError as exc:
+        return refused(INVALID, f"{found.name}'s pickup priority was not set — {exc}. Nothing "
+                                f"was changed", project=found.name)
+    try:
+        changed = ProjectRegistry().set_pickup_priority(found.name, wanted)
+    except KeyError:
+        return _no_such_project(project, so="nothing was set")
+    said = f"{found.name} picks up " + _pickup_said(wanted)
+    said += (" — as it was; nothing was changed" if not changed else
+             " — from the next poll, no restart needed; a running job is never interrupted")
+    return done(said, project=found.name, pickup_priority=wanted, changed=changed)
+
+
 def _either(value: object) -> bool | None:
     """A yes or a no a caller handed in any spelling — `None` when it handed neither, which a
     policy reads as "keep what is there". Consent is `_said_yes`'s; this adds the no."""
@@ -9460,8 +9738,12 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
     withhold.append(_the_credential_in(url))
     clone = gitpin.argv(["clone", "--no-local", *([] if made_now else ["--depth", "1"]), "--", url,
                          str(root)])
+    # the clone writes `url`, credential and all, down as `origin`, which the push below reaches:
+    # both ask no credential helper (#744)
+    env = gitcredential.forge_env(url)
     try:
-        cloned = subprocess.run(clone, capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S)
+        cloned = subprocess.run(clone, capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S,
+                                env=env)
     except subprocess.TimeoutExpired:
         # SAID IN A SENTENCE, NEVER AS THE COMMAND: `str(TimeoutExpired)` is the whole argv, and
         # the address in it carries the forge's credential — a clone that ran out of time put
@@ -9514,7 +9796,7 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
                  # dead-locking on a non-fast-forward — and an open review shows the latest
                  gitpin.pinned(["push", "--force", "-u", "--", "origin", branch])):
         ran = subprocess.run(["git", "-C", str(root), *ident, *args],
-                             capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S)
+                             capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S, env=env)
         if ran.returncode != 0:
             # `origin` IS THE CLONE'S ADDRESS, and a push that cannot reach it names it.
             said = _withheld(ran.stderr or '', *withhold)[-200:]
@@ -10286,6 +10568,24 @@ CATALOG: dict[str, ActionSpec] = {
                         "operator's",
         ),
         ActionSpec(
+            name="product_resume_parked",
+            scope=PRODUCT,
+            summary="send a card whose work stopped and waits on a person back to work, with an "
+                    "instruction for the next attempt or narrower criteria written on the card",
+            run=_product_resume_parked,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "number"),
+            optional=("instruction", "criteria"),
+            params={"criteria": "what the card must meet now, one per line — only on a card the "
+                                "product role opened from a request or a defect"},
+            # THE MODULE DECIDES WHO (#482): a product admin, or an operator this row vouches for
+            needs_admin=False,
+            choose_when="when a product person answers a parked card from the card on the "
+                        "product view — the floor's `resume` and `skip` are the operator's, and "
+                        "a park that asks a question is answered with one of its options there; "
+                        "the conversation can say the same",
+        ),
+        ActionSpec(
             name="product_accept_change",
             scope=PRODUCT,
             summary="record that the change waiting on a card, as its requester tried it in its "
@@ -10708,6 +11008,24 @@ CATALOG: dict[str, ActionSpec] = {
             needs_code=False,
             params={"image": "an image reference, e.g. `ghcr.io/acme/box:1.2`; empty clears it "
                              "back to the deployment's default"},
+        ),
+        ActionSpec(
+            name="pickup_priority",
+            summary="read or set the labels a project picks up first, in order; empty takes the "
+                    "board's own order",
+            run=_pickup_priority,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project",),
+            # OPTIONAL BECAUSE ABSENT IS AN ANSWER: without `labels` the row answers the list in
+            # force, and an empty list — what a required parameter would call missing — clears it
+            optional=("labels",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): this is the registry's row for it, and
+            # reads nothing of the code
+            needs_code=False,
+            params={"labels": "the labels to pick up first, highest first — a list, or labels "
+                              "separated by commas; matched without regard to case; empty "
+                              "clears it, omitted reads it"},
         ),
         ActionSpec(
             name="project_set_preview",

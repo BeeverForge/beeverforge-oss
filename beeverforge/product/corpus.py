@@ -18,6 +18,7 @@ TWO RULES THROUGHOUT
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -82,6 +83,9 @@ _HEADING_RE = re.compile(r"^##\s+([^\n]+)", re.MULTILINE)  # stripped by the cal
 
 #: the number in `superseded-by 0007`
 _SUPERSEDED_BY_RE = re.compile(r"superseded[-\s]?by\s*:?\s*(?:REQ-)?(\d{4})", re.IGNORECASE)
+#: `superseded-by 0002 (was accepted)` — what `authoring._mark_superseded` stamps on a retired text
+#: a person had agreed (#488), so the agreement is not erased by the write that retires it.
+_WAS_ACCEPTED_RE = re.compile(r"\(\s*was\s+accepted\s*\)", re.IGNORECASE)
 
 #: `observed` is NOT a weaker `proposed`, and the difference is the whole reason it exists.
 #:
@@ -159,6 +163,11 @@ class Requirement(BaseModel):
     title: str = ""
     status: str = PROPOSED
     superseded_by: int | None = None
+    #: whether this superseded text had been AGREED when it was retired — the `(was accepted)`
+    #: suffix of its status line (#488). Never a promise of its own: `carried_agreements` credits
+    #: it to the live revision that replaced it, for what the head says beside its promise count,
+    #: and nothing else.
+    was_accepted: bool = False
     asked_by: str = ""
     date: str = ""
     supersedes: list[int] = Field(default_factory=list)
@@ -261,6 +270,39 @@ class Corpus(BaseModel):
     def promises(self) -> list[Requirement]:
         return [r for r in self.requirements if r.is_promise]
 
+    def carried_agreements(self) -> list[Requirement]:
+        """The live requirements that carry an agreement a person gave to a text they replaced
+        (#488): the end of the supersession chain from each superseded, was-accepted requirement,
+        when that end is live and not itself a promise — each counted once.
+
+        WHAT THE HEAD SAYS BESIDE ITS PROMISE COUNT, AND NOTHING ELSE. A person agreed REQ-A
+        today, a renumbered draft REQ-B superseded it, and the head read "0 counting as a promise"
+        with no word of the agreement. The credit is never added to the promises and never makes
+        the draft defendable: `promises()`, `is_promise` and every card read stay as they were
+        (ADR-0019, ADR-0047). A chain that ends at an accepted text, a dropped one, a missing one
+        or a cycle carries nothing."""
+        carried: dict[int, Requirement] = {}
+        for r in self.requirements:
+            if r.status != SUPERSEDED or not r.was_accepted:
+                continue
+            end = self._chain_end(r)
+            if end is not None and end.is_live and not end.is_promise:
+                carried[end.number] = end
+        return [carried[n] for n in sorted(carried)]
+
+    def _chain_end(self, start: Requirement) -> Requirement | None:
+        """The text at the end of `start`'s supersession chain, or None for a broken or cyclic
+        one."""
+        seen = {start.number}
+        current = start
+        while current.superseded_by is not None:
+            nxt = self.by_number(current.superseded_by)
+            if nxt is None or nxt.number in seen:
+                return None
+            seen.add(nxt.number)
+            current = nxt
+        return current
+
     def summary(self) -> str:
         """Counted so that "we have 40 requirements" cannot quietly mean "40 readings of the code
         and no decisions" — the distinction the `observed` status exists to preserve."""
@@ -300,6 +342,15 @@ def _status_of(text: str, path: str) -> tuple[str, int | None, list[Finding]]:
         level="error", code="status-unknown", path=path,
         message=f"unknown status {raw!r}; expected `proposed`, `accepted`, `dropped` or "
                 f"`superseded-by NNNN`. Treated as `proposed`.")]
+
+
+def _was_accepted(status: str, text: str) -> bool:
+    """Whether a superseded text's status line carries the `(was accepted)` stamp of a retired
+    agreement (#488)."""
+    if status != SUPERSEDED:
+        return False
+    m = _STATUS_RE.search(text)
+    return bool(m and _WAS_ACCEPTED_RE.search(m.group("value")))
 
 
 def _numbers(value: str) -> list[int]:
@@ -371,6 +422,7 @@ def parse_requirement(
     req = Requirement(
         number=number, slug=slug, path=name, title=title, status=status,
         superseded_by=superseded_by,
+        was_accepted=_was_accepted(status, text),
         asked_by=_clean(asked.group("value") if asked else ""),
         date=_clean(date.group("value") if date else ""),
         supersedes=_numbers(supersedes.group("value") if supersedes else ""),
@@ -652,3 +704,39 @@ def _cross_check(reqs: list[Requirement]) -> list[Finding]:
                         "happened against it, what was learned has not reached the document — the "
                         "way this corpus decays into a wish-list nobody trusts."))
     return out
+
+
+def removed_requirements(corpus: Corpus,
+                         cited: Mapping[tuple[int, str], list[str]]) -> list[Finding]:
+    """A requirement removed from the context repository while delivered cards cite it (#490).
+
+    `cited` is `{(number, path): [card refs]}` as DELIVERED cards' `## Source` cite it. A path that
+    no corpus requirement carries under that number any more is an `error` finding naming the
+    cards: what they delivered is no longer written anywhere the role reads, and another text may
+    now carry the number. The removal happens in the context repository, outside the platform, so
+    it is reported, never refused. Pure; never raises."""
+    out: list[Finding] = []
+    for (number, path), cards in sorted((cited or {}).items()):
+        live = corpus.by_number(number)
+        if not cards or (live is not None and file_name(live.path) == file_name(path)):
+            continue
+        out.append(Finding(
+            level="error", code="requirement-removed", path=path,
+            message=f"REQ-{number:04d} at {path} was removed from the context repository while "
+                    f"cards {', '.join(cards)} delivered it. Restore the file from the "
+                    f"repository's history, or write a requirement that supersedes it; either way "
+                    f"its number stays retired and is never given to another requirement."))
+    return out
+
+
+def number_in_file_name(name: str) -> int | None:
+    """The requirement number a file name carries (`0003-x.md` -> 3), as the corpus reads it, or
+    None for a name that is no requirement's (`README.md`) (#490)."""
+    found = _FILE_RE.match(str(name or ""))
+    return int(found.group("num")) if found else None
+
+
+def file_name(path: str) -> str:
+    """A requirement's file name — how two spellings of its path compare: the corpus reads bare
+    names (`0001-x.md`), a card's `## Source` cites the directory too (#490)."""
+    return str(path or "").rsplit("/", 1)[-1]

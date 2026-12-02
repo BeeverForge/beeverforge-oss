@@ -85,11 +85,12 @@ CARD_QUESTION = "card_question"
 #: THE FRONTS A BREAKDOWN DID NOT FILE (#564). A breakdown's reply named the front the vet refused
 #: or the clock cut off, and the reply was a toast: gone in seconds, and with it the only place
 #: the work that does not exist was said. `subject` is the requirement; `context["fronts"]` the
-#: module's sentence for each front not filed, as JSON. Its closing observation is THE
-#: REQUIREMENT'S NEXT BREAKDOWN ENDING, whatever it filed: that one's outcome is the truth now,
-#: and a new loop opens if it too left fronts out (`product/unfiled.py`). Owned by `unfiled.OWNER`,
-#: not by the product role: nobody is chased about it and no agenda lists it — it is shown where
-#: the requirement is shown, beside the retry.
+#: module's sentence for each front not filed, as JSON, and `context["why"]` each one's whole
+#: title and short cause, which is what the requirement's row shows (#488). Its closing
+#: observation is THE REQUIREMENT'S NEXT BREAKDOWN ENDING, whatever it filed: that one's outcome
+#: is the truth now, and a new loop opens if it too left fronts out (`product/unfiled.py`). Owned
+#: by `unfiled.OWNER`, not by the product role: nobody is chased about it and no agenda lists it —
+#: it is shown where the requirement is shown, beside the retry.
 UNFILED = "unfiled"
 KINDS = (REMEDY, FINDING, QUESTION, DELIVERY, ACCEPTANCE, DECISION, CONTEXT, CARD_QUESTION,
          UNFILED)
@@ -166,9 +167,12 @@ def open_loop(kind: str, subject: str, *, owner: str, ts: str, about: str = "",
 def fold(rows: list[Loop]) -> list[Loop]:
     """One entry per loop, carrying its latest known state.
 
-    Rows arrive from a scan in no guaranteed order, so this must be order-independent in the one way
-    that matters: a stale `OPEN` can never un-close a loop. Everything else takes the last write,
-    which is how a chase updates a row it does not resolve."""
+    Rows arrive from a scan in no guaranteed order, so this must be order-independent in the two
+    ways that matter: a stale `OPEN` can never un-close a loop, and a DECISION whose answer was
+    written down (`decision_ended` reads it ANSWERED) is never replaced by a closed row that does
+    not read so — the `replied` close it follows, read after it, would otherwise make the question
+    look unsettled and a later conversation ask it again (#814). Everything else takes the last
+    write, which is how a chase updates a row it does not resolve."""
     latest: dict[tuple, Loop] = {}
     order: list[tuple] = []
     for row in rows:
@@ -177,10 +181,22 @@ def fold(rows: list[Loop]) -> list[Loop]:
             order.append(key)
             latest[key] = row
             continue
-        if latest[key].state == CLOSED and row.state != CLOSED:
-            continue  # a late `open` must never resurrect a settled loop
+        if _outlives(latest[key], row):
+            continue
         latest[key] = row
     return [latest[k] for k in order]
+
+
+def _outlives(kept: Loop, row: Loop) -> bool:
+    """Whether the row `fold` already kept for a key stands against `row`, read after it — the
+    two order-independent rules of `fold`; otherwise the last write wins."""
+    if kept.state == CLOSED and row.state != CLOSED:
+        return True  # a late `open` must never resurrect a settled loop
+    if (kept.kind == DECISION
+            and decision_ended(kept) == ANSWERED
+            and decision_ended(row) != ANSWERED):
+        return True  # a written answer outlives a reply-close read after it (#814)
+    return False
 
 
 def waiting(rows: list[Loop], *, kind: str = "", owner: str = "") -> list[Loop]:
@@ -210,7 +226,13 @@ def close_by_observation(rows: list[Loop],
     newer outcome.
 
     Returns only the new rows. An already-closed loop produces nothing rather than a correction —
-    the store is append-only, and rewriting a settled outcome is the one thing it must not allow."""
+    the store is append-only, and rewriting a settled outcome is the one thing it must not allow.
+
+    THE ONE EXCEPTION: a written answer may follow a reply-close. A DECISION closed here as
+    `replied` is closed again, with the same key, as `answered` with `answered_in` when the answer
+    is written down (`ProductModule.close_decisions_written`, #813). Nothing is rewritten — it is a
+    second appended row — and `fold` keeps that answered row whatever order the two are read in
+    (#814)."""
     out: list[Loop] = []
     for loop in fold(rows):
         if not loop.waiting:

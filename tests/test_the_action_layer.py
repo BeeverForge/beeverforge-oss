@@ -307,6 +307,9 @@ OWNED = {
     "set_model": "project_set_model",        # which model a project's agent runs
     "set_language": "project_set_language",  # which language a project speaks first
     "set_box_image": "project_set_box_image",  # which image a project's box runs
+    # which labels a project picks up first: a front end that wrote the list itself would be a
+    # second opinion about how it is spelled, and about who may change the order work is taken in
+    "set_pickup_priority": "pickup_priority",
     "set_preview": "project_set_preview",    # what the operator decides about its previews
     # a project's board columns (#585): the write that maps a stage onto a column, and the read of
     # the board that says what each stage is — a front end that did either would be a second
@@ -354,6 +357,9 @@ OWNED = {
                      "product_adjust/"
                      # #448 slice 3: the requester's "that's it" from the card, the same seam
                      "product_accept_change/"
+                     # #482: a parked card sent back to work from the card, the same seam — the
+                     # module decides who may
+                     "product_resume_parked/"
                      "product_record_decision/product_note_fact/product_file_defect/product_file_ticket/"
                      "product_reorder/product_say/"
                      # `product_pending` LISTS rather than acts, and is here for the gate rather
