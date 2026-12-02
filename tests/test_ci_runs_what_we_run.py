@@ -728,6 +728,19 @@ def _branches(remote: Path) -> list[str]:
     return _in_remote(remote, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()
 
 
+def _to_use(summary: str, heading: str) -> str:
+    """The indented block the summary gives under `**heading**`: the text a maintainer copies."""
+    lines = summary.splitlines()
+    assert f"**{heading}**" in lines, summary
+    block = []
+    for line in lines[lines.index(f"**{heading}**") + 1:]:
+        if line.startswith("    "):
+            block.append(line[4:])
+        elif line.strip():
+            break
+    return "\n".join(block)
+
+
 def test_the_hand_off_pushes_the_branch_and_links_the_form_that_opens_its_pull_request(
         tmp_path, git_bed):
     ran, remote, summary = _run_hand_off(tmp_path, git_bed, _REBUILT_TABLE)
@@ -743,6 +756,11 @@ def test_the_hand_off_pushes_the_branch_and_links_the_form_that_opens_its_pull_r
             f"/compare/main...{branch}?expand=1")
     assert link in summary, summary
     assert "no-release-note" in summary, summary
+    # the title and the body to use: the title is the pushed commit's own subject, so the change
+    # has one name in the branch and in its pull request, and the body says which run rebuilt it
+    subject = _in_remote(remote, "log", "-1", "--format=%s", branch).strip()
+    assert subject and _to_use(summary, "Title") == subject, (subject, summary)
+    assert f"run {_RUN_ID}" in _to_use(summary, "Body"), summary
     warnings = [line for line in ran.stdout.splitlines() if line.startswith("::warning")]
     assert len(warnings) == 1 and branch in warnings[0], ran.stdout
 

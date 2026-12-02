@@ -8,9 +8,10 @@ The claims, each a row:
      by `gh` or by an action;
   2. the hand-off job writes contents only, and runs no code from the tree;
   3. the hand-off step, run in a scratch clone whose git names nobody, says who commits, pushes
-     `refresh-shard-durations/<run id>` holding the rebuilt table, writes the compare link and the
-     label to the step summary, raises one warning naming the branch, and stays green; when main
-     already holds the table it pushes nothing and links nothing.
+     `refresh-shard-durations/<run id>` holding the rebuilt table, writes to the step summary the
+     compare link, the label, the title (the pushed commit's subject) and the body (which names
+     the run), raises one warning naming the branch, and stays green; when main already holds the
+     table it pushes nothing and links nothing.
 
 The rows on the workflow's schedule, its other permissions, its shell expressions and the rebuild's
 diff stay in ci_runs_every_test_exactly_once.py, re-pinned there for #656.
@@ -83,6 +84,15 @@ MUTATIONS = [
      "compare/main...$branch?expand=1", "compare/main...$branch", HANDS_OFF),
     ("the summary never asks for the label", WORKFLOW,
      ", then add the label \\`no-release-note\\`.", ".", HANDS_OFF),
+    ("the summary gives no title to use", WORKFLOW, '            echo "    $title"\n', "",
+     HANDS_OFF),
+    ("the summary gives a title that is not the pushed commit's", WORKFLOW,
+     'git commit -q -m "$title" --', 'git commit -q -m "refresh" --', HANDS_OFF),
+    ("the summary gives no body to use", WORKFLOW,
+     '            echo "    Rebuilt by', '            : "    Rebuilt by', HANDS_OFF),
+    ("the body does not say which run rebuilt the table", WORKFLOW,
+     "refresh-shard-durations.yml (run $GITHUB_RUN_ID) with", "refresh-shard-durations.yml with",
+     HANDS_OFF),
     ("the summary is written to the log, not the run's summary", WORKFLOW,
      '          } >> "$GITHUB_STEP_SUMMARY"\n', "          }\n", HANDS_OFF),
     ("the hand-off raises no warning", WORKFLOW, WARNING, "", HANDS_OFF),
