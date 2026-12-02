@@ -518,6 +518,32 @@ async def test_a_provider_that_refuses_a_preview_is_its_failed_step(demo, monkey
         assert "gh auth login" in preview["said"] and "Bad credentials" in preview["said"]
 
 
+@pytest.mark.parametrize("how", ["refused", "not opened"])
+async def test_a_run_whose_preview_did_not_open_is_not_said_already_onboarded(
+        demo, monkeypatch, how):
+    """A preview that did not open is a step of this run that did not finish, though its
+    repository is onboarded: the headline names that repository, and does not say that every
+    repository was already as an onboarding leaves it."""
+    from beeverforge.onboarding import preview_propose
+
+    def not_opened(project, *, repo):
+        return preview_propose.Outcome(repo=repo, detail=f"could not ask `{repo}` whether a "
+                                                         f"preview is already proposed")
+
+    monkeypatch.setattr(preview_propose, "propose_preview",
+                        _a_provider_refuses if how == "refused" else not_opened)
+    monkeypatch.setattr(ob, "onboard_source_repo", _declares_everything)
+
+    with _in_the_shell():
+        out = await actions.perform("onboard", by=_shell(), project="demo", with_preview=True,
+                                    skip_context=True)
+
+    assert out.ok and out.data["changed"] is False, out.data
+    assert "acme/demo did not finish" in out.message, out.message
+    assert "already as an onboarding leaves them" not in out.message, out.message
+    assert _journal()[-1]["message"] == out.message, _journal()[-1]
+
+
 @pytest.mark.parametrize("where", ["context", "preview"])
 def test_a_defect_on_the_worker_after_the_repositories_ends_the_journal_with_an_error(
         demo, monkeypatch, where):
