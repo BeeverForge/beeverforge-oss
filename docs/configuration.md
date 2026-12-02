@@ -541,8 +541,8 @@ How the column is ordered:
   in board order without this setting, unless the project's lane holds it to fewer jobs at once:
   with `BEEVERFORGE_JOBS_PER_PROJECT=1`
   ([reference](reference/configuration.md#the-floor-the-limits-and-the-state-directory)), a
-  project's next card starts only when its running job has ended, and the lane keeps the card
-  this order puts first.
+  project's next card is picked up only when its running job has ended, and the lane keeps the
+  card this order puts first.
 - **Empty is board order**, exactly as before the setting existed: the poller reads the column the
   way it always did.
 

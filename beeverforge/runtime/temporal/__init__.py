@@ -45,7 +45,8 @@ def max_concurrent_jobs() -> int:
 
 
 def jobs_per_project() -> int:
-    """The lane: how many jobs of ONE project may be in flight at once, inside the floor (#473).
+    """The lane: how many jobs of ONE project the poller and the manual scan keep in flight at
+    once, inside the floor (#473). A card started by name reads neither.
 
     The floor is shared by every project, and the poller takes TO-DO cards in board order until it
     is full, so with a floor above 1 one project could take every slot, and cards of one project
