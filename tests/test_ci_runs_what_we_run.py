@@ -774,10 +774,12 @@ def test_the_hand_off_pushes_the_branch_and_links_the_form_that_opens_its_pull_r
     assert link in summary, summary
     assert "no-release-note" in summary, summary
     # the title and the body to use: the title is the pushed commit's own subject, so the change
-    # has one name in the branch and in its pull request, and the body says which run rebuilt it
+    # has one name in the branch and in its pull request, and the body says which workflow and
+    # which run of it rebuilt the table
     subject = _in_remote(remote, "log", "-1", "--format=%s", branch).strip()
     assert subject and _to_use(summary, "Title") == subject, (subject, summary)
-    assert f"run {_RUN_ID}" in _to_use(summary, "Body"), summary
+    body = _to_use(summary, "Body")
+    assert REFRESH.name in body and f"run {_RUN_ID}" in body, summary
     warnings = [line for line in ran.stdout.splitlines() if line.startswith("::warning")]
     assert len(warnings) == 1 and branch in warnings[0], ran.stdout
 

@@ -11,8 +11,8 @@ The claims, each a row:
   3. the hand-off step, run in a scratch clone whose git names nobody, says who commits, pushes
      `refresh-shard-durations/<run id>` holding the rebuilt table, writes to the step summary the
      compare link, the label, the title (the pushed commit's subject) and the body (which names
-     the run), raises one warning naming the branch, and stays green; when main already holds the
-     table it pushes nothing and links nothing.
+     the workflow and the run), raises one warning naming the branch, and stays green; when main
+     already holds the table it pushes nothing and links nothing.
 
 The rows on the workflow's schedule, its other permissions, its shell expressions and the rebuild's
 diff stay in ci_runs_every_test_exactly_once.py, re-pinned there for #656.
@@ -98,6 +98,8 @@ MUTATIONS = [
      'git commit -q -m "$title" --', 'git commit -q -m "refresh" --', HANDS_OFF),
     ("the summary gives no body to use", WORKFLOW,
      '            echo "    Rebuilt by', '            : "    Rebuilt by', HANDS_OFF),
+    ("the body does not say which workflow rebuilt the table", WORKFLOW,
+     "Rebuilt by refresh-shard-durations.yml (run", "Rebuilt (run", HANDS_OFF),
     ("the body does not say which run rebuilt the table", WORKFLOW,
      "refresh-shard-durations.yml (run $GITHUB_RUN_ID) with", "refresh-shard-durations.yml with",
      HANDS_OFF),
