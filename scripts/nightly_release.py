@@ -429,14 +429,47 @@ def fragments_in(root: Path) -> list[str]:
                   if path.is_file() and not path.name.startswith("."))
 
 
+#: The waits between the tries of a command the network can drop (#894): four tries in all.
+WAITS = (15, 30, 60)
+#: How a wait is waited: the tests take it.
+_pause = time.sleep
+#: What makes a `gh api` call one that writes. With none of them it is a GET.
+_WRITES = ("-X", "--method", "-f", "--raw-field", "-F", "--field", "--input")
+
+
+def _again(command: list[str]) -> bool:
+    """Whether a command can run twice with no other effect, so a dropped connection is worth a
+    second try: it only reads, or it puts back what is there already. `git push` is one: the
+    version branch is pushed by force with the same head, and a tag pushed already is found up
+    to date. A command that writes is never run twice, as it could act twice."""
+    if command[:2] in (["git", "fetch"], ["git", "push"]):
+        return True
+    if command[:3] in (["gh", "run", "list"], ["gh", "run", "view"]):
+        return True
+    return command[:2] == ["gh", "api"] and not any(word in _WRITES for word in command[2:])
+
+
 def _command(command: list[str]) -> str:
     """Run `gh`, `git` or Python and give what it printed. A command that fails stops the
-    release with what it said, which never holds the token: that travels in the environment."""
-    done = subprocess.run(command, capture_output=True, text=True)
-    if done.returncode != 0:
+    release with what it said, which never holds the token: that travels in the environment.
+
+    WHAT THE NETWORK DROPS IS TRIED AGAIN (#894): a command `_again` allows runs up to four
+    times, 15, 30 and 60 seconds apart, and each failed try is said in the log. At 02:00 nobody
+    starts a run again, and one dropped connection would leave the night unreleased."""
+    tries = len(WAITS) + 1 if _again(command) else 1
+    for tried in range(1, tries + 1):
+        done = subprocess.run(command, capture_output=True, text=True)
+        if done.returncode == 0:
+            return done.stdout
         said = (done.stderr or done.stdout).strip()[-800:]
-        raise Stop(f"`{' '.join(command[:4])}` failed: {said}")
-    return done.stdout
+        if tried < tries:
+            wait = WAITS[tried - 1]
+            print(f"`{' '.join(command[:4])}` failed (try {tried} of {tries}), trying again in "
+                  f"{wait}s: {said[-300:]}", file=sys.stderr)
+            _pause(wait)
+    if tries > 1:
+        raise Stop(f"`{' '.join(command[:4])}` failed in {tries} tries: {said}")
+    raise Stop(f"`{' '.join(command[:4])}` failed: {said}")
 
 
 def _listed(run: Callable[[list[str]], str], workflow: str, *where: str, repo: str) -> dict | None:
@@ -700,6 +733,8 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser("left", help="no fragment is left at a commit").add_argument("sha")
     commands.add_parser("published", help="the release workflow published a tag") \
         .add_argument("tag")
+    commands.add_parser("push", help="push a ref, trying again what the network drops") \
+        .add_argument("ref")
     args = parser.parse_args(argv)
     repo = os.environ.get("GITHUB_REPOSITORY", "")
 
@@ -740,6 +775,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
         elif args.command == "published":
             print(published(args.tag, repo=repo))
+        elif args.command == "push":
+            _command(["git", "push", "origin", args.ref])
         elif args.command == "pull-request":
             where = ""
             if os.environ.get("GITHUB_RUN_ID"):
