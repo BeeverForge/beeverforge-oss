@@ -26,8 +26,8 @@ TEST = "tests/test_the_opus_review_runs_on_every_pull_request.py"
 REVIEW = ".github/workflows/opus-semantic-review.yml"
 CI = ".github/workflows/ci.yml"
 
-#: The command that makes the diff, whole: the list of files (#891) is made with the same flags,
-#: so a flag alone names two places.
+#: The command that makes the diff, whole: the list of files (#891) repeats some of its flags,
+#: so a flag they share names two places.
 DIFF = ('          if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv '
         '--no-color \\\n'
         '              --ignore-submodules=none --no-renames "$base_sha...$HEAD_SHA" > context/pr.diff')
@@ -35,10 +35,8 @@ DIFF = ('          if ! git -C source --attr-source="$empty_tree" diff --no-ext-
 AWK = ("            | awk -F '\\t' '{ printf \"%s\\t%s\\t%s\\n\", $1, ($3 == \"-\" ? \"binary\" : "
        "\"+\" $3 \" -\" $4), $2 }'")
 #: The command that lists the files, whole.
-LISTING = ('            if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff '
-           '--no-textconv --no-color \\\n'
-           '                --ignore-submodules=none --no-renames "--$listing" '
-           '"$base_sha...$HEAD_SHA" \\\n')
+LISTING = ('            if ! git -C source --attr-source="$empty_tree" diff --ignore-submodules=none '
+           '\\\n                --no-renames "--$listing" "$base_sha...$HEAD_SHA" \\\n')
 
 MUTATIONS = [
     # 1. every pull request, and the ones that are not reviewed

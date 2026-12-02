@@ -249,14 +249,16 @@ jobs:
           # EVERY FILE IS NAMED BEFORE THE DIFF IS READ (#891). The review reads the diff up to a
           # bound, and a file after the cut was named nowhere: on the version pull request of 0.3.0
           # (#888 at 3bae052) it could not say that nothing else changed. The list is made by the
-          # same comparison, under the same protections, one line a file: git's status, the
+          # same comparison, under the protections that apply to it, one line a file: git's status, the
           # lines added and removed (`binary` for a binary file), the path. NO RENAME IS DETECTED,
           # in the list or in the diff: a renamed file is deleted at one path and added at
           # another, so both listings hold the same paths in the same order and are read side by
-          # side, and a cut diff's count of files is the list's.
+          # side, and a cut diff's count of files is the list's. `--name-status` and `--numstat` run
+          # no external diff or textconv filter and write no colour, so the list passes no flag for
+          # them; a test sets all three in the checkout and fails if a git ever does.
           for listing in name-status numstat; do
-            if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv --no-color \
-                --ignore-submodules=none --no-renames "--$listing" "$base_sha...$HEAD_SHA" \
+            if ! git -C source --attr-source="$empty_tree" diff --ignore-submodules=none \
+                --no-renames "--$listing" "$base_sha...$HEAD_SHA" \
                 > "$RUNNER_TEMP/$listing.txt" 2> "$RUNNER_TEMP/diff.err"; then
               echo "::error::The review could not list the files #$PR_NUMBER changes ($(head -c 200 "$RUNNER_TEMP/diff.err" | tr '\n' ' ' | sed 's/ *$//'))."
               exit 1
