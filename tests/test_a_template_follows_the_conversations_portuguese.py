@@ -1,10 +1,16 @@
 """A template follows the conversation's Portuguese, in its variant (#491).
 
 A product language is a free-form code a person types: `pt`, `pt-br`, `pt_BR`, `pt-PT`. The
-catalogues hold `pt-BR` (and sometimes `pt-PT`) entries, and `voice._pick` matched the key
+catalogues hold `pt-BR` (and sometimes `pt-PT`) entries, and every reader matched the key
 exactly, so every spelling but `pt-BR` read the English template in a Portuguese conversation:
-"Requirement 1 became 2 tasks", "Confirm and record". And one Brazilian template said
-"registado", a European form a Brazilian reader reads as meant for somebody else.
+"Requirement 1 became 2 tasks", "Confirm and record". The model was given no dialect rule for
+those spellings either. And Brazilian templates carried European forms ("registado", "está a ser
+construído"), which a Brazilian reader reads as meant for somebody else.
+
+WHAT THE SCAN IS, AND IS NOT. `_EUROPEAN` is a list of forms, each one found in these catalogues
+or named by the product's own dialect rule (`voice.LANGUAGE_RULES`). It holds those forms out of
+the Brazilian templates; it does not prove a template reads as Brazilian. A form both variants
+use ("à espera de", "ter de") is not in it.
 """
 
 from __future__ import annotations
@@ -15,13 +21,30 @@ from pathlib import Path
 
 import pytest
 
-from beeverforge.product import confirm, voice
+from beeverforge.contracts.project import Project, ProviderRef
+from beeverforge.ops import impediment
+from beeverforge.product import cards, confirm, voice
 from beeverforge.product.authoring import WriteResult
+from beeverforge.techlead import voice as tl_voice
 from tests.the_tree_read_once import could_say, parsed, source_text
 
 ROOT = Path(__file__).resolve().parents[1]
 
-_EUROPEAN = re.compile(r"\b(registad\w*|ficheiro\w*|ecrã\w*|equipa\w*)", re.IGNORECASE)
+#: The European forms no Brazilian template carries, each with what Brazil writes instead.
+_EUROPEAN = re.compile(r"\b(" + "|".join((
+    r"regist(?!r)\w*",                  # registo, registado, registar: "registro", "registrado"
+    r"ficheiros?", r"ecrãs?",            # "arquivo", "tela"
+    r"equipas?",                         # "time", "equipe" ("equipamento" is Brazilian too)
+    r"utilizador\w*",                    # "usuário"
+    r"actua(?:l|is|lmente|liz\w*)",      # the spelling before the 1990 agreement: "atual"
+    # "está a ser construído": Brazil says it with the gerund, "está sendo construído"
+    r"est(?:ou|á|amos|ão|ava|avam) a (?!par\b)\w+[aei]r",
+    r"precis\w+ de \w+[aei]r",           # "preciso de saber": "preciso saber"
+    r"(?:fic|cont|fal)\w* consigo",      # "fica consigo": "fica com você"
+    r"peg\w+ n[oa]s? (?:cart|ticket|card)\w*",   # "pegar no cartão": "pegar o cartão"
+)) + r")\b", re.IGNORECASE)
+#: Every spelling of Brazilian Portuguese a person types as a product's language.
+_BRAZILIAN = ("pt", "pt-br", "pt_BR", "PT-BR", " pt-BR ")
 _PT_KEYS = ("pt-BR", "pt")
 #: (path, assignment target): LANGUAGE_RULES names the words in order to forbid them to the model.
 _EXEMPT = {("beeverforge/product/voice.py", "LANGUAGE_RULES")}
@@ -40,6 +63,79 @@ def test_pick_resolves_portuguese_by_its_variant():
     for unknown in ("es", "", None):
         assert voice._pick(both, unknown) == "en", unknown
     assert voice._pick({"pt-BR": ("a", "b"), "en": ("c", "d")}, "pt") == ("a", "b")
+
+
+def test_a_bare_code_reads_the_products_variant_whatever_the_catalogue_order():
+    """`pt` is Brazilian Portuguese by decision, never by which key a table lists first."""
+    for catalogue in ({"pt-PT": "pt", "pt-BR": "br", "en": "en"},
+                      {"pt-BR": "br", "pt-PT": "pt", "en": "en"}):
+        for bare in ("pt", "PT", " pt "):
+            assert voice._pick(catalogue, bare) == "br", (bare, list(catalogue))
+        assert voice._pick(catalogue, "pt-pt") == "pt", list(catalogue)
+        assert voice._pick(catalogue, "pt-AO") == "br", list(catalogue)
+    # a table with one Portuguese entry serves every Portuguese with it
+    european = {"pt-PT": "pt", "en": "en"}
+    assert voice._pick(european, "pt") == voice._pick(european, "pt-BR") == "pt"
+    # a language with no variant of the product's: one entry, however the table is ordered
+    one = {"es-MX": "mx", "es-AR": "ar", "en": "en"}
+    other = {"es-AR": "ar", "es-MX": "mx", "en": "en"}
+    assert voice._pick(one, "es") == voice._pick(other, "es") == "ar"
+
+
+@pytest.mark.parametrize("code", _BRAZILIAN)
+def test_the_model_is_told_to_write_brazilian_portuguese(code):
+    """The dialect rule reaches the prompt however the product spells its language."""
+    assert voice.language_rules(code) == voice.LANGUAGE_RULES["pt-BR"]
+    assert "BRAZILIAN Portuguese" in voice.language_rules(code, replying=True)
+
+
+def test_the_dialect_rule_never_names_a_variant_nobody_asked_for():
+    """A region with no rule of its own gets its language's rule or none, never another region's."""
+    assert voice.language_rules("pt-pt") == voice.LANGUAGE_RULES["pt-PT"]
+    assert voice.language_rules("en-GB") == voice.LANGUAGE_RULES["en"]
+    assert voice.language_rules("pt-AO") == ""
+    assert voice.language_rules("xx-YY") == ""
+
+
+def test_the_harness_directive_names_the_variant_of_a_bare_code():
+    """"Write in **pt**" left the dialect to the model; a bare code is named by its variant."""
+    from beeverforge.adapters.agent.roles import language_directive
+
+    for bare in ("pt", " PT "):
+        assert "Write in **pt-BR** by default" in language_directive(bare), bare
+    assert "Write in **pt-PT** by default" in language_directive("pt-PT")
+    assert "Write in **es** by default" in language_directive("es")
+    assert "Write in **en** by default" in language_directive(None)
+
+
+@pytest.mark.parametrize("code", _BRAZILIAN)
+def test_the_tech_lead_speaks_portuguese_however_the_code_is_spelled(code):
+    """The operator's phrasebook resolves the code the way the client's does."""
+    assert tl_voice.pick({"pt-BR": "br", "en": "en"}, code) == "br"
+    said = tl_voice.say(tl_voice.NARRATION, "gather.answered", code, who="Ana", where="docs")
+    assert said.startswith("Obrigada, Ana")
+
+
+def test_a_products_own_portuguese_layout_serves_a_pt_conversation(tmp_path):
+    """A card layout is found by the language it is in, not by the spelling of its file name."""
+    own = cards.load_template(language="pt-BR").replace("## Objetivo", "## Meta do cartão")
+    (tmp_path / "cards").mkdir()
+    (tmp_path / "cards" / "template.pt-BR.md").write_text(own, encoding="utf-8")
+
+    for code in _BRAZILIAN:
+        assert cards.load_template(str(tmp_path), language=code) == own, code
+    assert cards.load_template(str(tmp_path), language="en") == cards.load_template(language="en")
+
+
+def test_the_language_floor_reads_a_code_spelled_with_an_underscore():
+    """`pt_BR` is Portuguese to the check that a card is in the conversation's language."""
+    from beeverforge.language.written import base, not_in
+
+    english = ("The page is slow when the list of orders is opened, and it should not be like "
+               "that for the people who have to use it on a phone.")
+    assert base("pt_BR") == base(" PT-br ") == "pt"
+    assert not_in(english, "pt-BR") == "en"
+    assert not_in(english, "pt_BR") == "en"
 
 
 def _strings(node: ast.AST):
@@ -78,11 +174,13 @@ def _european_forms(path: Path):
 
 @pytest.mark.whole_tree
 def test_no_pt_br_template_carries_a_european_form():
-    """No Brazilian template says registado, ficheiro, ecrã or equipa; the exemption is live."""
+    """No Brazilian template carries a form of `_EUROPEAN`; the exemption is live."""
     found, exempted = [], set()
     for path in sorted((ROOT / "beeverforge").rglob("*.py")):
-        text = source_text(path)
-        if not (could_say(text, r"pt-BR") and could_say(text, _EUROPEAN)):
+        # EVERY FILE THAT NAMES A BRAZILIAN CATALOGUE IS PARSED. The source was searched for the
+        # forms first, and a form written across two lines of a literal ("volto a pegar " /
+        # "no cartão") is not in the source as text: three cuts of the mutation plan survived.
+        if not could_say(source_text(path), r"pt-BR"):
             continue
         rel = path.relative_to(ROOT).as_posix()
         for target, line, word in _european_forms(path):
@@ -126,8 +224,28 @@ def _triage(*kinds):
     return SimpleNamespace(observations=found, skipped=[])
 
 
-#: Every site this change routed through `_pick`, said for one language.
+def _local(language: str) -> Project:
+    """A project whose impediments land on the person's own board."""
+    return Project(name="reservas-web", repo_path="/tmp/reservas-web", language=language,
+                   tracker=ProviderRef(kind="local", repo="reservas-web"))
+
+
+def _repointed(language: str) -> str:
+    from beeverforge.runtime.temporal import activities
+
+    return activities._repointed_text(["#1"], 7, language=language, agent_name="")
+
+
+#: Every site this change routed through the variant lookup, said for one language.
 _SAID = {
+    "tech_lead": lambda lang: tl_voice.say(tl_voice.NARRATION, "gather.chase", lang, mention="@a"),
+    "tech_lead_memory": lambda lang: tl_voice.say(
+        __import__("beeverforge.techlead.memory", fromlist=["MEMORY"]).MEMORY, "reason", lang,
+        failed=3),
+    "impediment_title": lambda lang: impediment.title_on(_local(lang), impediment.PRODUCT_NO_CODE),
+    "repointed_cards": _repointed,
+    "card_layout": lambda lang: cards.load_template(language=lang),
+    "defect_layout": lambda lang: cards.load_template(kind="defect", language=lang),
     "on_it": lambda lang: voice.on_it(language=lang, seed="x"),
     "stage_text": lambda lang: voice.stage_text("reading", language=lang),
     "announcement": lambda lang: voice.announcement(product="P", language=lang),
