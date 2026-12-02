@@ -26,6 +26,17 @@ TEST = "tests/test_the_opus_review_runs_on_every_pull_request.py"
 REVIEW = ".github/workflows/opus-semantic-review.yml"
 CI = ".github/workflows/ci.yml"
 
+#: The command that makes the diff, whole: the list of files (#891) is made with the same flags,
+#: so a flag alone names two places.
+DIFF = ('          if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv '
+        '--no-color \\\n'
+        '              --ignore-submodules=none "$base_sha...$HEAD_SHA" > context/pr.diff')
+#: The command that lists the files, whole.
+LISTING = ('            if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff '
+           '--no-textconv --no-color \\\n'
+           '                --ignore-submodules=none --no-renames "--$listing" '
+           '"$base_sha...$HEAD_SHA" \\\n')
+
 MUTATIONS = [
     # 1. every pull request, and the ones that are not reviewed
     ("#716'S DEFECT: the review no longer starts from ci", REVIEW,
@@ -228,7 +239,7 @@ MUTATIONS = [
      REVIEW, "      contents: read\n      issues: read\n",
      "      contents: write\n      issues: read\n"),
     ("what the base gained since is read as the pull request's", REVIEW,
-     '"$base_sha...$HEAD_SHA"', '"$base_sha..$HEAD_SHA"'),
+     DIFF, DIFF.replace('"$base_sha...$HEAD_SHA"', '"$base_sha..$HEAD_SHA"')),
     ("the base commit is not asked for", REVIEW,
      "closingIssuesReferences,baseRefName,baseRefOid > context/pr.json",
      "closingIssuesReferences,baseRefName > context/pr.json"),
@@ -256,10 +267,38 @@ MUTATIONS = [
      'otherwise run the review again (gh workflow run opus-semantic-review.yml '
      '-f pr=$PR_NUMBER)."\n'),
     ("the pull request's own .gitattributes hides its diff", REVIEW,
-     '--attr-source="$empty_tree" ', ""),
+     DIFF, DIFF.replace('--attr-source="$empty_tree" ', "")),
     ("the pull request's own .gitmodules hides a submodule it moved or added", REVIEW,
-     "--ignore-submodules=none ", ""),
-    ("an external diff program runs", REVIEW, "--no-ext-diff ", ""),
-    ("a textconv filter runs", REVIEW, "--no-textconv ", ""),
-    ("the checkout's colours are written into the diff", REVIEW, "--no-color ", ""),
+     DIFF, DIFF.replace("--ignore-submodules=none ", "")),
+    ("an external diff program runs", REVIEW, DIFF, DIFF.replace("--no-ext-diff ", "")),
+    ("a textconv filter runs", REVIEW, DIFF, DIFF.replace("--no-textconv ", "")),
+    ("the checkout's colours are written into the diff", REVIEW, DIFF,
+     DIFF.replace("--no-color ", "")),
+
+    # ── 8. a large pull request: every file named, and the cut said (#891) ──────────────────────
+    ("THE DEFECT of #891: no file is named before the diff", REVIEW,
+     "            | awk -F '\\t' '{ printf \"%s\\t+%s -%s\\t%s\\n\", $1, $3, $4, $2 }' > context/pr-files.txt\n",
+     "            | awk -F '\\t' '{ printf \"%s\\t+%s -%s\\t%s\\n\", $1, $3, $4, $2 }' > /dev/null\n"),
+    ("the list reads the base's gains as the pull request's", REVIEW,
+     LISTING, LISTING.replace('"$base_sha...$HEAD_SHA"', '"$base_sha..$HEAD_SHA"')),
+    ("the pull request's own .gitattributes hides its lines from the list", REVIEW,
+     LISTING, LISTING.replace('--attr-source="$empty_tree" ', "")),
+    ("the list is cut like any other context file", REVIEW,
+     "                cat \"$file\"\n                continue\n",
+     "                head -c 16000 \"$file\"\n                continue\n"),
+    ("the list comes after the diff", REVIEW,
+     "context/pr.json context/pr-files.txt context/pr.diff context/previous-review.json",
+     "context/pr.json context/pr.diff context/pr-files.txt context/previous-review.json"),
+    ("a version pull request's diff is cut again", REVIEW,
+     "                limit=150000\n", "                limit=80000\n"),
+    ("a cut diff does not say how many of its files it shows", REVIEW,
+     "printf '\\n[Diff truncated: %s of its %s files are shown, in full or in part. "
+     "context/pr-files.txt names every file.]\\n' \"$shown\" \"$total\"",
+     "printf '\\n[Context truncated]\\n'"),
+    ("a cut diff counts the files of the whole diff as shown", REVIEW,
+     "shown=\"$(head -c \"$limit\" \"$file\" | grep -c '^diff --git ' || true)\"",
+     "shown=\"$(grep -c '^diff --git ' \"$file\" || true)\""),
+    ("the review is not told what the list is for", REVIEW,
+     "          context/pr-files.txt names every file the pull request changes, even when the\n",
+     "          The diff may be truncated, even when the\n"),
 ]
