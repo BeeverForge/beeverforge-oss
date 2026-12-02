@@ -117,8 +117,9 @@ class FloorRead(ReadModel):
 
 class ProjectRow(ReadModel):
     """One project this deployment runs: the kind of each axis, its board, whether pickup is on,
-    and its box's verdict (`box_prove.health`). `board` is the tracker's board option as the
-    registry holds it, a number or a name."""
+    the labels it picks up first (`pickup_priority`, empty for board order) and its box's verdict
+    (`box_prove.health`). `board` is the tracker's board option as the registry holds it, a number
+    or a name."""
 
     name: str | None = None
     repo_path: str | None = None
@@ -128,6 +129,8 @@ class ProjectRow(ReadModel):
     board: str | int | None = None
     enabled: bool | None = None
     box: dict[str, Any] | None = None
+    #: The labels this project picks up first, in order; empty is board order.
+    pickup_priority: list[str] | None = None
 
 
 class ProjectsRead(RootModel[list[ProjectRow]]):
