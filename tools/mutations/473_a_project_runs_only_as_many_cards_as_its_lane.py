@@ -14,7 +14,9 @@ each a row:
      not a number is said in the log;
   5. the configuration reference lists the variable with its default, read from the code.
   6. the panel's "Scan TO-DO now" button makes the same cut, counting this project's jobs as
-     the poller does, and says when the lane is what held the queue (#480).
+     the poller does, and says when the lane is what held the queue (#480);
+  7. the lane sits inside the floor: the scan cuts what the lane let through to the slots free now
+     (#614), and a lane that cannot be counted raises instead of letting every card through.
 """
 
 TEST = "tests/test_a_project_runs_only_as_many_cards_as_its_lane.py"
@@ -93,4 +95,21 @@ MUTATIONS = [
     ("the button blames the floor when the lane held the queue", SCAN,
      "                if lane > 0 and mine >= lane else",
      "                if False else"),
+
+    # 7. inside the floor, and never guessed
+    ("the scan answers what the lane let through, past the floor's free slots", ACTIVITIES,
+     "    return await _no_more_than_the_floor_has_free(admitted)\n",
+     "    return admitted\n"),
+    ("a lane that cannot be counted lets every card through", ACTIVITIES,
+     "    async for wf in engine_client().list_workflows(\n"
+     "            'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'):\n"
+     "        if parse_job_id(wf.id, known_projects=names)[0] == project_name:\n"
+     "            running += 1\n",
+     "    try:\n"
+     "        async for wf in engine_client().list_workflows(\n"
+     "                'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'):\n"
+     "            if parse_job_id(wf.id, known_projects=names)[0] == project_name:\n"
+     "                running += 1\n"
+     "    except Exception:\n"
+     "        return admitted\n"),
 ]

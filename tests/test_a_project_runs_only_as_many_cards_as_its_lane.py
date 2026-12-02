@@ -11,6 +11,10 @@ in TO-DO, while another project's card still starts. No lane keeps the floor alo
 The doubles are the engine's list of running jobs and, for the unit rows, the registry's names;
 the cut is the shipped `_within_the_projects_lane`, and the last rows run the shipped `scan_todo`
 over a real local board.
+
+THE SCAN ALSO CUTS TO THE FLOOR'S FREE SLOTS (#614), after the lane. So the engine's double answers
+the floor's count as well as the lane's, and each row that runs `scan_todo` names its floor: wide
+enough that the lane is what cuts, or narrow enough that the floor is.
 """
 
 from __future__ import annotations
@@ -24,17 +28,28 @@ from beeverforge.runtime.temporal import activities as act
 from beeverforge.runtime.temporal import jobs_per_project
 
 LANE = "BEEVERFORGE_JOBS_PER_PROJECT"
+FLOOR = "BEEVERFORGE_MAX_CONCURRENT_JOBS"
 NAMES = ["web", "api", "shop", "shop-admin"]
 
 
 class _Engine:
-    """The engine's visibility list: the ids of the jobs running now."""
+    """The engine's visibility list: the ids of the jobs running now. It answers the two counts a
+    scan makes, the lane's (this project's jobs) and the floor's (#614: every job and box proof),
+    and no other question.
+
+    A QUESTION IT DOES NOT KNOW FAILS THE TEST, never the count: the floor's count is allowed to
+    fail (`_no_more_than_the_floor_has_free` then leaves every card through), so an `assert` here
+    was swallowed there, and the scan rows passed without the floor ever being counted.
+    `pytest.fail` raises outside `Exception`, which that handler does not catch."""
 
     def __init__(self, running: list[str]) -> None:
         self.running = running
 
     async def list_workflows(self, query: str):
-        assert 'WorkflowType = "JobWorkflow"' in query and 'ExecutionStatus = "Running"' in query
+        the_lanes = 'WorkflowType = "JobWorkflow"' in query
+        the_floors = 'WorkflowType IN ("JobWorkflow", "BoxProveWorkflow")' in query
+        if not (the_lanes or the_floors) or 'ExecutionStatus = "Running"' not in query:
+            pytest.fail(f"the engine was asked a count this double does not answer: {query}")
         for wid in self.running:
             yield SimpleNamespace(id=wid)
 
@@ -48,6 +63,10 @@ def _lane(monkeypatch, value: str | None) -> None:
         monkeypatch.delenv(LANE, raising=False)
     else:
         monkeypatch.setenv(LANE, value)
+
+
+def _floor(monkeypatch, slots: int) -> None:
+    monkeypatch.setenv(FLOOR, str(slots))
 
 
 @pytest.fixture
@@ -101,6 +120,39 @@ def test_a_ref_with_a_hyphen_is_still_its_projects_job(world):
     world(["beeverforge-shop-ADM-7"], "1")
 
     assert _cut("shop", ["ADM-8"]) == []
+
+
+def test_a_job_picked_up_from_0_7_holds_its_projects_lane(world):
+    """A job started by OpenFactory 0.7 keeps the id 0.7 gave it (`openfactory-<project>-<ref>`,
+    #264) and is still that project's running job."""
+    world(["openfactory-web-1"], "1")
+
+    assert _cut("web", ["2"]) == []
+    assert _cut("api", ["5"]) == ["5"]
+
+
+def test_a_lane_that_cannot_be_counted_starts_nothing(world, monkeypatch):
+    """The floor's cut may fail open, because the poller counted the floor before it scanned.
+    Nobody else counts the lane: a list of running jobs the engine does not answer raises, the
+    activity is retried, and no card starts on a count that was not made."""
+    world([], "1")
+
+    class _Silent:
+        """The list is handed back and fails when it is read, as the engine's own does."""
+
+        def list_workflows(self, query: str):
+            return self
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            raise RuntimeError("the engine does not answer")
+
+    monkeypatch.setattr(act, "engine_client", lambda: _Silent())
+
+    with pytest.raises(RuntimeError, match="does not answer"):
+        _cut("web", ["1", "2"])
 
 
 @pytest.mark.parametrize("lane", [None, "", " ", "0", "-1", "many"])
@@ -175,6 +227,7 @@ def _scan() -> list[str]:
 def test_the_poller_reads_the_queue_through_the_lane(monkeypatch, tmp_path):
     _a_project_with_three_cards_in_todo(monkeypatch, tmp_path)
     _lane(monkeypatch, "1")
+    _floor(monkeypatch, 4)  # three slots free beside the one job running: the lane is what cuts
 
     # a job of `shop-admin`, whose id `shop`'s prefix also starts, is not `shop`'s
     _engine(monkeypatch, ["beeverforge-shop-admin-9"])
@@ -187,9 +240,33 @@ def test_the_poller_reads_the_queue_through_the_lane(monkeypatch, tmp_path):
 def test_without_a_lane_the_poller_reads_the_whole_queue(monkeypatch, tmp_path):
     _a_project_with_three_cards_in_todo(monkeypatch, tmp_path)
     _lane(monkeypatch, None)
+    _floor(monkeypatch, 4)  # three slots free beside the one job running, one for each card
     _engine(monkeypatch, ["beeverforge-shop-1"])
 
     assert _scan() == ["1", "2", "3"]
+
+
+def test_the_floors_free_slots_cut_what_the_lane_lets_through(monkeypatch, tmp_path):
+    """The lane sits inside the floor. With room in `shop`'s lane for two cards and one slot free
+    on the floor, one card starts; with the floor full, none does, whatever the lane has room for."""
+    _a_project_with_three_cards_in_todo(monkeypatch, tmp_path)
+    _lane(monkeypatch, "2")
+    _floor(monkeypatch, 3)
+
+    _engine(monkeypatch, ["beeverforge-web-1", "beeverforge-web-2"])
+    assert _scan() == ["1"]
+
+    _engine(monkeypatch, ["beeverforge-web-1", "beeverforge-web-2", "beeverforge-api-4"])
+    assert _scan() == []
+
+
+def test_without_a_lane_the_floor_alone_cuts_the_pollers_read(monkeypatch, tmp_path):
+    _a_project_with_three_cards_in_todo(monkeypatch, tmp_path)
+    _lane(monkeypatch, None)
+    _floor(monkeypatch, 3)
+    _engine(monkeypatch, ["beeverforge-shop-9"])
+
+    assert _scan() == ["1", "2"]
 
 
 # ── the panel's "Scan TO-DO now" button holds the same lane (#480) ──────────────────────────────
