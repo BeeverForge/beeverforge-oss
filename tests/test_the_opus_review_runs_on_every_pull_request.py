@@ -26,6 +26,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests import the_git_bed
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "opus-semantic-review.yml"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -33,6 +35,10 @@ REPO = "acme/forge"
 FACTORY = "beeverforge-oss[bot]"
 HEAD = "a" * 40
 OLDER = "b" * 40
+
+#: The suite's repository bed (`tests/the_git_bed.py`): the diff's tests copy their checkout
+#: from it.
+git_bed = the_git_bed.git_bed
 
 pytestmark = pytest.mark.skipif(
     shutil.which("bash") is None or shutil.which("jq") is None,
@@ -504,68 +510,128 @@ def test_a_review_that_was_not_needed_does_nothing_and_publishes_nothing():
         "a run the workflow started is not somebody asking: its refusal is a notice"
 
 
-# ── the pull request diff ──────────────────────────────────────────────────────────────────────
+# ── the pull request's diff ─────────────────────────────────────────────────────────────────────
+
+#: How many files the large pull request changes: one more than GitHub's diff endpoint answers for.
+MANY = 301
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+                          check=True)
+    return done.stdout.strip()
+
+
+def _a_branch(repo: Path, name: str, start: str, files: dict[str, str], message: str) -> None:
+    _git(repo, "switch", "-q", "-c", name, start)
+    for path, text in files.items():
+        (repo / path).write_text(text, encoding="utf-8")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+def _the_checkout(bed: the_git_bed.Bed, runner: Runner, head: str) -> Path:
+    """`source`, as the review's checkout leaves it: every branch, the whole history, and the
+    tree of `head` checked out with no branch. Copied from the bed, which builds it once per run
+    on the card repository's first commit, the one every branch here starts from:
+
+      · `main` gained `base-only` since, so the base's tip is not the merge base;
+      · `large` changes `MANY` files.
+    """
+    def build(where: Path, _env: pytest.MonkeyPatch) -> None:
+        the_git_bed.a_card_repository(bed, where)
+        shared = _git(where, "rev-parse", "main")
+        _a_branch(where, "large", shared,
+                  {f"changed-{n:03}": "feature\n" for n in range(MANY)}, "a large feature")
+        _git(where, "switch", "-q", "main")
+        (where / "base-only").write_text("base\n", encoding="utf-8")
+        _git(where, "add", "-A")
+        _git(where, "commit", "-q", "-m", "the base gained a file since")
+
+    source = bed.copy("the-opus-review-reads-a-diff", runner.work / "source", build)
+    _git(source, "checkout", "-q", "--detach", head)
+    return source
+
 
 def _diff_block() -> str:
+    """The part of the collecting step that makes the diff and lists the changed files: from
+    after the pull request was written down, to before the previous review is read."""
     script = _step("review", "Collect")
-    return script[script.index('base_sha="$(jq'):script.index('gh api --paginate "repos/$GITHUB_REPOSITORY/issues/')]
+    written = script.index("fi\n", script.index("The PR changed while the review was starting."))
+    return script[written + 3:script.index('gh api --paginate "repos/$GITHUB_REPOSITORY/issues/')]
 
 
-def test_a_large_pull_request_is_diffed_from_its_merge_base(runner):
-    source = runner.work / "source"
-    source.mkdir()
+def _collect_the_diff(runner: Runner, *, base: object, head: str,
+                      now: tuple[str, str] | None = None) -> subprocess.CompletedProcess:
+    """Run the diff block for pull request 9, whose base commit GitHub wrote down as `base`, and
+    whose head and base read `now` when the step asks again at the end (unchanged by default)."""
+    context = runner.work / "context"
+    context.mkdir(exist_ok=True)
+    (context / "pr.json").write_text(json.dumps({"baseRefOid": base}), encoding="utf-8")
+    head_now, base_now = now or (head, base)
+    runner.answers.setdefault(f"repos/{REPO}/pulls/9/files", [])
+    runner.answers[f"repos/{REPO}/pulls/9"] = {"head": {"sha": head_now},
+                                               "base": {"sha": base_now}}
+    return runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head)
 
-    def git(*args: str) -> str:
-        return subprocess.check_output(["git", "-C", str(source), *args], text=True).strip()
 
-    git("init", "-q")
-    git("config", "user.name", "Test")
-    git("config", "user.email", "test@example.com")
-    (source / "common").write_text("original\n")
-    git("add", ".")
-    git("commit", "-qm", "common ancestor")
-    git("checkout", "-qb", "feature")
-    for number in range(301):
-        (source / f"changed-{number:03}").write_text("feature\n")
-    git("add", ".")
-    git("commit", "-qm", "large feature")
-    head = git("rev-parse", "HEAD")
-    git("checkout", "-q", "-")
-    (source / "base-only").write_text("base\n")
-    git("add", ".")
-    git("commit", "-qm", "base advanced")
-    base = git("rev-parse", "HEAD")
-    git("checkout", "-q", "feature")
+def _diff(runner: Runner) -> str:
+    return (runner.work / "context" / "pr.diff").read_text(encoding="utf-8")
 
-    (runner.work / "context").mkdir()
-    (runner.work / "context" / "pr.json").write_text(json.dumps({"baseRefOid": base}))
-    runner.answers = {f"repos/{REPO}/pulls/9/files": [{"filename": f"changed-{n:03}"}
-                                                     for n in range(301)],
-                      f"repos/{REPO}/pulls/9": {"head": {"sha": head}, "base": {"sha": base}}}
+
+def test_the_checkout_holds_the_history_the_comparison_needs():
+    """The merge base is found in the checkout, and a checkout of one commit holds none. The rest
+    is as it was: the pull request's head by its commit, beside the workflow and not over it, and
+    no credential left behind."""
     checkout = next(step for step in _workflow()["jobs"]["review"]["steps"]
                     if step.get("name") == "Read the PR tree")
-    assert checkout["with"]["fetch-depth"] == 0
+    assert checkout["with"] == {"ref": "${{ needs.target.outputs.head_sha }}", "path": "source",
+                                "fetch-depth": 0, "persist-credentials": False}
 
-    ran = runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head)
 
-    assert ran.returncode == 0, ran.stderr
-    diff = (runner.work / "context" / "pr.diff").read_text()
-    assert diff.count("diff --git ") == 301
+def test_a_pull_request_of_more_than_300_files_is_diffed_here_from_its_merge_base(runner, git_bed):
+    """GitHub's diff endpoint answers HTTP 406 above 300 files, and the review of #661 at fbeb832
+    ended "Review unavailable" (2026-12-01). The diff is made in the checkout instead: the head
+    against its merge base with the base commit, so what the base gained since is not in it."""
+    source = _the_checkout(git_bed, runner, "large")
+    head, base = _git(source, "rev-parse", "large"), _git(source, "rev-parse", "main")
+    runner.answers = {f"repos/{REPO}/pulls/9/files": [{"filename": f"changed-{n:03}"}
+                                                     for n in range(MANY)]}
+
+    ran = _collect_the_diff(runner, base=base, head=head)
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    diff = _diff(runner)
+    assert diff.count("diff --git ") == MANY
     assert "changed-300" in diff and "base-only" not in diff
-    assert len(_read(runner, "changed-files.json")) == 301
-    assert not any(call[:2] == ["pr", "diff"] for call in runner.calls)
+    assert len(_read(runner, "changed-files.json")) == MANY
+    assert not any(call[:2] == ["pr", "diff"] for call in runner.calls), \
+        "GitHub's diff endpoint is not asked"
 
-    for current_head, current_base in [(OLDER, base), (head, OLDER)]:
-        runner.answers[f"repos/{REPO}/pulls/9"] = {
-            "head": {"sha": current_head}, "base": {"sha": current_base}}
-        ran = runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head)
-        assert ran.returncode != 0
-        assert "The PR changed while the diff was being fetched." in ran.stdout
 
-    (runner.work / "context" / "pr.json").write_text(json.dumps({"baseRefOid": OLDER}))
-    assert runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head).returncode != 0
-    (runner.work / "context" / "pr.json").write_text("{}")
-    assert runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head).returncode != 0
+@pytest.mark.parametrize("moved", ["head", "base"])
+def test_a_pull_request_that_moved_while_its_diff_was_collected_is_not_reviewed(
+        runner, git_bed, moved):
+    """The diff is of two pinned commits, and the list of changed files is GitHub's own, read
+    after it: a push or a new base in between would pair one pull request's diff with another's
+    list."""
+    source = _the_checkout(git_bed, runner, "large")
+    head, base = _git(source, "rev-parse", "large"), _git(source, "rev-parse", "main")
+    now = (OLDER, base) if moved == "head" else (head, OLDER)
+
+    ran = _collect_the_diff(runner, base=base, head=head, now=now)
+
+    assert ran.returncode != 0
+    assert "The PR changed while the diff was being fetched." in ran.stdout
+
+
+@pytest.mark.parametrize("base", [OLDER, None], ids=["not in the checkout", "not given"])
+def test_a_base_commit_that_cannot_be_compared_stops_the_review(runner, git_bed, base):
+    source = _the_checkout(git_bed, runner, "large")
+
+    ran = _collect_the_diff(runner, base=base, head=_git(source, "rev-parse", "large"))
+
+    assert ran.returncode != 0
 
 
 # ── whose words are the scope ───────────────────────────────────────────────────────────────────
