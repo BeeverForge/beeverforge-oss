@@ -177,6 +177,24 @@ def test_a_wider_lane_lets_that_many_run(world):
     assert _cut("web", ["2", "3"]) == ["2"]
 
 
+def test_a_lane_that_holds_cards_back_says_so_in_the_log(world, caplog):
+    world(["beeverforge-web-1"], "1")
+
+    with caplog.at_level("INFO"):
+        assert _cut("web", ["2", "3"]) == []
+
+    assert "BEEVERFORGE_PROJECT_LANE web" in caplog.text
+
+
+def test_a_lane_with_room_for_every_card_says_nothing(world, caplog):
+    world(["beeverforge-web-1"], "3")
+
+    with caplog.at_level("INFO"):
+        assert _cut("web", ["2", "3"]) == ["2", "3"]
+
+    assert "BEEVERFORGE_PROJECT_LANE" not in caplog.text
+
+
 def test_a_lane_that_is_not_a_number_is_said_in_the_log(monkeypatch, caplog):
     _lane(monkeypatch, "many")
 
@@ -315,9 +333,10 @@ def button(monkeypatch):
     monkeypatch.setattr("beeverforge.credentials.tracker_token", lambda: "tok")
     monkeypatch.setattr("beeverforge.factory.resolve_box_image",
                         lambda *_a, **_kw: "beeverforge-python")
-    monkeypatch.setattr("beeverforge.runtime.temporal.max_concurrent_jobs", lambda: 3)
 
-    def _set(todo: list[str], running: list[str], lane: str | None) -> _FakeTemporalClient:
+    def _set(todo: list[str], running: list[str], lane: str | None, *,
+             floor: int = 3) -> _FakeTemporalClient:
+        monkeypatch.setattr("beeverforge.runtime.temporal.max_concurrent_jobs", lambda: floor)
         client = _FakeTemporalClient(running=running)
         monkeypatch.setattr("beeverforge.adapters.board.build_board",
                             lambda *_a, **_kw: _FakeBoard(todo))
@@ -363,11 +382,33 @@ async def test_a_ref_with_a_hyphen_is_still_the_buttons_projects_job(button):
 
 
 async def test_a_wider_lane_lets_the_button_start_that_many(button):
-    button(["2", "3", "4"], ["beeverforge-demo-1"], "3")
+    """A lane of three with one of the project's jobs running has room for two. The floor has
+    four slots free, one for every card, so the lane is what stops at two. On a floor of three
+    this row gave the same answer with the lane's cut removed, and proved nothing."""
+    button(["2", "3", "4"], ["beeverforge-demo-1"], "3", floor=5)
 
     out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
 
-    assert out.data["started"] == ["2", "3"]  # the lane has room for 2, and so has the floor
+    assert out.data["started"] == ["2", "3"] and out.data["skipped"] == ["4"]
+
+
+async def test_the_buttons_lane_never_widens_the_floor(button):
+    client = button(["1", "2", "3"], ["beeverforge-other-5"], "3", floor=2)
+
+    out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
+
+    assert out.data["started"] == ["1"]  # the floor has room for 1, whatever the lane says
+    assert [wf_id for wf_id, _ in client.launched] == ["beeverforge-demo-1"]
+
+
+async def test_a_full_floor_is_named_as_the_floor_even_with_a_lane(button):
+    """The lane has room (one of two), and the floor is full because of another project: the
+    message blames the floor."""
+    button(["2"], ["beeverforge-demo-1", "beeverforge-other-5"], "2", floor=2)
+
+    out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
+
+    assert out.data["started"] == [] and out.message.startswith("Floor busy")
 
 
 async def test_without_a_lane_the_button_fills_the_floor(button):
