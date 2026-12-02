@@ -117,8 +117,8 @@ MUTATIONS = [
     # ── 6. the one question (the demo's second defect, 2026-09-11) ─────────────────────────────
     ("the harness is never asked, and a signed-out machine proves a box again", PROVE,
      # RE-PINNED 2026-12-01 (#740): the gate now asks every box.
-     "    if p.harness_answers is not None and (not p.honours_image or not missing):",
-     "    if False:", TEST),
+     "    return p.harness_answers is not None and (not p.honours_image or not missing)",
+     "    return False", TEST),
 
     ("a harness that could not answer is recorded as having answered", PROVE,
      "        elif asked[0]:", "        elif True:", TEST),

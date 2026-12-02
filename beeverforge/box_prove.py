@@ -1020,7 +1020,7 @@ def prove(project: str, image: str, p: Probes, *,
     # word, the cheapest call this platform makes, against the pass it saves. A container route
     # already shown missing is not asked: that finding names the cause, and there is nothing to ask
     # with.
-    if p.harness_answers is not None and (not p.honours_image or not missing):
+    if _asks_the_harness(p, missing):
         asked = p.harness_answers()
         if asked is None:
             proof.findings.append(Finding(
@@ -1037,10 +1037,7 @@ def prove(project: str, image: str, p: Probes, *,
             proof.findings.append(Finding(
                 "harness answer", False,
                 f"the harness did not answer: {_tail(asked[1])}",
-                _image_auth_remedy(route.name) if p.honours_image else
-                f"this box runs the harness as you, with the login on this machine — run "
-                f"`{p.harness_name()}` yourself and sign in, then re-run this. A card picked up "
-                f"now would spend a pass and die on the same line."))
+                _answer_auth_remedy(p, route)))
         else:
             # A VENDOR CONDITION IS NOT A VERDICT ON THIS BOX, and must not overwrite a proof that
             # was green (review of #109). ADVISORY is this module's own word for exactly that: the
@@ -1188,6 +1185,23 @@ def trust_script(names: tuple[str, ...] = TRUST_VARS) -> str:
 def _route_names(route) -> tuple[str, ...]:
     """Every variable name the route would accept — asked about by NAME, answered by presence."""
     return tuple(dict.fromkeys(name for group in route.requires for name in group))
+
+
+def _asks_the_harness(p: Probes, missing) -> bool:
+    """Whether `prove` asks the harness its one question (#740).
+
+    Every box is asked; a box that runs an image is not asked when the route check already found
+    variables missing, because that finding names the cause and there is nothing to ask with."""
+    return p.harness_answers is not None and (not p.honours_image or not missing)
+
+
+def _answer_auth_remedy(p: Probes, route) -> str:
+    """The remedy when the harness refused the credential, chosen by the kind of box."""
+    if p.honours_image:
+        return _image_auth_remedy(route.name)
+    return (f"this box runs the harness as you, with the login on this machine — run "
+            f"`{p.harness_name()}` yourself and sign in, then re-run this. A card picked up "
+            f"now would spend a pass and die on the same line.")
 
 
 def _image_auth_remedy(route: str) -> str:

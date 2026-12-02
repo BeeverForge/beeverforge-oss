@@ -18,8 +18,8 @@ PROVE = "beeverforge/box_prove.py"
 
 MUTATIONS = [
     ("a box that runs an image is never asked, and a refused token proves the box again", PROVE,
-     "    if p.harness_answers is not None and (not p.honours_image or not missing):",
-     "    if not p.honours_image and p.harness_answers is not None:",
+     "    return p.harness_answers is not None and (not p.honours_image or not missing)",
+     "    return not p.honours_image and p.harness_answers is not None",
      TEST + "::test_a_box_that_runs_an_image_asks_the_harness_after_the_route_check"),
 
     ("the refusal drops the harness's own words, so the reader learns nothing of the cause",
@@ -29,8 +29,8 @@ MUTATIONS = [
      TEST + "::test_a_credential_the_harness_refuses_fails_the_proof_with_its_own_words"),
 
     ("a box that runs an image is told to sign in on this machine, where no login is used", PROVE,
-     "                _image_auth_remedy(route.name) if p.honours_image else",
-     "                _image_auth_remedy(route.name) if False else",
+     "    if p.honours_image:\n        return _image_auth_remedy(route.name)",
+     "    if False:\n        return _image_auth_remedy(route.name)",
      TEST + "::test_a_credential_the_harness_refuses_fails_the_proof_with_its_own_words"),
 
     ("a vendor's bad afternoon fails a box that runs an image", PROVE,
@@ -40,7 +40,7 @@ MUTATIONS = [
      TEST + "::test_a_vendor_or_network_failure_stays_advisory_on_a_box_that_runs_an_image"),
 
     ("a route already shown missing spends an agent call anyway", PROVE,
-     "    if p.harness_answers is not None and (not p.honours_image or not missing):",
-     "    if p.harness_answers is not None:",
+     "    return p.harness_answers is not None and (not p.honours_image or not missing)",
+     "    return p.harness_answers is not None",
      TEST + "::test_a_route_missing_its_variables_is_not_asked_on_a_box_that_runs_an_image"),
 ]
