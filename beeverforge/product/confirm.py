@@ -1255,8 +1255,12 @@ def _summary(results, head: str, lang, *, project=None) -> str:
                   [w.front for w in landed if getattr(w, "waiting_at", 0) == at],
                   getattr(r, "question", ""), getattr(r, "proposed", ""))
                  for at, r in enumerate(results, 1) if not r.ok]
-    out = head + breakdown_summary(len(landed), len(results), not_filed, language=lang)
+    # "k OF n FILED" COUNTS WHAT THIS BREAKDOWN FILED (review of PR #867): a card already on the
+    # board is said in its own sentence, by its ref, never counted as filed
     fresh = [r for r in landed if not getattr(r, "existed", False)]
+    already = [r.ref or f"'{r.front}'" for r in landed if getattr(r, "existed", False)]
+    out = head + breakdown_summary(len(fresh), len(results), not_filed, language=lang,
+                                   already=already)
     out, unplaced = _about_the_unplaced(out, fresh, landed, lang)
     return out if unplaced is None else _still_to_say(out, unplaced, lang, project=project)
 

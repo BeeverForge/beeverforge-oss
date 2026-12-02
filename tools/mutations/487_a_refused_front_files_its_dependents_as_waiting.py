@@ -17,7 +17,10 @@ One row per new check, each aimed at the test that proves it:
   6. #576's concern, kept: the queue proposal leaves out a card filed waiting while the front it
      waits on is not on the board, and names it with what it waits on; and the summary matches a
      waiting front to the front it waits on by position, never by title; the mark reads back a
-     title that carries a closing quote whole.
+     title that carries a closing quote whole;
+  7. review of PR #867: a front already on the board is neither recorded as waiting nor counted as
+     filed, and is said in its own sentence; the panel's rows carry the front's fields, so the
+     panel says the same summary; a card filed waiting is not ready work.
 """
 
 TEST = "tests/test_a_refused_front_files_its_dependents_as_waiting.py"
@@ -36,6 +39,12 @@ OPEN_QUESTION = TEST + "::test_an_open_question_refusal_asks_it_with_a_proposed_
 NAMESAKE = TEST + "::test_a_front_waits_under_the_front_it_builds_on_not_under_its_namesake"
 QUEUE_LEFT = TEST + "::test_the_queue_proposal_offers_no_waiting_front_and_names_it"
 QUEUE = "beeverforge/product/queue.py"
+ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+ON_THE_BOARD = TEST + "::test_a_front_already_on_the_board_is_not_recorded_as_waiting"
+SAID_ALREADY = TEST + "::test_a_front_already_on_the_board_is_said_as_already_there_not_as_filed"
+NOT_READY = TEST + "::test_a_card_filed_waiting_is_not_ready_work"
+PANEL = ("tests/test_a_breakdown_says_what_did_not_land_on_every_surface.py"
+         "::test_the_acceptance_says_the_same_summary_as_the_conversation")
 
 MUTATIONS = [
     # 1. the waiting rule
@@ -48,8 +57,8 @@ MUTATIONS = [
      "",
      FILED_WAITING),
     ("a waiting front the review refused is still counted as waiting", MODULE,
-     "                if waits is not None and filed[index].ok:\n",
-     "                if waits is not None:\n",
+     "                if waits is not None and filed[index].ok and not filed[index].existed:\n",
+     "                if waits is not None and not filed[index].existed:\n",
      WAITS + "::test_a_waiting_front_the_review_refuses_is_its_own_front_not_filed"),
 
     # 2. the mark on the card
@@ -143,4 +152,34 @@ MUTATIONS = [
      'This card builds on “([^\\n]+?)”, a part of ",\n',
      'This card builds on “([^”]+)”",\n',
      TEST + "::test_the_waiting_mark_reads_back_a_title_that_carries_a_closing_quote"),
+
+    # 7. review of PR #867
+    ("a front already on the board is recorded as waiting on the refused one", MODULE,
+     "                if waits is not None and filed[index].ok and not filed[index].existed:\n",
+     "                if waits is not None and filed[index].ok:\n",
+     ON_THE_BOARD),
+    ("a card already on the board is counted as filed", CONFIRM,
+     "    out = head + breakdown_summary(len(fresh), len(results), not_filed, language=lang,\n",
+     "    out = head + breakdown_summary(len(landed), len(results), not_filed, language=lang,\n",
+     SAID_ALREADY),
+    ("the card already on the board is not handed to the summary", CONFIRM,
+     "                                   already=already)\n",
+     "                                   already=())\n",
+     SAID_ALREADY),
+    ("the summary does not say the card already on the board", VOICE,
+     "    if already:\n        out += said(\"already\")",
+     "    if False:\n        out += said(\"already\")",
+     SAID_ALREADY),
+    ("the panel's rows carry no front, so the panel says the old sentences", ACTIVITIES,
+     "            **{name: str(getattr(r, name, \"\") or \"\") for name in _FRONT_FIELDS},\n",
+     "",
+     PANEL),
+    ("the panel's rows carry no position of the front waited on", ACTIVITIES,
+     "            \"waiting_at\": int(getattr(r, \"waiting_at\", 0) or 0)}\n",
+     "            }\n",
+     PANEL),
+    ("a card filed waiting is counted as ready work", QUEUE,
+     "    out.ready = [n for n in out.ready if n not in held]\n",
+     "",
+     NOT_READY),
 ]

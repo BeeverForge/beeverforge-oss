@@ -308,3 +308,65 @@ def test_the_waiting_mark_reads_back_a_title_that_carries_a_closing_quote():
     title = "Rename the “Draft” column to “In review” on every board"
     body = "## Objective\n\nSomething." + waiting_section(title)
     assert waiting_on_in(body) == title
+
+
+# ── 7. a front already on the board is neither filed nor waiting (review of PR #867) ─────────────
+
+ON_THE_BOARD = "#1000099"
+
+
+class _TrackerWithHistory(_Tracker):
+    """A tracker that already carries a card titled `HISTORY`."""
+
+    def find_ticket(self, *, title: str):
+        return ON_THE_BOARD if title == HISTORY else None
+
+
+def _with_history_on_the_board(tmp_path, monkeypatch):
+    tracker = _TrackerWithHistory()
+    mod, requirement = _module(tmp_path, monkeypatch, tracker,
+                               [_front(STORAGE), _front(HISTORY, 1)])
+    monkeypatch.setattr(mod, "_vetter", lambda req, tr: (
+        lambda draft: (None, WHY) if draft.title == STORAGE else (draft, "")))
+    return mod.file_issues(requirement, actor="<@U1>", tracker=tracker, board=None), tracker
+
+
+def test_a_front_already_on_the_board_is_not_recorded_as_waiting(tmp_path, monkeypatch):
+    """Its card was never written with `## Waiting on`, so the queue offers it: the breakdown must
+    not say it waits on the refused front either."""
+    results, tracker = _with_history_on_the_board(tmp_path, monkeypatch)
+
+    assert tracker.created == []
+    assert results[1].ok and results[1].existed, results[1]
+    assert (results[1].waiting_on, results[1].waiting_at) == ("", 0), results[1]
+
+
+def test_a_front_already_on_the_board_is_said_as_already_there_not_as_filed(tmp_path,
+                                                                             monkeypatch):
+    """"k of n filed" counts the cards this breakdown filed; a card already on the board is said in
+    its own sentence, by its ref."""
+    results, _ = _with_history_on_the_board(tmp_path, monkeypatch)
+
+    assert _told(results) == (
+        f"0 of 2 filed. Not filed: '{STORAGE}', because {WHY}. "
+        f"Already on the board: {ON_THE_BOARD}.")
+
+
+# ── 8. a card filed waiting is not counted as ready work (review of PR #867) ─────────────────────
+
+def test_a_card_filed_waiting_is_not_ready_work(tmp_path, monkeypatch):
+    """The floor is not "idle beside ready work" over cards that wait on a front not filed: the
+    reply would say so while proposing nothing."""
+    from beeverforge.product.queue import readiness
+    from beeverforge.product.triage import Ticket
+
+    _, tracker, _ = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT, 2)],
+        refused={STORAGE})
+    tickets = [Ticket(number=str(1000001 + i), title=title, body=body, column="Backlog")
+               for i, (title, body) in enumerate(tracker.filed)]
+
+    state = readiness(tickets)
+
+    assert state.ready == [], state
+    assert not state.wasting_capacity

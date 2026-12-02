@@ -3685,7 +3685,9 @@ class ProductModule:
                                               known_open=known_open,
                                               filing=_Filing(actor, fence, waiting_on))
                 fence.filed(filed[index])
-                if waits is not None and filed[index].ok:
+                # A CARD ALREADY ON THE BOARD IS NOT WAITING (review of PR #867): its body never got
+                # the waiting mark, so the queue offers it — the summary must not say it waits
+                if waits is not None and filed[index].ok and not filed[index].existed:
                     root[index] = waits
         filed = {index: _as_front(result, fronts, index, root.get(index))
                  for index, result in filed.items()}
@@ -5205,9 +5207,12 @@ class ProductModule:
         by_number = {t.number: t for t in tickets}
         # TO-DO is included in the ordering, not just the backlog: the poller pulls in board order,
         # so an unordered queue is the factory doing the right work at the wrong time.
-        candidates = [by_number[n] for n in (state.todo + state.ready) if n in by_number]
+        candidates = [by_number[n] for n in (state.todo + state.ready + state.waiting)
+                      if n in by_number]
         # A CARD FILED WAITING ON A FRONT NOT FILED IS NEVER OFFERED (#487): left out of the
-        # candidates — so out of what the confirmation queues — and named, with what it waits on
+        # candidates — so out of what the confirmation queues — and named, with what it waits on.
+        # `readiness` keeps it apart from the ready work (`state.waiting`); it is handed here only
+        # to be named
         candidates, said_waiting = _not_waiting(candidates, tickets, lang)
         if not candidates:
             return state, QueueProposal(left_waiting=said_waiting), ""

@@ -2838,6 +2838,7 @@ _BREAKDOWN_SUMMARY = {
     "asks_only": {"pt-BR": " {question} Me diga, e peça a quebra de novo.",
                   "en": " {question} Tell me, and ask for the breakdown again."},
     "waiting": {"pt-BR": " Esperando por ela: {titles}.", "en": " Waiting on it: {titles}."},
+    "already": {"pt-BR": " No quadro desde antes: {refs}.", "en": " Already on the board: {refs}."},
     "and": {"pt-BR": "e", "en": "and"},
 }
 
@@ -2855,11 +2856,13 @@ def _without_stop(text: object) -> str:
     return " ".join(str(text or "").split()).rstrip(".")
 
 
-def breakdown_summary(filed: int, total: int, not_filed, language: str | None = None) -> str:
+def breakdown_summary(filed: int, total: int, not_filed, language: str | None = None, *,
+                      already=()) -> str:
     """The breakdown's summary (#487): `filed` of `total` filed, then each front in `not_filed` —
     `(title, because, waiting_titles, question, proposed)`, in the decomposition's order — with
     its cause, its open question and proposed answer when it has one, and the fronts filed waiting
-    on it."""
+    on it. `filed` counts the cards this breakdown wrote; `already` names, by ref, the fronts whose
+    card was on the board before it, in a sentence of their own (review of PR #867)."""
     def said(key: str) -> str:
         return _pick(_BREAKDOWN_SUMMARY[key], language)
 
@@ -2871,6 +2874,9 @@ def breakdown_summary(filed: int, total: int, not_filed, language: str | None = 
                 question=" ".join(question.split()), proposed=_without_stop(proposed))
         if waiting:
             out += said("waiting").format(titles=_titles_joined(list(waiting), said("and")))
+    if already:
+        out += said("already").format(refs=_refs_joined([ref_label(r) for r in already],
+                                                         said("and")))
     return out
 
 
