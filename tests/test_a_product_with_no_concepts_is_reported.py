@@ -102,6 +102,11 @@ def test_a_refresh_of_a_product_with_no_concepts_says_so_and_names_the_backfill(
     assert all("onboard_product_context" in m for m in marked)
 
 
+def _without_a_product(project):
+    project.product.enabled = False
+    return project
+
+
 def test_a_refresh_of_a_project_with_no_product_says_nothing_of_concepts(
         tmp_path: Path, monkeypatch, caplog):
     """The twin (the review of #866): a project with no `product:` section starts with no concepts
@@ -110,7 +115,11 @@ def test_a_refresh_of_a_project_with_no_product_says_nothing_of_concepts(
 
     remote, _ = _client_repo(tmp_path)
     context = _context_repo(tmp_path, with_docs=False)
-    acts = _patch_activity(monkeypatch, tmp_path, remote, context, docs_repo=None)
+    acts = _patch_activity(monkeypatch, tmp_path, remote, context)
+    built = acts.ProjectRegistry.get
+    # the same project, its product role switched off: the map still publishes to the context
+    monkeypatch.setattr(acts.ProjectRegistry, "get",
+                        lambda self, name: _without_a_product(built(self, name)))
 
     with caplog.at_level(logging.WARNING):
         outcome = acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))
