@@ -504,17 +504,18 @@ def _requirement_moved(project, number, state: str) -> None:
 
 def _plan_written(project, entry: dict, number, lang) -> str:
     """The plan item a draft wrote, marked written as REQ-`number`, and the sentence about where
-    the plan stands now (#485) — "" for a draft that wrote no item of a plan."""
+    the plan stands now (#485) — "" for a draft that wrote no item of a plan. The entry's
+    `plan_item` is the item's id (`engine._plan_link`), resolved in the plan as it stands now."""
     from beeverforge.product import plans
     from beeverforge.product.voice import plan_progress
 
-    position, conversation = entry.get("plan_item"), entry.get("plan_conversation")
-    if not position or not conversation or not number:
+    item_id, conversation = entry.get("plan_item"), entry.get("plan_conversation")
+    if not item_id or not conversation or not number:
         return ""
     said: list[str] = []
 
     def move() -> None:
-        plans.mark_written(project, conversation, int(position), int(number))
+        plans.mark_written(project, conversation, int(item_id), int(number))
         plan = plans.current(project, conversation)
         following = plans.next_unwritten(plan)
         said.append(plan_progress(

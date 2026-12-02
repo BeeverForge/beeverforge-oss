@@ -13,6 +13,14 @@ yes on the plan's draft not marking its item written, the agreement and either b
 moving it. Row 16 links a draft to an item already written, row 17 stages a draft without the
 item it writes, so the yes that reads it back marks nothing, and row 18 says the plan is done while
 items remain. Row 19 leaves a forgotten project's plans behind (`beeverforge project forget`).
+
+Rows 20-25 break an item's identity, which a restated plan must not move (the review of PR #868):
+the staged draft keeping the item's position again, the yes resolving the item by position, a
+restated item given a new id, the id counter not kept so a dropped item's id goes to a new one, a
+title said twice sharing one id, and a draft whose item left the plan marking nothing in silence.
+Rows 26-28 leave a plan's titles behind when the conversation they came from is deleted: one
+conversation (`sessions.delete`), every other conversation's plan taken with it, and
+`beeverforge project forget-conversations`.
 """
 
 TEST = "tests/test_the_role_writes_the_next_item_of_its_plan.py"
@@ -26,6 +34,8 @@ CONFIRM = "beeverforge/product/confirm.py"
 VOICE = "beeverforge/product/voice.py"
 FORGET = "beeverforge/product/forget.py"
 FORGET_TEST = "tests/test_a_project_is_forgotten_in_one_command.py::"
+SESSIONS = "beeverforge/product/sessions.py"
+CLI = "beeverforge/cli.py"
 
 MUTATIONS = [
     # ── the durable record ──
@@ -34,10 +44,10 @@ MUTATIONS = [
      "            (lambda *_a: None)(path, json.dumps(\n",
      T + "test_a_plan_survives_a_new_process"),
 
+    # re-pinned for the review of PR #868: a restated item is built by `_restated`
     ("a restated plan resets every item to write", PLANS,
-     "                          state=kept[_same(title)].state if _same(title) in kept "
-     "else TO_WRITE,\n",
-     "                          state=TO_WRITE,\n",
+     "    return PlanItem(id=was.id, position=position, title=title, state=was.state,\n",
+     "    return PlanItem(id=was.id, position=position, title=title, state=TO_WRITE,\n",
      T + "test_restating_the_plan_keeps_its_states_and_states_only_advance"),
 
     ("a state moves back", PLANS,
@@ -89,7 +99,7 @@ MUTATIONS = [
 
     # ── the confirm executors ──
     ("a yes on the plan's draft does not mark its item written", CONFIRM,
-     "        plans.mark_written(project, conversation, int(position), int(number))\n",
+     "        plans.mark_written(project, conversation, int(item_id), int(number))\n",
      "        pass\n",
      T + "test_a_yes_on_the_plans_draft_marks_its_item_written_and_says_what_is_next"),
 
@@ -110,9 +120,10 @@ MUTATIONS = [
      "    return head + ",
      T + "test_agreeing_and_breaking_down_advance_the_item"),
 
-    ("a draft is linked to an item already written", ENGINE,
-     "    if not open_item:\n",
-     "    if False:\n",
+    # re-pinned for the review of PR #868: the link resolves the item through `to_write_at`
+    ("a draft is linked to an item already written", PLANS,
+     "                 if i.position == position and i.state == TO_WRITE), None)\n",
+     "                 if i.position == position), None)\n",
      T + "test_offer_draft_links_only_an_item_still_to_write"),
 
     ("the staged draft forgets the plan item it writes, so its yes marks nothing", ENGINE,
@@ -132,4 +143,54 @@ MUTATIONS = [
      '                                    "plans": plans.forget_project(t.project)})\n',
      '                                    "plans": 0})\n',
      FORGET_TEST + "test_the_plans_the_role_laid_out_go_with_the_intake_and_another_projects_stay"),
+
+    # ── an item's identity survives a restated plan (the review of PR #868) ──
+    ("REVIEW'S DEFECT: the staged draft keeps the item's position, which a restatement renumbers",
+     ENGINE,
+     '    return {"plan_item": open_item.id, "plan_conversation": conversation}\n',
+     '    return {"plan_item": int(position), "plan_conversation": conversation}\n',
+     T + "test_a_yes_after_the_plan_was_restated_writes_the_item_the_draft_was_staged_for"),
+
+    ("the yes resolves the item by its position", PLANS,
+     "        item = next((i for i in (plan.items if plan else []) if i.id == item_id), None)\n",
+     "        item = next((i for i in (plan.items if plan else []) if i.position == item_id), "
+     "None)\n",
+     T + "test_a_yes_after_the_plan_was_restated_writes_the_item_the_draft_was_staged_for"),
+
+    ("a restated item is given a new id", PLANS,
+     "    return PlanItem(id=was.id, position=position, title=title, state=was.state,\n",
+     "    return PlanItem(id=position + 100, position=position, title=title, state=was.state,\n",
+     T + "test_a_yes_after_the_plan_was_restated_writes_the_item_the_draft_was_staged_for"),
+
+    ("the id counter is not kept, so a dropped item's id goes to a new item", PLANS,
+     "                          updated_ts=now, next_id=fresh[0], items=items))\n",
+     "                          updated_ts=now, items=items))\n",
+     T + "test_an_items_id_is_never_given_to_another_item"),
+
+    ("a title said twice is one id", PLANS,
+     "        items = [_restated(kept.pop(_same(title), None), n, title, fresh)\n",
+     "        items = [_restated(kept.get(_same(title)), n, title, fresh)\n",
+     T + "test_an_items_id_is_never_given_to_another_item"),
+
+    ("a draft whose item left the plan marks nothing, and nobody is told why", PLANS,
+     '            log.info("BEEVERFORGE_PRODUCT_PLAN_ITEM_GONE project=%s item=%s requirement=%s '
+     '— the "\n',
+     '            log.info("PLAN project=%s item=%s requirement=%s — the "\n',
+     T + "test_a_yes_after_the_plan_dropped_the_item_marks_nothing"),
+
+    # ── a plan goes with the conversation it was laid out in ──
+    ("deleting a conversation leaves its plan behind", SESSIONS,
+     "    planned = forget_plan(project, conversation)\n",
+     "    planned = 0\n",
+     T + "test_deleting_a_conversation_deletes_its_plan_and_no_other"),
+
+    ("deleting one conversation deletes every conversation's plan", PLANS,
+     "        kept = [p for p in plans if p.conversation != conversation]\n",
+     "        kept = []\n",
+     T + "test_deleting_a_conversation_deletes_its_plan_and_no_other"),
+
+    ("forget-conversations leaves the plans laid out in them behind", CLI,
+     "    planned = sum(plans.forget_project(member) for member in members)\n",
+     "    planned = 0\n",
+     FORGET_TEST + "test_forget_conversations_deletes_the_plans_laid_out_in_them"),
 ]

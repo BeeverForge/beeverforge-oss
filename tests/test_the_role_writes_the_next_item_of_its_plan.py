@@ -320,6 +320,110 @@ def test_the_yes_on_a_staged_plan_draft_writes_the_item_it_was_staged_for():
     assert item.state == plans.WRITTEN and item.requirement == 2, said
     assert SEVEN[2] in said, said
 
+class _DraftsTheSecond(_Writer):
+    """Drafts the plan's second item, and writes it as REQ-2."""
+
+    def draft(self, request, *, asked_by=""):
+        from beeverforge.product.role import RequirementDraft
+
+        return SimpleNamespace(ok=True, draft=RequirementDraft(
+            title=SEVEN[1], must_be_true=["o boleto sai em PDF"]))
+
+    def context(self):
+        raise RuntimeError("no corpus here")
+
+
+def _staged_for_the_second_item(project):
+    """The plan of seven with the first written, and a draft of item 2 staged for its yes. It was
+    laid out first with an item it then dropped, so no item's id is its position: a draft staged
+    by position cannot pass for one staged by item."""
+    from beeverforge.product import plans
+    from beeverforge.product.engine import offer_draft
+
+    plans.record(project, KEY, ["Abertura da conta", *SEVEN], by=ADMIN)
+    plans.record(project, KEY, SEVEN, by=ADMIN)
+    plans.mark_written(project, KEY, plans.current(project, KEY).items[0].id, 1)
+    module = _DraftsTheSecond(2)
+    offer_draft(project, request="o próximo", user=ADMIN, thread=KEY, module=module, plan_item=2)
+    staged = pc.pending_for(KEY, project=project)
+    assert staged is not None
+    return staged, module
+
+
+def test_a_yes_after_the_plan_was_restated_writes_the_item_the_draft_was_staged_for():
+    """The role inserts an item ahead of the drafted one before the person's yes: the staged
+    draft names the ITEM, not its position, so the yes writes the item it was staged for and the
+    reply names the real next item — never the inserted one marked written in its place."""
+    from beeverforge.product import plans
+    from beeverforge.product.confirm import confirm
+
+    project = _project()
+    staged, module = _staged_for_the_second_item(project)
+    plans.record(project, KEY, [SEVEN[0], "Login com Google", *SEVEN[1:]], by=ADMIN)
+
+    said = confirm(project, key=KEY, entry=staged, module=module, user=ADMIN, lang="en")
+
+    plan = plans.current(project, KEY)
+    drafted = next(i for i in plan.items if i.title == SEVEN[1])
+    assert (drafted.position, drafted.state, drafted.requirement) == (3, plans.WRITTEN, 2), said
+    inserted = plan.items[1]
+    assert inserted.title == "Login com Google" and inserted.state == plans.TO_WRITE, said
+    assert plans.next_unwritten(plan) is inserted
+    assert "Login com Google" in said and "6 of 8" in said, said
+
+
+def test_a_yes_after_the_plan_dropped_the_item_marks_nothing(caplog):
+    """The plan was restated without the drafted item before the yes: no other item takes the
+    write, and the log says why nothing was marked."""
+    from beeverforge.product import plans
+    from beeverforge.product.confirm import confirm
+
+    project = _project()
+    staged, module = _staged_for_the_second_item(project)
+    plans.record(project, KEY, [SEVEN[0], *SEVEN[2:]], by=ADMIN)
+
+    with caplog.at_level("INFO", logger="beeverforge.product.plans"):
+        confirm(project, key=KEY, entry=staged, module=module, user=ADMIN, lang="en")
+
+    plan = plans.current(project, KEY)
+    assert [i.state for i in plan.items] == [plans.WRITTEN] + [plans.TO_WRITE] * 5
+    assert "BEEVERFORGE_PRODUCT_PLAN_ITEM_GONE" in caplog.text, caplog.text
+
+
+def test_an_items_id_is_never_given_to_another_item():
+    """An item dropped from the plan takes its id with it: a new item never gets it, so a draft
+    staged for the dropped item marks nothing — and a title said twice is two items."""
+    from beeverforge.product import plans
+
+    plans.record(P, KEY, ["Cadastro", "Boletos"], by=ADMIN)
+    staged_for = plans.to_write_at(plans.current(P, KEY), 2).id
+    plans.record(P, KEY, ["Cadastro", "Cadastro", "Extrato"], by=ADMIN)
+    plans.mark_written(P, KEY, staged_for, 2)
+
+    plan = plans.current(P, KEY)
+    assert all(i.state == plans.TO_WRITE for i in plan.items), plan.items
+    assert len({i.id for i in plan.items}) == 3 and staged_for not in {i.id for i in plan.items}
+
+
+def test_deleting_a_conversation_deletes_its_plan_and_no_other(monkeypatch, tmp_path):
+    """A plan's titles came from its conversation: a person who deletes the conversation deletes
+    them too (`sessions.delete`), and another conversation's plan stays."""
+    from beeverforge.product import plans
+    from beeverforge.product.sessions import delete
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "m.db"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    project = _project()
+    plans.record(project, KEY, SEVEN, by=ADMIN)
+    plans.record(project, "C0OTHER", ["Carrinho"], by=ADMIN)
+
+    delete(project, conversation=KEY)
+
+    assert plans.current(project, KEY) is None, "the deleted conversation's plan was left behind"
+    assert [i.title for i in plans.current(project, "C0OTHER").items] == ["Carrinho"]
+
+
 def test_agreeing_and_breaking_down_advance_the_item(monkeypatch):
     from beeverforge.product import breaking, plans
     from beeverforge.product.confirm import _confirm_accept, _confirm_breakdown

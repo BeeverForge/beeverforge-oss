@@ -57,8 +57,14 @@ _NUMBERING = re.compile(r"^\s*(?:\d{1,3}\s*[.)\-:]\s*|[-*•]\s*)")
 
 
 class PlanItem(BaseModel):
-    """One requirement the plan says to write."""
+    """One requirement the plan says to write.
 
+    `id` is the item's identity, `position` only where it stands now: a restated plan renumbers
+    its items, and an item keeps its id through every restatement that keeps its title. A staged
+    draft names the item it writes by its id (`engine._plan_link`), so an item the role inserts
+    ahead of it before the yes arrives never takes the write (#485)."""
+
+    id: int = 0
     position: int
     title: str
     state: str = TO_WRITE
@@ -72,6 +78,9 @@ class Plan(BaseModel):
     laid_out_by: str = ""
     laid_out_ts: float = 0.0
     updated_ts: float = 0.0
+    #: The id the next new item gets — only ever counts up, so an id an item dropped from the plan
+    #: held is never given to another one.
+    next_id: int = 1
     items: list[PlanItem] = Field(default_factory=list)
 
 
@@ -142,13 +151,24 @@ def _find(plans: list[Plan], conversation: str) -> Plan | None:
     return next((p for p in plans if p.conversation == conversation), None)
 
 
+def _restated(was: PlanItem | None, position: int, title: str, fresh: list[int]) -> PlanItem:
+    """Item `position` of a plan laid out again: what it `was` — its id, state and requirement —
+    when the old plan had its title, else a new item with the next id `fresh` holds."""
+    if was is None:
+        fresh[0] += 1
+        return PlanItem(id=fresh[0] - 1, position=position, title=title)
+    return PlanItem(id=was.id, position=position, title=title, state=was.state,
+                    requirement=was.requirement)
+
+
 def record(project, conversation: str, titles: list[str], *, by: str = "",
            now: float | None = None) -> None:
     """The plan the role laid out in `conversation`, recorded — or the one it replaces, changed.
 
     A RESTATED PLAN KEEPS WHAT HAPPENED. Every new item whose title matches an old one, case and
-    spacing aside, keeps its state and its requirement; a plan identical to the recorded one
-    changes nothing, so a role that restates its plan never resets it."""
+    spacing aside, keeps its id, its state and its requirement; a new title gets a new id. A plan
+    identical to the recorded one changes nothing, so a role that restates its plan never resets
+    it."""
     now = time.time() if now is None else now
     cleaned = [t for t in (clean_title(t) for t in titles or []) if t][:_ITEMS_MAX]
     if not cleaned or not conversation:
@@ -157,10 +177,8 @@ def record(project, conversation: str, titles: list[str], *, by: str = "",
     def lay_out(plans: list[Plan]) -> bool:
         old = _find(plans, conversation)
         kept = {_same(i.title): i for i in (old.items if old else [])}
-        items = [PlanItem(position=n, title=title,
-                          state=kept[_same(title)].state if _same(title) in kept else TO_WRITE,
-                          requirement=kept[_same(title)].requirement
-                          if _same(title) in kept else None)
+        fresh = [old.next_id if old else 1]
+        items = [_restated(kept.pop(_same(title), None), n, title, fresh)
                  for n, title in enumerate(cleaned, start=1)]
         if old is not None and old.items == items:
             return False
@@ -169,7 +187,7 @@ def record(project, conversation: str, titles: list[str], *, by: str = "",
         plans.append(Plan(conversation=conversation,
                           laid_out_by=old.laid_out_by if old else str(by or ""),
                           laid_out_ts=old.laid_out_ts if old else now,
-                          updated_ts=now, items=items))
+                          updated_ts=now, next_id=fresh[0], items=items))
         return True
 
     _change(project, lay_out)
@@ -190,15 +208,21 @@ def _forward(item: PlanItem, state: str, number: int | None = None) -> bool:
     return True
 
 
-def mark_written(project, conversation: str, position: int, number: int, *,
+def mark_written(project, conversation: str, item_id: int, number: int, *,
                  now: float | None = None) -> None:
-    """Item `position` of the conversation's plan, written as REQ-`number`."""
+    """The item of the conversation's plan whose id is `item_id`, written as REQ-`number` — and
+    nothing marked, logged, when the plan was restated without it since the draft was staged."""
     now = time.time() if now is None else now
 
     def written(plans: list[Plan]) -> bool:
         plan = _find(plans, conversation)
-        item = next((i for i in (plan.items if plan else []) if i.position == position), None)
-        if plan is None or item is None or not _forward(item, WRITTEN, int(number)):
+        item = next((i for i in (plan.items if plan else []) if i.id == item_id), None)
+        if plan is None or item is None:
+            log.info("BEEVERFORGE_PRODUCT_PLAN_ITEM_GONE project=%s item=%s requirement=%s — the "
+                     "plan no longer has the item this draft wrote; nothing is marked",
+                     _name(project), item_id, number)
+            return False
+        if not _forward(item, WRITTEN, int(number)):
             return False
         plan.updated_ts = now
         return True
@@ -242,6 +266,27 @@ def forget_project(project) -> int:
     return gone
 
 
+def forget_conversation(project, conversation: str) -> int:
+    """The plan of `conversation` forgotten, and how many went — 0 or 1 (#485). Its titles came
+    from that conversation, so deleting the conversation deletes them (`sessions.delete`). RAISES
+    when the store cannot be locked or replaced, as `forget_project` does: a deletion that did not
+    run is never reported as done."""
+    from beeverforge.util.filelock import lock_beside, replace_atomically
+
+    path = _path(project)
+    if path is None or not path.is_file() or not conversation:
+        return 0
+    with lock_beside(path).held(timeout=_STORE_WAIT_SECONDS):
+        plans = _read(path)
+        kept = [p for p in plans if p.conversation != conversation]
+        if len(kept) == len(plans):
+            return 0
+        replace_atomically(path, json.dumps({"plans": [p.model_dump() for p in kept]},
+                                            ensure_ascii=False))
+    log.warning("BEEVERFORGE_PRODUCT_PLAN_FORGOTTEN project=%s", _name(project))
+    return len(plans) - len(kept)
+
+
 def next_unwritten(plan: Plan | None) -> PlanItem | None:
     """The first item, in plan order, still to write — None when every one is written."""
     return next((i for i in (plan.items if plan else []) if i.state == TO_WRITE), None)
@@ -252,10 +297,10 @@ def remaining(plan: Plan | None) -> int:
     return sum(1 for i in (plan.items if plan else []) if i.state == TO_WRITE)
 
 
-def is_to_write(plan: Plan | None, position: int | None) -> bool:
-    """Whether item `position` of `plan` is still to write."""
-    return any(i.position == position and i.state == TO_WRITE
-               for i in (plan.items if plan else []))
+def to_write_at(plan: Plan | None, position: int | None) -> PlanItem | None:
+    """Item `position` of `plan` while it is still to write — None for any other."""
+    return next((i for i in (plan.items if plan else [])
+                 if i.position == position and i.state == TO_WRITE), None)
 
 
 def _state_said(item: PlanItem) -> str:
@@ -306,10 +351,11 @@ __all__ = [
     "block",
     "clean_title",
     "current",
+    "forget_conversation",
     "forget_project",
-    "is_to_write",
     "mark_written",
     "next_unwritten",
     "record",
     "remaining",
+    "to_write_at",
 ]

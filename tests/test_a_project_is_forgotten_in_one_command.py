@@ -645,6 +645,26 @@ def test_forget_conversations_is_the_same_conversations_layer(remembered):
     assert _what_is_remembered(remembered["shop"])["files"] == 1
 
 
+def test_forget_conversations_deletes_the_plans_laid_out_in_them(remembered):
+    """#485: a plan's titles came from the conversation it was laid out in, so the conversations
+    layer forgets the plans of every registry project of the product — and another product's
+    plan stays."""
+    from beeverforge.cli import app
+    from beeverforge.product import plans
+
+    books, books_api, shop = remembered["books"], remembered["books-api"], remembered["shop"]
+    for project in (books, books_api, shop):
+        plans.record(project, "sala", ["Saldo do mês"], by="ana")
+
+    done = CliRunner().invoke(app, ["project", "forget-conversations", "books", "--yes"])
+
+    assert done.exit_code == 0, done.output
+    assert plans.current(books, "sala") is None, "a forgotten conversation's plan was left behind"
+    assert plans.current(books_api, "sala") is None, "the product's other member kept its plan"
+    assert [i.title for i in plans.current(shop, "sala").items] == ["Saldo do mês"], \
+        "another product's plan went"
+
+
 # ── the context repository ──────────────────────────────────────────────────────────────────────
 
 def _git(*args: str, cwd: Path) -> str:

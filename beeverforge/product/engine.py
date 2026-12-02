@@ -1806,9 +1806,9 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
     request alone is the conversation's last message, and an adjustment drafted from it alone
     drops everything the adjustment did not repeat.
 
-    `plan_item` is the item of the conversation's plan the role said this draft writes (#485):
-    kept on the staged draft only while that item is still to write, so its yes marks it
-    written."""
+    `plan_item` is the position of the item of the conversation's plan the role said this draft
+    writes (#485): the staged draft keeps that item's id — never its position, which a restated
+    plan renumbers — and only while the item is still to write, so its yes marks it written."""
     linked = _plan_link(project, thread, plan_item)
     thread = key or thread
     lang = getattr(project, "language", None)
@@ -1861,22 +1861,26 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
 
 def _plan_link(project, conversation: str, position: int | None) -> dict:
     """What links a staged draft to item `position` of the conversation's plan (#485) — `{}` for
-    no item, or one that is not still to write: never linked by guess, the item then stays next."""
+    no item, or one that is not still to write: never linked by guess, the item then stays next.
+
+    THE LINK IS THE ITEM'S ID, NOT ITS POSITION. The role may restate its plan before the person's
+    yes, and an item inserted ahead of the drafted one renumbers it: a position would then mark
+    the inserted item written, and the drafted one would be drafted again."""
     if position is None:
         return {}
     from beeverforge.product import plans
 
     try:
-        open_item = plans.is_to_write(plans.current(project, conversation), position)
+        open_item = plans.to_write_at(plans.current(project, conversation), position)
     except Exception:  # the plan is bookkeeping; the draft is the act
         log.info("could not read the plan the draft names", exc_info=True)
         return {}
-    if not open_item:
+    if open_item is None:
         log.info("BEEVERFORGE_PRODUCT_PLAN_ITEM_NOT_LINKED project=%s item=%s — not an item of "
                  "this conversation's plan still to write", getattr(project, "name", "?"),
                  position)
         return {}
-    return {"plan_item": int(position), "plan_conversation": conversation}
+    return {"plan_item": open_item.id, "plan_conversation": conversation}
 
 
 def _conflict_line(conflict, lang=None) -> str:
