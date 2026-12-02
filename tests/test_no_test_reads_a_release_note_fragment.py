@@ -39,6 +39,18 @@ def _fragments_named(path: Path) -> list[str]:
             and id(node) not in skip and node.value.strip() in names]
 
 
+def test_the_guard_finds_a_fragment_globbed_by_its_issue_number(tmp_path, monkeypatch):
+    """`glob("528.*.md")` reads a fragment as surely as its name does: the version pull request of
+    0.3.0 removed `528.behaviour.md`, and a test that globbed for it turned red there (#889). A
+    pattern that names no issue, such as `*.md`, reads no one fragment."""
+    monkeypatch.setitem(globals(), "FRAGMENTS", {"changes/9999.fix.md"})
+    source = tmp_path / "reader.py"
+    source.write_text('notes = list((ROOT / "changes").glob("9999.*.md"))\n'
+                      'every = list((ROOT / "changes").glob("*.md"))\n'
+                      'other = list((ROOT / "changes").glob("1234.*.md"))\n', encoding="utf-8")
+    assert _fragments_named(source) == ["9999.*.md"]
+
+
 def test_the_guard_finds_a_fragment_named_as_a_separate_path_component(tmp_path, monkeypatch):
     monkeypatch.setitem(globals(), "FRAGMENTS", {"changes/example.fix.md"})
     source = tmp_path / "reader.py"
