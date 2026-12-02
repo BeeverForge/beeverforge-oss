@@ -28,6 +28,7 @@ import logging
 import re
 
 from beeverforge.contracts.refs import canonical_ref, ref_label
+from beeverforge.language import variant
 
 log = logging.getLogger("beeverforge.product.voice")
 
@@ -197,9 +198,14 @@ def language_rules(language: str | None, *, replying: bool = False) -> str:
     role says first and its replies to whoever writes in the project's language. Without it the
     dialect rule was the whole rule, and an English question on a pt-BR project was answered in
     Portuguese. A document written in a NAMED language (a card, #429) is not a reply, and keeps
-    the dialect rule alone."""
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    rule = LANGUAGE_RULES.get(lang, "")
+    the dialect rule alone.
+
+    THE CODE IS RESOLVED BY ITS VARIANT (#491): `pt`, `pt-br` and `pt_BR` get the Brazilian rule.
+    An exact key gave them none, so the templates of a `pt` product were Brazilian and the model's
+    own sentences beside them were whatever dialect it inferred. A region with no rule of its own
+    (`pt-AO`) gets its language's rule or none, never another region's."""
+    rule = LANGUAGE_RULES.get(variant.serving(LANGUAGE_RULES, language or DEFAULT_LANGUAGE,
+                                              another_region=False), "")
     if not replying:
         return rule
     from beeverforge.adapters.agent.roles import REPLY_CLAUSE
@@ -502,7 +508,7 @@ def card_controls(*, opened_by_product: bool, started: bool, removes: bool,
     """The words a card's close and remove controls carry, and the sentence under the card saying
     what they do — for both surfaces, in the project's language (#384). A `finished` card's close
     says "delivered", the word its close records (#162, #534)."""
-    words = dict(_pick(_CARD_CONTROLS, language))
+    words = _pick(_CARD_CONTROLS, language).copy()
     if not removes:
         words["ask_remove"] = words["ask_remove_closes"]
     del words["ask_remove_closes"]
@@ -594,12 +600,19 @@ def _naming(text: str, approvers: list[str] | None, language: str | None, **fiel
     return text.format(names=approvers_named(approvers, language), **fields)
 
 
-def _pick(catalogue: dict[str, str], language: str | None) -> str:
+def _pick[V](catalogue: dict[str, V], language: str | None) -> V:
     """The message for a language, falling back to the default and then to English. A language
     nobody has translated for gets understandable English rather than a KeyError in a chat
-    listener."""
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    return catalogue.get(lang) or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
+    listener.
+
+    THE CODE IS RESOLVED BY ITS VARIANT (#491). A product language is a code a person types, and
+    an exact-key match read `pt`, `pt-br` or `pt-PT` as a language nobody translated for: a
+    Portuguese conversation was answered "Requirement 1 became 2 tasks". The order is
+    `language.variant.serving`'s: the code's own key however it is spelled, its language's bare
+    key, the product's variant for a bare code (`pt` is `pt-BR`), another region of the same
+    language; then the default, then English."""
+    found = catalogue.get(variant.serving(catalogue, language or DEFAULT_LANGUAGE))
+    return found or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
 
 
 def column_said(named: str, key: str) -> str:
@@ -1115,7 +1128,7 @@ def on_it(*, language: str | None = None, agent_name: str = "", seed: str = "") 
     """
     sig = f"{agent_name}: " if agent_name.strip() else ""
     lang = (language or DEFAULT_LANGUAGE).strip()
-    options = _ON_IT.get(lang) or _ON_IT[DEFAULT_LANGUAGE] or _ON_IT["en"]
+    options = _pick(_ON_IT, lang)
     from hashlib import blake2b
 
     idx = int(blake2b((seed or "").encode(), digest_size=4).hexdigest(), 16) % len(options)
@@ -1244,7 +1257,7 @@ def stage_text(stage: str, *, language: str | None = None, **counts: int) -> str
     (#395). A count the sentence needs and was not given reads as "?", never as a KeyError inside
     a turn: a status is worth less than the answer it sits beside."""
     lang = (language or DEFAULT_LANGUAGE).strip()
-    words = (_STAGE.get(lang) or _STAGE.get(DEFAULT_LANGUAGE) or _STAGE["en"]).get(stage) \
+    words = _pick(_STAGE, lang).get(stage) \
         or _STAGE["en"].get(stage, "")
     if not words:
         return ""
@@ -1261,7 +1274,7 @@ def announcement(*, product: str, areas: list[str] | None = None,
                  readiness=None, requirements: int = 0) -> str:
     """First contact, for the people who own the product rather than the code."""
     lang = (language or DEFAULT_LANGUAGE).strip()
-    named, unnamed = _INTRO.get(lang, _INTRO["en"])
+    named, unnamed = _pick(_INTRO, lang)
     template = named if agent_name.strip() else unnamed
     intro = template.format(name=agent_name.strip(), product=product)
 
@@ -1276,7 +1289,7 @@ def _first_move(readiness, requirements: int, lang: str) -> str:
     Ordered by what costs something now: an idle factory beside ready work is losing capacity this
     hour; a backlog nobody can start is losing it next week; a product nobody wrote down costs on
     the day somebody argues about what was promised."""
-    options = _FIRST.get(lang, _FIRST["en"])
+    options = _pick(_FIRST, lang)
     if readiness is None:
         return options["document"] if not requirements else options["queue"]
     if readiness.ready:
@@ -1918,7 +1931,7 @@ def question_for(kind: str, language: str | None = None) -> str:
     """The client-language question for one askable finding. Falls back to the pt-BR catalogue and,
     for a kind with no entry, to a generic ask — never to the platform's own words."""
     lang = (language or DEFAULT_LANGUAGE).strip()
-    table = _ASK.get(lang) or _ASK.get(DEFAULT_LANGUAGE) or _ASK["en"]
+    table = _pick(_ASK, lang)
     return table.get(kind) or _pick(
         {"pt-BR": "pode me dar mais contexto sobre isso? Do jeito que está eu não consigo levar "
                   "adiante.",
@@ -2138,8 +2151,8 @@ def triage_report(report, *, language: str | None = None, agent_name: str = "",
     says when they are done" is a decision someone can make, while seven separate lines are a chore
     nobody starts."""
     lang = (language or DEFAULT_LANGUAGE).strip()
-    words = _FINDING.get(lang, _FINDING["en"])
-    with_findings, clean = _TRIAGE_HEAD.get(lang, _TRIAGE_HEAD["en"])
+    words = _pick(_FINDING, lang)
+    with_findings, clean = _pick(_TRIAGE_HEAD, lang)
     sig = f"{agent_name.strip()}: " if agent_name.strip() else ""
 
     if not report.observations:
@@ -2968,7 +2981,7 @@ _NOT_A_PROMISE = {
                "one.")},
     "observed": {
         "pt-BR": ("o {number} é o que eu li que o sistema já faz hoje, não algo que vocês pediram "
-                  "— construir a partir dele seria transformar o comportamento actual em "
+                  "— construir a partir dele seria transformar o comportamento atual em "
                   "promessa, defeitos inclusive. Se é isso que tem de valer, me digam e eu "
                   "registro primeiro."),
         "en": ("requirement {number} is what I read the system already does today, not something "
@@ -3235,7 +3248,7 @@ def situation(readiness, *, requirements: int = 0, previous_backlog: int | None 
     An idle factory beside ready work is stated first and in those terms, because it is the only
     line here that is losing money while it is read."""
     lang = (language or DEFAULT_LANGUAGE).strip()
-    w = _SITUATION.get(lang, _SITUATION["en"])
+    w = _pick(_SITUATION, lang)
     backlog = len(readiness.ready) + len(readiness.needs_refinement)
 
     if readiness.wasting_capacity:
@@ -3253,7 +3266,7 @@ def situation(readiness, *, requirements: int = 0, previous_backlog: int | None 
         out += w["refine"].format(n=len(readiness.needs_refinement),
                                   items=_listed(readiness.needs_refinement, language=language))
     if previous_backlog is not None and previous_backlog != backlog:
-        grew, shrank = _TREND_WORD.get(lang, _TREND_WORD["en"])
+        grew, shrank = _pick(_TREND_WORD, lang)
         delta = backlog - previous_backlog
         out += w["trend"].format(dir=grew if delta > 0 else shrank, n=abs(delta))
     out += w["corpus"].format(n=requirements) if requirements else w["corpus_none"]
@@ -3458,8 +3471,7 @@ _CONFIRM_LABELS = {
 
 
 def confirm_labels(*, language: str | None = None) -> tuple[str, str]:
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    return _CONFIRM_LABELS.get(lang) or _CONFIRM_LABELS[DEFAULT_LANGUAGE]
+    return _pick(_CONFIRM_LABELS, language)
 
 
 #: Added to a proposal posted WITH buttons. It exists because of a dependency I cannot verify from
@@ -4588,7 +4600,7 @@ def adjust_controls(*, left: int | None = None, passes: int | None = None,
                     language: str | None = None) -> dict[str, str]:
     """The words of the card's "send back for another pass" control on the product view, and the
     sentence under it saying how many passes are left, when the job said."""
-    words = dict(_pick(_ADJUST_CONTROLS, language))
+    words = _pick(_ADJUST_CONTROLS, language).copy()
     tail = words.pop("left")
     if left is not None and passes is not None:
         words["note"] += tail.format(left=left, of=passes)
@@ -4755,9 +4767,7 @@ def parked_note(*, who: str, language: str | None = None) -> str:
 
 def parked_controls(language: str | None = None) -> dict[str, str]:
     """The words of the product page's acts on a parked card (#482), `_pick`'s fallbacks."""
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    return dict(_PARKED_CONTROLS.get(lang) or _PARKED_CONTROLS.get(DEFAULT_LANGUAGE)
-                or _PARKED_CONTROLS["en"])
+    return _pick(_PARKED_CONTROLS, language).copy()
 
 
 # ── "that's it": the requester accepts the change they tried (#448 slice 3) ─────────────────────
@@ -4907,7 +4917,7 @@ def accept_change_done(*, ref: str, merging: bool = False, unmerged: bool = Fals
 
 def accept_change_controls(*, merges: bool = False, language: str | None = None) -> dict[str, str]:
     """The words of the card's "this is it" control on the product view."""
-    words = dict(_pick(_ACCEPT_CHANGE_CONTROLS, language))
+    words = _pick(_ACCEPT_CHANGE_CONTROLS, language).copy()
     tail = words.pop("merges")
     if merges:
         words["note"] += tail
