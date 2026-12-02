@@ -71,6 +71,11 @@ MUTATIONS = [
      "",
      T + "test_the_next_requirement_is_the_plans_next_unwritten_item"),
 
+    ("a plan that cannot be read leaves the module holding an earlier turn's block", ENGINE,
+     '        block = ""\n',
+     "        return\n",
+     T + "test_a_plan_that_cannot_be_read_hands_the_module_no_plan"),
+
     ("the module never keeps the plan it was handed", MODULE,
      '        self._plan_block = str(block or "")\n',
      '        self._plan_block = ""\n',

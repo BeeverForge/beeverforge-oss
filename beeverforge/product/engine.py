@@ -1044,7 +1044,8 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
 
 def _hand_the_plan(project, thread: str, module) -> None:
     """The plan the role laid out in this conversation, rendered, told to the module before its
-    answer (#485) — "" for none; a module without the verb is answered as it always was."""
+    answer (#485) — "" for none, and "" when the store can't be read, so a module never keeps
+    an earlier turn's block; a module without the verb is answered as it always was."""
     hand = getattr(module, "hand_the_plan", None)
     if not callable(hand):
         return
@@ -1055,7 +1056,7 @@ def _hand_the_plan(project, thread: str, module) -> None:
     except Exception:  # the plan is bookkeeping; the reply is the act
         log.info("[%s] could not read the conversation's plan", getattr(project, "name", "?"),
                  exc_info=True)
-        return
+        block = ""
     hand(block)
 
 

@@ -234,6 +234,24 @@ def test_the_turn_hands_the_plan_to_the_role_the_module_builds(monkeypatch):
     assert SEVEN[1] in prompt and "never say the plan is complete" in prompt, prompt
 
 
+def test_a_plan_that_cannot_be_read_hands_the_module_no_plan(monkeypatch):
+    """Review of #485: when the store can't be read, the module is told "no plan" rather than
+    left holding whatever block it was handed before — a reused module never answers from a
+    stale plan."""
+    from beeverforge.product import engine, plans
+
+    def unreadable(*_a, **_k):
+        raise OSError("the plan store cannot be read")
+
+    module = _World()
+    module.plans.append("a block from an earlier turn")
+    monkeypatch.setattr(plans, "current", unreadable)
+
+    engine._hand_the_plan(P, KEY, module)
+
+    assert module.plans[-1] == "", module.plans
+
+
 # ── the confirm executors move the item ────────────────────────────────────────────────────────
 
 class _Writer:
