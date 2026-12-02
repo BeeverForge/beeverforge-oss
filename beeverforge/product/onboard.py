@@ -342,9 +342,13 @@ def seed_context_repository(project, docs: str, *, sources: list[str]) -> tuple[
     env = gitcredential.forge_env(where)
     with tempfile.TemporaryDirectory() as tmp:
         def git(*args: str, cwd: str = tmp) -> None:
-            with gitowner.serving(args, where) as served:
-                subprocess.run(["git", "-C", cwd, *served], capture_output=True, text=True,
-                               check=True, timeout=60, env=env)
+            try:
+                with gitowner.serving(args, where) as served:
+                    subprocess.run(["git", "-C", cwd, *served], capture_output=True, text=True,
+                                   check=True, timeout=60, env=env)
+            except gitowner.Refused as exc:
+                raise ValueError(f"the context repository {docs} could not be written: "
+                                 f"{exc}") from exc
 
         try:
             with gitowner.upload_pack(where) as served:
