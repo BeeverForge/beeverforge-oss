@@ -420,10 +420,15 @@ mirrors whatever language the human just wrote in, regardless of this. It lives 
 in the manifest because it is about how the factory talks to *this project's humans* — the same
 axis as `channel`, not the code — and it reaches every human-facing role (tech-lead and
 product); the coding phases are untouched. `beeverforge project add --language <code>` sets it from the
-CLI too. The platform's fixed sentences (templates, card notices, confirmations, buttons) resolve
-the code by its variant: the exact code, then any spelling of it (`pt-br`, `pt_BR`), then the same
-base language — `pt`, `pt-PT` and `pt-BR` all read Portuguese, `pt-PT` its own wording where it
-exists — then English.
+CLI too. The code is resolved by its variant, the same way by everything that reads it: the
+platform's fixed sentences (the product role's and the tech lead's templates, card and impediment
+notices, confirmations, buttons), the card layouts and the dialect rule given to the model. In
+order: the code itself in any spelling (`pt-br`, `pt_BR`); its language's own entry; for a code
+that names no region, the product's variant — a bare `pt` is Brazilian Portuguese, whatever
+order a table is written in; then another region of the same language, so `pt-PT` reads its own
+wording where there is one and Brazilian Portuguese where there is not; then English. The
+dialect rule alone stops before "another region": a `pt-AO` product is told neither "write
+Brazilian" nor "write European". A model is told to write in `pt-BR` for a bare `pt`.
 
 **An unknown key here is IGNORED and reported by name**, not fatal — the opposite of the manifest,
 and for a concrete reason: this file is often gitignored and baked into a worker image, so nobody

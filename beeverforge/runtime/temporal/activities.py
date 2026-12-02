@@ -6653,10 +6653,10 @@ def _repointed_text(cards: list[str], requirement: int, *,
     debt also accumulates across rounds whose post was dropped — earns two sentences, not a list of
     numbers glued into a sentence written for one. Taking the requirement as an argument is what
     makes the plural unwritable rather than merely unwritten."""
-    from beeverforge.product.voice import DEFAULT_LANGUAGE
+    from beeverforge.product.voice import _pick
 
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    table = _ORPHANS_REPOINTED.get(lang) or _ORPHANS_REPOINTED[DEFAULT_LANGUAGE]
+    # the client's phrasebook resolves the code by its variant (#491): `pt` read this in English
+    table = _pick(_ORPHANS_REPOINTED, language)
     # SORTED AS REFS AND RENDERED AS THE PROVIDER WRITES THEM (C-05). `sorted` on strings puts
     # "#10" before "#9", and `f"#{c}"` turns a Jira `CONT-412` into `#CONT-412` — punctuation
     # nobody on that board uses and a ref a reader cannot paste back.

@@ -26,9 +26,9 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Collection
 
 from beeverforge.contracts.refs import canonical_ref, ref_label
+from beeverforge.language import variant
 
 log = logging.getLogger("beeverforge.product.voice")
 
@@ -198,9 +198,14 @@ def language_rules(language: str | None, *, replying: bool = False) -> str:
     role says first and its replies to whoever writes in the project's language. Without it the
     dialect rule was the whole rule, and an English question on a pt-BR project was answered in
     Portuguese. A document written in a NAMED language (a card, #429) is not a reply, and keeps
-    the dialect rule alone."""
-    lang = (language or DEFAULT_LANGUAGE).strip()
-    rule = LANGUAGE_RULES.get(lang, "")
+    the dialect rule alone.
+
+    THE CODE IS RESOLVED BY ITS VARIANT (#491): `pt`, `pt-br` and `pt_BR` get the Brazilian rule.
+    An exact key gave them none, so the templates of a `pt` product were Brazilian and the model's
+    own sentences beside them were whatever dialect it inferred. A region with no rule of its own
+    (`pt-AO`) gets its language's rule or none, never another region's."""
+    rule = LANGUAGE_RULES.get(variant.serving(LANGUAGE_RULES, language or DEFAULT_LANGUAGE,
+                                              another_region=False), "")
     if not replying:
         return rule
     from beeverforge.adapters.agent.roles import REPLY_CLAUSE
@@ -602,31 +607,12 @@ def _pick[V](catalogue: dict[str, V], language: str | None) -> V:
 
     THE CODE IS RESOLVED BY ITS VARIANT (#491). A product language is a code a person types, and
     an exact-key match read `pt`, `pt-br` or `pt-PT` as a language nobody translated for: a
-    Portuguese conversation was answered "Requirement 1 became 2 tasks". The order: the exact key;
-    the same key in any case and with `_` or `-`; the base language (a bare `pt` key, else the
-    first key in catalogue order that shares the base); then the default, then English."""
-    found = catalogue.get(_variant_key(catalogue.keys(), (language or DEFAULT_LANGUAGE).strip()))
+    Portuguese conversation was answered "Requirement 1 became 2 tasks". The order is
+    `language.variant.serving`'s: the code's own key however it is spelled, its language's bare
+    key, the product's variant for a bare code (`pt` is `pt-BR`), another region of the same
+    language; then the default, then English."""
+    found = catalogue.get(variant.serving(catalogue, language or DEFAULT_LANGUAGE))
     return found or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
-
-
-def _code_spelled(code: str) -> str:
-    """A language code as `_pick` compares it: trimmed, `_` read as `-`, in any case (#491)."""
-    return code.strip().replace("_", "-").casefold()
-
-
-def _variant_key(keys: Collection[str], language: str) -> str:
-    """The catalogue key that serves `language` (#491): the exact key, else the same key spelled
-    another way, else a bare base key (`pt`), else the first key in catalogue order sharing the
-    base. "" when the catalogue has nothing for the language."""
-    if language in keys:
-        return language
-    wanted = _code_spelled(language)
-    base = wanted.split("-")[0]
-    spelled: dict[str, str] = {}
-    for k in keys:
-        spelled.setdefault(_code_spelled(k), k)
-    found = spelled.get(wanted) or spelled.get(base)
-    return found or next((k for k in keys if _code_spelled(k).split("-")[0] == base), "")
 
 
 def column_said(named: str, key: str) -> str:
@@ -2995,7 +2981,7 @@ _NOT_A_PROMISE = {
                "one.")},
     "observed": {
         "pt-BR": ("o {number} é o que eu li que o sistema já faz hoje, não algo que vocês pediram "
-                  "— construir a partir dele seria transformar o comportamento actual em "
+                  "— construir a partir dele seria transformar o comportamento atual em "
                   "promessa, defeitos inclusive. Se é isso que tem de valer, me digam e eu "
                   "registro primeiro."),
         "en": ("requirement {number} is what I read the system already does today, not something "
