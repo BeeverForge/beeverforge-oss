@@ -333,6 +333,50 @@ _SEARCH_RE = re.compile(r"\[\[BUSCA:\s*(?P<query>(?:(?!\]\])[^\n]){2,})\]\]")
 SEARCH_ROUNDS = 2
 SEARCHES_PER_ROUND = 3
 
+#: THE PLAN THE ROLE LAYS OUT (#485): `[[PLANO: <item> | <item> | …]]`, the requirements it says
+#: it will write in this conversation, in order. The engine records it (`product/plans.py`) and
+#: hands it back every turn, so "the next requirement" is the plan's next unwritten item and not
+#: the next one on record. It stages nothing, so it is not in `STAGING_MARKERS`. Anchored on
+#: `[[PLANO:` exactly, so `[[ITEM_DO_PLANO: n]]` is never read as a plan.
+PLAN_MARKER = "[[PLANO"
+_PLAN_RE = re.compile(r"\[\[PLANO:\s*(?P<items>(?:(?!\]\])(?:[^\n]|\n(?!\s*\n)))+)\]\]")
+#: …and which item of it a `[[PEDIDO]]` writes: `[[ITEM_DO_PLANO: n]]` beside the request. Read
+#: onto the staged draft, and the item is marked written only when the draft really is.
+PLAN_ITEM_MARKER = "[[ITEM_DO_PLANO"
+_PLAN_ITEM_RE = re.compile(r"\[\[ITEM_DO_PLANO:\s*(?P<position>\d{1,3})\s*\]\]")
+
+#: HOW THE ROLE IS TOLD TO KEEP ITS PLAN (#485), in the answer's instruction.
+PLAN_RULE = (
+    "IF YOU LAY OUT A PLAN of requirements to write in this conversation — or change the one you "
+    "laid out — end your reply with [[PLANO: <item> | <item> | …]] on its own line, one short "
+    "title per requirement, in the order you will write them. Never write it to restate the plan "
+    "already recorded. When there is a recorded plan, \"the next requirement\" means its next "
+    "item still to write, never the next requirement on record: draft that item with the request "
+    "marker and [[ITEM_DO_PLANO: n]] on its own line, n the item's number in the plan.")
+
+
+def _plan_items(found: re.Match[str] | None) -> list[str]:
+    """The items of a `[[PLANO: …]]`, in order, their numbering cut — [] for no plan."""
+    from beeverforge.product.plans import clean_title
+
+    if found is None:
+        return []
+    return [item for item in (clean_title(part) for part in found.group("items").split("|"))
+            if item]
+
+
+
+def _plan_item(text: str) -> int | None:
+    """The item of the recorded plan a `[[ITEM_DO_PLANO: n]]` names — None when there is none."""
+    found = _PLAN_ITEM_RE.search(text)
+    return int(found.group("position")) if found else None
+
+
+def _plan_lines(plan: str) -> list[str]:
+    """The plan block, as lines of the role's agency section — none for no plan."""
+    return ["", plan] if plan else []
+
+
 #: PARSE NARROWLY, STRIP BROADLY. Whatever we failed to understand must still never reach a person:
 #: a marker with an unexpected shape, a typo, a new one somebody adds later.
 #:
@@ -611,6 +655,12 @@ class ProductAnswer(BaseModel):
     baseline: object | None = None
     #: the requirement the role believes is violated — None when it could not name one
     violates: int | None = None
+    #: THE PLAN IT LAID OUT in this reply (see PLAN_MARKER, #485) — its items in order; empty when
+    #: the reply laid out none
+    plan: list[str] = Field(default_factory=list)
+    #: which item of the recorded plan the reply's request writes (see PLAN_ITEM_MARKER) — None
+    #: when it named none
+    plan_item: int | None = None
     raw: str = ""
     #: the harness that produced `raw` (`AgentRunResult.harness`) — what its stream is read as
     #: when the module asks which files the turn opened (#268 slice 3, the gap signal)
@@ -809,6 +859,9 @@ def read_answer(text: str, *, raw: str = "", harness: str = "") -> ProductAnswer
     # helper NOT to use here); a card said twice keeps its first place — and each one AS THE
     # TRACKER SPELLS IT (#515): `DAR-7` on Jira, `acme/web#1` across repositories
     order = refs_written(ordered.group("numbers")) if ordered else []
+    # THE PLAN AND ITS ITEM (#485), read before the net below would strip them as unknown
+    plan, plan_item = _plan_items(_PLAN_RE.search(text)), _plan_item(text)
+    text = _PLAN_ITEM_RE.sub("", _PLAN_RE.sub("", text)).rstrip()
     # the markers are plumbing between the role and the channel — never let them reach a person
     text = text.replace(QUEUE_MARKER, "").rstrip()
     text = _ADJUST_RE.sub("", text).rstrip()
@@ -878,6 +931,7 @@ def read_answer(text: str, *, raw: str = "", harness: str = "") -> ProductAnswer
                                        if ticket else ""),
                          is_reorder=bool(order), order=order,
                          is_misuse=teach is not None, reading=reading,
+                         plan=plan, plan_item=plan_item,
                          error="" if text or act else "the harness returned nothing")
 
 
@@ -1122,7 +1176,7 @@ class ProductRole:
             "asked a question, or were "
             "discussing something already decided, do not add it. The marker is how a conversation "
             "turns into a written requirement, so a missing one loses the request and a spurious "
-            "one asks somebody to confirm a requirement they never made.\n\n"
+            f"one asks somebody to confirm a requirement they never made.\n\n{PLAN_RULE}\n\n"
             "IF THEY TRIED A CHANGE THAT IS WAITING ON THEM — a card whose change is built and "
             "waits for a person to look at it before it goes into the product, its preview or "
             "the change itself — and they say what is STILL WRONG with it, or what they want "
@@ -1948,6 +2002,10 @@ class ProductRole:
     #: `None` when they could not be read, and the board section says so; `NOT_ASKED` when nobody
     #: asked, and nothing is said.
     parked: dict[str, Parked | str] | None | _NotAsked = NOT_ASKED
+    #: The plan the role laid out in this conversation, rendered (`plans.block`, #485) — its items
+    #: and their states, the next unwritten one and how many remain — set by the module
+    #: (`ProductModule._role`); "" when it laid out none.
+    plan: str = ""
     #: The register a parked card is said in (`parked.register_of`, ADR-0052 D10) — a client's,
     #: the default, unless the module says the turn is an admin's or an engineer's in private.
     parked_register: str = CLIENT_REGISTER
@@ -1994,7 +2052,9 @@ class ProductRole:
                       "Continue this intake: ask only what is still missing, and when you have "
                       "enough, read it with the marker it deserves — do not start over, and do "
                       "not ask again what they already answered above."]
-        return lines
+        # THE PLAN IS STATE TOO (#485): "the next requirement" read off the corpus answered "plan
+        # complete" with six of seven items unwritten
+        return lines + _plan_lines(self.plan)
 
     def _facts_section(self, *, board_in_prompt: bool = True) -> list[str]:
         """The facts as FILES — the board whole, the open loops, the decisions register (#33).

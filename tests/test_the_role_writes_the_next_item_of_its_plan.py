@@ -1,0 +1,289 @@
+"""The role writes the next requirement of the plan it laid out, and does not call an unfinished
+plan complete (#485).
+
+The role was asked to plan an increment and then go through it requirement by requirement. It
+listed seven requirements to write; after the first was agreed, broken down and queued, it was
+told to "go on to the next requirement" and answered "There's no next requirement: requirement 1
+is the only one on record. Plan complete." The plan lived only as prose in the transcript, so
+"the next requirement" was read off the corpus. The plan is now a durable object per
+conversation (`product/plans.py`): its items in order, each with its state, read back from the
+project's memory directory by any process. The role is handed it every turn of that
+conversation, with the next unwritten item and how many remain, and the item states move only
+when a requirement is really written, agreed or broken down.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+import beeverforge.product.channel as pc
+from beeverforge.product import case
+from tests.test_confirmation_by_click import ADMIN, KEY, _project
+from tests.the_chat_turn import chat_turn
+
+SEVEN = ["Cadastro de clientes", "Emissão de boletos", "Conciliação bancária",
+         "Relatório mensal", "Alertas de vencimento", "Exportar CSV", "Painel do contador"]
+P = SimpleNamespace(name="acme", language="en")
+
+
+@pytest.fixture(autouse=True)
+def _clean(monkeypatch, tmp_path):
+    """Every plan of this file is written under `tmp_path`: the store lives in the project's memory
+    directory, and a plan another run left there would be this run's plan."""
+    monkeypatch.setattr("beeverforge.paths.project_memory_dir",
+                        lambda project: tmp_path / "memory" / str(getattr(project, "name", "")))
+    pc._PENDING.clear()
+    case._reset_for_tests()
+    yield
+    pc._PENDING.clear()
+    case._reset_for_tests()
+
+
+def _seven_with_the_first_written(project=P, conversation=KEY):
+    from beeverforge.product import plans
+
+    plans.record(project, conversation, SEVEN, by=ADMIN)
+    plans.mark_written(project, conversation, 1, 1)
+    return plans.current(project, conversation)
+
+
+# ── the durable record ──────────────────────────────────────────────────────────────────────────
+
+def test_a_plan_survives_a_new_process(tmp_path):
+    from beeverforge.product import plans
+
+    _seven_with_the_first_written()
+    home = tmp_path / "memory" / "acme"
+    assert (home / plans.PLANS_FILE).is_file()
+
+    script = (
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "from types import SimpleNamespace\n"
+        "import beeverforge.paths\n"
+        f"beeverforge.paths.project_memory_dir = lambda project: Path({str(home)!r})\n"
+        "from beeverforge.product import plans\n"
+        f"plan = plans.current(SimpleNamespace(name='acme'), {KEY!r})\n"
+        "print(json.dumps([[i.position, i.title, i.state, i.requirement] for i in plan.items]))\n")
+    ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True,
+                         check=False)
+    assert ran.returncode == 0, ran.stderr
+    items = json.loads(ran.stdout.strip().splitlines()[-1])
+
+    assert [title for _pos, title, _state, _req in items] == SEVEN
+    assert [pos for pos, *_rest in items] == list(range(1, 8))
+    assert items[0][2:] == [plans.WRITTEN, 1]
+    assert all(state == plans.TO_WRITE and req is None for _p, _t, state, req in items[1:])
+
+
+def test_restating_the_plan_keeps_its_states_and_states_only_advance():
+    from beeverforge.product import plans
+
+    _seven_with_the_first_written()
+    restated = ["  cadastro   DE clientes ", *SEVEN[1:]]
+    plans.record(P, KEY, restated, by=ADMIN)
+    plan = plans.current(P, KEY)
+    assert plan.items[0].state == plans.WRITTEN and plan.items[0].requirement == 1
+
+    plans.advance_requirement(P, 1, plans.AGREED)
+    assert plans.current(P, KEY).items[0].state == plans.AGREED
+    plans.advance_requirement(P, 1, plans.BROKEN_DOWN)
+    assert plans.current(P, KEY).items[0].state == plans.BROKEN_DOWN
+    plans.advance_requirement(P, 1, plans.AGREED)
+    assert plans.current(P, KEY).items[0].state == plans.BROKEN_DOWN, "a state moved back"
+    assert all(i.state == plans.TO_WRITE for i in plans.current(P, KEY).items[1:])
+
+
+# ── the next requirement is the plan's next unwritten item ─────────────────────────────────────
+
+class _World:
+    """The module of a turn, at its boundary: what the role was handed is recorded, and the role's
+    answer is whatever the test says."""
+
+    def __init__(self, reply=None):
+        self.plans: list[str] = []
+        self.reply = reply or {}
+
+    def hand_the_plan(self, block):
+        self.plans.append(block)
+
+    def settle_acceptance(self, text):
+        return None
+
+    def close_decisions_answered(self, *, channel=""):
+        return 0
+
+    def confirmed(self, reply, *, proposal):
+        return "neither"
+
+    def context(self):
+        return SimpleNamespace(available=True, reason="")
+
+    def answer(self, question, **_kw):
+        base = dict(ok=True, text="Certo.", is_defect=False, is_ticket=False, is_reorder=False,
+                    is_request=False, gesture="", decisions=[], order=[], violates=None)
+        base.update(self.reply)
+        return SimpleNamespace(**base)
+
+
+def test_the_next_requirement_is_the_plans_next_unwritten_item():
+    from beeverforge.product import plans
+
+    plan = _seven_with_the_first_written(_project(), KEY)
+    assert plans.next_unwritten(plan).position == 2
+
+    world = _World()
+    chat_turn(_project(), text="vamos para o próximo requisito", user=ADMIN, thread=KEY,
+              module=world)
+
+    (block,) = world.plans
+    assert "item 2" in block and SEVEN[1] in block, block
+    assert "NOT the next requirement already on record" in block, block
+    assert "written as REQ-0001" in block, block
+
+
+def test_the_plan_the_role_lays_out_is_recorded_from_its_marker():
+    from beeverforge.product import plans
+    from beeverforge.product.role import read_answer
+
+    laid = read_answer("Aqui está o plano.\n[[PLANO: 1. Cadastro | 2. Boletos | Conciliação]]")
+    assert laid.plan == ["Cadastro", "Boletos", "Conciliação"]
+    assert "PLANO" not in laid.text and laid.text == "Aqui está o plano."
+    item = read_answer("Escrevo o segundo.\n[[PEDIDO]]\n[[ITEM_DO_PLANO: 2]]")
+    assert item.plan_item == 2 and item.plan == [] and item.is_request
+    assert "ITEM_DO_PLANO" not in item.text
+
+    world = _World(reply={"plan": SEVEN})
+    chat_turn(_project(), text="planeja o incremento", user=ADMIN, thread=KEY, module=world)
+    plan = plans.current(_project(), KEY)
+    assert plan is not None and [i.title for i in plan.items] == SEVEN
+    assert all(i.state == plans.TO_WRITE for i in plan.items)
+
+
+# ── the role's context: how many remain, and never "complete" while any does ───────────────────
+
+def test_the_roles_context_says_how_many_remain_and_never_complete():
+    from beeverforge.product import plans
+    from beeverforge.product.module import ProductModule
+    from beeverforge.product.role import ProductRole
+
+    plan = _seven_with_the_first_written()
+    role = ProductRole(None)
+    role.plan = plans.block(plan)
+    prompt = role._prompt("x", "y", audience="client")
+    assert "6 of 7 items still to write" in prompt, prompt
+    assert "never say the plan is complete" in prompt
+    assert SEVEN[1] in prompt
+    assert "fully written" not in prompt
+    assert plans.remaining(plan) == 6
+
+    for position in range(2, 8):
+        plans.mark_written(P, KEY, position, position)
+    done = plans.block(plans.current(P, KEY))
+    assert "fully written" in done and "still to write" not in done, done
+
+    # …and the module keeps what the engine told it, for the role it builds
+    module = ProductModule(SimpleNamespace(name="acme"))
+    assert module._plan_block == ""
+    module.hand_the_plan("THE PLAN BLOCK")
+    assert module._plan_block == "THE PLAN BLOCK"
+    import inspect
+    assert 'role.plan = getattr(self, "_plan_block", "")' in inspect.getsource(ProductModule._role)
+
+
+# ── the confirm executors move the item ────────────────────────────────────────────────────────
+
+class _Writer:
+    def __init__(self, number=2):
+        self.number = number
+
+    def propose(self, answer, *, actor, asked_by="", date="", source="", **_):
+        return SimpleNamespace(ok=True, number=self.number, url="", merged=False, detail="")
+
+    def accept(self, number, *, actor):
+        return SimpleNamespace(ok=True, existed=False, nothing_to_build=False, detail="")
+
+
+def _draft_entry(position):
+    return {"kind": "draft", "answer": SimpleNamespace(draft=SimpleNamespace(title=SEVEN[1])),
+            "asked_by": ADMIN, "conversation": KEY, "plan_item": position,
+            "plan_conversation": KEY}
+
+
+def test_a_yes_on_the_plans_draft_marks_its_item_written_and_says_what_is_next():
+    from beeverforge.product import plans
+    from beeverforge.product.confirm import _confirm_draft
+
+    _seven_with_the_first_written()
+    said = _confirm_draft(P, _draft_entry(2), module=_Writer(2), user=ADMIN, lang="en")
+
+    item = plans.current(P, KEY).items[1]
+    assert item.state == plans.WRITTEN and item.requirement == 2
+    assert SEVEN[2] in said and "5 of 7" in said, said
+
+
+def test_offer_draft_links_only_an_item_still_to_write():
+    from beeverforge.product.engine import offer_draft
+    from beeverforge.product.role import RequirementDraft
+
+    _seven_with_the_first_written()
+
+    class _Drafter:
+        def draft(self, request, *, asked_by=""):
+            return SimpleNamespace(ok=True, draft=RequirementDraft(
+                title="Emissão de boletos", must_be_true=["o boleto sai em PDF"]))
+
+        def context(self):
+            raise RuntimeError("no corpus here")
+
+    offer_draft(P, request="o próximo", user=ADMIN, thread=KEY, module=_Drafter(),
+                plan_item=1)
+    written = pc.pending_for(KEY, project=P)
+    assert written is not None and "plan_item" not in written, "a written item was linked again"
+    pc._PENDING.clear()
+    offer_draft(P, request="o próximo", user=ADMIN, thread=KEY, module=_Drafter(),
+                plan_item=2)
+    entry = pc.pending_for(KEY, project=P)
+    assert entry["plan_item"] == 2 and entry["plan_conversation"] == KEY
+
+
+def test_agreeing_and_breaking_down_advance_the_item(monkeypatch):
+    from beeverforge.product import breaking, plans
+    from beeverforge.product.confirm import _confirm_accept, _confirm_breakdown
+
+    _seven_with_the_first_written()
+    monkeypatch.setattr(breaking, "start_now", lambda *_a, **_k: breaking.WAITS)
+    _confirm_accept(P, {"number": 1, "conversation": KEY}, module=_Writer(), user=ADMIN,
+                    lang="en")
+    assert plans.current(P, KEY).items[0].state == plans.AGREED, "a waiting breakdown moved it"
+
+    monkeypatch.setattr(breaking, "start_now", lambda *_a, **_k: breaking.RUNNING)
+    _confirm_breakdown(P, {"number": 1, "conversation": KEY}, module=_Writer(), user=ADMIN,
+                       lang="en")
+    assert plans.current(P, KEY).items[0].state == plans.BROKEN_DOWN
+
+    plans.mark_written(P, KEY, 2, 2)
+    _confirm_accept(P, {"number": 2, "conversation": KEY}, module=_Writer(), user=ADMIN,
+                    lang="en")
+    assert plans.current(P, KEY).items[1].state == plans.BROKEN_DOWN, (
+        "the acceptance's own breakdown did not move the item")
+
+
+# ── the engine's sentence about the plan ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("language", ["pt-BR", "en"])
+def test_plan_progress_says_done_only_when_nothing_remains(language):
+    from beeverforge.product.voice import plan_progress
+
+    going = plan_progress(next_position=3, next_title=SEVEN[2], remaining=5, total=7,
+                          language=language)
+    done = plan_progress(remaining=0, total=7, language=language)
+    assert SEVEN[2] in going and "5" in going and "7" in going, going
+    assert going != done
+    assert SEVEN[2] not in done and "7" in done, done
+    finished = {"pt-BR": "Todos os", "en": "Every item"}[language]
+    assert finished in done and finished not in going

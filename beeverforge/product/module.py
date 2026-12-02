@@ -1660,6 +1660,11 @@ def awaiting_of(requirement) -> str:
 class ProductModule:
     """One project's product module: the corpus it reasons over, and the actions it may take."""
 
+    #: THE PLAN THE ROLE LAID OUT IN THIS TURN'S CONVERSATION, rendered (#485): told by the engine
+    #: to `answer`, handed to the role `_role` builds; "" for none — a class default, so a module
+    #: built without `__init__` builds its role as before
+    _plan_block: str = ""
+
     def __init__(self, project, *, token: str | None = None, context: ProductContext | None = None,
                  agent=None, tracker=None, board=None, via: str = "api",
                  card_judge=None) -> None:
@@ -1951,6 +1956,8 @@ class ProductModule:
         # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
         # progress"
         _hand_the_role_its_parked(role, self, register=getattr(self, "_parked_register", ""))
+        # THE PLAN IT LAID OUT IN THIS CONVERSATION (#485), as the engine told it
+        role.plan = getattr(self, "_plan_block", "")
         return role
 
     def _search_for_the_role(self, queries: list[str], round_: int) -> str:
@@ -2548,6 +2555,12 @@ class ProductModule:
         return _with_facts(out, facts, root, knowledge=knowledge)
 
     # ---- reading ----------------------------------------------------------------------------
+
+    def hand_the_plan(self, block: str) -> None:
+        """The plan the role laid out in the conversation this turn answers in, rendered
+        (`plans.block`, #485) — told by the engine before the answer, and handed to the role
+        `_role` builds, so "the next requirement" is the plan's next unwritten item."""
+        self._plan_block = str(block or "")
 
     def answering_in(self, conversation: str) -> None:
         """The KEY of the conversation this module's turn answers in (#267 slice 3) — so the

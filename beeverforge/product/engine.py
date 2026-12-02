@@ -1042,6 +1042,38 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
     return said, before
 
 
+def _hand_the_plan(project, thread: str, module) -> None:
+    """The plan the role laid out in this conversation, rendered, told to the module before its
+    answer (#485) — "" for none; a module without the verb is answered as it always was."""
+    hand = getattr(module, "hand_the_plan", None)
+    if not callable(hand):
+        return
+    from beeverforge.product import plans
+
+    try:
+        block = plans.block(plans.current(project, thread))
+    except Exception:  # the plan is bookkeeping; the reply is the act
+        log.info("[%s] could not read the conversation's plan", getattr(project, "name", "?"),
+                 exc_info=True)
+        return
+    hand(block)
+
+
+def _record_the_plan(project, thread: str, user: str, answer) -> None:
+    """The plan the role laid out in this reply, recorded for its conversation (#485) — never at
+    the reply's cost."""
+    laid_out = getattr(answer, "plan", None)
+    if not laid_out:
+        return
+    from beeverforge.product import plans
+
+    try:
+        plans.record(project, thread, list(laid_out), by=user)
+    except Exception:  # the plan is bookkeeping; the reply is the act
+        log.warning("[%s] could not record the plan the role laid out",
+                    getattr(project, "name", "?"), exc_info=True)
+
+
 def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
     """The role's answer to the message — a `ProductAnswer`, or the sentence to say instead when
     the product cannot be read or the model could not answer.
@@ -1103,6 +1135,7 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
     answering_in = getattr(module, "answering_in", None)
     if callable(answering_in):
         answering_in(thread)
+    _hand_the_plan(project, thread, module)
     ex.progress("answering")
     answer = module.answer(text, conversation=said,
                            pending=_proposal_summary(waiting) if waiting else "",
@@ -1122,6 +1155,8 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
         _case.note_turn(project, thread, user, text, answer, message_id=ex.message.id)
     except Exception:  # noqa: BLE001 — the case is bookkeeping; the reply is the act
         log.info("[%s] could not note the intake turn", project.name, exc_info=True)
+
+    _record_the_plan(project, thread, user, answer)
 
     # WHAT SHE ASKED A HUMAN FOR BECOMES A TRACKED LOOP. The product owner's second real
     # conversation ended with three decisions requested and NOTHING recorded: loops were only ever
@@ -1670,7 +1705,7 @@ def staging(ex: Exchange, answer) -> Reply | str | None:
         user = ex.user
         offered = offer_draft(ex.project, request=ex.text, user=user, thread=ex.thread,
                               key=ex.key, module=ex.module, on_it=ex.on_it, channel=ex.channel,
-                              seen=ex.seen,
+                              seen=ex.seen, plan_item=getattr(answer, "plan_item", None),
                               preamble=f"{answer.text}\n\n" if answer.text else "",
                               asked_by=user or "", source=ex.source or "",
                               conversation=ex.conversation, reply=answer.text or "",
@@ -1748,7 +1783,7 @@ def offer(project, key: str, text: str) -> Reply | str:
 
 
 def offer_draft(project, *, request: str, user: str, thread: str, module,
-                asked_by: str = "", date: str = "", source: str = "", on_it=None,
+                asked_by: str = "", plan_item: int | None = None, source: str = "", on_it=None,
                 preamble: str = "", channel: str = "",
                 seen: int | None = None, key: str = "", conversation: str = "",
                 reply: str = "", replacing: str = "") -> Reply | str | None:
@@ -1769,7 +1804,12 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
     conversation as the role read it, the role's reply that proposed the draft, and the draft it
     replaces — still waiting for the person's yes, or just taken off the table by their "no". The
     request alone is the conversation's last message, and an adjustment drafted from it alone
-    drops everything the adjustment did not repeat."""
+    drops everything the adjustment did not repeat.
+
+    `plan_item` is the item of the conversation's plan the role said this draft writes (#485):
+    kept on the staged draft only while that item is still to write, so its yes marks it
+    written."""
+    linked = _plan_link(project, thread, plan_item)
     thread = key or thread
     lang = getattr(project, "language", None)
     if on_it:
@@ -1800,11 +1840,11 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
         log.info("BEEVERFORGE_PRODUCT_DRAFT_ASKS_FIRST project=%s questions=%d",
                  getattr(project, "name", "?"), len(first))
         return preamble + asked_first(questions=_not_yet_asked(first, preamble), language=lang)
-    replaced = remember(thread, {"answer": answer, "asked_by": asked_by or user, "date": date,
+    replaced = remember(thread, {"answer": answer, "asked_by": asked_by or user, "date": "",
                                  "source": source, "kind": "draft", "channel": channel,
                                  "seq": seen,
-                                 "number": _next_number(module)}, lang=lang, project=project,
-                        person=user)
+                                 "number": _next_number(module), **linked}, lang=lang,
+                        project=project, person=user)
     # THE REASONING GOES ABOVE THE BUTTONS, IN THE SAME MESSAGE. Returned separately it was posted
     # separately — and after the block it justifies, so the person read "confirm this?" before the
     # argument for it. Worse, concatenating an already-posted proposal into an f-string produced a
@@ -1817,6 +1857,26 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
         title=draft.title, must_be_true=draft.must_be_true,
         conflicts=[(c.kind, _conflict_line(c, lang)) for c in draft.conflicts], language=lang)
         + still_open(questions=list(draft.questions or []), language=lang))
+
+
+def _plan_link(project, conversation: str, position: int | None) -> dict:
+    """What links a staged draft to item `position` of the conversation's plan (#485) — `{}` for
+    no item, or one that is not still to write: never linked by guess, the item then stays next."""
+    if position is None:
+        return {}
+    from beeverforge.product import plans
+
+    try:
+        open_item = plans.is_to_write(plans.current(project, conversation), position)
+    except Exception:  # the plan is bookkeeping; the draft is the act
+        log.info("could not read the plan the draft names", exc_info=True)
+        return {}
+    if not open_item:
+        log.info("BEEVERFORGE_PRODUCT_PLAN_ITEM_NOT_LINKED project=%s item=%s — not an item of "
+                 "this conversation's plan still to write", getattr(project, "name", "?"),
+                 position)
+        return {}
+    return {"plan_item": int(position), "plan_conversation": conversation}
 
 
 def _conflict_line(conflict, lang=None) -> str:

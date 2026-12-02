@@ -485,6 +485,48 @@ def _answer_written(project, module, *, where, user: str, channel: str) -> None:
                     getattr(project, "name", "?"), exc_info=True)
 
 
+def _plan_moved(project, move) -> None:
+    """The conversation's plan moved on by a write that happened (#485) — `move()` CALLED INSIDE
+    the guard, like `_answer_written`: a plan that cannot be written never costs the write."""
+    try:
+        move()
+    except Exception:  # the write is done; this is its record in the plan
+        log.warning("[%s] could not move the plan on after a write",
+                    getattr(project, "name", "?"), exc_info=True)
+
+
+def _requirement_moved(project, number, state: str) -> None:
+    """Every plan item written as REQ-`number`, moved forward to `state` (#485)."""
+    from beeverforge.product import plans
+
+    _plan_moved(project, lambda: plans.advance_requirement(project, int(number), state))
+
+
+def _plan_written(project, entry: dict, number, lang) -> str:
+    """The plan item a draft wrote, marked written as REQ-`number`, and the sentence about where
+    the plan stands now (#485) — "" for a draft that wrote no item of a plan."""
+    from beeverforge.product import plans
+    from beeverforge.product.voice import plan_progress
+
+    position, conversation = entry.get("plan_item"), entry.get("plan_conversation")
+    if not position or not conversation or not number:
+        return ""
+    said: list[str] = []
+
+    def move() -> None:
+        plans.mark_written(project, conversation, int(position), int(number))
+        plan = plans.current(project, conversation)
+        following = plans.next_unwritten(plan)
+        said.append(plan_progress(
+            next_position=following.position if following else 0,
+            next_title=following.title if following else "",
+            remaining=plans.remaining(plan), total=len(plan.items) if plan else 0,
+            language=lang))
+
+    _plan_moved(project, move)
+    return "\n\n" + said[0] if said else ""
+
+
 def _requirement_title(module, number) -> str:
     """The title of requirement `number` as the module reads it, or "" — which answers no decision:
     a written answer that cannot be tied to a question is not shown as one's answer."""
@@ -515,6 +557,9 @@ def _confirm_accept(project, entry, *, module, user, lang) -> str:
                     agent_name=getattr(cfg, "agent_name", "") or "")
     if result.existed:
         return head     # nothing was agreed just now, so there is nothing new to break down
+    from beeverforge.product.plans import AGREED
+
+    _requirement_moved(project, entry["number"], AGREED)
     # THE SECOND YES WAS GIVEN ON THE CARD (ADR-0047 §3): the acceptance is written on it, in the
     # requester's name. A card exists for every requirement the conversation wrote since then;
     # an acceptance reaching here with none — the panel's, the CLI's, an older requirement — still
@@ -693,6 +738,9 @@ def _confirm_breakdown(project, entry, *, module, user, lang) -> str:
         from beeverforge.product.voice import breakdown_waits_for_code
 
         return breakdown_waits_for_code(number=number, language=lang)
+    from beeverforge.product.plans import BROKEN_DOWN
+
+    _requirement_moved(project, number, BROKEN_DOWN)
     return breakdown_begun(number=number, running=how == breaking.RUNNING, language=lang)
 
 
@@ -745,6 +793,8 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
                       # one that does.
                       number=number,
                       language=lang)
+    # WHERE THE PLAN STANDS (#485), on the write that happened — merged or not, it is written
+    said += _plan_written(project, entry, number, lang)
     if not getattr(result, "merged", False):
         # not in the base yet — no card can cite what the role cannot read. The default is the
         # field's own (`WriteResult.merged = False`): a result that cannot say it landed did not.
@@ -1049,6 +1099,9 @@ def _also_broke_it_down(number: int, user: str, head: str, lang, project, *,
         from beeverforge.product.voice import breakdown_waits_for_code
 
         return head + "\n\n" + breakdown_waits_for_code(number=number, language=lang)
+    from beeverforge.product.plans import BROKEN_DOWN
+
+    _requirement_moved(project, number, BROKEN_DOWN)
     return head + "\n\n" + breakdown_begun(number=number, running=how == breaking.RUNNING,
                                            language=lang)
 
