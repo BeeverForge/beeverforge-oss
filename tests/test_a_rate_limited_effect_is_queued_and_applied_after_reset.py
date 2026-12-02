@@ -732,8 +732,9 @@ def test_every_comment_the_worker_posts_goes_through_the_queue():
     from pathlib import Path
 
     from beeverforge.runtime.temporal import activities
+    from tests.the_tree_read_once import parsed
 
-    tree = ast.parse(Path(activities.__file__).read_text())
+    tree = parsed(Path(activities.__file__))
     bare = []
     for fn in ast.walk(tree):
         if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
