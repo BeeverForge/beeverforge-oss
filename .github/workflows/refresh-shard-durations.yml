@@ -9,10 +9,10 @@
 # command to the one the builder documents, and its reports to the ones ci.yml's unit jobs write.
 #
 # LEAST PRIVILEGE. The job that runs the tree's code reads only: the repository, and the actions
-# artifacts of the CI run it rebuilds from. Only the job that hands the table off may write, and only
-# contents: it runs no code from the tree. No job may write pull requests, and no step opens,
-# approves or merges one. No secret but GITHUB_TOKEN; no expression is interpolated into a shell,
-# every value reaches one through `env:`.
+# artifacts of the CI run it rebuilds from. Only the job that hands the table off may write, and
+# only contents: it runs no code from the tree. No job may write pull requests, and no step
+# opens, approves or merges one. No secret but GITHUB_TOKEN; no expression is interpolated into a
+# shell, every value reaches one through `env:`.
 #
 # A MAINTAINER OPENS THE PULL REQUEST (#656). When the rebuilt table differs from main's, the
 # hand-off job pushes it to the branch `refresh-shard-durations/<run id>` and writes to the run's
@@ -81,7 +81,7 @@ jobs:
       - id: diff
         run: |
           if git diff --quiet -- tests/shard_durations.json; then
-            echo "the table is current: no pull request"
+            echo "the table is current: nothing to hand off"
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
             git diff --stat -- tests/shard_durations.json

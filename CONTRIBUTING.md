@@ -88,8 +88,8 @@ to a branch `refresh-shard-durations/<run id>` (nothing when it did not). It fai
 files, when more than 10% of the test files are still unlisted after its own rebuild. So do not
 refresh the table by hand in a change that adds a test file; the workflow does it. A run that
 pushed a branch is green with a warning naming it: open the pull request from the link in the
-run's summary, which also gives its title and body, then add the label `no-release-note`. Locally, from reports you wrote outside the
-tree: `python -m tests.shard_durations <junit.xml>…`.
+run's summary, which also gives its title and body, then add the label `no-release-note`. Locally,
+from reports you wrote outside the tree: `python -m tests.shard_durations <junit.xml>…`.
 
 **What green looks like.** pytest's last line reads `N passed, M skipped` and some warnings — no
 `failed`, no `error` — and `make test` exits 0. Skips are normal and each says why: in this public
