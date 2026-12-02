@@ -2442,7 +2442,7 @@ function pvSystemPaint(){
   // WHAT THE ROLE CAN READ (#493): its documents, its knowledge bundle and its concepts, each with
   // its date or "none" — a product with no concepts is seen here, above the map, map or not.
   const r=_prod.status&&_prod.status.data&&_prod.status.data.readable;
-  const when=x=>!x?"could not be read":x.why&&!x.at?esc(x.why):x.at?esc(x.at):"none";
+  const when=x=>!x?"could not be read":x.why?esc(x.why)+(x.at?" · "+esc(x.at):""):x.at?esc(x.at):"none";
   const rrow=(head,count,x,extra)=>`<div class="row"><div class="grow"><b style="color:var(--txt)">${esc(head)}</b><div class="sub">${count==null?"":esc(count)+" · "}${when(x)}${extra}</div></div></div>`;
   const miss=r&&r.bundle&&Array.isArray(r.bundle.missing)&&r.bundle.missing.length?` · no bundle: ${r.bundle.missing.map(esc).join(", ")}`:"";
   const readable=`<details class="pv-folder" open><summary><span>What the role can read</span></summary>`+(r

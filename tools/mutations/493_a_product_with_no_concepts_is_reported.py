@@ -114,4 +114,14 @@ MUTATIONS = [
      '    el.innerHTML=readable+`<div class="empty" style="padding:18px">',
      '    el.innerHTML=`<div class="empty" style="padding:18px">',
      f"{PAGE}::test_the_system_tab_says_what_the_role_can_read_with_dates_or_none"),
+
+    ("R4: the refresh warns of no concepts on a project with no product", ACTIVITIES,
+     '    if product is None or not getattr(product, "enabled", True):\n',
+     '    if False:\n',
+     f"{NEW}::test_a_refresh_of_a_project_with_no_product_says_nothing_of_concepts"),
+
+    ("P2: the System tab drops the reason when the item also has a date", PANEL,
+     'x.why?esc(x.why)+(x.at?" · "+esc(x.at):""):x.at?esc(x.at):"none"',
+     'x.why&&!x.at?esc(x.why):x.at?esc(x.at):"none"',
+     f"{PAGE}::test_the_system_tab_says_why_a_dated_item_could_not_be_read"),
 ]

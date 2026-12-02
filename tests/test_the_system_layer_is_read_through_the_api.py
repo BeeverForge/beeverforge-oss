@@ -943,6 +943,24 @@ def test_the_system_tab_says_what_the_role_can_read_with_dates_or_none():
     assert "not yet" in drawn
 
 
+def test_the_system_tab_says_why_a_dated_item_could_not_be_read():
+    """The review of #866: an item with a date AND a reason shows the reason, never only the date."""
+    from tests.test_the_panel_is_a_chat import _run
+
+    readable = {"documents": {"count": 1, "at": "2026-11-30"},
+                "bundle": {"at": "2026-11-29", "why": "acme/api's manifest could not be read",
+                           "missing": []},
+                "concepts": {"count": 0, "at": None}}
+    state = (f"let _prod={{project:'quayside',status:{{data:{{readable:{json.dumps(readable)}}}}}}};"
+             f"_pv.system={json.dumps({'state': 'not-published', 'why': 'not yet'})};"
+             f"_pv.systemMsg='';")
+    drawn = _run("nodes['#pvSystem']=node();pvSystemPaint();return nodes['#pvSystem'].innerHTML",
+                 pathname="/product/quayside", board=state)
+
+    assert "manifest could not be read" in drawn
+    assert "2026-11-29" in drawn
+
+
 def test_opening_the_system_tab_reads_the_map_and_nothing_reads_it_on_a_clock():
     from tests.test_the_panel_is_a_chat import _function, _run
 

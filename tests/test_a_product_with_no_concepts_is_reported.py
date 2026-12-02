@@ -102,6 +102,23 @@ def test_a_refresh_of_a_product_with_no_concepts_says_so_and_names_the_backfill(
     assert all("onboard_product_context" in m for m in marked)
 
 
+def test_a_refresh_of_a_project_with_no_product_says_nothing_of_concepts(
+        tmp_path: Path, monkeypatch, caplog):
+    """The twin (the review of #866): a project with no `product:` section starts with no concepts
+    like every project, and its refresh says nothing of them — no warning, no backfill remedy."""
+    from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
+
+    remote, _ = _client_repo(tmp_path)
+    context = _context_repo(tmp_path, with_docs=False)
+    acts = _patch_activity(monkeypatch, tmp_path, remote, context, docs_repo=None)
+
+    with caplog.at_level(logging.WARNING):
+        outcome = acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))
+
+    assert outcome == "published", outcome
+    assert not any("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS" in r.getMessage() for r in caplog.records)
+
+
 def test_a_refresh_of_a_product_with_concepts_says_nothing_of_them(
         tmp_path: Path, monkeypatch, caplog):
     from beeverforge.knowledge import okf

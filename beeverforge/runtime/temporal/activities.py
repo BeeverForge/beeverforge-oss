@@ -5320,6 +5320,12 @@ def _no_concepts_said(word: str, project, repo: str, dest: Path, renewal) -> str
 
     if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE):
         return word
+    product = getattr(project, "product", None)
+    if product is None or not getattr(product, "enabled", True):
+        # ONLY A PRODUCT (the review of #866): every project starts with no concepts and the map is
+        # on by default (ADR-0035), so a warning on each of them is one nobody reads — and the
+        # remedy it names, the product onboarding, does not apply to a project with no product.
+        return word
     try:
         counted = okf.read_concepts(dest)
     except Exception:  # the round's word stands; only the note about concepts is lost
