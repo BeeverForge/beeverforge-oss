@@ -128,6 +128,6 @@ interesting surface is well-defined:
 ## Supported versions
 
 Which release lines receive security fixes, and how a fix is released, is
-[docs/RELEASING.md](docs/RELEASING.md) ("A fix to an older line" and "A security release"): the
-latest release always, and an older line only when the release manager decides so. A fix lands on
-`main`, and on the release branch of each older line that receives it.
+[docs/RELEASING.md](docs/RELEASING.md) ("A security release" and "A fix on a release branch"):
+the latest release always, and an older line only when the release manager decides so. A fix lands
+on `main`, and on the release branch of each older line that receives it.

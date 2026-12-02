@@ -256,8 +256,8 @@ second URL reads as more modular.
 Small and focused beats large and mixed. State what you measured, not just what you changed.
 CI runs the same ruff + pytest you ran locally.
 
-**Every pull request targets `main`**, even a fix a released version needs: releases are tagged
-from `main` when a maintainer decides one is needed, and a fix ships as the next patch.
+**Every pull request targets `main`**, even a fix a released version needs: `main` is released as
+the next minor every night, and a fix that cannot wait ships as a patch as soon as it is merged.
 [docs/RELEASING.md](docs/RELEASING.md) is the whole process.
 
 **A pull request that changes behaviour carries its release note**: the line a person installing

@@ -5,32 +5,47 @@ maintainer who tags a release, the **release manager** for that release. They fo
 hand or through the `release-manager` agent (`.claude/agents/release-manager.md`), which executes
 it step by step and stops before every step that cannot be undone.
 
-## Release on demand
+## A minor every night, a patch for a hotfix
 
-BeeverForge is a beta (0.x). There is no release calendar: a version is released **when a
-maintainer decides one is needed**, a fix somebody waits for or a feature worth shipping.
+BeeverForge is a beta (0.x). What `main` carries reaches the people who install it the same night.
 
-- **A release is tagged from a green `main`.** A pull request on `main` declares the version and
-  assembles its notes; its merge commit is tagged.
-- **A fix is a new patch from `main`**, the same way. A published release is never changed.
-- **A release branch is rare.** It exists only for a fix to a line `main` no longer carries, and it
-  is cut at that moment, from that line's last tag.
+- **Every night, `main` is released as the next minor** (`0.3.0`, then `0.4.0`, …), with everything
+  it carries.
+  - The release starts from `main`'s last commit and needs a green CI on that commit.
+  - A pull request on `main` declares the version and assembles its notes, and its merge commit is
+    tagged.
+  - A night when `main` carries nothing since the last release releases nothing.
+  - It is a final with no candidate, so it is **Latest** as soon as it is published.
+- **A hotfix is a patch**, released as soon as its fix is merged on `main`, for a fix that cannot
+  wait for the night. It is the next patch of the last release (`0.3.1` after `0.3.0`) and carries
+  fixes only ([A hotfix](#a-hotfix)). The next night's minor carries the fix as well.
+- **A published release is never changed.** What it lacks goes into the next release.
+- **A release branch is rare.** It is cut, from the last tag of its line, only when it is needed:
+  - for a hotfix that cannot ship from `main`, because `main` already carries more than fixes;
+  - for a fix to a line `main` no longer carries.
 - **A candidate (`-rc.N`) is optional**, at the release manager's call: for a change worth trying on
   a real installation before everybody gets it.
 
-Every step that cannot be undone (a branch, a tag, a merge, a publication, a setting) waits for the
-release manager's explicit **go**. Every result is written in the release's **tracking issue**
-(`Release x.y.z`), so anybody can see where the release stands and pick it up from there.
+**The nightly release is meant to run by itself**, from a scheduled workflow (#879). Until that
+workflow exists, a release manager makes it by hand at the end of the day, with the agent. The steps
+are [Making a release](#making-a-release).
+
+When a release is made by hand, every step that cannot be undone (a branch, a tag, a merge, a
+publication, a setting) waits for the release manager's explicit **go**. Every result is written in
+the release's **tracking issue** (`Release x.y.z`), so anybody can see where the release stands and
+pick it up from there.
 
 ### The words this page uses
 
 | word | meaning |
 |---|---|
 | **candidate**, **rc** | `vx.y.z-rc.N`, a release published so it can be tried before the final. It is a **pre-release** on GitHub, `x.y.zrcN` on PyPI, and is installed only by naming it. |
-| **final** | `vx.y.z`, the release everybody installs. On GitHub it is **Latest**. |
+| **final** | `vx.y.z`, the release everybody installs. On GitHub it is **Latest**. Every nightly release and every hotfix is a final. |
+| **nightly release** | The minor `main` is released as every night. |
+| **hotfix** | A patch released as soon as its fix is merged, before the night's minor. |
 | **Latest** | The GitHub release that "the newest version" resolves to: the one-line install, `install.sh` without `--version`, and the site's installer. Never a candidate. |
 | **floating tag** | An image tag that moves to each new final release: `:x.y` (the line) and `:x`. A candidate moves neither. `:latest` is no longer published: it stays on v0.4.2's images for ever, so pin a version instead. |
-| **release branch** | `release/x.y`, cut only when a line `main` no longer carries needs a fix. |
+| **release branch** | `release/x.y`, cut only for a hotfix that cannot ship from `main`, or for a fix to a line `main` no longer carries. |
 | **backport** | Copying a fix merged on `main` to a release branch, with `git cherry-pick -x`, in a pull request of its own. |
 | **fragment** | A file a pull request adds, `changes/<issue>.<type>.md`, holding the line the release notes will read for it. At a final release the fragments are assembled into `CHANGELOG.md` and the release page, and removed. |
 | **the go** | The release manager's explicit approval of one step that cannot be undone. A go covers that step only. |
@@ -41,7 +56,7 @@ release manager's explicit **go**. Every result is written in the release's **tr
 
 | role | who, today | what they decide or do |
 |---|---|---|
-| may tag (release manager) | the `release-managers` team (@hcristia, @guilhermelfranco, @robertocsp, @hermesfelipe) and the repository admins | decide that a release is needed, cut a release branch when one is needed, tag, and give every go. Whoever tags a release is its release manager. The `v*` and `release/*` rulesets let only them create a tag or a release branch |
+| may tag (release manager) | the `release-managers` team (@hcristia, @guilhermelfranco, @robertocsp, @hermesfelipe) and the repository admins | make the nightly release while it is made by hand, decide a hotfix, cut a release branch when one is needed, tag, and give every go. Whoever tags a release is its release manager. The rulesets `release tag creation` and `release branch creation` let only the team and the admin role create a `v*` tag or a `release/*` branch ([One-time setup](#one-time-setup-done-once-per-repository-by-an-admin)) |
 | reviewer | @hermesfelipe | reviews every pull request, the version and backport pull requests included |
 | release agent | `release-manager` | checks, prepares the pull requests, runs the rehearsals, previews and assembles the notes. It never tags, publishes, merges or changes a setting without the release manager's explicit go |
 
@@ -65,9 +80,9 @@ release-manager`. It reads this page first, every time, tells you where things s
 tag, what `main` carries since, an open tracking issue) and what comes next. It speaks to you in
 the language you write in, and writes everything on GitHub in English.
 
-**Ask in plain words**, for example "Prepare 0.6.0.", "Preview the notes of 0.6.0.", "Prepare
-0.6.0-rc.1." or "Patch 0.5 with #812." Before every step that cannot be undone, the agent stops,
-says what it will do, on which commit or name, and which checks are green, and waits.
+**Ask in plain words**, for example "Release tonight's minor.", "Preview the notes of 0.6.0.",
+"Hotfix 0.6.0 with #812." or "Prepare 0.6.0-rc.1." Before every step that cannot be undone, the
+agent stops, says what it will do, on which commit or name, and which checks are green, and waits.
 - **Answer "go" (or "pode seguir")** to approve that one step. Anything else is a no.
 - **A go covers one step.** The agent asks again for the next.
 
@@ -80,9 +95,9 @@ hand.
 
 ## Versions
 
-- **`x.y.z`, pre-1.0 semver.** A minor (`0.6.0`) carries features and changes of behaviour; a patch
-  (`0.5.1`) carries fixes. The release manager picks the number from what `main` carries since the
-  last release.
+- **`x.y.z`, pre-1.0 semver.** The nightly release is the next minor (`0.6.0` after any `0.5.z`),
+  whatever `main` carries. A hotfix is the next patch of the last release (`0.6.1` after `0.6.0`)
+  and carries fixes only.
 - **The package declares exactly the tag without its `v`.** `pyproject.toml` and
   `beeverforge/__init__.py` say `0.6.0-rc.1` for the tag `v0.6.0-rc.1` (PyPI normalises it to
   `0.6.0rc1`). The release workflow refuses a tag whose version the package does not declare.
@@ -92,9 +107,10 @@ hand.
   `python -m beeverforge.api.openapi` after editing the version line, from an environment
   `make install` built: `constraints.txt` pins the fastapi and pydantic the document is generated
   with. Bumping either pin is a pull request of its own that writes the document again.
-- **Between releases, `main` declares a development version**, so a build of `main` never claims to
-  be a release it is not: `x.y.(z+1).dev0` after `vx.y.z`, and `x.y.z-rc.(N+1).dev0` after a
-  candidate.
+- **Between releases, `main` declares the next night's minor as a development version**, so a build
+  of `main` never claims to be a release it is not: `x.(y+1).0.dev0` after `vx.y.z` tagged from
+  `main`, and `x.y.z-rc.(N+1).dev0` after a candidate. A patch tagged on a release branch leaves
+  `main`'s version as it is.
 
 ## The release notes
 
@@ -162,8 +178,14 @@ standard library only:
 
 ## Making a release
 
+These are the steps of every release made by hand: the nightly minor until its workflow exists
+(#879), a hotfix from `main`, and a candidate.
+
 ### 1. Before the version pull request
 
+- **There is something to release.** For the nightly release,
+  `git log --oneline <last tag>..origin/main` is not empty. A night with nothing new releases
+  nothing.
 - **Open the tracking issue**, `Release x.y.z`, from the template at the end of this page.
 - **`main`'s CI is green** on the commit the release will start from.
 - **Read the notes as they stand** and put them in the tracking issue:
@@ -182,7 +204,8 @@ standard library only:
 ### 2. The version pull request
 
 A pull request on `main`, titled "The package declares x.y.z", with the label `no-release-note`:
-- the version line, and `docs/reference/openapi.json` written again (see [Versions](#versions));
+- the version line (the next minor for the nightly release, the next patch for a hotfix), and
+  `docs/reference/openapi.json` written again (see [Versions](#versions));
 - for a final, its notes, in the same commit:
   ```bash
   python3 scripts/release_notes.py assemble x.y.z --date <the release date>
@@ -202,11 +225,35 @@ squash-merged.
 Every item is run on the version pull request's merge commit, and its result is written in the
 tracking issue.
 
-- **The upgrade rehearsal** (rule 2), from the last final release:
+- **The new version's CLI, built from the commit to be tagged.** No release has published that
+  commit yet, so its CLI image comes from one of two places:
+  - **`main`'s own build of it.** Every push to `main` publishes
+    `ghcr.io/beeverforge/beeverforge-cli:main`, labelled with the commit it was built from. It is
+    this commit's build only while nothing else has merged:
+    ```bash
+    docker pull ghcr.io/beeverforge/beeverforge-cli:main
+    docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' \
+      ghcr.io/beeverforge/beeverforge-cli:main     # must print the commit to be tagged
+    docker inspect --format '{{ index .RepoDigests 0 }}' ghcr.io/beeverforge/beeverforge-cli:main
+    ```
+    Use it by that digest (`…/beeverforge-cli@sha256:…`), which does not move.
+  - **Built from the commit**, when `:main` has moved on:
+    ```bash
+    git worktree add <scratch>/tagged <the commit>
+    docker build -f docker/cli.Dockerfile -t beeverforge-cli:<the commit> <scratch>/tagged
+    ```
+
+  Write the commit and the image's digest, or the built image's id, in the tracking issue.
+- **The upgrade rehearsal** (rule 2), from the last final release, with that CLI:
   1. In a scratch directory, write an `.env.compose` with the previous release's published CLI
      (`install.sh --version <previous> --no-run`).
   2. Fill in marker credentials, a moved port and a row added by hand.
-  3. Run the new version's `init --force`, the way `install.sh` runs it.
+  3. Run `init --force` in the new version's CLI image, the way `install.sh` runs it. That is its
+     `_cli` function, with:
+     - the scratch directory mounted at `/out`;
+     - `BEEVERFORGE_HOST_DIR` set to that directory, `BEEVERFORGE_INSTALLER=1`, and
+       `BEEVERFORGE_VERSION=vx.y.z` (the version to be tagged);
+     - your uid and gid.
   4. Apply the installer's pin step, then `docker compose … config` to read the published ports.
   5. Compare before and after: every value kept, the pin moved, the ports where they were.
   6. Remove the images and the directories.
@@ -240,10 +287,11 @@ tracking issue.
    `beeverforge-website` that replaces its `install.sh` with this release's asset, checked with
    `sha256sum -c` against `SHA256SUMS`, as BeeverForge/beeverforge-website#44 did for 0.2.0; its
    merge deploys the site, and the check above applies.
-5. **`main` goes back to a development version** in a pull request (see [Versions](#versions)),
-   merged right after the tag.
-6. **Close the tracking issue.** A milestone, where one is used, only groups work: its due date is
-   not a release date.
+5. **`main` declares the next night's minor as a development version** in a pull request (see
+   [Versions](#versions)), merged right after the tag. Skip this step for a patch tagged on a
+   release branch: `main`'s version does not change.
+6. **Close the tracking issue.** A milestone, where one is used, only groups work: neither its name
+   nor its due date is a release.
 
 ### A candidate
 
@@ -338,20 +386,43 @@ docker compose --env-file .env.compose up -d
   covered a hidden file, a changed file and a new file. They have not been run on a whole
   installation.
 
-### A fix to an older line
+### A hotfix
 
-A fix ships as the next patch from `main`. A release branch is cut only when an older line `main`
-no longer carries needs it, usually a security fix the release manager decides that line receives:
+A fix that cannot wait for the night is released as the next patch of the last release, as soon as
+it is merged:
+
+1. **Merge the fix on `main`**, with its fragment, like any pull request.
+2. **From `main`, when `main` carries nothing but fixes since the last release**, that is when every
+   fragment in `changes/` is a `fix`: [Making a release](#making-a-release), steps 1 to 4, with
+   `x.y.(z+1)`.
+3. **Otherwise from a release branch**, because a patch from `main` would carry the features merged
+   since the last release: [A fix on a release branch](#a-fix-on-a-release-branch), from the last
+   release's tag.
+
+The next night's minor carries the fix as well.
+
+### A fix on a release branch
+
+A release branch is cut only when it is needed: for a hotfix that cannot ship from `main`, or for a
+fix to an older line `main` no longer carries, usually a security fix the release manager decides
+that line receives.
 
 1. **Cut `release/x.y` from the line's last tag** (release manager's go), if it does not exist:
    `git push origin vx.y.z^{commit}:refs/heads/release/x.y`.
-2. **Backport the fix:** branch from `release/x.y`,
-   `git cherry-pick -x <the squash commit on main>`, and open a pull request into `release/x.y`
-   titled `[x.y] <the original title> (#<original>)`, with a body that links the original and
-   names any conflict resolved. The cherry-pick carries the original's fragment. A fix to code `main` no longer has goes straight to the branch, and its
-   pull request says why.
-3. **Release `x.y.(z+1)`** with steps 2 to 4 above, on the branch. The workflow makes every final
-   Latest, so after it runs, set the newest line's final back to Latest on GitHub.
+2. **Backport the fix:**
+   - branch from `release/x.y`, and run `git cherry-pick -x <the squash commit on main>`;
+   - open a pull request into `release/x.y`, titled `[x.y] <the original title> (#<original>)`,
+     with a body that links the original and names any conflict resolved.
+
+   The cherry-pick carries the original's fragment. A fix to code `main` no longer has goes straight
+   to the branch, and its pull request says why.
+3. **Release `x.y.(z+1)` from the branch.**
+   - The version pull request targets `release/x.y` instead of `main`. It declares `x.y.(z+1)` and
+     assembles its notes, as [step 2](#2-the-version-pull-request) says.
+   - [Verify](#3-verifying-the-commit-to-be-tagged) and [tag](#4-the-tag) its merge commit, without
+     the tag's step 5: `main`'s version does not change.
+   - The workflow makes every final Latest. When the patch is of an older line than the last
+     release, set that release back to Latest on GitHub after the workflow runs.
 4. **Bring the notes back to `main`**, in a pull request titled "The notes of x.y.z reach main",
    with the label `no-release-note`:
    ```bash
@@ -376,10 +447,12 @@ as an issue or an ordinary pull request:
 4. **Request the CVE.** The number is assigned after the advisory is published.
 5. **Merge from the advisory page.** A repository admin's "merge and bypass branch protections" is
    scoped to that merge. Never add a bypass actor to a ruleset.
-6. **Release the patch**, steps 2 to 4 above. Until the advisory is published, every result of
-   those steps (the rehearsal, the checks, the decisions) is written in the **advisory**, which is
-   private, and not in a public tracking issue. The tracking issue gets them when the advisory is
-   published.
+6. **Release the patch** as a [hotfix](#a-hotfix): steps 2 to 4 of
+   [Making a release](#making-a-release) from `main`, or of
+   [A fix on a release branch](#a-fix-on-a-release-branch) for each branch that receives the fix.
+   Until the advisory is published, every result of those steps (the rehearsal, the checks, the
+   decisions) is written in the **advisory**, which is private, and not in a public tracking issue.
+   The tracking issue gets them when the advisory is published.
 7. **Only then publish the advisory.** Publishing before an installable fix exists teaches the
    flaw to people who cannot yet protect themselves.
 
@@ -393,33 +466,45 @@ release manager decides so.
   version.
 - **A wheel published wrong:** yank it on PyPI (it stays installable by its exact version, and
   stops being chosen), and release the next patch. PyPI never replaces a published file.
-- **A release that ships a defect:** it is the next patch's (rule 1).
+- **A release that ships a defect:** the next release fixes it, a hotfix or the night's minor
+  (rule 1).
 
 ## One-time setup (done once per repository, by an admin)
 
-- **A ruleset on `release/*`**: no deletion, no force-push, and changes only through a reviewed
-  pull request, merged by squash. Creating a `release/*` branch is restricted to the maintainers
-  who may tag, not forbidden, or a release branch could never be cut.
+- **A ruleset on `release/*`** (`release branches`): no deletion, no force-push, and changes only
+  through a pull request whose required checks pass, merged by squash.
   - **No "Require linear history" rule.** GitHub checks it over the whole history of a branch being
     created. `main`'s history holds one merge commit, `dd8072e` (#1, from before `main` had the
     rule), so that rule refused the cut of `release/0.5` and would refuse every later one.
     Squash-only merges keep the line linear without it.
-- **A tag ruleset on `v*`:** creation restricted to the maintainers who may tag; update and
-  deletion forbidden to everybody (a published release is frozen).
-- **The labels** `backport-x.y` (one per release branch that exists), and
+- **Creating a `release/*` branch** (`release branch creation`) is restricted, not forbidden, or a
+  release branch could never be cut. The ruleset forbids creation, and lets exactly two actors
+  through: the `release-managers` team and the repository admin role.
+- **Two tag rulesets on `v*`:**
+  - `release tag creation` forbids creating a tag, and lets the same two actors through: the
+    `release-managers` team and the admin role.
+  - `release tags are frozen` forbids updating and deleting one, with no bypass at all, so a
+    published release is frozen for admins too.
+
+  Those bypass lists are the whole of who may tag or cut a release branch. They change only by a
+  maintainer's decision recorded in an issue, as the nightly workflow's will be (#879).
+- **The labels** `backport-x.y`, one per release branch that exists (`backport-0.1`,
+  `backport-0.2`), and
   `no-release-note`, which exempts a pull request from the release-note check.
+  The weekly cycle's `release-blocker` is no longer used.
 - **The check `release-note` as a required status check** of `main`'s ruleset, if the maintainers
   want a pull request without its line to be unable to merge. Without it, the check still says
   which pull request lacks one, and the check before a release catches what merged red.
 
 ## The release tracking issue
 
-Opened when a release is decided, `Release x.y.z`:
+Opened for every release made by hand (the nightly minor, a hotfix, a candidate), `Release x.y.z`:
 
 ```markdown
 - [ ] Notes previewed from the fragments; every merged pull request carries one or `no-release-note`
 - [ ] Version declared, notes assembled for a final (#…), from main at <sha> (CI green)
-- [ ] Upgrade rehearsal from v<previous>, on the commit to be tagged: <result>
+- [ ] CLI of the commit to be tagged <sha>: <digest of :main, or id of the image built from it>
+- [ ] Upgrade rehearsal from v<previous>, with that CLI: <result>
 - [ ] End-to-end journey on that commit, where it exists: <result>
 - [ ] vx.y.z tagged and published (Latest for a final, pre-release for a candidate), notes on its page
 - [ ] Fresh install of the published release: <result>

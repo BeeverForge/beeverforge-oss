@@ -27,7 +27,7 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
 | [project.yaml.example](project.yaml.example) | the annotated manifest |
 | the `beeverforge-aws` add-on package | putting this on a cloud: the reference deployment and its walkthrough ship with that package, outside this tree — [STATUS.md](STATUS.md) lists what it carries |
-| [RELEASING.md](RELEASING.md) | how a version is released on demand from `main`, verified and published: optional candidates, fixes to older lines, security releases, and the agent that runs it |
+| [RELEASING.md](RELEASING.md) | how `main` is released as a minor every night and a hotfix as a patch, verified and published: optional candidates, release branches, security releases, and the agent that runs it |
 | [agents.md](agents.md) | the agent roles the platform runs — what each one can do, what it cannot, and where to change it |
 | [developer-guide.md](developer-guide.md) | why an agent was given an instruction, answered by `beeverforge explain`; where a developer or an AI engineer may change what it is given. Every command on it is run by the suite |
 | [adr/](adr/) | why it is built this way — 59 decision records |
