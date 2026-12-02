@@ -4162,8 +4162,11 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
+    # THE ORDER, THEN THE PROJECT'S LANE, THEN THE FLOOR (#473). Each cut keeps the FIRST cards of
+    # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.
     if priority:
         admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
+    admitted = await _within_the_projects_lane(inp.project, admitted)
     return await _no_more_than_the_floor_has_free(admitted)
 
 
@@ -4191,7 +4194,8 @@ def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[
     ONLY CARDS OF THIS COLUMN, AND ONLY WHEN THE PROJECT NAMES LABELS. A card whose prerequisite
     has left the column is not held here. Where it left because its job started, a floor of one
     slot starts nothing else until that job resolves (ADR-0010); a floor of several slots can
-    start the card that waits while it runs, with or without a `pickup_priority`."""
+    start the card that waits while it runs, with or without a `pickup_priority`, unless the
+    project's lane has no room for it (`_within_the_projects_lane`, #473)."""
     from beeverforge.contracts.refs import canonical_ref, ref_sort_key, split_parent_of
     from beeverforge.runtime.pickup_order import held_back, ordered
 
@@ -4240,6 +4244,44 @@ async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
         activity.logger.info("the floor could not be counted after the box gate (%s)", exc)
         return admitted
     return admitted[:free]
+
+
+async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> list[str]:
+    """`admitted`, cut to what this project's lane has room for, its first cards kept (#473).
+
+    HERE, in the activity, for the reason the box gate above is here: a change to the workflow body
+    breaks replay for jobs in flight, an activity's does not. The lane sits inside the floor: the
+    scan cuts what this returns to the slots free now (`_no_more_than_the_floor_has_free`), and the
+    poller starts at most its own count of those. A running job is this project's by
+    `view.parse_job_id`, which tries the longest registered name first, so a job of `web-admin` is
+    never `web`'s.
+
+    A CARD WHOSE JOB ALREADY RUNS IS NOT WAITING. A card stays in the column until its job moves
+    it, and a parked job's card can be dragged back there. That job is counted among the running
+    ones, so its card is left out of the cut: answered, it took the lane's next place, the start
+    skipped it as already started, and a lane of two ran as a lane of one for as long as the card
+    stayed (review of #479, measured on this function: `web-1` running, `["1", "2"]` waiting, a
+    lane of two, answer `["1"]`)."""
+    from beeverforge.runtime.temporal import jobs_per_project
+    from beeverforge.runtime.temporal.view import parse_job_id
+
+    lane = jobs_per_project()
+    if lane <= 0 or not admitted:
+        return admitted
+    names = [p.name for p in ProjectRegistry().list()]
+    running: list[str | None] = []  # the refs of this project's running jobs
+    async for wf in engine_client().list_workflows(
+            'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'):
+        name, ref = parse_job_id(wf.id, known_projects=names)
+        if name == project_name:
+            running.append(ref)
+    waiting = [ref for ref in admitted if ref not in running]
+    room = max(0, lane - len(running))
+    if room < len(waiting):
+        activity.logger.info("BEEVERFORGE_PROJECT_LANE %s: %d of %d running; %d of %d TO-DO "
+                             "card(s) wait their turn", project_name, len(running), lane,
+                             len(waiting) - room, len(waiting))
+    return waiting[:room]
 
 
 async def _prove_an_expired_box(project: str, repo: str, key: str, held: str) -> None:

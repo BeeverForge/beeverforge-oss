@@ -557,7 +557,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
     from beeverforge.factory import resolve_box_image
-    from beeverforge.runtime.temporal import TASK_QUEUE, max_concurrent_jobs
+    from beeverforge.runtime.temporal import TASK_QUEUE, jobs_per_project, max_concurrent_jobs
     from beeverforge.runtime.temporal.io import JobParams, default_sandbox
 
     proj, bad = _project(project)
@@ -592,14 +592,31 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
 
     # The floor is a single agent token (v1) — count ALL running JobWorkflows, not just this
     # project's, so a manual scan honours the same one-at-a-time floor as the poller.
-    running_all, running = 0, []
+    running_all, running, ids = 0, [], []
     async for wf in client.list_workflows(
             'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"'):
         running_all += 1
+        ids.append(wf.id)
         p, iss = tv.parse_job_id(wf.id)
         if p == proj.name:
             running.append(iss)
-    slots = max(0, max_concurrent_jobs() - running_all)
+    floor_free = max(0, max_concurrent_jobs() - running_all)
+    slots = floor_free
+    # THE PROJECT'S LANE HOLDS HERE TOO (#480). The poller cuts TO-DO to the lane
+    # (`activities._within_the_projects_lane`, #473); without the same cut here, pressing this
+    # button on an idle floor started a project's whole TO-DO at once. This project's jobs are
+    # counted as the poller counts them — the longest registered name first, so a job of
+    # `web-admin` is never `web`'s.
+    lane, mine = jobs_per_project(), 0
+    already: set[str | None] = set()  # with a lane: the refs of this project's running jobs
+    if lane > 0:
+        from beeverforge.registry import ProjectRegistry
+
+        names = [p.name for p in ProjectRegistry().list()]
+        theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=names)
+                                        for wf_id in ids) if name == proj.name]
+        mine, already = len(theirs), set(theirs)
+        slots = min(slots, max(0, lane - mine))
 
     if not todo:
         msg = "Nothing in TO-DO to run."
@@ -607,9 +624,10 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             msg += f" (#{running[0]} is already running.)"
         return done(msg, started=[], skipped=[], todo=[], running=running)
     if slots <= 0:
+        held = (f"{proj.name} already runs {mine} of its lane of {lane}"
+                if lane > 0 and mine >= lane else f"Floor busy ({running_all} in flight)")
         return done(
-            f"Floor busy ({running_all} in flight) — TO-DO will be picked up one at a time as "
-            f"each finishes.",
+            f"{held} — TO-DO will be picked up one at a time as each finishes.",
             started=[], skipped=todo, todo=todo, running=running,
         )
 
@@ -634,6 +652,13 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     claimed = 0
     try:
         for issue in todo:
+            if issue in already:
+                # ITS JOB RUNS AND IS COUNTED ABOVE, in the lane and in the floor. Asked, the
+                # engine answers "already started" and the card took a second place below: with
+                # a lane of two, that job running and its card still in TO-DO, nothing started.
+                # A job the count did NOT see is still refused by the engine and still claims.
+                skipped.append(issue)
+                continue
             if claimed >= slots:
                 skipped.append(issue)  # deferred — floor full, a later scan/tick picks it up
                 continue
@@ -661,7 +686,12 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     if started:
         msg = f"Started {len(started)} job(s): " + ", ".join("#" + s for s in started)
         if skipped:
-            msg += f" — {len(skipped)} left in TO-DO (one at a time)."
+            # THE LANE IS NAMED WHEN IT IS WHAT HELD THEM (#480): it had no more room than the
+            # floor had free. On an idle floor of three with a lane of one this said "(one at a
+            # time)" of two cards the floor had room for.
+            held = (f"{proj.name}'s lane of {lane} holds them"
+                    if lane > 0 and lane - mine <= floor_free else "one at a time")
+            msg += f" — {len(skipped)} left in TO-DO ({held})."
     else:
         msg = "All TO-DO items are already running."
     return done(msg, started=started, skipped=skipped, todo=todo, running=running)
