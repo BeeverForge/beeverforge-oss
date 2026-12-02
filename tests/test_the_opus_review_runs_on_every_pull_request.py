@@ -26,6 +26,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests import the_git_bed
+
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = ROOT / ".github" / "workflows" / "opus-semantic-review.yml"
 CI = ROOT / ".github" / "workflows" / "ci.yml"
@@ -33,6 +35,10 @@ REPO = "acme/forge"
 FACTORY = "beeverforge-oss[bot]"
 HEAD = "a" * 40
 OLDER = "b" * 40
+
+#: The suite's repository bed (`tests/the_git_bed.py`): the diff's tests copy their checkout
+#: from it.
+git_bed = the_git_bed.git_bed
 
 pytestmark = pytest.mark.skipif(
     shutil.which("bash") is None or shutil.which("jq") is None,
@@ -502,6 +508,283 @@ def test_a_review_that_was_not_needed_does_nothing_and_publishes_nothing():
     assert ("github.event_name == 'workflow_dispatch' && !inputs.only_if_missing "
             "&& !inputs.started_by_workflow") in target, \
         "a run the workflow started is not somebody asking: its refusal is a notice"
+
+
+# ── the pull request's diff ─────────────────────────────────────────────────────────────────────
+
+#: How many files the large pull request changes: one more than GitHub's diff endpoint answers for.
+MANY = 301
+#: A line of a CI log as a fixture holds it, colours and all (#849's was one).
+ESCAPE = "\x1b[36;1mcase\x1b[0m"
+#: What the pull request that hides its diff changes in `README.md`.
+CHANGE = "the line the review must read"
+#: The commits the submodules point at. git asks for none of them: a submodule nobody fetched.
+WAS, NOW, ADDED = "1" * 40, "2" * 40, "3" * 40
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
+                          check=True)
+    return done.stdout.strip()
+
+
+def _a_branch(repo: Path, name: str, start: str, files: dict[str, str], message: str,
+              submodules: dict[str, str] | None = None) -> None:
+    """`name`, one commit on `start`: `files` written, and each of `submodules` recorded at its
+    commit as git records one, with nothing fetched for it."""
+    _git(repo, "switch", "-q", "-c", name, start)
+    for path, text in files.items():
+        (repo / path).write_text(text, encoding="utf-8")
+    _git(repo, "add", "--", *files)
+    for path, commit in (submodules or {}).items():
+        _git(repo, "update-index", "--add", "--cacheinfo", f"160000,{commit},{path}")
+    _git(repo, "commit", "-q", "-m", message)
+
+
+def _gitmodules(*names: str, ignore: bool = False) -> str:
+    return "".join(f'[submodule "{name}"]\n\tpath = {name}\n'
+                   f"\turl = https://example.invalid/{name}.git\n"
+                   + ("\tignore = all\n" if ignore else "") for name in names)
+
+
+def _the_checkout(bed: the_git_bed.Bed, runner: Runner, head: str) -> Path:
+    """`source`, as the review's checkout leaves it: every branch, the whole history, and the
+    tree of `head` checked out with no branch. Copied from the bed, which builds it once per run
+    on the card repository's first commit, the one every branch here starts from:
+
+      · `main` gained `base-only` since, so the base's tip is not the merge base;
+      · `large` changes `MANY` files;
+      · `escapes` adds a log that holds a terminal escape sequence;
+      · `hides` changes `README.md`, and adds a `.gitattributes` that says `* -diff`;
+      · `submodule` carries the submodule `lib`; `moves-it`, from there, moves `lib`, adds the
+        submodule `more`, and says `ignore = all` for both in `.gitmodules`;
+      · `unrelated` shares no commit with any of them.
+    """
+    def build(where: Path, _env: pytest.MonkeyPatch) -> None:
+        the_git_bed.a_card_repository(bed, where)
+        shared = _git(where, "rev-parse", "main")
+        _a_branch(where, "large", shared,
+                  {f"changed-{n:03}": "feature\n" for n in range(MANY)}, "a large feature")
+        _a_branch(where, "escapes", shared, {"ci.log": f"validate {ESCAPE}\n"}, "a CI log")
+        _a_branch(where, "hides", shared,
+                  {".gitattributes": "* -diff\n", "README.md": f"# app\n{CHANGE}\n"},
+                  "a change, and attributes that hide it")
+        _a_branch(where, "submodule", shared, {".gitmodules": _gitmodules("lib")},
+                  "a submodule", submodules={"lib": WAS})
+        _a_branch(where, "moves-it", "submodule",
+                  {".gitmodules": _gitmodules("lib", "more", ignore=True)},
+                  "the submodule moves, another comes, and both are to be ignored",
+                  submodules={"lib": NOW, "more": ADDED})
+        _git(where, "switch", "-q", "--orphan", "unrelated")
+        (where / "alone").write_text("alone\n", encoding="utf-8")
+        _git(where, "add", "--", "alone")
+        _git(where, "commit", "-q", "-m", "a history of its own")
+        _git(where, "switch", "-q", "main")
+        (where / "base-only").write_text("base\n", encoding="utf-8")
+        _git(where, "add", "-A")
+        _git(where, "commit", "-q", "-m", "the base gained a file since")
+
+    source = bed.copy("the-opus-review-reads-a-diff", runner.work / "source", build)
+    _git(source, "checkout", "-q", "--detach", head)
+    return source
+
+
+def _diff_block() -> str:
+    """The part of the collecting step that makes the diff and lists the changed files: from
+    after the pull request was written down, to before the previous review is read."""
+    script = _step("review", "Collect")
+    written = script.index("fi\n", script.index("The PR changed while the review was starting."))
+    return script[written + 3:script.index('gh api --paginate "repos/$GITHUB_REPOSITORY/issues/')]
+
+
+def _collect_the_diff(runner: Runner, *, base: object, head: str,
+                      now: tuple[str, str] | None = None) -> subprocess.CompletedProcess:
+    """Run the diff block for pull request 9, whose base commit GitHub wrote down as `base`, and
+    whose head and base read `now` when the step asks again at the end (unchanged by default)."""
+    context = runner.work / "context"
+    context.mkdir(exist_ok=True)
+    (context / "pr.json").write_text(json.dumps({"baseRefOid": base}), encoding="utf-8")
+    head_now, base_now = now or (head, base)
+    runner.answers.setdefault(f"repos/{REPO}/pulls/9/files", [])
+    runner.answers[f"repos/{REPO}/pulls/9"] = {"head": {"sha": head_now},
+                                               "base": {"sha": base_now}}
+    return runner.run(_diff_block(), PR_NUMBER="9", HEAD_SHA=head)
+
+
+def _diff(runner: Runner) -> str:
+    return (runner.work / "context" / "pr.diff").read_text(encoding="utf-8")
+
+
+def test_the_checkout_holds_the_history_the_comparison_needs():
+    """The merge base is found in the checkout, and a checkout of one commit holds none. The rest
+    is as it was: the pull request's head by its commit, beside the workflow and not over it, and
+    no credential left behind."""
+    checkout = next(step for step in _workflow()["jobs"]["review"]["steps"]
+                    if step.get("name") == "Read the PR tree")
+    assert checkout["with"] == {"ref": "${{ needs.target.outputs.head_sha }}", "path": "source",
+                                "fetch-depth": 0, "persist-credentials": False}
+
+
+def test_a_pull_request_of_more_than_300_files_is_diffed_here_from_its_merge_base(runner, git_bed):
+    """GitHub's diff endpoint answers HTTP 406 above 300 files, and the review of #661 at fbeb832
+    ended "Review unavailable" (2026-12-01). The diff is made in the checkout instead: the head
+    against its merge base with the base commit, so what the base gained since is not in it."""
+    source = _the_checkout(git_bed, runner, "large")
+    head, base = _git(source, "rev-parse", "large"), _git(source, "rev-parse", "main")
+    runner.answers = {f"repos/{REPO}/pulls/9/files": [{"filename": f"changed-{n:03}"}
+                                                     for n in range(MANY)]}
+
+    ran = _collect_the_diff(runner, base=base, head=head)
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    diff = _diff(runner)
+    assert diff.count("diff --git ") == MANY
+    assert "changed-300" in diff and "base-only" not in diff
+    assert len(_read(runner, "changed-files.json")) == MANY
+    assert not any(call[:2] == ["pr", "diff"] for call in runner.calls), \
+        "GitHub's diff endpoint is not asked"
+
+
+@pytest.mark.parametrize("moved", ["head", "base"])
+def test_a_pull_request_that_moved_while_its_diff_was_collected_is_not_reviewed(
+        runner, git_bed, moved):
+    """The diff is of two pinned commits, and the list of changed files is GitHub's own, read
+    after it: a push or a new base in between would pair one pull request's diff with another's
+    list."""
+    source = _the_checkout(git_bed, runner, "large")
+    head, base = _git(source, "rev-parse", "large"), _git(source, "rev-parse", "main")
+    now = (OLDER, base) if moved == "head" else (head, OLDER)
+
+    ran = _collect_the_diff(runner, base=base, head=head, now=now)
+
+    assert ran.returncode != 0
+    assert "The PR changed while the diff was being fetched." in ran.stdout
+
+
+@pytest.mark.parametrize("base", [None, "", "main", "refs/heads/main", "--output=written",
+                                  "b" * 39, "B" * 40, 7],
+                         ids=["not given", "empty", "a branch", "a ref", "an option", "too short",
+                              "not as git writes one", "a number"])
+def test_a_base_that_is_not_a_commit_id_asks_git_nothing_and_is_said(runner, git_bed, base):
+    """The base is compared by its commit id, as GitHub wrote it down, and by nothing else: a
+    name would be read as whatever the checkout calls by it, and a word that starts with a dash
+    as an option of git's (`--output=…` wrote a file and left an empty diff). Not given, the step
+    ended on jq's exit code, with no word."""
+    source = _the_checkout(git_bed, runner, "large")
+    before = sorted(path.name for path in source.iterdir())
+
+    ran = _collect_the_diff(runner, base=base, head=_git(source, "rev-parse", "large"))
+
+    assert ran.returncode == 1, ran.stdout + ran.stderr
+    assert "::error::GitHub named no base commit for #9" in ran.stdout
+    assert "gh workflow run opus-semantic-review.yml -f pr=9" in ran.stdout
+    assert not (runner.work / "context" / "pr.diff").exists(), "no diff is made"
+    assert sorted(path.name for path in source.iterdir()) == before
+    assert runner.calls == [], "and GitHub is asked nothing more"
+
+
+@pytest.mark.parametrize("base, why", [(OLDER, "bbbbbbbbbbbb"), ("unrelated", "no merge base")],
+                         ids=["not in the checkout", "no history in common"])
+def test_a_base_commit_git_cannot_compare_stops_the_review_in_gits_own_words(
+        runner, git_bed, base, why):
+    """A base branch somebody rewrote leaves the pull request on a commit no branch holds any
+    more. The run says which commit and what git answered, and what to do."""
+    source = _the_checkout(git_bed, runner, "large")
+    if base != OLDER:
+        base = _git(source, "rev-parse", base)
+
+    ran = _collect_the_diff(runner, base=base, head=_git(source, "rev-parse", "large"))
+
+    assert ran.returncode == 1, ran.stdout + ran.stderr
+    said = next(line for line in ran.stdout.splitlines() if line.startswith("::error::"))
+    assert said.startswith(f"::error::The review could not compare the head of #9 with its base "
+                           f"commit {base[:12]} (fatal: ")
+    assert why in said
+    assert "update the pull request's branch" in said
+    assert "gh workflow run opus-semantic-review.yml -f pr=9" in said
+    assert runner.calls == [], "GitHub is asked nothing more"
+
+
+def test_a_pull_request_cannot_hide_its_change_with_its_own_attributes(runner, git_bed):
+    """THE PULL REQUEST'S TREE IS INPUT DATA ONLY. git reads `.gitattributes` from the tree it
+    stands in, and the review stands in the pull request's: with `* -diff` there, every file of
+    the diff read "Binary files a/README.md and b/README.md differ", the attributes file
+    included, and the review was handed a diff with no line of the change (measured on
+    2026-12-02, git 2.43.0)."""
+    source = _the_checkout(git_bed, runner, "hides")
+    assert (source / ".gitattributes").read_text(encoding="utf-8") == "* -diff\n"
+
+    ran = _collect_the_diff(runner, base=_git(source, "rev-parse", "main"),
+                            head=_git(source, "rev-parse", "hides"))
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    diff = _diff(runner)
+    assert f"\n+{CHANGE}\n" in diff and "\n+* -diff\n" in diff
+    assert "Binary files" not in diff
+
+
+def test_a_pull_request_cannot_hide_a_submodule_with_its_own_gitmodules(runner, git_bed):
+    """`.gitmodules` is the pull request's file too, and `ignore = all` in it left a submodule
+    it moved, and one it added, out of the diff: only `.gitmodules` itself was shown (measured on
+    2026-12-02, git 2.43.0, with nothing fetched for the submodule, as in the review's
+    checkout)."""
+    source = _the_checkout(git_bed, runner, "moves-it")
+    assert "ignore = all" in (source / ".gitmodules").read_text(encoding="utf-8")
+
+    ran = _collect_the_diff(runner, base=_git(source, "rev-parse", "submodule"),
+                            head=_git(source, "rev-parse", "moves-it"))
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    diff = _diff(runner)
+    assert f"-Subproject commit {WAS}\n+Subproject commit {NOW}\n" in diff, "the one it moved"
+    assert f"+Subproject commit {ADDED}\n" in diff, "the one it added"
+
+
+def test_a_diff_that_holds_a_terminal_escape_sequence_is_read_as_it_is(runner, git_bed):
+    """`gh pr diff` refuses one ("the diff contains terminal escape sequences; pass
+    --allow-escape-sequences to output it anyway"), and the review of #849 at bf8ad7b, whose
+    fixture is a CI log, ended "Review unavailable" twice on 2026-12-01. The diff is written to
+    a file the model reads; no terminal shows it."""
+    source = _the_checkout(git_bed, runner, "escapes")
+
+    ran = _collect_the_diff(runner, base=_git(source, "rev-parse", "main"),
+                            head=_git(source, "rev-parse", "escapes"))
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert f"\n+validate {ESCAPE}\n" in _diff(runner)
+
+
+def test_nothing_the_runners_git_is_set_up_to_run_or_colour_reaches_the_diff(runner, git_bed):
+    """NOTHING IS EXECUTED TO MAKE THE DIFF. A pull request cannot configure git, but the diff
+    does not lean on that: with an external diff program, a textconv filter for every file and
+    colours always on in the checkout's own configuration, neither program runs and the file
+    holds the plain diff."""
+    source = _the_checkout(git_bed, runner, "hides")
+    ran_at_all = runner.tmp / "a-program-ran"
+    program = runner.bin / "a-program"
+    program.write_text(f'#!/bin/sh\necho "$@" >> "{ran_at_all}"\n', encoding="utf-8")
+    program.chmod(0o755)
+    _git(source, "config", "diff.external", str(program))
+    _git(source, "config", "diff.shown.textconv", str(program))
+    _git(source, "config", "color.ui", "always")
+    # the repository's own attributes, which no pull request writes: every file to the filter
+    (source / ".git" / "info").mkdir(exist_ok=True)
+    (source / ".git" / "info" / "attributes").write_text("* diff=shown\n", encoding="utf-8")
+
+    ran = _collect_the_diff(runner, base=_git(source, "rev-parse", "main"),
+                            head=_git(source, "rev-parse", "hides"))
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert not ran_at_all.exists(), ran_at_all.read_text(encoding="utf-8")
+    diff = _diff(runner)
+    assert f"\n+{CHANGE}\n" in diff and "\x1b[" not in diff
+
+
+def test_the_pull_request_is_asked_for_its_base_commit():
+    """What the diff block reads from `context/pr.json`, beside the head the step checks first."""
+    asked = _step("review", "Collect").split("gh pr view", 1)[1].split("> context/pr.json", 1)[0]
+    fields = asked.split("--json", 1)[1].strip().split(",")
+    assert "baseRefOid" in fields and "headRefOid" in fields
 
 
 # ── whose words are the scope ───────────────────────────────────────────────────────────────────
