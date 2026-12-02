@@ -14,6 +14,10 @@ READ AS THE ROLE READS IT: the sources `sources.declared` lists, each bundle whe
 concepts `okf.read_concepts`. An unreadable manifest is said with its why, never as "none"
 (ADR-0045): an unreadable bundle is not an absent one. Nothing here raises; a read that failed is
 carried as `why`.
+
+NO EXCEPTION TEXT REACHES THE PAGE. A cause names paths and hosts on the worker; the page gets one
+fixed sentence per item that could not be read (`UNREAD`), and the cause goes to the worker's log
+once — again only when it changes — as the readiness checks do (`observability/health.py`).
 """
 
 from __future__ import annotations
@@ -22,10 +26,29 @@ import logging
 from pathlib import Path
 from typing import TypedDict
 
+from beeverforge.util.bounded import BoundedDict
+
 log = logging.getLogger(__name__)
 
 #: Why bundle and concepts are unknown when the context repository has no checkout here.
 NO_CHECKOUT = "the context repository could not be read here, so its bundles are not known"
+
+#: What the page says of an item that could not be read. Fixed: the cause goes to the log.
+UNREAD = "could not be read — see the worker's log"
+
+#: Each unread item's last logged cause in this process, so the log says a cause once, not on every
+#: read. Keyed by the items a deployment reads (its sources, its documents' index), and capped: an
+#: evicted item only logs its cause once more.
+_LOGGED: BoundedDict[str, str] = BoundedDict(512)
+
+
+def _unread(item: str, key: str, cause: object) -> str:
+    """`<item> could not be read — see the worker's log`, the cause logged once under `key`."""
+    said = f"{type(cause).__name__}: {cause}" if isinstance(cause, BaseException) else str(cause)
+    if _LOGGED.get(key) != said:
+        _LOGGED[key] = said
+        log.warning("BEEVERFORGE_PRODUCT_UNREAD %s could not be read: %s", key, said)
+    return f"{item} {UNREAD}"
 
 
 def backfill_remedy(project_name: str) -> str:
@@ -69,11 +92,11 @@ def _source(repo: str, home: Path | None) -> SourceRead:
         manifest = okf.load_manifest(home)
         out["bundle_at"] = (manifest.generated_at or None) if manifest is not None else None
     except Exception as exc:  # an unreadable manifest is said with its why
-        out["why"] = str(exc) or type(exc).__name__
+        out["why"] = _unread("its manifest", f"{home} manifest", exc)
     try:
         concepts = okf.read_concepts(home)
     except Exception as exc:  # a failed read is said, never counted as none
-        out["why"] = out["why"] or f"its concepts could not be read: {exc}"
+        out["why"] = out["why"] or _unread("its concepts", f"{home} concepts", exc)
         return out
     out["concepts"] = len(concepts)
     out["concepts_at"] = max((c.generated_at for c in concepts if c.generated_at), default=None)
@@ -84,12 +107,12 @@ def _declared(docs_root: Path) -> tuple[list[str], str]:
     """`(repos, why)` — the declared sources, or why they could not be read."""
     from beeverforge.product.sources import declared
 
+    item, key = "the product's sources", f"{docs_root} sources"
     try:
         found = declared(docs_root)
     except Exception as exc:  # a failed read is a why, never a raise
-        return [], f"the product's sources could not be read: {exc}"
-    return found.repos, (f"the product's sources could not be read: {found.error}"
-                         if found.error else "")
+        return [], _unread(item, key, exc)
+    return found.repos, _unread(item, key, found.error) if found.error else ""
 
 
 def sources_read(docs_root: Path) -> list[SourceRead]:
@@ -106,8 +129,9 @@ def _sources_of(docs_root: Path, repos: list[str]) -> list[SourceRead]:
     try:
         homes = bundles_of(Path(docs_root), repos)
     except Exception as exc:  # a failed read is a why, never a raise
+        why = _unread("its bundle", f"{docs_root} bundles", exc)
         return [{"repo": r, "bundle": False, "bundle_at": None, "concepts": 0,
-                 "concepts_at": None, "why": f"its bundle could not be looked for: {exc}"}
+                 "concepts_at": None, "why": why}
                 for r in repos]
     return [_source(repo, homes.get(repo)) for repo in repos]
 
@@ -129,7 +153,8 @@ def _documents(project) -> dict:
     try:
         seen = ingest.overview(product_key(project))
     except Exception as exc:  # an unreadable index is said, never "no documents"
-        return {"count": None, "at": None, "why": f"the documents' index could not be read: {exc}"}
+        key = f"{getattr(project, 'name', project)} documents"
+        return {"count": None, "at": None, "why": _unread("the documents' index", key, exc)}
     return {"count": int(seen.get("read") or 0), "at": seen.get("checked_at") or None}
 
 

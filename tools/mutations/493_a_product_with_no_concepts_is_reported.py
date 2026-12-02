@@ -9,6 +9,10 @@ file would go red too (or stay green over a different claim):
   - R1, R2: the map refresh and the asked product refresh say nothing of a source with no concepts.
   - D1, D2, D3: doctor's line is never red, `diagnose` drops it, `probes_for` never wires it.
   - D4: doctor's green line says an unreadable bundle manifest only as "an unknown date".
+  - D5: doctor's line for a source with no bundle turns red, and the verdict NOT ready.
+  - D6: `diagnose` drops the remedy a passing line carries as its note.
+  - R3: a concept count that raises after the push turns a published refresh into "failed".
+  - U2: an exception's text reaches the product page.
   - S1: `product_status` stops answering what the role can read.
   - B1: the remedy stops naming the backfill.
   - U1: an unreadable bundle manifest is said as "none", with no why.
@@ -29,8 +33,7 @@ PANEL = "beeverforge/api/panel.html"
 
 MUTATIONS = [
     ("R1: the map refresh says nothing of a source whose bundle holds no concept", ACTIVITIES,
-     '    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE) or okf.read_concepts(dest):\n'
-     '        return word\n',
+     '    if counted:\n        return word\n',
      '    if True:\n        return word\n',
      f"{NEW}::test_a_refresh_of_a_product_with_no_concepts_says_so_and_names_the_backfill"),
 
@@ -42,10 +45,10 @@ MUTATIONS = [
      '    sentence = readable.no_concepts_said(project.name, missing)\n',
      f"{ASKED}::test_an_asked_refresh_names_the_sources_with_no_concepts"),
 
-    ("D1: doctor's knowledge_bundle line is never red for a source with no bundle", DOCTOR,
+    ("D1: doctor's knowledge_bundle line never notes a source with no bundle", DOCTOR,
      '    if missing:\n        verb = "has" if len(missing) == 1 else "have"\n',
      '    if False:\n        verb = "has" if len(missing) == 1 else "have"\n',
-     f"{NEW}::test_the_doctor_line_is_red_for_a_source_with_no_bundle_and_names_the_backfill"),
+     f"{NEW}::test_the_doctor_line_notes_a_source_with_no_bundle_and_names_the_backfill"),
 
     ("D4: doctor's green line drops why a bundle manifest could not be read", DOCTOR,
      '    if source["why"]:\n        said += ',
@@ -63,6 +66,29 @@ MUTATIONS = [
      "    return None\n",
      f"{NEW}::test_probes_for_wires_the_knowledge_bundle_line_only_for_a_product"),
 
+    ("R3: a concept count that raises after the push turns a published refresh into failed",
+     ACTIVITIES,
+     '    try:\n        counted = okf.read_concepts(dest)\n'
+     '    except Exception:  # the round\'s word stands; only the note about concepts is lost\n',
+     '    try:\n        counted = okf.read_concepts(dest)\n'
+     '    except ZeroDivisionError:\n',
+     f"{NEW}::test_a_count_of_concepts_that_raised_leaves_a_published_refresh_published"),
+
+    ("D5: doctor's line for a source with no bundle is red, and the verdict NOT ready", DOCTOR,
+     '        return (True, f"{\', \'.join(missing)} {verb} no knowledge bundle',
+     '        return (False, f"{\', \'.join(missing)} {verb} no knowledge bundle',
+     f"{NEW}::test_a_product_with_no_bundle_stays_ready_with_the_backfill_as_a_note"),
+
+    ("D6: `diagnose` drops the remedy a passing knowledge_bundle line carries as its note", DOCTOR,
+     '        return Finding("knowledge_bundle", True, message, note=remedy)\n',
+     '        return Finding("knowledge_bundle", True, message)\n',
+     f"{NEW}::test_diagnose_reports_the_knowledge_bundle_line"),
+
+    ("U2: an exception's text reaches the product page", READABLE,
+     '    return f"{item} {UNREAD}"\n',
+     '    return f"{item} {UNREAD}: {said}"\n',
+     f"{NEW}::test_a_read_that_raised_gives_the_page_a_fixed_sentence_and_the_log_its_cause"),
+
     ("S1: `product_status` stops answering what the role can read", CATALOG,
      "                readable=can_read,\n",
      "",
@@ -74,7 +100,7 @@ MUTATIONS = [
      f"{NEW}::test_the_remedy_names_the_backfill_and_how_to_run_it"),
 
     ("U1: an unreadable bundle manifest is said as none, its why dropped", READABLE,
-     '        out["why"] = str(exc) or type(exc).__name__\n',
+     '        out["why"] = _unread("its manifest", f"{home} manifest", exc)\n',
      '        out["why"] = ""\n',
      f"{NEW}::test_an_unreadable_bundle_manifest_is_said_with_why_never_none"),
 

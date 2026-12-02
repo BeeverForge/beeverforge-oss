@@ -237,9 +237,10 @@ refresh runs, and the refresh now says so: its outcome is `unchanged` or `publis
 `BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=… repo=…` at warning. An asked product refresh
 (`product_refresh`) appends the same sentence for every declared source with no bundle or no
 concepts. A renewal that failed, or a bundle manifest that cannot be read, is not reported as an
-absence. `beeverforge doctor <project>` carries a `knowledge_bundle` line: red, with the backfill
-as its remedy, when a declared source has no bundle (or no concepts) the product role can read;
-green naming each bundle's date and concept count otherwise.
+absence. `beeverforge doctor <project>` carries a `knowledge_bundle` line: a pass with a note
+naming the backfill when a declared source has no bundle (or no concepts) the product role can
+read, because such a product still runs tickets and the verdict stays ready; otherwise it names
+each bundle's date and concept count.
 
 ---
 

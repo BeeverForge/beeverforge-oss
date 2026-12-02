@@ -8,8 +8,9 @@ layer and the documents, and the concepts come only from the onboarding backfill
   1. THE REFRESH SAYS IT. `_do_refresh_knowledge` on a source whose bundle holds no concept returns
      its word followed by one sentence naming the backfill and how to run it, and logs it; a bundle
      that holds a concept says nothing of concepts.
-  2. DOCTOR SAYS IT. `knowledge_bundle_line` is red for a declared source with no bundle, with the
-     backfill as its remedy, and green naming each bundle's date and concept count; `diagnose`
+  2. DOCTOR SAYS IT. `knowledge_bundle_line` reports a declared source with no bundle as a pass
+     WITH A NOTE carrying the backfill — a product with no bundle can still run tickets, so the
+     verdict stays ready — and names each bundle's date and concept count otherwise; `diagnose`
      carries the line and `probes_for` wires it only for a product.
   3. THE PAGE'S READ SAYS IT. `product_status` answers what the role can read — documents, bundle
      and concepts, each with its date or None — and an unreadable bundle manifest is said with why,
@@ -117,6 +118,37 @@ def test_a_refresh_of_a_product_with_concepts_says_nothing_of_them(
     assert not any("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS" in r.getMessage() for r in caplog.records)
 
 
+def test_a_count_of_concepts_that_raised_leaves_a_published_refresh_published(
+        tmp_path: Path, monkeypatch, caplog):
+    """Counting the concepts comes after the push: a count that fails is logged, and the round it
+    follows stays `published`, never `failed`."""
+    from beeverforge.knowledge import okf
+    from beeverforge.onboarding import renew
+    from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
+
+    remote, _ = _client_repo(tmp_path)
+    context = _context_repo(tmp_path, with_docs=False)
+    acts = _patch_activity(monkeypatch, tmp_path, remote, context)
+    renewed = renew.renew_concepts
+
+    def _raises(_bundle):
+        raise OSError("the concepts could not be listed")
+
+    def _then_the_count_raises(*a, **k):
+        # the renewal reads the concepts as it always does; only the count after it fails
+        done = renewed(*a, **k)
+        monkeypatch.setattr(okf, "read_concepts", _raises)
+        return done
+
+    monkeypatch.setattr(renew, "renew_concepts", _then_the_count_raises)
+
+    with caplog.at_level(logging.WARNING):
+        outcome = acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))
+
+    assert outcome == "published", outcome
+    assert any("could not count the concepts" in r.getMessage() for r in caplog.records)
+
+
 # ── what the role reads ─────────────────────────────────────────────────────────────────────────
 
 def test_what_the_role_reads_dates_each_bundle_and_concept(tmp_path: Path, monkeypatch):
@@ -155,6 +187,39 @@ def test_an_unreadable_bundle_manifest_is_said_with_why_never_none(tmp_path: Pat
     assert source["why"], source
     said = readable.what_the_role_reads(SimpleNamespace(name="shop", product=None), root)
     assert said["bundle"]["why"], said["bundle"]
+
+
+def test_a_read_that_raised_gives_the_page_a_fixed_sentence_and_the_log_its_cause(
+        tmp_path: Path, monkeypatch, caplog):
+    """The exception's text — a path on the worker here — never reaches the product page: the
+    read says one fixed sentence per item, and the cause goes to the log once."""
+    from beeverforge.knowledge import okf
+    from beeverforge.product import readable
+    from beeverforge.product.documents import ingest
+
+    root = _docs_root(tmp_path, "acme/web")
+    _bundle(root, "acme/web")
+    secret = "/srv/worker/secret-checkout/okf.yaml"
+
+    def _raises(*_a, **_k):
+        raise OSError(f"cannot open {secret}")
+
+    monkeypatch.setattr(okf, "load_manifest", _raises)
+    monkeypatch.setattr(okf, "read_concepts", _raises)
+    monkeypatch.setattr(ingest, "overview", _raises)
+    project = SimpleNamespace(name="shop", product=None)
+
+    with caplog.at_level(logging.WARNING):
+        first = readable.what_the_role_reads(project, root)
+        second = readable.what_the_role_reads(project, root)
+
+    for said in (first, second):
+        assert secret not in repr(said), said
+        assert "see the worker's log" in said["bundle"]["why"], said["bundle"]
+        assert "see the worker's log" in said["documents"]["why"], said["documents"]
+    logged = [r for r in caplog.records if secret in r.getMessage()]
+    assert logged, "the cause must reach the worker's log"
+    assert len({r.getMessage() for r in logged}) == len(logged), "each cause is logged once"
 
 
 # ── the read behind the product page ────────────────────────────────────────────────────────────
@@ -197,7 +262,7 @@ def _linked(monkeypatch, root: Path) -> SimpleNamespace:
     return SimpleNamespace(name="shop", product=SimpleNamespace(enabled=True))
 
 
-def test_the_doctor_line_is_red_for_a_source_with_no_bundle_and_names_the_backfill(
+def test_the_doctor_line_notes_a_source_with_no_bundle_and_names_the_backfill(
         tmp_path: Path, monkeypatch):
     from beeverforge.doctor import knowledge_bundle_line
 
@@ -205,10 +270,29 @@ def test_the_doctor_line_is_red_for_a_source_with_no_bundle_and_names_the_backfi
 
     ok, message, remedy = knowledge_bundle_line(project)
 
-    assert ok is False
+    assert ok is True, message
     assert "acme/web" in message
     assert "onboard_product_context" in remedy
     assert "beeverforge onboard shop --yes" in remedy
+
+
+def test_a_product_with_no_bundle_stays_ready_with_the_backfill_as_a_note(tmp_path: Path,
+                                                                           monkeypatch):
+    """A product with no bundle can still run tickets, and one whose backfill pull request is not
+    merged yet must not read NOT ready: the line passes, with the remedy as its note."""
+    from beeverforge.doctor import diagnose, knowledge_bundle_line, verdict
+    from tests.pinned_probes import a_fully_pinned_probe_set
+
+    project = _linked(monkeypatch, _docs_root(tmp_path, "acme/web"))
+
+    report = diagnose(a_fully_pinned_probe_set(
+        knowledge_bundle=lambda: knowledge_bundle_line(project)))
+
+    (line,) = [f for f in report.findings if f.check == "knowledge_bundle"]
+    assert line.ok is True and line.remedy == ""
+    assert "acme/web" in line.message
+    assert "onboard_product_context" in line.note
+    assert verdict(report, "shop").kind == "ok"
 
 
 def test_the_doctor_line_is_green_naming_the_bundle_date_and_concepts(tmp_path: Path,
@@ -246,10 +330,10 @@ def test_diagnose_reports_the_knowledge_bundle_line():
     from tests.pinned_probes import a_fully_pinned_probe_set
 
     report = diagnose(a_fully_pinned_probe_set(
-        knowledge_bundle=lambda: (False, "acme/web has no knowledge bundle", "run the backfill")))
+        knowledge_bundle=lambda: (True, "acme/web has no knowledge bundle", "run the backfill")))
 
     (line,) = [f for f in report.findings if f.check == "knowledge_bundle"]
-    assert line.ok is False and line.remedy == "run the backfill"
+    assert line.ok is True and line.note == "run the backfill"
 
 
 def test_probes_for_wires_the_knowledge_bundle_line_only_for_a_product(tmp_path: Path):

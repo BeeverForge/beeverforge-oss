@@ -5311,12 +5311,22 @@ def _no_concepts_said(word: str, project, repo: str, dest: Path, renewal) -> str
     concepts that exist; it never makes the first ones — only the onboarding backfill does — so a
     product onboarded after its code could sit with none while this ran every six hours, silent.
     A renewal that failed or found a manifest it cannot read is not an absence (ADR-0045), and
-    says nothing of concepts here: its own line says what happened."""
+    says nothing of concepts here: its own line says what happened.
+    A COUNT THAT FAILS IS LOGGED, AND `word` STANDS: the round has already pushed, so a count
+    that raised must never turn a published refresh into "failed"."""
     from beeverforge.knowledge import okf
     from beeverforge.onboarding import renew
     from beeverforge.product import readable
 
-    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE) or okf.read_concepts(dest):
+    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE):
+        return word
+    try:
+        counted = okf.read_concepts(dest)
+    except Exception:  # the round's word stands; only the note about concepts is lost
+        activity.logger.warning("could not count the concepts of %s for %s — the refresh's "
+                                "outcome stands", repo, project.name, exc_info=True)
+        return word
+    if counted:
         return word
     sentence = readable.no_concepts_said(project.name, [repo])
     activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",

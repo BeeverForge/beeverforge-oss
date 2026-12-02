@@ -437,7 +437,8 @@ class Probes:
     knowledge_source: Callable[[], tuple[bool, str, str]] | None = None
     #: `(ok, message, remedy)`: whether every source the product declares has a knowledge bundle
     #: with concepts the product role can read, each named with its bundle's date and concept count
-    #: — and, red, the onboarding backfill that makes them (#493): the scheduled refresh never does.
+    #: — and, when one has none, the onboarding backfill that makes them (#493): the scheduled
+    #: refresh never does. A pass whose remedy is set is said as a pass WITH THAT NOTE.
     #: None = a project with no product module, or an older Probes; the check is skipped.
     knowledge_bundle: Callable[[], tuple[bool, str, str]] | None = None
     #: What the project's OWN CI runs, as `{key: (command, "path:line")}` — or None when this
@@ -735,7 +736,15 @@ def _knowledge_bundle_findings(probes: Probes) -> list[Finding]:
     line = probes.knowledge_bundle
     if line is None:
         return []
-    return [_guarded("knowledge_bundle", lambda: Finding("knowledge_bundle", *line()))]
+    return [_guarded("knowledge_bundle", lambda: _knowledge_bundle_finding(*line()))]
+
+
+def _knowledge_bundle_finding(ok: bool, message: str, remedy: str) -> Finding:
+    """A pass carries its remedy as a NOTE (#493): a product with no bundle still runs tickets, and
+    one whose backfill pull request is not merged yet must not read NOT ready."""
+    if ok:
+        return Finding("knowledge_bundle", True, message, note=remedy)
+    return Finding("knowledge_bundle", False, message, remedy)
 
 
 def _documents(p: Probes) -> Finding:
@@ -3787,9 +3796,10 @@ def _context_checkout(project) -> pathlib.Path | None:
 
 def knowledge_bundle_line(project) -> tuple[bool, str, str]:
     """`(ok, message, remedy)` for the `knowledge_bundle` line (#493): whether every source the
-    product declares has a knowledge bundle with concepts the product role can read. Red with the
-    onboarding backfill as the remedy — the scheduled refresh publishes the map and never makes a
-    concept — and green naming each bundle's date and concept count."""
+    product declares has a knowledge bundle with concepts the product role can read. A source
+    with none is a pass WITH THE ONBOARDING BACKFILL AS ITS NOTE — the scheduled refresh publishes
+    the map and never makes a concept, and a product with no bundle can still run tickets — and
+    otherwise it names each bundle's date and concept count."""
     from beeverforge.product import readable
 
     try:
@@ -3807,8 +3817,8 @@ def knowledge_bundle_line(project) -> tuple[bool, str, str]:
     missing = readable.lacking_concepts(sources)
     if missing:
         verb = "has" if len(missing) == 1 else "have"
-        return (False, f"{', '.join(missing)} {verb} no knowledge bundle (or no concepts) the "
-                       f"product role can read", readable.backfill_remedy(project.name))
+        return (True, f"{', '.join(missing)} {verb} no knowledge bundle (or no concepts) the "
+                      f"product role can read", readable.backfill_remedy(project.name))
     return True, "; ".join(_bundle_said(s) for s in sources), ""
 
 
@@ -3818,7 +3828,7 @@ def _bundle_said(source: SourceRead) -> str:
     said = (f"{source['repo']}: bundle of {source['bundle_at'] or 'an unknown date'}, "
             f"{source['concepts']} concept(s)")
     if source["why"]:
-        said += f" (its manifest could not be read: {source['why']})"
+        said += f" ({source['why']})"
     return said
 
 
