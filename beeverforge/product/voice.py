@@ -2890,6 +2890,32 @@ def queue_said(reason: str, *, cards: list | tuple = (), language: str | None = 
         cards=", ".join(ref_label(c) for c in cards))
 
 
+#: The cards a queue proposal left out because each waits on a front of its breakdown that was
+#: not filed (#487) — one sentence per front waited on, the front named whole.
+_QUEUE_LEFT_WAITING = {
+    "pt-BR": "Deixei de fora {cards}, esperando por '{title}', que ainda não foi registrado.",
+    "en": "I left out {cards}, waiting on '{title}', which is not filed yet.",
+}
+
+
+def queue_left_waiting(waiting: dict, *, language: str | None = None) -> str:
+    """`waiting` is `{card: the title it waits on}` (`queue.waiting`); `""` when it is empty."""
+    fronts: dict[str, list] = {}
+    for card, title in waiting.items():
+        fronts.setdefault(title, []).append(card)
+    conjunction = _pick(_BREAKDOWN_SUMMARY["and"], language)
+    return " ".join(_pick(_QUEUE_LEFT_WAITING, language).format(
+        cards=_refs_joined([ref_label(c) for c in cards], conjunction), title=title)
+        for title, cards in fronts.items())
+
+
+def _refs_joined(refs: list[str], conjunction: str) -> str:
+    """#1, #1 and #2, #1, #2 and #3."""
+    if len(refs) < 2:
+        return "".join(refs)
+    return f"{', '.join(refs[:-1])} {conjunction} {refs[-1]}"
+
+
 #: Why the factory may not be aimed at this text — ONE sentence for the acts that aim it
 #: (`break_down`, `align_card`, and the alignment's own refusal in the engine). Three answers, and
 #: the difference is what the person can do next: a retired text has a replacement to ask about, a
@@ -2974,6 +3000,12 @@ def _in_staged_order(proposal, numbers: list[str] | None) -> list:
     return [items.get(canonical_ref(n)) or Proposed(ticket=str(n)) for n in numbers]
 
 
+def _left_waiting_lines(proposal) -> list[str]:
+    """The lines naming the cards a proposal left out as waiting (#487) — `[]` for none."""
+    waiting = getattr(proposal, "left_waiting", "")
+    return ["", waiting] if waiting else []
+
+
 def queue_proposal(readiness, proposal, *, titles: dict[str, str] | None = None,
                    language: str | None = None, agent_name: str = "",
                    numbers: list[str] | None = None) -> str:
@@ -2985,10 +3017,12 @@ def queue_proposal(readiness, proposal, *, titles: dict[str, str] | None = None,
     titles = titles or {}
     sig = f"{agent_name.strip()}: " if agent_name.strip() else ""
 
+    waiting = _left_waiting_lines(proposal)
     if not proposal or not proposal.items:
         if readiness.blocked_by_refinement:
-            return sig + _pick(_QUEUE_BLOCKED, language).format(n=len(readiness.needs_refinement))
-        return sig + _pick(_QUEUE_EMPTY, language)
+            return "\n".join([sig + _pick(_QUEUE_BLOCKED, language).format(
+                n=len(readiness.needs_refinement)), *waiting])
+        return "\n".join([sig + _pick(_QUEUE_EMPTY, language), *waiting])
 
     head = _QUEUE_IDLE if readiness.wasting_capacity else _QUEUE_BUSY
     lines = [sig + _pick(head, language), ""]
@@ -3012,6 +3046,7 @@ def queue_proposal(readiness, proposal, *, titles: dict[str, str] | None = None,
         lines += [f"• {ref_label(h.ticket)} — {h.why}" for h in proposal.held_back[:5]]
     if proposal.note:
         lines += ["", proposal.note]
+    lines += waiting
     if readiness.needs_refinement:
         lines += ["", _pick(_QUEUE_REFINE, language).format(n=len(readiness.needs_refinement))]
     lines += ["", _pick(_QUEUE_ASK, language)]

@@ -1249,10 +1249,12 @@ def _summary(results, head: str, lang, *, project=None) -> str:
     from beeverforge.product.voice import breakdown_summary
 
     landed = [r for r in results if r.ok]
+    # BY POSITION, NEVER BY TITLE (#487): two fronts of one title would each be said with the
+    # other's waiting fronts
     not_filed = [(r.front, _client_detail(r.because or r.detail, lang, project=project),
-                  [w.front for w in landed if w.waiting_on == r.front],
+                  [w.front for w in landed if getattr(w, "waiting_at", 0) == at],
                   getattr(r, "question", ""), getattr(r, "proposed", ""))
-                 for r in results if not r.ok]
+                 for at, r in enumerate(results, 1) if not r.ok]
     out = head + breakdown_summary(len(landed), len(results), not_filed, language=lang)
     fresh = [r for r in landed if not getattr(r, "existed", False)]
     out, unplaced = _about_the_unplaced(out, fresh, landed, lang)

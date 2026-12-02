@@ -144,6 +144,24 @@ class QueueProposal(BaseModel):
     #: anyone asks of a proposed queue, and a silent omission reads as an oversight.
     held_back: list[Proposed] = Field(default_factory=list)
     note: str = ""
+    #: the sentence naming the cards left out because each waits on a front not filed (#487) —
+    #: set by `propose_queue`, never by the role
+    left_waiting: str = ""
+
+
+def waiting(candidates: list[Ticket], tickets: list[Ticket]) -> dict[str, str]:
+    """`{card: the title it waits on}` for every candidate that carries a breakdown's waiting mark
+    (`authoring.waiting_section`) while the front it names is unresolved — no card on the board
+    carries that title, so it was never filed (#487).
+
+    #576's CONCERN, KEPT: #487 files a front standing on a refused one in the Backlog, waiting,
+    instead of holding it, because Backlog cards are not queued. A queue proposal offering it
+    would queue a card on a foundation that is not there — the run #576 saw parked a move later."""
+    from beeverforge.product.authoring import waiting_on_in
+
+    on_the_board = {" ".join((t.title or "").split()) for t in tickets}
+    marked = {t.number: waiting_on_in(t.body) for t in candidates}
+    return {n: title for n, title in marked.items() if title and title not in on_the_board}
 
 
 def whole_batches(items: list[Proposed], limit: int) -> tuple[list[Proposed], list[Proposed]]:

@@ -183,10 +183,13 @@ class WriteResult:
     #: the person's language; `waiting_on`, for a front filed in the Backlog, is the whole title
     #: of the front not filed that it builds on; `question` and `proposed` are the open question a
     #: refusal asks, and the answer the review proposes for it. All `""` elsewhere, so a row an
-    #: older worker wrote decodes unchanged and is said as before.
+    #: older worker wrote decodes unchanged and is said as before. `waiting_at` is the 1-based
+    #: position, among the breakdown's results, of the front `waiting_on` names — `0` for none —
+    #: so two fronts of one title are never mixed up in the summary.
     front: str = ""
     because: str = ""
     waiting_on: str = ""
+    waiting_at: int = 0
     question: str = ""
     proposed: str = ""
 
@@ -1371,6 +1374,17 @@ def waiting_section(waiting_on: str) -> str:
         return ""
     return (f"\n\n## Waiting on\n\nThis card builds on “{title}”, a part of the same requirement "
             f"that is not filed yet. Do not start it before that one is.")
+
+
+#: The title a card's `waiting_section` names, read back from the card's body (#487).
+_WAITING_ON = re.compile(r"^## Waiting on[ \t]*\n+This card builds on “([^”]+)”", re.MULTILINE)
+
+
+def waiting_on_in(body: str) -> str:
+    """The whole title of the front a card says it waits on (`waiting_section`) — `""` for a card
+    that waits on none (#487)."""
+    found = _WAITING_ON.search(body or "")
+    return " ".join(found.group(1).split()) if found else ""
 
 
 #: How much of a proposal's diff the sweep reads to see which files it touches. A diff longer than

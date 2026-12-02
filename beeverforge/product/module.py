@@ -1222,6 +1222,18 @@ def _waited_on(draft, filed: dict, root: dict) -> int | None:
     return None
 
 
+def _not_waiting(candidates: list, tickets: list, lang) -> tuple[list, str]:
+    """`(candidates, sentence)`: the queue's candidates without a card filed waiting on a front not
+    filed (`queue.waiting`), and the sentence naming those left out with what they wait on — `""`
+    when none was (#487)."""
+    from beeverforge.product.queue import waiting
+    from beeverforge.product.voice import queue_left_waiting
+
+    left = waiting(candidates, tickets)
+    candidates = [t for t in candidates if t.number not in left]
+    return candidates, queue_left_waiting(left, language=lang)
+
+
 def _because(result: WriteResult, cause: str) -> WriteResult:
     """A breakdown front not filed, with its short cause for the summary (#487)."""
     from dataclasses import replace
@@ -1229,13 +1241,15 @@ def _because(result: WriteResult, cause: str) -> WriteResult:
     return replace(result, because=cause)
 
 
-def _as_front(result: WriteResult, draft, waits_on) -> WriteResult:
+def _as_front(result: WriteResult, fronts, index: int, waits: int | None) -> WriteResult:
     """A breakdown's result, carrying its front's whole title — and, filed waiting, the whole title
-    of the front it waits on — so the summary never depends on a branch remembering (#487)."""
+    of the front it waits on and that front's position — so the summary never depends on a branch
+    remembering, nor on two fronts having different titles (#487)."""
     from dataclasses import replace
 
-    return replace(result, front=draft.title.strip(),
-                   waiting_on=waits_on.title.strip() if waits_on is not None else "")
+    return replace(result, front=fronts[index].title.strip(),
+                   waiting_on=fronts[waits].title.strip() if waits is not None else "",
+                   waiting_at=waits + 1 if waits is not None else 0)
 
 
 def _could_not(sentence: str, *, act: str, cause: object = "", ref: str = "") -> WriteResult:
@@ -3657,8 +3671,7 @@ class ProductModule:
                 fence.filed(filed[index])
                 if waits is not None and filed[index].ok:
                     root[index] = waits
-        filed = {index: _as_front(result, fronts[index],
-                                  fronts[root[index]] if index in root else None)
+        filed = {index: _as_front(result, fronts, index, root.get(index))
                  for index, result in filed.items()}
         results = [filed[index] for index in range(len(fronts))]
         self._open_delivery(requirement, results, by=actor, tracker=tracker,
@@ -5178,8 +5191,11 @@ class ProductModule:
         # TO-DO is included in the ordering, not just the backlog: the poller pulls in board order,
         # so an unordered queue is the factory doing the right work at the wrong time.
         candidates = [by_number[n] for n in (state.todo + state.ready) if n in by_number]
+        # A CARD FILED WAITING ON A FRONT NOT FILED IS NEVER OFFERED (#487): left out of the
+        # candidates — so out of what the confirmation queues — and named, with what it waits on
+        candidates, said_waiting = _not_waiting(candidates, tickets, lang)
         if not candidates:
-            return state, QueueProposal(), ""
+            return state, QueueProposal(left_waiting=said_waiting), ""
 
         sandbox, ws = self._workspace()
         answer = self._role().ask_json(
@@ -5198,6 +5214,7 @@ class ProductModule:
             return state, None, queue_said("unproposed", language=lang)
 
         proposal = QueueProposal(**_in_repository_terms(self, answer))
+        proposal.left_waiting = said_waiting
         # never propose something that is not a candidate: a model naming a ticket that is parked,
         # unrefined or imaginary would have a person approving work that cannot start
         allowed = {t.number for t in candidates}

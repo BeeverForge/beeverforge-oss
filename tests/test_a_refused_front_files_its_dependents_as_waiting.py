@@ -236,3 +236,64 @@ def test_an_open_question_refusal_asks_it_with_a_proposed_answer(tmp_path, monke
     assert getattr(results[0], "proposed", None) == PROPOSED
     said = _told(results)
     assert QUESTION in said and PROPOSED in said, said
+
+
+# ── 5. two fronts of one title are told apart ────────────────────────────────────────────────────
+
+def test_a_front_waits_under_the_front_it_builds_on_not_under_its_namesake(tmp_path, monkeypatch):
+    """Two fronts of the same title, both refused: the front waiting on the second is said under
+    the second only — matched by position, never by title."""
+    results, _, _ = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(STORAGE), _front(HISTORY, 2)],
+        refused={STORAGE})
+
+    assert _told(results) == (
+        f"1 of 3 filed. Not filed: '{STORAGE}', because {WHY}. "
+        f"Not filed: '{STORAGE}', because {WHY}. Waiting on it: '{HISTORY}'.")
+
+
+# ── 6. a card filed waiting is never offered for the queue ───────────────────────────────────────
+
+OTHER = "Send the monthly report by email"
+
+
+def test_the_queue_proposal_offers_no_waiting_front_and_names_it(tmp_path, monkeypatch):
+    """#576's concern, kept (#487): a card filed waiting on a front not filed is left out of the
+    queue proposal — so out of what its confirmation queues — and the proposal says on what it
+    waits. The role, asked to order the candidates, names every one of them."""
+    from beeverforge.product.engine import _staged_numbers
+    from beeverforge.product.triage import Ticket
+    from beeverforge.product.voice import queue_proposal
+
+    _, tracker, mod = _breakdown(
+        tmp_path, monkeypatch,
+        [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT, 2), _front(OTHER)],
+        refused={STORAGE})
+    assert tracker.created == [HISTORY, EXPORT, OTHER]
+    tickets = [Ticket(number=str(1000001 + i), title=title, body=body, column="Backlog")
+               for i, (title, body) in enumerate(tracker.filed)]
+    asked = []
+
+    def ask_json(**kw):
+        asked.append(kw["prompt"])
+        return {"items": [{"ticket": t.number, "why": "it is ready"} for t in tickets]}
+
+    monkeypatch.setattr(mod, "_read_board", lambda **k: (tickets, ""))
+    monkeypatch.setattr(mod, "_role", lambda **k: SimpleNamespace(ask_json=ask_json))
+
+    state, proposal, error = mod.propose_queue()
+
+    assert error == ""
+    assert [i.ticket for i in proposal.items] == ["1000003"], proposal.items
+    assert _staged_numbers(proposal) == ["1000003"]
+    said = queue_proposal(state, proposal, titles={t.number: t.title for t in tickets},
+                          language="en", numbers=_staged_numbers(proposal))
+    assert "#1000001" in said and "#1000002" in said, said
+    assert f"waiting on '{STORAGE}'" in said, said
+
+    # once the front waited on is on the board, the cards waiting on it are offered again
+    tickets.append(Ticket(number="1000009", title=STORAGE, body="filed by hand", column="Done",
+                          state="closed"))
+    _, proposal, _ = mod.propose_queue()
+    assert [i.ticket for i in proposal.items] == ["1000001", "1000002", "1000003"], proposal.items
+    assert proposal.left_waiting == ""

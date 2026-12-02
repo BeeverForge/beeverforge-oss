@@ -13,7 +13,10 @@ One row per new check, each aimed at the test that proves it:
   4. the summary: used by the reply, carrying each front's title, its cause and the fronts
      waiting on it;
   5. the open question: the rubric's critical failure, the judge's proposed answer read, the
-     refusal's kind, carried onto the result, and asked in the summary.
+     refusal's kind, carried onto the result, and asked in the summary;
+  6. #576's concern, kept: the queue proposal leaves out a card filed waiting while the front it
+     waits on is not on the board, and names it with what it waits on; and the summary matches a
+     waiting front to the front it waits on by position, never by title.
 """
 
 TEST = "tests/test_a_refused_front_files_its_dependents_as_waiting.py"
@@ -29,6 +32,9 @@ RUBRIC = "beeverforge/org_defaults/cards/rubric.yaml"
 FILED_WAITING = TEST + "::test_the_fronts_on_a_refused_one_are_filed_in_the_backlog_waiting_on_it"
 SUMMARY = TEST + "::test_the_breakdown_is_told_as_one_short_summary"
 OPEN_QUESTION = TEST + "::test_an_open_question_refusal_asks_it_with_a_proposed_answer"
+NAMESAKE = TEST + "::test_a_front_waits_under_the_front_it_builds_on_not_under_its_namesake"
+QUEUE_LEFT = TEST + "::test_the_queue_proposal_offers_no_waiting_front_and_names_it"
+QUEUE = "beeverforge/product/queue.py"
 
 MUTATIONS = [
     # 1. the waiting rule
@@ -74,12 +80,20 @@ MUTATIONS = [
      "    return False\n",
      SUMMARY),
     ("a result carries no front, so the summary is never reached", MODULE,
-     "    return replace(result, front=draft.title.strip(),\n",
+     "    return replace(result, front=fronts[index].title.strip(),\n",
      '    return replace(result, front="",\n',
      SUMMARY),
     ("the summary names no front waiting on the one not filed", CONFIRM,
-     "                  [w.front for w in landed if w.waiting_on == r.front],\n",
+     "                  [w.front for w in landed if getattr(w, \"waiting_at\", 0) == at],\n",
      "                  [],\n",
+     SUMMARY),
+    ("two fronts of one title are matched by title, and mixed up", CONFIRM,
+     "                  [w.front for w in landed if getattr(w, \"waiting_at\", 0) == at],\n",
+     "                  [w.front for w in landed if w.waiting_on == r.front],\n",
+     NAMESAKE),
+    ("a front filed waiting carries no position of the front it waits on", MODULE,
+     "                   waiting_at=waits + 1 if waits is not None else 0)\n",
+     "                   waiting_at=0)\n",
      SUMMARY),
     ("the review's cause is not carried, so the summary says the whole sentence", MODULE,
      '                       because=str(why), question=asks.get("question", ""),\n',
@@ -107,4 +121,22 @@ MUTATIONS = [
      "        if question:\n            out += said(",
      "        if False:\n            out += said(",
      OPEN_QUESTION),
+
+    # 6. #576's concern, kept: a card filed waiting is never offered for the queue
+    ("TODAY'S DEFECT: the queue proposal offers a card waiting on a front not filed", MODULE,
+     "    candidates = [t for t in candidates if t.number not in left]\n",
+     "",
+     QUEUE_LEFT),
+    ("the waiting mark is not read back from the card", AUTHORING,
+     "    return \" \".join(found.group(1).split()) if found else \"\"\n",
+     "    return \"\"\n",
+     QUEUE_LEFT),
+    ("a card waits on for ever, even once its front is on the board", QUEUE,
+     "    return {n: title for n, title in marked.items() if title and title not in on_the_board}\n",
+     "    return {n: title for n, title in marked.items() if title}\n",
+     QUEUE_LEFT),
+    ("the proposal does not say which cards it left out, nor on what they wait", MODULE,
+     "        proposal.left_waiting = said_waiting\n",
+     "",
+     QUEUE_LEFT),
 ]
