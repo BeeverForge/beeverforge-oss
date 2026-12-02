@@ -600,7 +600,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
         p, iss = tv.parse_job_id(wf.id)
         if p == proj.name:
             running.append(iss)
-    slots = max(0, max_concurrent_jobs() - running_all)
+    floor_free = max(0, max_concurrent_jobs() - running_all)
+    slots = floor_free
     # THE PROJECT'S LANE HOLDS HERE TOO (#480). The poller cuts TO-DO to the lane
     # (`activities._within_the_projects_lane`, #473); without the same cut here, pressing this
     # button on an idle floor started a project's whole TO-DO at once. This project's jobs are
@@ -676,7 +677,12 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     if started:
         msg = f"Started {len(started)} job(s): " + ", ".join("#" + s for s in started)
         if skipped:
-            msg += f" — {len(skipped)} left in TO-DO (one at a time)."
+            # THE LANE IS NAMED WHEN IT IS WHAT HELD THEM (#480): it had no more room than the
+            # floor had free. On an idle floor of three with a lane of one this said "(one at a
+            # time)" of two cards the floor had room for.
+            held = (f"{proj.name}'s lane of {lane} holds them"
+                    if lane > 0 and lane - mine <= floor_free else "one at a time")
+            msg += f" — {len(skipped)} left in TO-DO ({held})."
     else:
         msg = "All TO-DO items are already running."
     return done(msg, started=started, skipped=skipped, todo=todo, running=running)

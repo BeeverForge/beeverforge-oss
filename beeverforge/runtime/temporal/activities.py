@@ -4247,7 +4247,7 @@ async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
 
 
 async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> list[str]:
-    """`admitted`, cut to what this project's lane has room for, in board order (#473).
+    """`admitted`, cut to what this project's lane has room for, its first cards kept (#473).
 
     HERE, in the activity, for the reason the box gate above is here: a change to the workflow body
     breaks replay for jobs in flight, an activity's does not. The lane sits inside the floor: the

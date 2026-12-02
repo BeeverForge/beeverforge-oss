@@ -14,7 +14,8 @@ each a row:
      not a number is said in the log;
   5. the configuration reference lists the variable with its default, read from the code.
   6. the panel's "Scan TO-DO now" button makes the same cut, counting this project's jobs as
-     the poller does, and says when the lane is what held the queue (#480);
+     the poller does, and says when the lane is what held the queue, the whole of it or the cards
+     left after a start (#480);
   7. the lane sits inside the floor: the scan cuts what the lane let through to the slots free now
      (#614), and a lane that cannot be counted raises instead of letting every card through;
   8. the lane cuts the queue after `pickup_priority` has ordered it (#845), so it keeps the cards
@@ -97,6 +98,12 @@ MUTATIONS = [
     ("the button blames the floor when the lane held the queue", SCAN,
      "                if lane > 0 and mine >= lane else",
      "                if False else"),
+    ("the button does not name the lane that held the cards it left", SCAN,
+     '                    if lane > 0 and lane - mine <= floor_free else "one at a time")\n',
+     '                    if False else "one at a time")\n'),
+    ("the button names the lane when the floor was the narrower", SCAN,
+     '                    if lane > 0 and lane - mine <= floor_free else "one at a time")\n',
+     '                    if lane > 0 else "one at a time")\n'),
 
     # 7. inside the floor, and never guessed
     ("the scan answers what the lane let through, past the floor's free slots", ACTIVITIES,
