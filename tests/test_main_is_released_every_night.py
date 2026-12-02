@@ -1,0 +1,1302 @@
+"""`main` is released every night by a workflow, and a hotfix is one action (#879).
+
+WHAT WAS MISSING. `docs/RELEASING.md` releases `main` as the next minor every night and a hotfix
+as a patch, and every step was taken by hand, by a release manager giving a go to each one. A
+night nobody was at the keyboard released nothing.
+
+Now `.github/workflows/nightly-release.yml` takes the steps, in order, and each decision it makes
+is a function of `scripts/nightly_release.py`. This file asks those functions offline, with fake
+inputs, and runs `scripts/rehearse-upgrade.sh` against a `docker` and a `curl` that are fakes:
+
+  the hour       one of the two cron lines is 02:00 in Lisbon each night, summer and winter
+  the plan       a minor when `changes/` holds a fragment, nothing when it holds none, a patch
+                 only when `main` carries nothing but fixes; never over a release left half made
+  the checks     a release's pull request merges on every check of its head, not on the review
+                 alone; the note check that ran before the label is not read
+  the pull       opened as the App, labelled, waited for, one rerun of a failed check, never
+  request        merged when the review refused it or `main` moved under its notes
+  the rehearsal  what it writes into an installation and what it reads back; the script uses the
+                 installer's own functions, fails when a value is lost, and leaves nothing behind
+  the workflow   the order of its jobs, who sees the App's key, and that a night that cannot
+                 release says why in an issue
+  the docs       `docs/RELEASING.md` says the night runs by itself, and how
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "nightly_release.py"
+MARKS = ROOT / "scripts" / "rehearse_upgrade.py"
+REHEARSAL = ROOT / "scripts" / "rehearse-upgrade.sh"
+INSTALLER = ROOT / "install.sh"
+WORKFLOWS = ROOT / ".github" / "workflows"
+WORKFLOW = WORKFLOWS / "nightly-release.yml"
+ON_A_PULL_REQUEST = WORKFLOWS / "upgrade-rehearsal.yml"
+RELEASING = ROOT / "docs" / "RELEASING.md"
+AGENT = ROOT / ".claude" / "agents" / "release-manager.md"
+
+
+def _load(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module                      # a dataclass looks its module up by name
+    spec.loader.exec_module(module)
+    return module
+
+
+NIGHT = _load(SCRIPT, "nightly_release")
+UPGRADE = _load(MARKS, "rehearse_upgrade")
+NOTES = _load(ROOT / "scripts" / "release_notes.py", "release_notes_for_the_night")
+UTC = dt.UTC
+
+
+def _workflow(path: Path = WORKFLOW) -> dict:
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _on(workflow: dict) -> dict:
+    return workflow.get("on") or workflow[True]      # YAML reads a bare `on` as a boolean
+
+
+# ── the hour ─────────────────────────────────────────────────────────────────────────────────
+
+
+def _nights(year: int):
+    night = dt.date(year, 1, 1)
+    while night.year == year:
+        yield night
+        night += dt.timedelta(days=1)
+
+
+@pytest.mark.parametrize("late", [0, 50], ids=["on time", "50 minutes late"])
+def test_one_run_a_night_is_two_o_clock_in_lisbon_summer_and_winter(late):
+    """GitHub's cron has no time zone. Both lines start a run every night, and exactly one is let
+    through: the one whose hour is 02:00 in Lisbon. GitHub starts scheduled runs late when it is
+    busy, and a late run is still that line's run."""
+    for night in _nights(2027):
+        let_through = []
+        for line in NIGHT.CRONS:
+            hour = int(line.split()[1])
+            started = dt.datetime(night.year, night.month, night.day, hour, late, tzinfo=UTC)
+            if NIGHT.due(line, started):
+                let_through.append(dt.datetime(night.year, night.month, night.day, hour, tzinfo=UTC))
+        assert len(let_through) == 1, f"{night}: {len(let_through)} runs would release"
+        assert let_through[0].astimezone(NIGHT.ZONE).hour == NIGHT.HOUR == 2, night
+
+
+def test_the_summer_line_and_the_winter_line_are_not_the_same_one():
+    winter = dt.datetime(2027, 1, 15, 2, 0, tzinfo=UTC)
+    summer = dt.datetime(2027, 7, 15, 1, 0, tzinfo=UTC)
+    assert NIGHT.due("0 2 * * *", winter) and not NIGHT.due("0 1 * * *", winter)
+    assert NIGHT.due("0 1 * * *", summer) and not NIGHT.due("0 2 * * *", summer)
+
+
+def test_a_cron_line_the_script_does_not_know_stops_the_run():
+    with pytest.raises(NIGHT.Stop, match="changed apart"):
+        NIGHT.due("30 3 * * *", dt.datetime(2027, 1, 1, 3, 30, tzinfo=UTC))
+
+
+def test_the_workflow_starts_at_the_hours_the_script_knows():
+    lines = [entry["cron"] for entry in _on(_workflow())["schedule"]]
+    assert sorted(lines) == sorted(NIGHT.CRONS)
+
+
+# ── the plan ─────────────────────────────────────────────────────────────────────────────────
+
+TAGS = ["v0.1.0", "v0.2.0-rc.3", "v0.2.0", "v0.1.9"]
+
+
+def test_a_night_with_fragments_releases_the_next_minor():
+    found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, ["845.behaviour.md", "876.fix.md"])
+    assert (found.release, found.version, found.tag, found.previous) == (
+        True, "0.3.0", "v0.3.0", "v0.2.0")
+    assert "2 fragments" in found.reason
+
+
+def test_a_night_without_a_fragment_releases_nothing_and_says_so():
+    found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, [])
+    assert not found.release and found.version == ""
+    assert "holds no fragment" in found.reason
+
+
+def test_the_night_waits_while_a_candidate_is_tried():
+    found = NIGHT.plan("minor", "0.3.0-rc.1", TAGS, ["845.behaviour.md"])
+    assert not found.release
+    assert "candidate" in found.reason
+
+
+def test_the_last_release_is_the_highest_final_not_the_newest_or_a_candidate():
+    tags = ["v0.2.0", "v0.10.0", "v0.9.4", "v0.11.0-rc.1", "not-a-version"]
+    assert NIGHT.last_final(tags) == (0, 10, 0)
+    assert NIGHT.plan("minor", "0.11.0.dev0", tags, ["1.fix.md"]).version == "0.11.0"
+    assert NIGHT.next_minor(tags) == ("v0.10.0", "v0.11.0")
+
+
+def test_a_hotfix_is_the_next_patch_when_main_carries_nothing_but_fixes():
+    fragments = ["876.fix.md", "GHSA-aaaa-bbbb-cccc.security.md", "876.upgrade.md",
+                 "876.limitation.md"]
+    found = NIGHT.plan("patch", "0.3.0.dev0", TAGS, fragments)
+    assert (found.release, found.version, found.previous) == (True, "0.2.1", "v0.2.0")
+
+
+@pytest.mark.parametrize("beyond", [
+    "845.behaviour.md",          # more than a fix
+    "900.upgrade.md",            # an upgrade note with no fix of its own issue
+    "900.limitation.md",
+    "notes.txt",                 # not a fragment: what it is cannot be said
+])
+def test_a_hotfix_stops_when_main_carries_more_than_fixes(beyond):
+    with pytest.raises(NIGHT.Stop) as stop:
+        NIGHT.plan("patch", "0.3.0.dev0", TAGS, ["876.fix.md", beyond])
+    assert beyond in str(stop.value)
+    assert "release branch" in str(stop.value)
+    assert NIGHT.more_than_fixes(["876.fix.md", beyond]) == [beyond]
+
+
+def test_a_hotfix_with_nothing_to_fix_stops():
+    with pytest.raises(NIGHT.Stop, match="no fix to release"):
+        NIGHT.plan("patch", "0.3.0.dev0", TAGS, [])
+
+
+@pytest.mark.parametrize("kind", ["minor", "patch"])
+def test_a_release_left_half_made_stops_the_next_one(kind):
+    """`main` declares a final version nothing tagged: a release stopped after its version pull
+    request merged. Releasing over it would skip a version, or tag a commit nobody verified."""
+    with pytest.raises(NIGHT.Stop, match="no tag v0.3.0"):
+        NIGHT.plan(kind, "0.3.0", TAGS, ["876.fix.md"])
+
+
+def test_a_final_that_is_tagged_does_not_stop_the_next_night():
+    """The development-version pull request did not merge after last night's tag. Tonight's
+    release does not wait for it."""
+    found = NIGHT.plan("minor", "0.3.0", [*TAGS, "v0.3.0"], ["901.fix.md"])
+    assert found.version == "0.4.0" and found.previous == "v0.3.0"
+
+
+def test_a_repository_without_a_release_and_an_unknown_kind_stop():
+    with pytest.raises(NIGHT.Stop, match="no final release tag"):
+        NIGHT.plan("minor", "0.1.0.dev0", ["v0.1.0-rc.1"], ["1.fix.md"])
+    with pytest.raises(NIGHT.Stop, match="not a kind of release"):
+        NIGHT.plan("major", "0.3.0.dev0", TAGS, ["1.fix.md"])
+
+
+def test_after_a_release_main_declares_the_next_minor_as_a_development_version():
+    assert NIGHT.next_development("0.3.0") == "0.4.0.dev0"
+    assert NIGHT.next_development("0.3.1") == "0.4.0.dev0"
+    with pytest.raises(NIGHT.Stop):
+        NIGHT.next_development("0.3.0-rc.1")
+
+
+def _a_package(root: Path, version: str = "0.3.0.dev0") -> Path:
+    (root / "beeverforge").mkdir(parents=True)
+    (root / "pyproject.toml").write_text(
+        f'[project]\nname = "beeverforge"\nversion = "{version}"\n\n[tool.x]\nversion = "9"\n')
+    (root / "beeverforge" / "__init__.py").write_text(
+        f'"""The package."""\n__version__ = "{version}"\nOTHER = "0.3.0.dev0"\n')
+    return root
+
+
+def test_declaring_a_version_writes_both_lines_and_nothing_else(tmp_path):
+    root = _a_package(tmp_path)
+    NIGHT.declare(root, "0.3.0")
+    assert (root / "pyproject.toml").read_text() == (
+        '[project]\nname = "beeverforge"\nversion = "0.3.0"\n\n[tool.x]\nversion = "9"\n')
+    assert (root / "beeverforge" / "__init__.py").read_text() == (
+        '"""The package."""\n__version__ = "0.3.0"\nOTHER = "0.3.0.dev0"\n')
+    assert NIGHT.declared_in((root / "pyproject.toml").read_text()) == "0.3.0"
+
+
+def test_declaring_stops_when_a_file_has_no_version_line(tmp_path):
+    root = _a_package(tmp_path)
+    (root / "beeverforge" / "__init__.py").write_text("# no version here\n")
+    with pytest.raises(NIGHT.Stop, match="no version line"):
+        NIGHT.declare(root, "0.3.0")
+
+
+FAKE_GIT = """#!/bin/sh
+# git, as far as `plan` and `versions` ask it: the tags of the repository.
+[ "$1 $2" = "tag --list" ] || exit 64
+printf '%s\\n' $FAKE_TAGS
+"""
+
+
+def _a_checkout(root: Path, fragments: list[str]) -> Path:
+    """A checkout as the two commands read it: the package's version, and `changes/`."""
+    _a_package(root)
+    (root / "changes").mkdir()
+    (root / "changes" / ".gitkeep").write_text("")
+    for name in fragments:
+        (root / "changes" / name).write_text("A line.\n")
+    return root
+
+
+def _script(root: Path, *arguments: str, outputs: Path | None = None,
+            tags: str = "v0.1.0 v0.2.0-rc.3 v0.2.0"):
+    fakes = root / ".fakes"
+    fakes.mkdir(exist_ok=True)
+    (fakes / "git").write_text(FAKE_GIT)
+    (fakes / "git").chmod(0o755)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
+    env.update(PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}", FAKE_TAGS=tags)
+    if outputs is not None:
+        env["GITHUB_OUTPUT"] = str(outputs)
+    return subprocess.run([sys.executable, str(SCRIPT), *arguments], cwd=root, env=env,
+                          capture_output=True, text=True)
+
+
+def test_the_plan_command_reads_the_repository_and_prints_the_workflow_s_outputs(tmp_path):
+    root = _a_checkout(tmp_path / "busy", ["845.behaviour.md", "876.fix.md"])
+    done = _script(root, "plan", "--kind", "minor")
+    assert done.returncode == 0, done.stderr
+    printed = dict(line.split("=", 1) for line in done.stdout.splitlines())
+    assert printed["release"] == "true"
+    assert (printed["version"], printed["tag"], printed["previous"]) == (
+        "0.3.0", "v0.3.0", "v0.2.0")
+    assert "2 fragments" in printed["reason"]          # the dot file is not a fragment
+
+    nothing = _script(_a_checkout(tmp_path / "quiet", []), "plan", "--kind", "minor")
+    assert nothing.returncode == 0
+    assert "release=false" in nothing.stdout.splitlines()
+
+    # a rehearsal that is not a release asks only for the two names
+    named = _script(root, "versions", tags="v0.2.0 v0.10.0 v0.11.0-rc.1")
+    assert named.stdout.splitlines() == ["previous=v0.10.0", "next=v0.11.0"]
+
+
+def test_a_command_that_stops_says_why_in_the_log_and_in_the_step_s_output(tmp_path):
+    """A red run tells the maintainers that a night did not release, and not why. The reason is
+    the step's output `stopped`, which the workflow writes in an issue."""
+    root = _a_checkout(tmp_path / "checkout", ["845.behaviour.md", "876.fix.md"])
+    outputs = tmp_path / "outputs"
+    done = _script(root, "plan", "--kind", "patch", outputs=outputs)
+    assert done.returncode == 1
+    assert "::error::" in done.stderr and "845.behaviour.md" in done.stderr
+    written = outputs.read_text().splitlines()
+    assert len(written) == 1 and written[0].startswith("stopped=")
+    assert "845.behaviour.md" in written[0] and "release branch" in written[0]
+
+
+# ── the checks ───────────────────────────────────────────────────────────────────────────────
+
+_ids = iter(range(1000, 100000))
+
+
+def _check(name: str, conclusion: str | None = "success", started: str = "2026-12-02T02:05:00Z",
+           run: int = 555) -> dict:
+    return {
+        "id": next(_ids), "name": name, "started_at": started,
+        "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
+        "details_url": f"https://github.com/acme/forge/actions/runs/{run}/job/{next(_ids)}",
+    }
+
+
+def _review(state: str, at: str = "2026-12-02T02:12:00Z") -> dict:
+    return {"id": next(_ids), "context": NIGHT.REVIEW, "state": state, "created_at": at}
+
+
+def _green() -> list[dict]:
+    return [_check("lint"), _check("unit (1)"), _check("integration"), _check("test"),
+            _check("release-note", run=556)]
+
+
+def test_a_pull_request_is_green_when_every_check_and_the_review_passed():
+    assert NIGHT.checks(_green(), [_review("success")]).state == "green"
+    passed_otherwise = [*_green(), _check("optional", "skipped"), _check("advice", "neutral")]
+    assert NIGHT.checks(passed_otherwise, [_review("success")]).state == "green"
+
+
+def test_the_review_alone_does_not_merge_a_release():
+    """`main`'s ruleset asks for the review only. A release asks for all of CI as well."""
+    found = NIGHT.checks([*_green(), _check("unit (2)", "failure")], [_review("success")])
+    assert found.state == "red" and found.names == ("unit (2)",)
+    assert len(found.failed) == 1
+
+
+def test_it_waits_while_a_check_runs_and_until_the_expected_ones_exist():
+    running = NIGHT.checks([*_green(), _check("unit (3)", None)], [_review("success")])
+    assert running.state == "waiting" and running.names == ("unit (3)",)
+
+    for expected in NIGHT.EXPECTED:
+        without = [check for check in _green() if check["name"] != expected]
+        found = NIGHT.checks(without, [_review("success")])
+        assert found.state == "waiting" and expected in found.names, expected
+
+
+def test_it_waits_for_the_review_and_stops_when_the_review_refuses():
+    assert NIGHT.checks(_green(), []).names == (NIGHT.REVIEW,)
+    assert NIGHT.checks(_green(), []).state == "waiting"
+    assert NIGHT.checks(_green(), [_review("pending")]).state == "waiting"
+    # refused at once, while checks still run: the review reads a head once
+    for state in ("failure", "error"):
+        found = NIGHT.checks([*_green(), _check("unit (3)", None)], [_review(state)])
+        assert found.state == "refused", state
+    # the newest status of the review is the one read
+    newer = [_review("failure", "2026-12-02T02:10:00Z"), _review("success", "2026-12-02T02:20:00Z")]
+    assert NIGHT.checks(_green(), newer).state == "green"
+    assert NIGHT.checks(_green(), [{**_review("failure"), "context": "another/status"},
+                                   _review("success")]).state == "green"
+
+
+def test_a_failed_check_is_red_only_when_nothing_is_running():
+    """A run that is still going cannot be started again, so `red` waits for the rest."""
+    both = [*_green(), _check("unit (2)", "failure"), _check("unit (3)", None)]
+    assert NIGHT.checks(both, [_review("success")]).state == "waiting"
+    assert NIGHT.checks([*_green(), _check("unit (2)", "cancelled")], [_review("success")]).state == "red"
+
+
+def test_the_latest_run_of_a_name_is_read_and_a_run_set_aside_is_not():
+    first = _check("release-note", "failure", started="2026-12-02T02:00:05Z")
+    second = _check("release-note", "success", started="2026-12-02T02:00:40Z")
+    rest = [check for check in _green() if check["name"] != "release-note"]
+    assert NIGHT.checks([*rest, second, first], [_review("success")]).state == "green"
+    assert NIGHT.checks([*rest, first, second], [_review("success")]).state == "green"
+
+    # set aside by its id: the run that read no label is not read, wherever it started
+    late = _check("release-note", "failure", started="2026-12-02T02:09:00Z")
+    assert NIGHT.checks([*rest, second, late], [_review("success")]).state == "red"
+    aside = NIGHT.checks([*rest, second, late], [_review("success")], frozenset({late["id"]}))
+    assert aside.state == "green"
+    alone = NIGHT.checks([*rest, late], [_review("success")], frozenset({late["id"]}))
+    assert alone.state == "waiting" and alone.names == ("release-note",)
+
+
+def test_the_names_it_waits_for_are_the_workflows_own():
+    """`EXPECTED`, the review's status and the label are other files' names, repeated here."""
+    assert "test" in _workflow(WORKFLOWS / "ci.yml")["jobs"]
+    assert NIGHT.NOTE_CHECK in _workflow(WORKFLOWS / "release-note.yml")["jobs"]
+    assert set(NIGHT.EXPECTED) == {"test", NIGHT.NOTE_CHECK}
+    assert f'context="{NIGHT.REVIEW}"' in (WORKFLOWS / "opus-semantic-review.yml").read_text()
+    assert NIGHT.LABEL == NOTES.LABEL
+
+
+# ── the pull request ─────────────────────────────────────────────────────────────────────────
+
+
+def _fields(arguments: list[str]) -> dict[str, str]:
+    return dict(arguments[i + 1].split("=", 1) for i, word in enumerate(arguments[:-1])
+                if word == "-f")
+
+
+class Forge:
+    """`gh` and `git` as a release's pull request meets them, and a clock that only `sleep`
+    moves. What GitHub would do later is a list of functions, one taken at each sleep."""
+
+    REPO = "acme/forge"
+
+    def __init__(self, root: Path, open_pulls: list[dict] | None = None, labels=()):
+        self.root, self.calls, self.runs, self.statuses = root, [], [], []
+        self.open_pulls, self.labels = open_pulls or [], list(labels)
+        self.base, self.main, self.head = "base000", "base000", "head111"
+        self.later, self.on_label, self.time = [], None, 0.0
+        self.created = self.merged = self.patched = None
+        self.reran, self.listed_when_labelled = [], None
+
+    def sleep(self, seconds: float) -> None:
+        self.time += seconds
+        if self.later:
+            self.later.pop(0)(self)
+
+    def clock(self) -> float:
+        return self.time
+
+    def add(self, *checks: dict) -> None:
+        self.runs.extend(checks)
+
+    def __call__(self, command: list[str]) -> str:
+        self.calls.append(command)
+        if command[0] == "git":
+            if command[1] == "rev-parse":
+                return (self.base if command[2] == "origin/main" else self.head) + "\n"
+            return ""
+        if command[0] == sys.executable and "assemble" in command:
+            for fragment in (self.root / "changes").glob("*.md"):
+                fragment.unlink()
+            return self.notes
+        if command[0] == sys.executable:
+            return ""
+        if command[:3] == ["gh", "run", "rerun"]:
+            self.reran.append(command[3:])
+            return ""
+        if command[:2] == ["gh", "auth"]:
+            return ""
+        assert command[:2] == ["gh", "api"], command
+        path, arguments = command[2], command[3:]
+        repo = f"repos/{self.REPO}"
+        if path.startswith("/users/"):
+            return json.dumps({"id": 4242})
+        if path.startswith(f"{repo}/pulls?"):
+            return json.dumps(self.open_pulls)
+        if path == f"{repo}/pulls":
+            self.created = _fields(arguments)
+            return json.dumps({"number": 900, "labels": []})
+        if path == f"{repo}/pulls/900":
+            self.patched = _fields(arguments)
+            return json.dumps({"number": 900, "labels": [{"name": name} for name in self.labels]})
+        if path == f"{repo}/issues/900/labels":
+            self.labels.append(_fields(arguments)["labels[]"])
+            self.listed_when_labelled = [run["name"] for run in self.runs]
+            if self.on_label:
+                self.on_label(self)
+            return "[]"
+        if path == f"{repo}/commits/{self.head}/check-runs?per_page=100":
+            return json.dumps({"check_runs": self.runs})
+        if path == f"{repo}/commits/{self.head}/statuses?per_page=100":
+            return json.dumps(self.statuses)
+        if path == f"{repo}/git/ref/heads/main":
+            return json.dumps({"object": {"sha": self.main}})
+        if path == f"{repo}/pulls/900/merge":
+            self.merged = _fields(arguments)
+            return json.dumps({"sha": "merged222", "merged": True})
+        raise AssertionError(f"a call this fake does not know: {command}")
+
+    notes = "## 0.3.0 (2026-12-02)\n\n### Fixes\n\n- A fix (#876).\n"
+
+    def open(self, version: str = "0.3.0", **more) -> str:
+        return NIGHT.pull_request(
+            version, repo=self.REPO, today="2026-12-02", root=self.root, run=self,
+            sleep=self.sleep, clock=self.clock, **{"issue": "77", **more})
+
+    def said(self, *start: str) -> list[list[str]]:
+        return [call for call in self.calls if call[:len(start)] == list(start)]
+
+
+def _everything_passes(forge: Forge) -> None:
+    forge.add(*[check for check in _green() if check["name"] != "release-note"],
+              _check("release-note", "success", started="2026-12-02T02:01:00Z", run=557))
+    forge.statuses.append(_review("success"))
+
+
+@pytest.fixture
+def forge(tmp_path) -> Forge:
+    root = _a_package(tmp_path)
+    (root / "changes").mkdir()
+    for name in ("845.behaviour.md", "876.fix.md"):
+        (root / "changes" / name).write_text("A line.\n")
+    made = Forge(root)
+    # the note check GitHub starts when the pull request opens, before it can carry a label
+    made.add(_check("release-note", "failure", started="2026-12-02T02:00:05Z", run=556))
+    made.on_label = _everything_passes
+    return made
+
+
+def test_the_version_pull_request_is_built_opened_and_merged(forge):
+    assert forge.open(author="release-bot") == "merged222"
+
+    # built on main as it was fetched, on a branch that is not a release line
+    said = [" ".join(call) for call in forge.calls]
+    assert "git checkout --quiet -B version/0.3.0 origin/main" in said
+    assert "git push --quiet --force origin HEAD:refs/heads/version/0.3.0" in said
+    assert said.index("git fetch --quiet origin main") < said.index(
+        "git checkout --quiet -B version/0.3.0 origin/main")
+
+    # the version line, the API's description, the notes: in one commit, the App's
+    assert NIGHT.declared_in((forge.root / "pyproject.toml").read_text()) == "0.3.0"
+    assert [sys.executable, "-m", "beeverforge.api.openapi"] in forge.calls
+    assert [sys.executable, "scripts/release_notes.py", "assemble", "0.3.0",
+            "--date", "2026-12-02"] in forge.calls
+    added = forge.said("git", "add")[0]
+    assert added[:4] == ["git", "add", "-A", "--"]
+    assert set(added[4:]) == {"pyproject.toml", "beeverforge/__init__.py",
+                              "docs/reference/openapi.json", "CHANGELOG.md", "changes"}
+    assert forge.said("git", "commit")[0][-1] == "The package declares 0.3.0"
+    assert ["git", "config", "user.name", "release-bot[bot]"] in forge.calls
+    assert ["git", "config", "user.email",
+            "4242+release-bot[bot]@users.noreply.github.com"] in forge.calls
+    assert said.index("gh auth setup-git") < said.index(
+        "git push --quiet --force origin HEAD:refs/heads/version/0.3.0")
+
+    # opened on main, with the label, saying what it is
+    assert forge.created["title"] == "The package declares 0.3.0"
+    assert (forge.created["head"], forge.created["base"]) == ("version/0.3.0", "main")
+    assert forge.labels == [NIGHT.LABEL]
+    body = forge.created["body"]
+    assert "#77" in body and "2 fragments" in body and "A fix (#876)." in body
+
+    # merged by squash, on the head that was checked
+    assert forge.merged == {"merge_method": "squash", "sha": "head111",
+                            "commit_title": "The package declares 0.3.0 (#900)"}
+    assert forge.reran == []
+
+
+def test_the_description_never_closes_the_tracking_issue_and_never_outgrows_github():
+    """The tracking issue is closed by the last job, after the tag. A closing word in a pull
+    request to `main` would close it at the merge."""
+    closing = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.IGNORECASE)
+    short = NIGHT.body_of("0.3.0", "## 0.3.0\n\n- A fix (#876).\n", 2, "2026-12-02", "77", "RUN")
+    assert "tracked in #77" in short and "RUN" in short and "- A fix (#876)." in short
+    assert not closing.search(short.split("## The notes")[0])
+
+    long = NIGHT.body_of("0.3.0", "- A line of the notes.\n" * 4000, 96, "2026-12-02", "77", "")
+    assert len(long) < 65536 and "A line of the notes" not in long
+    assert "too long for a description" in long and "CHANGELOG.md" in long
+
+    development = NIGHT.body_of("0.4.0.dev0", "", 0, "2026-12-02", "77", "")
+    assert "development version" in development and "#77" in development
+    assert not closing.search(development)
+
+
+def test_the_label_goes_on_after_the_note_check_that_cannot_read_it(forge):
+    """The label can only be put on a pull request that exists, so the note check runs once
+    without it and fails. It is set aside by its id before the label goes on; started again, it
+    would fail again, and a later start would make it the run that is read."""
+    forge.runs.clear()
+    forge.later = [lambda f: None,
+                   lambda f: f.add(_check("release-note", "failure", run=556))]
+    assert forge.open() == "merged222"
+    assert forge.listed_when_labelled == ["release-note"]
+    assert forge.reran == []
+
+
+def test_a_pull_request_a_stopped_run_left_is_taken_up_again(tmp_path):
+    forge = Forge(_a_package(tmp_path), open_pulls=[{"number": 900}], labels=[NIGHT.LABEL])
+    _everything_passes(forge)
+    assert forge.open("0.4.0.dev0") == "merged222"
+    assert forge.created is None and forge.patched["title"] == "The package declares 0.4.0.dev0"
+    assert forge.labels == [NIGHT.LABEL]                # not labelled twice, nothing set aside
+    assert forge.merged["sha"] == "head111"
+
+
+def test_it_is_not_merged_when_main_moved_under_its_notes(forge):
+    """A pull request that merged meanwhile may carry a fragment the notes did not assemble."""
+    forge.main = "moved999"
+    with pytest.raises(NIGHT.Moved, match="moved999"):
+        forge.open()
+    assert forge.merged is None
+
+
+def test_a_development_version_assembles_nothing_and_merges_whatever_main_does(tmp_path):
+    forge = Forge(_a_package(tmp_path, "0.3.0"))
+    forge.add(_check("release-note", "failure", run=556))
+    forge.on_label = _everything_passes
+    forge.main = "moved999"
+    assert forge.open("0.4.0.dev0") == "merged222"
+    assert not [call for call in forge.calls if "assemble" in call]
+    assert set(forge.said("git", "add")[0][4:]) == {
+        "pyproject.toml", "beeverforge/__init__.py", "docs/reference/openapi.json"}
+    assert not forge.said("gh", "api", f"repos/{Forge.REPO}/git/ref/heads/main")
+    assert forge.created["head"] == "version/0.4.0.dev0"
+
+
+def test_it_is_not_merged_when_the_review_refuses_it(forge):
+    def refused(f: Forge) -> None:
+        _everything_passes(f)
+        f.statuses[:] = [_review("failure")]
+    forge.on_label = refused
+    with pytest.raises(NIGHT.Stop, match="asked for changes"):
+        forge.open()
+    assert forge.merged is None and forge.reran == []
+
+
+def _one_fails(f: Forge) -> dict:
+    _everything_passes(f)
+    failed = _check("unit (3)", "failure", started="2026-12-02T02:02:00Z", run=555)
+    f.add(failed)
+    return failed
+
+
+def test_a_failed_check_is_started_again_once(forge):
+    """One test of the suite fails now and then, and a night's release is not lost to it."""
+    def then(f: Forge) -> None:
+        failed = _one_fails(f)
+
+        def started_again(g: Forge) -> None:
+            g.runs.remove(failed)
+            g.add(_check("unit (3)", None, started="2026-12-02T02:15:00Z"))
+
+        def passed(g: Forge) -> None:
+            g.runs[-1].update(status="completed", conclusion="success")
+
+        # GitHub still lists the failed run for a while after it is asked to start it again
+        f.later = [lambda g: None, started_again, passed]
+    forge.on_label = then
+    assert forge.open() == "merged222"
+    assert forge.reran == [["555", "--repo", Forge.REPO, "--failed"]]
+
+
+def test_a_check_that_fails_again_stops_the_release(forge):
+    def then(f: Forge) -> None:
+        failed = _one_fails(f)
+
+        def failed_again(g: Forge) -> None:
+            g.runs.remove(failed)
+            g.add(_check("unit (3)", "failure", started="2026-12-02T02:15:00Z"))
+
+        f.later = [failed_again]
+    forge.on_label = then
+    with pytest.raises(NIGHT.Stop, match=r"failed again after one rerun: unit \(3\)"):
+        forge.open()
+    assert len(forge.reran) == 1 and forge.merged is None
+
+
+def test_checks_that_never_answer_stop_the_release(forge):
+    forge.on_label = lambda f: f.add(_check("release-note", "success", run=557),
+                                     _check("test", None))
+    with pytest.raises(NIGHT.Stop, match="within 600 seconds; still waited for: test"):
+        forge.open(timeout=600, poll=30)
+    assert forge.merged is None and forge.time >= 600
+
+
+def test_the_move_of_main_is_an_exit_code_of_its_own(monkeypatch, capsys):
+    """The workflow tries once more on it, and on nothing else: a stop is 1, a merge prints the
+    commit and is 0."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "acme/forge")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
+    asked = {}
+
+    def ends(how):
+        def pull_request(version, **given):
+            asked.update(given, version=version)
+            if isinstance(how, Exception):
+                raise how
+            return how
+        monkeypatch.setattr(NIGHT, "pull_request", pull_request)
+        return NIGHT.main(["pull-request", "0.3.0", "--issue", "77", "--as", "release-bot"])
+
+    assert ends(NIGHT.Moved("main moved")) == NIGHT.MOVED == 3
+    assert ends(NIGHT.Stop("the review asked for changes")) == 1
+    capsys.readouterr()
+    assert ends("merged222") == 0
+    assert capsys.readouterr().out == "merged222\n"
+    assert (asked["version"], asked["issue"], asked["author"], asked["repo"]) == (
+        "0.3.0", "77", "release-bot", "acme/forge")
+    assert re.fullmatch(r"\d{4}-\d\d-\d\d", asked["today"])
+
+
+# ── main's CI, the commit to be tagged, the publication ──────────────────────────────────────
+
+
+class Listed:
+    """`gh run list` answering one listing after another, the last one for ever."""
+
+    def __init__(self, *listings: list[dict], jobs=(), latest: str = "v0.3.0"):
+        self.listings, self.jobs, self.latest, self.calls, self.time = (
+            list(listings), list(jobs), latest, [], 0.0)
+
+    def __call__(self, command: list[str]) -> str:
+        self.calls.append(command)
+        if command[:3] == ["gh", "run", "list"]:
+            return json.dumps(self.listings.pop(0) if len(self.listings) > 1 else self.listings[0])
+        if command[:3] == ["gh", "run", "view"]:
+            return json.dumps({"jobs": self.jobs})
+        if command[:2] == ["gh", "api"] and command[2].endswith("/releases/latest"):
+            return json.dumps({"tag_name": self.latest})
+        raise AssertionError(command)
+
+    def sleep(self, seconds: float) -> None:
+        self.time += seconds
+
+    def clock(self) -> float:
+        return self.time
+
+
+def _run(status: str, conclusion: str | None = None, number: int = 1) -> dict:
+    return {"databaseId": number, "status": status, "conclusion": conclusion,
+            "url": f"https://github.com/acme/forge/actions/runs/{number}"}
+
+
+def _asked(listed: Listed, function, *arguments, **more):
+    return function(*arguments, repo="acme/forge", run=listed, sleep=listed.sleep,
+                    clock=listed.clock, **more)
+
+
+def test_a_release_starts_only_from_a_commit_whose_ci_is_green():
+    green = Listed([_run("in_progress")], [_run("completed", "success")])
+    assert _asked(green, NIGHT.ci_green, "abc123").endswith("/runs/1")
+    asked = green.calls[0]
+    assert asked[:3] == ["gh", "run", "list"]
+    for pair in (["--workflow", "ci.yml"], ["--commit", "abc123"], ["--event", "push"]):
+        assert pair[1] == asked[asked.index(pair[0]) + 1]
+
+
+def test_a_red_ci_stops_the_night_and_names_the_jobs_that_failed():
+    red = Listed([_run("completed", "failure", 7)],
+                 jobs=[{"name": "lint", "conclusion": "success"},
+                       {"name": "unit (3)", "conclusion": "failure"},
+                       {"name": "test", "conclusion": "failure"},
+                       {"name": "integration", "conclusion": "cancelled"}])
+    with pytest.raises(NIGHT.Stop) as stop:
+        _asked(red, NIGHT.ci_green, "abc123")
+    said = str(stop.value)
+    assert "not green on abc123" in said and "integration, test, unit (3)" in said
+    assert "/runs/7" in said and "lint" not in said
+
+
+def test_a_ci_that_never_ran_or_never_ends_stops_the_night():
+    with pytest.raises(NIGHT.Stop, match="no CI run was found"):
+        _asked(Listed([]), NIGHT.ci_green, "abc123", timeout=300)
+    with pytest.raises(NIGHT.Stop, match="did not finish within 300 seconds"):
+        _asked(Listed([_run("in_progress")]), NIGHT.ci_green, "abc123", timeout=300)
+
+
+def test_the_fragments_left_at_a_commit_are_read_from_that_commit():
+    asked = []
+
+    def git(command: list[str]) -> str:
+        asked.append(command)
+        return "changes/.gitkeep\nchanges/901.fix.md\nchanges/845.behaviour.md\n" \
+            if command[1] == "ls-tree" else ""
+
+    assert NIGHT.left_at("abc123", run=git) == ["845.behaviour.md", "901.fix.md"]
+    assert asked == [["git", "fetch", "--quiet", "origin", "main"],
+                     ["git", "ls-tree", "--name-only", "abc123", "changes/"]]
+    assert NIGHT.left_at("abc123", run=lambda command: "") == []
+
+
+def test_the_tag_is_published_when_the_release_workflow_passed_and_it_is_latest():
+    listed = Listed([], [_run("in_progress", number=9)], [_run("completed", "success", 9)])
+    assert _asked(listed, NIGHT.published, "v0.3.0").endswith("/runs/9")
+    asked = listed.calls[0]
+    for pair in (["--workflow", "release.yml"], ["--branch", "v0.3.0"], ["--event", "push"]):
+        assert pair[1] == asked[asked.index(pair[0]) + 1]
+
+
+def test_a_release_workflow_that_fails_burns_the_version_and_says_so():
+    with pytest.raises(NIGHT.Stop, match="burned: never push it again"):
+        _asked(Listed([_run("completed", "failure")]), NIGHT.published, "v0.3.0")
+    with pytest.raises(NIGHT.Stop, match="Latest is v0.2.0"):
+        _asked(Listed([_run("completed", "success")], latest="v0.2.0"), NIGHT.published, "v0.3.0")
+    with pytest.raises(NIGHT.Stop, match="do not tag again"):
+        _asked(Listed([_run("in_progress")]), NIGHT.published, "v0.3.0", timeout=300)
+
+
+# ── the rehearsal: what it writes, what it reads back ────────────────────────────────────────
+
+FRESH = """\
+# written by the previous release's CLI
+BEEVERFORGE_VERSION=v0.2.0
+BEEVERFORGE_FORGE=github
+BEEVERFORGE_FORGE_TOKEN=
+BEEVERFORGE_PANEL_TOKEN="kept-as-it-was-quoted"
+PANEL_PORT=8787
+TEMPORAL_UI_PORT=8080
+TEMPORAL_PORT=7233
+"""
+
+
+def test_marking_gives_a_fresh_file_what_a_real_installation_holds():
+    """A fresh file is empty rows and defaults, and an upgrade that emptied every credential
+    compares equal on it. The rehearsal can only see a value being lost if there was a value."""
+    marked = UPGRADE.marked(FRESH)
+    rows = UPGRADE.rows(marked)
+    assert marked.splitlines()[0] == "# written by the previous release's CLI"
+    assert rows["BEEVERFORGE_VERSION"] == "v0.2.0" and rows["BEEVERFORGE_FORGE"] == "github"
+    for key in UPGRADE.ALWAYS_MARKED:                 # whether the file had the row or not
+        assert rows[key] == UPGRADE.marker(key) != "", key
+    for key, port in UPGRADE.MOVED_PORTS.items():
+        assert rows[key] == port != UPGRADE.rows(FRESH)[key], key
+    assert rows[UPGRADE.HAND_ROW[0]] == UPGRADE.HAND_ROW[1]
+    # a row that was there is rewritten where it stands, once
+    assert marked.count("BEEVERFORGE_FORGE_TOKEN=") == 1
+    assert marked.index("BEEVERFORGE_FORGE_TOKEN=") < marked.index("PANEL_PORT=")
+
+
+def _upgraded(change=lambda text: text, to: str = "v0.3.0") -> tuple[str, str]:
+    before = UPGRADE.marked(FRESH)
+    after = change(before).replace("BEEVERFORGE_VERSION=v0.2.0", f"BEEVERFORGE_VERSION={to}")
+    return before, after
+
+
+def _compose(*ports: str) -> dict:
+    return {"services": {"panel": {"ports": [{"published": ports[0], "target": 8787}]},
+                         "temporal": {"ports": [{"published": port} for port in ports[1:]]},
+                         "worker": {}}}
+
+
+MOVED = tuple(UPGRADE.MOVED_PORTS.values())
+
+
+def test_an_upgrade_that_keeps_everything_passes():
+    before, after = _upgraded(lambda text: text + "ADDED_BY_THE_NEW_VERSION=1\n")
+    assert UPGRADE.problems(before, after, "v0.3.0", _compose(*MOVED)) == []
+    said = UPGRADE.report(before, after, "v0.3.0", _compose(*MOVED), [])
+    assert "Upgrade rehearsal: passed" in said and "from `v0.2.0` to `v0.3.0`" in said
+    assert "`ADDED_BY_THE_NEW_VERSION`" in said
+    kept = len(UPGRADE.rows(before)) - 1
+    assert f"rows kept with their value: {kept} of {kept}" in said
+
+
+def test_quotes_alone_are_not_a_value_lost():
+    before, after = _upgraded(lambda text: text.replace(
+        'BEEVERFORGE_PANEL_TOKEN=rehearsal-beeverforge-panel-token',
+        'BEEVERFORGE_PANEL_TOKEN="rehearsal-beeverforge-panel-token"'))
+    assert 'BEEVERFORGE_PANEL_TOKEN="' in after
+    assert UPGRADE.problems(before, after, "v0.3.0") == []
+
+
+@pytest.mark.parametrize("change, named", [
+    (lambda text: re.sub(r"(?m)^BEEVERFORGE_FORGE_TOKEN=.*$", "BEEVERFORGE_FORGE_TOKEN=", text),
+     "`BEEVERFORGE_FORGE_TOKEN` was `rehearsal-beeverforge-forge-token` and is now empty"),
+    (lambda text: re.sub(r"(?m)^PANEL_PORT=.*$", "PANEL_PORT=8787", text),
+     "`PANEL_PORT` was `18787` and is now `8787`"),
+    (lambda text: re.sub(r"(?m)^REHEARSAL_ROW_ADDED_BY_HAND=.*\n", "", text),
+     "`REHEARSAL_ROW_ADDED_BY_HAND` was in the file before the upgrade and is gone"),
+], ids=["a credential emptied", "a port put back", "a row added by hand dropped"])
+def test_an_upgrade_that_loses_a_value_fails_and_names_it(change, named):
+    before, after = _upgraded(change)
+    found = UPGRADE.problems(before, after, "v0.3.0")
+    assert found == [named]
+    assert "Upgrade rehearsal: FAILED" in UPGRADE.report(before, after, "v0.3.0", None, found)
+    assert f"**{named}**" in UPGRADE.report(before, after, "v0.3.0", None, found)
+
+
+def test_the_pin_has_to_move_and_to_have_moved_from_another_release():
+    before, after = _upgraded(to="v0.2.0")
+    assert UPGRADE.problems(before, after, "v0.3.0") == [
+        "the pin `BEEVERFORGE_VERSION` should be `v0.3.0` and is `v0.2.0`"]
+    gone = "\n".join(line for line in after.splitlines() if "BEEVERFORGE_VERSION" not in line)
+    assert UPGRADE.problems(before, gone, "v0.3.0") == [
+        "the pin `BEEVERFORGE_VERSION` should be `v0.3.0` and is missing"]
+    # pinned to the new version before the upgrade: the pin moving was not rehearsed
+    same_before = before.replace("BEEVERFORGE_VERSION=v0.2.0", "BEEVERFORGE_VERSION=v0.3.0")
+    found = UPGRADE.problems(same_before, _upgraded()[1], "v0.3.0")
+    assert len(found) == 1 and "rehearse from the previous release" in found[0]
+
+
+def test_compose_has_to_publish_the_ports_the_file_names():
+    before, after = _upgraded()
+    assert UPGRADE.published(_compose(*MOVED)) == set(MOVED)
+    found = UPGRADE.problems(before, after, "v0.3.0", _compose("8787", *MOVED[1:]))
+    assert found == ["`PANEL_PORT` is `18787` in the file, and Compose does not publish that "
+                     "port (it publishes 17233, 18080, 8787)"]
+
+
+def test_the_two_commands_mark_a_file_in_place_and_fail_on_a_loss(tmp_path):
+    before = tmp_path / "before.env"
+    before.write_text(FRESH)
+    assert UPGRADE.main(["mark", str(before)]) == 0
+    assert before.read_text() == UPGRADE.marked(FRESH)
+
+    kept, lost = tmp_path / "kept.env", tmp_path / "lost.env"
+    kept.write_text(before.read_text().replace("=v0.2.0", "=v0.3.0"))
+    lost.write_text(kept.read_text().replace("PANEL_PORT=18787", "PANEL_PORT=8787"))
+    config = tmp_path / "config.json"
+    config.write_text(json.dumps(_compose(*MOVED)))
+    common = ["--to", "v0.3.0", "--config", str(config)]
+    assert UPGRADE.main(["compare", str(before), str(kept), *common]) == 0
+    assert UPGRADE.main(["compare", str(before), str(lost), *common]) == 1
+
+
+# ── the rehearsal: the script, with a Docker and a curl that are fakes ───────────────────────
+
+FAKE_DOCKER = r'''#!/usr/bin/env python3
+"""Docker, as far as the rehearsal uses it. Every call is a line of $FAKE_STATE/calls."""
+import json, os, re, sys
+from pathlib import Path
+
+state, args = Path(os.environ["FAKE_STATE"]), sys.argv[1:]
+with (state / "calls").open("a") as calls:
+    calls.write(json.dumps(args) + "\n")
+images = state / "images"
+images.mkdir(exist_ok=True)
+image = lambda name: images / name.replace("/", "_")
+
+if args[:2] == ["image", "inspect"]:
+    if not image(args[-1]).exists():
+        sys.exit(1)
+    print("sha256:" + args[-1].replace("/", "_"))
+elif args[:2] == ["context", "inspect"]:
+    print("tcp://127.0.0.1:2375")                  # no socket on this machine to look at
+elif args[0] == "pull":
+    image(args[-1]).write_text("pulled")
+elif args[0] == "build":
+    image(args[args.index("-t") + 1]).write_text("built")
+elif args[0] == "tag":
+    image(args[2]).write_text("tagged")
+elif args[0] == "rmi":
+    for name in args[1:]:
+        image(name).unlink(missing_ok=True)
+elif args[0] == "compose":
+    rows = dict(line.split("=", 1) for line in Path(".env.compose").read_text().splitlines()
+                if "=" in line and not line.startswith("#"))
+    ports = [rows["PANEL_PORT"], rows["TEMPORAL_UI_PORT"], rows["TEMPORAL_PORT"]]
+    print(json.dumps({"services": {"stack": {"ports": [{"published": p} for p in ports]}}}))
+elif args[0] == "run":
+    given = dict(arg.split("=", 1) for arg in args if re.match(r"[A-Z_]+=", arg))
+    file = Path(next(arg[: -len(":/out")] for arg in args if arg.endswith(":/out"))) / ".env.compose"
+    how = os.environ.get("FAKE_UPGRADE", "keeps")
+    if "--force" not in args:                      # the previous release's init, on nothing
+        file.write_text(
+            "# written by init\nBEEVERFORGE_VERSION=unpinned\nBEEVERFORGE_FORGE=github\n"
+            f"BEEVERFORGE_WORK_DIR={given['BEEVERFORGE_WORK_DIR']}\nBEEVERFORGE_FORGE_TOKEN=\n"
+            "PANEL_PORT=8787\nTEMPORAL_UI_PORT=8080\nTEMPORAL_PORT=7233\n")
+    elif how == "fails":
+        sys.exit(1)
+    else:                                          # the new version's init --force
+        text = file.read_text()
+        if how == "empties":
+            text = re.sub(r"(?m)^BEEVERFORGE_FORGE_TOKEN=.*$", "BEEVERFORGE_FORGE_TOKEN=", text)
+        file.write_text(text + "ADDED_BY_THE_NEW_VERSION=1\n")
+'''
+
+FAKE_CURL = r'''#!/bin/sh
+# curl -fsSL -o <file> <address>: the previous release's assets are this tree's installer.
+case "$4" in
+    */install.sh) cp "$FAKE_INSTALLER" "$3" ;;
+    */SHA256SUMS)
+        if [ "${FAKE_SUMS:-right}" = right ]; then
+            ( cd "$(dirname "$FAKE_INSTALLER")" && sha256sum install.sh ) > "$3"
+        else
+            echo "0000000000000000000000000000000000000000000000000000000000000000  install.sh" > "$3"
+        fi ;;
+    *) exit 22 ;;
+esac
+'''
+
+NEW_CLI = "ghcr.io/beeverforge/beeverforge-cli:v9.9.0"
+OLD_CLI = "ghcr.io/beeverforge/beeverforge-cli:v9.8.0"
+
+
+class Rehearsal:
+    def __init__(self, tmp: Path):
+        self.state, self.scratch, self.home = tmp / "state", tmp / "scratch", tmp / "home"
+        fakes = tmp / "bin"
+        for directory in (self.state, self.scratch, self.home, fakes):
+            directory.mkdir()
+        for name, text in (("docker", FAKE_DOCKER), ("curl", FAKE_CURL)):
+            (fakes / name).write_text(text)
+            (fakes / name).chmod(0o755)
+        self.env = {
+            **{key: value for key, value in os.environ.items()
+               if not key.startswith(("BEEVERFORGE_", "OPENFACTORY_", "XDG_"))},
+            "PATH": f"{fakes}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.home),
+            "TMPDIR": str(self.scratch), "FAKE_STATE": str(self.state),
+            "FAKE_INSTALLER": str(INSTALLER),
+        }
+
+    def run(self, *arguments: str, **env: str):
+        return subprocess.run(["sh", str(REHEARSAL), *arguments], env={**self.env, **env},
+                              capture_output=True, text=True, cwd=self.home)
+
+    def upgrade(self, *more: str, **env: str):
+        return self.run("--from", "v9.8.0", "--to", "v9.9.0", *more, **env)
+
+    @property
+    def calls(self) -> list[list[str]]:
+        file = self.state / "calls"
+        return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
+
+    def images(self) -> set[str]:
+        return {path.name for path in (self.state / "images").glob("*")}
+
+    def inits(self) -> list[list[str]]:
+        return [call for call in self.calls if call[0] == "run" and "init" in call]
+
+
+@pytest.fixture
+def rehearsal(tmp_path) -> Rehearsal:
+    return Rehearsal(tmp_path)
+
+
+def test_the_rehearsal_passes_on_an_upgrade_that_keeps_everything(rehearsal, tmp_path):
+    report = tmp_path / "report.md"
+    done = rehearsal.upgrade("--report", str(report))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Upgrade rehearsal: passed" in report.read_text()
+    assert "from `v9.8.0` to `v9.9.0`" in report.read_text()
+    assert "ports Compose publishes: 17233, 18080, 18787" in report.read_text()
+
+    fresh, upgrade = rehearsal.inits()
+    # the previous release's CLI wrote the file: its image, its version, and no --force
+    assert OLD_CLI in fresh and "--force" not in fresh
+    assert "BEEVERFORGE_VERSION=v9.8.0" in fresh
+    # the new version's CLI upgraded it: built from THIS tree, under the tag the installer asks for
+    built = next(call for call in rehearsal.calls if call[0] == "build")
+    assert built[built.index("-f") + 1] == str(ROOT / "docker" / "cli.Dockerfile")
+    assert built[-1] == str(ROOT)
+    assert ["tag", built[built.index("-t") + 1], NEW_CLI] in rehearsal.calls
+    assert NEW_CLI in upgrade and "--force" in upgrade
+    assert "BEEVERFORGE_VERSION=v9.9.0" in upgrade and "BEEVERFORGE_INSTALLER=1" in upgrade
+    # the unattended answers, so `init` asks nothing
+    for answer in ("--forge", "github", "--channel", "panel", "--panel-local"):
+        assert answer in fresh and answer in upgrade
+
+
+def test_the_rehearsal_runs_init_the_way_the_installer_does(rehearsal):
+    """Through the installer's own `_cli`, not a copy of it: the mounts and the variables are the
+    ones an installation gets, and an upgrade keeps the work directory its file names (#366)."""
+    assert rehearsal.upgrade().returncode == 0
+    fresh, upgrade = rehearsal.inits()
+    for call in (fresh, upgrade):
+        mounted = next(arg for arg in call if arg.endswith(":/out"))
+        assert f"BEEVERFORGE_HOST_DIR={mounted[: -len(':/out')]}" in call
+        assert call[call.index("init"):][:3] == ["init", "--out", "/out/.env.compose"]
+        assert "--runtime" in call and "compose" in call
+    work = next(arg for arg in fresh if arg.startswith("BEEVERFORGE_WORK_DIR="))
+    assert str(rehearsal.scratch) in work
+    assert work in upgrade                       # read back from the file, not given again
+
+
+@pytest.mark.parametrize("how, said", [
+    ("empties", "`BEEVERFORGE_FORGE_TOKEN` was `rehearsal-beeverforge-forge-token` and is now empty"),
+    ("fails", "did not finish"),
+])
+def test_the_rehearsal_fails_when_the_upgrade_loses_a_value_or_does_not_finish(rehearsal, how, said):
+    done = rehearsal.upgrade(FAKE_UPGRADE=how)
+    assert done.returncode != 0
+    assert said in done.stdout + done.stderr
+    if how == "empties":
+        assert "Upgrade rehearsal: FAILED" in done.stdout
+
+
+@pytest.mark.parametrize("how", ["keeps", "empties", "fails"])
+def test_the_rehearsal_leaves_nothing_behind(rehearsal, how):
+    rehearsal.upgrade(FAKE_UPGRADE=how)
+    assert list(rehearsal.scratch.iterdir()) == []
+    assert rehearsal.images() == {OLD_CLI.replace("/", "_")}       # what it pulled, nothing it made
+    assert not (rehearsal.home / ".local").exists()                # no work directory in $HOME
+
+
+def test_a_cli_that_is_given_is_used_and_is_not_removed(rehearsal):
+    (rehearsal.state / "images").mkdir()
+    (rehearsal.state / "images" / "registry_cli@sha256:abc").write_text("pulled")
+    done = rehearsal.upgrade("--cli-image", "registry/cli@sha256:abc")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert not [call for call in rehearsal.calls if call[0] == "build"]
+    assert ["tag", "registry/cli@sha256:abc", NEW_CLI] in rehearsal.calls
+    assert "registry_cli@sha256:abc" in rehearsal.images()
+    assert NEW_CLI.replace("/", "_") not in rehearsal.images()
+
+
+def test_a_version_that_looks_published_is_not_rehearsed_and_its_image_is_kept(rehearsal):
+    (rehearsal.state / "images").mkdir()
+    (rehearsal.state / "images" / NEW_CLI.replace("/", "_")).write_text("a release's")
+    done = rehearsal.upgrade()
+    assert done.returncode == 1 and "looks published" in done.stderr
+    assert rehearsal.images() == {NEW_CLI.replace("/", "_")}
+    assert rehearsal.inits() == []
+
+
+def test_an_installer_that_does_not_match_its_release_is_not_run(rehearsal):
+    done = rehearsal.upgrade(FAKE_SUMS="wrong")
+    assert done.returncode == 1 and "does not match its release's SHA256SUMS" in done.stderr
+    assert rehearsal.inits() == []
+
+
+@pytest.mark.parametrize("arguments, said", [
+    ((), "--from takes a release tag"),
+    (("--from", "v9.8.0"), "--to takes the version to be tagged"),
+    (("--from", "9.8.0", "--to", "v9.9.0"), "--from takes a release tag"),
+    (("--from", "v9.9.0", "--to", "v9.9.0"), "rehearsed from the release before it"),
+    (("--from", "v9.8.0", "--to", "v9.9.0", "--start"), "unknown option"),
+])
+def test_the_rehearsal_refuses_what_it_cannot_rehearse(rehearsal, arguments, said):
+    done = rehearsal.run(*arguments)
+    assert done.returncode == 1 and said in done.stderr
+    assert rehearsal.calls == []
+
+
+def test_the_installer_still_ends_the_way_the_rehearsal_reads_it():
+    """The rehearsal reads `install.sh` without its last line, which then defines everything and
+    runs nothing, and calls the installer's own functions. Both halves of that are the
+    installer's to keep."""
+    installer = INSTALLER.read_text()
+    assert installer.rstrip("\n").splitlines()[-1] == 'main "$@"'
+    script = REHEARSAL.read_text()
+    inside = script.split('eval "$(sed \'$d\' "$rehearsal_installer")"')[1].split("\n    )\n")[0]
+    called = re.findall(r"^        ([a-z_][a-z_0-9]*)$", inside, re.MULTILINE)
+    assert called == ["resolve_the_docker_socket", "resolve_the_work_directory",
+                      "resolve_the_socket_group_a_container_sees", "run_init"]
+    for function in [*called, "_cli", "in_the_cli_asking_questions"]:
+        assert re.search(rf"^{function}\(\) *\{{", installer, re.MULTILINE), function
+    for variable in re.findall(r"^        ([A-Z_]+)=", inside, re.MULTILINE):
+        assert re.search(rf"\$\{{?{variable}\b", installer), variable
+
+
+# ── the workflow ─────────────────────────────────────────────────────────────────────────────
+
+
+def _steps(job: dict) -> list[dict]:
+    return job["steps"]
+
+
+def _text(thing) -> str:
+    return yaml.safe_dump(thing, width=10000)
+
+
+def test_it_runs_every_night_and_by_hand_as_a_minor_or_a_patch():
+    on = _on(_workflow())
+    assert set(on) == {"schedule", "workflow_dispatch"}
+    kind = on["workflow_dispatch"]["inputs"]["kind"]
+    assert kind["options"] == ["minor", "patch"] and kind["default"] == "minor"
+    assert _workflow()["env"]["KIND"] == "${{ inputs.kind || 'minor' }}"
+
+
+def test_one_release_at_a_time_and_a_step_that_fails_stops_it():
+    workflow = _workflow()
+    assert workflow["concurrency"] == {"group": "nightly-release", "cancel-in-progress": False}
+    # `bash` by name is `bash -eo pipefail`: a command piped into `tee` then fails its step
+    assert workflow["defaults"] == {"run": {"shell": "bash"}}
+    assert "| tee" in _text(workflow["jobs"]["plan"])
+
+
+def test_the_jobs_run_in_the_order_the_release_is_made():
+    jobs = _workflow()["jobs"]
+    assert list(jobs) == ["plan", "version", "rehearse", "tag", "after", "not-started"]
+    assert jobs["version"]["needs"] == "plan"
+    assert jobs["version"]["if"] == "needs.plan.outputs.release == 'true'"
+    assert set(jobs["rehearse"]["needs"]) == {"plan", "version"}
+    assert set(jobs["tag"]["needs"]) == {"plan", "version", "rehearse"}
+    assert set(jobs["after"]["needs"]) == {"plan", "version", "tag"}
+    for name in ("rehearse", "tag", "after"):         # no `if`: skipped when what they need failed
+        assert "if" not in jobs[name], name
+
+
+def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
+    workflow = _workflow()
+    assert workflow["permissions"] == {}
+    for name, job in workflow["jobs"].items():
+        writes_as_the_app = name in ("version", "tag", "after")
+        assert (job.get("environment") == "release") is writes_as_the_app, name
+        assert ("RELEASE_APP_PRIVATE_KEY" in _text(job)) is writes_as_the_app, name
+        # the workflow's own token never writes to the repository, and reads issues at most
+        assert job["permissions"].get("contents", "read") == "read", name
+        assert set(job["permissions"]) <= {"contents", "actions", "issues"}, name
+        for step in _steps(job):
+            if writes_as_the_app and str(step.get("uses", "")).startswith("actions/checkout@"):
+                assert step["with"]["persist-credentials"] is False, name
+
+
+def test_a_token_of_the_app_is_made_just_before_it_is_used():
+    """It lasts one hour, so none is made before the install or before a second try."""
+    for name in ("version", "tag", "after"):
+        steps = _steps(_workflow()["jobs"][name])
+        for index, step in enumerate(steps):
+            if str(step.get("uses", "")).startswith("actions/create-github-app-token@"):
+                assert step["with"] == {"app-id": "${{ vars.RELEASE_APP_ID }}",
+                                        "private-key": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"}
+                user = steps[index + 1]
+                assert user["env"]["GH_TOKEN"] == f"${{{{ steps.{step['id']}.outputs.token }}}}", name
+                assert user.get("if") == step.get("if"), name
+
+
+def test_the_version_pull_request_is_tried_once_more_when_main_moved_and_only_then():
+    steps = {step["id"]: step for step in _steps(_workflow()["jobs"]["version"]) if "id" in step}
+    command = 'pull-request "$VERSION" --issue "$ISSUE" --as "$AUTHOR"'
+    assert command in steps["first"]["run"] and command in steps["second"]["run"]
+    assert 'if [ "$code" -eq 3 ]; then echo "moved=true"' in steps["first"]["run"]
+    assert steps["again"]["if"] == steps["second"]["if"] == "steps.first.outputs.moved == 'true'"
+    assert "moved twice" in steps["second"]["run"] and "exit 1" in steps["second"]["run"]
+    assert _workflow()["jobs"]["version"]["outputs"]["sha"] == (
+        "${{ steps.second.outputs.sha || steps.first.outputs.sha }}")
+    # then, before anything is tagged: no fragment at that commit
+    assert steps["left"]["run"] == 'python scripts/nightly_release.py left "$SHA"'
+    assert steps["left"]["env"]["SHA"] == _workflow()["jobs"]["version"]["outputs"]["sha"]
+
+
+def test_the_rehearsal_runs_on_the_merge_commit_before_the_tag():
+    job = _workflow()["jobs"]["rehearse"]
+    checkout, rehearse, written = _steps(job)
+    assert checkout["with"] == {"ref": "${{ needs.version.outputs.sha }}"}
+    assert rehearse["run"] == ('sh scripts/rehearse-upgrade.sh --from "$PREVIOUS" --to "$TAG" '
+                               '--report "$RUNNER_TEMP/rehearsal.md"')
+    assert rehearse["env"] == {"PREVIOUS": "${{ needs.plan.outputs.previous }}",
+                               "TAG": "${{ needs.plan.outputs.tag }}"}
+    assert written["if"] == "always()" and "gh issue comment" in written["run"]
+
+
+def test_the_tag_is_the_app_s_on_the_merge_commit_and_its_publication_is_waited_for():
+    job = _workflow()["jobs"]["tag"]
+    assert job["env"]["SHA"] == "${{ needs.version.outputs.sha }}"
+    tagging = next(step for step in _steps(job) if step.get("name") == "tag the merge commit")
+    assert tagging["env"]["GH_TOKEN"] == "${{ steps.app.outputs.token }}"
+    assert 'git tag -a "$TAG" "$SHA" -m "BeeverForge $VERSION"' in tagging["run"]
+    assert 'git push origin "$TAG"' in tagging["run"]
+    waiting = next(step for step in _steps(job) if step.get("id") == "published")
+    assert waiting["run"] == 'python3 scripts/nightly_release.py published "$TAG"'
+    assert waiting["env"]["GH_TOKEN"] == "${{ github.token }}"     # a release outlasts the App's hour
+
+
+def test_after_the_tag_main_declares_the_next_development_version_and_the_issue_closes():
+    job = _workflow()["jobs"]["after"]
+    merge = next(step for step in _steps(job) if step.get("id") == "merge")
+    assert 'next=$(python3 scripts/nightly_release.py next-dev "$VERSION")' in merge["run"]
+    assert 'pull-request "$next" --issue "$ISSUE" --as "$AUTHOR"' in merge["run"]
+    last = _steps(job)[-1]
+    assert last["if"] == "always()" and "gh issue close" in last["run"]
+    assert "beeverforge-website#45" in last["run"]         # the site's installer is still by hand
+
+
+def test_a_night_that_cannot_release_says_why_in_an_issue():
+    jobs = _workflow()["jobs"]
+    # before a tracking issue exists: one issue that collects the nights that did not start
+    told = jobs["not-started"]
+    assert (told["needs"], told["if"]) == ("plan", "failure()")
+    assert told["env"]["STOPPED"] == "${{ needs.plan.outputs.stopped }}"
+    assert "gh issue comment" in _text(told) and "gh issue create" in _text(told)
+    assert jobs["plan"]["outputs"]["stopped"] == (
+        "${{ steps.plan.outputs.stopped || steps.ci.outputs.stopped }}")
+    # after it exists: every job writes its result there, whether it passed or not
+    for name in ("version", "rehearse", "tag", "after"):
+        last = _steps(jobs[name])[-1]
+        assert last["if"] == "always()" and "gh issue comment" in last["run"], name
+    for name in ("version", "tag", "after"):
+        assert "STOPPED" in _steps(jobs[name])[-1]["env"], name
+
+
+def test_every_command_the_workflows_give_the_script_is_one_it_has():
+    usage = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True)
+    has = set(re.search(r"\{([a-z,-]+)\}", usage.stdout).group(1).split(","))
+    given = set()
+    for path in (WORKFLOW, ON_A_PULL_REQUEST):
+        given |= set(re.findall(r"scripts/nightly_release\.py ([a-z-]+)", path.read_text()))
+    assert given == has - {"declare"}, "a command no workflow runs, or one the script lacks"
+
+
+def test_the_plan_reads_main_and_stops_before_any_other_job_on_a_red_ci():
+    job = _workflow()["jobs"]["plan"]
+    checkout, due, plan, ci, track = _steps(job)
+    assert checkout["with"] == {"ref": "main", "fetch-depth": 0}       # the tags are read
+    assert 'due --schedule "$SCHEDULE"' in due["run"]
+    assert plan["if"] == "steps.due.outputs.due == 'true'"
+    assert 'plan --kind "$KIND"' in plan["run"]
+    assert ci["run"] == 'python3 scripts/nightly_release.py ci "$SHA"'
+    assert ci["if"] == track["if"] == "steps.plan.outputs.release == 'true'"
+    assert job["if"] == "github.repository == 'BeeverForge/beeverforge-oss'"   # not in a fork
+
+
+def test_a_pull_request_that_changes_what_an_upgrade_runs_is_rehearsed():
+    workflow = _workflow(ON_A_PULL_REQUEST)
+    paths = set(_on(workflow)["pull_request"]["paths"])
+    assert {"install.sh", "docker-compose.yml", "docker/cli.Dockerfile", "beeverforge/cli.py",
+            "scripts/rehearse-upgrade.sh", "scripts/rehearse_upgrade.py"} <= paths
+    for path in paths:
+        assert list(ROOT.glob(path)), f"{path} matches nothing in this repository"
+    assert workflow["permissions"] == {"contents": "read"}
+    run = _steps(workflow["jobs"]["rehearse"])[-1]["run"]
+    assert "scripts/nightly_release.py versions" in run
+    assert 'sh scripts/rehearse-upgrade.sh --from "$previous" --to "$next"' in run
+
+
+# ── the docs ─────────────────────────────────────────────────────────────────────────────────
+
+
+def test_releasing_says_the_night_runs_by_itself_and_how():
+    page = RELEASING.read_text()
+    assert "is meant to run by itself" not in page and "until its workflow exists" not in page
+    assert "**The nightly release runs by itself**" in page
+    for name in (".github/workflows/nightly-release.yml", "scripts/rehearse-upgrade.sh",
+                 "scripts/nightly_release.py", "02:00", "Europe/Lisbon", "RELEASE_APP_PRIVATE_KEY",
+                 "The nightly release did not start"):
+        assert name in page, name
+    # the App is named among who may create a tag, and nowhere else
+    setup = page.split("## One-time setup")[1]
+    assert "release tag creation" in setup and "the release App" in setup
+
+
+def test_the_agent_no_longer_makes_the_nightly_release_by_hand():
+    agent = AGENT.read_text()
+    assert "nightly-release.yml" in agent
+    assert "while it is made by hand" not in agent
