@@ -118,7 +118,9 @@ rows no gate re-runs.
 declared to be somebody's own machine** (`BEEVERFORGE_OWN_WORK`). `beeverforge box prove` resolves
 the image digest, checks the image contract and that the toolbox runs in that image, runs the
 project's own `setup:` and `validate:` on untouched main, and probes the harness's auth route;
-on a box with no image that probe asks the harness one read-only question, which costs tokens.
+that probe asks the harness one read-only question inside the box, which costs a few tokens (on a
+box that runs an image, once the route's variables are present there). The tests of that question
+run the proof's own probe and the four shipped adapters over a box double; none starts a container.
 `box_prove.gate_reason` returns no reason for any other box (a `worktree`
 elsewhere, or the add-on's `fargate`), so there the proof is something an operator runs by hand.
 

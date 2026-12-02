@@ -1349,9 +1349,10 @@ def box_answer_cmd(
 ) -> None:
     """Ask the agent one question and read the reply — THIS SPENDS a few tokens.
 
-    `box prove` proves the box and deliberately spends nothing; `doctor` reports that a credential
-    is present. Neither makes a call, and on the published v0.2.0 images both were green while no
-    ticket could run at all. This is the only check that asks.
+    `doctor` reports that a credential is present and makes no call. `box prove` asks the harness
+    for one word, to learn whether it accepts that credential inside the box, and only a refused
+    credential fails it. This is the check that asks with the model the tickets run and reads a
+    computed answer back, so a call that cannot complete end to end is reported here.
 
     Run it once after an install or an upgrade, not per pickup.
     """

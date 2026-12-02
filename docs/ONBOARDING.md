@@ -697,8 +697,13 @@ beeverforge box prove myapp
 
 It resolves the image to a digest, checks the agent toolbox can execute inside it, then runs your
 own `setup:` and your own `validate:` against untouched `main` — **streaming each line as it
-happens**. Green means *your tests passed inside the factory*, and on this door it costs zero
-agent tokens.
+happens**. Green means *your tests passed inside the factory*. No agent is given work. The harness
+is **asked one real question** inside the box, one word on the planner model tier, stopped after
+two minutes: a few tokens, recorded as spend, for the one fact nothing else here can see. The
+credential can be present in the box and still be refused by the harness that runs there, and
+then the first card dies on its first pass. A refused credential fails the proof with the
+harness's own words; a rate limit, a vendor or network failure, or no answer in time is a warning
+and leaves the proof standing.
 
 **The command is the `box_prove` row**, so a screen of your own asks for the same proof with
 `POST /api/act/box_prove` and `{"params": {"project": "myapp"}}` (`repo`, `image` and `sandbox`
@@ -712,10 +717,10 @@ it is `beeverforge box prove`'s only: anywhere else it is refused before anythin
 
 **On the one-machine door there is no image**, so the proof pins what there is instead: your own
 `setup:` and `validate:` run in a worktree box, the harness's version is recorded the way a
-toolchain is, and the harness is **asked one real question** — the one place this command is not
-free, and a few tokens for the one fact nothing else on this axis can see. A variable check
-cannot see a login and `claude --version` answers without one, so a signed-out agent used to
-prove the box and then die on the first card's first pass, with the pass already paid for.
+toolchain is, and the harness is asked the same one question. There the credential is the login
+on the machine: a variable check cannot see a login and `claude --version` answers without one, so
+a signed-out agent used to prove the box and then die on the first card's first pass, with the
+pass already paid for.
 
 **If you ran `onboard`, each repository was already proven** — that is the verdict in each
 pull request's body — and the proof was saved, so a green onboard means this step is done.
