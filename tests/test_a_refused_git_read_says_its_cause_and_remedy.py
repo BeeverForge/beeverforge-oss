@@ -76,7 +76,7 @@ def _said(s, monkeypatch, caplog, call) -> str:
     caplog.set_level(logging.INFO)
     try:
         got = call(s, monkeypatch)
-    except Exception as exc:  # noqa: BLE001 — what was raised is what was said
+    except Exception as exc:  # what was raised is what was said
         got = exc
     return f"{got}\n{caplog.text}"
 
