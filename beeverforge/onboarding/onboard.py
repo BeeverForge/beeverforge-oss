@@ -308,15 +308,17 @@ def _map_size(checkout: Path) -> int:
     WRITES NOTHING. The number rides in the pull request body so a reviewer knows what the
     context box publishes for this repository; the map itself is written there (`_write_map`),
     beside the concepts, never into this checkout. -1 when it could not be measured."""
-    import subprocess
     from datetime import UTC, datetime
 
+    from beeverforge import gitowner
     from beeverforge.knowledge import build_bundle
 
     try:
-        head = subprocess.run(["git", "-C", str(checkout), "rev-parse", "HEAD"],
-                              capture_output=True, text=True, timeout=30, check=False)
-        commit = (head.stdout or "").strip() if head.returncode == 0 else ""
+        # AS THE CHECKOUT'S OWNER (#733); a refused read is said, and the map is measured anyway
+        head, unread = gitowner.read_as_owner(checkout, ["rev-parse", "HEAD"], timeout=30)
+        if unread:
+            log.warning("the module map of %s is measured with no commit — %s", checkout, unread)
+        commit = head.strip()
         bundle = build_bundle(checkout, commit=commit,
                               generated_at=datetime.now(UTC).isoformat())
         return len(bundle.module_map.modules)

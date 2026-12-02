@@ -40,13 +40,14 @@ MUTATIONS = [
      "        __import__(\"shutil\").rmtree(tmp)\n"
      "        return answer\n"),
 
+    # RE-PINNED 2026-12-02 (#733): the listing moved to `_listed_by_git`, run as the owner
     ("what git ignores is copied", CATALOG,
-     '             "--exclude-standard"], capture_output=True, check=False, timeout=60)\n',
-     '             "--exclude=__never__"], capture_output=True, check=False, timeout=60)\n'),
+     '    args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]\n',
+     '    args = ["ls-files", "-z", "--cached", "--others", "--exclude=__never__"]\n'),
 
     ("an untracked file is not copied", CATALOG,
-     '            ["git", "-C", str(checkout), "ls-files", "-z", "--cached", "--others",\n',
-     '            ["git", "-C", str(checkout), "ls-files", "-z", "--cached",\n'),
+     '    args = ["ls-files", "-z", "--cached", "--others", "--exclude-standard"]\n',
+     '    args = ["ls-files", "-z", "--cached", "--exclude-standard"]\n'),
 
     ("a checkout that is no working tree is copied with its .git", CATALOG,
      '            dirs[:] = sorted(d for d in dirs if d != ".git")\n',
@@ -57,8 +58,8 @@ MUTATIONS = [
      "            if False:\n"),
 
     ("a machine with no git is refused with a traceback", CATALOG,
-     "    except FileNotFoundError:\n"
-     "        listed = None                    # no git on this machine: the whole tree, as for a "
+     "    except FileNotFoundError:\n"  # RE-PINNED 2026-12-02 (#733): in `_listed_by_git`
+     "        return None                      # no git on this machine: the whole tree, as for a "
      "folder\n",
      "    except FileNotFoundError:\n"
      "        raise\n"),

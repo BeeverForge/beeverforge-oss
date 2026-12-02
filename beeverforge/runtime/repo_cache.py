@@ -52,6 +52,7 @@ import shutil
 import subprocess
 import time
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
@@ -692,13 +693,15 @@ def _git_out(args: list[str], cwd: Path | None, env: dict[str, str],
                           timeout=_GIT_TIMEOUT, env={**os.environ, **env}, check=False)
 
 
-def _remote_tip(public: str, base_branch: str, env: dict[str, str]) -> tuple[str, str]:
+def _remote_tip(public: str, base_branch: str, env: dict[str, str],
+                served: Sequence[str] = ()) -> tuple[str, str]:
     """`(branch, tip)` in ONE round trip: the branch to read — the declared one, else the one the
     repository points HEAD at — and the commit it is on right now. Either is `""` when the forge
     did not say: an unknown declared branch, an unreachable forge, a host that answers no symref.
     `ls-remote` transfers no objects, so this is a ref advertisement and nothing else."""
     patterns = ["HEAD", *([f"refs/heads/{base_branch}"] if base_branch else [])]
-    asked = _git_out(gitpin.pinned(["ls-remote", "--symref", "--", public, *patterns]), None, env)
+    asked = _git_out(gitpin.pinned(["ls-remote", "--symref", *served, "--", public, *patterns]),
+                     None, env)
     if asked.returncode != 0:
         return base_branch, ""
     symref = _symref_branch(asked.stdout)
@@ -773,7 +776,7 @@ class SparseRepoCache(RepoCache):
                     # WITHDRAWN BEFORE THE MASTER IS TOUCHED: a sync that dies half-way must not
                     # leave the last good sync's window open over a master that moved since
                     self._withdraw_fresh(project)
-                    got = self._sync_sparse(project, public, base_branch, env)
+                    got = self._sync_served(project, public, base_branch, env)
                     # A HELD TREE IS NOT FRESH (#747): it stands at the commit a job's worktree
                     # holds, not the forge's, and a window over it served that old commit again
                     # for `fresh_for` seconds after the job let go (measured: the first sync after
@@ -855,11 +858,25 @@ class SparseRepoCache(RepoCache):
             log.info("BEEVERFORGE_CACHE: %s is served without a freshness window (%s)", project,
                      _one_reason(exc))
 
-    def _sync_sparse(self, project: str, public: str, base_branch: str,
+    def _sync_served(self, project: str, public: str, base_branch: str,
                      env: dict[str, str]) -> Path | None:
+        """THE PERSON'S REPOSITORY IS SERVED BY ITS OWNER (#733), for the whole sync: the ls-remote
+        and the clone name the served side, and the fetch and the partial clone's later fetches
+        of blobs, which git starts itself from `origin`, find it in the environment. Never in the
+        master's `.git/config`: the command names a home that is gone when the sync ends. A
+        refusal is raised, and `sync` keeps its cause and remedy in `failure`."""
+        with gitowner.upload_pack(public) as option:
+            if option:
+                env = {**env, **gitcredential.appended(
+                    {**os.environ, **env}, "remote.origin.uploadpack",
+                    gitowner.served_command(option))}
+            return self._sync_sparse(project, public, base_branch, env, option)
+
+    def _sync_sparse(self, project: str, public: str, base_branch: str,
+                     env: dict[str, str], option: Sequence[str] = ()) -> Path | None:
         served = self.root / project
         master = self.root / _MASTERS_DIRNAME / project
-        branch, tip = _remote_tip(public, base_branch, env)
+        branch, tip = _remote_tip(public, base_branch, env, option)
         branch = branch or current_branch(master)
         ready = False
         if branch and (master / ".git").exists():
@@ -889,7 +906,7 @@ class SparseRepoCache(RepoCache):
             shutil.rmtree(master, ignore_errors=True)
             master.parent.mkdir(parents=True, exist_ok=True)
             cloned = _git_out(gitpin.pinned(["clone", "--no-local", "--filter=blob:none",
-                                             "--no-checkout",
+                                             "--no-checkout", *option,
                                              *(["--branch", base_branch] if base_branch else []),
                                              "--", public, str(master)]), None, env)
             if cloned.returncode != 0:

@@ -39,6 +39,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -134,6 +135,20 @@ def _from_the_forge(cmd: list[str], remote_url: str | None) -> tuple[int, str]:
     are written against."""
     env = gitcredential.forge_env(remote_url)
     return _host(cmd) if env is None else _host(cmd, env=env)
+
+
+def _origin_of(repo: Path | None) -> str:
+    """The URL of the repository's `origin`, read as its owner (#733): the push and the rebase
+    reach it when the forge gave no URL of its own. Raises `gitowner.Refused` as it is, and a
+    `RuntimeError` with git's words and the remedy when git could not say."""
+    done = gitowner.run_git(repo, ["remote", "get-url", "origin"], timeout=_HOST_TIMEOUT)
+    if done.returncode == 0:
+        return done.stdout.strip()
+    said = " ".join(f"{done.stdout}{done.stderr}".split()) or f"git exited {done.returncode}"
+    raise RuntimeError(
+        f"could not resolve origin remote: {_redact(said)} — give {repo} an `origin` remote (`git "
+        f"-C {shlex.quote(str(repo))} remote add origin <url>`, as its owner), or register the "
+        "project's forge URL")
 
 
 def _must(args: list[str], what: str, served: Sequence[str] = (),
@@ -1125,10 +1140,7 @@ class ContainerSandbox(SandboxAdapter):
         puts the worker's HOME in this box's reach). One answer for the push and the keep (#11)."""
         if remote_url:
             return remote_url, None
-        rc, url = _host(["git", "-C", str(self._repo_path), "remote", "get-url", "origin"])
-        if rc != 0:
-            raise RuntimeError(f"could not resolve origin remote: {url}")
-        return url.strip(), dict(os.environ)
+        return _origin_of(self._repo_path), dict(os.environ)
 
     @contextmanager
     def _frozen(self, branch: str) -> Iterator[Path]:
@@ -1195,12 +1207,7 @@ class ContainerSandbox(SandboxAdapter):
         # "up_to_date" / "rebased" / "conflict" — see the worktree adapter for the contract.
         assert self._host_clone and self._repo_path, "prepare() must be called first"
         hc = str(self._host_clone)
-        target = remote_url
-        if not target:
-            rc, url = _host(["git", "-C", str(self._repo_path), "remote", "get-url", "origin"])
-            if rc != 0:
-                raise RuntimeError(f"could not resolve origin remote: {url}")
-            target = url.strip()
+        target = remote_url or _origin_of(self._repo_path)
         with gitowner.upload_pack(target) as served:
             # the forge's URL when one was given; the person's `origin` keeps their config
             rc, out = _from_the_forge(gitpin.argv(["-C", hc, "fetch", *served, "--", target, base]),

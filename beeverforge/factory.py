@@ -199,14 +199,17 @@ def _worktree_at(repo: Path, ref: str, key: str) -> Path:
     is guessable from a git error: the path is not a repository at all, and the ref is not here
     yet (a colleague's branch that was never fetched is the ordinary case, and `git fetch` is the
     answer — not something this function may do on somebody's behalf)."""
-    from beeverforge.runtime.repo_cache import _git, default_root
+    from beeverforge import gitowner
+    from beeverforge.runtime.repo_cache import default_root
 
     if not (repo / ".git").exists():
         raise RuntimeError(
             f"{repo} is not a git repository, so there is no {ref!r} to check out. `--ref` reads "
             f"a branch or tag out of the repository this project is registered as"
         )
-    if _git(["-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"])[0] != 0:
+    # AS THE REPOSITORY'S OWNER (#733), and a refusal raised as itself: read as root, git's
+    # refusal of a person's repository was reported here as a ref that "is not in" it
+    if _in_the_repository(repo, ["rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"])[0]:
         raise RuntimeError(
             f"{ref!r} is not in {repo} — `git -C {repo} fetch` if it is a branch somebody else "
             f"pushed, or check the name. Nothing was changed"
@@ -235,7 +238,7 @@ def _worktree_at(repo: Path, ref: str, key: str) -> Path:
         # Left by the previous measurement of this key. `worktree remove` unregisters it with git,
         # which a plain rmtree does not — and a stale registration makes the next `add` fail on a
         # path that is no longer there.
-        _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])
+        _in_the_repository(repo, ["worktree", "remove", "--force", str(dest)])
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
         if dest.exists() or dest.is_symlink():
@@ -248,13 +251,13 @@ def _worktree_at(repo: Path, ref: str, key: str) -> Path:
         # A leftover git still lists but `remove` would not take (its `.git` gone: "validation
         # failed") was only rmtree'd, so its registration stands and `add` would refuse the path.
         # Now the directory is gone, this path's own `remove` drops it (the `else` branch's clear).
-        _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])
+        _in_the_repository(repo, ["worktree", "remove", "--force", str(dest)])
     else:
         # The directory is gone but git may still list it (a cache wiped by hand), and `add`
         # refuses a path it still believes in. THIS path's registration is dropped, never a
         # blanket `worktree prune`: that drops every other registration whose directory is
         # momentarily missing, other people's included (see adapters/sandbox/worktree.py).
-        _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])
+        _in_the_repository(repo, ["worktree", "remove", "--force", str(dest)])
     # THIS FUNCTION MAKES THE PATH ITSELF, RIGHT BEFORE THE ADD (the shape #124 / PR #312 settled).
     # The guard above reads the path once and git creates it only at the add; in between run a
     # `worktree remove` and an `rmtree`, so a link planted in that window was still checked out
@@ -270,7 +273,10 @@ def _worktree_at(repo: Path, ref: str, key: str) -> Path:
             f"could not make {dest} to check {ref!r} out into ({exc.strerror or exc}) — fix that "
             f"(permissions, free space, the directory above it) and run again"
         ) from exc
-    rc, out = _git(["-C", str(repo), "worktree", "add", "--detach", str(dest), ref])
+    # THE OWNER'S BEFORE GIT ADDS IT, as the local forge's rebase scratch is: git, run as the
+    # owner, writes into it and registers it in the person's `.git/worktrees`
+    gitowner.hand_to_the_owner_of(str(repo), str(dest))
+    rc, out = _in_the_repository(repo, ["worktree", "add", "--detach", str(dest), ref])
     if rc != 0:
         # Only the empty directory made above, so a rerun is not blocked: `rmdir`, never
         # recursive, so whatever is in it now, or a link now at the path, stays.
@@ -280,6 +286,19 @@ def _worktree_at(repo: Path, ref: str, key: str) -> Path:
             pass
         raise RuntimeError(f"could not check {ref!r} out of {repo}: {out.strip()[:300]}")
     return dest
+
+
+def _in_the_repository(repo: Path, args: list[str]) -> tuple[int, str]:
+    """One git command in the local repository `repo`, as its owner where the platform is root
+    (#733), with hooks off: `(code, what it printed)`. Raises `gitowner.Refused`. Where nothing
+    is switched it is the call it was, through the repository cache's runner."""
+    from beeverforge import gitowner, gitpin
+    from beeverforge.runtime import repo_cache
+
+    if not gitowner.is_switched(repo):
+        return repo_cache._git(["-C", str(repo), *args])
+    done = gitowner.run_git(repo, args, options=gitpin.HOOKLESS, timeout=repo_cache._GIT_TIMEOUT)
+    return done.returncode, (done.stdout or "") + (done.stderr or "")
 
 
 def _appeared_at(dest: Path, ref: str) -> str:

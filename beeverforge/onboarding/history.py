@@ -63,13 +63,14 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from beeverforge import gitpin
+from beeverforge import gitowner, gitpin
 
 log = logging.getLogger(__name__)
 
@@ -184,18 +185,40 @@ class RepoHistory(BaseModel):
 def _git(repo: Path | str, args: list[str], *,
          timeout: int = TIMEOUT_SECONDS) -> tuple[int, str, str]:
     """`(returncode, stdout, stderr)`. A missing binary is a returncode, never an exception —
-    a credential-shaped failure and an absent `git` must both reach the same named refusal."""
+    a credential-shaped failure and an absent `git` must both reach the same named refusal.
+
+    AS THE REPOSITORY'S OWNER (#733): a refusal is git's exit 128, with its cause and remedy as
+    the words, so `read_history` says it whole."""
     try:
-        done = subprocess.run(  # noqa: S603 — argv list, no shell, `git` only
-            # hooks off (#182, #384's review): the knowledge refresh reads the shared repo cache's
-            # history through here, and a pass can write that cache's hooks
-            ["git", *gitpin.HOOKLESS, "-c", "core.quotePath=false", "-C", str(repo), *args],
-            capture_output=True, text=True, timeout=timeout, check=False)
+        done = _as_the_owner(repo, args, timeout)
     except subprocess.TimeoutExpired:
         return 124, "", f"`git {args[0]}` did not finish in {timeout}s"
     except (OSError, subprocess.SubprocessError) as exc:
         return 127, "", str(exc)
     return done.returncode, done.stdout, done.stderr
+
+
+def _as_the_owner(repo: Path | str, args: list[str], timeout: int) -> subprocess.CompletedProcess:
+    """`_git`'s call, with a refusal as git's exit 128 and its cause and remedy as the words."""
+    try:
+        # hooks off (#182, #384's review): the knowledge refresh reads the shared repo cache's
+        # history through here, and a pass can write that cache's hooks
+        return gitowner.run_git(repo, args, timeout=timeout,
+                                options=[*gitpin.HOOKLESS, "-c", "core.quotePath=false"])
+    except gitowner.Refused as exc:
+        return subprocess.CompletedProcess(args, 128, "", str(exc))
+
+
+def _not_a_checkout(root: Path, err: str) -> str:
+    """Why `root` has no history to read. A REPOSITORY GIT WOULD NOT READ IS NOT "NOT A CHECKOUT"
+    (#733): a refusal's cause and remedy as they are, or git's own words and the remedy."""
+    if not gitowner.is_repository(root):
+        return f"{root} is not a git checkout ({(err or '').strip()[-120:]})"
+    said = " ".join((err or "").split()) or "git said nothing"
+    remedy = "" if " — " in said else (
+        " — mend what git names, as the repository's owner "
+        f"(`git -C {shlex.quote(str(root))} status` shows it)")
+    return f"git could not read {root}: {said}{remedy}"
 
 
 def _unquote(path: str) -> str:
@@ -240,7 +263,7 @@ def read_history(repo: Path | str, *, window_days: int = DEFAULT_WINDOW_DAYS,
                            "cannot be read")
         return out
     if rc != 0:
-        out.unavailable = f"{root} is not a git checkout ({(err or '').strip()[-120:]})"
+        out.unavailable = _not_a_checkout(root, err)
         return out
 
     rc, shallow, _ = _git(root, ["rev-parse", "--is-shallow-repository"])

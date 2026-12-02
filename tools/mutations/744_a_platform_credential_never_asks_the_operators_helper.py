@@ -252,15 +252,19 @@ MUTATIONS = [
      KNOWLEDGE_PUBLISH),
 
     # ── the tech-lead, the boxed job ───────────────────────────────────────────────────────────
-    ("the tech-lead's conversation checkout asks the operator's helper", CONVERSATION_FILE,
-     "                       check=True, capture_output=True, timeout=120,\n"
-     "                       env=gitcredential.forge_env(url))",
-     "                       check=True, capture_output=True, timeout=120)", CONVERSATION),
+    # RE-PINNED 2026-12-02 (#733): both checkouts clone through `diagnosis._clone`, which names
+    # the side that serves a person's repository, so both rows cut that one call
+    ("the tech-lead's conversation checkout asks the operator's helper", DIAGNOSIS_FILE,
+     "                              capture_output=True, text=True, timeout=120, check=False,\n"
+     "                              env=gitcredential.forge_env(url))",
+     "                              capture_output=True, text=True, timeout=120, check=False)",
+     CONVERSATION),
 
     ("the tech-lead's diagnosis checkout asks the operator's helper", DIAGNOSIS_FILE,
-     "                       check=True, capture_output=True, timeout=120,\n"
-     "                       env=gitcredential.forge_env(url))",
-     "                       check=True, capture_output=True, timeout=120)", DIAGNOSIS),
+     "                              capture_output=True, text=True, timeout=120, check=False,\n"
+     "                              env=gitcredential.forge_env(url))",
+     "                              capture_output=True, text=True, timeout=120, check=False)",
+     DIAGNOSIS),
 
     ("the boxed job's clone asks the operator's helper", BOXED_FILE,
      "                          env=gitcredential.forge_env(gitcredential.reached(argv)))",

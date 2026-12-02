@@ -1,0 +1,165 @@
+"""A read of a person's repository that git cannot make says why, with the remedy, instead of an
+empty commit, date, set, default branch or None (#733), proven by breaking each report.
+
+Run:  .venv/bin/python tools/mutate.py \
+          tools/mutations/733b_a_refused_git_read_says_its_cause_and_remedy.py
+
+The claims, each with its rows:
+
+  1. a refusal reaches each caller whole, cause and remedy, through the channel it already has (a
+     raised error, a job note, a failed step, a warning);
+  2. git's own failure in a repository is said in git's words with a remedy, and a path that is
+     no repository keeps its empty answer in silence;
+  3. a refused or failed `ls-files` never falls back to walking the tree, and a refused `--ref`
+     is never "not in" the repository nor cut before its remedy.
+"""
+
+TEST = "tests/test_a_refused_git_read_says_its_cause_and_remedy.py"
+OWNER = "beeverforge/gitowner.py"
+
+
+def _refused(name: str) -> str:
+    return f"{TEST}::test_each_refused_read_says_its_cause_and_remedy[{name}]"
+
+
+def _failed(name: str) -> str:
+    return f"{TEST}::test_a_failed_read_inside_a_repository_says_gits_words_and_a_remedy[{name}]"
+
+
+MUTATIONS = [
+    # 1. a refusal, whole
+    ("a refused read is an empty answer with nothing said", OWNER,
+     '    except Refused as exc:\n        return "", str(exc)\n',
+     '    except Refused as exc:\n        return "", ""\n',
+     _refused("head_commit")),
+    ("the author-first commit's refusal is not said", "beeverforge/orchestrator/machine.py",
+     "        if unread:\n            log.warning(\"BEEVERFORGE_KNOWLEDGE_NO_SOURCE_COMMIT",
+     "        if False:\n            log.warning(\"BEEVERFORGE_KNOWLEDGE_NO_SOURCE_COMMIT",
+     _refused("author_first")),
+    ("a refused --ref read is \"not in\" the repository", "beeverforge/factory.py",
+     "    done = gitowner.run_git(repo, args, options=gitpin.HOOKLESS, "
+     "timeout=repo_cache._GIT_TIMEOUT)",
+     "    try:\n"
+     "        done = gitowner.run_git(repo, args, options=gitpin.HOOKLESS,\n"
+     "                                timeout=repo_cache._GIT_TIMEOUT)\n"
+     "    except gitowner.Refused:\n"
+     "        return 1, ''",
+     _refused("worktree_at")),
+    ("a refused --ref is cut at 200 characters", "beeverforge/box_prove.py",
+     "    return cause if isinstance(exc, gitowner.Refused) else cause[:200]",
+     "    return cause[:200]",
+     f"{TEST}::test_a_refused_ref_checkout_reaches_the_proof_whole"),
+    ("a refused default branch is none", "beeverforge/adapters/preview/compose.py",
+     '        raise _Refusal(f"the base branch of `{source}` could not be read: {exc}") from exc',
+     '        return Ran(128, "", "")',
+     _refused("default_branch")),
+    ("a refused preview clone goes on with no served side",
+     "beeverforge/adapters/preview/compose.py",
+     '        raise _Refusal(f"`{_redact(source)}` could not be read: {_redact(str(exc))}") '
+     'from exc',
+     "        yield []",
+     f"{TEST}::test_a_refused_preview_clone_says_its_cause_and_remedy"),
+    ("a refused ls-remote is logged without its cause", "beeverforge/preview/demand.py",
+     '        log.warning("could not read the head of %s: %s", branch, redact(str(exc)))',
+     '        log.warning("could not read the head of %s", branch)',
+     _refused("ls_remote")),
+    ("a refused proposal clone says no reason", "beeverforge/onboarding/propose_manifest.py",
+     "        return None, scrub(str(exc))",
+     '        return None, "the clone failed"',
+     _refused("clone_for_proposal")),
+    ("the map's commit is refused in silence", "beeverforge/knowledge/pipeline.py",
+     "    if unread:\n        _log.warning(\"knowledge: the map of",
+     "    if False:\n        _log.warning(\"knowledge: the map of",
+     _refused("head_commit")),
+    ("a refused context repository is the unreadable without its cause",
+     "beeverforge/knowledge/pipeline.py",
+     "        return 128, _redact(str(exc))",
+     '        return 128, ""',
+     _refused("fetch_bundle")),
+    ("what git ignores is refused in silence", "beeverforge/knowledge/generator.py",
+     "    if unread:\n        _log.warning(\"knowledge: what %s ignores",
+     "    if False:\n        _log.warning(\"knowledge: what %s ignores",
+     _refused("ignored_by_git")),
+    ("the bundle's source commit is refused in silence", "beeverforge/cli.py",
+     "    if unread:\n        log.warning(\"the bundle's source links",
+     "    if False:\n        log.warning(\"the bundle's source links",
+     _refused("git_head")),
+    ("the onboarding's commit is refused in silence", "beeverforge/onboarding/onboard.py",
+     "        if unread:\n            log.warning(\"the module map of",
+     "        if False:\n            log.warning(\"the module map of",
+     _refused("map_size")),
+    ("the corpus's HEAD is refused in silence", "beeverforge/product/loader.py",
+     "    if unread:\n        log.warning(\"could not read HEAD of",
+     "    if False:\n        log.warning(\"could not read HEAD of",
+     _refused("loader_head")),
+    ("a document's date is refused in silence", "beeverforge/product/documents/record.py",
+     "    if unread:\n        log.warning(\"%s is undated",
+     "    if False:\n        log.warning(\"%s is undated",
+     _refused("commit_date")),
+    ("the gate's refusal says no cause", "beeverforge/knowledge/gate.py",
+     'raise GitCannotSay(f"git could not say what changed in {repo}: {exc} — an unread change "',
+     'raise GitCannotSay(f"git could not say what changed in {repo}: — an unread change "',
+     _refused("changed_paths")),
+    ("the history's refusal says nothing", "beeverforge/onboarding/history.py",
+     '        return subprocess.CompletedProcess(args, 128, "", str(exc))',
+     '        return subprocess.CompletedProcess(args, 128, "", "")',
+     _refused("history")),
+    ("whether a file is tracked is refused in silence", "beeverforge/certify/pack.py",
+     "        _unknown_whether_tracked(path, str(exc))\n",
+     "        pass\n",
+     _refused("tracked")),
+    ("the references outside the folder are refused in silence",
+     "beeverforge/onboarding/migrate_folder.py",
+     '        log.warning("the files outside %s/ that name it are unknown — %s", namespace.DIR, '
+     'exc)\n',
+     "",
+     _refused("outside_references")),
+    ("a refused listing walks the tree", "beeverforge/actions/catalog.py",
+     '    except gitowner.Refused as exc:\n        raise ValueError(f"{unlisted}: {exc}") from exc\n',
+     "    except gitowner.Refused:\n        return None\n",
+     f"{TEST}::test_a_refused_repository_is_never_walked_for_a_copy"),
+    # 2. git's own failure in a repository
+    ("git's failure in a repository is an empty answer with nothing said", OWNER,
+     "    if not is_repository(path):\n        return \"\"\n    said =",
+     "    if True:\n        return \"\"\n    said =",
+     _failed("head_commit")),
+    ("git's failure is said with no remedy", OWNER,
+     'f"{words}) — mend what git names, as the repository\'s owner (`git -C "',
+     'f"{words}) — (`git -C "',
+     _failed("loader_head")),
+    ("the box's origin is unresolved with no remedy", "beeverforge/adapters/sandbox/container.py",
+     '        f"-C {shlex.quote(str(repo))} remote add origin <url>`, as its owner), or register '
+     'the "\n        "project\'s forge URL")',
+     '        f"-C {shlex.quote(str(repo))} remote add origin <url>`, as its owner)")',
+     _failed("push_door")),
+    ("the preview's default branch is none when git fails in the repository",
+     "beeverforge/adapters/preview/compose.py",
+     "    if why:\n        raise _Refusal(",
+     "    if False:\n        raise _Refusal(",
+     _failed("default_branch")),
+    ("the gate's failure says git's words and no remedy", "beeverforge/knowledge/gate.py",
+     "{gitowner.failed_read(repo, args, out) or\n",
+     "{\n",
+     _failed("changed_paths")),
+    ("a history git fails to read is \"not a git checkout\"", "beeverforge/onboarding/history.py",
+     "    if not gitowner.is_repository(root):",
+     "    if True:",
+     _failed("history")),
+    ("a failed tracked read is None in silence", "beeverforge/certify/pack.py",
+     "    _unknown_whether_tracked(path, gitowner.failed_read(path.parent, args, done))\n",
+     "",
+     _failed("tracked")),
+    ("a failed read of the references outside is an empty list in silence",
+     "beeverforge/onboarding/migrate_folder.py",
+     "    if unread:\n        log.warning(",
+     "    if False:\n        log.warning(",
+     _failed("outside_references")),
+    ("a failed listing walks the tree", "beeverforge/actions/catalog.py",
+     '    if unread:\n        raise ValueError(f"{unlisted}: {unread}")\n',
+     "",
+     _failed("what_to_copy")),
+    ("a git failure in a repository is said only when it is a refusal", OWNER,
+     "    return \"\", failed_read(path, args, done)\n",
+     "    return \"\", \"\"\n",
+     _failed("commit_date")),
+]

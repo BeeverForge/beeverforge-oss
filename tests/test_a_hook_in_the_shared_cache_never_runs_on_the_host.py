@@ -369,11 +369,31 @@ def _literal_git_calls(tree: ast.AST) -> list[ast.Call]:
             and n.args[0].elts[0].value == "git"]
 
 
+def _owners_git_calls(tree: ast.AST) -> list[ast.Call]:
+    """Every `gitowner.run_git(...)` and `gitowner.read_as_owner(...)`: git started as the
+    repository's owner (#733), its global flags in `options=`."""
+    return [n for n in ast.walk(tree)
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+            and n.func.attr in ("run_git", "read_as_owner") and isinstance(n.func.value, ast.Name)
+            and n.func.value.id == "gitowner"]
+
+
+def _options_carry_override(call: ast.Call) -> bool:
+    """Whether `options=` is `gitpin.HOOKLESS`, or a list literal that starts with it."""
+    options = next((k.value for k in call.keywords if k.arg == "options"), None)
+    if isinstance(options, ast.List) and options.elts and isinstance(options.elts[0], ast.Starred):
+        options = options.elts[0].value
+    return (isinstance(options, ast.Attribute) and options.attr == "HOOKLESS"
+            and isinstance(options.value, ast.Name) and options.value.id == "gitpin")
+
+
 @pytest.mark.parametrize("source", CACHE_CALLERS)
 def test_every_literal_git_call_in_a_cache_caller_turns_hooks_off(source):
-    calls = _literal_git_calls(parsed(ROOT / source))
+    tree = parsed(ROOT / source)
+    calls = _literal_git_calls(tree) + _owners_git_calls(tree)
     assert calls, f"{source} has no literal git call left to hold: drop it from CACHE_CALLERS"
-    missing = [c.lineno for c in calls if not _carries_override(c)]
+    missing = [c.lineno for c in calls
+               if not (_carries_override(c) or _options_carry_override(c))]
     assert missing == [], f"{source}: git calls without the hooks override at lines {missing}"
 
 

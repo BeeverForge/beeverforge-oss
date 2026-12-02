@@ -1585,6 +1585,18 @@ class Run:
         return f"{verdict} — {self.key} (recorded at {self.recorded_at})"
 
 
+def _the_cause(exc: Exception) -> str:
+    """Why a `ref`'s manifest could not be read, for the one sentence a proof refuses with.
+
+    REDACTED, THEN CUT: a failed clone's text carries its URL, token and all, and this sentence
+    reaches whoever asked — through the panel's route too. A REFUSAL WHOLE (#733): its remedy is
+    at the end, and the local path it names holds no token."""
+    from beeverforge.runtime.boxed_job import redact
+
+    cause = redact(str(exc))
+    return cause if isinstance(exc, gitowner.Refused) else cause[:200]
+
+
 def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
                   sandbox: str = "", record: Callable[[Proof], Path | None] | None = None,
                   abandoned: threading.Event | None = None) -> Run:
@@ -1601,8 +1613,6 @@ def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
     it was cancelled). A thread cannot be killed, so the body stops itself — no command is started
     after it, the key's lock is let go, and nothing is recorded for a proof nobody is waiting on."""
     import re as _re
-
-    from beeverforge.runtime.boxed_job import redact
 
     record = save if record is None else record
 
@@ -1645,9 +1655,7 @@ def prove_the_box(project, *, repo: str = "", ref: str = "", image: str = "",
             ref_root = resolve_repo_path(view, cache_key=f"{key}@{safe}", ref=ref)
             ref_manifest = load_manifest(view, repo_root=ref_root)
         except Exception as exc:  # one sentence, the cause, never a traceback
-            # REDACTED, THEN CUT: a failed clone's text carries its URL, token and all, and this
-            # sentence reaches whoever asked — through the panel's route too
-            cause = redact(str(exc))[:200]
+            cause = _the_cause(exc)
             log.warning("the manifest of %s on %r could not be read (%s)", key, ref, cause)
             _let_go(held)
             return Run(key=key, ref=ref,

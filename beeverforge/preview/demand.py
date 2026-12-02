@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from typing import NamedTuple
 
-from beeverforge import gitcredential, gitpin, namespace, preview
+from beeverforge import gitcredential, gitowner, gitpin, namespace, preview
 from beeverforge.preview.plan import CardRef, Unit
 from beeverforge.util.bounded import BoundedDict
 
@@ -271,20 +271,32 @@ def ls_remote(remote: str, branch: str) -> str | None:
     credential; it is an argument here and never reaches a sentence."""
     if not remote or not branch:
         return None
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    try:
-        done = subprocess.run(gitpin.argv(["ls-remote", "--heads", "--", remote,
-                                           f"refs/heads/{branch}"]),
-                              capture_output=True, text=True, timeout=20, check=False,
-                              env=gitcredential.cleared_for(remote, env))
-    except (OSError, subprocess.SubprocessError) as exc:
-        log.info("could not read the head of %s (%s)", branch, redact(str(exc)))
+    done = _the_heads(remote, branch)
+    if done is None:
         return None
     if done.returncode:
         log.info("could not read the head of %s (%s)", branch, redact(done.stderr.strip()[:160]))
         return None
     first = (done.stdout or "").split()
     return first[0] if first else ""
+
+
+def _the_heads(remote: str, branch: str) -> subprocess.CompletedProcess | None:
+    """`ls_remote`'s one call, or None, said in the log, where it could not be made. THE PERSON'S
+    REPOSITORY IS SERVED BY ITS OWNER (#733): root is refused there."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    try:
+        with gitowner.upload_pack(remote) as served:
+            return subprocess.run(gitpin.argv(["ls-remote", "--heads", *served, "--", remote,
+                                               f"refs/heads/{branch}"]),
+                                  capture_output=True, text=True, timeout=20, check=False,
+                                  env=gitcredential.cleared_for(remote, env))
+    except gitowner.Refused as exc:
+        # WHOLE, cause and remedy; still None, which no caller reads as "no pull request"
+        log.warning("could not read the head of %s: %s", branch, redact(str(exc)))
+    except (OSError, subprocess.SubprocessError) as exc:
+        log.info("could not read the head of %s (%s)", branch, redact(str(exc)))
+    return None
 
 
 def branches_of(token: str, was: preview.Preview | None, forge) -> tuple[dict[str, str], str]:

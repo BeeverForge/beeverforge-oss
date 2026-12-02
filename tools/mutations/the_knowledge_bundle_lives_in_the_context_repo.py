@@ -57,14 +57,11 @@ MUTATIONS = [
      "guess reads as 'nothing published' — and the next publish tries to push disconnected "
      "history onto the real branch, rejected forever",
      "beeverforge/knowledge/pipeline.py",
-     '    rc, out = _git(*gitpin.pinned(["clone", "--no-local", "--depth", "1", "--", remote_url,\n'
-     '                                   str(pub)]))\n'
-     '    if rc != 0:\n'
-     '        _log.info("knowledge: could not clone the context repository (%s)", out.strip()[:200])',
-     '    rc, out = _git(*gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", "main", "--",\n'
-     '                                   remote_url, str(pub)]))\n'
-     '    if rc != 0:\n'
-     '        _log.info("knowledge: could not clone the context repository (%s)", out.strip()[:200])'),
+     # RE-PINNED 2026-12-02 (#733): the clone moved to `_clone_the_context`, served by the owner
+     '            rc, out = _git(*gitpin.pinned(["clone", "--no-local", "--depth", "1", *served, "--",\n'
+     '                                           remote_url, str(pub)]))\n',
+     '            rc, out = _git(*gitpin.pinned(["clone", "--no-local", "--depth", "1", *served,\n'
+     '                                           "--branch", "main", "--", remote_url, str(pub)]))\n'),
 
     ("the source-name flattening is dropped, so two source repos in one multirepo project "
      "collide on the same .okf/repos/ folder and clobber each other's bundle",
