@@ -168,7 +168,6 @@ def test_the_plan_the_role_lays_out_is_recorded_from_its_marker():
 
 def test_the_roles_context_says_how_many_remain_and_never_complete():
     from beeverforge.product import plans
-    from beeverforge.product.module import ProductModule
     from beeverforge.product.role import ProductRole
 
     plan = _seven_with_the_first_written()
@@ -186,13 +185,53 @@ def test_the_roles_context_says_how_many_remain_and_never_complete():
     done = plans.block(plans.current(P, KEY))
     assert "fully written" in done and "still to write" not in done, done
 
-    # …and the module keeps what the engine told it, for the role it builds
-    module = ProductModule(SimpleNamespace(name="acme"))
-    assert module._plan_block == ""
-    module.hand_the_plan("THE PLAN BLOCK")
-    assert module._plan_block == "THE PLAN BLOCK"
-    import inspect
-    assert 'role.plan = getattr(self, "_plan_block", "")' in inspect.getsource(ProductModule._role)
+
+
+class _TheModulesOwnRole(_World):
+    """The module of a turn whose plan and answer are the REAL `ProductModule`'s: the engine hands
+    it the plan, and its `answer` builds the role through `_role` — only the model call is a
+    double, which reads the prompt the role it was handed would send."""
+
+    def __init__(self, project, monkeypatch):
+        from beeverforge.product.config import ProductLink
+        from beeverforge.product.loader import ProductContext
+        from beeverforge.product.module import ProductModule
+        from beeverforge.product.role import ProductRole, read_answer
+
+        super().__init__()
+        self.prompts: list[str] = []
+        self.real = ProductModule(project, agent=SimpleNamespace(name="fake"),
+                                  context=ProductContext(link=ProductLink(active=True,
+                                                                          docs_repo="a/docs")))
+        monkeypatch.setattr(self.real, "_workspace", lambda: (None, None))
+        monkeypatch.setattr(self.real, "already_asked", lambda _q: "")
+        monkeypatch.setattr(self.real, "_board_cards", lambda: {})
+        monkeypatch.setattr("beeverforge.product.module._bound_answer", lambda _m, answer: answer)
+
+        def answer(role, *_a, **_kw):
+            self.prompts.append(role._prompt("x", "y", audience="client"))
+            return read_answer("Certo.")
+
+        monkeypatch.setattr(ProductRole, "answer", answer)
+
+    def hand_the_plan(self, block):
+        self.real.hand_the_plan(block)
+
+    def answer(self, question, **kw):
+        return self.real.answer(question, **kw)
+
+
+def test_the_turn_hands_the_plan_to_the_role_the_module_builds(monkeypatch):
+    project = _project()
+    _seven_with_the_first_written(project, KEY)
+    module = _TheModulesOwnRole(project, monkeypatch)
+
+    chat_turn(project, text="vamos para o próximo requisito", user=ADMIN, thread=KEY,
+              module=module)
+
+    (prompt,) = module.prompts
+    assert "6 of 7 items still to write" in prompt, prompt
+    assert SEVEN[1] in prompt and "never say the plan is complete" in prompt, prompt
 
 
 # ── the confirm executors move the item ────────────────────────────────────────────────────────
@@ -250,6 +289,36 @@ def test_offer_draft_links_only_an_item_still_to_write():
     entry = pc.pending_for(KEY, project=P)
     assert entry["plan_item"] == 2 and entry["plan_conversation"] == KEY
 
+
+def test_the_yes_on_a_staged_plan_draft_writes_the_item_it_was_staged_for():
+    """The round trip of the staged entry: `offer_draft` keeps the item on what it stages, and the
+    person's yes (`confirm`, the one entry point) reads it back and marks that item written."""
+    from beeverforge.product import plans
+    from beeverforge.product.confirm import confirm
+    from beeverforge.product.engine import offer_draft
+    from beeverforge.product.role import RequirementDraft
+
+    project = _project()
+    _seven_with_the_first_written(project, KEY)
+
+    class _DraftsAndWrites(_Writer):
+        def draft(self, request, *, asked_by=""):
+            return SimpleNamespace(ok=True, draft=RequirementDraft(
+                title=SEVEN[1], must_be_true=["o boleto sai em PDF"]))
+
+        def context(self):
+            raise RuntimeError("no corpus here")
+
+    module = _DraftsAndWrites(2)
+    offer_draft(project, request="o próximo", user=ADMIN, thread=KEY, module=module, plan_item=2)
+    staged = pc.pending_for(KEY, project=project)
+    assert staged is not None and plans.current(project, KEY).items[1].state == plans.TO_WRITE
+
+    said = confirm(project, key=KEY, entry=staged, module=module, user=ADMIN, lang="pt-BR")
+
+    item = plans.current(project, KEY).items[1]
+    assert item.state == plans.WRITTEN and item.requirement == 2, said
+    assert SEVEN[2] in said, said
 
 def test_agreeing_and_breaking_down_advance_the_item(monkeypatch):
     from beeverforge.product import breaking, plans

@@ -10,7 +10,8 @@ what the role is handed: the next item chosen regardless of its state, the plan 
 module, the module not keeping it or not handing it to the role, the role's context dropping it,
 the remaining count and the never-complete line gone. Rows 12-15 break the confirm executors: a
 yes on the plan's draft not marking its item written, the agreement and either breakdown not
-moving it. Row 16 links a draft to an item already written, and row 17 says the plan is done while
+moving it. Row 16 links a draft to an item already written, row 17 stages a draft without the
+item it writes, so the yes that reads it back marks nothing, and row 18 says the plan is done while
 items remain.
 """
 
@@ -61,12 +62,12 @@ MUTATIONS = [
     ("the module never keeps the plan it was handed", MODULE,
      '        self._plan_block = str(block or "")\n',
      '        self._plan_block = ""\n',
-     T + "test_the_roles_context_says_how_many_remain_and_never_complete"),
+     T + "test_the_turn_hands_the_plan_to_the_role_the_module_builds"),
 
     ("the module never hands the role the plan", MODULE,
      '        role.plan = getattr(self, "_plan_block", "")\n',
      "",
-     T + "test_the_roles_context_says_how_many_remain_and_never_complete"),
+     T + "test_the_turn_hands_the_plan_to_the_role_the_module_builds"),
 
     ("the role's context leaves the plan out", ROLE,
      '    return ["", plan] if plan else []\n',
@@ -111,6 +112,11 @@ MUTATIONS = [
      "    if not open_item:\n",
      "    if False:\n",
      T + "test_offer_draft_links_only_an_item_still_to_write"),
+
+    ("the staged draft forgets the plan item it writes, so its yes marks nothing", ENGINE,
+     '                                 "number": _next_number(module), **linked}, lang=lang,\n',
+     '                                 "number": _next_number(module)}, lang=lang,\n',
+     T + "test_the_yes_on_a_staged_plan_draft_writes_the_item_it_was_staged_for"),
 
     ("the plan is said to be done while items remain", VOICE,
      "    if remaining > 0:\n"
