@@ -11,6 +11,7 @@ file would go red too (or stay green over a different claim):
   - D4: doctor's green line says an unreadable bundle manifest only as "an unknown date".
   - D5: doctor's line for a source with no bundle turns red, and the verdict NOT ready.
   - D6: `diagnose` drops the remedy a passing line carries as its note.
+  - D7: doctor's line says unreadable declared sources as a product that declares none.
   - R3: a concept count that raises after the push turns a published refresh into "failed".
   - U2: an exception's text reaches the product page.
   - S1: `product_status` stops answering what the role can read.
@@ -83,6 +84,11 @@ MUTATIONS = [
      '        return Finding("knowledge_bundle", True, message, note=remedy)\n',
      '        return Finding("knowledge_bundle", True, message)\n',
      f"{NEW}::test_diagnose_reports_the_knowledge_bundle_line"),
+
+    ("D7: doctor says unreadable declared sources as a product that declares none", DOCTOR,
+     '    if why:\n        return True, f"{why}, so the bundles',
+     '    if False:\n        return True, f"{why}, so the bundles',
+     f"{NEW}::test_the_doctor_line_says_unreadable_sources_as_such_never_as_none_declared"),
 
     ("U2: an exception's text reaches the product page", READABLE,
      '    return f"{item} {UNREAD}"\n',

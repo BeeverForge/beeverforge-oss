@@ -118,8 +118,14 @@ def _declared(docs_root: Path) -> tuple[list[str], str]:
 def sources_read(docs_root: Path) -> list[SourceRead]:
     """Every declared source: whether it has a bundle, the bundle's date, its concept count and
     the latest concept's date, and why when something could not be read. Never raises."""
-    repos, _why = _declared(docs_root)
-    return _sources_of(docs_root, repos)
+    return declared_sources_read(docs_root)[0]
+
+
+def declared_sources_read(docs_root: Path) -> tuple[list[SourceRead], str]:
+    """`(sources_read(docs_root), why)` — `why` the fixed sentence when the declared sources could
+    not be read, "" otherwise, so an unreadable `sources:` is never said as none (ADR-0045)."""
+    repos, why = _declared(docs_root)
+    return _sources_of(docs_root, repos), why
 
 
 def _sources_of(docs_root: Path, repos: list[str]) -> list[SourceRead]:

@@ -3811,7 +3811,9 @@ def knowledge_bundle_line(project) -> tuple[bool, str, str]:
     if docs is None:
         return (True, NOT_APPLICABLE + "the context repository is not readable here — the "
                                        "product_link line says why", "")
-    sources = readable.sources_read(docs)
+    sources, why = readable.declared_sources_read(docs)
+    if why:
+        return True, f"{why}, so the bundles of its sources are not known", ""
     if not sources:
         return True, NOT_APPLICABLE + "the product declares no source in its `sources:`", ""
     missing = readable.lacking_concepts(sources)

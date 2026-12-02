@@ -69,7 +69,10 @@ def test_the_remedy_names_the_backfill_and_how_to_run_it():
     assert "beeverforge onboard shop --yes" in said
     assert "okf_concept_budget" in said
     assert no_concepts_said("shop", []) == ""
-    assert "acme/web" in no_concepts_said("shop", ["acme/web"])
+    one = no_concepts_said("shop", ["acme/web"])
+    assert one == f"acme/web has no concepts published: {said}"
+    two = no_concepts_said("shop", ["acme/web", "acme/api"])
+    assert two == f"acme/web, acme/api have no concepts published: {said}"
 
 
 # ── the refresh ─────────────────────────────────────────────────────────────────────────────────
@@ -323,6 +326,23 @@ def test_the_doctor_line_says_an_unreadable_bundle_manifest_as_such(tmp_path: Pa
 
     assert ok is True, message
     assert "could not be read" in message, message
+
+
+def test_the_doctor_line_says_unreadable_sources_as_such_never_as_none_declared(
+        tmp_path: Path, monkeypatch):
+    """A `.beeverforge/product.yaml` that cannot be read is said as unreadable (ADR-0045), never
+    as a product that declares no source."""
+    from beeverforge.doctor import knowledge_bundle_line
+
+    root = _docs_root(tmp_path, "acme/web")
+    (root / ".beeverforge" / "product.yaml").write_bytes(b"\xff\xfe: [not yaml")
+    project = _linked(monkeypatch, root)
+
+    ok, message, _remedy = knowledge_bundle_line(project)
+
+    assert ok is True, message
+    assert "could not be read" in message, message
+    assert "declares no source" not in message, message
 
 
 def test_diagnose_reports_the_knowledge_bundle_line():
