@@ -26,8 +26,9 @@ MUTATIONS = [
     (
         "the populated requirements branch hides its findings",
         PANEL,
-        '}).join("")+findings;',
-        '}).join("");',
+        # re-pinned by #488: the status legend now sits between the rows and the findings
+        '}).join("")+legend+findings;',
+        '}).join("")+legend;',
     ),
     (
         "finding messages reach the DOM without escaping",

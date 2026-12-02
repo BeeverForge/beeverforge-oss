@@ -83,6 +83,9 @@ _HEADING_RE = re.compile(r"^##\s+([^\n]+)", re.MULTILINE)  # stripped by the cal
 
 #: the number in `superseded-by 0007`
 _SUPERSEDED_BY_RE = re.compile(r"superseded[-\s]?by\s*:?\s*(?:REQ-)?(\d{4})", re.IGNORECASE)
+#: `superseded-by 0002 (was accepted)` — what `authoring._mark_superseded` stamps on a retired text
+#: a person had agreed (#488), so the agreement is not erased by the write that retires it.
+_WAS_ACCEPTED_RE = re.compile(r"\(\s*was\s+accepted\s*\)", re.IGNORECASE)
 
 #: `observed` is NOT a weaker `proposed`, and the difference is the whole reason it exists.
 #:
@@ -160,6 +163,11 @@ class Requirement(BaseModel):
     title: str = ""
     status: str = PROPOSED
     superseded_by: int | None = None
+    #: whether this superseded text had been AGREED when it was retired — the `(was accepted)`
+    #: suffix of its status line (#488). Never a promise of its own: `carried_agreements` credits
+    #: it to the live revision that replaced it, for what the head says beside its promise count,
+    #: and nothing else.
+    was_accepted: bool = False
     asked_by: str = ""
     date: str = ""
     supersedes: list[int] = Field(default_factory=list)
@@ -262,6 +270,39 @@ class Corpus(BaseModel):
     def promises(self) -> list[Requirement]:
         return [r for r in self.requirements if r.is_promise]
 
+    def carried_agreements(self) -> list[Requirement]:
+        """The live requirements that carry an agreement a person gave to a text they replaced
+        (#488): the end of the supersession chain from each superseded, was-accepted requirement,
+        when that end is live and not itself a promise — each counted once.
+
+        WHAT THE HEAD SAYS BESIDE ITS PROMISE COUNT, AND NOTHING ELSE. A person agreed REQ-A
+        today, a renumbered draft REQ-B superseded it, and the head read "0 counting as a promise"
+        with no word of the agreement. The credit is never added to the promises and never makes
+        the draft defendable: `promises()`, `is_promise` and every card read stay as they were
+        (ADR-0019, ADR-0047). A chain that ends at an accepted text, a dropped one, a missing one
+        or a cycle carries nothing."""
+        carried: dict[int, Requirement] = {}
+        for r in self.requirements:
+            if r.status != SUPERSEDED or not r.was_accepted:
+                continue
+            end = self._chain_end(r)
+            if end is not None and end.is_live and not end.is_promise:
+                carried[end.number] = end
+        return [carried[n] for n in sorted(carried)]
+
+    def _chain_end(self, start: Requirement) -> Requirement | None:
+        """The text at the end of `start`'s supersession chain, or None for a broken or cyclic
+        one."""
+        seen = {start.number}
+        current = start
+        while current.superseded_by is not None:
+            nxt = self.by_number(current.superseded_by)
+            if nxt is None or nxt.number in seen:
+                return None
+            seen.add(nxt.number)
+            current = nxt
+        return current
+
     def summary(self) -> str:
         """Counted so that "we have 40 requirements" cannot quietly mean "40 readings of the code
         and no decisions" — the distinction the `observed` status exists to preserve."""
@@ -301,6 +342,15 @@ def _status_of(text: str, path: str) -> tuple[str, int | None, list[Finding]]:
         level="error", code="status-unknown", path=path,
         message=f"unknown status {raw!r}; expected `proposed`, `accepted`, `dropped` or "
                 f"`superseded-by NNNN`. Treated as `proposed`.")]
+
+
+def _was_accepted(status: str, text: str) -> bool:
+    """Whether a superseded text's status line carries the `(was accepted)` stamp of a retired
+    agreement (#488)."""
+    if status != SUPERSEDED:
+        return False
+    m = _STATUS_RE.search(text)
+    return bool(m and _WAS_ACCEPTED_RE.search(m.group("value")))
 
 
 def _numbers(value: str) -> list[int]:
@@ -372,6 +422,7 @@ def parse_requirement(
     req = Requirement(
         number=number, slug=slug, path=name, title=title, status=status,
         superseded_by=superseded_by,
+        was_accepted=_was_accepted(status, text),
         asked_by=_clean(asked.group("value") if asked else ""),
         date=_clean(date.group("value") if date else ""),
         supersedes=_numbers(supersedes.group("value") if supersedes else ""),
