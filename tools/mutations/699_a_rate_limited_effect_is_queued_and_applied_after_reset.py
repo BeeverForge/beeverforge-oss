@@ -12,7 +12,8 @@ comments, the whole body, the unquoted line, the owner-only file, the unreadable
 own wait, and the copy. From the reviews of #708 at 1b19c23: what a newer move supersedes and
 what it does not (a label's removal, an assignee set that knows what it replaces), a repository
 written with capitals, a paused job's mark at its end, a promotion's refused mark, and an entry
-put back while its save failed. Each is killed by a named test.
+put back while its save failed. And, measured on this branch: an assignee set queued after
+another tracker applied the one this tracker had queued before. Each is killed by a named test.
 """
 
 TEST = "tests/test_a_rate_limited_effect_is_queued_and_applied_after_reset.py"
@@ -144,7 +145,7 @@ MUTATIONS = [
 
     ("an assignee change is applied over a person's "
      "(test_a_queued_assignee_change_is_dropped_when_a_person_changed_them_meanwhile)", DEFERRED,
-     "            if sorted(now) != sorted(before):\n",
+     "            if sorted(now) not in ours:\n",
      "            if False:\n"),
 
     ("the hourly round does not drain "
@@ -342,4 +343,23 @@ MUTATIONS = [
      "(test_a_runner_leaves_the_entries_queued_for_another_repository_of_the_tracker)", FACTORY,
      "                            scope=_tracker_scope(project), ",
      '                            scope="", '),
+
+    # -- measured on this branch: the platform's own queued claim read as a person's change --
+    ("a hand-back forgets the set this tracker queued before, which another tracker applied "
+     "(test_a_hand_back_is_applied_after_another_tracker_applied_the_jobs_queued_claim)",
+     DEFERRED,
+     '                           "queued": None if queued is None else list(queued)},\n',
+     '                           "queued": None},\n'),
+
+    ("once a set was queued before, any assignees pass for the platform's own "
+     "(test_a_hand_back_is_dropped_when_a_person_changed_the_assignees_after_that_claim)",
+     DEFERRED,
+     "            ours = [sorted(before)] + ([sorted(queued)] if queued is not None else [])\n",
+     "            ours = [sorted(before)] + ([sorted(now)] if queued is not None else [])\n"),
+
+    ("an earlier queued set that assigned nobody is not the platform's own "
+     "(test_a_queued_set_of_nobody_another_tracker_applied_is_the_platforms_own_too)",
+     DEFERRED,
+     "([sorted(queued)] if queued is not None else [])\n",
+     "([sorted(queued)] if queued else [])\n"),
 ]

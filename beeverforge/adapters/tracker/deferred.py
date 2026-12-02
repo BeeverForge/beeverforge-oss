@@ -43,7 +43,9 @@ THE RULES OF THE QUEUE
     and an assignee set that knows them are no move backwards, and no move supersedes them: a
     parked job's hand-back and the removal of its working label are queued before the park is
     recorded. An assignee set that knows the assignees it replaces is dropped when the ticket's
-    are no longer those: a person changed them meanwhile.
+    are no longer those: a person changed them meanwhile. The set this tracker had queued for
+    the ticket before counts as the platform's own: another tracker of the project may have
+    applied it since.
   - At most once: an entry is CLAIMED in the file before it is applied, and no other tracker
     applies a claimed entry; it leaves the file when its apply ends. An apply that fails on the
     rate limit goes back with the new reset; any other failure drops it, logged — a retry that
@@ -176,6 +178,9 @@ class DeferringTracker:
         self._depth = 0
         #: the assignees this tracker last set or read, per ticket: what a queued set replaces
         self._assigned: dict[str, list[str]] = {}
+        #: and the set this tracker last QUEUED per ticket and has not seen applied: another
+        #: tracker of the project may have applied it since, and the next set then replaces it
+        self._queued_set: dict[str, list[str]] = {}
         #: a change a failed save could not write is merged into the file at the next operation:
         #: `_base` is what the file held when this copy last matched it, and `_changed` the
         #: entries this copy changed in place since
@@ -263,15 +268,31 @@ class DeferringTracker:
     def set_assignees(self, ref: str, logins: list[str]) -> None:
         ticket = self.ticket(ref)
         before = self._assigned.get(ticket)
+        # WHAT THIS TRACKER QUEUED BEFORE MAY BE WHAT IT REPLACES (measured on this branch): a
+        # job's claim was queued and applied by another tracker of the project, a second lane's
+        # write or the hourly round. The job's tracker still remembered the owner, so its
+        # hand-back, limited too, found the bot, was dropped as a person's change, and the bot
+        # stayed assigned to a parked card
+        queued = self._queued_set.get(ticket)
 
         def call() -> Any:
             got = self._inner.set_assignees(ref, list(logins))
-            self._assigned[ticket] = list(logins)
+            self._wrote_assignees(ticket, logins)
             return got
 
-        self._write("assignees", ref, (),
-                    {"logins": list(logins), "before": None if before is None else list(before)},
-                    call)
+        got = self._write("assignees", ref, (),
+                          {"logins": list(logins),
+                           "before": None if before is None else list(before),
+                           "queued": None if queued is None else list(queued)},
+                          call)
+        if got is _QUEUED:
+            self._queued_set[ticket] = list(logins)
+
+    def _wrote_assignees(self, ticket: str, logins: list[str]) -> None:
+        """This tracker's own write landed: the ticket's assignees are `logins`, and no set it
+        queued before is still to come (a ticket's entries are applied in order)."""
+        self._assigned[ticket] = list(logins)
+        self._queued_set.pop(ticket, None)
 
     def assignees(self, ref: str) -> list[str]:
         got = self._inner.assignees(ref)
@@ -425,7 +446,10 @@ class DeferringTracker:
         before = entry["payload"].get("before") if entry["kind"] == "assignees" else None
         if before is not None and hasattr(self._inner, "assignees"):
             now = list(self._inner.assignees(entry["ref"]))
-            if sorted(now) != sorted(before):
+            # the platform's own earlier set, applied since by another tracker, is no person's
+            queued = entry["payload"].get("queued")
+            ours = [sorted(before)] + ([sorted(queued)] if queued is not None else [])
+            if sorted(now) not in ours:
                 return f"its assignees were changed meanwhile (now {', '.join(now) or 'nobody'})"
         return ""
 
@@ -462,7 +486,7 @@ class DeferringTracker:
         # A COMMENT IS NAMED, NEVER QUOTED (review of #708): its body is a person's words and
         # may hold a credential; the line names the kind, the entry and the length
         what = (f"a comment of {len(payload['body'])} characters" if key[0] == "comment"
-                else {k: v for k, v in payload.items() if k != "before"})
+                else {k: v for k, v in payload.items() if k not in ("before", "queued")})
         log.error("%s ticket=%s entry=%s %s (%s) — queued, to be applied after reset_at=%s",
                   tag, ref, ident, what, why[:160], reset_at)
 
@@ -474,7 +498,7 @@ class DeferringTracker:
             self._inner.comment(ref, p["body"])
         elif e["kind"] == "assignees":
             self._inner.set_assignees(ref, p["logins"])
-            self._assigned[self._ticket_of(e)] = list(p["logins"])
+            self._wrote_assignees(self._ticket_of(e), p["logins"])
         elif p["op"] == "add":
             self._inner.add_label(ref, p["label"])
         else:
