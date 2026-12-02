@@ -173,6 +173,9 @@ untouched `main`** — no ticket, no agent, **zero harness tokens**.
 Green here means: *your 47 tests passed inside the factory*. It is the first moment a client sees
 their own work succeed inside our machine, and it costs nothing.
 
+*Amended by the addendum below (2026-12-02): the proof asks the harness one one-word question,
+which is its only call to a model and costs a few tokens.*
+
 Two things the first draft under-specified:
 
 - **A tag is not an image.** `docker run` passes no `--pull`, so a proven tag can be repointed
@@ -346,3 +349,53 @@ either.
   code, and the identity's token reaches the forge and the tracker. A private package source on
   a deployment that stores no token is a question about how far a credential reaches, for
   `SECURITY.md`, and is not decided here.
+
+## Addendum (2026-12-02): the proof asks the harness one question
+
+D3 says the proof runs with "no ticket, no agent, **zero harness tokens**". Issue #740 measured
+what that leaves unproven. On a box that runs an image, `box prove` reported "the anthropic route
+is complete" and `PROVEN`, and the first job failed at once, before any work, because the harness
+in the box could not authenticate ("Unable to verify organization for the current authentication
+token"). The token was present and valid: Claude Code 2.1.326 accepted it under the same
+organisation requirement, and 2.1.309, the version in that worker image's toolbox, refused it.
+
+D3's checks could not see it. The route station reads which of the route's variables are present
+inside the box. The TLS handshake shows that the endpoint answers `curl`. `--version` runs the
+harness without its credential. None of them runs the harness with the credential, and only that
+shows whether the harness accepts it. So D3 is amended, on both box kinds:
+
+- **One question, inside the box.** After the route station, the proof asks the project's harness
+  one read-only, one-word question, through the adapter and the box the job uses
+  (`box_prove.box_probes`). The box that runs no image has been asked since 2026-09-11 (#109),
+  because its credential is a login that no variable shows. A box that runs an image is now asked
+  too, unless the route station already found the route's variables missing: that finding names
+  the cause, and there is nothing to ask with. Read-only is each adapter's `ask`: enforced on
+  Claude Code, Codex and OpenCode, and by instruction only on Kimi Code.
+- **Everything else in D3 still costs zero harness tokens.** "No ticket, no agent" stands: the
+  harness is given no work. The TLS handshake stays as the network check that costs nothing. The
+  question is the proof's only call to a model.
+- **The smallest model tier.** The question runs on the planner tier, the smaller of the two tiers
+  a deployment sets (`BEEVERFORGE_PLANNER_MODEL`); `ask` runs that tier on each of the four
+  harnesses the core ships. The core names no model of its own. Where a deployment sets no
+  planner model, Claude Code answers with its own default and the other three with the model the
+  project's tickets run.
+- **A short wall.** The harness is stopped after 120 seconds (`box_prove.ONE_WORD_SECONDS`), on
+  both box kinds and through any harness that runs its command in the box. Until this addendum the
+  question had the wall of a coding pass, four hours.
+- **Its cost is recorded as spend**, under the role `prove`, where every other agent call is
+  recorded (`observability.job_record.record_one_pass`).
+- **Only a refused credential fails the proof.** An authentication failure fails it, with the
+  harness's own words and a remedy for the box it is: the sign-in on the machine where the box
+  runs no image, the credential and the harness version where it runs one. A rate limit, a vendor
+  or network failure, and a harness that does not answer within the wall are advisory: the finding
+  is recorded and the proof stands.
+
+A proof is not taken per ticket. It is taken by `beeverforge box prove` and the `box_prove`
+action, by onboarding, and by the worker once for each expired proof that holds a pickup
+(`BEEVERFORGE_BOX_REPROVE`). That is how often the question is paid for.
+
+`beeverforge box answer` (#129) stays a separate command. It asks with the model the tickets run
+and reads a computed answer back, once after an install or an upgrade.
+
+Not decided here: a setting that pins or upgrades the harness version separately from the worker
+image, which #740 also asked for.
