@@ -133,8 +133,7 @@ def test_the_conversation_keeps_its_emphasis_and_the_catalog_has_none():
         project=type("P", (), {"language": "pt-BR"})())
 
 
-def test_the_acceptance_says_the_same_summary_as_the_conversation(origin, monkeypatch,  # noqa: F811
-                                                                   worker):
+def test_the_acceptance_says_the_same_summary_as_the_conversation(request, monkeypatch, worker):
     """REVIEW OF PR #867 (#487): the panel's rows are the worker's, and they carried no front, no
     cause and no waiting mark — so the panel fell back to the old sentences while the conversation
     said one summary. The rows here are the breakdown activity's own, over one front refused and
@@ -157,7 +156,7 @@ def test_the_acceptance_says_the_same_summary_as_the_conversation(origin, monkey
         WriteResult(ok=True, ref="books#41", front=history, waiting_on=storage, waiting_at=1)])
     worker[:] = asyncio.run(activities.product_role_break_down(
         ProductBreakdownInput(project="books", number=AUTHORED, actor=ADMIN)))
-    mod, _h, _t = _module(origin, monkeypatch)
+    mod, _h, _t = _module(request.getfixturevalue("origin"), monkeypatch)
     _through_the_catalog(mod, monkeypatch)
 
     out = asyncio.run(catalog._product_accept(project="books", number=str(AUTHORED),
