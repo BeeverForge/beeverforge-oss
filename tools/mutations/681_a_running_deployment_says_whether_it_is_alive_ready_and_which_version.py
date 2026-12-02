@@ -188,8 +188,8 @@ MUTATIONS = [
      "    _health = await health.listen()  # noqa: F841 — held: it serves for as long as the worker"
      " runs\n", ""),
     ("the worker opens its listener before its boot's own steps", WORKER,
-     "    load_dotenv()  # bot credentials + Claude token for the activities\n",
-     "    load_dotenv()  # bot credentials + Claude token for the activities\n"
+     '    load_dotenv(Path.cwd() / ".env")  # bot credentials + Claude token for the activities\n',
+     '    load_dotenv(Path.cwd() / ".env")  # bot credentials + Claude token for the activities\n'
      "    from beeverforge.observability import health as _early\n"
      "    _first = await _early.listen()  # noqa: F841\n"),
     ("the worker answers every interface unless told otherwise", HEALTH,

@@ -549,13 +549,12 @@ ask for a variable that is already set.
 
 Secrets and deployment coordinates. The ones you will actually set:
 
-**Two files, in precedence order.** The command line's own environment load and `serve` read the
-`.env` in the working directory, and then `~/.beeverforge/env`, which fills in only what is still
-unset. Those two loads read only the working directory's own `.env`: never one in a directory above
-it, and never one above the installed package, so a clone inside a larger workspace does not pick
-up another project's `.env` through them. Not yet the Temporal entry points: `beeverforge worker`,
-the starter and the schedule still search for a `.env` upwards from the package and fill in what is
-still unset, until a follow-up fixes them.
+**Two files, in precedence order.** The command line's own environment load, `serve`,
+`beeverforge worker`, the starter and the schedule read the `.env` in the working directory, and
+then `~/.beeverforge/env`, which fills in only what is still unset. Each reads only the working
+directory's own `.env`: never one in a directory above it, and never one above the installed
+package, so a clone inside a larger workspace does not pick up another project's `.env` through
+them.
 
 **An OpenFactory 0.7 deployment's `OPENFACTORY_*` variables are read until BeeverForge 1.1.** Each
 process reads an `OPENFACTORY_<NAME>` as `BEEVERFORGE_<NAME>` when that name is unset, after loading
