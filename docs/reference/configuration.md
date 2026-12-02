@@ -541,6 +541,11 @@ ask for a variable that is already set.
 
 Secrets and deployment coordinates. The ones you will actually set:
 
+**Two files, in precedence order.** The command line and `serve` read the `.env` in the working
+directory, and then `~/.beeverforge/env`, which fills in only what is still unset. Only the working
+directory's own `.env` is read: never one in a directory above it, and never one above the
+installed package, so a clone inside a larger workspace does not pick up another project's `.env`.
+
 **An OpenFactory 0.7 deployment's `OPENFACTORY_*` variables are read until BeeverForge 1.1.** Each
 process reads an `OPENFACTORY_<NAME>` as `BEEVERFORGE_<NAME>` when that name is unset, after loading
 `.env` and `~/.beeverforge/env`, and removes the old name from its environment, so no box receives
