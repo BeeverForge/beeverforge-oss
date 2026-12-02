@@ -1637,9 +1637,14 @@ def not_started(project, why: str) -> dict:
 
 def sentence(document: dict) -> str:
     """What one onboarding came to, in the sentence a person reads first."""
+    from beeverforge.actions.base import STEP_FAILED
+
     repos = document.get("repos") or []
     context = document.get("context")
-    failed = [r["repo"] for r in repos if not r["ok"]]
+    # A PREVIEW THAT DID NOT OPEN DID NOT FINISH, though its repository is onboarded: asked for
+    # and not there, it is not "already as an onboarding leaves it"
+    failed = [r["repo"] for r in repos if not r["ok"] or any(
+        s["step"] == PREVIEW and s["state"] == STEP_FAILED for s in r.get("steps") or [])]
     if context is not None and not context["ok"]:
         failed.append(context["docs_repo"] or "the context repository")
     said = (f"onboarded {len(repos)} repositor{'y' if len(repos) == 1 else 'ies'} of "
