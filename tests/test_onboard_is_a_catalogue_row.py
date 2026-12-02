@@ -177,6 +177,27 @@ async def test_each_repository_s_progress_is_journaled_as_events(demo):
     assert {e["ticket_id"] for e in _journal()} == {ob.ONBOARDING}
 
 
+def test_the_journal_is_served_where_the_row_says_it_is(demo, monkeypatch):
+    """The row's answer, both documents and the journal's own id name one address: the events
+    route of the project, under `onboard`. Asked of the route itself, not of the file behind it."""
+    monkeypatch.delenv("BEEVERFORGE_PANEL_TOKEN", raising=False)
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api.app import app
+
+    with _in_the_shell():
+        out = asyncio.run(actions.perform("onboard", by=_shell(), project="demo",
+                                          skip_context=True))
+    assert out.ok, out.message
+    # the address as the two documents write it, not composed from the module's own constant
+    r = TestClient(app).get("/api/jobs/demo/onboard/events")
+
+    assert r.status_code == 200, r.text
+    served = [(e["data"].get("repo"), e["data"].get("step")) for e in r.json()
+              if e["data"].get("step")]
+    assert served == [("acme/demo", s) for s in STEPS], r.json()
+
+
 async def test_running_it_twice_changes_nothing_the_second_time_and_says_so(demo):
     with _in_the_shell():
         first = await actions.perform("onboard", by=_shell(), project="demo", sources="acme/web")

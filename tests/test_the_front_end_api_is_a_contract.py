@@ -12,7 +12,9 @@ or the streams.
   - every address the default front end calls is a route of the contract;
   - the three ways to present a credential, and the 401 and 403 the table promises, are exercised
     without the page;
-  - the streams' frames and endings are the ones the code sends.
+  - the streams' frames and endings are the ones the code sends;
+  - the two rows that make a registered project runnable, `box_prove` and `onboard`, are rows
+    of its table, each taking what the catalogue says it takes (#237).
 """
 
 from __future__ import annotations
@@ -148,6 +150,47 @@ def test_a_credential_outside_its_area_is_the_403_the_contract_names(gated):
     assert floor.status_code == 403
     assert floor.json()["detail"].startswith("this credential is scoped to product"), floor.json()
     assert whoami.status_code == 200, "whoami is every credential's"
+
+
+# ── the rows that make a registered project runnable (#237) ─────────────────────────────────────
+
+def _runnable_rows() -> dict[str, tuple[list[str], list[str]]]:
+    """`name → (required, optional)` as the contract's table states them: a parameter written in
+    `[brackets]` is optional."""
+    table = _contract_text().split("<!-- runnable:start -->")[1].split("<!-- runnable:end -->")[0]
+    rows = {}
+    for line in table.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) == 3 and cells[0].startswith("`"):
+            takes = [p.strip() for p in cells[1].split(",") if p.strip()]
+            rows[cells[0].strip("`")] = (
+                [p.strip("`") for p in takes if not p.startswith("[")],
+                [p.strip("[]`") for p in takes if p.startswith("[")])
+    return rows
+
+
+def test_the_contract_lists_the_two_rows_that_make_a_project_runnable_and_what_they_take(
+        monkeypatch):
+    """A front end that registered a project proves its box and onboards it through two rows. The
+    contract's table says what each takes, the optional ones in brackets, and that is held to the
+    catalogue AND to `GET /api/v1/actions`, the listing a screen of one's own reads — so the
+    document, the catalogue and the route cannot say three different things. Both rows are the
+    floor's, for an admin, and neither changes the installation."""
+    monkeypatch.delenv("BEEVERFORGE_PANEL_TOKEN", raising=False)
+    from beeverforge import actions
+    from beeverforge.api.app import app
+
+    rows = _runnable_rows()
+    assert sorted(rows) == ["box_prove", "onboard"], sorted(rows)
+
+    listed = {row["name"]: row for row in TestClient(app).get("/api/v1/actions").json()}
+    for name, (required, optional) in rows.items():
+        spec = actions.CATALOG[name]
+        assert (required, optional) == (list(spec.required), list(spec.optional)), (
+            name, required, optional, spec.required, spec.optional)
+        assert (listed[name]["required"], listed[name]["optional"]) == (required, optional), name
+        assert listed[name]["available"] is True and listed[name]["needs_admin"] is True, name
+        assert spec.scope == actions.FLOOR and not spec.installation, name
 
 
 # ── the streams ─────────────────────────────────────────────────────────────────────────────────
