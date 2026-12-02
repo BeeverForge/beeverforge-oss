@@ -13,11 +13,15 @@ The claims, each with its rows:
   3. a refused or failed `ls-files` never falls back to walking the tree, and a refused `--ref`
      is never "not in" the repository nor cut before its remedy;
   4. a git that does not answer in a repository is said with a remedy where a stamp or the
-     preview's default branch reads it, and a refused sparse sync is logged with its cause.
+     preview's default branch reads it, and a refused sparse sync is logged with its cause;
+  5. a branch with no commit yet (a fresh `git init`) is an empty answer with no warning, and only
+     that: another failure there, a HEAD that resolves, or a probe git could not make is still
+     said; the product loader says why when git cannot be started.
 """
 
 TEST = "tests/test_a_refused_git_read_says_its_cause_and_remedy.py"
 OWNER = "beeverforge/gitowner.py"
+UNBORN = "tests/test_a_repository_with_no_commits_yet_is_read_in_silence.py"
 
 
 def _refused(name: str) -> str:
@@ -26,6 +30,11 @@ def _refused(name: str) -> str:
 
 def _failed(name: str) -> str:
     return f"{TEST}::test_a_failed_read_inside_a_repository_says_gits_words_and_a_remedy[{name}]"
+
+
+def _unborn_guard(shape: str) -> str:
+    return (f"{UNBORN}::test_a_failed_head_read_where_the_branch_is_not_unborn_is_still_said"
+            f"[{shape}]")
 
 
 def _hung(name: str) -> str:
@@ -193,4 +202,33 @@ MUTATIONS = [
      "    return slice(None) if isinstance(exc, gitowner.Refused) else _GITS_TAIL",
      "    return _GITS_TAIL",
      f"{TEST}::test_a_refused_sparse_sync_is_logged_with_its_cause"),
+    # 5. a branch with no commit yet is read in silence, and only that; the loader says no git
+    ("a repository with no commits yet is warned to mend what git names", OWNER,
+     "    if _no_commits_yet(path, said or \"\"):\n        return \"\"\n",
+     "",
+     f"{UNBORN}::test_a_repository_with_no_commits_yet_is_an_empty_answer_with_no_warning"),
+    ("any failure in a repository with no commits yet is silent, whatever git said", OWNER,
+     "    if not any(words in said for words in _UNBORN_WORDS):\n        return False\n",
+     "",
+     f"{UNBORN}::test_a_head_read_that_fails_otherwise_in_a_repository_with_no_commits_is_still_"
+     "said"),
+    ("a HEAD that resolves is taken for a branch with no commits", OWNER,
+     "    return probe.returncode == 1\n",
+     "    return probe.returncode in (0, 1)\n",
+     _unborn_guard("with_commits")),
+    ("a probe git could not make is taken for a branch with no commits", OWNER,
+     "    return probe.returncode == 1\n",
+     "    return probe.returncode != 0\n",
+     _unborn_guard("the_probe_fails_too")),
+    ("the loader's HEAD read is silent when git cannot be started",
+     "beeverforge/product/loader.py",
+     '["rev-parse", "HEAD"], timeout=15, unstarted=True)',
+     '["rev-parse", "HEAD"], timeout=15, unstarted=False)',
+     f"{UNBORN}::test_the_loader_says_why_when_git_cannot_be_started"),
+    ("a git that cannot be started is said with no remedy", OWNER,
+     '    return (f"git could not be started ({exc}) — install git on this machine, '
+     'or put it on "\n'
+     '            f"the PATH of the process that reads the repository")',
+     '    return f"git could not be started ({exc})"',
+     f"{UNBORN}::test_the_loader_says_why_when_git_cannot_be_started"),
 ]

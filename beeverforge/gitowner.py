@@ -41,6 +41,8 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import unquote
 
+from beeverforge import gitpin
+
 #: How long the one attempt to enter a directory as the owner may take.
 _ENTER_TIMEOUT = 60
 #: The most of a `.git` file that is read: it is one line naming a path.
@@ -246,34 +248,65 @@ def run_git(path: object, args: Sequence[str], *, options: Sequence[str] = (), t
 
 
 def read_as_owner(path: object, args: Sequence[str], *, options: Sequence[str] = (),
-                  timeout: float) -> tuple[str, str]:
+                  timeout: float, unstarted: bool = False) -> tuple[str, str]:
     """`(what git printed, why it is empty)` for a read whose empty answer is survivable: a stamp,
     a date, a set. `why` is the refusal, or git's failure inside a repository with a remedy, and
-    `""` where nothing was to be said: the read answered, `path` is no repository, or git is not
-    installed (#733). A git that did not answer in a repository is said too."""
+    `""` where nothing was to be said: the read answered, `path` is no repository, its branch has
+    no commit yet, or git is not installed (#733). A git that did not answer in a repository is
+    said too, and with `unstarted` so is a git that could not be started at all."""
     try:
         done = run_git(path, args, options=options, timeout=timeout)
     except Refused as exc:
         return "", str(exc)
     except subprocess.TimeoutExpired:
         return "", timed_out(path, args, timeout)
-    except (OSError, subprocess.SubprocessError):
-        return "", ""
+    except (OSError, subprocess.SubprocessError) as exc:
+        return "", (not_started(exc) if unstarted else "")
     if done.returncode == 0:
         return done.stdout or "", ""
     return "", failed_read(path, args, done)
 
 
+def not_started(exc: BaseException) -> str:
+    """Why a git that could not be started answered nothing, with the remedy (#733)."""
+    return (f"git could not be started ({exc}) — install git on this machine, or put it on "
+            f"the PATH of the process that reads the repository")
+
+
 def failed_read(path: object, args: Sequence[str], done: subprocess.CompletedProcess) -> str:
     """Why a git that failed in the repository at `path` answered nothing, in git's own words and
-    with the remedy; `""` when `path` is no repository, where an empty answer is the truth."""
+    with the remedy; `""` when `path` is no repository, or its branch has no commit yet: there
+    an empty answer is the truth."""
     if not is_repository(path):
         return ""
     said = done.stderr.decode(errors="replace") if isinstance(done.stderr, bytes) else done.stderr
+    if _no_commits_yet(path, said or ""):
+        return ""
     words = " ".join((said or "").split()) or f"it exited {done.returncode} and said nothing"
     return (f"git could not read {path} (`git {shlex.join(args)}` exited {done.returncode}: "
             f"{words}) — mend what git names, as the repository's owner (`git -C "
             f"{shlex.quote(str(path))} status` shows it)")
+
+
+#: What git says when a read names HEAD on a branch with no commit yet (#733): `rev-parse HEAD`,
+#: `log -1` and their kin. Words alone never decide it; `_no_commits_yet` asks git too.
+_UNBORN_WORDS = ("does not have any commits yet", "unknown revision",
+                 "ambiguous argument 'HEAD'")
+
+
+def _no_commits_yet(path: object, said: str) -> bool:
+    """Whether a read failed only because the branch HEAD names has no commit yet, as after a
+    fresh `git init` (#733): git said so in its words, and HEAD resolves to nothing (`rev-parse
+    --verify -q HEAD` exits 1, which only a branch with no commit makes it do: a detached HEAD
+    names its object itself). A HEAD that resolves, or a probe that fails otherwise, is a fault."""
+    if not any(words in said for words in _UNBORN_WORDS):
+        return False
+    try:
+        probe = run_git(path, ["rev-parse", "--verify", "-q", "HEAD"], options=gitpin.HOOKLESS,
+                        timeout=10)
+    except (Refused, OSError, subprocess.SubprocessError):
+        return False
+    return probe.returncode == 1
 
 
 def timed_out(path: object, args: Sequence[str], timeout: float) -> str:

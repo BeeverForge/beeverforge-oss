@@ -100,8 +100,9 @@ MUTATIONS = [
      f'head, unread = {READ_AS_ROOT}checkout, ["rev-parse", "HEAD"], timeout=30)',
      _as_root("map_size")),
     ("the corpus's HEAD is read as root", "beeverforge/product/loader.py",
-     'head, unread = gitowner.read_as_owner(path, ["rev-parse", "HEAD"], timeout=15)',
-     f'head, unread = {READ_AS_ROOT}path, ["rev-parse", "HEAD"], timeout=15)',
+     # RE-PINNED 2026-12-02 (#733): the call now ends `unstarted=True)`, taken by `**k`
+     'head, unread = gitowner.read_as_owner(path, ["rev-parse", "HEAD"], timeout=15,',
+     f'head, unread = {READ_AS_ROOT}path, ["rev-parse", "HEAD"], timeout=15,',
      _as_root("loader_head")),
     ("a document's date is read as root", "beeverforge/product/documents/record.py",
      "    said, unread = gitowner.read_as_owner(root, [",

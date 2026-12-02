@@ -242,10 +242,10 @@ def _head(path) -> str:
     """The commit the checkout is on, read as its owner (#733). No HEAD is survivable; a silent
     one is not: the HEAD is what staleness is judged against, and without it the corpus looks
     permanently fresh, which reads as "everything is fine" forever. So a refusal, and a read git
-    fails in a repository, are said with the remedy."""
+    fails in a repository, are said with the remedy, and so is a git that cannot be started."""
     from beeverforge import gitowner
 
-    head, unread = gitowner.read_as_owner(path, ["rev-parse", "HEAD"], timeout=15)
+    head, unread = gitowner.read_as_owner(path, ["rev-parse", "HEAD"], timeout=15, unstarted=True)
     if unread:
         log.warning("could not read HEAD of %s — the corpus cannot be checked for staleness: %s",
                     path, unread)
