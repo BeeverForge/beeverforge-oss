@@ -754,6 +754,105 @@ def test_a_diff_that_holds_a_terminal_escape_sequence_is_read_as_it_is(runner, g
     assert f"\n+validate {ESCAPE}\n" in _diff(runner)
 
 
+# ── a large pull request: every file named, and the cut said (#891) ─────────────────────────────
+
+#: What the review reads of a diff, and the size of the diff of the version pull request of 0.3.0
+#: (#888 at 3bae052, measured with the review's own command), which the old bound of 80,000 bytes
+#: cut at `changes/`.
+DIFF_BOUND = 150_000
+VERSION_PULL_REQUEST = 124_646
+
+
+def _files(runner: Runner) -> list[str]:
+    return (runner.work / "context" / "pr-files.txt").read_text(encoding="utf-8").splitlines()
+
+
+def test_every_file_a_pull_request_changes_is_listed_with_its_status_and_lines(runner, git_bed):
+    """The review of #888 could not say that nothing else changed: the files after the cut were
+    named nowhere. The list is made with the comparison the diff is made with."""
+    source = _the_checkout(git_bed, runner, "large")
+
+    ran = _collect_the_diff(runner, base=_git(source, "rev-parse", "main"),
+                            head=_git(source, "rev-parse", "large"))
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    listed = _files(runner)
+    rows = [row for row in listed if row.startswith("A\t")]
+    assert len(rows) == MANY
+    assert "A\t+1 -0\tchanged-000" in listed and "A\t+1 -0\tchanged-300" in listed
+    assert not [row for row in listed if "base-only" in row]
+
+
+def test_the_list_is_made_under_the_protections_of_the_diff(runner, git_bed):
+    """`* -diff` in the pull request's own `.gitattributes` would make its text a binary file
+    with no lines (`- -`), and the list would hide what the diff shows (#882)."""
+    source = _the_checkout(git_bed, runner, "hides")
+
+    ran = _collect_the_diff(runner, base=_git(source, "rev-parse", "main"),
+                            head=_git(source, "rev-parse", "hides"))
+
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    readme = [row for row in _files(runner) if row.endswith("\tREADME.md")]
+    assert len(readme) == 1 and readme[0].startswith("M\t+") and "+- " not in readme[0]
+    assert any(row.endswith("\t.gitattributes") and row.startswith("A\t") for row in _files(runner))
+
+
+def _context(runner: Runner, files: dict[str, str]) -> str:
+    """What `append_context` gives Opus from `files`, run as the review step defines it."""
+    script = _step("review", "Review with Opus")
+    start = script.index("append_context() {")
+    function = script[start:script.index("\n}\n", start) + 3]
+    context = runner.work / "context"
+    context.mkdir(exist_ok=True)
+    for name, text in files.items():
+        (context / name).write_text(text, encoding="utf-8")
+    ran = runner.run(function + "append_context\n")
+    assert ran.returncode == 0, ran.stderr
+    return ran.stdout
+
+
+def _a_diff(files: int, size: int) -> str:
+    """`files` sections of `size` bytes each, as git writes them."""
+    head = "diff --git a/f{n:04} b/f{n:04}\n--- a/f{n:04}\n+++ b/f{n:04}\n@@ -1 +1 @@\n"
+    return "".join(head.format(n=n) + "+" + "x" * (size - len(head.format(n=n)) - 2) + "\n"
+                   for n in range(files))
+
+
+def test_a_diff_the_size_of_a_version_pull_request_is_read_whole(runner):
+    diff = _a_diff(111, VERSION_PULL_REQUEST // 111)
+    shown = _context(runner, {"pr.json": "{}", "pr-files.txt": "M\t+1 -1\tf0000\n",
+                              "pr.diff": diff})
+    assert diff in shown
+    assert "truncated" not in shown.lower()
+
+
+def test_a_diff_over_its_bound_says_how_many_of_its_files_it_shows(runner):
+    diff = _a_diff(400, 1000)
+    shown = _context(runner, {"pr.json": "{}", "pr-files.txt": "M\t+1 -1\tf0000\n",
+                              "pr.diff": diff})
+    assert diff[:DIFF_BOUND] in shown and diff[:DIFF_BOUND + 1] not in shown
+    seen = diff[:DIFF_BOUND].count("diff --git ")
+    assert (f"[Diff truncated: {seen} of its 400 files are shown, in full or in part. "
+            "context/pr-files.txt names every file.]") in shown
+
+
+def test_the_list_comes_before_the_diff_and_is_never_cut(runner):
+    """A list of 3,000 files is about 100 KB, more than any other context file may hold: it is
+    given whole. The paths of a pull request too large for the review stop it earlier, at the
+    tracked-file index."""
+    listed = "".join(f"M\t+1 -1\tsrc/module_{n:04}.py\n" for n in range(3000))
+    shown = _context(runner, {"pr.json": "{}", "pr-files.txt": listed,
+                              "pr.diff": _a_diff(2, 500)})
+    assert listed in shown
+    assert shown.index("--- context/pr-files.txt ---") < shown.index("--- context/pr.diff ---")
+
+
+def test_the_review_is_told_what_the_list_is_for():
+    script = _step("review", "Review with Opus")
+    assert "context/pr-files.txt names every file the pull request changes" in script
+    assert "say which changed files you could not read" in script
+
+
 def test_nothing_the_runners_git_is_set_up_to_run_or_colour_reaches_the_diff(runner, git_bed):
     """NOTHING IS EXECUTED TO MAKE THE DIFF. A pull request cannot configure git, but the diff
     does not lean on that: with an external diff program, a textconv filter for every file and
