@@ -924,6 +924,25 @@ def test_a_map_that_is_not_there_is_said_never_drawn_empty(answer, failed, said)
     assert escape(said) in drawn and "Components" not in drawn
 
 
+def test_the_system_tab_says_what_the_role_can_read_with_dates_or_none():
+    """#493 — the documents, the knowledge bundle and the concepts the product role can read, each
+    with its date or "none", above a map that is not published yet."""
+    from tests.test_the_panel_is_a_chat import _run
+
+    readable = {"documents": {"count": 2, "at": "2026-11-30"},
+                "bundle": {"at": None, "missing": ["acme/web"]},
+                "concepts": {"count": 0, "at": None}}
+    state = (f"let _prod={{project:'quayside',status:{{data:{{readable:{json.dumps(readable)}}}}}}};"
+             f"_pv.system={json.dumps({'state': 'not-published', 'why': 'not yet'})};"
+             f"_pv.systemMsg='';")
+    drawn = _run("nodes['#pvSystem']=node();pvSystemPaint();return nodes['#pvSystem'].innerHTML",
+                 pathname="/product/quayside", board=state)
+
+    assert "What the role can read" in drawn
+    assert "2026-11-30" in drawn and "none" in drawn and "acme/web" in drawn
+    assert "not yet" in drawn
+
+
 def test_opening_the_system_tab_reads_the_map_and_nothing_reads_it_on_a_clock():
     from tests.test_the_panel_is_a_chat import _function, _run
 

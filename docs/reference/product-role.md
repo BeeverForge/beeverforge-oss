@@ -198,7 +198,12 @@ like the schedule's. `product_status` answers `knowledge`: when the index was la
 (`refreshed_at`), how the last pass ended (`outcome`: `refreshed`, `degraded`, `failed` or
 `no-context`) and whether the schedule or a person ran it (`by`), what it brought the index up to
 (`sources`), each thing it did not bring up, in a sentence (`degraded`), and since when a pass is
-running (`running_since`); a pass whose worker stopped is said to have never finished. The records are derived: they live under the product's
+running (`running_since`); a pass whose worker stopped is said to have never finished. It answers
+`readable` too (#493): what the role can read — `documents` (`count`, and `at`, the index's
+`checked_at`), `bundle` (`at`, the latest bundle's `generated_at`; `missing`, the declared sources
+with no bundle; `why`, what could not be read) and `concepts` (`count`, and `at`, the latest
+concept's `generated_at`), each `at` null when there is none, plus `sources`, one entry per
+declared source. The product page's System tab shows the three, with their dates or "none". The records are derived: they live under the product's
 state directory and are rebuilt from the repository when deleted. A file that **cannot** be
 read — a protected PDF, a format nothing reads, a file over the size limit, a link out of the
 repository — is recorded with why, listed under *Documents* on the product page, and named in

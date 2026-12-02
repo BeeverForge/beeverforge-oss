@@ -273,7 +273,12 @@ def _queued(tmp_path, monkeypatch):
     bundle the refresh calls "unchanged", and one request about its repository queued. Returns
     the activity module, its input, the inbox and the context repository."""
     from beeverforge.runtime.temporal.io import KnowledgeRefreshInput
-    from tests.test_knowledge_pipeline import _client_repo, _context_repo, _patch_activity
+    from tests.test_knowledge_pipeline import (
+        _client_repo,
+        _context_repo,
+        _patch_activity,
+        _word,
+    )
     from tests.test_the_merge_re_authors_what_it_invalidated import _seed_concepts
 
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
@@ -281,7 +286,7 @@ def _queued(tmp_path, monkeypatch):
     context = _context_repo(tmp_path, with_docs=True)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     inp = KnowledgeRefreshInput(project="p", issue="1")
-    assert acts._do_refresh_knowledge(inp) == "published"
+    assert _word(acts._do_refresh_knowledge(inp)) == "published"
     _seed_concepts(context, work, tmp_path)
     acts._do_refresh_knowledge(inp)
     assert acts._do_refresh_knowledge(inp) == "unchanged"

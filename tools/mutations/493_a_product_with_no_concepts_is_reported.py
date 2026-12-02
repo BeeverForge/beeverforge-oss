@@ -1,0 +1,79 @@
+"""#493 — a product with no concepts is reported by the refresh, doctor and the product page.
+
+A product onboarded after its code existed sat with no knowledge bundle or concepts while the
+scheduled refresh ran every six hours and said nothing: concepts come only from the onboarding
+backfill (`onboard_product_context`), which the refresh does not run. Each row below puts one
+silence back, and each is pinned to the single test that holds it, because the other tests of its
+file would go red too (or stay green over a different claim):
+
+  - R1, R2: the map refresh and the asked product refresh say nothing of a source with no concepts.
+  - D1, D2, D3: doctor's line is never red, `diagnose` drops it, `probes_for` never wires it.
+  - S1: `product_status` stops answering what the role can read.
+  - B1: the remedy stops naming the backfill.
+  - U1: an unreadable bundle manifest is said as "none", with no why.
+  - P1: the product page's System tab drops what the role can read.
+"""
+
+TEST = "tests/test_a_product_with_no_concepts_is_reported.py"
+
+NEW = "tests/test_a_product_with_no_concepts_is_reported.py"
+ASKED = "tests/test_a_product_refreshes_its_knowledge_now.py"
+PAGE = "tests/test_the_system_layer_is_read_through_the_api.py"
+
+ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+DOCTOR = "beeverforge/doctor.py"
+CATALOG = "beeverforge/actions/catalog.py"
+READABLE = "beeverforge/product/readable.py"
+PANEL = "beeverforge/api/panel.html"
+
+MUTATIONS = [
+    ("R1: the map refresh says nothing of a source whose bundle holds no concept", ACTIVITIES,
+     '    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE) or okf.read_concepts(dest):\n'
+     '        return word\n',
+     '    if True:\n        return word\n',
+     f"{NEW}::test_a_refresh_of_a_product_with_no_concepts_says_so_and_names_the_backfill"),
+
+    ("R2: the asked product refresh says nothing of the declared sources with no concepts",
+     ACTIVITIES,
+     '    if not missing:\n        return ""\n'
+     '    sentence = readable.no_concepts_said(project.name, missing)\n',
+     '    if True:\n        return ""\n'
+     '    sentence = readable.no_concepts_said(project.name, missing)\n',
+     f"{ASKED}::test_an_asked_refresh_names_the_sources_with_no_concepts"),
+
+    ("D1: doctor's knowledge_bundle line is never red for a source with no bundle", DOCTOR,
+     '    if missing:\n        verb = "has" if len(missing) == 1 else "have"\n',
+     '    if False:\n        verb = "has" if len(missing) == 1 else "have"\n',
+     f"{NEW}::test_the_doctor_line_is_red_for_a_source_with_no_bundle_and_names_the_backfill"),
+
+    ("D2: `diagnose` drops the knowledge_bundle line", DOCTOR,
+     "    line = probes.knowledge_bundle\n    if line is None:\n        return []\n",
+     "    line = probes.knowledge_bundle\n    if True:\n        return []\n",
+     f"{NEW}::test_diagnose_reports_the_knowledge_bundle_line"),
+
+    ("D3: `probes_for` never wires the knowledge_bundle line for a product", DOCTOR,
+     "    if not _a_product(project):\n        return None\n"
+     "    return lambda: knowledge_bundle_line(project)\n",
+     "    return None\n",
+     f"{NEW}::test_probes_for_wires_the_knowledge_bundle_line_only_for_a_product"),
+
+    ("S1: `product_status` stops answering what the role can read", CATALOG,
+     "                readable=can_read,\n",
+     "",
+     f"{NEW}::test_product_status_answers_what_the_role_can_read"),
+
+    ("B1: the remedy stops naming the onboarding backfill", READABLE,
+     'concepts come only from the onboarding backfill (`onboard_product_context`), which "',
+     'concepts come only from the onboarding backfill, which "',
+     f"{NEW}::test_the_remedy_names_the_backfill_and_how_to_run_it"),
+
+    ("U1: an unreadable bundle manifest is said as none, its why dropped", READABLE,
+     '        out["why"] = str(exc) or type(exc).__name__\n',
+     '        out["why"] = ""\n',
+     f"{NEW}::test_an_unreadable_bundle_manifest_is_said_with_why_never_none"),
+
+    ("P1: the System tab drops what the role can read above a map not published", PANEL,
+     '    el.innerHTML=readable+`<div class="empty" style="padding:18px">',
+     '    el.innerHTML=`<div class="empty" style="padding:18px">',
+     f"{PAGE}::test_the_system_tab_says_what_the_role_can_read_with_dates_or_none"),
+]

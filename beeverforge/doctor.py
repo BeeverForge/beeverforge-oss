@@ -434,6 +434,11 @@ class Probes:
     #: variable THIS product names for its role's token and whether it holds one, never its value.
     #: None = a project with no product module, or an older Probes; the check is skipped.
     knowledge_source: Callable[[], tuple[bool, str, str]] | None = None
+    #: `(ok, message, remedy)`: whether every source the product declares has a knowledge bundle
+    #: with concepts the product role can read, each named with its bundle's date and concept count
+    #: — and, red, the onboarding backfill that makes them (#493): the scheduled refresh never does.
+    #: None = a project with no product module, or an older Probes; the check is skipped.
+    knowledge_bundle: Callable[[], tuple[bool, str, str]] | None = None
     #: What the project's OWN CI runs, as `{key: (command, "path:line")}` — or None when this
     #: deployment cannot look (no checkout, no reader). #176.
     #:
@@ -586,7 +591,8 @@ class Probes:
 #: the product's reading and search — is asked as for any project.
 NEEDS_THE_CODE = frozenset({"manifest", "guidelines", "quality_floor", "ci_declared", "box_proof",
                             "api_budget", "box_identity", "board_columns", "board_stages",
-                            "board_intake", "merge_gates", "post_merge", "documents"})
+                            "board_intake", "merge_gates", "post_merge", "documents",
+                            "knowledge_bundle"})
 
 
 #: The remedy every check inherits when it could not run because the manifest is not written yet.
@@ -704,6 +710,7 @@ def diagnose(probes: Probes) -> Report:
         *([_guarded("knowledge_source",
                     lambda: Finding("knowledge_source", *probes.knowledge_source()))]
           if probes.knowledge_source else []),
+        *_knowledge_bundle_findings(probes),
     ])
     if probes.preview:
         findings.extend(_preview_findings(probes))
@@ -720,6 +727,14 @@ def diagnose(probes: Probes) -> Report:
         findings.insert(0, Finding("code", False, said,
                                    f"beeverforge product first-source {name} <repository>"))
     return Report(findings)
+
+
+def _knowledge_bundle_findings(probes: Probes) -> list[Finding]:
+    """The `knowledge_bundle` line (#493), or none for a project with no product module."""
+    line = probes.knowledge_bundle
+    if line is None:
+        return []
+    return [_guarded("knowledge_bundle", lambda: Finding("knowledge_bundle", *line()))]
 
 
 def _documents(p: Probes) -> Finding:
@@ -3603,6 +3618,8 @@ def probes_for(project) -> Probes:
         knowledge_source=((lambda: knowledge_source_line(project))
                           if getattr(project, "product", None) and _knowledge_switched_on()
                           else None),
+        # ONLY FOR A PRODUCT: a project with no product role has no bundle the role could read
+        knowledge_bundle=_knowledge_bundle_probe(project),
         # THE SAME READER THE POLLER USES. `_box_gate` above already asks `default_sandbox()` for
         # its question; a second way of deciding which box this is would be a second answer.
         sandbox=_sandbox,
@@ -3740,6 +3757,59 @@ def _knowledge_switched_on() -> bool:
 
 #: How long the doctor waits for the knowledge service's health check.
 KNOWLEDGE_HEALTH_SECONDS = 5.0
+
+
+def _a_product(project) -> bool:
+    """Whether `project` has an enabled `product:` section."""
+    cfg = getattr(project, "product", None)
+    return cfg is not None and getattr(cfg, "enabled", True)
+
+
+def _knowledge_bundle_probe(project) -> Callable[[], tuple[bool, str, str]] | None:
+    """The `knowledge_bundle` probe — only for a product: a project with no product role has no
+    bundle its role could read, and gets no line."""
+    if not _a_product(project):
+        return None
+    return lambda: knowledge_bundle_line(project)
+
+
+def _context_checkout(project) -> pathlib.Path | None:
+    """The product's context checkout, resolved the way `_resolve_link` resolves it — or None when
+    there is none here or the link is not active (the `product_link` line says why)."""
+    from beeverforge.product.loader import load_product_context
+
+    claim = getattr(load_manifest_quietly(project), "docs_repo", None)
+    ctx = load_product_context(project, token=_forge_credential() if _a_product(project) else None,
+                               source_claim=claim)
+    return pathlib.Path(ctx.docs_path) if ctx.link.active and ctx.docs_path else None
+
+
+def knowledge_bundle_line(project) -> tuple[bool, str, str]:
+    """`(ok, message, remedy)` for the `knowledge_bundle` line (#493): whether every source the
+    product declares has a knowledge bundle with concepts the product role can read. Red with the
+    onboarding backfill as the remedy — the scheduled refresh publishes the map and never makes a
+    concept — and green naming each bundle's date and concept count."""
+    from beeverforge.product import readable
+
+    try:
+        docs = _context_checkout(project)
+    except Exception:  # the product_link line owns a context that does not resolve
+        log.info("knowledge_bundle: the context of %s did not resolve", project.name,
+                 exc_info=True)
+        docs = None
+    if docs is None:
+        return (True, NOT_APPLICABLE + "the context repository is not readable here — the "
+                                       "product_link line says why", "")
+    sources = readable.sources_read(docs)
+    if not sources:
+        return True, NOT_APPLICABLE + "the product declares no source in its `sources:`", ""
+    missing = [s["repo"] for s in sources if not s["bundle"] or not s["concepts"]]
+    if missing:
+        verb = "has" if len(missing) == 1 else "have"
+        return (False, f"{', '.join(missing)} {verb} no knowledge bundle (or no concepts) the "
+                       f"product role can read", readable.backfill_remedy(project.name))
+    return True, "; ".join(f"{s['repo']}: bundle of {s['bundle_at'] or 'an unknown date'}, "
+                           f"{s['concepts']} concept(s)" for s in sources), ""
 
 
 def knowledge_source_line(project, *, transport=None) -> tuple[bool, str, str]:
