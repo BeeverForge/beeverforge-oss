@@ -1222,11 +1222,13 @@ def box_prove_cmd(
                             "— a pull request's, before it is merged. MEASURED, NEVER RECORDED: "
                             "the gate that holds pickup is a fact about the base branch."),
 ) -> None:
-    """Prove this project's box BEFORE a ticket runs — no agent, no tokens spent.
+    """Prove this project's box BEFORE a ticket runs — no agent work, one one-word question.
 
     Resolves the image to a digest, checks the image contract by name, checks the harness toolbox
     can execute in it, then runs the project's OWN `setup:` and `validate:` against untouched
-    `main`. Green means your tests passed inside the factory (ADR-0037 D3).
+    `main`. It asks the harness one read-only question inside the box (a few tokens, recorded as
+    spend) so a credential the harness refuses fails here, not on the first card.
+    Green means your tests passed inside the factory (ADR-0037 D3).
     """
     from beeverforge.actions.base import CONFLICT, INVALID, NO_CODE_YET, NOT_FOUND
     from beeverforge.box_prove import (
