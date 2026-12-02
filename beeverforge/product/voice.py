@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Collection
 
 from beeverforge.contracts.refs import canonical_ref, ref_label
 
@@ -604,7 +605,7 @@ def _pick[V](catalogue: dict[str, V], language: str | None) -> V:
     Portuguese conversation was answered "Requirement 1 became 2 tasks". The order: the exact key;
     the same key in any case and with `_` or `-`; the base language (a bare `pt` key, else the
     first key in catalogue order that shares the base); then the default, then English."""
-    found = catalogue.get(_variant_key(catalogue, (language or DEFAULT_LANGUAGE).strip()))
+    found = catalogue.get(_variant_key(catalogue.keys(), (language or DEFAULT_LANGUAGE).strip()))
     return found or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
 
 
@@ -613,17 +614,19 @@ def _code_spelled(code: str) -> str:
     return code.strip().replace("_", "-").casefold()
 
 
-def _variant_key[V](catalogue: dict[str, V], language: str) -> str:
+def _variant_key(keys: Collection[str], language: str) -> str:
     """The catalogue key that serves `language` (#491): the exact key, else the same key spelled
     another way, else a bare base key (`pt`), else the first key in catalogue order sharing the
     base. "" when the catalogue has nothing for the language."""
-    if language in catalogue:
+    if language in keys:
         return language
     wanted = _code_spelled(language)
     base = wanted.split("-")[0]
-    spelled = {_code_spelled(k): k for k in reversed(catalogue)}
+    spelled: dict[str, str] = {}
+    for k in keys:
+        spelled.setdefault(_code_spelled(k), k)
     found = spelled.get(wanted) or spelled.get(base)
-    return found or next((k for k in catalogue if _code_spelled(k).split("-")[0] == base), "")
+    return found or next((k for k in keys if _code_spelled(k).split("-")[0] == base), "")
 
 
 def column_said(named: str, key: str) -> str:

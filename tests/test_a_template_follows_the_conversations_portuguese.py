@@ -109,3 +109,42 @@ def test_the_confirmation_buttons_read_portuguese_for_pt():
     first, second = voice.parked_controls("pt"), voice.parked_controls("pt")
     assert first == voice.parked_controls("pt-BR")
     assert first is not second
+
+
+def _readiness(**given):
+    from types import SimpleNamespace
+
+    fields = dict(ready=[], needs_refinement=[], todo=[], in_progress=1, wasting_capacity=False,
+                  blocked_by_refinement=False, idle=False)
+    return SimpleNamespace(**(fields | given))
+
+
+def _triage(*kinds):
+    from types import SimpleNamespace
+
+    found = [SimpleNamespace(kind=kind, ticket="#7") for kind in kinds]
+    return SimpleNamespace(observations=found, skipped=[])
+
+
+#: Every site this change routed through `_pick`, said for one language.
+_SAID = {
+    "on_it": lambda lang: voice.on_it(language=lang, seed="x"),
+    "stage_text": lambda lang: voice.stage_text("reading", language=lang),
+    "announcement": lambda lang: voice.announcement(product="P", language=lang),
+    "first_move": lambda lang: voice.announcement(product="P", language=lang,
+                                                  readiness=_readiness(ready=["#1"])),
+    "question_for": lambda lang: voice.question_for("stalled", lang),
+    "triage_report": lambda lang: voice.triage_report(_triage("stalled"), language=lang),
+    "triage_clean": lambda lang: voice.triage_report(_triage(), language=lang),
+    "situation": lambda lang: voice.situation(_readiness(), language=lang),
+    "trend": lambda lang: voice.situation(_readiness(), previous_backlog=3, language=lang),
+}
+
+
+@pytest.mark.parametrize("site", sorted(_SAID))
+def test_every_routed_site_reads_portuguese_for_pt(site):
+    """A `pt` conversation hears each of these sites in Brazilian Portuguese, not in English."""
+    said = _SAID[site]
+
+    assert said("pt") == said("pt-BR")
+    assert said("pt") != said("en")
