@@ -528,13 +528,23 @@ def _default_branch(source: str) -> str:
     return ""
 
 
+#: How long one read of the base branch may take, in seconds.
+_OWNERS_READ_TIMEOUT = 120
+
+
 def _owners_read(source: str, *args: str) -> Ran:
     """One read of `source` as its owner. Exit 1 is git's "no such ref"; anything else that fails
-    in a repository, and a refusal, is a `_Refusal` saying why."""
+    in a repository, a git that does not answer there, and a refusal, is a `_Refusal` saying
+    why."""
     try:
-        done = gitowner.run_git(source, args, timeout=120)
+        done = gitowner.run_git(source, args, timeout=_OWNERS_READ_TIMEOUT)
     except gitowner.Refused as exc:
         raise _Refusal(f"the base branch of `{source}` could not be read: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        hung = gitowner.timed_out(source, args, _OWNERS_READ_TIMEOUT)
+        if hung:
+            raise _Refusal(f"the base branch of `{source}` could not be read: {hung}") from exc
+        return Ran(127, "", str(exc))
     except (OSError, subprocess.SubprocessError) as exc:
         return Ran(127, "", str(exc))
     why = gitowner.failed_read(source, args, done) if done.returncode not in (0, 1) else ""

@@ -11,7 +11,9 @@ The claims, each with its rows:
   2. git's own failure in a repository is said in git's words with a remedy, and a path that is
      no repository keeps its empty answer in silence;
   3. a refused or failed `ls-files` never falls back to walking the tree, and a refused `--ref`
-     is never "not in" the repository nor cut before its remedy.
+     is never "not in" the repository nor cut before its remedy;
+  4. a git that does not answer in a repository is said with a remedy where a stamp or the
+     preview's default branch reads it, and a refused sparse sync is logged with its cause.
 """
 
 TEST = "tests/test_a_refused_git_read_says_its_cause_and_remedy.py"
@@ -24,6 +26,10 @@ def _refused(name: str) -> str:
 
 def _failed(name: str) -> str:
     return f"{TEST}::test_a_failed_read_inside_a_repository_says_gits_words_and_a_remedy[{name}]"
+
+
+def _hung(name: str) -> str:
+    return f"{TEST}::test_a_read_that_times_out_inside_a_repository_says_so_and_a_remedy[{name}]"
 
 
 MUTATIONS = [
@@ -162,4 +168,29 @@ MUTATIONS = [
      "    return \"\", failed_read(path, args, done)\n",
      "    return \"\", \"\"\n",
      _failed("commit_date")),
+    # 4. a git that does not answer in a repository, and a refused sparse sync's log line
+    ("a read that times out in a repository is an empty answer with nothing said", OWNER,
+     "    except subprocess.TimeoutExpired:\n        return \"\", timed_out(path, args, timeout)\n",
+     "    except subprocess.TimeoutExpired:\n        return \"\", \"\"\n",
+     _hung("head_commit")),
+    ("a read that times out is said with no remedy", OWNER,
+     'f"hung filesystem), as the repository\'s owner (`git -C {shlex.quote(str(path))} "\n'
+     '            f"status` shows it), and run again")',
+     'f"hung filesystem))")',
+     _hung("loader_head")),
+    ("a read that times out where there is no repository is said", OWNER,
+     "    if not is_repository(path):\n        return \"\"\n    return (f\"git could not read",
+     "    if False:\n        return \"\"\n    return (f\"git could not read",
+     f"{TEST}::test_a_read_that_times_out_where_there_is_no_repository_is_the_empty_answer_it_"
+     "was"),
+    ("the preview's default branch is none when git does not answer in the repository",
+     "beeverforge/adapters/preview/compose.py",
+     "        if hung:\n            raise _Refusal(",
+     "        if False:\n            raise _Refusal(",
+     _hung("default_branch")),
+    ("a refused sparse sync is logged by its tail, without its cause",
+     "beeverforge/runtime/repo_cache.py",
+     "    return slice(None) if isinstance(exc, gitowner.Refused) else _GITS_TAIL",
+     "    return _GITS_TAIL",
+     f"{TEST}::test_a_refused_sparse_sync_is_logged_with_its_cause"),
 ]

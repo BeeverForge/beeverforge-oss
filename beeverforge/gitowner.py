@@ -250,11 +250,13 @@ def read_as_owner(path: object, args: Sequence[str], *, options: Sequence[str] =
     """`(what git printed, why it is empty)` for a read whose empty answer is survivable: a stamp,
     a date, a set. `why` is the refusal, or git's failure inside a repository with a remedy, and
     `""` where nothing was to be said: the read answered, `path` is no repository, or git is not
-    installed (#733)."""
+    installed (#733). A git that did not answer in a repository is said too."""
     try:
         done = run_git(path, args, options=options, timeout=timeout)
     except Refused as exc:
         return "", str(exc)
+    except subprocess.TimeoutExpired:
+        return "", timed_out(path, args, timeout)
     except (OSError, subprocess.SubprocessError):
         return "", ""
     if done.returncode == 0:
@@ -272,6 +274,17 @@ def failed_read(path: object, args: Sequence[str], done: subprocess.CompletedPro
     return (f"git could not read {path} (`git {shlex.join(args)}` exited {done.returncode}: "
             f"{words}) — mend what git names, as the repository's owner (`git -C "
             f"{shlex.quote(str(path))} status` shows it)")
+
+
+def timed_out(path: object, args: Sequence[str], timeout: float) -> str:
+    """Why a git that did not answer in the repository at `path` answered nothing, with the
+    remedy; `""` when `path` is no repository, as `failed_read` (#733)."""
+    if not is_repository(path):
+        return ""
+    return (f"git could not read {path} (`git {shlex.join(args)}` did not answer within "
+            f"{timeout:g}s) — find what holds it (a `.lock` file under its `.git`, a slow or "
+            f"hung filesystem), as the repository's owner (`git -C {shlex.quote(str(path))} "
+            f"status` shows it), and run again")
 
 
 def served_command(option: Sequence[str]) -> str:

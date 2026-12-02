@@ -301,6 +301,16 @@ def _why(exc: Exception) -> str:
     return said if isinstance(exc, gitowner.Refused) else said[:160]
 
 
+#: What of git's stderr a failed sync's log line keeps: its end, where git says its reason.
+_GITS_TAIL = slice(-160, None)
+
+
+def _kept(exc: Exception) -> slice:
+    """What of a failed sync's `exc` its log line keeps. A refusal whole: its cause is at its start
+    and its remedy at its end (#733)."""
+    return slice(None) if isinstance(exc, gitowner.Refused) else _GITS_TAIL
+
+
 class RepoCache:
     def __init__(self, root: Path | None = None) -> None:
         self.root = Path(root) if root else default_root()
@@ -787,7 +797,8 @@ class SparseRepoCache(RepoCache):
                 finally:
                     self._purge_displaced()   # whether or not this sync succeeded (`RepoCache`)
         except Exception as exc:  # noqa: BLE001 — cache trouble must never block the pipeline
-            return self._failed(project, str(exc))
+            self._failed(project, str(exc), keep=_kept(exc))
+            return None
 
     def _stamp(self, project: str) -> Path:
         return self.root / _FRESH_DIRNAME / f"{project}.json"
@@ -963,8 +974,8 @@ class SparseRepoCache(RepoCache):
                 return False
         return True
 
-    def _failed(self, project: str, said: str) -> None:
+    def _failed(self, project: str, said: str, *, keep: slice = _GITS_TAIL) -> None:
         self.failure = _USERINFO_URL.sub(r"\1***@", _scrub(said or "")).strip()
         log.warning("BEEVERFORGE_CACHE: sparse sync failed for %s (%s)", project,
-                    self.failure[-160:])
+                    self.failure[keep])
         return None

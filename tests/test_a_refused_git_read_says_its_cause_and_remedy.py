@@ -32,7 +32,7 @@ REASON = "the repository's owner, uid 4242, cannot enter /somewhere"
 REMEDY = "let that user enter it (`chmod o+x /somewhere`)"
 
 
-def _refused_at(s, monkeypatch) -> None:
+def _refused_at(s, monkeypatch, remedy: str = REMEDY) -> None:
     """`gitowner` refuses the scene's repository, by path or by `file://` URL; nothing else."""
     from beeverforge import gitowner
 
@@ -41,7 +41,7 @@ def _refused_at(s, monkeypatch) -> None:
 
     def owner_of(path):
         if path and os.path.realpath(str(path)).startswith(owned):
-            raise gitowner.Refused(REASON, REMEDY)
+            raise gitowner.Refused(REASON, remedy)
         return real(path)
 
     monkeypatch.setattr(gitowner, "owner_of", owner_of)
@@ -121,6 +121,17 @@ def test_a_refused_preview_clone_says_its_cause_and_remedy(scene, monkeypatch):
 
     assert REASON in str(refused.value) and REMEDY in str(refused.value)
     assert not (workdir / "base" / "app").exists()
+
+
+def test_a_refused_sparse_sync_is_logged_with_its_cause(scene, monkeypatch, caplog):
+    """The log line kept the last 160 characters, and a refusal's cause is at its start."""
+    _refused_at(scene, monkeypatch, remedy=f"{REMEDY}, {'and then once more ' * 12}the-last-step")
+    caplog.set_level(logging.WARNING)
+
+    _sparse(scene, monkeypatch)
+
+    logged = [r.getMessage() for r in caplog.records if "sparse sync failed" in r.getMessage()]
+    assert logged and REASON in logged[0] and "the-last-step" in logged[0], logged
 
 
 def test_a_refused_ref_checkout_reaches_the_proof_whole(tmp_path, monkeypatch):
@@ -206,3 +217,45 @@ def test_a_failed_read_where_there_is_no_repository_is_the_empty_answer_it_was(
 
     assert _head_commit(plain) == "" and commit_date(Path(plain), "x") == ""
     assert "repository's owner" not in caplog.text
+
+
+# ── a git that does not answer, inside a repository ─────────────────────────────────────────────
+
+#: The reads whose empty answer is survivable, and the preview's default branch.
+HUNG = ("author_first", "commit_date", "default_branch", "git_head", "head_commit",
+        "ignored_by_git", "loader_head", "map_size")
+
+
+def _git_hangs(monkeypatch) -> None:
+    run = subprocess.run
+
+    def hanging(argv, **how):
+        if list(argv[:1]) == ["git"] and "clone" not in argv:
+            raise subprocess.TimeoutExpired(list(argv), how.get("timeout") or 1)
+        return run(argv, **how)
+
+    monkeypatch.setattr(subprocess, "run", hanging)
+
+
+@pytest.mark.parametrize("name", HUNG)
+def test_a_read_that_times_out_inside_a_repository_says_so_and_a_remedy(scene, monkeypatch,
+                                                                        caplog, name):
+    reads.READS[name].setup(scene)
+    _git_hangs(monkeypatch)
+
+    said = _said(scene, monkeypatch, caplog, CALLS[name])
+
+    assert "did not answer within" in said and "as the repository's owner" in said, said
+
+
+def test_a_read_that_times_out_where_there_is_no_repository_is_the_empty_answer_it_was(
+        tmp_path, monkeypatch, caplog):
+    from beeverforge.knowledge.pipeline import _head_commit
+
+    caplog.set_level(logging.INFO)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    _git_hangs(monkeypatch)
+
+    assert _head_commit(plain) == ""
+    assert "did not answer" not in caplog.text
