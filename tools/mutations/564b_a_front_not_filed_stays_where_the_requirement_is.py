@@ -48,8 +48,11 @@ MUTATIONS = [
      "    except ArithmeticError:  # noqa: BLE001"),
 
     # 3. carried by the read
+    # RE-PINNED 2026-12-02 (#488): the read hands the grouping each front left out
+    # (`unfiled.left_out`), and the count is their number
     ("the requirements read drops what was left out", CATALOG,
-     "    counts = {n: len(fronts) for n, fronts in left_out.items()}", "    counts = {}"),
+     "    return (filed_for(tickets, stages, left_out),",
+     "    return (filed_for(tickets, stages, {}),"),
     ("a ledger that cannot be read costs the whole list", CATALOG,
      "    except Exception:  # the list stands without the not-filed counts, and the log says why",
      "    except ArithmeticError:  # the mutant: a ledger error now escapes"),

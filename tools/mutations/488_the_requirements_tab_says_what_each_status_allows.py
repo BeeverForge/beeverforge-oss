@@ -10,11 +10,16 @@ The claims, each a row:
      for superseded, dropped or a status the page does not know;
   2. the page draws a legend of what each status means and allows;
   3. the requirements read sends what was filed for each requirement as counts, never the
-     breakdown's sentences, and a board that cannot be read costs the cards column only; the row
-     draws one counts line from it;
-  4. superseding an accepted requirement keeps that it was agreed, and the head counts it as
-     carried by the live revision awaiting its yes — never a chain that ends at a promise or a
-     dead text; the conversation's "como estamos?" says the same count.
+     breakdown's sentences, and a board that cannot be read costs the cards column only — it is
+     never an empty board, and its own sentence is the log line; the row draws one counts line
+     from it, and counts cards only where there is one;
+  3b. each front not filed keeps its whole title and its short cause, the read sends them and the
+     row shows them in a closed disclosure, as text — a front whose cause was not kept is still
+     counted, and says so;
+  4. superseding an accepted requirement keeps that it was agreed, and the head says it beside the
+     promise count, as an agreement waiting on the live revision — never added to the promises,
+     in the sentence or in the data, and never for a chain that ends at a promise or a dead text;
+     the conversation's "como estamos?" says the same sentence.
 
 The chain's cycle guard has no row: breaking it loops forever rather than going red, and a cycle
 whose end it returned would be a superseded text the live check already refuses.
@@ -24,6 +29,7 @@ TEST = "tests/test_the_requirements_tab_says_what_each_status_allows.py"
 PAGE = "beeverforge/api/panel.html"
 CATALOG = "beeverforge/actions/catalog.py"
 FILED = "beeverforge/product/filed.py"
+UNFILED = "beeverforge/product/unfiled.py"
 AUTHORING = "beeverforge/product/authoring.py"
 CORPUS = "beeverforge/product/corpus.py"
 VOICE = "beeverforge/product/voice.py"
@@ -59,16 +65,66 @@ MUTATIONS = [
      '             "filed": filed.get(r.number, nothing_filed)}',
      '             "filed": nothing_filed}',
      f"{TEST}::test_the_requirements_read_carries_filed_counts_and_no_report_text"),
-    ("the read carries the breakdown's sentences again", CATALOG,
-     "    counts = {n: len(fronts) for n, fronts in left_out.items()}",
-     "    counts = left_out",
-     f"{TEST}::test_the_requirements_read_carries_filed_counts_and_no_report_text"),
+    # RE-PINNED 2026-12-02 (review of #861): the read takes `unfiled.left_out`, a front's title
+    # and short cause, where it took the count of `open_fronts`' sentences
+    ("the read carries the breakdown's sentences again", UNFILED,
+     '    return [_entry({"front": getattr(r, "front", ""), "why": getattr(r, "because", "")})',
+     '    return [_entry({"front": getattr(r, "front", ""), "why": getattr(r, "detail", "")})',
+     f"{TEST}::test_the_read_says_why_each_front_was_not_filed_and_never_in_the_sentence"),
     ("a board that cannot be read costs the whole list", CATALOG,
      "    except Exception:  # the list stands without the cards, and the log says why",
      "    except ArithmeticError:",
      f"{TEST}::test_a_board_that_cannot_be_read_costs_the_cards_column_only"),
+    ("a board that cannot be read is an empty one where fronts were left out", FILED,
+     "        entry = out.setdefault(number, nothing_filed(None if tickets is None else []))",
+     "        entry = out.setdefault(number, nothing_filed([]))",
+     f"{TEST}::test_a_board_that_cannot_be_read_is_not_an_empty_one_where_fronts_were_left_out"),
+    ("a board that answers it cannot be read is read as an empty one", CATALOG,
+     "        if error and not read:", "        if False:",
+     f"{TEST}::test_a_board_that_answers_in_a_sentence_is_logged_by_it_with_no_traceback"),
+    ("the log does not say the board's own sentence", CATALOG,
+     '                        "left out of the list: %s", proj.name, error)',
+     '                        "left out of the list: %s", proj.name, "")',
+     f"{TEST}::test_a_board_that_answers_in_a_sentence_is_logged_by_it_with_no_traceback"),
+    ("a requirement with no card counts its fronts not filed as cards", PAGE,
+     "  if(!f.cards.length)return leftWords;\n", "",
+     f"{TEST}::test_a_requirement_with_no_card_says_only_what_was_not_filed"),
 
-    # 4. an agreement superseded by a revision still counts
+    # 3b. why a front was not filed
+    ("a front left out keeps neither its title nor its cause", UNFILED,
+     '                                      "why": json.dumps(_why_not_filed(results),',
+     '                                      "why": json.dumps([{} for _ in fronts],',
+     f"{TEST}::test_a_front_not_filed_keeps_its_title_and_its_short_cause"),
+    ("a front whose cause was not kept is left out of the count", UNFILED,
+     "    return {number: [_entry(why[i] if i < len(why) else None) for i in range(len(fronts))]",
+     "    return {number: [_entry(kept) for kept in why]",
+     f"{TEST}::test_a_front_whose_cause_was_never_kept_is_still_counted"),
+    ("the read says how many fronts were left out and not why", CATALOG,
+     "    return (filed_for(tickets, stages, left_out),",
+     "    return (filed_for(tickets, stages, {n: [{} for _ in f] for n, f in left_out.items()}),",
+     f"{TEST}::test_the_read_says_why_each_front_was_not_filed_and_never_in_the_sentence"),
+    ("the row does not show why", PAGE,
+     "      +reqNotFiledWhy(r);\n", "      ;\n",
+     f"{TEST}::test_the_row_shows_why_each_front_was_not_filed_in_a_disclosure"),
+    ("the disclosure is drawn open, over the counts line", PAGE,
+     '<details class="sub pv-why">', '<details class="sub pv-why" open>',
+     f"{TEST}::test_the_row_shows_why_each_front_was_not_filed_in_a_disclosure"),
+    ("a front with no cause kept says nothing", PAGE,
+     'esc(why):"no short reason was recorded"}', 'esc(why):""}',
+     f"{TEST}::test_the_row_shows_why_each_front_was_not_filed_in_a_disclosure"),
+    ("a cause reaches the row as markup", PAGE,
+     '${why?esc(why):"no short reason was recorded"}',
+     '${why?why:"no short reason was recorded"}',
+     f"{TEST}::test_a_cause_reaches_the_row_as_text_never_as_markup"),
+    ("a front's title reaches the row as markup", PAGE,
+     "<b>${esc(front)}</b>", "<b>${front}</b>",
+     f"{TEST}::test_a_cause_reaches_the_row_as_text_never_as_markup"),
+    ("the row shows a cause the read did not send", PAGE,
+     "  const out=r&&r.filed&&Array.isArray(r.filed.left_out)?r.filed.left_out:[];",
+     "  const out=r&&r.filed&&Array.isArray(r.filed.left_out)?r.filed.left_out:[{}];",
+     f"{TEST}::test_a_row_with_no_front_left_out_has_no_disclosure"),
+
+    # 4. an agreement superseded by a revision is said beside the count, never in it
     ("superseding an accepted requirement erases that it was agreed", AUTHORING,
      '        return f"- **Status:** superseded-by {by:04d} (was accepted)"',
      '        return f"- **Status:** superseded-by {by:04d}"',
@@ -87,16 +143,29 @@ MUTATIONS = [
      f"{TEST}::test_a_carried_agreement_ends_at_the_live_draft"),
     ("the head is not told what the revisions carry", CATALOG,
      "                             carried=carried),", "                             carried=0),",
-     f"{TEST}::test_an_agreement_superseded_by_a_renumbered_draft_still_counts"),
-    ("the head's count leaves the carried agreements out", VOICE,
-     "        promises=promises + carried) + _carried_said(carried, language)",
-     "        promises=promises) + _carried_said(carried, language)",
-     f"{TEST}::test_an_agreement_superseded_by_a_renumbered_draft_still_counts"),
-    ("the head does not say the agreement is carried by a revision", VOICE,
+     f"{TEST}::test_an_agreement_superseded_by_a_renumbered_draft_is_said_beside_the_count"),
+    # REWRITTEN 2026-12-02 (review of #861, the maintainer's scope on #488): the carried
+    # agreement was ADDED to the promise count; it is said beside it, and these rows put it back in
+    ("the head counts an agreement waiting on its revision as a promise", VOICE,
+     "        promises=promises, carried=_carried_said(carried, language))",
+     "        promises=promises + carried, carried=_carried_said(carried, language))",
+     f"{TEST}::test_a_carried_agreement_is_never_added_to_the_promises"),
+    ("the head does not say the agreement waiting on its revision", VOICE,
      "    if carried <= 0:\n        return \"\"", "    if True:\n        return \"\"",
-     f"{TEST}::test_an_agreement_superseded_by_a_renumbered_draft_still_counts"),
+     f"{TEST}::test_an_agreement_superseded_by_a_renumbered_draft_is_said_beside_the_count"),
+    ("several agreements are said as one", VOICE,
+     "    said = _CORPUS_CARRIED_ONE if carried == 1 else _CORPUS_CARRIED_MANY",
+     "    said = _CORPUS_CARRIED_ONE",
+     f"{TEST}::test_a_carried_agreement_is_never_added_to_the_promises"),
+    ("the data counts the agreement waiting on its revision as a promise", CATALOG,
+     "accepted=len(promises), carried=carried,",
+     "accepted=len(promises) + carried, carried=carried,",
+     f"{TEST}::test_an_agreement_superseded_by_a_renumbered_draft_is_said_beside_the_count"),
+    ("the data leaves the agreement waiting on its revision out", CATALOG,
+     "accepted=len(promises), carried=carried,", "accepted=len(promises), carried=0,",
+     f"{TEST}::test_an_agreement_superseded_by_a_renumbered_draft_is_said_beside_the_count"),
     ("the conversation's \"como estamos?\" leaves the carried agreements out", ENGINE,
      '        carried=len(getattr(corpus, "carried_agreements", lambda: ())()) if corpus else 0,',
      "        carried=0,",
-     f"{TEST}::test_the_conversation_counts_the_carried_agreement_too"),
+     f"{TEST}::test_the_conversation_says_the_carried_agreement_too"),
 ]

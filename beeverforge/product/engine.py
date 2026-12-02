@@ -1964,7 +1964,8 @@ def _waiting_line(project) -> str:
 def _status_answer(project, module, lang: str | None) -> str:
     """The answer to "como estamos?": the corpus's count, then what she is still waiting on.
 
-    The agreements a revision carries count here as they do on the panel's head (#488)."""
+    The agreements a revision carries are said here as they are on the panel's head (#488):
+    beside the promise count, never in it."""
     from beeverforge.product.voice import corpus_state
 
     ctx = module.context()

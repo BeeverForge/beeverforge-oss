@@ -2640,7 +2640,9 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
                              promises=len(promises), language=getattr(proj, "language", None),
                              carried=carried),
                 project=proj.name, available=bool(available),
-                requirements=len(requirements), accepted=len(promises),
+                # THE DATA AGREES WITH THE SENTENCE (#488): `accepted` is the promises alone, and
+                # an agreement waiting on its revision is `carried`, never added to it
+                requirements=len(requirements), accepted=len(promises), carried=carried,
                 knowledge=refreshed,
                 readable=can_read,
                 # THE OPERATOR'S LINE IS NOT LOST — it travels for a surface whose reader has a
@@ -2650,36 +2652,42 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
 
 
 async def _filed_by_requirement(proj) -> tuple[dict[int, dict], dict]:
-    """What was filed for each requirement (#488) — the cards citing it, from the board, and how
-    many fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
+    """What was filed for each requirement (#488) — the cards citing it, from the board, and the
+    fronts its last breakdown left out (#564), from the ledger — and the row of a requirement
     with neither. COUNTS, NEVER THE BREAKDOWN'S SENTENCES: those were told to the conversation
     that asked for the breakdown, and pasted onto the row they were hundreds of words nobody could
-    act on.
+    act on. Each front left out travels as its whole title and its short cause
+    (`unfiled.left_out`), so the reason stays one click away on the row.
 
     A board or a ledger that cannot be read costs its own column, never the list: the cards come
-    back as `None` (the page says they could not be read), the not-filed counts as none."""
+    back as `None` (the page says they could not be read), the fronts left out as none."""
     import asyncio
 
     from beeverforge.product import board, unfiled
-    from beeverforge.product.filed import filed_for
+    from beeverforge.product.filed import filed_for, nothing_filed
 
     try:
-        left_out = await asyncio.to_thread(unfiled.open_fronts, proj)
+        left_out = await asyncio.to_thread(unfiled.left_out, proj)
     except Exception:  # the list stands without the not-filed counts, and the log says why
         log.warning("the fronts not filed for %s could not be read", proj.name, exc_info=True)
         left_out = {}
+    tickets, stages = None, {}
     try:
-        tickets, error = await asyncio.to_thread(board.read_board, proj, limit=0)
-        if error and not tickets:
-            raise RuntimeError(error)
-        stages = await asyncio.to_thread(board.stages_for, proj, tickets) if tickets else {}
+        read, error = await asyncio.to_thread(board.read_board, proj, limit=0)
+        if error and not read:
+            # THE BOARD'S OWN SENTENCE IS THE LOG LINE: a project that names no tracker answers
+            # this on every load, and raising it to log it wrote a traceback each time
+            log.warning("the board of %s could not be read, so each requirement's cards are "
+                        "left out of the list: %s", proj.name, error)
+        else:
+            stages = await asyncio.to_thread(board.stages_for, proj, read) if read else {}
+            tickets = read
     except Exception:  # the list stands without the cards, and the log says why
         log.warning("the board of %s could not be read, so each requirement's cards are left "
                     "out of the list", proj.name, exc_info=True)
         tickets, stages = None, {}
-    counts = {n: len(fronts) for n, fronts in left_out.items()}
-    return (filed_for(tickets, stages, counts),
-            {"cards": None if tickets is None else [], "not_filed": 0})
+    return (filed_for(tickets, stages, left_out),
+            nothing_filed(None if tickets is None else []))
 
 
 async def _product_requirements(*, project: str, by: Actor) -> Outcome:

@@ -411,11 +411,19 @@ can be broken down into cards, and `superseded` and `dropped` allow nothing — 
 the actions its status allows, and Ask on every one. Each requirement's row says what was filed for
 it as counts — "4 cards: #4 in progress, #5 queued, 2 not filed" — from the cards on the board that
 cite it and the fronts its last breakdown left out; the breakdown's own report stays in the
-conversation that asked for it. When a revision supersedes a requirement a person had accepted,
-the retired text keeps `(was accepted)` on its status line, and the head counts that agreement as
-carried by the revision awaiting its yes, rather than "0 counting as a promise"; asking the role
-"como estamos?" in the conversation gives the same count. The revision
-is not a promise until somebody accepts it.
+conversation that asked for it. Under the counts, a closed **why** opens to each front that was not
+filed, by its whole title and its short cause — the ones the breakdown's summary said — so the
+reason outlives the reply of a breakdown asked from the page. A front whose cause was not kept (a
+breakdown from before this was recorded, or one refused as a whole, which names no front) reads "no
+short reason was recorded". When a revision supersedes a requirement a person had accepted, the
+retired text keeps `(was accepted)` on its status line, and the head says that agreement beside the
+promise count, never in it: "0 counting as a promise; 1 agreement waiting to be confirmed again on
+its revision". Asking the role "como estamos?" in the conversation gives the same sentence, and the
+status read carries the same two numbers (`accepted`, `carried`). The revision is not a promise
+until somebody accepts it. A requirement superseded before this mark existed carries none, and a
+text already superseded is not stamped again: the head does not say its agreement until that status
+line is marked `(was accepted)` by hand, or until somebody accepts the revision, which then counts
+as a promise.
 
 The panel identifies people by token. Two shapes, and the difference is the whole point:
 

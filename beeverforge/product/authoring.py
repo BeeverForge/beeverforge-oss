@@ -1658,7 +1658,8 @@ def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
             continue
         # AN AGREEMENT IS NOT ERASED BY THE TEXT THAT REPLACES IT (#488): a retired requirement a
         # person had accepted keeps that fact on its status line, which the corpus reads back
-        # (`was_accepted`) so the head counts it as carried by the revision awaiting its yes.
+        # (`was_accepted`) so the head says it, beside the promise count, as an agreement waiting
+        # to be confirmed again on the revision.
         lines[idx] = _superseded_line(text, file.name, by=by)
         file.write_text("\n".join(lines) + ("\n" if text.endswith("\n") else ""), encoding="utf-8")
         changed.append(f"{requirements_dir.strip('/')}/{file.name}")

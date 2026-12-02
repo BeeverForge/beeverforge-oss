@@ -165,7 +165,8 @@ class Requirement(BaseModel):
     superseded_by: int | None = None
     #: whether this superseded text had been AGREED when it was retired — the `(was accepted)`
     #: suffix of its status line (#488). Never a promise of its own: `carried_agreements` credits
-    #: it to the live revision that replaced it, for the count the head says, and nothing else.
+    #: it to the live revision that replaced it, for what the head says beside its promise count,
+    #: and nothing else.
     was_accepted: bool = False
     asked_by: str = ""
     date: str = ""
@@ -274,8 +275,9 @@ class Corpus(BaseModel):
         (#488): the end of the supersession chain from each superseded, was-accepted requirement,
         when that end is live and not itself a promise — each counted once.
 
-        WHAT THE HEAD COUNTS, AND NOTHING ELSE. A person agreed REQ-A today, a renumbered draft
-        REQ-B superseded it, and the head read "0 counting as a promise". The credit never makes
+        WHAT THE HEAD SAYS BESIDE ITS PROMISE COUNT, AND NOTHING ELSE. A person agreed REQ-A
+        today, a renumbered draft REQ-B superseded it, and the head read "0 counting as a promise"
+        with no word of the agreement. The credit is never added to the promises and never makes
         the draft defendable: `promises()`, `is_promise` and every card read stay as they were
         (ADR-0019, ADR-0047). A chain that ends at an accepted text, a dropped one, a missing one
         or a cycle carries nothing."""

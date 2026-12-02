@@ -3170,22 +3170,23 @@ def _listed(numbers: list[str], *, limit: int = 6, language: str | None = None) 
 #: product actually asked for: how much is written down, and how much of it is a promise.
 _CORPUS_STATE = {
     "pt-BR": ("Sobre o produto em si: **{n}** requisito{s} escrito{s}, "
-              "**{promises}** valendo como promessa."),
+              "**{promises}** valendo como promessa{carried}."),
     "en": ("On the product itself: **{n}** requirement{s} written down, **{promises}** counting "
-           "as a promise."),
+           "as a promise{carried}."),
 }
-#: What follows the count when some of its promises are agreements CARRIED by a revision (#488): a
-#: person agreed a text, a renumbered draft replaced it, and the head said "0 counting as a
-#: promise" on the day of the yes. One such agreement, then several.
+#: What follows the promise count when a revision CARRIES an agreement (#488): a person agreed a
+#: text, a renumbered draft replaced it, and the head said "0 counting as a promise" and nothing
+#: else on the day of the yes. SAID BESIDE THE COUNT, NEVER ADDED TO IT: a revision awaiting its
+#: yes is not a promise — the factory does not defend it (ADR-0019) — so the head reads "0
+#: counting as a promise; 1 agreement waiting to be confirmed again on its revision". One such
+#: agreement, then several.
 _CORPUS_CARRIED_ONE = {
-    "pt-BR": (" Desses, **{carried}** é um acordo levado adiante por uma revisão que ainda espera "
-              "o seu sim."),
-    "en": " Of those, **{carried}** is an agreement carried by a revision awaiting its yes.",
+    "pt-BR": "; **{carried}** acordo esperando ser confirmado de novo na sua revisão",
+    "en": "; **{carried}** agreement waiting to be confirmed again on its revision",
 }
 _CORPUS_CARRIED_MANY = {
-    "pt-BR": (" Desses, **{carried}** são acordos levados adiante por revisões que ainda esperam "
-              "o seu sim."),
-    "en": " Of those, **{carried}** are agreements carried by revisions awaiting their yes.",
+    "pt-BR": "; **{carried}** acordos esperando ser confirmados de novo nas suas revisões",
+    "en": "; **{carried}** agreements waiting to be confirmed again on their revisions",
 }
 _CORPUS_EMPTY = {
     "pt-BR": "Sobre o produto em si, ainda não há nada escrito — é por onde eu começo.",
@@ -3207,19 +3208,20 @@ def corpus_state(*, available: bool, requirements: int, promises: int,
     a zero — "nada escrito" and "não consegui abrir" are opposite facts, and one of them would have
     a client believing their requirements are gone.
 
-    `carried` (#488) is how many agreements were carried by a revision that replaced the agreed
-    text (`Corpus.carried_agreements`): counted with the promises and said as what they are."""
+    `carried` (#488) is how many agreements wait on a revision that replaced the agreed text
+    (`Corpus.carried_agreements`): said after the promise count as what they are, and never
+    counted in it — `promises` is the promises alone."""
     if not available:
         return _pick(_CORPUS_UNREADABLE, language)
     if not requirements:
         return _pick(_CORPUS_EMPTY, language)
     return _pick(_CORPUS_STATE, language).format(
         n=requirements, s="s" if requirements != 1 else "",
-        promises=promises + carried) + _carried_said(carried, language)
+        promises=promises, carried=_carried_said(carried, language))
 
 
 def _carried_said(carried: int, language: str | None) -> str:
-    """What follows the count when `carried` agreements ride on revisions (#488); "" for none."""
+    """The clause for `carried` agreements waiting on their revisions (#488); "" for none."""
     if carried <= 0:
         return ""
     said = _CORPUS_CARRIED_ONE if carried == 1 else _CORPUS_CARRIED_MANY

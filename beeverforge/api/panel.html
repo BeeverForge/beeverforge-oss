@@ -732,6 +732,8 @@ body.ps{overflow:hidden}
   color:var(--muted);font-size:var(--t-xs);font-weight:700;text-transform:uppercase;letter-spacing:.06em}
 .pv-folder>summary::-webkit-details-marker{display:none}
 .pv-folder>summary .cnt{margin-left:auto;color:var(--dim)}
+.pv-why>summary{cursor:pointer}
+.pv-why>div{margin-top:2px;overflow-wrap:anywhere}
 .pv-doc{align-items:flex-start;flex-wrap:wrap}
 .pv-doc .grow{min-width:0;flex:1 1 160px}
 .pv-doc b,.pv-doc .sub{overflow-wrap:anywhere;word-break:break-word}
@@ -2380,11 +2382,26 @@ function reqFiledLine(r){
   const leftWords=left?`${left} not filed`:"";
   if(!Array.isArray(f.cards))return`the cards could not be read${left?`, ${leftWords}`:""}`;
   if(!f.cards.length&&!left)return"";
+  // NO CARD TO COUNT: the line is what was not filed — "2 cards: 2 not filed" counted cards over none
+  if(!f.cards.length)return leftWords;
   const words={backlog:"in backlog",todo:"queued",in_progress:"in progress",in_review:"in review",needs_review:"waiting for review",needs_action:"waiting on a person",done:"done"};
   const parts=f.cards.map(c=>`${esc(String(c.ref||""))} ${c.closed?"closed":(words[c.stage]||"on the board")}`);
   if(left)parts.push(leftWords);
   const total=f.cards.length+left;
   return`${total} card${total===1?"":"s"}: ${parts.join(", ")}`;
+}
+// WHY EACH FRONT WAS NOT FILED, ONE CLICK AWAY (#488): its whole title and its short cause, the
+// ones the breakdown's summary said — never the breakdown's sentences. A breakdown asked from this
+// page answers in a toast and has no conversation to go back to: with the counts alone the reason
+// was gone in seconds, and the row said only "1 not filed". CLOSED UNTIL ASKED FOR, so the row
+// stays one line of counts. A front the read sends no cause for says so, and is still listed.
+function reqNotFiledWhy(r){
+  const out=r&&r.filed&&Array.isArray(r.filed.left_out)?r.filed.left_out:[];
+  if(!out.length)return"";
+  return`<details class="sub pv-why"><summary>why</summary>${out.map(f=>{
+    const front=String((f&&f.front)||""),why=String((f&&f.why)||"");
+    return`<div>${front?`<b>${esc(front)}</b> — `:""}${why?esc(why):"no short reason was recorded"}</div>`;
+  }).join("")}</details>`;
 }
 
 function paintRequirements(){
@@ -2423,7 +2440,8 @@ function paintRequirements(){
     // was a toast, gone in seconds, and the row looked like everything had been filed.
     const line=reqFiledLine(r);
     const missing=Number(r.filed&&r.filed.not_filed)||0;
-    const filedLine=line?`<div class="sub" style="${missing?"color:var(--warn);":""}margin-top:4px">${line}${missing&&allowed.includes("breakdown")?" — <b>Break down…</b> files what is missing.":""}</div>`:"";
+    const filedLine=(line?`<div class="sub" style="${missing?"color:var(--warn);":""}margin-top:4px">${line}${missing&&allowed.includes("breakdown")?" — <b>Break down…</b> files what is missing.":""}</div>`:"")
+      +reqNotFiledWhy(r);
     return `<div class="row">
       <span class="tk">${esc(r.number)}</span>
       <div class="grow"><b style="color:var(--txt)">${esc(r.title||r.slug||"")}</b>
