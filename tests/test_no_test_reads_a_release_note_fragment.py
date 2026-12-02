@@ -12,6 +12,8 @@ the second always applies.
 from __future__ import annotations
 
 import ast
+import fnmatch
+import re
 import runpy
 from pathlib import Path
 
@@ -30,13 +32,27 @@ def _docstrings(tree: ast.AST) -> set[int]:
             and isinstance(node.body[0].value, ast.Constant)}
 
 
+#: A pattern that names one issue's fragments: `528.*.md`, not `*.md`.
+_ONE_ISSUE = re.compile(r"^(?:[0-9]+|GHSA-[a-z0-9-]+)\.")
+
+
+def _names(value: str, names: set[str]) -> bool:
+    """Whether a string the code evaluates names a fragment of the tree: by its name, or as a
+    pattern that `glob` would match to it (#889)."""
+    value = value.strip()
+    if value in names:
+        return True
+    return (any(mark in value for mark in "*?[") and bool(_ONE_ISSUE.match(value))
+            and any(fnmatch.fnmatchcase(name, value) for name in names))
+
+
 def _fragments_named(path: Path) -> list[str]:
     tree = parsed(path)
     skip = _docstrings(tree)
     names = FRAGMENTS | {name.rsplit("/", 1)[-1] for name in FRAGMENTS}
     return [node.value for node in ast.walk(tree)
             if isinstance(node, ast.Constant) and isinstance(node.value, str)
-            and id(node) not in skip and node.value.strip() in names]
+            and id(node) not in skip and _names(node.value, names)]
 
 
 def test_the_guard_finds_a_fragment_globbed_by_its_issue_number(tmp_path, monkeypatch):

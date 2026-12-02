@@ -280,7 +280,6 @@ def test_the_rows_are_documented():
         assert f"| `{row}` |" in api
     assert "product people set" in cli and "product people list" in cli
     assert "product_people_set" in cfg
-    assert list((ROOT / "changes").glob("528.*.md"))
 
 
 def test_the_command_shows_the_change_and_writes_only_with_yes(registry):

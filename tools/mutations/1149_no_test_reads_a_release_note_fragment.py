@@ -25,7 +25,27 @@ GUARD_RETIRED = ("    # RETIRED 2026-10-28: `changes/362.limitation.md` was read
 PLAN_RETIRED = ("    # RETIRED 2026-10-28: the C3 cut of `changes/362.limitation.md`. "
                 "Assembling\n")
 
+GLOBBED = TEST + "::test_the_guard_finds_a_fragment_globbed_by_its_issue_number"
+
 MUTATIONS = [
+    ("THE DEFECT of #889: a glob of one issue's fragment is not seen", TEST,
+     "    if value in names:\n        return True\n    return (",
+     "    if value in names:\n        return True\n    return False and (",
+     GLOBBED),
+
+    ("every pattern is read as one fragment's, `*.md` included", TEST,
+     "and bool(_ONE_ISSUE.match(value))", "and True", GLOBBED),
+
+    ("a pattern of an issue with no fragment is called a reader", TEST,
+     "            and any(fnmatch.fnmatchcase(name, value) for name in names))",
+     "            and True)",
+     GLOBBED),
+
+    ("the 0.3.0 reader of fragment 528 comes back", "tests/test_the_people_who_may_act_on_a_product_are_set_and_read_by_an_action.py",
+     '    assert "product_people_set" in cfg\n',
+     '    assert "product_people_set" in cfg\n    assert list((ROOT / "changes").glob("528.*.md"))\n',
+     NAMES),
+
     ("the guard misses a fragment named as a separate path component", TEST,
      'names = FRAGMENTS | {name.rsplit("/", 1)[-1] for name in FRAGMENTS}',
      'names = FRAGMENTS',
