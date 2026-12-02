@@ -460,6 +460,10 @@ and what the workaround is.
      Actions → installer → Run workflow (it also runs every hour). Then check that
      `curl -fsSL https://beeverforge.com/install.sh | sha256sum` equals the `install.sh` line
      of this release's `SHA256SUMS`.
+     Until that workflow exists (BeeverForge/beeverforge-website#45), open a pull request in
+     `beeverforge-website` that replaces its `install.sh` with this release's asset, checked
+     with `sha256sum -c` against `SHA256SUMS`, as BeeverForge/beeverforge-website#44 did for
+     0.2.0; its merge deploys the site, and the check above applies.
 5. **Check that the release page carries the notes**, under the install block and the image
    list. The workflow writes them from `CHANGELOG.md`; GitHub's list of the merged pull requests
    follows them.
