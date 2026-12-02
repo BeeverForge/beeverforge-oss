@@ -267,7 +267,7 @@ jobs:
             {
               echo "**The release stopped at its version pull request, and nothing was tagged.**"
               echo
-              echo "${STOPPED:-The run's log says where.}"
+              echo "${STOPPED:-The log of the run says where.}"
               echo
               echo "$RUN"
             } > "$RUNNER_TEMP/comment.md"
@@ -363,7 +363,7 @@ jobs:
             {
               echo "**$TAG was not published.**"
               echo
-              echo "${STOPPED:-The tag could not be pushed: the run's log says why.}"
+              echo "${STOPPED:-The tag could not be pushed: the log of the run says why.}"
               echo
               echo "$RUN"
             } > "$RUNNER_TEMP/comment.md"
@@ -423,7 +423,7 @@ jobs:
             {
               echo "**$TAG is published, and \`main\` still declares $VERSION.** The pull request that declares the next development version did not merge. Merge it by hand: until then \`:main\` and an install from source say they are $VERSION. The next night's release does not wait for it."
               echo
-              echo "${STOPPED:-The run's log says where.}"
+              echo "${STOPPED:-The log of the run says where.}"
               echo
               echo "$RUN"
             } > "$RUNNER_TEMP/comment.md"
