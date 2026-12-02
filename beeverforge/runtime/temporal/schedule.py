@@ -21,6 +21,7 @@ import logging
 import os
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 
 from dotenv import load_dotenv
 from temporalio.api.workflowservice.v1 import (
@@ -39,6 +40,7 @@ from temporalio.client import (
 )
 
 from beeverforge import former_names
+from beeverforge.namespace import operator_path
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.connection import (
     EngineNotDeclared,
@@ -547,7 +549,11 @@ async def main() -> None:
                     help="box kind; defaults to $BEEVERFORGE_SANDBOX, else container")
     args = ap.parse_args()
 
-    load_dotenv()
+    # #863: only the working directory's own `.env`, never one found by searching upwards from
+    # the package (a bare `load_dotenv()`), nor from the working directory (`find_dotenv(usecwd=
+    # True)` still walks to the root); then the operator file, which only fills what is unset.
+    load_dotenv(Path.cwd() / ".env")
+    load_dotenv(operator_path("env"))
     former_names.warn(former_names.carry_over())  # an OpenFactory 0.7 `.env` too (#264)
     # Dialled as the worker is born (#73): the bare `connect()` ended an unreachable engine in a
     # traceback; this waits a bounded time for it to listen, then says so in one sentence. An

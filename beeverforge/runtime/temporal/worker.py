@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -31,6 +32,7 @@ except ModuleNotFoundError as _exc:
     raise SystemExit(f"✗ the worker cannot start: {CLIENT_MISSING}") from None
 
 from beeverforge import former_names
+from beeverforge.namespace import operator_path
 from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
@@ -349,7 +351,11 @@ def _former_queue_said(queues: tuple[str, ...]) -> str:
 
 
 async def main() -> None:
-    load_dotenv()  # bot credentials + Claude token for the activities
+    # #863: only the working directory's own `.env`, never one found by searching upwards from
+    # the package (a bare `load_dotenv()`), nor from the working directory (`find_dotenv(usecwd=
+    # True)` still walks to the root); then the operator file, which only fills what is unset.
+    load_dotenv(Path.cwd() / ".env")  # bot credentials + Claude token for the activities
+    load_dotenv(operator_path("env"))
     # …and an OpenFactory 0.7 `.env`'s names, read under the new ones (#264). `born` carried
     # the container's own environment before the log was set up; this carries the file's.
     former_names.warn(former_names.carry_over())
