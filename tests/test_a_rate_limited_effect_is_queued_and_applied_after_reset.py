@@ -638,7 +638,9 @@ def test_an_entry_whose_claim_could_not_be_saved_is_not_applied(tmp_path, monkey
     assert [e["payload"]["body"] for e in t.pending] == ["once"]
 
 
-def test_a_rate_limited_board_move_on_the_github_row_is_queued(monkeypatch):
+def _a_github_row_whose_board_move_is_limited(monkeypatch):
+    """The real GitHub row over a project board, `gh` stubbed: the board's mutation meets the
+    secondary rate limit, and every other call (a label, a comment) is accepted and listed."""
     import subprocess
 
     from beeverforge.adapters.tracker import github as row
@@ -653,10 +655,15 @@ def test_a_rate_limited_board_move_on_the_github_row_is_queued(monkeypatch):
     board._status_field_id, board._project_id = "field", "project"
     monkeypatch.setattr(board_row, "_run_gh", lambda argv, token=None, **k:
                         subprocess.CompletedProcess(argv, 1, "", "was submitted too quickly"))
-    labelled: list = []
+    accepted: list = []
     monkeypatch.setattr(row.time, "sleep", lambda s: None)
     monkeypatch.setattr(row.subprocess, "run", lambda argv, *a, **k: (
-        labelled.append(argv), subprocess.CompletedProcess(argv, 0, '{"labels": []}', ""))[1])
+        accepted.append(argv), subprocess.CompletedProcess(argv, 0, '{"labels": []}', ""))[1])
+    return tracker, accepted
+
+
+def test_a_rate_limited_board_move_on_the_github_row_is_queued(monkeypatch):
+    tracker, labelled = _a_github_row_whose_board_move_is_limited(monkeypatch)
     t = DeferringTracker(tracker, clock=_Clock())
     assert t.set_state("#1", JobState.VALIDATING) is False
     assert [e["kind"] for e in t.pending] == ["state"]
@@ -919,3 +926,139 @@ def test_the_runner_the_factory_composes_queues_in_the_projects_log_directory(
     runner.tracker.comment("#1", "kept")
     assert len(runner.tracker.pending) == 1
     assert list((tmp_path / "logs" / "acme").glob("queued-tracker-effects.json"))
+
+
+# -- third review of #708 (hcristia, at 1b19c23), and the semantic review's finding A --
+
+def test_a_parked_jobs_hand_back_and_label_removal_are_applied_after_the_park(
+        tmp_path, monkeypatch):
+    from beeverforge.orchestrator.machine import _BOT_WORKING_LABEL
+
+    forge = _Forge()
+    clock = _Clock(now=100.0)
+    runner = _a_card_runner(tmp_path, monkeypatch, forge)
+    runner.tracker._clock = clock
+    forge.current["#1"] = ["bot"]
+    assert runner.tracker.assignees("#1") == ["bot"]  # read at the pickup, as `_owner_of` does
+    runner.tracker.set_assignees("#1", ["owner"])  # the park's hand-back meets the limit
+    runner.tracker.remove_label("#1", _BOT_WORKING_LABEL)  # and so does the label's removal
+    _a_card_record(monkeypatch, {"1": [("parked", 500.0)]})  # the door records the park after
+    forge.limited = False
+    clock.now = RESET
+    runner.tracker.flush()
+    assert forge.applied == [("assignees", "#1", ("owner",)),
+                             ("remove_label", "#1", _BOT_WORKING_LABEL)]
+    assert runner.tracker.pending == []
+
+
+def test_a_working_label_queued_at_the_pickup_is_not_added_after_the_card_moved(
+        tmp_path, monkeypatch):
+    from beeverforge.orchestrator.machine import _BOT_WORKING_LABEL
+
+    forge = _Forge()
+    clock = _Clock(now=100.0)
+    runner = _a_card_runner(tmp_path, monkeypatch, forge)
+    runner.tracker._clock = clock
+    runner.tracker.add_label("#1", _BOT_WORKING_LABEL)  # the pickup's mark meets the limit
+    _a_card_record(monkeypatch, {"1": [("stopped", 500.0)]})  # a person stopped the job after
+    forge.limited = False
+    clock.now = RESET
+    runner.tracker.flush()
+    assert forge.applied == [] and runner.tracker.pending == []
+
+
+def test_a_card_of_a_repository_written_with_capitals_is_judged_by_its_own_record(
+        tmp_path, monkeypatch):
+    forge = _Forge()
+    clock = _Clock(now=100.0)
+    web = _a_card_runner(tmp_path, monkeypatch, forge, "Acme/Web#1")
+    web.tracker._clock = clock
+    web.tracker.set_state("#1", JobState.VALIDATING)
+    # the door keys a card's record by the ref as it is written (`canonical_ref`), capitals kept
+    _a_card_record(monkeypatch, {"Acme/Web#1": [("delivered", 500.0)]})
+    forge.limited = False
+    clock.now = RESET
+    web.tracker.flush()
+    assert forge.applied == [], "a delivered card was marked validating again"
+    assert web.tracker.pending == []
+
+
+def test_a_promotion_goes_on_when_the_board_refuses_its_progress_mark(monkeypatch, caplog):
+    from beeverforge.contracts import Environment, Manifest
+    from beeverforge.orchestrator.promotion import PromotionRunner
+
+    class Tags:
+        def __init__(self) -> None:
+            self.tags: list[str] = []
+
+        def create_tag(self, *, tag, ref):
+            self.tags.append(tag)
+
+    class Healthy:
+        def deploy_status(self, *, env, ref):
+            return "success"
+
+        def health(self, *, url, timeout=10):
+            return True
+
+    tracker, _ = _a_github_row_whose_board_move_is_limited(monkeypatch)
+    forge = Tags()
+    promotion = PromotionRunner(  # its tracker is the bare row: nothing queues its marks
+        tracker=tracker, forge=forge, observer=Healthy(),
+        manifest=Manifest(environments={"prod": Environment(health_url="http://p/h")},
+                          prod_approvers=["a"]))
+    with caplog.at_level(logging.ERROR):
+        result = promotion.release_prod("#1", version="1.0", approver="a")
+    # the tag was pushed, and production was then verified: the mark is bookkeeping
+    assert forge.tags == ["v1.0"] and result.state is JobState.DONE
+    # `prod_releasing` has no column on this board and its label is accepted; `prod_verifying`
+    # is the move the limit refuses, after the tag
+    unrecorded = [r.getMessage() for r in caplog.records
+                  if "BEEVERFORGE_TICKET_STATE_UNRECORDED" in r.getMessage()]
+    assert len(unrecorded) == 1 and "-> prod_verifying" in unrecorded[0]
+
+
+def test_a_paused_jobs_queued_mark_is_kept_when_the_job_ends(tmp_path, monkeypatch):
+    forge, clock = _Forge(), _Clock()
+    runner = _built_runner(tmp_path, monkeypatch, forge)
+    runner.tracker._clock = clock
+    runner.tracker.set_state("#1", JobState.PAUSED)  # a mark, and no outcome is handed back for it
+    runner._drain_queued_effects("#1", ended=True)
+    assert [e["payload"]["state"] for e in runner.tracker.pending] == ["paused"]
+    forge.limited = False
+    clock.now = RESET
+    runner._drain_queued_effects()  # the next drain: the card says the job is paused
+    assert forge.applied == [("state", "#1", JobState.PAUSED, None)]
+
+
+def test_a_limit_met_again_whose_save_failed_is_applied_after_the_new_reset(
+        tmp_path, monkeypatch, caplog):
+    from beeverforge.adapters.tracker import deferred
+
+    forge, clock, t = _tracker(tmp_path)
+    t.comment("#1", "kept")
+    clock.now = RESET
+    landing = forge.comment
+
+    def again(ref, body):
+        raise RateLimited("spent", reset_at=RESET + 500)
+
+    forge.comment = again
+    real = deferred.os.replace
+    saves: list = []
+
+    def replace(src, dst):
+        saves.append(dst)
+        if len(saves) == 2:  # the first save is the claim's; the second puts the entry back
+            raise OSError("disk full")
+        real(src, dst)
+
+    monkeypatch.setattr(deferred.os, "replace", replace)
+    t.flush()  # claimed, limited again, and the file could not take the entry back
+    forge.comment = landing
+    forge.limited = False
+    clock.now = RESET + 500
+    with caplog.at_level(logging.ERROR):
+        t.flush()
+    assert forge.applied == [("comment", "#1", "kept")]
+    assert not any("BEEVERFORGE_QUEUED_EFFECT_DROPPED" in r.getMessage() for r in caplog.records)
