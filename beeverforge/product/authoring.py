@@ -178,6 +178,18 @@ class WriteResult:
     #: an older worker's dict, which never carried the key, decodes to. Always `""` when `ok`.
     refusal: str = NOT_REFUSED
 
+    #: A BREAKDOWN'S FRONT, SAID IN ONE SUMMARY (#487). `front` is the front's whole title, set on
+    #: every result `file_issues` answers; `because`, for a front not filed, is the short cause in
+    #: the person's language; `waiting_on`, for a front filed in the Backlog, is the whole title
+    #: of the front not filed that it builds on; `question` and `proposed` are the open question a
+    #: refusal asks, and the answer the review proposes for it. All `""` elsewhere, so a row an
+    #: older worker wrote decodes unchanged and is said as before.
+    front: str = ""
+    because: str = ""
+    waiting_on: str = ""
+    question: str = ""
+    proposed: str = ""
+
     def __post_init__(self) -> None:
         # the same shape as `actions.base.refused`'s check: a word outside the vocabulary is a
         # typo at a refusal site, and would otherwise travel as a failure nobody can trace
@@ -1347,6 +1359,18 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
         "decision belongs in the document first.",
     ]
     return "\n".join(parts)
+
+
+def waiting_section(waiting_on: str) -> str:
+    """The section a card of a breakdown ends with when it builds on a front of the same
+    requirement that was not filed (#487) — `""` when it waits on none. Filed in the Backlog, never
+    queued by the breakdown, it says on its face what it waits on, named whole, so nobody starts it
+    on a foundation that is not there."""
+    title = " ".join((waiting_on or "").split())
+    if not title:
+        return ""
+    return (f"\n\n## Waiting on\n\nThis card builds on “{title}”, a part of the same requirement "
+            f"that is not filed yet. Do not start it before that one is.")
 
 
 #: How much of a proposal's diff the sweep reads to see which files it touches. A diff longer than

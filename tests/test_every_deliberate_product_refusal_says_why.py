@@ -172,7 +172,6 @@ SENTENCES = {
     "correction_refused('unmapped')": "NOT_WAITING",
     "board_move_said('outside_the_slice')": "NOT_WAITING",
     "filing_held('queue')": "NOT_WAITING",
-    "breakdown_said('held')": "NOT_WAITING",
     "breakdown_said('carried_meanwhile')": "NOT_WAITING",
     "breakdown_said('out_of_time')": "NOT_WAITING",
     # a product that started before its code: the breakdown waits for its first source (#992)

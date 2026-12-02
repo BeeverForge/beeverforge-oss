@@ -1,0 +1,236 @@
+"""A refused front files its dependents as waiting, and the breakdown reports one short summary
+with whole titles (#487).
+
+THE DEFECT. One front of a breakdown was refused, by the floor or by the judge, and every front
+that built on it was held: the breakdown reported a chain of sentences ("A was not opened, so I
+held B, which builds on it… B was not opened, so I held C…"), and two of its sentences cut every
+title at 80 characters mid-word. On one requirement this filed 1 card out of 6.
+
+What these tests pin:
+
+- a front that builds on a refused one is filed in the Backlog, marked as waiting on the refused
+  front (down the chain, every waiting front names the front that was refused);
+- the report is one summary: "k of n filed. Not filed: '<A>', because <why>. Waiting on it:
+  '<B>' and '<C>'.", and the conversation is announced that summary;
+- no title in the report is cut: out of time, held by a card filed meanwhile, not filed, waiting;
+- a judge refusal that decides an open question asks it, with a proposed answer, in the same
+  message.
+
+These run the real `file_issues` and `_file_one`, with a tracker, a review and a decomposition of
+the test's own. New names are imported inside the tests: the file runs against the base too.
+"""
+
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+from beeverforge.product import cards, confirm
+from beeverforge.product.role import IssueDraft
+
+STORAGE, HISTORY, EXPORT = ("Store every delivered version", "Show the history of versions",
+                            "Export the list of clients")
+WHY = "the criterion cites a code the requirement does not name"
+#: 120 characters each, over any cut the report used to make
+LONG_A = ("Store every delivered version of the monthly report with its totals per category, "
+          "its author, and the day it was sent in")
+LONG_B = ("Show the history of versions of the monthly report, newest first, with who delivered "
+          "each one and what was changed in it")
+
+
+class _Tracker:
+    """Numbers each card it creates, and keeps the body it was created with."""
+
+    def __init__(self):
+        self.filed: list[tuple[str, str]] = []
+
+    @property
+    def created(self) -> list[str]:
+        return [title for title, _ in self.filed]
+
+    def body_of(self, title: str) -> str:
+        return next(body for t, body in self.filed if t == title)
+
+    def find_ticket(self, *, title: str):
+        return None
+
+    def create_ticket(self, *, title: str, body: str, **_kw) -> str:
+        self.filed.append((title, body))
+        return f"#{1000000 + len(self.filed)}"
+
+    def ticket_url(self, ref: str) -> str:
+        return f"https://forge/a/b/issues/{ref.lstrip('#')}"
+
+    def get_ticket(self, ref: str):
+        return SimpleNamespace(title="", state="open", raw="")
+
+
+def _front(title: str, *builds_on: int) -> IssueDraft:
+    return IssueDraft(title=title, objective="o", acceptance_criteria=["an observable criterion"],
+                      cites=66, builds_on=list(builds_on))
+
+
+def _requirement():
+    return SimpleNamespace(number=66, title="Delivered versions", body="b", asked_by="",
+                           path="0066.md", is_live=True, is_promise=True, came_from_the_code=False)
+
+
+def _module(tmp_path, monkeypatch, tracker, fronts, *, read_board=None):
+    from beeverforge.product import module as module_
+    from tests.test_the_product_owner_opens_a_card_as_described import _module as made
+
+    mod = made(tmp_path, tracker)
+    mod.project = mod.project.model_copy(update={"language": "en"})
+    requirement = _requirement()
+    drafts = SimpleNamespace(ok=True, issues=list(fronts))
+    monkeypatch.setattr(mod, "_role", lambda **k: SimpleNamespace(issues_for=lambda **kw: drafts))
+    monkeypatch.setattr(mod, "_workspace", lambda: (None, None))
+    monkeypatch.setattr(mod, "_read_board", read_board or (lambda **k: ([], "")))
+    monkeypatch.setattr(mod, "context", lambda **k: SimpleNamespace(
+        available=True, docs_path=str(tmp_path), link=SimpleNamespace(docs_repo="a/docs"),
+        corpus=SimpleNamespace(by_number=lambda n: requirement), docs_commit="",
+        requirements_dir="requirements"))
+    monkeypatch.setattr(mod, "_open_delivery", lambda *a, **k: None)
+    monkeypatch.setattr(module_, "may_act", lambda *a, **k: True)
+    return mod, requirement
+
+
+def _breakdown(tmp_path, monkeypatch, fronts, *, refused=(), read_board=None):
+    """`file_issues` over `fronts`, the review refusing the titles in `refused` with `WHY`."""
+    tracker = _Tracker()
+    mod, requirement = _module(tmp_path, monkeypatch, tracker, fronts, read_board=read_board)
+    monkeypatch.setattr(mod, "_vetter", lambda req, tr: (
+        lambda draft: (None, WHY) if draft.title in refused else (draft, "")))
+    results = mod.file_issues(requirement, actor="<@U1>", tracker=tracker, board=None)
+    return results, tracker, mod
+
+
+def _told(results) -> str:
+    return confirm.breakdown_told(SimpleNamespace(name="acme", language="en"), 66, results,
+                                  asked_for=True, module=SimpleNamespace(), language="en")
+
+
+# ── 1. the fronts on a refused one are filed, waiting on it ──────────────────────────────────────
+
+def test_the_fronts_on_a_refused_one_are_filed_in_the_backlog_waiting_on_it(tmp_path, monkeypatch):
+    results, tracker, _ = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT, 2)],
+        refused={STORAGE})
+
+    assert tracker.created == [HISTORY, EXPORT], "a front on a refused one was held, not filed"
+    assert [r.ok for r in results] == [False, True, True]
+    assert [getattr(r, "waiting_on", None) for r in results[1:]] == [STORAGE, STORAGE]
+    for title in (HISTORY, EXPORT):
+        body = tracker.body_of(title)
+        assert "## Waiting on" in body and STORAGE in body, body
+
+
+# ── 2. one short summary ─────────────────────────────────────────────────────────────────────────
+
+def test_the_breakdown_is_told_as_one_short_summary(tmp_path, monkeypatch):
+    results, _, _ = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT, 2)],
+        refused={STORAGE})
+
+    assert _told(results) == (
+        f"2 of 3 filed. Not filed: '{STORAGE}', because {WHY}. "
+        f"Waiting on it: '{HISTORY}' and '{EXPORT}'.")
+
+
+async def test_the_conversation_is_announced_the_summary(tmp_path, monkeypatch):
+    from beeverforge.product import door
+    from beeverforge.runtime.temporal import activities
+    from beeverforge.runtime.temporal.io import ProductBreakdownInput
+
+    results, _, mod = _breakdown(
+        tmp_path, monkeypatch, [_front(STORAGE), _front(HISTORY, 1), _front(EXPORT, 2)],
+        refused={STORAGE})
+    told: list[str] = []
+
+    async def _announce(project, *, id, conversation, text, room="", client=None):
+        told.append(text)
+        return SimpleNamespace(accepted=True)
+
+    monkeypatch.setattr(door, "announce", _announce)
+    monkeypatch.setattr(confirm, "_board_word", lambda module, key: "")
+    inp = ProductBreakdownInput(project="acme", number=66, actor="bia", asked_for=True,
+                                conversation="C1", language="en")
+
+    await activities._tell_the_breakdown(mod.project, inp, results)
+
+    assert told == [f"2 of 3 filed. Not filed: '{STORAGE}', because {WHY}. "
+                    f"Waiting on it: '{HISTORY}' and '{EXPORT}'."], told
+
+
+# ── 3. whole titles ──────────────────────────────────────────────────────────────────────────────
+
+def test_a_front_out_of_time_is_named_whole(tmp_path, monkeypatch):
+    assert len(LONG_A) == 120
+    monkeypatch.setattr(cards, "BREAKDOWN_BUDGET_SECONDS", -1)
+
+    results, tracker, _ = _breakdown(tmp_path, monkeypatch, [_front(LONG_A)])
+
+    assert tracker.created == [] and [r.ok for r in results] == [False]
+    assert LONG_A in results[0].detail, results[0].detail
+    assert f"'{LONG_A}'" in _told(results)
+
+
+def test_a_front_held_by_a_card_filed_meanwhile_is_named_whole(tmp_path, monkeypatch):
+    from tests.test_the_breakdown_asks_what_its_requirement_has import _card
+
+    reads = []
+
+    def read_board(**_kw):
+        reads.append(1)
+        # the board before the breakdown, and then a card of the requirement filed by hand
+        return ([] if len(reads) == 1 else [_card("1000077")]), ""
+
+    results, tracker, _ = _breakdown(tmp_path, monkeypatch, [_front(LONG_A)],
+                                     read_board=read_board)
+
+    assert tracker.created == [] and [r.ok for r in results] == [False]
+    assert LONG_A in results[0].detail and "#1000077" in results[0].detail, results[0].detail
+
+
+def test_the_summary_names_120_character_fronts_whole(tmp_path, monkeypatch):
+    assert len(LONG_B) == 120
+    results, _, _ = _breakdown(tmp_path, monkeypatch, [_front(LONG_A), _front(LONG_B, 1)],
+                               refused={LONG_A})
+
+    said = _told(results)
+
+    assert f"Not filed: '{LONG_A}'" in said, said
+    assert f"Waiting on it: '{LONG_B}'." in said, said
+
+
+# ── 4. an open question is asked, with a proposed answer ─────────────────────────────────────────
+
+QUESTION, PROPOSED = "Should the export include archived clients?", "No, only active clients"
+
+
+def test_an_open_question_refusal_asks_it_with_a_proposed_answer(tmp_path, monkeypatch):
+    from beeverforge.product.module import ProductModule
+
+    rubric = cards.load_rubric("")
+    answer = json.dumps({
+        "scores": {c.id: rubric.high for c in rubric.criteria},
+        "evidence": {c.id: "the card says it" for c in rubric.criteria},
+        "critical": ["decides_open_question"],
+        "findings": ["the card decides whether archived clients are exported"],
+        "told": ["the card decides whether archived clients are exported"],
+        "ask": QUESTION, "proposed": PROPOSED})
+    monkeypatch.setattr(ProductModule, "_card_judge", lambda self, harness: (lambda p: answer))
+    monkeypatch.setattr(cards, "in_a_room", lambda project, harness, phase: (lambda p: ""))
+    front = IssueDraft(title="Export the list of clients as CSV", objective=(
+        "The list of clients can be downloaded as a CSV file."), acceptance_criteria=[
+            "Downloading the list of clients gives a CSV with one line per client"], cites=66)
+    tracker = _Tracker()
+    mod, requirement = _module(tmp_path, monkeypatch, tracker, [front])
+
+    results = mod.file_issues(requirement, actor="<@U1>", tracker=tracker, board=None)
+
+    assert tracker.created == [] and [r.ok for r in results] == [False]
+    assert getattr(results[0], "question", None) == QUESTION
+    assert getattr(results[0], "proposed", None) == PROPOSED
+    said = _told(results)
+    assert QUESTION in said and PROPOSED in said, said
