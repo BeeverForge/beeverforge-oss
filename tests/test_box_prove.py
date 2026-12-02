@@ -12,7 +12,10 @@ running and money is being spent on an environment that cannot work.
 WHAT THE PROOF IS. Pull the image and resolve its tag to a digest; check the image contract item by
 item; check that the toolbox can even execute in that image; run the client's own `setup:` and then
 `validate:` against untouched `main`. Green means *your tests passed inside the factory* — the first
-time a client sees their own work succeed in our machine, and it costs **zero harness tokens**.
+time a client sees their own work succeed in our machine. Those stations cost **zero harness
+tokens**; the one call the proof makes to a model is the `harness answer` station's one-word
+question (ADR-0037, addendum of 2026-12-02), held in `test_the_proof_on_the_host.py` and
+`test_740_box_prove_asks_the_harness_in_an_image_box.py`.
 
 WHY EACH CHECK IS SEPARATE, with its own remedy. `doctor`'s standing bar: one cause, one actionable
 line. "The box does not work" is as useless as silence when there are seven ways for it not to.

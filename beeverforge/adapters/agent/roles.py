@@ -45,6 +45,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from beeverforge.environ import ENV_NAME_SHAPE
+from beeverforge.language import variant
 
 _ROLES_DIR = Path(__file__).resolve().parent.parent.parent / "org_defaults" / "roles"
 
@@ -314,8 +315,11 @@ def language_directive(language: str | None) -> str:
 
     Getting this backwards in either direction is visible immediately. A hard setting answers an
     English question in Portuguese; no setting at all makes proactive messages default to whatever
-    the model feels like, which for most models means English at a Brazilian client."""
-    lang = (language or DEFAULT_LANGUAGE).strip() or DEFAULT_LANGUAGE
+    the model feels like, which for most models means English at a Brazilian client.
+
+    A code that names no region is named by the product's variant (#491): "Write in **pt**" left
+    the dialect to the model, and a `pt` project is a Brazilian one (`variant.PRODUCT_VARIANT`)."""
+    lang = variant.named((language or DEFAULT_LANGUAGE).strip() or DEFAULT_LANGUAGE)
     return (
         f"# Language\n\n"
         f"Write in **{lang}** by default — that is this project's language, and it applies to "

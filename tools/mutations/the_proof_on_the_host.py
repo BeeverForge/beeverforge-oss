@@ -13,8 +13,9 @@ FOUR CLAIMS:
      on the door that has one.
   6. **A vendor's bad afternoon is not a verdict on this box** (the review of #109): only `auth`
      fails the proof, the rest are advisory, and the one paid call is recorded.
-  7. **The harness is asked one real question** on this box and only on this box — the credential
-     here is a login no variable reveals, and an isolating box's credential IS the variable.
+  7. **The harness is asked one real question** on this box — the credential here is a login no
+     variable reveals. (Since #740 a box that runs an image is asked too; that is proven by
+     `tools/mutations/740_box_prove_asks_the_harness_on_a_box_that_runs_an_image.py`.)
 
 The guard under test is `tests/test_the_proof_on_the_host.py`.
 """
@@ -115,7 +116,9 @@ MUTATIONS = [
 
     # ── 6. the one question (the demo's second defect, 2026-09-11) ─────────────────────────────
     ("the harness is never asked, and a signed-out machine proves a box again", PROVE,
-     "    if not p.honours_image and p.harness_answers is not None:", "    if False:", TEST),
+     # RE-PINNED 2026-12-01 (#740): the gate now asks every box.
+     "    return p.harness_answers is not None and (not p.honours_image or not missing)",
+     "    return False", TEST),
 
     ("a harness that could not answer is recorded as having answered", PROVE,
      "        elif asked[0]:", "        elif True:", TEST),
@@ -149,9 +152,7 @@ MUTATIONS = [
      "result=result)",
      "    return None", TEST),
 
-    ("every container proof spends an agent call for a credential it can already see", PROVE,
-     "    if not p.honours_image and p.harness_answers is not None:",
-     "    if p.harness_answers is not None:", TEST),
+    # RETIRED 2026-12-01: #740 asks on every box
 
     ("a harness with no read-only primitive is blamed instead of reported", PROVE,
      "        if asked is None:", "        if False:", TEST),
@@ -165,7 +166,10 @@ MUTATIONS = [
      TEST),
 
     ("the question is asked outside the box, proving a login where the job does not run", PROVE,
-     "            got = ask(sandbox=box, workspace=workspace, prompt=_ONE_WORD, phase=\"prove\")",
+     # RE-PINNED 2026-12-02 (#740): the harness is handed the proof's box under the question's
+     # own wall, so the argument is `walled`.
+     "            got = ask(sandbox=walled, workspace=workspace, prompt=_ONE_WORD, "
+     "phase=\"prove\")",
      "            got = ask(sandbox=None, workspace=workspace, prompt=_ONE_WORD, phase=\"prove\")",
      TEST),
 ]

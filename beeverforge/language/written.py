@@ -17,6 +17,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from beeverforge.language.variant import spelled
+
 #: The words no sentence of that language avoids for long, normalised (lowercase, unaccented). A
 #: word common to both — `a`, `do`, `no` — is in neither: it proves nothing.
 FUNCTION_WORDS: dict[str, frozenset[str]] = {
@@ -45,8 +47,9 @@ def _words(text: str) -> list[str]:
 
 
 def base(language: str | None) -> str:
-    """`pt-BR` → `pt`, `en-US` → `en`, `None` → `""`."""
-    return (language or "").strip().split("-")[0].lower()
+    """`pt-BR` → `pt`, `en-US` → `en`, `None` → `""`. `pt_BR` → `pt` too (#491): read as `pt_br`,
+    it was a language this module has no words for, and such a card was never judged."""
+    return spelled(language).partition("-")[0]
 
 
 def written_in(text: str) -> str | None:
