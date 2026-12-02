@@ -6,7 +6,8 @@ Run:  .venv/bin/python tools/mutate.py tools/mutations/656_the_shard_refresh_han
 The claims, each a row:
   1. no job of the refresh may write pull requests, and no step opens, approves or merges one,
      by `gh` or by an action;
-  2. the hand-off job writes contents only, and runs no code from the tree;
+  2. the hand-off job writes contents only, runs no code from the tree, and its checkout keeps
+     the credential the push needs;
   3. the hand-off step, run in a scratch clone whose git names nobody, says who commits, pushes
      `refresh-shard-durations/<run id>` holding the rebuilt table, writes to the step summary the
      compare link, the label, the title (the pushed commit's subject) and the body (which names
@@ -26,6 +27,7 @@ NO_CODE = f"{TEST}::test_the_hand_off_runs_no_code_from_the_tree"
 HANDS_OFF = (f"{TEST}::"
              "test_the_hand_off_pushes_the_branch_and_links_the_form_that_opens_its_pull_request")
 NOTHING = f"{TEST}::test_the_hand_off_pushes_nothing_when_main_already_holds_the_table"
+CREDENTIAL = f"{TEST}::test_the_hand_offs_checkout_keeps_the_credential_its_push_needs"
 
 PUSH = '          git push origin "$branch"\n'
 WARNING = ("          echo \"::warning::the shard table changed: $branch is pushed; open its pull "
@@ -51,7 +53,7 @@ MUTATIONS = [
      "      - uses: peter-evans/create-pull-request@v6\n      - env:\n          REPO:",
      NO_PULL_REQUEST),
 
-    # 2. the hand-off job writes contents only, and runs no code from the tree
+    # 2. the hand-off job writes contents only, runs no code from the tree, and can push
     ("the hand-off job may write nothing", WORKFLOW,
      "      contents: write\n", "      contents: read\n", PRIVILEGE),
     ("the hand-off runs the tree's code", WORKFLOW,
@@ -64,6 +66,12 @@ MUTATIONS = [
     ("the hand-off checks out the rebuilt commit, not main", WORKFLOW,
      "        with:\n          ref: main\n", "        with:\n          ref: ${{ github.sha }}\n",
      NO_CODE),
+    ("the hand-off's checkout drops the credential its push needs", WORKFLOW,
+     "        with:\n          ref: main\n",
+     "        with:\n          ref: main\n          persist-credentials: false\n", CREDENTIAL),
+    ("the hand-off's checkout drops the credential, the value written as a string", WORKFLOW,
+     "        with:\n          ref: main\n",
+     "        with:\n          ref: main\n          persist-credentials: 'false'\n", CREDENTIAL),
 
     # 3. what the hand-off step does, run
     ("the hand-off commits without naming who commits", WORKFLOW,

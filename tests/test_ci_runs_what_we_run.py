@@ -652,6 +652,23 @@ def test_the_hand_off_runs_no_code_from_the_tree():
             assert not _RUNS_CODE.search(line), f"the hand-off runs code: {line}"
 
 
+def test_the_hand_offs_checkout_keeps_the_credential_its_push_needs():
+    """The push authenticates with the token `actions/checkout` leaves in the clone's git
+    configuration: in the log of run 45199344687 on main (2026-11-23) the checkout sets
+    `http.https://github.com/.extraheader`, the push of the branch goes through, and the header is
+    unset after the job. `persist-credentials: false`, which the rebuild job sets and a hardening
+    pass would add here too, leaves no token, so the run would end at `git push`: at its last step
+    again, as that run ended at `gh pr create`. The scratch remote below is a local path, which
+    asks for no credential, so no run of the step can see this. The key is read instead."""
+    _name, job, _step = _hand_off(_workflow(REFRESH))
+
+    checkout = next(step for step in job["steps"]
+                    if str(step.get("uses", "")).startswith("actions/checkout@"))
+    kept = (checkout.get("with") or {}).get("persist-credentials", True)
+    assert str(kept).lower() == "true", (
+        "the hand-off's checkout drops the credential its push needs", checkout)
+
+
 #: the expressions a hand-off step may read through `env:`, and what the run below hands each
 _CONTEXT = {"${{ github.repository }}": "example-owner/example-repo"}
 _MAIN_TABLE = '{\n  "tests/test_a.py": 1.0\n}\n'
