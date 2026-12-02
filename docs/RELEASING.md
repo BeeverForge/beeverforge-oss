@@ -111,6 +111,9 @@ hand.
   of `main` never claims to be a release it is not: `x.(y+1).0.dev0` after `vx.y.z` tagged from
   `main`, and `x.y.z-rc.(N+1).dev0` after a candidate. A patch tagged on a release branch leaves
   `main`'s version as it is.
+- **A hotfix from `main` moves its version back, then forward again.** `main` declares
+  `x.(y+1).0.dev0`, and the hotfix's version pull request declares `x.y.(z+1)`, a lower version, on
+  purpose. The pull request after the tag declares `x.(y+1).0.dev0` again.
 
 ## The release notes
 
@@ -240,7 +243,8 @@ tracking issue.
   - **Built from the commit**, when `:main` has moved on:
     ```bash
     git worktree add <scratch>/tagged <the commit>
-    docker build -f docker/cli.Dockerfile -t beeverforge-cli:<the commit> <scratch>/tagged
+    docker build -f <scratch>/tagged/docker/cli.Dockerfile -t beeverforge-cli:<the commit> \
+      <scratch>/tagged
     ```
 
   Write the commit and the image's digest, or the built image's id, in the tracking issue.
@@ -294,6 +298,10 @@ tracking issue.
    nor its due date is a release.
 
 ### A candidate
+
+A candidate is of the next night's minor, `x.y.0-rc.N`. **While it is being tried, the nightly
+release waits.** That minor's final is released when the release manager decides, by the same
+steps, and the next night releases as usual again. A hotfix does not wait.
 
 A candidate is the same steps with `x.y.z-rc.N`. Tell whoever will try it where the release page is,
 and to report what they find in the tracking issue. A defect found in it is fixed on `main`, and the
@@ -392,9 +400,14 @@ A fix that cannot wait for the night is released as the next patch of the last r
 it is merged:
 
 1. **Merge the fix on `main`**, with its fragment, like any pull request.
-2. **From `main`, when `main` carries nothing but fixes since the last release**, that is when every
-   fragment in `changes/` is a `fix`: [Making a release](#making-a-release), steps 1 to 4, with
-   `x.y.(z+1)`.
+2. **From `main`, when `main` carries nothing but fixes since the last release:**
+   [Making a release](#making-a-release), steps 1 to 4, with `x.y.(z+1)`. "Nothing but fixes" reads
+   the fragments in `changes/`:
+   - every one is a `fix` or a `security`;
+   - or it is an `upgrade` or a `limitation` with the issue number of one of those, since that line
+     belongs to the fix.
+
+   A `highlight` or a `behaviour` fragment means `main` carries more than fixes.
 3. **Otherwise from a release branch**, because a patch from `main` would carry the features merged
    since the last release: [A fix on a release branch](#a-fix-on-a-release-branch), from the last
    release's tag.
@@ -472,7 +485,8 @@ release manager decides so.
 ## One-time setup (done once per repository, by an admin)
 
 - **A ruleset on `release/*`** (`release branches`): no deletion, no force-push, and changes only
-  through a pull request whose required checks pass, merged by squash.
+  through a pull request, merged by squash. As on `main`, the pull request needs no approval, and
+  its required check, `opus/semantic-review`, is the review.
   - **No "Require linear history" rule.** GitHub checks it over the whole history of a branch being
     created. `main`'s history holds one merge commit, `dd8072e` (#1, from before `main` had the
     rule), so that rule refused the cut of `release/0.5` and would refuse every later one.
