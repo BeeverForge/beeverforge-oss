@@ -191,6 +191,10 @@ jobs:
 
       # The workflow comes from `main` (or, for a draft made ready, the base branch). The PR
       # checkout is input data only.
+      #
+      # THE WHOLE HISTORY, EVERY BRANCH (`fetch-depth: 0`): the diff is made in this checkout
+      # (`Collect`), from the merge base, and a checkout of one commit holds none. Measured on
+      # 2026-12-02 for this repository: 6 s and 21 MiB.
       - name: Read the PR tree
         if: steps.need.outputs.needed == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -214,10 +218,32 @@ jobs:
             echo "The PR changed while the review was starting."
             exit 1
           fi
-          # GitHub refuses its diff endpoint above 300 files. Compare the merge base to the
-          # pinned head locally, as the pull request diff does, using the full checkout history.
-          base_sha="$(jq -er '.baseRefOid | select(type == "string" and length > 0)' context/pr.json)"
-          git -C source diff --no-ext-diff --no-textconv --no-color "$base_sha...$HEAD_SHA" > context/pr.diff
+          # THE DIFF IS MADE HERE, NOT ASKED OF GITHUB. GitHub's diff endpoint answers HTTP 406
+          # above 300 files, and `gh pr diff` refuses a diff that holds a terminal escape
+          # sequence: either one left a pull request with "Review unavailable" (#661 at fbeb832,
+          # #849 at bf8ad7b, both on 2026-12-01). What is compared is what GitHub compares, the
+          # pinned head with its merge base on the pull request's base commit: on 2026-12-02 the
+          # two counted the same files for each of the 308 pull requests this repository had.
+          #
+          # THE BASE IS A COMMIT ID AND NOTHING ELSE. A name would be read as whatever this
+          # checkout calls by it, and a word that starts with a dash as an option of git's.
+          base_sha="$(jq -r '.baseRefOid // ""' context/pr.json)"
+          if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::GitHub named no base commit for #$PR_NUMBER, so the review has nothing to compare its head with. Run the review again (gh workflow run opus-semantic-review.yml -f pr=$PR_NUMBER); if it says this again, the workflow no longer reads the base commit."
+            exit 1
+          fi
+          # THE PULL REQUEST'S TREE STAYS DATA. git reads `.gitattributes` and `.gitmodules` from
+          # the tree it stands in, and the pull request wrote both: `* -diff` turned every file
+          # of the diff into "Binary files differ", and `ignore = all` left a submodule it added
+          # out (measured on 2026-12-02, git 2.43.0). So attributes are read from the empty
+          # tree, no submodule is ignored, and no diff or textconv program runs, whatever this
+          # checkout's configuration says.
+          empty_tree="$(git -C source hash-object -t tree /dev/null)"
+          if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv --no-color \
+              --ignore-submodules=none "$base_sha...$HEAD_SHA" > context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then
+            echo "::error::The review could not compare the head of #$PR_NUMBER with its base commit ${base_sha:0:12} ($(head -c 200 "$RUNNER_TEMP/diff.err" | tr '\n' ' ' | sed 's/ *$//')). If the base branch was rewritten, update the pull request's branch; otherwise run the review again (gh workflow run opus-semantic-review.yml -f pr=$PR_NUMBER)."
+            exit 1
+          fi
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             | jq -cs '[.[][] | .filename]' > context/changed-files.json
           if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
