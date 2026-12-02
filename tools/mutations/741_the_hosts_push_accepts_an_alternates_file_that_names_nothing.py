@@ -7,7 +7,7 @@ THE CLAIMS, each held by a row:
      (Claude Code's scrub mode writes an empty one), so the push goes on.
   2. **Every other one is still refused**: one read through a link (`O_NOFOLLOW`), a FIFO
      opened without blocking (`O_NONBLOCK`), one that is not a regular file, one past the cap
-     (even of whitespace), and one naming anything at all.
+     (even of whitespace, by its `fstat` size and by what is read), and one naming anything at all.
   3. **An alternates file below `objects` but outside `objects/info` is refused**, because git
      reads a blank line as the relative path `objects/<blank>` and follows that directory's own
      alternates in turn. Its name is compared after NFC and `casefold()`, since a
@@ -33,13 +33,20 @@ MUTATIONS = [
      f"{TEST}::test_names_nothing_refuses_a_fifo_without_waiting_for_a_writer"),
 
     ("an alternates entry that is not a regular file is read as if it were one", PUSH,
-     "        if not stat.S_ISREG(os.fstat(fd).st_mode):\n",
-     "        if False:\n",
+     "        if not stat.S_ISREG(held.st_mode) or held.st_size > _MOST_ALTERNATES:\n",
+     "        if held.st_size > _MOST_ALTERNATES:\n",
      f"{TEST}::test_names_nothing_refuses_what_is_not_a_regular_file"),
 
-    ("an alternates file of any size is accepted when what was read is whitespace", PUSH,
+    ("an alternates file past the cap is judged only on what one short read returned", PUSH,
+     "        if not stat.S_ISREG(held.st_mode) or held.st_size > _MOST_ALTERNATES:\n",
+     "        if not stat.S_ISREG(held.st_mode):\n",
+     f"{TEST}::test_names_nothing_refuses_a_file_past_the_cap_even_on_a_short_read"),
+
+    ("an alternates file that grew past the cap after its fstat is accepted when what was read is "
+     "whitespace", PUSH,
      "    if len(data) > _MOST_ALTERNATES:\n",
-     "    if False:\n"),
+     "    if False:\n",
+     f"{TEST}::test_names_nothing_refuses_a_file_that_grew_past_the_cap_after_its_fstat"),
 
     ("an alternates file naming a path, a URL or a comment is accepted as naming nothing", PUSH,
      "    return set(data) <= _BLANK\n",

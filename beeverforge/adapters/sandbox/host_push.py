@@ -389,14 +389,15 @@ def _names_nothing(path: Path) -> bool:
     must not hold the push), a regular file, at most `_MOST_ALTERNATES` bytes, and nothing but
     ASCII whitespace (empty included), as Claude Code's scrub mode leaves it. Anything else, a
     file that cannot be opened included, is False, and the caller refuses it. The size is judged
-    on what is read (one byte past the cap), so a file that grew after the walk is held to the
-    cap too."""
+    both on `fstat` (a filesystem may return a short read) and on what is read (one byte past the
+    cap), so a file that grew after the walk is held to the cap too."""
     try:
         fd = os.open(path, os.O_NOFOLLOW | os.O_RDONLY | os.O_NONBLOCK)
     except OSError:
         return False
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        held = os.fstat(fd)
+        if not stat.S_ISREG(held.st_mode) or held.st_size > _MOST_ALTERNATES:
             return False
         data = os.read(fd, _MOST_ALTERNATES + 1)
     finally:

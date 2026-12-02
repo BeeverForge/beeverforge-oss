@@ -361,3 +361,41 @@ def test_names_nothing_refuses_bytes_that_are_not_ascii_whitespace(tmp_path, con
     alternates.write_bytes(content)
 
     assert _names_nothing(alternates) is False
+
+
+def test_names_nothing_refuses_a_file_past_the_cap_even_on_a_short_read(tmp_path, monkeypatch):
+    """A filesystem may return a short read for a regular file (some FUSE or bind mounts): a file
+    past the cap whose first chunk is whitespace and whose rest names a path is refused on its
+    `fstat` size, not only on what one read returned (#741)."""
+    from beeverforge.adapters.sandbox import host_push
+
+    alternates = tmp_path / "alternates"
+    alternates.write_bytes(b" " * host_push._MOST_ALTERNATES + b"\n/elsewhere/objects\n")
+    real_read = os.read
+
+    def short_read(fd, size):
+        return real_read(fd, min(size, 16))
+
+    monkeypatch.setattr(os, "read", short_read)
+
+    assert host_push._names_nothing(alternates) is False
+
+
+def test_names_nothing_refuses_a_file_that_grew_past_the_cap_after_its_fstat(tmp_path,
+                                                                             monkeypatch):
+    """A file that `fstat` saw small but that grew before the read is held to the cap on what is
+    read: the `fstat` here reports it empty, and the read still finds more than the cap (#741)."""
+    from beeverforge.adapters.sandbox import host_push
+
+    alternates = tmp_path / "alternates"
+    alternates.write_bytes(b" " * (host_push._MOST_ALTERNATES + 1))
+    real_fstat = os.fstat
+
+    def stale_fstat(fd):
+        held = list(real_fstat(fd))
+        held[6] = 0  # st_size, as it was before the file grew
+        return os.stat_result(held)
+
+    monkeypatch.setattr(os, "fstat", stale_fstat)
+
+    assert host_push._names_nothing(alternates) is False
