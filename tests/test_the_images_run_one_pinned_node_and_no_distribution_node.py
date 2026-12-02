@@ -32,6 +32,7 @@ import urllib.request
 
 import pytest
 
+from tests import claude_cli_output as cli
 from tests import dockerfiles
 
 ROOT = dockerfiles.ROOT
@@ -179,9 +180,9 @@ WORKER_ASKS = (
     ("node", "node --version", "{v}"),
     ("npm", "npm --version", ""),
     ("npx", "npx --version", ""),
-    ("the preflight claude", "claude --version", "2.1.309"),
+    ("the preflight claude", "claude --version", cli.PINNED),
     ("the toolbox's node", "/opt/beeverforge-toolbox/runtime/bin/node --version", "{v}"),
-    ("the toolbox's claude", "/opt/beeverforge-toolbox/claude --version", "2.1.309"),
+    ("the toolbox's claude", "/opt/beeverforge-toolbox/claude --version", cli.PINNED),
     ("the toolbox's codex", "/opt/beeverforge-toolbox/codex --version", "0.146.0"),
     ("the toolbox's kimi", "/opt/beeverforge-toolbox/kimi --version", "0.31.1"),
     ("the toolbox's opencode", "/opt/beeverforge-toolbox/opencode --version", "1.18.13"),
@@ -195,7 +196,7 @@ SANDBOX_ASKS = (
     ("npx", "npx --version", ""),
     ("pnpm", "pnpm --version", "10.14.0"),
     ("yarn", "yarn --version", "1.22.22"),
-    ("claude", "claude --version", "2.1.309"),
+    ("claude", "claude --version", cli.PINNED),
     ("the toolchain record", "cat /etc/beeverforge-toolchain", "node={v}"),
 )
 #: `dpkg-query` over every installed package, one name per line.

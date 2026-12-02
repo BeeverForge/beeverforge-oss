@@ -12,7 +12,8 @@ WHAT IS HELD HERE, read from the Dockerfiles' instructions (never their comments
   · the three are the same version, so the worker's passes and the boxes run one CLI;
   · it is the version the parser fixtures were measured on (`tests/claude_cli_output.py`), so the
     shapes the tests read are the shapes the shipped CLI prints;
-  · it is at least the oldest version the API named as accepted.
+  · it is at least the oldest version the API named as accepted;
+  · it is at least the oldest version seen to accept the token 2.1.309 refused (#897).
 """
 
 from __future__ import annotations
@@ -24,6 +25,12 @@ from tests.dockerfiles import DOCKER, instructions
 
 #: The oldest version the API accepted when 2.1.219 was refused (#436, measured 2026-11-04).
 OLDEST_ACCEPTED = (2, 1, 280)
+
+#: The oldest version seen to accept the token 2.1.309 refused (#740: "Unable to verify organization
+#: for the current authentication token" from 2.1.309, the same token accepted by 2.1.326 under the
+#: same organisation requirement; ADR 0037, addendum of 2026-12-02). Pinned below it, a box refuses
+#: a valid token and the first job dies before any work (#897).
+OLDEST_ACCEPTING_THE_TOKEN = (2, 1, 326)
 
 #: Every place an image installs the CLI: the base image's box copy, the toolbox stage's build
 #: argument and the worker's own copy.
@@ -68,3 +75,9 @@ def test_the_pin_is_a_version_current_models_accept():
     assert _version(cli.PINNED) >= OLDEST_ACCEPTED, (
         f"{cli.PINNED} is older than {'.'.join(map(str, OLDEST_ACCEPTED))}, the oldest version "
         "the API accepts")
+
+
+def test_the_pin_accepts_the_token_2_1_309_refused():
+    assert _version(cli.PINNED) >= OLDEST_ACCEPTING_THE_TOKEN, (
+        f"{cli.PINNED} is older than {'.'.join(map(str, OLDEST_ACCEPTING_THE_TOKEN))}, the oldest "
+        "version seen to accept the token 2.1.309 refused (#740)")

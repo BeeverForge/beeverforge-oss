@@ -28,7 +28,7 @@ MUTATIONS = [
      "RUN npm install -g @anthropic-ai/claude-code@2.1.219"),
 
     ("the fixtures are declared on the refused 2.1.219", CLI,
-     'PINNED = "2.1.309"',
+     'PINNED = "2.1.328"',
      'PINNED = "2.1.219"'),
 
     ("the worker installs whatever version is latest", WORKER,
