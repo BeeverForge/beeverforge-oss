@@ -103,3 +103,83 @@ def compose_image(service: str) -> str:
 def tracked() -> list[pathlib.Path]:
     """Every Dockerfile under `docker/`, sorted. A guard that globs cannot miss a new one."""
     return sorted(DOCKER.glob("*.Dockerfile"))
+
+
+# ── what a stage RUNS, as the shell splits it ────────────────────────────────────────────────────
+#: Words that open a shell construct rather than name a command: `{ apt-get …; }`, `if …; then`.
+_SHELL_KEYWORDS = frozenset({"{", "}", "!", "if", "then", "else", "elif", "fi", "do", "done",
+                             "while", "until", "for", "case", "esac"})
+#: The separators a RUN line chains its commands with, as `shlex` hands them back.
+_SEPARATORS = frozenset({"&&", "||", ";", "|", "&", "(", ")", ";;"})
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+
+
+def _logical_lines(text: str) -> list[str]:
+    """One string per instruction: comment lines dropped (Docker drops them inside a continuation
+    too), backslash continuations joined."""
+    out: list[str] = []
+    current: str | None = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith("#") or (not line and current is None):
+            continue
+        current = line if current is None else f"{current} {line}"
+        if current.endswith("\\"):
+            current = current[:-1].rstrip()
+            continue
+        out.append(current)
+        current = None
+    if current:
+        out.append(current)
+    return out
+
+
+def shell_commands(script: str) -> list[list[str]]:
+    """`script` split into its simple commands, each a list of words with any leading `NAME=value`
+    and shell keyword dropped: so `X=1 sh a.sh && { apt-get install -y b; }` is
+    `[["sh", "a.sh"], ["apt-get", "install", "-y", "b"]]`. Quoted text stays one word, so a package
+    named inside an `echo "…"` is an argument of `echo`, never an install."""
+    import shlex
+
+    lexer = shlex.shlex(script, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    commands: list[list[str]] = [[]]
+    for token in lexer:
+        if token in _SEPARATORS or set(token) <= set("();|&"):
+            commands.append([])
+            continue
+        if not commands[-1] and (token in _SHELL_KEYWORDS or _ASSIGNMENT.match(token)):
+            continue
+        commands[-1].append(token)
+    return [c for c in commands if c]
+
+
+def stage_runs(path: pathlib.Path) -> list[tuple[str, str | None, list[list[str]]]]:
+    """`(resolved FROM, stage name or None, the commands its RUN instructions execute)` for every
+    stage of `path`, in order. Read from the instructions — never from prose about them."""
+    text = path.read_text()
+    args = arg_defaults(text)
+    stages: list[tuple[str, str | None, list[list[str]]]] = []
+    for line in _logical_lines(text):
+        word, _, rest = line.partition(" ")
+        if word.upper() == "FROM":
+            found = _FROM.match(line)
+            assert found, f"{path.name}: a FROM this reader cannot parse: {line!r}"
+            stages.append((resolve(found.group(1), args), found.group(2), []))
+        elif word.upper() == "RUN" and stages:
+            body = rest.strip()
+            while body.startswith("--"):
+                body = body.partition(" ")[2].lstrip()
+            stages[-1][2].extend(shell_commands(body))
+    return stages
+
+
+def apt_installs(commands: list[list[str]]) -> set[str]:
+    """The packages an `apt-get install` / `apt install` among `commands` names, versions dropped."""
+    packages: set[str] = set()
+    for words in commands:
+        if words[0] in {"apt-get", "apt"} and "install" in words:
+            after = words[words.index("install") + 1:]
+            packages.update(re.split(r"[=:]", w, maxsplit=1)[0] for w in after
+                            if not w.startswith("-"))
+    return packages

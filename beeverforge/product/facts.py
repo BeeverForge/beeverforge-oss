@@ -54,7 +54,16 @@ import re
 import shutil
 from pathlib import Path
 
-from beeverforge.memory.ledger import DECISION, Loop, fold, waiting
+from beeverforge.memory.ledger import (
+    ANSWERED,
+    ANSWERED_IN,
+    DECISION,
+    OPEN,
+    Loop,
+    decision_ended,
+    fold,
+    waiting,
+)
 from beeverforge.techlead.pack import _MIN_BODY, _PREFIX, _exclude, manifest, pack_dir
 from beeverforge.util import utf8
 
@@ -138,12 +147,19 @@ def render_decisions(rows: list[Loop]) -> str:
     if not decisions:
         lines.append("No decision has been asked of anybody yet.")
         return "\n".join(lines) + "\n"
-    lines.append(f"{len(decisions)} decision(s) the product role asked a person for. An open one "
-                 f"is still theirs to take; an answered one says how it ended, in the ledger's own "
-                 f"word — never a guess about what was decided.")
+    lines.append(f"{len(decisions)} decision(s) the product role asked a person for. OPEN: still "
+                 f"theirs to take. REPLIED: the person wrote again, which stopped the reminder; no "
+                 f"decision is recorded, so it may be asked again. ANSWERED: an answer is written "
+                 f"down, and the line says where. Never a guess about what was decided.")
     lines.append("")
     for loop in decisions:
-        verdict = "OPEN" if loop.waiting else f"ANSWERED ({loop.outcome or 'no outcome recorded'})"
+        ended = decision_ended(loop)
+        if ended == OPEN:
+            verdict = "OPEN"
+        elif ended == ANSWERED:
+            verdict = f"ANSWERED (written in {(loop.context or {}).get(ANSWERED_IN, '')})"
+        else:
+            verdict = "REPLIED (no decision recorded; may be asked again)"
         asked = str((loop.context or {}).get("asked", "") or "").strip()
         lines.append(f"- {loop.ts[:10] or '?'} `{loop.subject}` — {verdict}"
                      + (f": {asked}" if asked else "")

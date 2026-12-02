@@ -69,6 +69,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 # #448 — another pass on a card's change, from the card itself, and its other
                 # half: the requester's "that's it"
                 "product_adjust", "product_accept_change",
+                # #482 — a parked card sent back to work, or narrowed, from the card itself
+                "product_resume_parked",
                 # a card's preview (ADR-0050 D6): the person who asked for the change looks at it
                 "preview_start", "preview_stop", "preview_rebuild",
                 # #348: letting a preview run its change's own shape, once a person has read it

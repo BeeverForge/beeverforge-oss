@@ -47,6 +47,47 @@ class Refusal(ReadModel):
     detail: str | None = None
 
 
+class PreviewServiceRead(ReadModel):
+    """One service exposed by a live preview."""
+
+    name: str | None = None
+    url: str | None = None
+    from_change: bool | None = None
+    health: str | None = None
+
+
+class PreviewRead(ReadModel):
+    """One preview's status and short-lived links, when a deployment exposes previews."""
+
+    unit: str | None = None
+    state: str | None = None
+    live: bool | None = None
+    services: list[PreviewServiceRead] | None = None
+    headline: str | None = None
+    starting: str | None = None
+    started_at: int | None = None
+    ended_at: int | None = None
+    link: str | None = None
+    images: dict[str, str] | None = None
+    base_moved: dict[str, str] | None = None
+    notes: list[str] | None = None
+    missing: list[str] | None = None
+    stale: list[str] | None = None
+    proposal_url: str | None = None
+    log_dir: str | None = None
+    expires_at: int | None = None
+    commits: dict[str, str] | None = None
+    cards: list[str] | None = None
+    pr_urls: list[str] | None = None
+    started_by: str | None = None
+    who: str | None = None
+    can_start: bool | None = None
+    own_shape: str | None = None
+    shape_from: str | None = None
+    can_allow_shape: bool | None = None
+    why: str | None = None
+
+
 # ── the floor ───────────────────────────────────────────────────────────────────────────────────
 
 class FloorRead(ReadModel):
@@ -145,8 +186,19 @@ class JournalJobs(RootModel[list[JournalJob]]):
     """The local jobs, the most recently updated first."""
 
 
+class Option(ReadModel):
+    key: str | None = None
+    label: str | None = None
+    consequence: str | None = None
+
+
 class EngineJob(ReadModel):
-    """One job as the durable engine lists it (`runtime.temporal.view.list_jobs`)."""
+    """One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).
+
+    `need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices
+    offered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision
+    has its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`
+    on a job nobody is asked about."""
 
     workflow_id: str | None = None
     run_id: str | None = None
@@ -158,6 +210,8 @@ class EngineJob(ReadModel):
     action: dict[str, Any] | None = None
     attention: bool | None = None
     wedged: bool | None = None
+    need: str | None = None
+    options: list[Option] | None = None
 
 
 class EngineJobsRead(ReadModel):
@@ -226,15 +280,26 @@ class PullRequestDetail(ReadModel):
 
 
 class BoardRead(ReadModel):
-    """`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read."""
+    """`/api/board/{project}` — `columns`/`cards` are `None` when the board could not be read.
+
+    `column_keys` is the stage of each of `columns`, in the same order: `backlog`, `todo`,
+    `in_progress`, `in_review`, `needs_review`, `needs_action`, `done`, or `""` for a column the
+    project maps to no stage. `pickup_column` is the column work is picked up from, which a
+    misconfigured board may not have. `backlog_column` is the column of a card nobody queued, and
+    `None` on a board that has none. All three are `None` wherever `columns` is. `why` is the
+    sentence of a board that was read and has no columns (#689), where `columns` is `None`."""
 
     project: str | None = None
     columns: list[str] | None = None
+    column_keys: list[str] | None = None
+    pickup_column: str | None = None
+    backlog_column: str | None = None
     cards: list[BoardCard] | None = None
     poll_seconds: Number | None = None
     board: bool | None = None
     card: CardDetail | None = None
     pr: PullRequestDetail | None = None
+    why: str | None = None
 
 
 # ── what needs a person ─────────────────────────────────────────────────────────────────────────
@@ -242,12 +307,6 @@ class BoardRead(ReadModel):
 class HowToAnswer(ReadModel):
     method: str | None = None
     url: str | None = None
-
-
-class Option(ReadModel):
-    key: str | None = None
-    label: str | None = None
-    consequence: str | None = None
 
 
 class InboxItem(ReadModel):
@@ -774,3 +833,77 @@ class VersionRead(ReadModel):
     image: ImageRead | None = None
     engine: EngineAddressRead | None = None
     addons: list[AddonRow] | None = None
+
+
+# ── the words the server owns ───────────────────────────────────────────────────────────────────
+
+class StationWord(ReadModel):
+    """One station of the line. `two_stage_only`: a single-agent project does not have it."""
+
+    key: str | None = None
+    label: str | None = None
+    what: str | None = None
+    two_stage_only: bool | None = None
+
+
+class StateWord(ReadModel):
+    """One state a job is reported in. `station` is `None` for a state that says nothing about
+    where on the line the job is; `ended` is the word for a run that finished in it, when it has
+    one of its own."""
+
+    key: str | None = None
+    station: str | None = None
+    now: str | None = None
+    past_the_merge: bool | None = None
+    ended: str | None = None
+
+
+class NeedWord(ReadModel):
+    key: str | None = None
+    label: str | None = None
+
+
+class BoardStageWord(ReadModel):
+    """One stage of a board (`column_keys` of the board read). `person_moves`: a person may open a
+    card in, or move one to, a column of this stage."""
+
+    key: str | None = None
+    meaning: str | None = None
+    person_moves: bool | None = None
+
+
+class DeployWord(ReadModel):
+    key: str | None = None
+    word: str | None = None
+
+
+class GateAnswerWord(ReadModel):
+    """One answer a merge gate takes: the action's name, its button, and what to say while it is
+    being sent."""
+
+    key: str | None = None
+    label: str | None = None
+    doing: str | None = None
+
+
+class MergeWaitWords(ReadModel):
+    auto: str | None = None
+    human: str | None = None
+
+
+class VocabularyRead(ReadModel):
+    """`/api/v1/vocabulary` — the words the server owns, so no front end keeps a copy. `brand` is
+    the name this deployment gives its panel; the rest is the same on every deployment of a
+    version, and is committed as `docs/reference/vocabulary.json`. `attention` lists the states
+    that need a person, and `stream_ended` the name of the event a stream ends with."""
+
+    brand: str | None = None
+    stations: list[StationWord] | None = None
+    states: list[StateWord] | None = None
+    needs: list[NeedWord] | None = None
+    board_stages: list[BoardStageWord] | None = None
+    deploys: list[DeployWord] | None = None
+    gate_answers: list[GateAnswerWord] | None = None
+    attention: list[str] | None = None
+    merge_wait: MergeWaitWords | None = None
+    stream_ended: str | None = None

@@ -41,8 +41,12 @@ MUTATIONS = [
 
     # 2. the core's calls
     ("the cache's remote probe reads the machine's transports again", CACHE,
-     '    rc, out = _git(gitpin.pinned(["ls-remote", "--symref", "--", clone_url, "HEAD"]))',
-     '    rc, out = _git(["ls-remote", "--symref", "--", clone_url, "HEAD"])'),
+     # RE-PINNED 2026-11-25: a repository on this machine is served as its owner
+     # RE-PINNED (#744): the call carries the cleared credential helper as its env
+     '            rc, out = _git(gitpin.pinned(["ls-remote", "--symref", *served, "--", clone_url,\n'
+     '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
+     '            rc, out = _git(["ls-remote", "--symref", *served, "--", clone_url, "HEAD"],\n'
+     '                           env=gitcredential.forge_env(clone_url))'),
     ("the preview's head read reads the machine's transports again", DEMAND,
      '        done = subprocess.run(gitpin.argv(["ls-remote", "--heads", "--", remote,\n'
      '                                           f"refs/heads/{branch}"]),',
@@ -52,11 +56,13 @@ MUTATIONS = [
      # RE-PINNED (#91): the review's fetch now runs under the cache key's lock, one indent deeper
      '                rc, said = _run(gitpin.argv(["-C", str(repo_path), "fetch", "--",\n'
      '                                             remote_url or "origin",\n'
+     # RE-PINNED (#744): the fetch carries the cleared credential helper as its env
      '                                             f"+{branch}:refs/remotes/origin/{branch}"]),\n'
-     '                                timeout=180)',
+     '                                timeout=180, env=gitcredential.forge_env(remote_url))',
      '                rc, said = _run(["git", "-C", str(repo_path), "fetch", "--",\n'
      '                                  remote_url or "origin",\n'
-     '                                  f"+{branch}:refs/remotes/origin/{branch}"], timeout=180)',
+     '                                  f"+{branch}:refs/remotes/origin/{branch}"], timeout=180,\n'
+     '                                env=gitcredential.forge_env(remote_url))',
      TEST + "::test_the_review_workspaces_fetch_never_runs_an_ext_remote"),
 
     # 3. the guard and subcommand

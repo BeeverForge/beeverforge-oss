@@ -35,7 +35,7 @@ from pathlib import Path
 
 import yaml
 
-from beeverforge import gitpin, namespace
+from beeverforge import gitcredential, gitpin, namespace
 from beeverforge.util import utf8, yaml_io
 
 #: What `authoring` writes: `requirements/0007-editar-conciliado.md`. A file that does not match
@@ -334,14 +334,17 @@ def seed_context_repository(project, docs: str, *, sources: list[str]) -> tuple[
         return created, ""
     name = getattr(project, "name", "")
     listed = "".join(f"\n  - {s}" for s in sources) or " []"
+    # `where` CARRIES THE FORGE'S CREDENTIAL when it is a URL, and the clone writes it down as
+    # `origin`: the clone and the push to `origin` ask no credential helper (#744)
+    env = gitcredential.forge_env(where)
     with tempfile.TemporaryDirectory() as tmp:
         def git(*args: str, cwd: str = tmp) -> None:
             subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True,
-                           check=True, timeout=60)
+                           check=True, timeout=60, env=env)
 
         subprocess.run(gitpin.argv(["clone", "--no-local", "-q", "--", where, tmp]),
                        capture_output=True,
-                       text=True, check=True, timeout=60)
+                       text=True, check=True, timeout=60, env=env)
         seed = Path(tmp) / namespace.DIR / "product.yaml"
         seed.parent.mkdir(parents=True, exist_ok=True)
         seed.write_text(f"product: {name}\nsources:{listed}\n"

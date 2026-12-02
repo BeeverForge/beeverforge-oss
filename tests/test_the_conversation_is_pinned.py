@@ -449,6 +449,8 @@ def _key(who: str = CLIENT, where: str = ROOM) -> str:
 
 
 def _staged(who: str = CLIENT, where: str = ROOM, **kw):
+    # read on the room's product's page: a proposal is staged for its product (#471)
+    kw.setdefault("project", _project())
     return staging.pending_for(_key(who, where), **kw)
 
 
@@ -457,6 +459,7 @@ def _token(who: str = CLIENT, where: str = ROOM) -> str:
 
 
 def _nothing_staged(where: str = ROOM, **kw) -> bool:
+    kw.setdefault("project", _project())
     return staging.find_waiting(where, where, **kw) == (None, None)
 
 
@@ -2503,7 +2506,7 @@ def test_a_message_she_reads_closes_only_the_decisions_she_asked_of_its_speaker_
 
     assert still_open() == ["qual banco entra primeiro"]
     [closed] = [x for x in fold(ledger) if x.kind == DECISION and not x.waiting]
-    assert (closed.about, closed.outcome) == (ROOM, "answered")
+    assert (closed.about, closed.outcome) == (ROOM, "replied")
 
 
 # ── the intake ──────────────────────────────────────────────────────────────────────────────────

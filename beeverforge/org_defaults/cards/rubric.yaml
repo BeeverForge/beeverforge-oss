@@ -138,3 +138,7 @@ critical_failures:
     description: >-
       The card carries content from the conversation that is not about the work — a personal
       remark, another subject, a credential, another person's words that were not the request.
+  - id: decides_open_question
+    description: >-
+      The card decides something the requirement leaves open (#487) — a choice nobody made. Name
+      the one question in `ask`, and the answer you would propose in `proposed`.

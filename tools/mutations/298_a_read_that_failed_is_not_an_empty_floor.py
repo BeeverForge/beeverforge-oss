@@ -119,8 +119,8 @@ MUTATIONS = [
      "  if(false)\n"),
 
     ("…and an unread description as 'nothing written'", PANEL,
-     '<div class="md">${p.body === null',
-     '<div class="md">${false'),
+     '<div class="md mdr">${p.body === null',
+     '<div class="md mdr">${false'),
 
     # ── claim 5: the rest of the class ────────────────────────────────────────────────────────
     ("THE BOOT DEFECT: a project list that could not be read becomes 'no projects yet'", PANEL,

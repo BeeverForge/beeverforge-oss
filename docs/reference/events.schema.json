@@ -534,7 +534,7 @@
     },
     "EngineJob": {
       "additionalProperties": true,
-      "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).",
+      "description": "One job as the durable engine lists it (`runtime.temporal.view.list_jobs`).\n\n`need` is why the job needs a person, one of the vocabulary's `needs`, and `options` the choices\noffered about it, as `/api/v1/inbox` gives them: `[]` where the ask carries no list (a decision\nhas its own in `action.decision`, an approval is a form, a rate limit waits). Both are `None`\non a job nobody is asked about.",
       "properties": {
         "workflow_id": {
           "anyOf": [
@@ -656,6 +656,33 @@
           ],
           "default": null,
           "title": "Wedged"
+        },
+        "need": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Need"
+        },
+        "options": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Option"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Options"
         }
       },
       "title": "EngineJob",

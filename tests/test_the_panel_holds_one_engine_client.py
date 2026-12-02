@@ -284,32 +284,40 @@ async def test_callers_QUEUED_behind_a_failing_connect_SHARE_its_failure(engine,
     every engine frame, `/api/inbox`, `/api/decisions` and the stream all queue on one lock and
     arrive faster than it drains.
 
-    THIS CASE MEASURES BOTH NUMBERS, because either alone can pass over the defect: the attempt
-    COUNT alone is satisfied by a pool that caches the failure for ever (case 12's property), and
-    the ELAPSED time alone is satisfied by a fake that refuses instantly. The refusal here is
-    0.2 s, the reviewer's probe value — six stacked would be 1.2 s.
+    Issue #65: the rule is stated without a clock. The refusal is held on an event until every
+    caller has had the loop and queued, then released once; the rule is that ONE attempt was made
+    and every caller got its failure. A pool that does not share makes one attempt per caller (the
+    event stays set, so each later attempt refuses at once) and the COUNT shows it, however fast or
+    loaded the machine is. A pool that caches the failure for ever is case 12's property.
     """
-    refusal, calls = 0.2, []
+    calls, release = [], asyncio.Event()
 
     async def refuse():
         calls.append(1)
-        await asyncio.sleep(refusal)
+        await release.wait()
         raise RuntimeError("the engine did not answer")
 
     monkeypatch.setattr(connection, "connect", refuse)
+    refused, started = [], []
 
     async def one():
+        started.append(1)
         with pytest.raises(RuntimeError, match="the engine did not answer"):
             await tv.connect()
+        refused.append(1)
 
-    started = asyncio.get_running_loop().time()
-    await asyncio.gather(*(one() for _ in range(6)))
-    elapsed = asyncio.get_running_loop().time() - started
+    callers = [asyncio.ensure_future(one()) for _ in range(6)]
+    while len(started) < len(callers):      # every caller has run up to its wait on the pool
+        await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert not refused, "a caller returned before the attempt had refused"
+    release.set()
+    await asyncio.wait_for(asyncio.gather(*callers), timeout=30)
 
-    assert (len(calls), round(elapsed, 1)) == (1, refusal), (
-        f"six concurrent callers made {len(calls)} attempts in {elapsed:.1f}s — one refusal is "
-        f"{refusal}s, six stacked is {6 * refusal}s; a failure that is not shared turns an engine "
-        f"outage into a queue every read-side request joins")
+    assert (len(calls), len(refused)) == (1, 6), (
+        f"six concurrent callers made {len(calls)} attempts and {len(refused)} got the refusal — a "
+        f"failure that is not shared turns an engine outage into a queue every read-side request "
+        f"joins")
 
 
 async def test_a_caller_arriving_AFTER_a_failed_attempt_tries_again(engine, monkeypatch):

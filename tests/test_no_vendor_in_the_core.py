@@ -370,7 +370,8 @@ def test_a_draft_records_who_asked_as_the_person(table, ledger):
     try:
         engine.turn(project, Message(project="books", conversation="person:bia", speaker=BIA,
                                      text=REQUEST, mentions_role=True), module=module)
-        _key, staged = staging.find_waiting("person:bia", "person:bia", person=BIA)
+        _key, staged = staging.find_waiting("person:bia", "person:bia", project=project,
+                                            person=BIA)
     finally:
         staging._PENDING.clear()
     assert staged is not None and staged["asked_by"] == BIA and staged["requester"] == BIA

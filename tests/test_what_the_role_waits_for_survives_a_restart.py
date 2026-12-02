@@ -286,7 +286,7 @@ def test_what_waits_is_listed_from_the_store_by_a_process_that_never_asked():
 
 def test_a_proposal_staged_here_is_confirmed_by_a_yes_in_a_fresh_process():
     asked = _say(_Role(GOOD), GESTURE)
-    staged = staging.pending_for(staging.key_for(KEY, ADMIN))
+    staged = staging.pending_for(staging.key_for(KEY, ADMIN), project=_project())
     assert staged["card"] in asked
 
     there = _in_a_fresh_process("yes", "sim")

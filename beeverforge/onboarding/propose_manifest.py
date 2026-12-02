@@ -41,7 +41,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 
 log = logging.getLogger("beeverforge.onboarding.propose_manifest")
 
@@ -69,7 +69,9 @@ class Proposal:
 
 
 def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
-    """One git call, authored as the bot — the identity carried, never assumed.
+    """One git call, authored as the bot — the identity carried, never assumed. One that reaches a
+    URL carrying the platform's credential (a clone, a probe, a push) asks no credential helper
+    (#744).
 
     A TIMEOUT IS AN ORDINARY OUTCOME HERE, AND ITS EXCEPTION CARRIES THE ARGV. `subprocess.run`
     raises `TimeoutExpired` whose `str()` includes the whole command — and one of these commands
@@ -83,7 +85,8 @@ def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
     try:
         p = subprocess.run(["git", *ident, *args], cwd=cwd, capture_output=True, text=True,
-                           timeout=_GIT_TIMEOUT, check=False)
+                           timeout=_GIT_TIMEOUT, check=False,
+                           env=gitcredential.forge_env(gitcredential.reached(args)))
     except subprocess.TimeoutExpired:
         return 124, (f"git {gitpin.subcommand(args) or '?'} timed out after {_GIT_TIMEOUT}s — the "
                      f"repository may be large or the network slow; nothing was changed")

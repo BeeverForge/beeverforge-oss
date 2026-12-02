@@ -172,7 +172,7 @@ The whole stack runs locally — Postgres, the durable engine, the worker and th
 box image.
 
 ```bash
-docker compose --env-file .env.compose up -d --build
+docker compose --env-file .env.compose --profile build up -d --build
 ```
 
 > **`--env-file .env.compose`, never `.env`, and it is not a style preference.** Docker Compose
@@ -192,8 +192,10 @@ and every job died on "image not found", one layer away from its cause).
 > is one line:
 >
 > ```bash
-> git pull && docker compose --env-file .env.compose up -d --build
+> git pull && docker compose --env-file .env.compose --profile build up -d --build
 > ```
+>
+> To restart the stack as it is, without rebuilding, run `docker compose --env-file .env.compose up -d`.
 >
 > Your registered projects, journals and proofs live in a named volume and survive it. To check
 > which code actually answered, `beeverforge doctor <project>` opens with the build it is
@@ -1001,7 +1003,7 @@ file here — its instructions live in the reviewer adapter, so a deployment can
 one voice that judges the work.)
 
 > **The compose trap, same as §0's:** these files are **baked into the worker image**. Editing
-> them changes nothing until `docker compose --env-file .env.compose up -d --build` rebuilds it
+> them changes nothing until `docker compose --env-file .env.compose --profile build up -d --build` rebuilds it
 > — an edit that "did nothing" is a rebuild you skipped.
 
 **Per project, additively**: the manifest's `docs.guidelines` (and per-component `guidelines:`)

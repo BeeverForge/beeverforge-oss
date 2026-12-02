@@ -552,7 +552,9 @@ def test_the_next_turn_clones_nothing_and_fetches_no_object(bed):
 
 
 def test_a_source_that_moved_is_up_to_date_on_the_next_turn_and_still_partial(bed):
-    bed.module()._workspace()
+    first = bed.module()
+    first._workspace()
+    first.release()         # the turn ends: a turn that stays open holds its sources (#92)
     tracking = bed.repos["harbourline-tracking"]
     eta = tracking / "tracking" / "eta.py"
     eta.write_text(eta.read_text().replace("hours=6", "hours=4"))
@@ -923,9 +925,11 @@ def test_the_credential_rides_in_the_environment_and_the_public_url_is_what_git_
     public, env = _credential_env(url)
 
     assert public == "https://github.com/acme/web.git"
-    assert env["GIT_CONFIG_COUNT"] == "2" and "GIT_CONFIG_KEY_0" not in env
+    # and after it, the cleared credential helper (#744)
+    assert env["GIT_CONFIG_COUNT"] == "3" and "GIT_CONFIG_KEY_0" not in env
     assert env["GIT_CONFIG_KEY_1"] == f"url.{url}.insteadOf"
     assert env["GIT_CONFIG_VALUE_1"] == public and env["GIT_TERMINAL_PROMPT"] == "0"
+    assert (env["GIT_CONFIG_KEY_2"], env["GIT_CONFIG_VALUE_2"]) == ("credential.helper", "")
     assert _credential_env("https://github.com/acme/web.git")[1] == {"GIT_TERMINAL_PROMPT": "0"}
 
 

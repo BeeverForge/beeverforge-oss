@@ -62,7 +62,7 @@ def test_a_button_for_one_card_does_not_file_the_card_staged_after_it():
 
 @pytest.mark.parametrize("one, other", [
     (_composed(title="Mostrar o total"), _composed(title="Remover o rodapé")),
-    # a criterion near the end of a long card: past the 800 characters a draft's body is cut to
+    # a criterion near the end of a long card, which the summary once cut at 4000 characters
     (_composed(), _composed(card=CARD.replace("critério 39 vale", "critério 39 não vale"))),
     (_composed(kind="defect"), _composed(kind="defect", title="O total some no celular")),
     (_plain(title="Mostrar o total"), _plain(title="Remover o rodapé")),

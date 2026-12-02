@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import pytest
 
-from beeverforge.adapters.sandbox.worktree import branch_held
+from beeverforge.adapters.sandbox.worktree import branch_held, branch_mid_operation
 from beeverforge.techlead.classify import TREE, classify, remedy_for
 from beeverforge.techlead.voice import REMEDY
 
@@ -55,3 +55,19 @@ def test_an_edit_in_the_way_still_says_commit_or_stash():
 
     assert REMEDY["why.tree"]["en"] in remedy.say
     assert REMEDY.get("why.tree-held", {}).get("en", "\0") not in remedy.say
+
+
+@pytest.mark.parametrize("operation", ["rebase", "bisect"])
+@pytest.mark.parametrize("main", [False, True])
+def test_a_branch_mid_rebase_or_bisect_gets_the_held_branch_remedy(operation, main):
+    """The box's sentence for a branch mid-rebase or mid-bisect elsewhere (#54) is the person's
+    tree too, so the park says how to free the branch, not commit or stash."""
+    then = branch_held("beeverforge/28", "/x/review tree", main=main, locked=False)
+    note = branch_mid_operation("beeverforge/28", "/x/review tree", operation=operation,
+                                main=main, then=then)
+
+    remedy = remedy_for(classify(note, cause=TREE), language="en")
+
+    assert classify(note).cause == TREE
+    assert REMEDY["why.tree-held"]["en"] in remedy.say
+    assert REMEDY["why.tree"]["en"] not in remedy.say

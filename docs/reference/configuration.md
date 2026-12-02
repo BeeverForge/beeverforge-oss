@@ -269,16 +269,35 @@ cannot parse otherwise — an `ORDER BY` inside it — is answered `400`
 empty, the pickup queue picks up nothing, and the warning names the `scope_jql` it searched with.
 A condition that parses but selects nothing is an empty queue, and nothing says so yet.
 
-**The factory's own new tickets must match the scope.** Its create writes only the project, the
-summary, the description and the issue type, so a split's children, the product role's cards and
-an impediment it files carry no label of yours. Outside the scope, the poller never picks them up,
-the panel and the product role do not see them, and the search for an earlier filing does not
-find them, so each retry files another. Scope by something every new issue of this project
-receives on create — a label or a component that a Jira automation rule sets on each issue the
-project's own account creates (one `email` and `token_env` per project, so the rule can tell them
-apart) — rather than by a label nobody writes. This is the Jira counterpart of
-the team area paths an Azure Boards board reads (`docs/setup/azure-devops.md`); there, what the
-factory creates is put in the area, so it stays inside what it reads.
+**The factory's own new tickets land inside the scope with `scope_labels` and `scope_component`.**
+Its create writes the project, the summary, the description and the issue type, and nothing the
+scope selects — so a split's children, the product role's cards and an impediment it files would
+carry no label of yours, and outside the scope the poller never picks them up, the panel and the
+product role do not see them, and the search for an earlier filing does not find them, so each
+retry files another. Two tracker options say what a created ticket carries:
+
+```yaml
+scope_jql: 'labels = "bf-api"'
+scope_labels: '["bf-api"]'     # a JSON list of labels, written to `fields.labels` on create
+scope_component: "API"         # a component, written to `fields.components` on create
+```
+
+Declare the ones your `scope_jql` selects by: `scope_labels` for a label scope, `scope_component`
+for a component scope. Options are strings, so the labels are a JSON list, single-quoted in YAML. A
+label may contain no space, because Jira refuses one, so a value that is not a list of non-empty
+strings without spaces is refused when the tracker is built, naming the option. Unset, the create is
+what it was. `beeverforge doctor` compares `scope_jql` with what a created ticket carries: its
+labels, its component, and a `project` clause against the tracker's `project_key` (compared without
+regard to case, as Jira compares keys), since the scope is ANDed after `project = "<project_key>"`.
+A scope that does not select it — a `labels` or `component` clause with neither option declared, a
+label copied from a sibling project, a `project` clause naming another project or the project's
+name instead of its key — fails
+the check in one line, so the doctor does not say "OK — can run a ticket". A scope the doctor cannot
+read (anything but `labels`, `component` and `project` clauses with `=` or `in`, joined by `AND` and
+`OR`) is a note asking you to check one ticket. This is the Jira counterpart of the area path an
+Azure Boards create writes (`docs/setup/azure-devops.md`). A scope that selects by something else —
+a field a Jira automation rule sets, say — still needs that rule, since the factory writes only
+labels and a component.
 
 **The queue needs a status of its own.** Jira creates a new issue in its workflow's first status,
 and its create cannot be told another — so where `todo` names that status (`To Do`, `A Fazer`, on
@@ -573,6 +592,7 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `BEEVERFORGE_HEALTH_HOST` | the address the worker answers `/healthz` and `/readyz` on, when `BEEVERFORGE_HEALTH_PORT` is set. Unset → `127.0.0.1`, the default `beeverforge serve` binds the panel to: only this machine (or this container) can ask. Set `0.0.0.0` where a supervisor probes from outside, such as an orchestrator's probe of a container; the compose file needs neither, because its healthcheck runs inside the container. The probe asks `127.0.0.1`, which `0.0.0.0` includes; where this names one other address, give the probe that address with `--host` |
 | `BEEVERFORGE_ENGINE_DEADLINE` | how long the worker and the panel wait for the durable engine to answer one read, and to take a connection, in seconds (a worker being born waits for its first connection as long as `BEEVERFORGE_ENGINE_STARTS_IN` allows instead). Unset, or not a positive number → `3`. `/readyz` waits twice that and one second more for any one check (7 s by default), and the probe a healthcheck runs (`python -m beeverforge.observability.health`) waits two seconds more than `/readyz` (9 s), so a deployment that raises it raises its healthchecks' `timeout:` with it, above twice the deadline plus three seconds: the compose file's is `10s`, which holds the default. A timeout shorter than that kills the probe before it prints which check failed |
 | `BEEVERFORGE_ENGINE_UNREACHABLE_FOR` | how long the panel leaves the durable engine alone after a read it did not answer in time, in seconds: reads in that window are answered at once with the engine unreachable, instead of each waiting `BEEVERFORGE_ENGINE_DEADLINE` again. With `BEEVERFORGE_LOG_FORMAT=json` it is also the first wait after a connect that failed once the address had taken it, which doubles after each attempt that fails again, up to a minute. Unset, or not a positive number → `3` |
+| `BEEVERFORGE_PROJECTS_DEADLINE` | how long a floor read waits for the projects' box read (git per project, then the image or harness check) before reporting the projects as not read, in seconds; floor reads asking together share one box read. Unset, or not a positive number → `20` |
 | `BEEVERFORGE_IMAGE_DIGEST` | the digest of the image this process runs from, as the deployment that pulled it by digest names it; `/api/v1/version` answers it as `image.digest`. An image cannot carry its own digest (writing it in would change it), so only its deployment can say it. Unset → `null`, beside the build stamp the image wrote itself |
 | `BEEVERFORGE_SESSION_STORE` · `BEEVERFORGE_RESUME_DIR` | where a paused agent session waits so the next run continues it instead of replanning: `file` (the default — a directory on this machine) or `s3`. Unset → `s3` if `BEEVERFORGE_RESUME_BUCKET` is set, else `file` |
 | `BEEVERFORGE_REGISTRY` · `BEEVERFORGE_REGISTRY_SEED` | where the registry is read and what seeds it on first boot |

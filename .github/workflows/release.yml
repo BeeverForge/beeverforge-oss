@@ -3,7 +3,7 @@
 # WHY THIS FILE EXISTS. Measured 2026-08-30: GHCR carried nothing, `releases` was `[]`, PyPI
 # `beeverforge` was a 404. Every compose service had `build:` and nothing else, so the first
 # command README.md gave a stranger built three images from source — `docker/worker.Dockerfile`
-# alone runs a `node:20-slim` stage that `npm install -g`s four agent CLIs before Python is
+# alone runs a toolbox stage that `npm install -g`s four agent CLIs before Python is
 # reached. No installer can make that fast; published images are the prerequisite, not an
 # optimisation (ADR-0043).
 #

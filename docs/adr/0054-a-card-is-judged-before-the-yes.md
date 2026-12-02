@@ -127,3 +127,15 @@ problems. The judge's calls are metered as `product_card_judge`, and the draft's
   runner of their own belong with the evaluation battery (ADR-0051), not with the runtime.
 - **Ensemble judging and weighted criteria.** Both wait until verdict data shows they would change a
   decision.
+
+## Amendment, 2026-11-30 — a break-down's card over the title bound (#476)
+
+A requirement's break-down lost a card whose generated title was over `TITLE_LIMIT`: the
+decomposition prompt never stated the bound, so a front spent its only redraft on its length, and a
+front with no draft within the bound was refused as "did not pass the automatic review", named by a
+blind `[:80]` cut of the very title that was too long. The decomposition is now told the bound, read
+from `cards.TITLE_LIMIT`. When the last draft's floor still says the title is too long, `vet_issue`'s
+refusal carries that cause (a `Problem` of kind `title_too_long`, its text unchanged), and the
+break-down's report names the front by that draft's whole title, with its length and the limit, and
+says to ask for the break-down again. The bound stays a floor check, never a cut, and no third draft
+is added: the held front's sentence names both fronts whole too.

@@ -44,7 +44,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 from beeverforge.adapters.forge.registry import repo_of
 from beeverforge.util import scratch
 
@@ -226,7 +226,8 @@ def _checkout(project, ref: str) -> tuple[Path, bool]:
         # diagnosis whose only job is to explain one.
         url = clone_url_for(project, repo, token=token)
         subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", "--", url, str(tmp)]),
-                       check=True, capture_output=True, timeout=120)
+                       check=True, capture_output=True, timeout=120,
+                       env=gitcredential.forge_env(url))
         # Scrub the tokened URL from .git/config — the read-only agent CAN read that file, and
         # nothing fetches or pushes this throwaway checkout again. Derived from the URL actually
         # used, because asking the registry for a token-free one does not give one: the Azure row

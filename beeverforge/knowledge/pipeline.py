@@ -44,7 +44,7 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 from beeverforge.knowledge.bundle import BUNDLE_DIRNAME, MANIFEST_FILE, MODULES_FILE
 from beeverforge.runtime.repo_cache import current_branch
 
@@ -63,10 +63,13 @@ def _redact(text: str) -> str:
 
 
 def _git(
-    *args: str, cwd: Path | None = None, author: tuple[str, str] | None = None
+    *args: str, cwd: Path | None = None, author: tuple[str, str] | None = None,
+    forge: str = "",
 ) -> tuple[int, str]:
     """Run one git command. Returns (returncode, combined output) — never raises, so every
-    caller can branch on the code instead of guarding a try."""
+    caller can branch on the code instead of guarding a try. One that reaches a URL carrying the
+    platform's credential asks no credential helper (#744): the URL in `args`, or `forge` for a
+    push to an `origin` a clone wrote that URL down as."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if author:
         name, email = author
@@ -74,6 +77,7 @@ def _git(
             "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
             "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email,
         })
+    env = gitcredential.cleared_for(gitcredential.reached((forge, *args)), env)
     try:
         p = subprocess.run(
             ["git", *gitpin.HOOKLESS, *args], cwd=str(cwd) if cwd else None, capture_output=True,
@@ -426,8 +430,9 @@ def _publish_dir(src_dir: Path, remote_url: str, *, subpath: Path, message: str,
             if rc != 0:
                 _log.warning("knowledge: commit failed (%s)", out.strip()[:200])
                 return FAILED
+            # `origin` is `remote_url`, credential and all, as the clone wrote it down
             rc, out = _git(*gitpin.pinned(["push", "--", "origin", f"HEAD:refs/heads/{branch}"]),
-                           cwd=pub)
+                           cwd=pub, forge=remote_url)
             if rc == 0:
                 _log.info("knowledge: published %s to %s", what, subpath)
                 return PUBLISHED

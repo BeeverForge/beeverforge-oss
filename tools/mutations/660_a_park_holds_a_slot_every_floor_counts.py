@@ -70,6 +70,6 @@ MUTATIONS = [
 
     # 5. the refusal
     ("a merge verb asked of a parked job guesses instead of naming resume and skip", CATALOG,
-     "        if waiting:\n            what, how = waiting",
-     "        if False:\n            what, how = waiting"),
+     "        if waiting:\n            what, how = waiting\n            return None, refused(",
+     "        if False:\n            what, how = waiting\n            return None, refused("),
 ]

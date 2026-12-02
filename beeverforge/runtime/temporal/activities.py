@@ -95,6 +95,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
 )
+from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
     from beeverforge.runtime.boxed_job import BoxConfig
@@ -1240,11 +1241,30 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     if manifest.e2e_workflow and manifest.e2e_label.lower() in ticket.labels:
         return degrade("e2e ticket")
 
+    # THE CHECKOUT THE CONTEXT IS READ FROM, whether or not the sizer may explore it (#82, its
+    # review): the job resolves its profile and reads its documents from the synced checkout, so
+    # the sizer does too. `project.repo_path` is the registry's value, which on a worker is not a
+    # checkout (above) — a profile the project keeps in its repository was not found there.
+    checkout = repo_path
     if not manifest.preflight.code_check:
         repo_path = None  # text-only judgment — the sizer gets no checkout to explore
 
     try:
-        ctx = build_context(manifest, repo_path or Path(project.repo_path), ticket)
+        # THE JOB'S OWN CONTEXT (#82): the project's profile, resolved the way the job resolves
+        # it, so a baseline it waives never reaches the sizer; and the operator root where THE
+        # SIZER'S OWN BOX opens the operator directory — the box this pass runs in, asked as the
+        # job asks its own (`guidelines_root`), so a document the budget leaves out is named at a
+        # path the sizer can open (ADR-0056). Judging stays INVEST-only — this changes what the
+        # sizer reads, not how it judges.
+        from beeverforge.orchestrator import operator_guidelines
+        from beeverforge.policy.profiles import resolve_profile
+
+        sandbox = judging_worktree(
+            project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
+        ctx = build_context(manifest, checkout, ticket,
+                            profile=resolve_profile(manifest.profile, project_dir=checkout),
+                            operator_root=operator_guidelines.guidelines_root(
+                                sandbox, operator_guidelines.gather()))
         # Sizing is INVEST-only (owner decision): judge conceptual cohesion — one outcome or
         # several — NOT a file-count budget. So we give the sizer the repo to understand the
         # change, but no numeric budget to tally against.
@@ -1262,8 +1282,6 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # "no code checkout was provided" and its tools are read-only Read/Grep/Glob anyway.
         ws = Workspace(path=repo_path or Path(tempfile.gettempdir()), branch=manifest.base_branch,
                        base_branch=manifest.base_branch)
-        sandbox = judging_worktree(
-            project, root=Path(tempfile.gettempdir()) / "beeverforge-preflight")
         res = agent.size(sandbox=sandbox, workspace=ws, context=ctx)
         if not res.ok and res.pause_reason:
             return degrade(f"agent paused: {res.pause_reason}")
@@ -1357,7 +1375,8 @@ def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
 
 def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
                 carried: tuple[str, list[tuple[str, str]]] = ("", []),
-                limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "") -> str:
+                limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "",
+                front: dict | None = None, after: list[str] | None = None) -> str:
     # The LLM's specific framing moves to the body (the title is deterministic) so the card
     # still shows WHAT this child covers — as a Focus line, plus the full objective/criteria.
     #
@@ -1374,6 +1393,33 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
     # cut: when it leaves no room for the header and the cut line, nothing is carried and the
     # body is the one written before this change — and if it alone exceeds the limit, the create
     # fails as it did then.
+    #
+    # …AND ITS FRONT MATTER (#62). `parse_ticket_body` reads `base_branch`, `belongs_to`,
+    # `depends_on` and `relevant_docs` from the fence, so a child written without one ran on the
+    # default branch, outside its epic, without what the parent waited for. `front` is the parent's
+    # fence, written as it was (any other key too) ahead of everything; the fence is not part of
+    # the budget the carried block is cut to, so it is counted out of `limit` first (never below
+    # zero: a fence that fills the limit leaves the carried block no room, and it is not carried).
+    # `after` is the split's own ordering — the earlier children — MERGED into the parent's
+    # `depends_on`, never replacing it.
+    fence = ""
+    if front:
+        front = dict(front)
+        theirs = front.get("depends_on") or []
+        # ONE REF WRITTEN BARE (`depends_on: '#7'`) IS ONE REF, never its characters.
+        theirs = [theirs] if isinstance(theirs, str) else list(theirs)
+        waits = [*theirs, *(after or [])]
+        if waits:
+            front["depends_on"] = list(dict.fromkeys(waits))
+        fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
+        limit = max(limit - len(fence), 0)
+    return fence + _child_sections(child, parent_ref, order, total, carried=carried, limit=limit,
+                                   parent_url=parent_url, title=title)
+
+
+def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
+                    carried: tuple[str, list[tuple[str, str]]], limit: int, parent_url: str,
+                    title: str) -> str:
     from beeverforge.adapters.tracker.parse import FROM_THE_PARENT
 
     focus = str(child.get("title", "")).strip()
@@ -1601,9 +1647,10 @@ def _do_split(inp: SplitInput) -> str:
     # WHAT EACH CHILD CARRIES OF ITS PARENT (#624), read once: the sections its author wrote beside
     # the objective and the criteria the sizer rewrote, the tracker's own body limit, and the link
     # a cut line points at. `raw == ""` (a double that does not fill it) carries nothing.
-    from beeverforge.adapters.tracker.parse import carried_sections
+    from beeverforge.adapters.tracker.parse import carried_sections, front_matter_of
 
     carried = carried_sections(getattr(parent, "raw", "") or "")
+    front = front_matter_of(getattr(parent, "raw", "") or "")
     limit = getattr(tracker, "body_limit", None) or CARD_BODY_LIMIT
     try:
         parent_url = tracker.ticket_url(parent_ref) or ""
@@ -1651,7 +1698,8 @@ def _do_split(inp: SplitInput) -> str:
         title = _child_title(parent.title, i, parent_ref)
         ref = tracker.find_ticket(title=title) or tracker.create_ticket(
             title=title, body=_child_body(child, parent_ref, i + 1, n, carried=carried,
-                                          limit=limit, parent_url=parent_url, title=title))
+                                          limit=limit, parent_url=parent_url, title=title,
+                                          front=front, after=list(refs)))
         refs.append(ref)
         _link_safe(tracker, parent_ref, ref)  # native parent→child (traceability + decision idem)
         queued = False
@@ -2365,6 +2413,32 @@ async def check_pr_status(inp: MergeCheckInput) -> str:
 
     forge = _forge_for(ProjectRegistry().get(inp.project))
     return await asyncio.to_thread(lambda: forge.pr_status(pr=inp.pr_url))
+
+
+@activity.defn
+async def pr_ended_by(inp: MergeCheckInput) -> dict:
+    """Read-only: who merged (or closed) the pull request, as its forge names them, and whether
+    that is the factory's own account (#766) — `{"who": "", "by_the_factory": None}` when the forge
+    cannot say. It names the person in the note a job leaves when its pull request was merged or
+    closed while it waited; a forge row without the read, or one that fails, leaves the note
+    without a name and never fails the ending.
+
+    THE FACTORY'S OWN MERGE IS NOT "OUTSIDE THE JOB" (review of #834): an auto-merge armed earlier
+    lands under the factory's account. Whether `who` is that account is known only where the
+    deployment names its bot's login (`BEEVERFORGE_BOT_LOGIN`); elsewhere it is `None`, and the
+    note says neither."""
+    from beeverforge.credentials import bot_identity
+
+    forge = _forge_for(ProjectRegistry().get(inp.project))
+    ask = getattr(forge, "pr_ended_by", None)
+    who = ""
+    if callable(ask):
+        try:
+            who = str(await asyncio.to_thread(lambda: ask(pr=inp.pr_url)) or "").strip()
+        except Exception as exc:  # noqa: BLE001 — a name is a courtesy, never the ending's condition
+            activity.logger.info("who ended %s is not known: %s", inp.pr_url, str(exc)[:160])
+    login = str(bot_identity().login or "").strip().lower()
+    return {"who": who, "by_the_factory": (who.lower() == login) if who and login else None}
 
 
 @activity.defn
@@ -4455,15 +4529,28 @@ async def product_role_break_down(inp: ProductBreakdownInput) -> list[dict]:
                if activity.in_activity() else await asyncio.to_thread(_break))
     await _tell_the_breakdown(project, inp, results)
     await _keep_what_was_not_filed(project, inp, results)
-    # THE REFUSAL TRAVELS (#908): a field this dict does not name never reaches the panel, and
-    # there a front the module declined on purpose read as a failure — `""` is "nobody decided".
-    return [{"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
-             "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
-             "existed": bool(getattr(r, "existed", False)),
-             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
-             "refusal": str(getattr(r, "refusal", "") or ""),
-             "waits_for_code": bool(getattr(r, "waits_for_code", False))}
-            for r in (results or [])]
+    return [_breakdown_row(r) for r in (results or [])]
+
+
+#: A breakdown front's own fields (#487), carried so the panel says the conversation's summary.
+_FRONT_FIELDS = ("front", "because", "waiting_on", "question", "proposed")
+
+
+def _breakdown_row(r) -> dict:
+    """One breakdown result as the panel receives it.
+
+    THE REFUSAL TRAVELS (#908): a field this dict does not name never reaches the panel, and there
+    a front the module declined on purpose read as a failure — `""` is "nobody decided". SO DO THE
+    FRONT'S FIELDS (review of PR #867): without them `confirm.breakdown_outcome` fell back to the
+    old per-front sentences on the panel while the conversation said one summary (#487)."""
+    return {"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
+            "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
+            "existed": bool(getattr(r, "existed", False)),
+            "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
+            "refusal": str(getattr(r, "refusal", "") or ""),
+            "waits_for_code": bool(getattr(r, "waits_for_code", False)),
+            **{name: str(getattr(r, name, "") or "") for name in _FRONT_FIELDS},
+            "waiting_at": int(getattr(r, "waiting_at", 0) or 0)}
 
 
 async def _keep_what_was_not_filed(project, inp: ProductBreakdownInput, results) -> None:
@@ -5241,11 +5328,55 @@ def _record_requests(dest: Path, wanted: list, *, project: str, repo: str) -> tu
     return recorded, wanted
 
 
+def _published(renewal) -> str:
+    """The word of a round that published: with how many concepts it re-authored, when any."""
+    return f"published+concepts:{renewal.rewritten}" if renewal.rewritten else "published"
+
+
+def _no_concepts_said(word: str, project, repo: str, dest: Path, renewal) -> str:
+    """`word`, followed by `; <sentence>` when the bundle this round publishes for `repo` holds no
+    concept.
+
+    A PRODUCT WITH NO CONCEPTS IS SAID (#493). The refresh regenerates the map and re-authors the
+    concepts that exist; it never makes the first ones — only the onboarding backfill does — so a
+    product onboarded after its code could sit with none while this ran every six hours, silent.
+    A renewal that failed or found a manifest it cannot read is not an absence (ADR-0045), and
+    says nothing of concepts here: its own line says what happened.
+    A COUNT THAT FAILS IS LOGGED, AND `word` STANDS: the round has already pushed, so a count
+    that raised must never turn a published refresh into "failed"."""
+    from beeverforge.knowledge import okf
+    from beeverforge.onboarding import renew
+    from beeverforge.product import readable
+
+    if renewal.mode in ("failed", renew.MANIFEST_UNREADABLE):
+        return word
+    product = getattr(project, "product", None)
+    if product is None or not getattr(product, "enabled", True):
+        # ONLY A PRODUCT (the review of #866): every project starts with no concepts and the map is
+        # on by default (ADR-0035), so a warning on each of them is one nobody reads — and the
+        # remedy it names, the product onboarding, does not apply to a project with no product.
+        return word
+    try:
+        counted = okf.read_concepts(dest)
+    except Exception:  # the round's word stands; only the note about concepts is lost
+        activity.logger.warning("could not count the concepts of %s for %s — the refresh's "
+                                "outcome stands", repo, project.name, exc_info=True)
+        return word
+    if counted:
+        return word
+    sentence = readable.no_concepts_said(project.name, [repo])
+    activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",
+                            project.name, repo, sentence)
+    return f"{word}; {sentence}"
+
+
 def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
     """The Knowledge Pipeline (§11), post-merge: regenerate the module map from the base branch's
     NEW state and publish it into the project's CONTEXT repository (D-2/D-3 — never the client's
     own source repo). Returns a short outcome word for the log — "off" / "no-repo" /
-    "no-context" / "unchanged" / "published" / "failed".
+    "no-context" / "unchanged" / "published" / "failed". "unchanged" and "published" carry
+    `; <sentence>` when the source's bundle holds no concept, naming the onboarding backfill that
+    makes them and how to run it (#493, `_no_concepts_said`).
 
     Opt-in (`manifest.knowledge_map`) and best-effort throughout: this runs AFTER the ticket has
     merged, so nothing it does may fail the job or hold the floor. The two properties that make
@@ -5406,7 +5537,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
         if not map_changed and not renewal.wrote and not recorded:
             # nothing new among them: each is in the manifest already, or described since
             asked.taken(inbox, repo, [g.key for g in wanted], at=now)
-            return "unchanged"
+            return _no_concepts_said("unchanged", project, repo, dest, renewal)
         from beeverforge.credentials import bot_identity
 
         bot = bot_identity()
@@ -5418,7 +5549,7 @@ def _do_refresh_knowledge(inp: KnowledgeRefreshInput) -> str:
             return "failed"
         # TAKEN ONLY ONCE PUBLISHED: a push that failed leaves them pending for the next round
         asked.taken(inbox, repo, [g.key for g in wanted], at=now)
-        return f"published+concepts:{renewal.rewritten}" if renewal.rewritten else "published"
+        return _no_concepts_said(_published(renewal), project, repo, dest, renewal)
     except Exception:  # noqa: BLE001 — the ticket already merged; knowledge must never break it
         activity.logger.warning("knowledge refresh failed for %s", inp.project, exc_info=True)
         return "failed"
@@ -5546,9 +5677,35 @@ def _do_refresh_product_knowledge(inp: KnowledgeRefreshInput) -> str:
         activity.logger.warning("a knowledge refresh was asked of %s, which has no product role "
                                 "now — nothing was read", inp.project)
         return "off"
-    return knowledge.documents_and_index(project, by=knowledge.ASKED,
-                                         budget_seconds=DOCUMENT_PASS_SECONDS,
-                                         boards=True).sentence()
+    done = knowledge.documents_and_index(project, by=knowledge.ASKED,
+                                         budget_seconds=DOCUMENT_PASS_SECONDS, boards=True)
+    return done.sentence() + _sources_with_no_concepts_said(project, done)
+
+
+def _sources_with_no_concepts_said(project, done) -> str:
+    """`"; <sentence>"` naming every declared source the product role reads no concept of, with the
+    onboarding backfill that makes them (#493) — else "", and "" after a pass with no context or
+    one that failed. Best-effort: a read that fails is logged and says nothing, the pass's
+    sentence stands as it was."""
+    from beeverforge.product import readable
+    from beeverforge.product import refresh as knowledge
+    from beeverforge.product.module import ProductModule
+
+    if done.outcome in (knowledge.NO_CONTEXT, knowledge.FAILED):
+        return ""
+    try:
+        docs = ProductModule(project, via="api").context().docs_path
+        missing = readable.missing_concepts(Path(docs)) if docs else []
+    except Exception:  # what the role reads is told, never a failed refresh
+        activity.logger.warning("could not read what the product role of %s reads", project.name,
+                                exc_info=True)
+        return ""
+    if not missing:
+        return ""
+    sentence = readable.no_concepts_said(project.name, missing)
+    activity.logger.warning("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=%s repo=%s %s",
+                            project.name, ", ".join(missing), sentence)
+    return "; " + sentence
 
 
 @activity.defn
