@@ -284,9 +284,16 @@ scope_component: "API"         # a component, written to `fields.components` on 
 
 Declare the ones your `scope_jql` selects by: `scope_labels` for a label scope, `scope_component`
 for a component scope. Options are strings, so the labels are a JSON list, single-quoted in YAML.
-A value that is not a list of non-empty strings is refused when the tracker is built, naming the
-option. Unset, the create is what it was, and `beeverforge doctor` says in one line that a project
-declares `scope_jql` without either option. This is the Jira counterpart of the area path an Azure
+A label may contain no space, because Jira refuses one, so a value that is not a list of non-empty
+strings without spaces is refused when the tracker is built, naming the option. Unset, the create
+is what it was. `beeverforge doctor` compares `scope_jql` with what a created ticket carries: its
+labels, its component, and a `project` clause against the tracker's `project_key` (compared
+without regard to case, as Jira compares keys), since the scope is ANDed after
+`project = "<project_key>"`. A scope that does not select it — declared without either option, a
+label copied from a sibling project, a `project` clause naming another project or the project's
+name instead of its key — fails the check in one line, so the doctor does not say "OK — can run a
+ticket". A scope the doctor cannot read (anything but `labels`, `component` and `project` clauses
+with `=` or `in`, joined by `AND` and `OR`) is a note asking you to check one ticket. This is the Jira counterpart of the area path an Azure
 Boards create writes (`docs/setup/azure-devops.md`). A scope that selects by something else — a
 field a Jira automation rule sets, say — still needs that rule, since the factory writes only
 labels and a component.
