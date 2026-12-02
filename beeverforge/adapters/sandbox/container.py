@@ -129,7 +129,9 @@ def _host(cmd: list[str], timeout: int = _HOST_TIMEOUT,
 def _from_the_forge(cmd: list[str], remote_url: str | None) -> tuple[int, str]:
     """Run a host git `cmd` that reaches `remote_url`. When the URL carries the platform's own
     credential, every configured credential helper is cleared for it (#744); otherwise it runs as
-    every other host command does."""
+    every other host command does. `env` is passed only when there is one: a call with none keeps
+    `_host`'s two-argument shape, which the suite's `_host` doubles (`def host(cmd, timeout=120)`)
+    are written against."""
     env = gitcredential.forge_env(remote_url)
     return _host(cmd) if env is None else _host(cmd, env=env)
 

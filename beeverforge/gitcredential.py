@@ -33,7 +33,13 @@ USERINFO_URL = re.compile(r"([a-z][a-z0-9+.-]*://)[^@/\s]+@", re.IGNORECASE)
 
 def carries_credential(url: str | None) -> bool:
     """Whether `url` carries a credential in its userinfo. A path, or a URL with none, is the
-    person's own remote, and their configuration (helper included) stays in effect for it."""
+    person's own remote, and their configuration (helper included) stays in effect for it.
+
+    Any userinfo counts, a user name alone included (`https://org@dev.azure.com/…`,
+    `ssh://git@…`), on purpose: a forge token is also accepted as the user name alone
+    (`https://<token>@github.com/…`), and a name cannot be told from a token. Every caller hands
+    this a URL the platform's forge built; a caller that passes a person's own URL with a user
+    name in it clears that person's helper for the call."""
     return bool(USERINFO_URL.search(url or ""))
 
 
