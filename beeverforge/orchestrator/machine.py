@@ -2090,7 +2090,12 @@ class JobRunner:
         the runner applies that outcome through the door — the worker, the attended CLI, the
         panel (`orchestrator/outcomes.py`) — and the door applies it unrecorded where no record
         store exists, so no path loses the card's last state to this. A queued state that is NOT
-        a progress mark stands for no outcome the job hands back, and is kept."""
+        a progress mark stands for no outcome the job hands back, and is kept. SO IS `paused`
+        (review of #708 at 1b19c23): a job the agent's rate limit paused ends on that mark and
+        hands nothing back for it (`_paused`), so it IS the card's newest state; dropped here,
+        the card showed the earlier mark for as long as the job stayed paused. The resumed job's
+        first mark replaces it in the queue (same key), and a move the record holds since
+        supersedes it like any other entry."""
         flush = getattr(self.tracker, "flush", None)
         if not callable(flush):
             return
@@ -2103,7 +2108,8 @@ class JobRunner:
             if ended and ticket_ref and callable(supersede):
                 supersede(ticket_ref, ("state",),
                           "the job ended, and the outcome it hands back is the card's newest state",
-                          states=frozenset(s.value for s in PROGRESS_MARKS))
+                          states=frozenset(s.value
+                                           for s in PROGRESS_MARKS - {JobState.PAUSED}))
             flush()
         except Exception as exc:
             log.warning("could not drain the queued tracker effects (%s)", str(exc)[:160])

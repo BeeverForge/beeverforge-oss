@@ -16,8 +16,10 @@ tracker, which never moves to the card's repository (C-18, `card_repo._runner_vi
 `#1` is `acme/api#1` on one runner and `acme/web#1` on another (review of #708 at 48ff615). An
 entry is keyed by its TICKET: the ref resolved against the card the runner was built for (`card`)
 and the product's own repository (`home`). A bare ref of the runner's own card takes the card's
-repository; any other bare ref is the home repository's, and stays bare. The entry is still
-applied with the ref as the caller wrote it, which is what the write would have done at once.
+repository; any other bare ref is the home repository's, and stays bare. The repository is kept
+as the ref writes it, capitals included: that is how the card's record keys the card, and the
+record is what judges the entry (review of #708 at 1b19c23). The entry is still applied with the
+ref as the caller wrote it, which is what the write would have done at once.
 
 THE RULES OF THE QUEUE
   - One tracker coordinate's entries: an entry carries the `scope` it was made for, the
@@ -26,14 +28,22 @@ THE RULES OF THE QUEUE
   - In order per ticket: a ticket's entries are applied oldest first, and a write for a ticket
     that still has entries waiting (or one being applied) joins behind them rather than
     overtaking them. One ticket's wait never holds another ticket's entry that is due.
+    ACROSS PROCESSES THIS IS CHECKED, NOT HELD: a write asks under the lock whether its ticket
+    has entries waiting, and makes its forge call after releasing it. An entry another process
+    queues for the same ticket between the two is overtaken by that one write. Holding it would
+    cost a write of the file before every forge call, queue or no queue.
   - Newest state wins: a later state / assignee set for the same ticket, or a later operation on the
     same label, REPLACES the earlier entry (and takes its place at the back). A comment is keyed by
     its text, so posting the same words twice is one comment.
   - Never backwards (ADR-0055 D5): before an entry is applied, `superseded(entry)` is asked; a
     reason it gives drops the entry, logged `BEEVERFORGE_QUEUED_EFFECT_SUPERSEDED`. The factory
-    answers it from the card's record (a move recorded after the entry was queued decided where
-    the card is now). An assignee set is also dropped when the ticket's assignees are no longer
-    the ones this tracker last saw: a person changed them meanwhile.
+    answers it from the card's record (`factory._a_newer_move`): a move recorded after the entry
+    was queued decided where the card is now, and supersedes a state, the ADD of a label, and an
+    assignee set that does not know the assignees it replaces. A comment, the REMOVAL of a label
+    and an assignee set that knows them are no move backwards, and no move supersedes them: a
+    parked job's hand-back and the removal of its working label are queued before the park is
+    recorded. An assignee set that knows the assignees it replaces is dropped when the ticket's
+    are no longer those: a person changed them meanwhile.
   - At most once: an entry is CLAIMED in the file before it is applied, and no other tracker
     applies a claimed entry; it leaves the file when its apply ends. An apply that fails on the
     rate limit goes back with the new reset; any other failure drops it, logged — a retry that
@@ -49,8 +59,9 @@ with its retries — runs with the lock released, so two lanes write at the same
 
 DURABILITY. With a `path` the queue is a JSON file, readable by its owner only, rewritten
 atomically on every change, so it survives a restart of the process. A change a save could not
-write is kept in this process's memory and written again at its next operation on the queue; it is
-lost only if the process stops first. An entry whose CLAIM could not be saved is not applied,
+write — an entry added, removed, or put back with a new reset — is kept in this process's memory
+and written again at its next operation on the queue; it is lost only if the process stops first.
+An entry whose CLAIM could not be saved is not applied,
 since the file would still offer it to another runner. An entry the file holds that this version
 cannot read is dropped by name (`BEEVERFORGE_QUEUED_EFFECT_UNREADABLE`). With no path the queue
 lives in memory and is lost with the process.
@@ -92,8 +103,9 @@ CLAIM_EXPIRES = 600.0
 #: The kinds of write the queue holds, and what each entry's payload must carry to be applied.
 _PAYLOAD = {"state": ("state",), "comment": ("body",), "assignees": ("logins",),
             "label": ("op", "label")}
-_FIELDS = {"id": str, "key": list, "kind": str, "scope": str, "ref": str, "payload": dict,
-           "queued_at": (int, float), "reset_at": (int, float)}
+_FIELDS: dict[str, type | tuple[type, ...]] = {
+    "id": str, "key": list, "kind": str, "scope": str, "ref": str, "payload": dict,
+    "queued_at": (int, float), "reset_at": (int, float)}
 
 
 def _unreadable(entry: object) -> str:
@@ -165,8 +177,10 @@ class DeferringTracker:
         #: the assignees this tracker last set or read, per ticket: what a queued set replaces
         self._assigned: dict[str, list[str]] = {}
         #: a change a failed save could not write is merged into the file at the next operation:
-        #: `_base` is what the file held when this copy last matched it
+        #: `_base` is what the file held when this copy last matched it, and `_changed` the
+        #: entries this copy changed in place since
         self._dirty = False
+        self._changed: set[str] = set()
         self._queue: list[dict] = self._load()
         self._base = _ids(self._queue)
 
@@ -205,11 +219,16 @@ class DeferringTracker:
         loaded = self._load()
         if self._dirty:
             # WHAT A FAILED SAVE COULD NOT WRITE IS KEPT (review of #708 at 48ff615): the file
-            # wins for every entry this copy did not change, and this copy's additions and
-            # removals since the file last matched it are applied over it, then saved again
+            # wins for every entry this copy did not change, and this copy's additions, removals
+            # and changes since the file last matched it are applied over it, then saved again.
+            # A CHANGE IN PLACE TOO (measured on 1b19c23): an entry that met the limit again goes
+            # back unclaimed with its new reset, and when that save failed the file's copy, still
+            # claimed, came back at the next reload — never retried, and dropped when its claim
+            # expired, by a process that had not stopped
             removed = self._base - _ids(self._queue)
             added = [e for e in self._queue if e["id"] not in self._base]
-            self._queue = ([e for e in loaded if e["id"] not in removed]
+            changed = {e["id"]: e for e in self._queue if e["id"] in self._changed}
+            self._queue = ([changed.get(e["id"], e) for e in loaded if e["id"] not in removed]
                            + [e for e in added if e["id"] not in _ids(loaded)])
             self._base = _ids(loaded)
             self._save()
@@ -270,7 +289,8 @@ class DeferringTracker:
     # -- the queue --
     def ticket(self, ref: str) -> str:
         """The ticket `ref` names here: `owner/name#n` for a card of another repository than
-        `home`, the bare id for one of `home` (see the module, "which ticket")."""
+        `home`, with the repository as the ref writes it, and the bare id for one of `home`,
+        whatever its case (see the module, "which ticket")."""
         repo, bare = split_repo_ref(str(ref or ""), "")
         bare = canonical_ref(bare)
         if not repo and self._card:
@@ -279,7 +299,11 @@ class DeferringTracker:
                 repo = card_repo
         if not repo or repo.casefold() == self._home.casefold():
             return bare
-        return f"{repo.casefold()}#{bare}"
+        # AS THE REF WRITES IT (review of #708 at 1b19c23): the card's record keys a card by its
+        # ref with its capitals (`canonical_ref`, `record._card_key`). Folded here, `Acme/Web#1`
+        # was looked up as `acme/web#1`, found no record, and a delivered card was marked
+        # `validating` again
+        return f"{repo}#{bare}"
 
     def _ticket_of(self, entry: dict) -> str:
         return str(entry.get("ticket") or self.ticket(entry["ref"]))
@@ -333,6 +357,7 @@ class DeferringTracker:
                             e.pop("claimed", None)
                             e.pop("claimed_at", None)
                             e["reset_at"] = exc.reset_at
+                            self._changed.add(e["id"])  # kept over the file's if the save fails
                             self._save()
                             break
                 return applied  # the budget is spent: the rest would meet it too
@@ -491,6 +516,7 @@ class DeferringTracker:
                       "the queue; it is lost if the process stops first", self._path, exc)
             return False
         self._dirty = False
+        self._changed.clear()
         self._base = _ids(self._queue)
         return True
 

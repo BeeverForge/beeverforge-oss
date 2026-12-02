@@ -9,13 +9,17 @@ applied, a rate-limited apply is re-queued, any other failure is dropped; and, f
 review of #708, one per new guard: the scope, the card record's newer move, the stopped job, the
 job's own marks at its end, a person's assignees, the hourly drain and its views, the worker's
 comments, the whole body, the unquoted line, the owner-only file, the unreadable entry, a ticket's
-own wait, and the copy. Each is killed by a named test.
+own wait, and the copy. From the reviews of #708 at 1b19c23: what a newer move supersedes and
+what it does not (a label's removal, an assignee set that knows what it replaces), a repository
+written with capitals, a paused job's mark at its end, a promotion's refused mark, and an entry
+put back while its save failed. Each is killed by a named test.
 """
 
 TEST = "tests/test_a_rate_limited_effect_is_queued_and_applied_after_reset.py"
 DEFERRED = "beeverforge/adapters/tracker/deferred.py"
 FACTORY = "beeverforge/factory.py"
 MACHINE = "beeverforge/orchestrator/machine.py"
+PROMOTION = "beeverforge/orchestrator/promotion.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 
 MUTATIONS = [
@@ -124,7 +128,7 @@ MUTATIONS = [
 
     ("a move supersedes a comment too "
      "(test_a_queued_state_is_not_applied_over_a_move_the_card_record_holds_since)", FACTORY,
-     '        if entry.get("kind") == "comment":\n            return ""\n',
+     '        if kind == "comment":\n            return ""\n',
      ""),
 
     ("a stopped job drains its queue "
@@ -225,7 +229,8 @@ MUTATIONS = [
 
     ("a job's end drops a queued state that is no progress mark "
      "(test_a_job_that_ends_keeps_a_queued_state_that_is_not_a_progress_mark)", MACHINE,
-     "                          states=frozenset(s.value for s in PROGRESS_MARKS))",
+     "                          states=frozenset(s.value\n"
+     "                                           for s in PROGRESS_MARKS - {JobState.PAUSED}))",
      "                          states=None)"),
 
     ("the forge call runs under the queue's lock "
@@ -252,5 +257,49 @@ MUTATIONS = [
      "(test_a_rate_limited_board_move_on_the_github_row_is_queued)",
      "beeverforge/adapters/tracker/github_project.py",
      "            if limited is not None:\n                raise limited\n",
+     ""),
+
+    # -- the reviews of #708 at 1b19c23 --
+    ("a newer move supersedes the removal of a label "
+     "(test_a_parked_jobs_hand_back_and_label_removal_are_applied_after_the_park)", FACTORY,
+     '        if kind == "label" and payload.get("op") == "remove":\n            return ""\n',
+     ""),
+
+    ("a newer move supersedes an assignee set that knows the assignees it replaces "
+     "(test_a_parked_jobs_hand_back_and_label_removal_are_applied_after_the_park)", FACTORY,
+     '        if kind == "assignees" and payload.get("before") is not None:\n'
+     '            return ""\n',
+     ""),
+
+    ("no move supersedes the add of a label, so the working label reaches a card that moved "
+     "(test_a_working_label_queued_at_the_pickup_is_not_added_after_the_card_moved)", FACTORY,
+     '        if kind == "label" and payload.get("op") == "remove":\n',
+     '        if kind == "label":\n'),
+
+    ("no move supersedes an assignee set, even one that cannot be judged otherwise "
+     "(test_a_queued_state_is_not_applied_over_a_move_the_card_record_holds_since)", FACTORY,
+     '        if kind == "assignees" and payload.get("before") is not None:\n',
+     '        if kind == "assignees":\n'),
+
+    ("the queue folds the case of a card's repository, and the card's record does not "
+     "(test_a_card_of_a_repository_written_with_capitals_is_judged_by_its_own_record)", DEFERRED,
+     '        return f"{repo}#{bare}"\n',
+     '        return f"{repo.casefold()}#{bare}"\n'),
+
+    ("a job's end drops its queued paused mark "
+     "(test_a_paused_jobs_queued_mark_is_kept_when_the_job_ends)", MACHINE,
+     "for s in PROGRESS_MARKS - {JobState.PAUSED}))",
+     "for s in PROGRESS_MARKS))"),
+
+    ("a mark the tracker refuses stops the promotion after its tag "
+     "(test_a_promotion_goes_on_when_the_board_refuses_its_progress_mark)", PROMOTION,
+     "            except Exception as exc:  # the promotion goes on; the board lags\n",
+     "            except Exception as exc:  # the promotion goes on; the board lags\n"
+     "                raise\n"),
+
+    ("an entry put back with a new reset is the file's claimed copy again after a failed save "
+     "(test_a_limit_met_again_whose_save_failed_is_applied_after_the_new_reset)", DEFERRED,
+     '                            self._changed.add(e["id"])  # kept over the file\'s if the '
+     "save fails\n",
      ""),
 ]

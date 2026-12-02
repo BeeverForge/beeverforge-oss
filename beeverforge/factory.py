@@ -575,9 +575,22 @@ def _home_repo(project) -> str:
 
 def _a_newer_move(project):
     """`superseded(entry)` for a queued tracker write (ADR-0055 D5, "never backwards"): the reason
-    a state, label or assignee entry must not be applied, read off the card's record — a move the
-    door recorded after the entry was queued decided where the card is now (a delivery, a park, a
-    person's stop). A comment is what was said, not where the card is: no move supersedes it.
+    an entry must not be applied, read off the card's record — a move the door recorded after the
+    entry was queued decided where the card is now (a delivery, a park, a person's stop).
+
+    WHAT A MOVE SUPERSEDES is a write that would say the card is where it no longer is: a state,
+    the ADD of a label (the working label, on a card nobody works any more), and an assignee set
+    that does not carry the assignees it replaces, which nothing else can judge. WHAT IT DOES
+    NOT (reviews of #708 at 1b19c23):
+      - a comment: it is what was said, not where the card is;
+      - the REMOVAL of a label: taking a label off a card that has stopped is not a move
+        backwards;
+      - an assignee set that carries the assignees it replaces (`before`): the queue judges it
+        by whether a person changed them meanwhile (`DeferringTracker._stale`).
+    A parked job hands its ticket back and takes its working label off BEFORE the worker records
+    the park, so both entries were older than the park, were dropped as superseded, and the bot
+    stayed assigned to a card still labelled as being worked on. The door writes neither labels
+    nor assignees: nothing else would have applied them.
 
     THE CARD IS THE ENTRY'S TICKET (review of #708 at 48ff615): bare for a card of the product's
     own repository, `owner/name#n` for one of another — the key the worker records the card under
@@ -593,7 +606,12 @@ def _a_newer_move(project):
     from beeverforge.lifecycle import record
 
     def superseded(entry: dict) -> str:
-        if entry.get("kind") == "comment":
+        kind, payload = entry.get("kind"), entry.get("payload") or {}
+        if kind == "comment":
+            return ""
+        if kind == "label" and payload.get("op") == "remove":
+            return ""
+        if kind == "assignees" and payload.get("before") is not None:
             return ""
         try:
             sink = record.keyed_sink()
