@@ -14,7 +14,8 @@ BeeverForge is a beta (0.x). What `main` carries reaches the people who install 
   - The release starts from `main`'s last commit and needs a green CI on that commit.
   - A pull request on `main` declares the version and assembles its notes, and its merge commit is
     tagged.
-  - A night when `main` carries nothing since the last release releases nothing.
+  - A night when `changes/` holds no fragment releases nothing: nothing merged that a reader of
+    the notes would notice.
   - It is a final with no candidate, so it is **Latest** as soon as it is published.
 - **A hotfix is a patch**, released as soon as its fix is merged on `main`, for a fix that cannot
   wait for the night. It is the next patch of the last release (`0.3.1` after `0.3.0`) and carries
@@ -186,9 +187,11 @@ These are the steps of every release made by hand: the nightly minor until its w
 
 ### 1. Before the version pull request
 
-- **There is something to release.** For the nightly release,
-  `git log --oneline <last tag>..origin/main` is not empty. A night with nothing new releases
-  nothing.
+- **There is something to release.** For the nightly release, `changes/` holds at least one
+  fragment (`ls changes/`). A night with none releases nothing, and `assemble` refuses a version
+  with no fragment. The commits since the last tag do not answer the question: the release's own
+  pull requests (the development version, notes brought back) are always among them, and so may be
+  pull requests labelled `no-release-note`.
 - **Open the tracking issue**, `Release x.y.z`, from the template at the end of this page.
 - **`main`'s CI is green** on the commit the release will start from.
 - **Read the notes as they stand** and put them in the tracking issue:

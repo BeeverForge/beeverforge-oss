@@ -19,7 +19,7 @@ its commit or name, and the checks that are green. Never take that step yourself
 
 1. **Find where the release stands.** `main` is released as the next minor every night, and a
    hotfix as the next patch as soon as its fix is merged (docs/RELEASING.md). Read:
-   - the last `v*` tags, and what `main` carries since the last one (nothing: no release tonight);
+   - the last `v*` tags, and whether `changes/` holds a fragment (none: no release tonight);
    - the open release tracking issue and the state of its checklist;
    - the `release/*` branches, if a hotfix or a fix to an older line is in hand there;
    - the last runs of the `release` workflow.
