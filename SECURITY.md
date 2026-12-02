@@ -72,7 +72,9 @@ interesting surface is well-defined:
   config — so on both boxes a job cannot redirect it or make it run a program. With no forge URL
   the push goes to the `origin` the repository had before the job ran, as the person's own push,
   and keeps the user-level and system git config and the user's ssh config, because the person's
-  credential helper, keys and URL rewrites live there. On the worktree box a job can write those
+  credential helper, keys and URL rewrites live there. Every host git call the platform makes
+  with its own credential (clones, fetches, probes and pushes) consults no configured credential
+  helper, so the deployment's token is never handed to one (#744). On the worktree box a job can write those
   files, so what it writes there can redirect that push and name a program it runs; the push runs
   in the workload's own scrubbed environment, so that program runs as the job's user with the
   job's environment, and the credential the push carries is the person's own, which a worktree

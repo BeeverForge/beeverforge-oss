@@ -29,7 +29,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from beeverforge import former_names, gitpin
+from beeverforge import former_names, gitcredential, gitpin
 
 RESULT_PREFIX = "BEEVERFORGE_RESULT_JSON:"
 _DONE = {"pr_open", "merged", "done", "awaiting_prod_approval"}
@@ -212,11 +212,18 @@ def _a_count(raw: str | None) -> int:
         return 0
 
 
+def _reaching_the_forge(argv: list[str], *, timeout: int) -> subprocess.CompletedProcess:
+    """`argv` run here, its output captured. A URL in it that carries the platform's credential
+    asks no credential helper (#744)."""
+    return subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                          env=gitcredential.forge_env(gitcredential.reached(argv)))
+
+
 def _clone(cfg: BoxConfig, dest: Path, token: str | None) -> None:
-    p = subprocess.run(
+    p = _reaching_the_forge(
         gitpin.argv(["clone", "--no-local", "--no-single-branch", "--", clone_url(cfg, token=token),
                      str(dest)]),
-        capture_output=True, text=True, timeout=300,
+        timeout=300,
     )
     if p.returncode != 0:
         raise RuntimeError(f"clone failed: {redact(p.stderr)}")
