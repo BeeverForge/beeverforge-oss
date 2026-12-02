@@ -25,6 +25,7 @@ from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.ops import impediment
 from beeverforge.product import cards, confirm, voice
 from beeverforge.product.authoring import WriteResult
+from beeverforge.techlead import memory as tl_memory
 from beeverforge.techlead import voice as tl_voice
 from tests.the_tree_read_once import could_say, parsed, source_text
 
@@ -127,6 +128,20 @@ def test_a_products_own_portuguese_layout_serves_a_pt_conversation(tmp_path):
     assert cards.load_template(str(tmp_path), language="en") == cards.load_template(language="en")
 
 
+def test_a_products_layout_of_another_region_does_not_displace_the_shipped_one(tmp_path):
+    """A product's own `pt-PT` layout serves `pt-PT`; a Brazilian conversation keeps the shipped
+    Brazilian layout, as it did before layouts were found by their language."""
+    european = cards.load_template(language="pt-BR").replace("## Objetivo", "## Objetivo (PT)")
+    (tmp_path / "cards").mkdir()
+    (tmp_path / "cards" / "template.pt-PT.md").write_text(european, encoding="utf-8")
+
+    for code in ("pt-PT", "pt-pt", "pt_PT"):
+        assert cards.load_template(str(tmp_path), language=code) == european, code
+    for code in _BRAZILIAN:
+        assert cards.load_template(str(tmp_path), language=code) \
+            == cards.load_template(language="pt-BR"), code
+
+
 def test_the_language_floor_reads_a_code_spelled_with_an_underscore():
     """`pt_BR` is Portuguese to the check that a card is in the conversation's language."""
     from beeverforge.language.written import base, not_in
@@ -188,8 +203,15 @@ def test_no_pt_br_template_carries_a_european_form():
                 exempted.add((rel, target))
             else:
                 found.append(f"{rel}:{line} says {word!r} in a pt-BR template")
+    # the shipped layouts are Brazilian templates too, and they are not Python: read as text
+    layouts = sorted((ROOT / "beeverforge").rglob("*.pt-BR.md"))
+    for path in layouts:
+        rel = path.relative_to(ROOT).as_posix()
+        found += [f"{rel} says {match.group(0)!r} in a pt-BR layout"
+                  for match in _EUROPEAN.finditer(path.read_text(encoding="utf-8"))]
     assert not found, "\n".join(found)
     assert exempted == _EXEMPT, f"a dead exemption: {_EXEMPT - exempted}"
+    assert layouts, "no `*.pt-BR.md` layout was found: this scan read none"
 
 
 @pytest.mark.parametrize("lang", ["pt", "pt-br"])
@@ -239,9 +261,7 @@ def _repointed(language: str) -> str:
 #: Every site this change routed through the variant lookup, said for one language.
 _SAID = {
     "tech_lead": lambda lang: tl_voice.say(tl_voice.NARRATION, "gather.chase", lang, mention="@a"),
-    "tech_lead_memory": lambda lang: tl_voice.say(
-        __import__("beeverforge.techlead.memory", fromlist=["MEMORY"]).MEMORY, "reason", lang,
-        failed=3),
+    "tech_lead_memory": lambda lang: tl_voice.say(tl_memory.MEMORY, "reason", lang, failed=3),
     "impediment_title": lambda lang: impediment.title_on(_local(lang), impediment.PRODUCT_NO_CODE),
     "repointed_cards": _repointed,
     "card_layout": lambda lang: cards.load_template(language=lang),
