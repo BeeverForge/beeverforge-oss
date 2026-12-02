@@ -81,8 +81,13 @@ def _load_environment() -> None:
     that is already set, so loading the deployment's file second is what makes it the FLOOR rather
     than the ceiling: a person debugging with one exported variable does not have to edit a file
     to be heard.
+
+    ONLY THE WORKING DIRECTORY'S OWN `.env` (#738). A bare `load_dotenv()` walked up from the
+    PACKAGE's directory to the root, so a clone inside a larger workspace read that workspace's
+    `.env` — another project's credentials. The file is named here instead, never searched for:
+    `find_dotenv(usecwd=True)` is not used either, because it still walks up to the root.
     """
-    load_dotenv()
+    load_dotenv(Path.cwd() / ".env")
     # UNDER `~/.openfactory/` on a 0.7 machine that has only that directory (#266).
     load_dotenv(_host_env())
     # AN OPENFACTORY 0.7 ENVIRONMENT IS READ UNDER ITS NEW NAMES (#264), both files included, so
