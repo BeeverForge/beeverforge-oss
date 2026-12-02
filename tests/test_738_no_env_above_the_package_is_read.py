@@ -1,5 +1,5 @@
 """#738: the command line and the panel read only the working directory's `.env` and the operator
-file, never a `.env` in a directory above the installed package.
+file, never a `.env` in a directory above the installed package or above the working directory.
 
 A bare `load_dotenv()` asks python-dotenv's `find_dotenv()` for the file, and with its default
 `usecwd=False` that walks up from the CALLING MODULE'S directory — the package — to the root. A
@@ -11,6 +11,12 @@ exists on disk, then walks up from that file's directory. `_relocated` gives the
 same body, same module globals — a `co_filename` inside a temp tree, so a walk-up starts there
 exactly as it would from a clone inside a larger workspace. With the fix nothing walks up, so the
 relocation changes nothing.
+
+ABOVE THE WORKING DIRECTORY TOO. `load_dotenv(find_dotenv(usecwd=True))`, the other fix the issue
+suggested, starts the same walk at the working directory instead: run from `~/work/<deployment>`,
+it still reads `~/work/.env`. In the two tests with the working directory BELOW the other project's
+`.env`, the package sits where no `.env` is above it, so only a search that starts at the working
+directory reaches that file, and a bare `load_dotenv()` does not.
 """
 
 import os
@@ -59,6 +65,34 @@ def test_a_env_above_the_package_is_never_read(monkeypatch, tmp_path):
 def test_the_panel_reads_no_env_above_the_package(monkeypatch, tmp_path):
     _isolated(monkeypatch, tmp_path, tmp_path / "elsewhere", "JIRA_API_TOKEN")
     load = _relocated(app._load_environment, _a_env_above_a_package(tmp_path, "api/app.py"))
+
+    load()
+
+    assert "JIRA_API_TOKEN" not in os.environ, os.environ.get("JIRA_API_TOKEN")
+
+
+def _a_env_above_the_working_directory(tmp_path):
+    """`tmp/work/.env` holds another project's token, one level above the working directory
+    `tmp/work/deployment`, which has no `.env` of its own."""
+    (tmp_path / "work").mkdir()
+    (tmp_path / "work" / ".env").write_text("JIRA_API_TOKEN=not-mine\n")
+    return tmp_path / "work" / "deployment"
+
+
+def test_a_env_above_the_working_directory_is_never_read(monkeypatch, tmp_path):
+    _isolated(monkeypatch, tmp_path, _a_env_above_the_working_directory(tmp_path), "JIRA_API_TOKEN")
+    # Installed outside `tmp/work`: no `.env` is above the package, only above the working directory.
+    load = _relocated(cli._load_environment, tmp_path / "site-packages" / "beeverforge" / "cli.py")
+
+    load()
+
+    assert "JIRA_API_TOKEN" not in os.environ, os.environ.get("JIRA_API_TOKEN")
+
+
+def test_the_panel_reads_no_env_above_the_working_directory(monkeypatch, tmp_path):
+    _isolated(monkeypatch, tmp_path, _a_env_above_the_working_directory(tmp_path), "JIRA_API_TOKEN")
+    load = _relocated(app._load_environment,
+                      tmp_path / "site-packages" / "beeverforge" / "api" / "app.py")
 
     load()
 
