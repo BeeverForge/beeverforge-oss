@@ -502,7 +502,7 @@ def card_controls(*, opened_by_product: bool, started: bool, removes: bool,
     """The words a card's close and remove controls carry, and the sentence under the card saying
     what they do — for both surfaces, in the project's language (#384). A `finished` card's close
     says "delivered", the word its close records (#162, #534)."""
-    words = dict(_pick(_CARD_CONTROLS, language))
+    words = _pick(_CARD_CONTROLS, language).copy()
     if not removes:
         words["ask_remove"] = words["ask_remove_closes"]
     del words["ask_remove_closes"]
@@ -604,19 +604,26 @@ def _pick[V](catalogue: dict[str, V], language: str | None) -> V:
     Portuguese conversation was answered "Requirement 1 became 2 tasks". The order: the exact key;
     the same key in any case and with `_` or `-`; the base language (a bare `pt` key, else the
     first key in catalogue order that shares the base); then the default, then English."""
-    lang = (language or DEFAULT_LANGUAGE).strip()
-
-    def norm(code: str) -> str:
-        return code.strip().replace("_", "-").casefold()
-
-    wanted = norm(lang)
-    base = wanted.split("-")[0]
-    spelled = {norm(k): k for k in reversed(catalogue)}
-    key = lang if lang in catalogue else (
-        spelled.get(wanted) or spelled.get(base)
-        or next((k for k in catalogue if norm(k).split("-")[0] == base), None))
-    found = catalogue.get(key) if key is not None else None
+    found = catalogue.get(_variant_key(catalogue, (language or DEFAULT_LANGUAGE).strip()))
     return found or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
+
+
+def _code_spelled(code: str) -> str:
+    """A language code as `_pick` compares it: trimmed, `_` read as `-`, in any case (#491)."""
+    return code.strip().replace("_", "-").casefold()
+
+
+def _variant_key[V](catalogue: dict[str, V], language: str) -> str:
+    """The catalogue key that serves `language` (#491): the exact key, else the same key spelled
+    another way, else a bare base key (`pt`), else the first key in catalogue order sharing the
+    base. "" when the catalogue has nothing for the language."""
+    if language in catalogue:
+        return language
+    wanted = _code_spelled(language)
+    base = wanted.split("-")[0]
+    spelled = {_code_spelled(k): k for k in reversed(catalogue)}
+    found = spelled.get(wanted) or spelled.get(base)
+    return found or next((k for k in catalogue if _code_spelled(k).split("-")[0] == base), "")
 
 
 def column_said(named: str, key: str) -> str:
@@ -4455,7 +4462,7 @@ def adjust_controls(*, left: int | None = None, passes: int | None = None,
                     language: str | None = None) -> dict[str, str]:
     """The words of the card's "send back for another pass" control on the product view, and the
     sentence under it saying how many passes are left, when the job said."""
-    words = dict(_pick(_ADJUST_CONTROLS, language))
+    words = _pick(_ADJUST_CONTROLS, language).copy()
     tail = words.pop("left")
     if left is not None and passes is not None:
         words["note"] += tail.format(left=left, of=passes)
@@ -4622,7 +4629,7 @@ def parked_note(*, who: str, language: str | None = None) -> str:
 
 def parked_controls(language: str | None = None) -> dict[str, str]:
     """The words of the product page's acts on a parked card (#482), `_pick`'s fallbacks."""
-    return dict(_pick(_PARKED_CONTROLS, language))
+    return _pick(_PARKED_CONTROLS, language).copy()
 
 
 # ── "that's it": the requester accepts the change they tried (#448 slice 3) ─────────────────────
@@ -4772,7 +4779,7 @@ def accept_change_done(*, ref: str, merging: bool = False, unmerged: bool = Fals
 
 def accept_change_controls(*, merges: bool = False, language: str | None = None) -> dict[str, str]:
     """The words of the card's "this is it" control on the product view."""
-    words = dict(_pick(_ACCEPT_CHANGE_CONTROLS, language))
+    words = _pick(_ACCEPT_CHANGE_CONTROLS, language).copy()
     tail = words.pop("merges")
     if merges:
         words["note"] += tail

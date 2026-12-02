@@ -21,8 +21,8 @@ BUTTONS = TEST + "::test_the_confirmation_buttons_read_portuguese_for_pt"
 
 MUTATIONS = [
     ("TODAY'S DEFECT: `_pick` matches the language key exactly", VOICE,
-     "    found = catalogue.get(key) if key is not None else None\n",
-     "    found = catalogue.get(lang)\n",
+     "    found = catalogue.get(_variant_key(catalogue, (language or DEFAULT_LANGUAGE).strip()))\n",
+     "    found = catalogue.get((language or DEFAULT_LANGUAGE).strip())\n",
      PICK),
 
     ("a Brazilian template says the European \"registado\" again", TECHLEAD,
@@ -31,9 +31,9 @@ MUTATIONS = [
      SCAN),
 
     ("`_pick` drops the base-language step, so `pt` reads English", VOICE,
-     "        spelled.get(wanted) or spelled.get(base)\n"
-     "        or next((k for k in catalogue if norm(k).split(\"-\")[0] == base), None))\n",
-     "        spelled.get(wanted))\n",
+     "    found = spelled.get(wanted) or spelled.get(base)\n"
+     "    return found or next((k for k in catalogue if _code_spelled(k).split(\"-\")[0] == base), \"\")\n",
+     "    return spelled.get(wanted) or \"\"\n",
      BREAKDOWN),
 
     ("the confirmation buttons look the language up by its exact key", VOICE,
