@@ -180,6 +180,9 @@ OUTSIDE_THE_LOG = {
         "*": "the CLI, which answers a person at a terminal — save the commands that become the "
              "deployment's own processes (`BECOME_A_PROCESS`)"},
     "beeverforge/cli_refusals.py": {"*": "the CLI's refusals, which only the CLI imports"},
+    "beeverforge/former_command.py": {
+        "main": "the `openfactory` alias's warning, printed only where the process's lines are "
+                "not JSON — logged as a record where they are"},
     "beeverforge/observability/logs.py": {
         "announce": "the one door for a line for a person: it prints only where the process's "
                     "lines are not JSON",
@@ -200,6 +203,8 @@ OUTSIDE_THE_LOG = {
         "main": "`python -m beeverforge.api.openapi`, which writes the contract's document"},
     "beeverforge/api/events.py": {
         "main": "`python -m beeverforge.api.events`, which writes the event schema beside it"},
+    "beeverforge/api/vocabulary.py": {
+        "main": "`python -m beeverforge.api.vocabulary`, which writes the committed words"},
     "beeverforge/adapters/extract/pdf.py": {
         "main": "the extraction's child process, whose stdout is the pipe its parent reads"},
     "beeverforge/product/evaluation/__main__.py": {
@@ -292,6 +297,7 @@ def _allowed(path: str, where: str) -> bool:
     return "*" in rows or any(where == row or where.startswith(f"{row}.") for row in rows)
 
 
+@pytest.mark.whole_tree
 def test_nothing_the_worker_or_the_panel_runs_writes_past_the_log():
     """Read off every module's syntax tree: each write to the process's own stdout or stderr goes
     through `logs.announce`, which prints or logs as the process's lines are — or it sits where
@@ -336,6 +342,7 @@ def test_the_sweep_sees_every_way_of_writing_and_where_it_is(way):
         assert found == {where}, (way, where, found)
 
 
+@pytest.mark.whole_tree
 def test_every_place_the_sweep_lets_write_still_writes():
     """A row with no write left under it is a door left open for whatever comes next; a process's
     command that no longer exists guards nothing."""
@@ -499,9 +506,9 @@ LINE_LEVELS = {
      "BEEVERFORGE_COORDINATOR: no parseable advice for "): NEVER_SILENT,
     ("beeverforge/runtime/temporal/activities.py", "_do_diagnose",
      "BEEVERFORGE_TECHLEAD: no parseable handoff for "): NEVER_SILENT,
-    ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox.prepare",
+    ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._start",
      "BEEVERFORGE: removing the leftover box "): NEVER_SILENT,
-    ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox.prepare",
+    ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._start",
      "BEEVERFORGE: could not remove the leftover box "): NEVER_SILENT,
     ("beeverforge/adapters/agent/claude_code.py", "_snapshot_session",
      "BEEVERFORGE_RESUME: the session snapshot is "): NEVER_SILENT,
@@ -561,6 +568,7 @@ def _the_lines_said_for_a_person() -> dict[tuple[str, str, str], list[str]]:
     return found
 
 
+@pytest.mark.whole_tree
 def test_a_line_that_must_never_be_silent_is_said_at_warning():
     """Read off every call site of `logs.announce`: each is classed in `LINE_LEVELS`, once, and
     hands the level its class says — so a degraded or failed path is a WARNING with JSON lines, and
@@ -1140,10 +1148,18 @@ async def test_no_route_the_gate_leaves_open_takes_a_thread_or_reads_the_registr
         registry, monkeypatch, held_executor):
     """THE GATE'S RULE, "AN UNGATED PATH NEVER TAKES A THREAD" (`app.py::_ask_the_gate`), WITH JSON
     ON. The second review's probe, made deterministic: the gate on, the registry hung, the default
-    executor given one thread and that one held — and ten unauthenticated requests to every open
+    executor given one thread and that one held — and two unauthenticated requests to every open
     route about a project, at once. Each answers; none was handed to the executor; the registry was
     not read. Before the fix each of them read the registry on that executor, so they queued behind
-    it and so did every request the gate checks."""
+    it and so did every request the gate checks.
+
+    TWO, NOT TEN (#619). The proof is per request: the executor counts every hand-off and the hung
+    registry counts every read, and one thread is held, so a single request that took a thread
+    hangs the whole gather. Two at once on each of the eight routes (16 in flight) still has a
+    second request on a route while the first is unanswered, which is what a queue behind the
+    first would need. Ten on each held 80 in flight and raised the worker's resident memory by
+    165 MB for good (two: 59 MB, one: 30 MB, measured alone 2026-11-20): the allocator keeps the
+    pages after Python frees the objects."""
     import httpx
 
     from beeverforge.api.app import app
@@ -1157,7 +1173,7 @@ async def test_no_route_the_gate_leaves_open_takes_a_thread_or_reads_the_registr
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
                                      base_url="http://panel", timeout=10) as client:
             answers = await asyncio.wait_for(
-                asyncio.gather(*(client.get(path) for path in paths for _ in range(10))), 8.0)
+                asyncio.gather(*(client.get(path) for path in paths for _ in range(2))), 8.0)
     finally:
         hung.gate.set()
 

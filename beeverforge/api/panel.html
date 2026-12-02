@@ -61,7 +61,7 @@
   /* structure — the brand kit's ink as the ground, its greys as the frame */
   --bg:#17171B;--floor:#1A1A1F;--panel:#1F1F24;--card:#29292F;--card2:#323239;
   --line:#3A3A42;--line2:#55555E;
-  --txt:#FFFFFF;--muted:#D4D4D9;--dim:#8E8E97;
+  --txt:#FFFFFF;--muted:#D4D4D9;--dim:#9B9BA4;
   --raised:#1F1F24;                 /* the header's ambient glow */
   --scroll:#44444C;
   --shadow:rgba(0,0,0,.55);
@@ -73,8 +73,8 @@
   --hairline:rgba(255,255,255,.012);
 
   /* state — semantic, never decorative. Running is the brand's gold. */
-  --amber:#D4A24C;--amber-dim:#A47626;--amber-glow:rgba(212,162,76,.30);
-  --cyan:#4cc9f0;--ok:#3ddc84;--err:#ff5c6c;--purple:#a78bfa;
+  --amber:#D4A24C;--amber-dim:#B07F29;--amber-glow:rgba(212,162,76,.30);
+  --cyan:#4cc9f0;--ok:#3ddc84;--err:#ff7f8b;--purple:#a78bfa;
   /* soft washes of the same four states — a tinted SURFACE (a banner, a badge fill), never a new
      colour. Always paired with the solid token above for the text/dot that sits on it. */
   --amber-wash:rgba(212,162,76,.09);--err-wash:rgba(255,92,108,.10);--ok-wash:rgba(61,220,132,.10);
@@ -123,7 +123,7 @@
   --hairline:rgba(31,31,36,.020);
 
   --amber:#8A5C16;--amber-dim:#72460B;--amber-glow:rgba(138,92,22,.18);
-  --cyan:#1D4ED8;--ok:#047857;--err:#B91C1C;--purple:#6D28D9;
+  --cyan:#1D4ED8;--ok:#047655;--err:#B91C1C;--purple:#6D28D9;
   --amber-wash:rgba(138,92,22,.07);--err-wash:rgba(185,28,28,.06);--ok-wash:rgba(4,120,87,.07);
   --ring:rgba(29,78,216,.32);
 
@@ -533,7 +533,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--amber);box-shadow:0 0
   min-height:90px;scrollbar-color:var(--scroll) transparent}
 #boardview .list::-webkit-scrollbar{width:8px}
 #boardview .list::-webkit-scrollbar-thumb{background:var(--scroll);border-radius:var(--radius-full)}
-#boardview .list.over{background:var(--amber-wash);border-radius:var(--radius)}
+#boardview .col.over .list{background:var(--amber-wash);border-radius:var(--radius)}
 /* "read fine — nothing on it": a STATED emptiness, because the alternative reads identically to
    an unreadable board, which is the one confusion the board contract forbids. */
 #boardview .none{font-size:var(--t-xs);color:var(--dim);text-align:center;padding:18px 8px;
@@ -584,6 +584,11 @@ input:focus,select:focus,textarea:focus{border-color:var(--amber);box-shadow:0 0
 #boardview .cm .au{font-size:var(--t-xs);font-weight:700}
 #boardview .cm .ts{font-family:var(--mono);font-size:var(--t-xs);color:var(--dim);margin-left:auto}
 #boardview .cm .md{font-size:var(--t-sm);line-height:1.6;white-space:pre-wrap;word-break:break-word}
+#boardview .cm .mdr{white-space:normal}
+#boardview .mdr :is(h1,h2,h3,h4){margin:12px 0 6px;font-size:var(--t-sm);font-weight:600}
+#boardview .mdr p,#boardview .mdr ul,#boardview .mdr ol{margin:0 0 8px}
+#boardview .mdr pre{margin:0 0 8px;overflow:auto;white-space:pre}
+#boardview .mdr blockquote{margin:0 0 8px;padding-left:10px;border-left:2px solid var(--line)}
 #boardview .cm.bot .au{color:var(--amber)}
 #boardview .avatar{width:22px;height:22px;border-radius:50%;background:var(--avatar-a);
   color:var(--avatar-txt);font-size:var(--t-xs);font-weight:700;display:grid;place-items:center;
@@ -1273,6 +1278,7 @@ const ACTS={
   decide:        d=>decide(d.p,d.i,d.k),
   mergeGate:     d=>mergeGate(d.p,d.i,d.k),
   actJob:        d=>actJob(d.p,d.i,d.k),
+  dismissJob:    d=>dismissJob(d.p,d.i),
   // `resume` WITH a choice — the decision options on a parked job's action strip.
   actJobChoice:  d=>actJob(d.p,d.i,"resume",d.k),
   answerQuestion:d=>answerQuestion(d.p,d.tok,d.k),
@@ -1304,10 +1310,11 @@ const ACTS={
   pvDiscardYes:  d=>pvDiscardYes(d.i),
   pvTab:         d=>pvTab(d.t),
   pvCardOpen:    d=>pvCardOpen(d.r),
-  pvPendingCard: d=>{pvTab("board");pvCardOpen(d.r)},
-  pvPendingTalk: ()=>{const a=$("#prodAsk");if(a)a.focus()},
+  pvPendingCard: d=>pvPendingCard(d.r),
+  pvPendingTalk: d=>pvPendingTalk(d.w,d.s),
   pvCardBack:    ()=>pvCardBack(),
   pvSuggest:     d=>pvSuggest(d.q),
+  boardOpenCandidate: d=>boardOpenCandidate(Number(d.i)),
 };
 document.addEventListener("click",ev=>{
   const el=ev.target.closest&&ev.target.closest("[data-act]");
@@ -1682,7 +1689,8 @@ function paintFloor(){
   // A REMEDIATION COMMAND arrives backtick-quoted from `gate_reason` (server text) — escape the
   // WHOLE sentence first, then wrap the backticked span, so nothing in it can inject markup.
   let html=esc(line).replace(/`([^`]+)`/g,'<span class="cmd">$1</span>');
-  if(fs.cmd) html+=` <span class="cmd">${esc(fs.cmd)}</span>`;
+  // The sentence may already carry the command it was sent with (#692): said once, not twice.
+  if(fs.cmd && !String(line).includes(fs.cmd)) html+=` <span class="cmd">${esc(fs.cmd)}</span>`;
   if(fs.censusLine) html+=` <span class="sub" style="font-weight:500">${esc(fs.censusLine)}</span>`;
   $("#floorTxt").innerHTML=html;
   paintAlso(fs);
@@ -1721,8 +1729,10 @@ function paintBuildSplit(){
   el.innerHTML=`<b>This deployment is running more than one build.</b> The page you are reading was `
     +`served by <code>${esc(b.stamp||"?")}</code>${when(b.built_at)}; ${others.join("; ")}. Whatever `
     +`you are looking at may be the older half, so treat every statement on this screen as suspect. `
-    +`Rebuild ALL of them — <code>docker compose --env-file .env.compose up -d --build</code>, with `
-    +`no service name after it — then reload.`;
+    +`Replace ALL of them, with no service name after it. An installation from published images: `
+    +`<code>docker compose --env-file .env.compose pull</code>, then `
+    +`<code>docker compose --env-file .env.compose up -d</code>. A checkout, to rebuild from its own `
+    +`source: <code>docker compose --env-file .env.compose --profile build up -d --build</code>. Then reload.`;
 }
 
 function applyEngine(){
@@ -1874,8 +1884,11 @@ function inboxOptions(it){
   if(it.kind=="approval")return`<button class="btn sm" data-act="openPromote" data-p="${esc(p)}" data-i="${esc(i)}">Review &amp; promote</button>`;
   if(it.kind=="rate_limit")return`<button class="btn sm" data-act="actJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="resume">Retry now</button> `+
     `<button class="btn sm ghost" data-act="actJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="skip">Skip</button>`;
+  // DISMISS (#653) — a held job whose workflow has ended and needs nobody. The core refuses it
+  // while the workflow still runs (`skip` is that one's), so the button is only a question.
+  const dismiss=it.state=="on_hold"?` <button class="btn sm plain" title="close this held job — its workflow has ended and nothing is left to do; the card is not moved" data-act="dismissJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="dismiss">Dismiss</button>`:"";
   return(it.options||[]).map(o=>
-    `<button class="btn sm${o.key=="resume"?"":" ghost"}" data-act="actJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="${esc(o.key)}">${esc(o.label)}</button>`).join(" ");
+    `<button class="btn sm${o.key=="resume"?"":" ghost"}" data-act="actJob" data-p="${esc(p)}" data-i="${esc(i)}" data-k="${esc(o.key)}">${esc(o.label)}</button>`).join(" ")+dismiss;
 }
 // WHAT THIS PLATFORM'S OWN REVIEWER FOUND, beside the buttons that act on it (#149). It was
 // computed at the REVIEW station and shown nowhere near the gate, so a pull request the review
@@ -2069,7 +2082,7 @@ let _pv={sessions:null,roomLast:null,sessMsg:"",side:true,tab:"reqs",menu:null,e
 function hideFloorChrome(){for(const id of ["#floor","#costs","#board"]){const el=$(id); if(el)el.style.display="none"}}
 
 //: Whether the board on screen is the product owner's read of it (#562): no new card, nothing
-//: moves, and a card opens on their own page, where what they may do to it is. Set at boot only.
+//: moves, and a card opens in place, read only (#482). Set at boot only.
 let _boardReadOnly=false;
 
 async function bootBoardRead(name){
@@ -2172,6 +2185,8 @@ async function loadAgenda(){
   // as. The English below is only what a server that says neither leaves on the screen.
   _prod.agendaAbout=(out&&out.data&&out.data.about)||"";
   _prod.agendaEmpty=(out&&out.data&&out.data.empty)||"";
+  // #482, ADR-0041: the parked cards that could not be read are said, never "nothing is waiting"
+  _prod.agendaUnread=(out&&out.data&&out.data.unread)||"";
   paintAgenda();
 }
 function paintAgenda(){
@@ -2183,23 +2198,26 @@ function paintAgenda(){
     el.innerHTML=`<div class="empty" style="padding:18px">${esc(_prod.agendaMessage||"")}</div>`;return;
   }
   if(cnt)cnt.textContent=String(_prod.agenda.length);
+  const unread=_prod.agendaUnread?`<div class="empty" data-unread style="padding:18px">${esc(_prod.agendaUnread)}</div>`:"";
   if(!_prod.agenda.length){
-    el.innerHTML=`<div class="empty" style="padding:18px">${esc(_prod.agendaEmpty||"Nothing is waiting on you here.")}</div>`;return;
+    el.innerHTML=unread||`<div class="empty" style="padding:18px">${esc(_prod.agendaEmpty||"Nothing is waiting on you here.")}</div>`;return;
   }
-  el.innerHTML=_prod.agenda.map(i=>{
+  el.innerHTML=unread+_prod.agenda.map(i=>{
     const owed=i.direction==="owed";
     // #401: the chip and the date as the server wrote them, in the project's language
     const chip=esc(String(i.chip||`${owed?"owed":"awaited"} · ${i.to||""}`));
     // ADR-0055 D11: EACH ITEM OPENS WHERE IT IS ANSWERED — the card it is about, or the
-    // conversation, whose box is this page's own
+    // conversation it was asked in (#717): the room, or which of the person's own, as the server
+    // says (`agenda.Item.at`, `.session`)
     const go=i.opens==="card"&&i.card
       ?`<button class="btn sm ghost" data-act="pvPendingCard" data-r="${esc(String(i.card))}">#${esc(String(i.card))}</button>`
-      :`<button class="btn sm ghost" data-act="pvPendingTalk">${i.card?`#${esc(String(i.card))} · `:""}↩</button>`;
+      :`<button class="btn sm ghost" data-act="pvPendingTalk" data-w="${esc(String(i.at||""))}" data-s="${esc(String(i.session||""))}">${i.card?`#${esc(String(i.card))} · `:""}↩</button>`;
     const when=esc(String(i.when||`since ${String(i.since||"").slice(0,10)||"?"}${i.chased?` · reminded ${String(i.chased).slice(0,10)}`:""}`));
     if($("#pv")){
       // #335: WHAT IT IS ABOUT FIRST — the question or the requirement — and whose move it is under
       // it; a subject that is a slug of the question says nothing the question does not
-      const ref=/^#?\d+$/.test(String(i.subject||""))?`#${String(i.subject).replace(/^#/,"")} · `:"";
+      // a parked card's line names its card already (#482)
+      const ref=i.kind!=="parked"&&/^#?\d+$/.test(String(i.subject||""))?`#${String(i.subject).replace(/^#/,"")} · `:"";
       return `<div class="row">
       <div class="grow"><b style="color:var(--txt)">${esc(String(i.what||i.said||""))}</b>
         <div class="sub">${esc(ref)}${esc(String(i.said||""))} · ${when}</div></div>
@@ -2421,8 +2439,17 @@ function pvSystemPaint(){
   const el=$("#pvSystem");if(!el)return;
   const s=_pv.system;
   if(s===undefined){el.innerHTML="";return}
+  // WHAT THE ROLE CAN READ (#493): its documents, its knowledge bundle and its concepts, each with
+  // its date or "none" — a product with no concepts is seen here, above the map, map or not.
+  const r=_prod.status&&_prod.status.data&&_prod.status.data.readable;
+  const when=x=>!x?"could not be read":x.why?esc(x.why)+(x.at?" · "+esc(x.at):""):x.at?esc(x.at):"none";
+  const rrow=(head,count,x,extra)=>`<div class="row"><div class="grow"><b style="color:var(--txt)">${esc(head)}</b><div class="sub">${count==null?"":esc(count)+" · "}${when(x)}${extra}</div></div></div>`;
+  const miss=r&&r.bundle&&Array.isArray(r.bundle.missing)&&r.bundle.missing.length?` · no bundle: ${r.bundle.missing.map(esc).join(", ")}`:"";
+  const readable=`<details class="pv-folder" open><summary><span>What the role can read</span></summary>`+(r
+    ?rrow("Documents",r.documents&&r.documents.count,r.documents,"")+rrow("Knowledge bundle",null,r.bundle,miss)+rrow("Concepts",r.concepts&&r.concepts.count,r.concepts,"")
+    :`<div class="sub" style="padding:4px 2px">what the role can read could not be read just now</div>`)+`</details>`;
   if(!s||s.state!=="published"){
-    el.innerHTML=`<div class="empty" style="padding:18px">${esc(s?s.why:_pv.systemMsg)}</div>`;return;
+    el.innerHTML=readable+`<div class="empty" style="padding:18px">${esc(s?s.why:_pv.systemMsg)}</div>`;return;
   }
   const all=x=>Array.isArray(x)?x:[];
   const sec=(title,items,row,none)=>`<details class="pv-folder" open><summary><span>${esc(title)}</span><span class="cnt">${items.length}</span></summary>`
@@ -2431,6 +2458,7 @@ function pvSystemPaint(){
   const names=x=>all(x).map(esc).join(", ");
   const links=all(s.links);
   el.innerHTML=[
+    readable,
     `<div class="pv-note">${esc(s.scope_limit)}</div>`,
     sec("What could not be derived",all(s.not_derived),
         n=>line(esc(n.kind),esc(n.detail),n.repo?`<span class="sub mono">${esc(n.repo)}${n.path?" · "+esc(n.path):""}</span>`:""),
@@ -2479,7 +2507,7 @@ function pvSystemPaint(){
   ].join("");
 }
 async function pvCardOpen(ref){
-  _pv.ask=null;_pv.said=null;_pv.adjusting=null;
+  _pv.ask=null;_pv.said=null;_pv.adjusting=null;_pv.resuming=null;
   await pvCardRead(ref);
 }
 async function pvCardRead(ref){
@@ -2488,7 +2516,58 @@ async function pvCardRead(ref){
   if(out&&out.ok&&out.data)_pv.board=out.data.cards;
   paintPvBoard();
 }
-function pvCardBack(){_pv.card=null;_pv.ask=null;_pv.said=null;_pv.adjusting=null;paintPvBoard()}
+function pvCardBack(){_pv.card=null;_pv.ask=null;_pv.said=null;_pv.adjusting=null;_pv.resuming=null;paintPvBoard()}
+// THE PENDING TAB'S CARD (ADR-0055 D11), and where the side pane is a closed drawer (<=1180 px) it
+// is opened too (#482): the card opened behind it, and the person saw nothing happen.
+function pvPendingCard(ref){
+  pvTab("board");
+  if(typeof window!=="undefined"&&window.innerWidth<=1180)pvToggle("sideopen",true);
+  return pvCardOpen(ref);
+}
+// A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means — and, to a product
+// admin, what is needed from them — in the server's words (never the tech-lead's triage, ADR-0052
+// D10), and — where the SERVER offers them to this viewer (`c.parked.offered`, `ProductModule.parked_view`) —
+// the two answers a product admin gives from here: send it back with an instruction for the next
+// attempt, or narrow what it must meet (only where the product role may move its bar,
+// `c.parked.corrects`). Anybody else: the server's sentence of who may, and no button.
+function pvParkedBlock(c){
+  const p=c.parked;if(!p)return "";
+  const w=p.words||{},ask=_pv.resuming;
+  const line=p.line?`<p class="pv-note" data-parked>${esc(p.line)}</p>`:"";
+  if(!p.offered)return line+(p.note?`<p class="pv-note" data-parked-note>${esc(p.note)}</p>`:"");
+  if(!ask)return `<div data-parked style="margin-top:9px">${line}<div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn" onclick="pvParkedAsk('instruction')">${esc(w.send_back||"Send it back with an instruction")}</button>
+      ${p.corrects?`<button class="btn" onclick="pvParkedAsk('narrow')">${esc(w.narrow||"Narrow it")}</button>`:""}</div></div>`;
+  const narrowing=ask.how==="narrow";
+  return `<div class="cm" data-parked style="margin-top:9px;flex-direction:column;gap:8px">
+      <div class="md">${esc((narrowing?w.ask_narrow:w.ask_instruction)||"")}</div>
+      <textarea id="pv_parked_instruction" rows="3" maxlength="2000" placeholder="${esc(w.instruction||"")}"
+        aria-label="${esc(w.instruction||"")}" oninput="_pv.resuming.instruction=this.value">${esc(ask.instruction||"")}</textarea>
+      ${narrowing?`<textarea id="pv_parked_criteria" rows="4" placeholder="${esc(w.criteria||"")}"
+        aria-label="${esc(w.criteria||"")}" oninput="_pv.resuming.criteria=this.value">${esc(ask.criteria||"")}</textarea>`:""}
+      <div style="display:flex;gap:8px">
+        <button class="btn" onclick="pvParkedSend()">${esc(w.send||"Send")}</button>
+        <button class="btn ghost" onclick="pvParkedCancel()">${esc(w.cancel||"Cancel")}</button></div>
+    </div>`;
+}
+function pvParkedAsk(how){
+  const c=_pv.card;if(!c)return;
+  _pv.resuming={how,instruction:"",criteria:how==="narrow"?((c.parked||{}).criteria||[]).join("\n"):""};
+  _pv.said=null;paintPvBoard();const b=$("#pv_parked_instruction");if(b)b.focus();
+}
+function pvParkedCancel(){_pv.resuming=null;paintPvBoard()}
+async function pvParkedSend(){
+  const ask=_pv.resuming,c=_pv.card;if(!ask||!c)return;
+  const params={project:_prod.project,number:c.ref,instruction:(ask.instruction||"").trim()};
+  // THE BAR TRAVELS ONLY WHEN THE PERSON NARROWS IT, and only where the server offered that
+  if(ask.how==="narrow"&&(c.parked||{}).corrects)params.criteria=ask.criteria||"";
+  if(!params.instruction&&!(params.criteria||"").trim()){const b=$("#pv_parked_instruction");if(b)b.focus();return}
+  const out=await act("product_resume_parked",params).catch(()=>null);
+  const ok=!!(out&&out.ok);
+  _pv.resuming=ok?null:ask;
+  _pv.said={ok,how:"resume",message:(out&&out.message)||"I could not do that just now."};
+  await pvCardRead(c.ref);
+}
 // ANOTHER PASS, FROM THE CARD (#448). The person who asked for the card tried its change and says
 // what is still wrong, where they are looking. Drawn only when the SERVER says this viewer may send
 // it back (`c.adjust.offered`, `ProductModule.adjust_view`); the card's own criteria come to edit
@@ -2600,6 +2679,8 @@ function paintPvBoard(){
       <div class="pv-note">${esc(c.column||"")}${c.state==="closed"?" · closed":""}</div>
       <div class="pv-md" style="max-height:220px;overflow:auto">${esc(c.body||"")}</div>
       ${c.owed?`<div class="pv-note" data-owed>${esc(c.owed)}</div>`:""}
+      ${c.parked?pvParkedBlock(c):""}
+      ${c.comments!==undefined?cardPeopleSaid(c):""}
       ${_bcontrols(c,"product")}${said}`;
     return;
   }
@@ -3256,6 +3337,19 @@ function pvNewChat(){
 function pvSid(sid){
   const s=String(sid||"");
   return /^[a-z0-9]{4,24}$/.test(s)?s:"";
+}
+//: A PENDING ITEM OPENS THE CONVERSATION IT WAS ASKED IN (#717), and puts the cursor in its box.
+//: It only focused the box of the conversation already open — the right one while a person had
+//: one (#335 gave them several) — so an item asked in another session opened nothing anybody
+//: could see. `at` is the server's: "room", "own" with `sid` naming which ("" is the first), or
+//: "" when its row cannot say, which keeps the open box. The one already open is not reopened:
+//: that clears the thread and resubscribes. On a narrow screen the tab lies over the conversation,
+//: so it is put away: a conversation opened under it is still one nobody can see.
+function pvPendingTalk(at,sid){
+  if(at==="room"){if(!_pc.room)setScope(true)}
+  else if(at==="own"){const s=pvSid(sid);if(_pc.room||String(_pc.session||"")!==s)pvOpen(s)}
+  pvToggle("sideopen",false);
+  const a=$("#prodAsk");if(a)a.focus();
 }
 function pvOpen(sid){
   _pc.room=false;_pc.session=pvSid(sid);
@@ -3982,6 +4076,7 @@ async function loadCockpit(name){
       <div class="gauge"><span class="lbl">token pool</span><b>${f.tokens?`<span class="dots">${dots}</span> ${esc(t.count)} <small>(${esc(t.source||"")})</small>`:unknown}</b></div>
       ${f.region?`<div class="gauge"><span class="lbl">region</span><b>${esc(f.region)}</b></div>`:""}
     </div>
+    <div class="rowg" id="boardmap"><div class="gauge"><span class="lbl bm">board columns</span><b>reading…</b></div></div>
     <div class="links">
       ${jump(L.board,"Board")}${jump(L.temporal,"Engine",f.engine_ui_hint)}
       ${L.cloudwatch
@@ -4004,6 +4099,10 @@ async function loadCockpit(name){
           for one. It is passed to the harness verbatim (each CLI names models its own way,
           including a Bedrock inference-profile ARN). <b>agent default</b> above means nobody has
           chosen: the harness's own default is in force.</dd>
+        <dt>box image</dt><dd>${f.box_image?`now <code>${esc(f.box_image)}</code>`:"now the deployment's default"}:
+          <code>beeverforge project set-box-image ${esc(name)} &lt;image&gt;</code>
+          — an empty image goes back to the deployment's default. Changing it marks the box's
+          proof stale, so the next job or <code>box prove</code> proves it in the new image.</dd>
         <dt>the agents themselves — prompts, guidelines, TDD</dt>
           <dd>the role prompts are files:
           <code>beeverforge/org_defaults/roles/{executor,planner,sizer,techlead,coordinator,recovery,product}.md</code>.
@@ -4011,7 +4110,11 @@ async function loadCockpit(name){
           The independent REVIEWER has no file on purpose — a deployment must not be able to
           soften the one voice that judges the work.
           <b>They are baked into the worker image</b>: editing them changes nothing until
-          <code>docker compose --env-file .env.compose up -d --build</code>.</dd>
+          the image is replaced: an installation from published images runs
+          <code>docker compose --env-file .env.compose pull</code>, then
+          <code>docker compose --env-file .env.compose up -d</code> (a release carries the new
+          prompts); a checkout rebuilds from its own source with
+          <code>docker compose --env-file .env.compose --profile build up -d --build</code>.</dd>
         <dt>harness &amp; auth</dt><dd>the harness is the project's registry entry
           (<code>beeverforge project add … --harness</code>, or <code>harness:</code> in the
           registry); the route and its credential come from the deployment's environment
@@ -4050,8 +4153,10 @@ async function loadCockpit(name){
           <dd>the project's registry entry — <code>beeverforge project add …</code> chose it, and
           the <b>board</b> pill opens it. <b>this panel holds one itself</b>, which needs no
           account anywhere${hostedBoards?`; ${esc(hostedBoards)} ${hb.length>1?"are":"is"} supported the same
-          way and render${hb.length>1?"":"s"} on the same screen`:""}. The factory only ever reads TO-DO and writes back
-          state.</dd>
+          way and render${hb.length>1?"":"s"} on the same screen`:""}. The factory only ever reads
+          the column that dispatches work and writes back state. Which column is which stage:
+          <code>beeverforge project set-board-columns ${esc(name)} todo=&lt;column&gt; …</code>
+          (without a mapping it shows the one above).</dd>
         <dt>token pool</dt><dd>deployment-level, in <code>.env.compose</code> —
           how many harness credentials this installation can rotate through. <b>region</b> shows
           up beside it only once this deployment has a cloud; a local one has none.</dd>
@@ -4060,6 +4165,23 @@ async function loadCockpit(name){
         walked in <code>docs/ONBOARDING.md</code> §11, and every surface above (logs, secrets,
         boxes) with its free answer in §12.</p>
     </details>`;
+  // THE BOARD'S MAPPING, read through the catalogue's own row (#585) and drawn after the cockpit, so
+  // a board that answers slowly never holds the rest of the settings back. A stage no column is
+  // reads "unmapped" — what the doctor's `board_columns` says — and a board that could not be read
+  // says so, never an empty strip that reads as "nothing is mapped".
+  const paintBoardMap=async()=>{
+    const slot=$("#boardmap"); if(!slot)return;
+    let out; try{out=await act("project_board_columns",{project:name})}
+    catch(e){out={ok:false,message:String(e&&e.message||e)}}
+    const now=$("#boardmap"); if(!now)return;
+    if(!out.ok){now.innerHTML=`<div class="gauge"><span class="lbl bm">board columns</span><b>${esc(out.message||"could not be read")}</b></div>`;return}
+    const d=out.data||{};
+    if(!d.board){now.innerHTML=`<div class="gauge"><span class="lbl bm">board columns</span><b>no board configured</b></div>`;return}
+    const stage=([k,v])=>`<div class="gauge"><span class="lbl bm">${esc(k)}</span><b>${v?esc(v):'<span style="opacity:.55">unmapped</span>'}</b></div>`;
+    now.innerHTML=Object.entries(d.mapping||{}).map(stage).join("")
+      +`<div class="gauge"><span class="lbl bm">pickup</span><b>${esc(d.pickup)}${d.pickup_on_board?"":' <small style="opacity:.7">(not a column of this board)</small>'}</b></div>`;
+  };
+  paintBoardMap();
 }
 // RECENT RUNS IS HISTORY, AND HISTORY BELONGS TO THE DURABLE RECORD (#131). This list was built
 // from the engine alone, and the engine forgets: the pilot opened his floor ~26h after shipping
@@ -4693,12 +4815,13 @@ function _renderDashShell(d){
     <button class="btn ghost" onclick="_dashReset()" style="align-self:end">clear</button>
   </div>
   <div class="tiles">
-    <div class="tile"><div class="k">total cost</div><div class="v" id="dTotal">—</div></div>
+    <div class="tile"><div class="k">total cost</div><div class="v" id="dTotal">—</div><div class="sub" id="dSplit"></div></div>
     <div class="tile"><div class="k">tasks</div><div class="v" id="dTasks">—</div></div>
     <div class="tile"><div class="k">average cost / task</div><div class="v" id="dAvg">—</div></div>
     <div class="tile"><div class="k">average time / task</div><div class="v" id="dTime">—</div></div>
   </div>
   <div class="auto" id="dAuto"></div>
+  <div class="chartbox" id="dProduct" style="overflow:auto;display:none"></div>
   <div id="chartStatus" class="sub" role="status">${window.Chart?"":"Loading charts — totals and task details are available below."}</div>
   <div class="charts">
     <div class="chartbox"><div class="k">cost per day</div><div style="position:relative;height:200px"><canvas id="cDay"></canvas></div></div>
@@ -4788,28 +4911,65 @@ function _mkChart(id,type,labels,data,color){
       scales:type=="doughnut"?{}:{x:{ticks:{color:"#888",font:{size:10}},grid:{color:"rgba(255,255,255,.05)"}},y:{ticks:{color:"#888"},grid:{color:"rgba(255,255,255,.05)"}}},
       responsive:true,maintainAspectRatio:false}});
 }
+// The filtered view of the cost data, split by the `kind` the server sent on each run (#605):
+// BOARD runs make the tasks, the product role's calls are counted apart. The page keeps no list of
+// what is which — the server decided it once. The map filter is about a task's arm, which a
+// product call does not have, so it narrows the board only.
+function _dashSplit(d,f){
+  const runs=d.runs.filter(r=>
+    (!f.model||r.model===f.model)&&(!f.harness||r.harness===f.harness)&&(!f.role||r.role===f.role)
+    &&(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to));
+  let board=runs.filter(r=>r.kind!=="product");
+  const product=runs.filter(r=>r.kind==="product");
+  let tasks=d.tasks.filter(t=>board.some(r=>r.ticket===t.ticket));
+  // "with map" is ONLY `injected` — the arm where the agent actually received it. `unavailable`
+  // means the project opted in but the map could not be trusted for that checkout, so the agent
+  // ran WITHOUT it: grouping it under "with" would count controls as treatment.
+  if(f.know){ tasks=tasks.filter(t=>_hasMap(t.knowledge)===(f.know==="with"));
+    board=board.filter(r=>tasks.some(t=>t.ticket===r.ticket)); }
+  const sum=xs=>xs.reduce((s,r)=>s+(r.cost_usd||0),0);
+  const boardCost=sum(board), productCost=sum(product);
+  return {runs:[...board,...product],board,product,tasks,boardCost,productCost,
+          cost:boardCost+productCost};
+}
+// The product role's calls: count by kind, cost, tokens, average cost per call. Hidden when the
+// filtered view holds none, so a project with no product activity renders as it always has.
+function _renderProduct(product,said){
+  const box=$("#dProduct"); if(!box)return;
+  if(!product.length){ box.style.display="none"; box.innerHTML=""; return; }
+  const L=(said&&said.labels)||{}, byKind={};
+  product.forEach(r=>{ const k=r.role||r.ticket, v=(byKind[k]=byKind[k]||{n:0,cost:0,tok:0});
+    v.n++; v.cost+=r.cost_usd||0; v.tok+=(r.input_tokens||0)+(r.output_tokens||0); });
+  const cost=product.reduce((s,r)=>s+(r.cost_usd||0),0);
+  const tok=Object.values(byKind).reduce((s,v)=>s+v.tok,0);
+  box.style.display="block";
+  box.innerHTML=`<div class="k">${esc(L.product||"")}</div>
+    <div class="tiles">
+      <div class="tile"><div class="k">${esc(L.product_calls||"")}</div><div class="v">${product.length}</div></div>
+      <div class="tile"><div class="k">${esc(L.product_cost||"")}</div><div class="v">$${cost.toFixed(2)}</div></div>
+      <div class="tile"><div class="k">${esc(L.product_tokens||"")}</div><div class="v">${esc(_fmtTok(tok))}</div></div>
+      <div class="tile"><div class="k">${esc(L.product_avg||"")}</div><div class="v">$${(cost/product.length).toFixed(2)}</div></div>
+    </div>
+    <table><thead><tr><th>${esc(L.product_kind||"")}</th><th class="num">${esc(L.product_calls||"")}</th>
+      <th class="num">${esc(L.product_cost||"")}</th><th class="num">${esc(L.product_tokens||"")}</th></tr></thead>
+      <tbody>${Object.keys(byKind).sort().map(k=>`<tr><td>${esc(k)}</td><td class="num">${byKind[k].n}</td>
+        <td class="num">$${byKind[k].cost.toFixed(2)}</td><td class="num">${esc(_fmtTok(byKind[k].tok))}</td></tr>`).join("")}</tbody></table>`;
+}
 function _dashApply(){
   if(!_DASH)return;
   const g=id=>($("#"+id)?$("#"+id).value:"");
   const f={model:g("fModel"),harness:g("fHarness"),role:g("fRole"),know:g("fKnow"),
            from:g("fFrom"),to:g("fTo")};
-  let runs=_DASH.data.runs.filter(r=>
-    (!f.model||r.model===f.model)&&(!f.harness||r.harness===f.harness)&&(!f.role||r.role===f.role)
-    &&(!f.from||r.date>=f.from)&&(!f.to||r.date<=f.to));
-  let tickets=[...new Set(runs.map(r=>r.ticket))];
-  let tasks=_DASH.data.tasks.filter(t=>tickets.includes(t.ticket));
-  // "with map" is ONLY `injected` — the arm where the agent actually received it. `unavailable`
-  // means the project opted in but the map could not be trusted for that checkout, so the agent
-  // ran WITHOUT it: grouping it under "with" would count controls as treatment.
-  if(f.know){ tasks=tasks.filter(t=>_hasMap(t.knowledge)===(f.know==="with"));
-    tickets=tasks.map(t=>t.ticket);
-    runs=runs.filter(r=>tickets.includes(r.ticket)); }
-  const cost=runs.reduce((s,r)=>s+(r.cost_usd||0),0);
+  const {runs,board,tasks,product,cost,boardCost,productCost}=_dashSplit(_DASH.data,f);
+  const tickets=[...new Set(board.map(r=>r.ticket))];
   const walls=tasks.map(t=>t.wall_s).filter(x=>x!=null&&x>0);
   $("#dTotal").textContent="$"+cost.toFixed(2);
+  const L=((_DASH.data.product||{}).said||{}).labels||{};
+  $("#dSplit").textContent=product.length?`${L.board||""} $${boardCost.toFixed(2)} · ${L.product||""} $${productCost.toFixed(2)}`:"";
   $("#dTasks").textContent=tickets.length;
-  $("#dAvg").textContent="$"+(tickets.length?cost/tickets.length:0).toFixed(2);
+  $("#dAvg").textContent="$"+(tickets.length?boardCost/tickets.length:0).toFixed(2);
   $("#dTime").textContent=_fmtDur(walls.length?walls.reduce((a,b)=>a+b,0)/walls.length:null);
+  _renderProduct(product,(_DASH.data.product||{}).said);
   const byDay={}; runs.forEach(r=>{byDay[r.date]=(byDay[r.date]||0)+(r.cost_usd||0)});
   const days=Object.keys(byDay).sort();
   _mkChart("cDay","line",days,days.map(x=>+byDay[x].toFixed(2)),"#f0a54a");
@@ -5100,6 +5260,16 @@ async function mergeGate(project,issue,answer,instruction){
   setTimeout(loadEngine,800);setTimeout(loadInbox,800);
 }
 
+async function dismissJob(project,issue){
+  try{
+    const r=await mfetch(`/api/act/dismiss`,
+      {method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({params:{project,issue}})});
+    const d=await r.json().catch(()=>({}));
+    if(r.ok)toast("Dismissed",(d&&d.message)||`#${issue} dismissed`,"ok");
+    else toast("Could not dismiss",(d&&d.detail)||"the job did not accept that","err");
+  }catch(e){toast("Error","could not dismiss the job","err")}
+  setTimeout(loadEngine,800);setTimeout(loadInbox,800);
+}
 async function actJob(project,issue,action,choice){
   if(action=="skip" && !confirm(`Skip #${issue}? This frees the floor and leaves the ticket for its owner (Backlog).`))return;
   const fc=$("#floorCtl");if(fc)fc.innerHTML='<span class="pill b-run"><span class="spin"></span> '+esc(choice?("choice "+choice):action)+'…</span>';
@@ -5175,7 +5345,12 @@ async function submitRegister(){
   if(!b.name||!b.repo_path){toast("Missing","name and repo path","err");return}
   const r=await mfetch("/api/projects",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)});
   const d=await r.json().catch(()=>({}));
-  if(r.ok){closeModal();projects=await api("/api/projects").catch(()=>projects);render();toast(b.name,"project registered","ok")}
+  // REGISTERED IS NOT SET UP (#689): a step that did not finish is the answer's `failed`, and the
+  // door's sentence names it and the command that completes it — the toast says that, not "ok".
+  if(r.ok){closeModal();projects=await api("/api/projects").catch(()=>projects);render();
+    if(d&&d.ok===false)toast(b.name,"registered, not set up — "+(d.message||""),"err");
+    else if(d&&(d.left||[]).length)toast(b.name,"registered, not set up — "+(d.message||""),"warn");
+    else toast(b.name,"project registered","ok")}
   // THE DOOR'S OWN SENTENCE. Every refusal used to read "not registered (duplicate?)" — including
   // the one about a credential for one system reaching another, which is the opposite of a
   // duplicate and the only one that tells the person what to do next.
@@ -5222,28 +5397,27 @@ let _bd = {project:null, data:null, card:null, pr:null, drawer:null, timer:null,
            sig:null, dragging:false, form:null};
 
 // The platform's own seven keys, in board order, with what each one MEANS. Matched to the board's
-// answer BY NAME, never assumed: a client who renamed their columns keeps their names and simply
-// loses the note, which is better than a screen that insists on the platform's word for it.
+// answer BY KEY (#229), the one the factory reads the column by (`stage_key`): a client who renamed
+// their columns keeps their names and keeps the note, and a column mapped to no stage gets none.
+// Matched by name, a park mapped `needs_action: "Needs Review"` was drawn "queued" with the review
+// note. The name still answers for a view that carries no keys.
 // "Needs Review" is NOT the alarm: before #753 a pull request waiting on a person's review sat in
 // Needs Action, so the alarm column read non-zero for every merge gate that was working as meant.
 // Its tone is "queued" — in line, waiting its turn — and Needs Action keeps "err".
-// THE LIMIT OF MATCHING BY NAME: a column is drawn with the note of whichever row here carries its
-// name, whatever key the deployment mapped to it. A park mapped `needs_action: "Needs Review"`, or
-// an `in_review` called "Needs Review", is drawn "queued" with the review note, although the
-// factory itself reads that column by its key (`stage_key`) as the park or the machine's stage.
-// Matching by key needs the board view to carry each column's key, and it does not:
-// `/api/board/{project}` answers `columns` as names only (`BoardRead.columns: list[str]`,
-// measured 2026-10-22), part of the published contract in `docs/reference/openapi.json`.
 const _BCOL = [
-  {name:"Backlog",      tone:"idle",   note:"a ticket a person took off the floor — nobody is waiting on it"},
-  {name:"TO-DO",        tone:"queued", pickup:true, note:"the pickup queue — the poller reads this column every tick"},
-  {name:"In progress",  tone:"run",    note:"the factory is spending money here"},
-  {name:"In review",    tone:"idle",   note:"machine-owned: review, CI, merge, staging"},
-  {name:"Needs Review", tone:"queued", note:"a pull request waiting on a person — the factory's review may have rejected it"},
-  {name:"Needs Action", tone:"err",    note:"a person is the blocker — this column reading non-zero is the alarm"},
-  {name:"Done",         tone:"ok",     note:"delivered, and the report that has to stay trustworthy"},
+  {name:"Backlog",      tone:"idle",   note:"a ticket a person took off the floor — nobody is waiting on it", key:"backlog"},
+  {name:"TO-DO",        tone:"queued", pickup:true, note:"the pickup queue — the poller reads this column every tick", key:"todo"},
+  {name:"In progress",  tone:"run",    note:"the factory is spending money here", key:"in_progress"},
+  {name:"In review",    tone:"idle",   note:"machine-owned: review, CI, merge, staging", key:"in_review"},
+  {name:"Needs Review", tone:"queued", note:"a pull request waiting on a person — the factory's review may have rejected it", key:"needs_review"},
+  {name:"Needs Action", tone:"err",    note:"a person is the blocker — this column reading non-zero is the alarm", key:"needs_action"},
+  {name:"Done",         tone:"ok",     note:"delivered, and the report that has to stay trustworthy", key:"done"},
 ];
-const _bmeta = name => _BCOL.find(c=>c.name===name) || {tone:"", note:""};
+function _bmeta(name, view){
+  const keys = (view||{}).column_keys;
+  const key = keys ? keys[((view||{}).columns||[]).indexOf(name)] : null;
+  return _BCOL.find(c => keys ? c.key===key : c.name===name) || {tone:"", note:""};
+}
 const _initials = a => (a||"").replace(/\[bot\]$/,"").split(/[^A-Za-z0-9]+/).filter(Boolean)
   .slice(0,2).map(w=>w[0]).join("") || "?";
 const _isBot = a => /\[bot\]$/.test(a||"");
@@ -5394,7 +5568,9 @@ function paintBoard(){
   // COULD NOT READ IS ITS OWN ANSWER. Not an error page and not an empty board — a stated
   // absence of knowledge, which is why `columns()` has three answers and not two.
   if(!d || d.board === false || d.columns === null || d.cards === null){
-    const why = (!d && _bd.why)
+    const why = (d && d.why)
+      ? esc(d.why)
+      : (!d && _bd.why)
       ? `the panel did not answer the read (${esc(_bd.why)}). Nothing is queued <em>as far as
          this screen knows</em>.`
       : (!d || d.board !== false)
@@ -5413,7 +5589,7 @@ function paintBoard(){
 
   const where = _bplace();
   el.innerHTML = head + `<div class="cols">` + (d.columns||[]).map(name=>{
-    const meta = _bmeta(name), cards = placed[name] || [];
+    const meta = _bmeta(name, d), cards = placed[name] || [];
     return `<section class="col${meta.pickup?" pickup":""}" data-col="${esc(name)}">
         <div class="colhead" title="${esc(meta.note)}">
           <span class="cd ${meta.tone}"></span>
@@ -5450,10 +5626,11 @@ function _bcard(c){
 function _bwire(){
   const view = $("#boardview");
   if(_boardReadOnly){
-    // READ ONLY (#562): nothing is dragged or moved by a key, and a card opens on the product
-    // owner's own page — the card link the role sends, which their boot already reads (#444)
+    // READ ONLY (#562): nothing is dragged or moved by a key. A card opens IN PLACE (#482), in the
+    // board's own drawer, read only: it went to the product page's home, whose side pane is a
+    // closed drawer at <=1180 px, so a click showed nothing at all
     view.querySelectorAll(".k").forEach(k=>{
-      const open=()=>{location.href=`/p/${encodeURIComponent(_bd.project)}/card/${encodeURIComponent(k.dataset.ref)}`};
+      const open=()=>boardReadCard(k.dataset.ref);
       k.addEventListener("click", open);
       k.addEventListener("keydown", e=>{ if(e.key==="Enter"){ e.preventDefault(); open(); } });
     });
@@ -5468,9 +5645,14 @@ function _bwire(){
     k.addEventListener("click", ()=>boardOpenCard(k.dataset.ref));
     k.addEventListener("keydown", e=>_bkey(e, k.dataset.ref));
   });
-  view.querySelectorAll(".list").forEach(list=>{
+  // THE WHOLE COLUMN, header included (#692): a drop on the header moved nothing when the handler
+  // sat on the body alone.
+  view.querySelectorAll(".col").forEach(list=>{
     list.addEventListener("dragover", e=>{ e.preventDefault(); list.classList.add("over"); });
-    list.addEventListener("dragleave", ()=>list.classList.remove("over"));
+    // Leaving for one of the column's own children is not leaving the column: without this the
+    // highlight flickers off and on as the pointer crosses the header and the cards.
+    list.addEventListener("dragleave", e=>{
+      if(!(e.relatedTarget && list.contains(e.relatedTarget))) list.classList.remove("over"); });
     list.addEventListener("drop", e=>{
       e.preventDefault(); list.classList.remove("over");
       // CLEARED HERE AND NOT ONLY ON `dragend`, because `boardMove` ends by refreshing and the
@@ -5501,7 +5683,7 @@ async function boardMove(ref, column){
   if(!r.ok){ toast("Not moved", r.message||"the board refused the move", "err"); }
   // THE ONE MOVE WITH A CONSEQUENCE. Every other column change is bookkeeping; a card landing in
   // the pickup column is a person authorising the factory to spend money on it.
-  else if(_bmeta(column).pickup){
+  else if(_bmeta(column, _bd.data).pickup){
     toast(ref+" is queued", "picked up on the next tick — or run Scan TO-DO now");
   }
   await refreshBoard();
@@ -5525,6 +5707,9 @@ function _blank(mode){
 async function boardNewCard(){
   _bd.card = null; _bd.draft = "";
   _bd.form = _blank("new");
+  // Compare against the board as it was when this form opened, not a later polling response.
+  const cards = (_bd.data||{}).cards;
+  _bd.form.knownRefs = Array.isArray(cards) ? cards.map(c=>String(c.ref)) : null;
   paintForm();
   _bgate();
 }
@@ -5606,6 +5791,22 @@ function _bpaintGate(){
     ${esc(g.said)}`;
 }
 
+function _bpaintCandidates(){
+  const el = $("#b_candidates"), f = _bd.form;
+  if(!el || !f) return;
+  const candidates = f.candidates || [];
+  el.innerHTML = candidates.length ? `<p>A card titled “${esc(f.candidateTitle)}” appeared on the board.
+    It may not be yours. Open a card below (this closes your draft), or keep editing and save again.</p>
+    ${candidates.map((c,i)=>`<button class="btn ghost" data-act="boardOpenCandidate" data-i="${i}">open ${esc(c.ref)}</button>`).join(" ")}` : "";
+}
+
+function boardOpenCandidate(index){
+  const f = _bd.form, candidate = f && (f.candidates||[])[index];
+  if(!candidate || f.saving) return;
+  if(f.timer) clearTimeout(f.timer);
+  boardOpenCard(String(candidate.ref));
+}
+
 function paintForm(){
   const drawer = $("#boardview .drawer"), f = _bd.form;
   if(!drawer || !f) return;
@@ -5650,6 +5851,7 @@ function paintForm(){
         <textarea id="b_out" rows="2" oninput="_bset('out_of_scope', this.value)">${esc(f.out_of_scope)}</textarea>
         <p class="hint">One item per line.</p>`}
       <div id="b_gate" class="gate" role="status" aria-live="polite"></div>
+      <div id="b_candidates" role="status" aria-live="polite"></div>
       <div style="margin-top:12px;display:flex;gap:8px">
         <button class="btn" id="b_save" onclick="boardSaveCard()"${f.saving ? " disabled" : ""}>save</button>
         <button class="btn ghost" onclick="boardCancelEdit()">cancel</button></div>
@@ -5658,6 +5860,7 @@ function paintForm(){
         thread instead, which is what the job reads next.</p>` : ""}
     </div></div>`;
   _bpaintGate();
+  _bpaintCandidates();
 }
 
 // ── correcting a card, and taking it off the board (#150) ────────────────────────────────────
@@ -5703,7 +5906,28 @@ async function boardSaveCard(){
     r = f.mode === "new"
       ? await act("card_create", {project, title, body})
       : await act("card_edit", {project, issue:card, title, body});
-  } catch(e){ r = {ok:false, message:e.message||"the card could not be saved"}; }
+  } catch(e){
+    // A lost response may follow a committed write, so check before repeating a create.
+    r = {ok:false, unconfirmed:true,
+         message:"The connection failed. Your draft is kept; check the board before retrying Save."};
+    if(f.mode === "new" && Array.isArray(f.knownRefs)){
+      // Say it before a read over the connection that just failed: a held read hid the failure
+      // and disabled Save for at least 10 seconds in the 2026-11-11 browser review.
+      toast("Save not confirmed", r.message, "err"); r.told = true;
+      try{
+        const d = await api("/api/board/"+encodeURIComponent(project), {signal:AbortSignal.timeout(8000)});
+        if(Array.isArray((d||{}).cards)){
+          const before = new Set(f.knownRefs);
+          const candidates = d.cards.filter(c=>c.ref != null && !before.has(String(c.ref)) &&
+                                               (c.title||"").trim() === title);
+          if(_bd.form === f && _bd.project === project && _bd.card === card){
+            f.candidates = candidates; f.candidateTitle = title;
+            _bpaintCandidates();
+          }
+        }
+      }catch(_){ /* The board could not be read; the save is still unconfirmed. */ }
+    }
+  }
   f.saving = false;
   // Always report the answer, but only alter the form it belongs to.
   const current = _bd.form === f && _bd.project === project && _bd.card === card;
@@ -5712,8 +5936,9 @@ async function boardSaveCard(){
     // A PARTIAL EDIT IS NOT "NOT CHANGED": the row names what landed in `changed`, and the form it
     // was typed in no longer describes the card, so it closes onto the card as it now is.
     const partly = f.mode === "edit" && (r.data||{}).changed;
-    toast(f.mode === "new" ? "Not opened" : partly ? "Partly changed" : "Not changed",
-          r.message||"", "err");
+    if(!r.told)
+      toast(r.unconfirmed ? "Save not confirmed" : f.mode === "new" ? "Not opened" : partly ? "Partly changed" : "Not changed",
+            r.message||"", "err");
     if(partly && current){ if(f.timer) clearTimeout(f.timer); _bd.form = null; _bd.sig = null;
                 await refreshBoard(); }
     return;
@@ -5790,6 +6015,51 @@ async function boardOpenCard(ref){
     const path = boardCardPath(ref);
     if(location.pathname !== path) history.pushState({}, "", path);
   }
+}
+
+// A CARD'S LATEST COMMENTS WRITTEN BY PEOPLE, on the product side (#482): the server leaves the
+// tech-lead's triage out of them (`board.said_by_people`, ADR-0052 D10). `null` is a thread that
+// could not be read, said as such; a card the server sent none for draws nothing.
+function cardPeopleSaid(c){
+  const list=c.comments;
+  if(list===undefined||(Array.isArray(list)&&!list.length))return "";
+  if(!Array.isArray(list))return `<p class="pv-note" data-comments>Its comments could not be read just now.</p>`;
+  return `<div data-comments><div class="sechead">Comments</div>${list.map(m=>`<div class="cm"><div class="md"><b>${esc(m.author||"")}</b> ${esc(m.body||"")}</div></div>`).join("")}</div>`;
+}
+// THE READ-ONLY BOARD'S CARD (#482): the product owner's view of one card, in the board's drawer —
+// what it says, where it is, its latest comments by people and, when its work stopped, what that
+// means (the server's line). NEVER THE TRIAGE: a raw diagnosis goes only to an engineer, in private
+// (ADR-0052 D10), and the server leaves it out of the comments. NO CONTROLS,
+// no comment box and no address of its own: what they may do to a card is on their own page
+// (`product_board`'s view, `pvParkedBlock`), and the address stays the board's.
+async function boardReadCard(ref){
+  const drawer=$("#boardview .drawer"),r=String(ref||"");if(!drawer)return;
+  drawer.innerHTML=`<header><span class="ref">${esc(r)}</span>
+    <button class="x" onclick="boardCloseCard()" aria-label="Close">✕</button></header>
+    <div class="inner">loading…</div>`;
+  drawer.classList.add("on");drawer.setAttribute("aria-hidden","false");
+  const scrim=$("#boardview .scrim");if(scrim)scrim.classList.add("on");
+  const out=await act("product_board",{project:_bd.project,card:r}).catch(()=>null);
+  drawer.innerHTML=boardReadPaint((out&&out.ok&&out.data&&out.data.card)||{ref:r,readable:false});
+}
+// WHAT THIS VIEWER MAY DO ABOUT A PARKED CARD, AND WHERE (#482): the server's sentence in their
+// register (`ProductModule.parked_view`'s `may`), and a link to the card on the product page —
+// where a product admin answers it — never a control of its own here.
+function boardReadParkedMay(c){
+  const p=c.parked||{};
+  const href=`/p/${encodeURIComponent(_bd.project)}/card/${encodeURIComponent(c.ref)}`;
+  return `${p.may?`<p data-parked-may>${esc(p.may)}</p>`:""}<p><a data-parked-open href="${href}">${esc(p.open||"Open it on the product page")}</a></p>`;
+}
+function boardReadPaint(c){
+  const head=`<header><span class="ref">${esc(c.ref)}</span>
+    <button class="x" onclick="boardCloseCard()" aria-label="Close">✕</button></header>`;
+  if(!c.readable)return `${head}<div class="inner"><div class="dark"><div class="d"></div>
+    <h3>This card could not be read</h3><p>The tracker refused or does not hold <code>${esc(c.ref)}</code>.</p></div></div>`;
+  const parked=c.parked&&c.parked.line?`<div class="cm" data-parked><div class="md">${esc(c.parked.line)}${boardReadParkedMay(c)}</div></div>`:"";
+  return `${head}<div class="inner"><h3>${esc(c.title||"")}</h3>
+    <div class="sechead">${esc(c.column||"")}${c.state==="closed"?" · closed":""}</div>${parked}
+    <div><div class="sechead">Description</div>
+      <div class="cm"><div class="md">${esc(c.body||"")||"<i>nothing written</i>"}</div></div></div>${cardPeopleSaid(c)}</div>`;
 }
 
 function boardCardPath(ref){
@@ -5887,7 +6157,18 @@ function _bcontrols(c, where){
         <button class="btn" onclick="${on.close}()">${esc(w.confirm||"Confirm")}</button>
         <button class="btn ghost" onclick="${on.cancel}()">${esc(w.cancel||"Cancel")}</button></div>
     </div>` : "";
-  return `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${edit}
+  // WHAT THE CARD'S JOB IS WAITING FOR, ANSWERED FROM ITS DRAWER (#692, the review of #819).
+  // Never decided from the column: a card in Needs Action may hold a job at the merge gate, one
+  // asking a decision, one waiting for a production approval, a wedged one, or one that ended,
+  // and each takes different answers or none. The drawer finds the card's own item in the
+  // "Needs you" inbox — the server's list, its answers `floor.ladder.answers_offered`'s — and
+  // renders it with the inbox's own `inboxOptions`, so it offers exactly what the home page and
+  // the project page offer for that job, through the same actions, and nothing when nothing waits.
+  const mine = where === "board" ? (inbox||[]).find(it =>
+    it.project === _bd.project && String(it.issue).replace(/^#/,"") === String(c.ref).replace(/^#/,"")) : null;
+  const parked = mine
+    ? `<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${inboxOptions(mine)}</div>` : "";
+  return `${parked}<div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">${edit}
       <button class="btn" onclick="${on.ask}('close')">${esc(w.close||"Close card")}</button>
       ${c.started ? "" : `<button class="btn" onclick="${on.ask}('remove')">${esc(w.remove||"Remove from the board")}</button>`}
     </div>${note}${confirm}${where === "product" ? pvQueueBlock(c) + pvAcceptBlock(c) + pvAdjustBlock(c) : ""}`;
@@ -5913,6 +6194,79 @@ function _bthread(c){
         <div class="md">${esc(m.body)}</div>
       </div>
     </div>`).join("");
+}
+
+// ── a pull request's description, as Markdown (#691) ────────────────────────────────────────
+//
+// A FIXED SUBSET, written here because the panel takes no dependency and loads nothing from a
+// CDN. Every piece of text goes through `esc` BEFORE any markup is made from it, so nothing in a
+// description becomes an element; the markup below is only what this code writes. A link is made
+// only for an `http(s)://` target; images, raw HTML, alerts and math are never rendered, their
+// source stays visible as the escaped text it is.
+function mdInline(raw){
+  const kept=[];
+  const keep=h=>"\u0000"+(kept.push(h)-1)+"\u0000";
+  const emph=t=>t.replace(/\*\*(?=\S)([^*\n]+?)\*\*/g,"<b>$1</b>").replace(/\*(?=\S)([^*\n]+?)\*/g,"<i>$1</i>");
+  // `&#8203;` IS GITHUB'S, NOT THE READER'S (#691, the review of #817): the platform writes an
+  // agent's `$` as `&#8203;\$` so GitHub renders no math; here the entity is dropped and the
+  // escaped `$` that follows reads as `$`.
+  let t=esc(String(raw).replace(/\u0000/g,"").replace(/&#8203;/g,""));
+  t=t.replace(/\\(&(?:amp|lt|gt|quot|#39);|[\\`*_{}\[\]()#+\-.!|~^$])|`([^`\n]+)`|(!\[[^\]\n]*\]\([^)\n]*\))|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g,
+    (m,lit,code,img,label,url)=>{
+      if(lit) return keep(lit);
+      if(code) return keep("<code>"+code+"</code>");
+      if(img) return keep(img);
+      return keep(`<a href="${url}" target="_blank" rel="noopener noreferrer">${emph(label)}</a>`)});
+  t=emph(t);
+  const back=s=>s.replace(/\u0000(\d+)\u0000/g,(m,i)=>back(kept[+i]));
+  return back(t);
+}
+
+function mdRender(src){
+  const lines=String(src==null?"":src).split(/\r?\n/);
+  const out=[];
+  let prose=[], list=null, i=0;
+  const flush=()=>{
+    if(prose.length){ out.push("<p>"+mdInline(prose.join(" "))+"</p>"); prose=[]; }
+    if(list){ out.push(`<${list.tag}>`+list.items.map(x=>"<li>"+mdInline(x)+"</li>").join("")+`</${list.tag}>`); list=null; }
+  };
+  while(i<lines.length){
+    const line=lines[i++];
+    const fence=line.match(/^\s*(```|~~~)/);
+    if(fence){
+      flush();
+      const body=[];
+      while(i<lines.length && !lines[i].trim().startsWith(fence[1])) body.push(lines[i++]);
+      i++;
+      out.push("<pre><code>"+esc(body.join("\n"))+"</code></pre>");
+      continue;
+    }
+    // A QUOTE IS ITS OWN BLOCK (the review of #817): the agent's account is written as `> ` rows,
+    // an empty one as `>`, and read as prose they ran into one paragraph with every `>` showing.
+    // Consecutive quote rows are rendered as what they hold, inside one <blockquote>.
+    if(/^\s*>/.test(line)){
+      flush();
+      const quoted=[line.replace(/^\s*> ?/,"")];
+      while(i<lines.length && /^\s*>/.test(lines[i])) quoted.push(lines[i++].replace(/^\s*> ?/,""));
+      out.push("<blockquote>"+mdRender(quoted.join("\n"))+"</blockquote>");
+      continue;
+    }
+    const head=line.match(/^(#{1,4})\s+(.*?)\s*#*\s*$/);
+    if(head){ flush(); out.push(`<h${head[1].length}>`+mdInline(head[2])+`</h${head[1].length}>`); continue; }
+    const item=line.match(/^\s*([-*]|\d+\.)\s+(.*)$/);
+    if(item){
+      const tag=/\d/.test(item[1])?"ol":"ul";
+      if(prose.length || (list && list.tag!==tag)) flush();
+      if(!list) list={tag:tag,items:[]};
+      list.items.push(item[2]);
+      continue;
+    }
+    if(!line.trim()){ flush(); continue; }
+    if(list) flush();
+    prose.push(line.trim());
+  }
+  flush();
+  return out.join("");
 }
 
 // ── one pull request ─────────────────────────────────────────────────────────────────────────
@@ -5964,9 +6318,9 @@ function paintPR(){
           These are the forge's own words, not this platform's summary of them. Clear what they
           name and answer the gate again.</p></div>` : ""}
       <div><div class="sechead">Description</div>
-        <div class="cm"><div class="md">${p.body === null
+        <div class="cm"><div class="md mdr">${p.body === null
           ? "<i>the description could not be read — not the same as one nobody wrote</i>"
-          : (esc(p.body||"") || "<i>nothing written</i>")}</div></div>
+          : (mdRender(p.body||"") || "<i>nothing written</i>")}</div></div>
       </div>
       <div><div class="sechead">Review</div>${_bevents(p)}</div>
       <div><div class="sechead">Change</div>${diff}</div>

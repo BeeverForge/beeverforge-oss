@@ -30,8 +30,9 @@ hung filled the default executor until nothing that hops to a thread — the gat
     (`api/app.py::_ask_the_gate`), and so do the worker's activities. A blocking check runs on a
     daemon thread of its own (`_off_the_loop`) — at most one per check, by the rule above — so a
     hung registry can stall nothing but the registry check, and a process can still exit.
-  · BOUNDED. Every check runs at once, each within `deadline()`, so the answer never waits on a
-    dependency longer than that, and a check that is late is named — never the check beside it.
+  · BOUNDED. Every check runs at once, each within its `deadline_for` (by default `deadline()`),
+    so the answer never waits on a dependency longer than that, and a check that is late is named
+    — never the check beside it.
 
 WHAT A CALLER WITH NO CREDENTIAL IS TOLD. Readiness names the check that failed and says one fixed
 sentence about it; the cause — an address, a variable's name, a file's path — goes to the log, ONCE
@@ -137,6 +138,15 @@ def deadline() -> float:
     from beeverforge.runtime.temporal.deadlines import read_deadline
 
     return 2 * read_deadline() + 1.0
+
+
+def deadline_for(name: str) -> float:
+    """How long `ready()` waits for the check called `name`: `deadline()`, for every check.
+
+    A SEAM OF ITS OWN (#806) so one check's bound can be set without setting every check's: a case
+    that hangs one check gives it a short bound, and the checks beside it keep a long one, so a
+    loaded runner cannot make a check that answered miss the hung one's bound."""
+    return deadline()
 
 
 def probe_timeout() -> float:
@@ -322,7 +332,7 @@ def _said_once(name: str, ok: bool, cause: str = "") -> None:
 async def _verdict(name: str) -> dict:
     """One check, bounded, as the body says it: `{"ok": true}` or `{"ok": false, "detail": …}`.
     A caller that runs out of time leaves the question in flight; it still lands in the window."""
-    bound = deadline()
+    bound = deadline_for(name)
     try:
         _when, said, cause = await asyncio.wait_for(_SLOTS[name].kept_or_asked(name), bound)
     except TimeoutError:

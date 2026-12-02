@@ -412,22 +412,20 @@ def test_the_project_card_offers_a_re_review_only_when_the_job_says_so():
 
 
 def test_the_API_publishes_the_option_only_when_the_job_says_it_is_real():
-    """The server's half of the same rule. The panel renders what `/api/inbox` publishes, so an
-    option added unconditionally here reaches every surface at once — including the deployments
-    where a re-review would be refused the moment somebody pressed it."""
-    from beeverforge.api import app
+    """The server's half of the same rule. Every surface renders what the floor offers — the
+    inbox and, since #783, the job's own row both ask `ladder.answers_offered` — so an option added
+    unconditionally there reaches every surface at once, including the deployments where a
+    re-review would be refused the moment somebody pressed it."""
+    from beeverforge.floor.ladder import answers_offered
 
-    tree = ast.parse(inspect.cleandoc("\n" + inspect.getsource(app.inbox)))
-    guarded = [
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.If)
-        and any(isinstance(c, ast.Constant) and c.value == "can_review" for c in ast.walk(node.test))
-        and any(isinstance(c, ast.Attribute) and c.attr == "insert" for c in ast.walk(ast.Module(
-            body=node.body, type_ignores=[])))
-    ]
+    def offered(**action) -> list[str]:
+        gate = {"state": "awaiting_your_merge", "action": {"kind": "merge_wait", **action}}
+        return [option["key"] for option in answers_offered(gate)]
 
-    assert guarded, (
-        "the re-review option is published without asking the job whether it can be answered")
+    for silent in ({}, {"can_review": False}):
+        assert "review" not in offered(**silent), (
+            "the re-review option is published without asking the job whether it can be answered")
+    assert "review" in offered(can_review=True), "a job that can answer it is not offered it"
 
 
 def test_the_launcher_asks_the_box_to_READ_and_nothing_else():

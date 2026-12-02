@@ -167,9 +167,10 @@ MUTATIONS = [
      "  catch(e){ why = String((e&&e.message)||e); }",
      "  catch(e){}"),
 
+    # RE-PINNED (#689): a board read's own sentence comes first, so the cut is the branch after it
     ("the board panel does not say why", PAGE,
-     "    const why = (!d && _bd.why)\n",
-     "    const why = (false)\n"),
+     "      : (!d && _bd.why)\n",
+     "      : (false)\n"),
 
     ("the cost dashboard drops the server's sentence", PAGE,
      "catch(e){ d=null;why=String((e&&e.message)||e) }",

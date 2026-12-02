@@ -735,6 +735,25 @@ def test_prerequisites_name_each_thing_missing(root, monkeypatch):
     assert "BEEVERFORGE_PREVIEW_PORTS is not set as `lo-hi`" in loopback
 
 
+def test_prerequisites_name_a_buildx_plugin_that_is_missing_or_unusable(root, monkeypatch):
+    """Compose v5 builds a `build:` section through buildx and has no builder of its own (#753), so
+    a worker without the plugin is told so in one sentence, before a preview's build fails."""
+    monkeypatch.setenv("BEEVERFORGE_PREVIEW_DOMAIN", "preview.localhost")
+    daemon = _daemon(monkeypatch)
+
+    def without_buildx(argv, **kw):
+        if list(argv)[:2] == ["docker", "buildx"]:
+            return Ran(1, "", "docker: 'buildx' is not a docker command.")
+        return daemon(argv, **kw)
+
+    monkeypatch.setattr(compose, "_host", without_buildx)
+    said = _runtime().prerequisites()
+
+    assert len(said) == 1, said
+    assert said[0].startswith("the buildx plugin is not usable"), said
+    assert "'buildx' is not a docker command" in said[0], said
+
+
 def test_a_daemon_that_does_not_answer_is_one_sentence(root, monkeypatch):
     monkeypatch.setattr(compose, "_host", lambda argv, **kw: Ran(1, "", "Cannot connect to the "
                                                                         "Docker daemon"))

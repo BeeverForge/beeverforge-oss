@@ -38,6 +38,7 @@ TEST = "tests/test_the_documents_are_read.py"
 EVENTS = "tests/test_the_documents_are_read_on_the_schedule_and_on_an_event.py"
 READ_MODEL = "tests/test_the_read_model.py"
 STRANGER = "tests/test_a_stranger_can_add_an_adapter.py"
+AUDIENCE = "tests/test_a_turns_documents_follow_its_audience.py"
 
 INGEST = "beeverforge/product/documents/ingest.py"
 RECORD = "beeverforge/product/documents/record.py"
@@ -383,7 +384,8 @@ MUTATIONS = [
 
     ("the facts are rendered without the turn's audience", "beeverforge/product/facts.py",
      "        files.update(render(model, speaker=speaker, audience=audience))",
-     "        files.update(render(model, speaker=speaker, audience=\"internal\"))"),
+     "        files.update(render(model, speaker=speaker, audience=\"internal\"))",
+     AUDIENCE),
 
     # RETIRED 2026-09-25: "the briefing is rendered for the internal reader whoever asks" — the product owner decided that whoever talks to the
     # product role reads everything the product exposes (replacing #266 decision 8 for what
@@ -396,7 +398,8 @@ MUTATIONS = [
 
     ("a turn is not told how many internal documents it is not shown", MODEL,
      "    if withheld:\n        lines += [f\"{withheld} internal document(s)",
-     "    if False:\n        lines += [f\"{withheld} internal document(s)"),
+     "    if False:\n        lines += [f\"{withheld} internal document(s)",
+     AUDIENCE),
 
     # ── 5. a chart says its content came from an image ─────────────────────────────────────────
     ("an image read by a row that forgot to say so is recorded as exact", INGEST,

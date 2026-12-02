@@ -1,4 +1,4 @@
-"""No test and no mutation plan reads a release-note fragment (docs/RELEASING.md §5).
+"""No test and no mutation plan reads a release-note fragment (docs/RELEASING.md, step 2).
 
 The final's commit removes every fragment it assembles, so a reader of one turns red on the final's
 pull request and nowhere before it. This finds the reader on the pull request that adds it. Parsed,
@@ -14,6 +14,8 @@ from __future__ import annotations
 import ast
 import runpy
 from pathlib import Path
+
+import pytest
 
 from tests.the_tree_read_once import parsed
 
@@ -44,6 +46,7 @@ def test_the_guard_finds_a_fragment_named_as_a_separate_path_component(tmp_path,
     assert _fragments_named(source) == ["example.fix.md"]
 
 
+@pytest.mark.whole_tree
 def test_no_test_or_plan_names_a_fragment_in_its_code():
     sources = (sorted((ROOT / "tests").rglob("*.py"))
                + sorted((ROOT / "tools" / "mutations").glob("*.py")))

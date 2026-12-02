@@ -28,6 +28,7 @@ import ipaddress
 import logging
 import os
 import re
+import shutil
 import ssl
 import stat
 import subprocess
@@ -121,6 +122,17 @@ class Bed:
             if root.is_dir() else {}
 
 
+def _stamped(src: Path, dest: Path) -> Path:
+    """A copy of the context fixture whose maps name the running generator, so their freshness
+    never depends on the release number the fixture was written under."""
+    import beeverforge
+    shutil.copytree(src, dest)
+    for manifest in dest.glob(".okf/repos/*/manifest.yaml"):
+        with manifest.open("a") as out:
+            out.write(f"generator_version: {beeverforge.__version__}\n")
+    return dest
+
+
 @pytest.fixture()
 def bed(tmp_path, monkeypatch, git_bed) -> Bed:
     cache = tmp_path / "cache"
@@ -136,7 +148,8 @@ def bed(tmp_path, monkeypatch, git_bed) -> Bed:
     made = tmp_path / "repositories"
     repos = {name: a_served_tree(git_bed, FIXTURE / rel, made / name)
              for name, rel in REPOS.items()}
-    context = a_served_tree(git_bed, FIXTURE / "context", made / "harbourline-context")
+    context = a_served_tree(git_bed, _stamped(FIXTURE / "context", tmp_path / "stamped"),
+                            made / "harbourline-context")
     urls = {name: f"file://{path}" for name, path in repos.items()}
     asked: list[str] = []
 
@@ -539,7 +552,9 @@ def test_the_next_turn_clones_nothing_and_fetches_no_object(bed):
 
 
 def test_a_source_that_moved_is_up_to_date_on_the_next_turn_and_still_partial(bed):
-    bed.module()._workspace()
+    first = bed.module()
+    first._workspace()
+    first.release()         # the turn ends: a turn that stays open holds its sources (#92)
     tracking = bed.repos["harbourline-tracking"]
     eta = tracking / "tracking" / "eta.py"
     eta.write_text(eta.read_text().replace("hours=6", "hours=4"))
@@ -816,6 +831,22 @@ def test_the_module_maps_are_named_only_after_they_were_checked(bed):
     assert f"`harbourline-tracking`: {mount.NO_MAP}" in prompt
 
 
+@pytest.fixture()
+def a_later_release(monkeypatch):
+    import beeverforge
+    monkeypatch.setattr(beeverforge, "__version__", "99.0.0")
+
+
+def test_the_fixture_maps_are_current_whatever_the_release_number(a_later_release, bed):
+    """The fixture manifests carry no release of their own: the bed stamps the running one, so a
+    version bump never turns every harbourline map stale (#680)."""
+    harness = _Recording()
+    bed.module(agent=harness).answer("which module computes the chargeable weight?")
+    prompt = harness.prompts[0]
+
+    assert "`docs/.okf/repos/harbourline/modules.yaml` — checked" in prompt
+
+
 def test_a_map_the_code_moved_past_is_not_given(bed):
     pricing = bed.repos["harbourline-pricing"]
     (pricing / "pricing" / "discounts.py").write_text("def loyalty(freight): return freight\n")
@@ -894,9 +925,11 @@ def test_the_credential_rides_in_the_environment_and_the_public_url_is_what_git_
     public, env = _credential_env(url)
 
     assert public == "https://github.com/acme/web.git"
-    assert env["GIT_CONFIG_COUNT"] == "2" and "GIT_CONFIG_KEY_0" not in env
+    # and after it, the cleared credential helper (#744)
+    assert env["GIT_CONFIG_COUNT"] == "3" and "GIT_CONFIG_KEY_0" not in env
     assert env["GIT_CONFIG_KEY_1"] == f"url.{url}.insteadOf"
     assert env["GIT_CONFIG_VALUE_1"] == public and env["GIT_TERMINAL_PROMPT"] == "0"
+    assert (env["GIT_CONFIG_KEY_2"], env["GIT_CONFIG_VALUE_2"]) == ("credential.helper", "")
     assert _credential_env("https://github.com/acme/web.git")[1] == {"GIT_TERMINAL_PROMPT": "0"}
 
 

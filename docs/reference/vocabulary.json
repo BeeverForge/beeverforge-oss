@@ -1,0 +1,407 @@
+{
+  "stations": [
+    {
+      "key": "spec_validation",
+      "label": "Spec",
+      "what": "Checks the card has an objective and acceptance criteria",
+      "two_stage_only": false
+    },
+    {
+      "key": "preparing",
+      "label": "Prep",
+      "what": "Clones the repository into an isolated box and runs its setup",
+      "two_stage_only": false
+    },
+    {
+      "key": "planning",
+      "label": "Plan",
+      "what": "A read-only planner drafts a short, testable plan (two-stage projects)",
+      "two_stage_only": true
+    },
+    {
+      "key": "implementing",
+      "label": "Code",
+      "what": "The agent implements the change, tests first",
+      "two_stage_only": false
+    },
+    {
+      "key": "validating",
+      "label": "Test",
+      "what": "The project's own gates run: lint, type, security, tests, migrations",
+      "two_stage_only": false
+    },
+    {
+      "key": "reviewing",
+      "label": "Review",
+      "what": "An independent agent reviews the diff",
+      "two_stage_only": false
+    },
+    {
+      "key": "pr_open",
+      "label": "PR",
+      "what": "The pull request is opened",
+      "two_stage_only": false
+    },
+    {
+      "key": "merge",
+      "label": "Merge",
+      "what": "The pull request lands — by policy, or when you merge it",
+      "two_stage_only": false
+    }
+  ],
+  "states": [
+    {
+      "key": "todo",
+      "station": null,
+      "now": "Queued — waiting for pickup",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "blocked",
+      "station": null,
+      "now": "Blocked — waiting on a dependency",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "on_hold",
+      "station": null,
+      "now": "On hold — needs a person",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "paused",
+      "station": null,
+      "now": "Paused on a usage limit — it retries by itself",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "spec_validation",
+      "station": "spec_validation",
+      "now": "Checking the card has an objective and acceptance criteria",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "needs_refinement",
+      "station": "spec_validation",
+      "now": "Sent back — the card needs acceptance criteria",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "ready",
+      "station": null,
+      "now": "Ready to start",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "preparing",
+      "station": "preparing",
+      "now": "Cloning the repository and preparing the box",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "planning",
+      "station": "planning",
+      "now": "Planning — drafting a short, testable plan",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "implementing",
+      "station": "implementing",
+      "now": "Coding — writing the tests, then the change",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "validating",
+      "station": "validating",
+      "now": "Running the project's gates",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "repairing",
+      "station": "validating",
+      "now": "Repairing — fixing what a gate found",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "reviewing",
+      "station": "reviewing",
+      "now": "An independent agent is reviewing the diff",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "pr_open",
+      "station": "pr_open",
+      "now": "Pull request opened",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "ci_waiting",
+      "station": "merge",
+      "now": "Waiting for CI on the pull request",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "merged",
+      "station": "merge",
+      "now": "Merged",
+      "past_the_merge": true,
+      "ended": "merged"
+    },
+    {
+      "key": "staging_deploying",
+      "station": "merge",
+      "now": "Deploying to staging",
+      "past_the_merge": true,
+      "ended": null
+    },
+    {
+      "key": "staging_verifying",
+      "station": "merge",
+      "now": "Checking the staging deployment",
+      "past_the_merge": true,
+      "ended": null
+    },
+    {
+      "key": "awaiting_prod_approval",
+      "station": "merge",
+      "now": "Waiting for your production approval",
+      "past_the_merge": true,
+      "ended": null
+    },
+    {
+      "key": "prod_releasing",
+      "station": "merge",
+      "now": "Releasing to production",
+      "past_the_merge": true,
+      "ended": null
+    },
+    {
+      "key": "prod_verifying",
+      "station": "merge",
+      "now": "Checking the production release",
+      "past_the_merge": true,
+      "ended": null
+    },
+    {
+      "key": "rolling_back",
+      "station": "merge",
+      "now": "Rolling back to the last good release",
+      "past_the_merge": true,
+      "ended": null
+    },
+    {
+      "key": "done",
+      "station": "merge",
+      "now": "Released",
+      "past_the_merge": true,
+      "ended": "released"
+    },
+    {
+      "key": "skipped",
+      "station": null,
+      "now": "Skipped — the card went back to the backlog",
+      "past_the_merge": false,
+      "ended": "skipped"
+    },
+    {
+      "key": "failed",
+      "station": null,
+      "now": "Stopped",
+      "past_the_merge": false,
+      "ended": "stopped"
+    },
+    {
+      "key": "split",
+      "station": null,
+      "now": "Split into smaller cards",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "running",
+      "station": null,
+      "now": "Running",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "merging",
+      "station": "merge",
+      "now": "Merging — waiting for CI / the merge",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "awaiting_your_merge",
+      "station": "merge",
+      "now": "The pull request is ready — waiting for your review and merge",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "sizing",
+      "station": "spec_validation",
+      "now": "Sizing the card — is it one small, testable change?",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "splitting",
+      "station": "spec_validation",
+      "now": "Splitting the card into smaller ones",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "closed",
+      "station": null,
+      "now": "Closed — its ticket was closed",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
+      "key": "dismissed",
+      "station": null,
+      "now": "Dismissed — a person closed the ended job",
+      "past_the_merge": false,
+      "ended": null
+    }
+  ],
+  "needs": [
+    {
+      "key": "decision",
+      "label": "Decision"
+    },
+    {
+      "key": "merge",
+      "label": "Pull request"
+    },
+    {
+      "key": "approval",
+      "label": "Release"
+    },
+    {
+      "key": "rate_limit",
+      "label": "Paused"
+    },
+    {
+      "key": "wedged",
+      "label": "Stuck"
+    },
+    {
+      "key": "impediment",
+      "label": "On hold"
+    }
+  ],
+  "board_stages": [
+    {
+      "key": "backlog",
+      "meaning": "Cards nobody has queued yet",
+      "person_moves": true
+    },
+    {
+      "key": "todo",
+      "meaning": "The queue — pickup takes cards from here, in order",
+      "person_moves": true
+    },
+    {
+      "key": "in_progress",
+      "meaning": "The factory is working on it",
+      "person_moves": false
+    },
+    {
+      "key": "in_review",
+      "meaning": "Its pull request is open",
+      "person_moves": false
+    },
+    {
+      "key": "needs_review",
+      "meaning": "Its pull request waits for a person",
+      "person_moves": false
+    },
+    {
+      "key": "needs_action",
+      "meaning": "It stopped — its latest comment says why",
+      "person_moves": false
+    },
+    {
+      "key": "done",
+      "meaning": "Merged, and nothing follows it",
+      "person_moves": false
+    }
+  ],
+  "deploys": [
+    {
+      "key": "deploying",
+      "word": "deploying"
+    },
+    {
+      "key": "deployed",
+      "word": "deployed"
+    },
+    {
+      "key": "deploy_failed",
+      "word": "deploy failed"
+    },
+    {
+      "key": "deploy_timeout",
+      "word": "deploy timed out"
+    }
+  ],
+  "gate_answers": [
+    {
+      "key": "merge",
+      "label": "Merge",
+      "doing": "Merging"
+    },
+    {
+      "key": "review",
+      "label": "Re-review",
+      "doing": "Re-reviewing"
+    },
+    {
+      "key": "adjust",
+      "label": "Adjust",
+      "doing": "Sending back for a pass"
+    },
+    {
+      "key": "address",
+      "label": "Address comments",
+      "doing": "Addressing the comments"
+    },
+    {
+      "key": "discard",
+      "label": "Discard",
+      "doing": "Discarding"
+    }
+  ],
+  "attention": [
+    "awaiting_prod_approval",
+    "awaiting_your_merge",
+    "blocked",
+    "failed",
+    "needs_refinement",
+    "on_hold",
+    "paused"
+  ],
+  "merge_wait": {
+    "auto": "waiting for CI / the merge",
+    "human": "waiting for your review and merge"
+  },
+  "stream_ended": "ended"
+}

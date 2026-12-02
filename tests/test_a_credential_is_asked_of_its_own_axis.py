@@ -292,14 +292,20 @@ def test_the_box_resolves_the_forge_credential_the_PROJECT_names(monkeypatch):
 
 def test_and_the_box_actually_CALLS_it():
     """Reachability. The guard above proves the resolution is possible; nothing proved the box
-    performs it, and 'possible' is what the old comment already conceded."""
+    performs it, and 'possible' is what the old comment already conceded. Since #101 the box's
+    resolution is a function of its own, `forge_credential_of`, so both hops are held: `main`
+    calls it, and it calls `forge_token_for`."""
     from beeverforge.runtime import boxed_job
 
-    src = inspect.getsource(boxed_job.main)
-    called = {getattr(n.func, "id", "") for n in ast.walk(ast.parse(inspect.cleandoc("\n" + src)))
-              if isinstance(n, ast.Call)}
+    def called(fn) -> set[str]:
+        src = inspect.getsource(fn)
+        return {getattr(n.func, "id", "") for n in ast.walk(ast.parse(inspect.cleandoc("\n" + src)))
+                if isinstance(n, ast.Call)}
 
-    assert "forge_token_for" in called, "the box still resolves its credential process-wide"
+    assert "forge_credential_of" in called(boxed_job.main), (
+        "the box no longer resolves its credential through the axis")
+    assert "forge_token_for" in called(boxed_job.forge_credential_of), (
+        "the box still resolves its credential process-wide")
 
 
 # ── 4. the ratchet ─────────────────────────────────────────────────────────────────────────────
@@ -347,6 +353,7 @@ def _last_resorts(root: Path) -> list[str]:
     return out
 
 
+@pytest.mark.whole_tree
 def test_no_neutral_module_makes_ONE_VENDOR_the_last_resort():
     """The ratchet. This class was spelled at eighteen sites; a nineteenth must fail the suite
     rather than wait for somebody to run `doctor` against a real deployment again.
@@ -417,6 +424,7 @@ def test_and_the_wrapper_that_made_it_possible_is_GONE():
     assert not hasattr(cli, "_github_app_token_from_env")
 
 
+@pytest.mark.whole_tree
 def test_the_ratchet_walks_a_package_that_still_exists():
     package = Path(inspect.getfile(deployment_forge_token)).parent
     seen = sum(1 for path in package.rglob("*.py")
@@ -448,6 +456,7 @@ def _crossed(root: Path) -> list[str]:
     return out
 
 
+@pytest.mark.whole_tree
 def test_every_converted_site_asks_the_axis_that_MATCHES_its_resolver():
     """The mechanical risk of a sweep this wide: pairing `tracker_token_for` with
     `deployment_forge_token`, which reads as asking and answers for the other system."""

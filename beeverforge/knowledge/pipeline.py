@@ -44,7 +44,7 @@ import tempfile
 from pathlib import Path
 from typing import NamedTuple
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 from beeverforge.knowledge.bundle import BUNDLE_DIRNAME, MANIFEST_FILE, MODULES_FILE
 from beeverforge.runtime.repo_cache import current_branch
 
@@ -63,10 +63,13 @@ def _redact(text: str) -> str:
 
 
 def _git(
-    *args: str, cwd: Path | None = None, author: tuple[str, str] | None = None
+    *args: str, cwd: Path | None = None, author: tuple[str, str] | None = None,
+    forge: str = "",
 ) -> tuple[int, str]:
     """Run one git command. Returns (returncode, combined output) — never raises, so every
-    caller can branch on the code instead of guarding a try."""
+    caller can branch on the code instead of guarding a try. One that reaches a URL carrying the
+    platform's credential asks no credential helper (#744): the URL in `args`, or `forge` for a
+    push to an `origin` a clone wrote that URL down as."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     if author:
         name, email = author
@@ -74,9 +77,11 @@ def _git(
             "GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email,
             "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email,
         })
+    env = gitcredential.cleared_for(gitcredential.reached((forge, *args)), env)
     try:
         p = subprocess.run(
-            ["git", *args], cwd=str(cwd) if cwd else None, capture_output=True, text=True,
+            ["git", *gitpin.HOOKLESS, *args], cwd=str(cwd) if cwd else None, capture_output=True,
+            text=True,
             timeout=_GIT_TIMEOUT, env=env, check=False,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -120,8 +125,9 @@ def generate_bundle_for(repo_path: Path) -> Path | None:
     OUTSIDE the workspace, always. A bundle written into the agent's tree would be picked up by
     `git add -A` and every client pull request would carry a copy of the map.
 
-    `None` when the tree yields nothing worth mapping — the caller degrades to no injection."""
-    from beeverforge.knowledge.bundle import build_bundle, write_bundle
+    `None` when the tree yields nothing worth mapping, or a map over the ceiling its reader refuses
+    (`BundleOverCeiling`, logged by name) — the caller degrades to no injection."""
+    from beeverforge.knowledge.bundle import BundleOverCeiling, build_bundle, write_bundle
 
     repo_path = Path(repo_path)
     bundle = build_bundle(repo_path, commit=_head_commit(repo_path))
@@ -140,7 +146,12 @@ def generate_bundle_for(repo_path: Path) -> Path | None:
     # right when publishing to a branch (it stops a refresh triggered by the previous refresh
     # from looping). Here the directory is new every time, so the comparison has nothing to
     # compare against and skipping would leave the caller with nothing.
-    written = write_bundle(bundle, pub, force=True)
+    try:
+        written = write_bundle(bundle, pub, force=True)
+    except BundleOverCeiling as exc:
+        shutil.rmtree(tmp, ignore_errors=True)
+        _log.warning("knowledge: no map this run — %s", exc)
+        return None
     if written is None:
         shutil.rmtree(tmp, ignore_errors=True)
         _log.warning("knowledge: the bundle was generated but not written — no map this run")
@@ -156,7 +167,9 @@ def _head_commit(repo_path: Path) -> str:
     import subprocess
 
     try:
-        p = subprocess.run(["git", "-C", str(repo_path), "rev-parse", "HEAD"],
+        # hooks off (#182, #384's review): `repo_path` is a job's tree, and a worktree box's
+        # tree is a linked worktree of the shared repo cache, whose hooks and config it shares
+        p = subprocess.run(["git", *gitpin.HOOKLESS, "-C", str(repo_path), "rev-parse", "HEAD"],
                            capture_output=True, text=True, timeout=15, check=False)
         return p.stdout.strip() if p.returncode == 0 else ""
     except Exception as exc:  # noqa: BLE001 — a stamp, never a gate
@@ -417,8 +430,9 @@ def _publish_dir(src_dir: Path, remote_url: str, *, subpath: Path, message: str,
             if rc != 0:
                 _log.warning("knowledge: commit failed (%s)", out.strip()[:200])
                 return FAILED
+            # `origin` is `remote_url`, credential and all, as the clone wrote it down
             rc, out = _git(*gitpin.pinned(["push", "--", "origin", f"HEAD:refs/heads/{branch}"]),
-                           cwd=pub)
+                           cwd=pub, forge=remote_url)
             if rc == 0:
                 _log.info("knowledge: published %s to %s", what, subpath)
                 return PUBLISHED

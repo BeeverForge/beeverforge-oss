@@ -120,6 +120,10 @@ GREEN_ANSWERS: dict[str, Any] = {
     # every deployment that declares no store reads. A test about a store or a reference names it.
     "credential_store": lambda: (True, "stored credentials are read from the environment; this "
                                        "project names no credential of its own", ""),
+    # No knowledge source switched on (ADR-0052 D15) — what a deployment that says nothing runs.
+    "knowledge_source": lambda: (True, "no knowledge source is switched on", ""),
+    # Every declared source has a bundle with concepts the product role reads (#493).
+    "knowledge_bundle": lambda: (True, "acme/web: bundle of 2026-11-20, 3 concept(s)", ""),
     # A deployment whose jobs run in a local box: no launcher is handed anything (#903). A test
     # about a remote box or a stored secret names it.
     "launcher_credentials": lambda: (True, "this deployment's jobs run in the `worktree` box, "
@@ -180,6 +184,13 @@ GREEN_ANSWERS: dict[str, Any] = {
     # A project WITH its code (#992): no `code` line, and every line that reads the code is
     # asked. A test about a product that started before its code names its own state.
     "before_its_code": ("", ""),
+    # A deployment on the new names (#266): no former name in use, so no `former_names` line, and
+    # nothing here reads this machine's home, environment or add-ons. A test about an upgraded
+    # deployment names what it still uses.
+    "former_names": lambda checkout: [],
+    # No Jira scope that misses what the factory creates (#105, #810), so no `jira_scope_create`
+    # line. A test about that line names its own `(ok, sentence)`.
+    "jira_scope_create": lambda: (True, ""),
 }
 
 

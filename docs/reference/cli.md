@@ -14,6 +14,13 @@ In a compose deployment the same commands run inside the worker:
 docker compose --env-file .env.compose exec worker python -m beeverforge.cli <command>
 ```
 
+**The former name, until 1.1.** OpenFactory 0.7 installed this command as `openfactory`, and
+`openfactory` still runs it: the same commands, the same output on stdout and the same exit codes,
+with one warning on stderr that names `beeverforge`. An add-on written for 0.7 can still
+`import openfactory` and `from openfactory.<module> import …`, which give it the `beeverforge`
+package and its modules, with a `FutureWarning` naming the new import. Both old names are removed
+in BeeverForge 1.1: change scripts to call `beeverforge`, and add-ons to import `beeverforge`.
+
 ---
 
 ## Running work
@@ -97,12 +104,13 @@ Whether the **manifest** is complete: the floor requires `validate.test` and `va
 | | |
 |---|---|
 | `beeverforge project add <name> <path-or-url>` | register one. **A bare filesystem path registers as itself** — `local` on every axis, no owner to name and no board to number; give it `--repo owner/name` and it stays a checkout of that hosted repository. GitHub: `--repo owner/name` (inferred from a clone URL), `--board-owner`, `--board-number`. Azure DevOps: a `dev.azure.com` clone URL carries the coordinates ([the guide](../setup/azure-devops.md)); `--work-item-type`, `--token-env`. Safe to run again: a name already registered as asked changes nothing, and one registered differently is refused (exit 1), naming what differs — a project is changed by its own verbs, or removed first. The same act is the `project_add` action, which the panel's `POST /api/projects` maps onto too ([the front-end API](the-front-end-api.md)) |
+| `beeverforge project update <name>` | change where a registered project's repository, tracker or CI is, in one write: `--repo-path` (the axes its host says are written with it), `--provider`, `--repo`, `--board-owner` and `--board-number`, `--organization`, `--ado-project`, `--repository`, `--work-item-type`, `--token-env`, `--ci`. Only what is named changes — the model, language, previews, `enabled` and the attached board stay. It refuses what `project add` refuses for the same input (exit 2), answers a call that matches what is held as unchanged without rewriting the file, and says the fields it changed. The same act is the `project_update` action |
 | `beeverforge project list` | what this deployment drives |
 | `beeverforge project init <name> <path-or-url>` | register + create the board with the platform's columns + scaffold `.beeverforge/project.yaml` (converges; each half runs only if missing). On a **path** the board is created in the file beside the registry and the closing lines name the one thing left to do: commit that manifest on your base branch. On a hosted row the board half is GitHub-only — other trackers bring their own board. The same act is the `project_init` action, whose `data.steps` says what each step came to: a step that fails leaves the ones before it done, the command exits 1 when the board or the manifest failed, and running it again does only what is missing |
 | `beeverforge project set-model <name> <model> [--role r]` | which model the coding agent runs, per project — no YAML editing inside the worker. Passed to the harness verbatim; the command asks it about the name and WARNS when it does not recognise it, never refuses ([ONBOARDING §11](../ONBOARDING.md)) |
 | `beeverforge project remove <name>` | unregister; a name that is not registered is refused (exit 2) with the roster |
 | `beeverforge project forget-conversations <name>` | delete every recorded conversation turn — a data-deletion request. Irreversible, asks first, and touches only the client's conversation, never the platform's operational memory. Conversations belong to the PRODUCT, so the other registry projects of the same product are named before it asks, and theirs go too — the rows recorded before memory was keyed by product included. What was derived from them goes with them (the product's index lines, its search record, each recall index), and so do the files sent in them and the names people gave them. It is the `conversations` layer of `project forget`, through the same function — and, like its `engine` layer, it closes the product's conversation runs in the durable engine that no turn is at work in, so the engine's retention expires the messages and replies they held (an open run's history is never retained away) |
-| `beeverforge project forget <name> [--yes] [--with-context] [--keep-closed-cards] [--no-backup]` | forget EVERYTHING the product role remembers about a project — to run it again as new, or to answer a request that it be forgotten. Layer by layer, each through its own store's deletion: `conversations` (as above), `engine` (the product's conversation runs and the project's tech-lead run in the durable engine, closed — a run with a turn at work is left open and said — so the engine's retention, which the line names, expires what they held; the next message starts a new run), `loops` (the project's loop ledger), `records` (card verdicts, preview records, the panel's messages, the card's record of its transitions, and who allowed a change to preview with its own shape), `intake` (the intake cases and the record of what the role told), `closed cards` (removed from a board that removes cards — refused by name on one that has no removal of its own; `--keep-closed-cards` keeps them), `context` (only with `--with-context`: the conversations' distillates leave the context repository in one commit; the requirements the role wrote are named and kept — a requirement is retired with `product_drop`, not deleted) and `processes` (this process's copies; restart the worker and the panel after). Refused while a job or a conversation turn runs on the project, or while the engine that would say cannot be read. Says what it keeps before it asks; backs up the metrics store and the board through SQLite's own backup, the memory directories and the product's files into `backups/` beside the registry first (`--no-backup` for a deletion request, where a backup keeps what was asked to be deleted); ends with one line per layer — forgotten, kept, refused or failed — and exits 1 when any was refused or failed. The deployment's people, the cost rows, the rounds' marks and every other project's rows are never touched |
+| `beeverforge project forget <name> [--yes] [--with-context] [--keep-closed-cards] [--no-backup]` | forget EVERYTHING the product role remembers about a project — to run it again as new, or to answer a request that it be forgotten. Layer by layer, each through its own store's deletion: `conversations` (as above), `engine` (the product's conversation runs and the project's tech-lead run in the durable engine, closed — a run with a turn at work is left open and said — so the engine's retention, which the line names, expires what they held; the next message starts a new run), `loops` (the project's loop ledger), `records` (card verdicts, preview records, the panel's messages, the card's record of its transitions, and who allowed a change to preview with its own shape), `intake` (the intake cases, the record of what the role told and the plans it laid out in the conversations), `closed cards` (removed from a board that removes cards — refused by name on one that has no removal of its own; `--keep-closed-cards` keeps them), `context` (only with `--with-context`: the conversations' distillates leave the context repository in one commit; the requirements the role wrote are named and kept — a requirement is retired with `product_drop`, not deleted) and `processes` (this process's copies; restart the worker and the panel after). Refused while a job or a conversation turn runs on the project, or while the engine that would say cannot be read. Says what it keeps before it asks; backs up the metrics store and the board through SQLite's own backup, the memory directories and the product's files into `backups/` beside the registry first (`--no-backup` for a deletion request, where a backup keeps what was asked to be deleted); ends with one line per layer — forgotten, kept, refused or failed — and exits 1 when any was refused or failed. The deployment's people, the cost rows, the rounds' marks and every other project's rows are never touched |
 
 The registry is **operator-owned**; the agent cannot reach it. That is why the harness choice, the
 credentials and the box configuration live there rather than in the manifest inside the repository
@@ -119,11 +127,33 @@ changes it only through an action. `--source owner/repo` (repeatable) names the 
 N repositories, N proofs, N pull requests; `--skip-context` leaves the context half out. A
 failing proof does not withhold the pull request — it is quoted in it. Walked in [ONBOARDING §3](../ONBOARDING.md).
 
+**Renaming the former folder** — `beeverforge migrate <name> --yes` proposes renaming
+`.openfactory/`, the platform's folder under its former name, to `.beeverforge/`:
+one pull request per repository, on `beeverforge/migrate-folder`, for a person to merge. It looks
+at the project's code repository, the ones named with `--source owner/repo` (repeatable) and its
+context repository, each from a throwaway clone of the base branch. A repository that carries only
+`.openfactory/` gets the folder moved with `git mv`, and the `.openfactory/` paths written in the
+moved files (a `preview.compose: .openfactory/preview.compose.yml`) rewritten, line endings kept;
+nothing outside the folder is edited, and the pull request names the files a path was rewritten
+in. Files OUTSIDE the folder that still mention `.openfactory/` (a `.gitignore` line, a CI step, a
+document) are named in the pull request and in the line printed, for you to update: they are not
+changed, and once the rename is merged they point at a folder that is gone. One already on
+`.beeverforge/`, or with neither, is left alone; one that carries both gets no pull request, and
+the line says `.beeverforge/` is the one read and `.openfactory/` is yours to reconcile and remove.
+Safe to run again: an open pull request is named, never opened twice, and after the merge the run
+does nothing. A `beeverforge/migrate-folder` branch with no open pull request (an interrupted run,
+or a proposal you closed) is named and never reopened: delete it to propose the rename afresh. One line per repository; a repository that could not be cloned, asked or pushed to is
+one sentence with the cause and the remedy, the others still run, and the command exits 1. Nothing
+is written into a checkout — a project whose forge is this machine is refused (exit 2), with the
+`git mv` to run there yourself.
+
 **The environment session** — `env read <path-or-name>` proposes the manifest and writes
 nothing; `env apply <path-or-name> --yes` writes it into that checkout (`--accept`, `--set`,
 `--force`, `--out`). With **no checkout anywhere**, `env apply <name> --yes --pr` has the worker
 clone the repository and propose the manifest as a pull request instead — the whole session is
 walked in [ONBOARDING §3](../ONBOARDING.md).
+
+**The product's people** — `product people set <name> <person:role>… [--file <path>] [--yes]` (the role is `admin` or `engineer`; a file holds one `person:role` per line) shows what it would add and remove and writes only with `--yes`; it sets the whole list of who may approve (`admin`) or act (`engineer`) on the product in one registry write: a person left out is removed, naming nobody is refused and never empties the lists, and the rest of the product's entry stays. A call that matches what is held answers unchanged without rewriting the file; a malformed entry or a second role for one person is refused (exit 2) and nothing is written; a project with no `product:` section is refused naming `product declare`. `product people list <name>` reads the list with its digest. They are the `product_people_set` and `product_people_list` actions.
 
 **The context repository** — `product declare <name> <repo>` names one the client ALREADY has
 (GitHub `owner/repo`; Azure `repo`, or `Project/repo` across projects) and reads it back with
@@ -198,7 +228,9 @@ sanitised `preflight`, `doctor` and `box status` diagnostics, and `redactions.js
 organisation, repository, project and person is a pseudonym from a per-pack salt; URLs, hosts,
 e-mail addresses, paths and credentials are dropped; the practitioner is the one name kept.
 `--dry-run` prints every file and writes nothing; without `--yes` nothing is written. `pack.json`
-validates against `beeverforge/certify/pack.schema.json` (`beeverforge.certify/1`).
+validates against `beeverforge/certify/pack.schema.json` (`beeverforge.certify/1`). `certify verify`
+also reads a pack and a thresholds file OpenFactory 0.7 wrote, as `openfactory.certify/1` and
+`openfactory.certify.thresholds/1`, until 1.1.
 
 The pack's `outcomes` cover `--window-days` (90 by default): jobs run and how each ended (read
 from the line the workflow writes in the job's journal when it ends, never from the job's last

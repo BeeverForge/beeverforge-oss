@@ -99,7 +99,7 @@ import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from beeverforge import gitpin
+from beeverforge import gitpin, namespace
 from beeverforge.product.authoring import NOT_REFUSED, NOT_VALID, NOT_WAITING, WriteResult
 from beeverforge.product.corpus import (
     _FIRST_SECTION_RE,
@@ -115,6 +115,7 @@ from beeverforge.product.corpus import (
     find_decisions_table,
     load_corpus,
 )
+from beeverforge.util import utf8
 
 log = logging.getLogger("beeverforge.product.importing")
 
@@ -704,7 +705,8 @@ def plan(brought: Brought, *, root: Path, requirements_dir: str, first: int, ide
             # promise only a person's yes makes
             kept = agreed[r.number]
             out.requirements.append(Row(BESIDE, r.number, r.slug, r.title, kept.number,
-                                        kept.status, path=_proposal(ident, kept.number, r.slug)))
+                                        kept.status, path=_proposal(ident, kept.number, r.slug,
+                                                                     root)))
         else:
             # WHAT IT RETIRES NOW: the product's live texts nobody agreed — its slug's twin, and
             # every one its history reaches. None is accepted (`agreed` would hold it), and one
@@ -834,10 +836,10 @@ def _path(folder: str, number: int, slug: str) -> str:
     return f"{folder}/{number:04d}-{slug}.md"
 
 
-def _proposal(ident: str, number: int, slug: str) -> str:
+def _proposal(ident: str, number: int, slug: str, root: Path) -> str:
     from beeverforge.policy.context_writes import import_record
 
-    return f"{import_record(ident)}{PROPOSALS}/{number:04d}-{slug}.md"
+    return f"{import_record(ident, namespace.dir_in(root))}{PROPOSALS}/{number:04d}-{slug}.md"
 
 
 def _free(root: Path, path: str, planned: set[str]) -> str:
@@ -921,12 +923,15 @@ def _set_field(lines: list[str], pattern: re.Pattern[str], label: str, value: st
 class Landed:
     """What `land` wrote into a checkout: the paths to commit, and — when it could not write all
     of it — why, as a key of `voice.import_said` (nothing is committed then). `broken` names, for
-    `corpus_broken`, what the landing would have broken: `<file>: <finding's code>`."""
+    `corpus_broken`, what the landing would have broken: `<file>: <finding's code>`. `unread`
+    is, for `not_utf8`, the decoder's sentence about the requirement file it would have changed
+    and could not read as UTF-8: the file, the byte offset, and the remedy."""
 
     paths: list[str] = field(default_factory=list)
     failed: str = ""
     record: dict = field(default_factory=dict)
     broken: list[str] = field(default_factory=list)
+    unread: str = ""
 
 
 def land(the_plan: Plan, brought: Brought, *, root: Path, requirements_dir: str, by: str,
@@ -942,7 +947,7 @@ def land(the_plan: Plan, brought: Brought, *, root: Path, requirements_dir: str,
     of it, the findings named — the plan's rules are meant to make that impossible, and this is
     what says so when they did not."""
     from beeverforge.policy.context_writes import import_record
-    from beeverforge.product.authoring import _mark_superseded, add_decision_row, fact_file
+    from beeverforge.product.authoring import _mark_superseded, fact_file
 
     folder = requirements_dir.strip("/") or "requirements"
     done = Landed()
@@ -973,20 +978,15 @@ def land(the_plan: Plan, brought: Brought, *, root: Path, requirements_dir: str,
                 retired, failed = _mark_superseded(
                     root, folder, [n for n in row.replaces if n not in minted], by=row.number)
                 if failed:
-                    done.failed = "supersede_failed"
+                    done.unread = _not_utf8(root, folder, failed)
+                    done.failed = _supersede_failed(done.unread)
                     return done
                 done.paths += retired
             elif row.kind == SAME and row.rows:
-                if _linked(root, row.path):
-                    raise _Outside(row.path)
-                twin = root / row.path
-                text = twin.read_text(encoding="utf-8")
-                for day, decided, who in _joining(by_source[row.source],
-                                                  _as_requirement(twin, text)):
-                    text, _outcome = add_decision_row(text, day=day, decision=decided, who=who,
-                                                      where=f"import {the_plan.id}",
-                                                      language=language)
-                _write(root, row.path, text.encode("utf-8"))
+                done.unread = _join(root, row, by_source[row.source], the_plan.id, language)
+                if done.unread:
+                    done.failed = "not_utf8"
+                    return done
                 done.paths.append(row.path)
         for placed in the_plan.facts:
             if placed.kind != NEW:
@@ -1007,7 +1007,7 @@ def land(the_plan: Plan, brought: Brought, *, root: Path, requirements_dir: str,
             return done
         done.record = {"version": 1, **the_plan.as_dict(), "brought": brought.name, "by": by,
                        "landed_at": at, "token": the_plan.token, "landed": list(done.paths)}
-        record = f"{import_record(the_plan.id)}{RECORD_FILE}"
+        record = f"{import_record(the_plan.id, namespace.dir_in(root))}{RECORD_FILE}"
         _write(root, record,
                (json.dumps(done.record, indent=2, ensure_ascii=False) + "\n").encode())
         done.paths.append(record)
@@ -1016,6 +1016,44 @@ def land(the_plan: Plan, brought: Brought, *, root: Path, requirements_dir: str,
                   "is a link, or under one; nothing was committed", exc)
         done.failed = "outside"
     return done
+
+
+def _join(root: Path, row: Row, source: Requirement, ident: str, language: str | None) -> str:
+    """Join the folder's decisions `row` brings into the product's own requirement at `row.path`,
+    and write it — or, when that file is not UTF-8 text, write nothing and return the decoder's
+    sentence (the file, the byte offset, the remedy). Empty when it was joined."""
+    from beeverforge.product.authoring import add_decision_row
+
+    if _linked(root, row.path):
+        raise _Outside(row.path)
+    twin = root / row.path
+    read, unread = utf8.decode(twin.read_bytes(), row.path)
+    if read is None:
+        log.error("BEEVERFORGE_PRODUCT_IMPORT_NOT_UTF8 import=%s path=%s — %s; nothing was "
+                  "committed", ident, row.path, unread)
+        return unread
+    text = read
+    for day, decided, who in _joining(source, _as_requirement(twin, text)):
+        text, _outcome = add_decision_row(text, day=day, decision=decided, who=who,
+                                          where=f"import {ident}", language=language)
+    _write(root, row.path, text.encode("utf-8"))
+    return ""
+
+
+def _supersede_failed(unread: str) -> str:
+    """The key a revision that could not mark its old side replaced fails with: `not_utf8` when a
+    file was not UTF-8 text (`unread` its sentence), `supersede_failed` otherwise."""
+    return "not_utf8" if unread else "supersede_failed"
+
+
+def _not_utf8(root: Path, folder: str, numbers: list[int]) -> str:
+    """Why a requirement `land` had to mark replaced could not be, when it is a file that is not
+    UTF-8: the decoder's sentence for the first such file among `numbers`, from the lookup
+    `_mark_superseded` itself reads through (`authoring.unread_requirement`). Empty when none is —
+    a missing file, or one with no status line, stays `supersede_failed`."""
+    from beeverforge.product.authoring import unread_requirement
+
+    return next((unread for n in numbers if (unread := unread_requirement(root, folder, n))), "")
 
 
 class _Outside(OSError):
@@ -1097,7 +1135,7 @@ def record_of(root: Path, ident: str) -> dict | None:
     """The record of the import `ident` in the checkout at `root`, or None when there is none."""
     from beeverforge.policy.context_writes import import_record
 
-    where = import_record(ident)
+    where = import_record(ident, namespace.dir_in(root))
     path = root / f"{where}{RECORD_FILE}" if where else None
     if path is None or not path.is_file():
         return None
@@ -1113,9 +1151,9 @@ def newest(root: Path) -> dict | None:
     """The record of the newest import in the checkout at `root` — by when it landed — or None
     when nothing was ever imported there (#994). A record that cannot be read is skipped and said;
     it is never the newest by default."""
-    from beeverforge.policy.context_writes import IMPORTS, import_record
+    from beeverforge.policy.context_writes import import_record
 
-    folder = Path(root) / IMPORTS
+    folder = Path(root) / namespace.dir_in(Path(root)) / "imports"
     if not folder.is_dir():
         return None
     found = []
@@ -1343,25 +1381,41 @@ def allowed(requirements_dir: str) -> list[str]:
     return [requirements_dir.strip("/") or "requirements", *FACTS, f"{IMPORTED_FOLDER}/"]
 
 
-def first_number(root: Path, requirements_dir: str, branches: list[tuple[int, str]]) -> int:
+def first_number(root: Path, requirements_dir: str, branches: list[tuple[int, str]],
+                 floor: int = 0) -> int:
     """The first number this import mints: past everything the checkout ever numbered and every
-    proposal branch not yet landed — `authoring.first_free`, the one formula."""
+    proposal branch not yet landed — `authoring.first_free`, the one formula — and never below
+    `floor`, the one a proposal mints from (`ProductModule.next_requirement_number`): a requirement
+    removed from the checkout keeps its number retired (#490)."""
     from beeverforge.product.authoring import _next_in, first_free
 
-    return first_free(_next_in(root, requirements_dir), [n for n, _ in branches])
+    return first_free(max(_next_in(root, requirements_dir), int(floor)), [n for n, _ in branches])
+
+
+@dataclass(frozen=True)
+class Agreed:
+    """The plan a person said yes to, as the landing checks it: its `token` (`Plan.token`), and
+    the `floor` its numbers were minted from (`ProductModule.next_requirement_number`) — the
+    landing re-plans from that same floor, so the same base gives the same plan (#490)."""
+
+    token: str = ""
+    floor: int = 0
 
 
 def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
                 requirements_dir: str = "requirements", base: str = "main", by: str = "",
-                origin: str = "", token: str = "", language: str | None = None,
+                origin: str = "", agreed: Agreed = Agreed(), language: str | None = None,
                 today: str | None = None) -> Imported:
     """Plan `brought` against the base as it is NOW, and land it: ONE commit, pushed ONCE.
 
     Runs under the product's semaphore (`ProductModule.import_requirements`), so the clone is the
-    latest base and the numbers it mints nobody else is minting. `token` is the plan a person said
-    yes to: when the plan made here is another one, nothing is written and the new plan is handed
-    back. A push the context repository refuses is said, and never retried — the next attempt is a
-    new plan from a new base, and its person's new yes."""
+    latest base and the numbers it mints nobody else is minting. `agreed.token` is the plan a person
+    said yes to: when the plan made here is another one, nothing is written and the new plan is
+    handed back. A push the context repository refuses is said, and never retried — the next
+    attempt is a new plan from a new base, and its person's new yes.
+
+    `agreed.floor` is the lowest number it may mint (`first_number`): what the product retired,
+    which a fresh clone of the base alone cannot see (#490)."""
     import shutil
     from datetime import UTC, datetime
 
@@ -1375,6 +1429,7 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
     )
     from beeverforge.product.voice import import_said
 
+    token, floor = agreed.token, agreed.floor
     now = datetime.now(UTC)
     day = today or now.date().isoformat()
     ident = import_id(brought, day)
@@ -1393,14 +1448,14 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
         if rc != 0:
             return Imported(ok=False, refusal=NOT_REFUSED,
                             detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
-        record = f"{import_record(ident)}{RECORD_FILE}"
+        record = f"{import_record(ident, namespace.dir_in(tmp))}{RECORD_FILE}"
         found = record_of(tmp, ident)
         if found is not None:
             return Imported(ok=True, existed=True, ref=record, record=found,
                             detail=import_said("already", language=language, origin=origin,
                                                id=ident))
         the_plan = plan(brought, root=tmp, requirements_dir=requirements_dir,
-                        first=first_number(tmp, requirements_dir, branches), ident=ident,
+                        first=first_number(tmp, requirements_dir, branches, floor), ident=ident,
                         origin=origin)
         if token and token != the_plan.token:
             return Imported(ok=False, refusal=NOT_WAITING, moved=True, plan=the_plan,
@@ -1462,15 +1517,20 @@ def _moved(the_plan: Plan, *, language: str | None = None) -> str:
 
 def _land_failed(done: Landed, *, language: str | None = None) -> str:
     """Why `land` wrote nothing to commit — a write tried and not made, never a decision: a
-    requirement it could not mark replaced, a link on the way, or a corpus it would have broken,
-    named."""
+    requirement it could not mark replaced, a link on the way, a corpus it would have broken,
+    named, or a requirement file it would change that is not UTF-8, in the decoder's words."""
     from beeverforge.product.voice import import_said
 
-    return import_said(done.failed, language=language,
-                       broken="; ".join(done.broken[:5]) or "—")
+    return import_said(done.failed, language=language, **_failure_values(done))
+
+
+def _failure_values(done: Landed) -> dict[str, str]:
+    """The details `land`'s failure sentences take, each "—" when that failure carries none."""
+    return {"broken": "; ".join(done.broken[:5]) or "—", "unread": done.unread or "—"}
 
 
 __all__ = [
+    "Agreed",
     "BESIDE",
     "CHANGE",
     "DECISION",

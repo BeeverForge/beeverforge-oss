@@ -18,6 +18,7 @@ import pytest
 
 from beeverforge.actions import catalog
 from beeverforge.product import confirm, voice
+from tests.no_0_7_workflow import HoldsNoFormerWorkflow
 from tests.test_accepting_what_the_code_already_does_files_nothing import (  # noqa: F401
     ADMIN,
     AUTHORED,
@@ -42,7 +43,7 @@ def worker(monkeypatch):
     """The breakdown as the worker returns it: one front landed, one refused — set per test."""
     rows: list[dict] = []
 
-    class _Engine:
+    class _Engine(HoldsNoFormerWorkflow):
         async def execute_workflow(self, name, inp, **_kw):
             return list(rows)
 
@@ -130,3 +131,37 @@ def test_the_conversation_keeps_its_emphasis_and_the_catalog_has_none():
     assert "virou 1 tarefa" in confirm.breakdown_outcome(
         [{"ok": True, "ref": "#40"}], number=5,
         project=type("P", (), {"language": "pt-BR"})())
+
+
+def test_the_acceptance_says_the_same_summary_as_the_conversation(request, monkeypatch, worker):
+    """REVIEW OF PR #867 (#487): the panel's rows are the worker's, and they carried no front, no
+    cause and no waiting mark — so the panel fell back to the old sentences while the conversation
+    said one summary. The rows here are the breakdown activity's own, over one front refused and
+    one filed waiting on it."""
+    from types import SimpleNamespace
+
+    from beeverforge.product import unfiled
+    from beeverforge.product.authoring import WriteResult
+    from beeverforge.runtime.temporal import activities
+    from beeverforge.runtime.temporal.io import ProductBreakdownInput
+
+    storage, history = "Store every delivered version", "Show the history of versions"
+    why = "the criterion cites a code the requirement does not name"
+    monkeypatch.setattr(activities, "ProjectRegistry",
+                        lambda: SimpleNamespace(get=lambda _n: SimpleNamespace(name="books")))
+    monkeypatch.setattr(unfiled, "record", lambda *_a, **_k: [])
+    monkeypatch.setattr(activities, "_product_break_down", lambda *_a, **_k: [
+        WriteResult(ok=False, detail=f"'{storage}' did not pass the automatic review: {why}.",
+                    front=storage, because=why),
+        WriteResult(ok=True, ref="books#41", front=history, waiting_on=storage, waiting_at=1)])
+    worker[:] = asyncio.run(activities.product_role_break_down(
+        ProductBreakdownInput(project="books", number=AUTHORED, actor=ADMIN)))
+    mod, _h, _t = _module(request.getfixturevalue("origin"), monkeypatch)
+    _through_the_catalog(mod, monkeypatch)
+
+    out = asyncio.run(catalog._product_accept(project="books", number=str(AUTHORED),
+                                              by=_panel_actor(), yes=True))
+
+    assert out.ok, out.message
+    assert (f"1 of 2 filed. Not filed: '{storage}', because {why}. "
+            f"Waiting on it: '{history}'.") in out.message, out.message

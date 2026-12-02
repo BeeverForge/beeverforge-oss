@@ -6,10 +6,13 @@ ACT = "beeverforge/runtime/temporal/activities.py"
 E2E = "tests/test_product_followup_e2e.py"
 
 MUTATIONS = [
+    # RE-PINNED (#490): the requirement's sentence is picked by `_named_as_filed`, which names a
+    # requirement since removed as it was filed
     ("the delivery announcement welds Portuguese again", FOLLOWUP,
      "    if (loop.context or {}).get(\"defect\"):\n"
      "        return _say(_DELIVERED_DEFECT, language).format(sig=sig)\n"
-     "    return _say(_DELIVERED_REQ, language).format(sig=sig, subject=loop.subject)",
+     "    return _named_as_filed(loop, corpus, language, _DELIVERED_FILED, _DELIVERED_REQ, "
+     "sig=sig)",
      '    if (loop.context or {}).get("defect"):\n'
      '        return f"{sig}o problema que foi reportado aqui está corrigido."\n'
      '    return f"{sig}o que foi pedido no requisito {loop.subject} está pronto."'),
@@ -48,9 +51,10 @@ MUTATIONS = [
     # (`events.deliver`, the event's and the sweep's catch-all alike), so its sentence moved there
     # re-pinned 2026-10-04: the announcement is the card door's (`lifecycle/loops.py::announce`,
     # #414), which a card's `Loops("deliver")` reaches
+    # RE-PINNED (#490): the announcement is handed the corpus on the next line
     ("…and to the delivery announcement", "beeverforge/lifecycle/loops.py",
-     "                text = (followup.delivered_text(loop, agent_name=agent, language=language)",
-     "                text = (followup.delivered_text(loop, agent_name=agent)",
+     "                text = (followup.delivered_text(loop, agent_name=agent, language=language,",
+     "                text = (followup.delivered_text(loop, agent_name=agent,",
      E2E),
 
     ("…and to the release question", ACT,

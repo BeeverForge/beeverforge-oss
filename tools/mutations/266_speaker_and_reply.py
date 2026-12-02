@@ -159,15 +159,16 @@ MUTATIONS = [
      "                                    **_scoped(module.record_decisions, thread, user))",
      "                                    )"),
     ("one answer closes the same decision asked of two people", MODULE,
-     '            live, {(DECISION, x.subject, x.about): "answered" for x in live})',
-     '            ledger, {(DECISION, x.subject, x.about): "answered" for x in live})'),
+     '            live, {(DECISION, x.subject, x.about): REPLIED for x in live})',
+     '            ledger, {(DECISION, x.subject, x.about): REPLIED for x in live})'),
     ("the same decision asked of a second person is folded into the first's", MODULE,
      "                   if x.kind == DECISION and (not scope or _scope_of(x) == scope)}",
      "                   if x.kind == DECISION}"),
     # RE-PINNED 2026-09-25 (#335): a private conversation is sealed by its owner
     ("whom a decision was asked of is kept by name", MODULE,
-     '    return {"asked_of": who, "asked_in": sealed(owner_of(conversation))}',
-     '    return {"asked_of": str(person), "asked_in": sealed(owner_of(conversation))}'),
+     # re-pinned 2026-11-26 (#718): the scope is built in `scope = {…}` and then given its session
+     '    scope = {"asked_of": who, "asked_in": sealed(owner_of(conversation))}',
+     '    scope = {"asked_of": str(person), "asked_in": sealed(owner_of(conversation))}'),
     ("a decision opened before this slice closes on a message anywhere", MODULE,
      "        return loop.about == room", "        return True"),
 

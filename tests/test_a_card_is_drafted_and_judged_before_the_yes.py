@@ -465,7 +465,7 @@ def test_the_confirmation_shows_the_whole_card_and_the_yes_writes_that_card(_ear
 
     asked = str(chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world))
 
-    staged = pc.find_waiting(KEY, KEY)[1]
+    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
     assert staged["kind"] == "ticket" and staged["title"] == GOOD["title"]
     assert staged["card"] in asked, "the person must read the body that will be written"
     assert staged["judged"]["average"] == 5.0
@@ -496,7 +496,7 @@ def test_an_admins_own_card_names_nobody_else_and_anybody_elses_names_the_admins
     own = str(chat_turn(project, text=GESTURE, user=ADMIN, thread=KEY, module=_World(GOOD)))
     theirs = str(chat_turn(project, text=GESTURE, user=OUTSIDER, thread=KEY, module=_World(GOOD)))
 
-    assert pc.find_waiting(KEY, KEY)[1]["kind"] == "ticket", "nothing was staged"
+    assert pc.find_waiting(KEY, KEY, project=_project())[1]["kind"] == "ticket", "nothing was staged"
     assert note not in own, f"an admin was told to ask the admins: {own}"
     assert note in theirs, f"the card names nobody who can file it: {theirs}"
 
@@ -506,7 +506,7 @@ def test_a_card_that_fails_twice_stages_nothing_and_asks(_earlier_turns):
 
     said = str(chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world))
 
-    assert pc.find_waiting(KEY, KEY)[1] is None
+    assert pc.find_waiting(KEY, KEY, project=_project())[1] is None
     assert card_needs(ask="Qual tela exatamente?", language="pt-BR") in said
     assert world.filed == []
 
@@ -517,7 +517,7 @@ def test_an_unjudged_card_is_shown_with_the_warning(_earlier_turns):
     said = str(chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world))
 
     assert "Não consegui revisar este cartão" in said
-    assert pc.find_waiting(KEY, KEY)[1]["judged"] == {"unjudged": True,
+    assert pc.find_waiting(KEY, KEY, project=_project())[1]["judged"] == {"unjudged": True,
                                                        "rubric": "product-card-quality@1.0.0"}
 
 
@@ -663,7 +663,7 @@ def test_the_answer_to_the_judges_question_goes_straight_to_one_redraft(_earlier
     world = _World(GOOD, GOOD, GOOD, judge=_blocked_then(_judge_says(5)))
 
     asked = str(chat_turn(_project(), text=GESTURE, user=ADMIN, thread=KEY, module=world))
-    assert "Em qual altura de tela" in asked and pc.find_waiting(KEY, KEY)[1] is None
+    assert "Em qual altura de tela" in asked and pc.find_waiting(KEY, KEY, project=_project())[1] is None
     assert world.answered == 1
 
     shown = str(chat_turn(_project(), text="acontece com 646 px de altura", user=ADMIN,
@@ -676,7 +676,7 @@ def test_the_answer_to_the_judges_question_goes_straight_to_one_redraft(_earlier
     assert len(world.script.prompts) == 3, "one redraft, not the loop from the start"
     assert "acontece com 646 px de altura" in world.script.prompts[-1]
     assert GOOD["title"] in world.script.prompts[-1], "the redraft keeps the previous draft"
-    staged = pc.find_waiting(KEY, KEY)[1]
+    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
     assert staged["kind"] == "ticket" and staged["card"] in shown
 
 
@@ -691,7 +691,7 @@ def test_an_answer_the_judge_still_blocks_shows_the_card_with_what_it_still_says
                           module=world))
 
     assert len(world.script.prompts) == 3, "asked once, answered once: ONE redraft, no second"
-    staged = pc.find_waiting(KEY, KEY)[1]
+    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
     assert staged["kind"] == "ticket" and staged["judged"]["disputed"] == ["name the screen size"]
     # THE PERSON'S WORDS, NOT THE REDRAFT'S (#677): a judge that gave none is told in the
     # language's own sentence; the findings stay on the record above
@@ -783,7 +783,7 @@ def test_a_defect_is_drafted_judged_and_shown_whole_and_the_yes_writes_that_card
     [kw] = world.composed
     assert kw["kind"] == "defect" and kw["request"] == REPORT
     assert "reported something the product does wrong" in world.script.prompts[0]
-    staged = pc.find_waiting(KEY, KEY)[1]
+    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
     assert staged["kind"] == "defect" and staged["title"] == GOOD["title"]
     assert staged["card"] in asked and "## O que está acontecendo" in staged["card"]
     assert REPORT not in staged["restated"], "the report is the source, never the restatement"
@@ -803,7 +803,7 @@ def test_a_defects_question_is_held_and_its_answer_stages_a_defect(_earlier_turn
     chat_turn(_project(), text="com 646 px de altura", user=ADMIN, thread=KEY, module=world)
 
     assert world.answered == 1
-    staged = pc.find_waiting(KEY, KEY)[1]
+    staged = pc.find_waiting(KEY, KEY, project=_project())[1]
     assert staged["kind"] == "defect" and staged["violates"] == 7
 
 

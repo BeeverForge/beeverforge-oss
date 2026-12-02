@@ -57,7 +57,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitpin
 from beeverforge.adapters.forge.registry import repo_of
 from beeverforge.adapters.tracker.base import TicketComment
 from beeverforge.runtime.temporal.vocabulary import MERGE_WAIT as _MERGE_WAIT
@@ -169,6 +169,10 @@ _NOT_RENDERED: dict[str, str] = {
     "can_address": "whether the panel shows the `address` button (#330). The tech-lead proposes "
                    "rows from their own `choose_when`, and `address` refuses by name where the "
                    "forge keeps no comments, so a proposal never reaches an agent on a guess",
+    "need": "a screen's one word for the ask (#783), read from `state`, `wedged` and `action`, "
+            "which are shown",
+    "options": "the buttons a screen draws (#783). The tech-lead proposes rows from their own "
+               "`choose_when`, as with `can_address`",
 }
 
 
@@ -1417,7 +1421,8 @@ def clone_repo(project) -> tuple[Path, bool]:
         # question with that ValueError would have traded a thin answer for no answer.
         url = clone_url_for(project, repo, token=token)
         subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", "--", url, str(tmp)]),
-                       check=True, capture_output=True, timeout=120)
+                       check=True, capture_output=True, timeout=120,
+                       env=gitcredential.forge_env(url))
         # SCRUB THE CREDENTIAL: the clone URL (with the token) is persisted in .git/config, and
         # the read-only chat agent CAN read that file — a prompt-injected question could exfiltrate
         # a live token into whatever channel asked. The checkout never pushes or fetches again, so

@@ -123,10 +123,10 @@ async def gather(client=None, *, want: tuple[str, ...] = FAST + SLOW,
     # `<harness> --version`. Measured 2026-10-18 with 19 projects at 30 ms each and a 10 ms
     # heartbeat on the same loop: called bare, the heartbeat waited 588 ms; through `to_thread`,
     # 11-15 ms. `_build` reads files on the state volume: cheap, but blocking all the same.
-    # Sequential, as before; no single flight and no bound here, so concurrent floor reads each
-    # pay the box read, in parallel threads.
+    # Sequential per project, but ONE READ FOR EVERY FLOOR READ ASKING TOGETHER AND BOUNDED (#85):
+    # see `_projects_cached`.
     if "projects" in want:
-        got.projects = await asyncio.to_thread(_projects)
+        got.projects, got.projects_timed_out = await _projects_cached()
     if "build" in want:
         got.build = await asyncio.to_thread(_build)
     if "budget" in want and got.budget is None:
@@ -398,6 +398,64 @@ def forget_budget() -> None:
 
     _budget_memo = None
     _budget_read.forget()
+
+
+_projects_read = _OneAtATime()
+
+#: HOW LONG A FLOOR READ WAITS FOR THE BOXES before reporting `projects` unread (#85).
+#:
+#: MEASURED, 2026-10-18/19 (the bench #85 records): one box read on 19 projects with a 0.1 s
+#: git stand-in took 16.4 s, so
+#: twenty seconds is the healthy read of a deployment that size plus a little; a forge that hangs
+#: is answered at twenty seconds instead of the repo cache's 300 s per call. It is the wait a PERSON
+#: is behind, not a limit on the read. A deployment with more projects or a slower forge raises it,
+#: read per call like `BEEVERFORGE_BUDGET_DEADLINE`, so no rebuild is needed.
+_PROJECTS_DEADLINE_S = 20.0
+
+
+def projects_deadline() -> float:
+    try:
+        wanted = float(os.environ.get("BEEVERFORGE_PROJECTS_DEADLINE", "")
+                       or _PROJECTS_DEADLINE_S)
+    except ValueError:
+        log.warning("BEEVERFORGE_PROJECTS_DEADLINE is not a number (%r) — using %gs",
+                    os.environ.get("BEEVERFORGE_PROJECTS_DEADLINE"), _PROJECTS_DEADLINE_S)
+        return _PROJECTS_DEADLINE_S
+    if wanted > 0:
+        return wanted
+    log.warning("BEEVERFORGE_PROJECTS_DEADLINE is not a positive number (%r) — using %gs",
+                wanted, _PROJECTS_DEADLINE_S)
+    return _PROJECTS_DEADLINE_S
+
+
+async def _projects_cached() -> tuple[list[dict] | None, bool]:
+    """`(projects, timed_out)` — the box read, once for every floor read asking together, bounded.
+
+    EVERY FLOOR READ PAID ITS OWN (#85): ten concurrent reads on 19 projects made 1520 git calls,
+    and one forge that hangs held the answer for the repo cache's own 300 s per call. The readers
+    now share one read (`_OneAtATime`, as `_budget_cached` does) and each waits at most
+    `projects_deadline()`; past it `projects` is None — unread, never `[]`, which would claim there
+    are no projects — and `timed_out` lets the ladder say why.
+
+    THE BOUND IS ON THE WAIT, NOT ON THE GIT. A cancelled `asyncio.to_thread` leaves its thread
+    running until the repo cache's own timeout, and `shared` shields the task from this wait, so
+    the next floor read joins the read still in flight instead of starting a second one. Nothing is
+    stored: an answer that lands after its readers gave up is discarded.
+    """
+    deadline = projects_deadline()   # read once: a bad value is warned about once per wait
+    try:
+        rows = await asyncio.wait_for(
+            _projects_read.shared(lambda flight: _read_projects()), deadline)
+    except TimeoutError:
+        log.warning("floor: the boxes were not read within %.1fs (BEEVERFORGE_PROJECTS_DEADLINE) — "
+                    "reporting the projects unread. The read itself is still running.", deadline)
+        return None, True
+    return copy.deepcopy(rows), False
+
+
+async def _read_projects() -> list[dict] | None:
+    """The blocking read, on a thread of its own, as the task every waiter shares."""
+    return await asyncio.to_thread(_projects)
 
 
 async def _engine(client):

@@ -148,7 +148,7 @@ def test_a_card_shown_while_disputed_carries_the_persons_words(_earlier_turns):
 
     assert f"A revisão automática ainda aponta: {told}" in shown, shown
     assert "name the screen size" not in shown, shown
-    assert pc.find_waiting(KEY, KEY)[1]["judged"]["disputed"] == ["name the screen size"], (
+    assert pc.find_waiting(KEY, KEY, project=_project())[1]["judged"]["disputed"] == ["name the screen size"], (
         "the record keeps what the judge found")
 
 

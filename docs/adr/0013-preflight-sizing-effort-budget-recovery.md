@@ -129,6 +129,14 @@ worktree it adds, and a sync keeps the served tree as it is while a marked workt
 for at most a day, logging `BEEVERFORGE_CACHE_HELD`. The decision stands; this is what a sync
 respects.
 
+**Amended (#92):** a product turn marks the worktrees of its views the same way, when it composes
+them, and takes the marks back when it ends, well or not. Each turn writes a marker of its own
+(`beeverforge-job.turn-<holder>`) beside the job's, so two turns over the same views each hold the
+tree until their own end, and a sync keeps it while any marker is live. A turn's marker lasts 30
+minutes when nothing removes it, twice the longest a product turn runs, so a source's refresh waits
+for the turns standing on it, and for half an hour at most behind a turn nobody released, never the
+day a job's marker lasts.
+
 ### D8 — A degraded gate must be LOUD (live lesson from #37)
 
 The gate is degrade-safe by design (D7-1) — any failure runs the ticket as before. But the

@@ -106,13 +106,15 @@ def _clean_stage(monkeypatch):
     monkeypatch.setattr(_staging, "_EXPIRED_TOMBSTONES", {})
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     yield
 
 
 def _turn(text: str, said: str, req: _Req | None = None) -> tuple[str, dict | None]:
     asked = chat_turn(_Project(), text=text, user=ADMIN, thread=KEY, channel=KEY,
                       module=_Role(said, req))
-    return str(asked or ""), pc.find_waiting(KEY, KEY)[1]
+    return str(asked or ""), pc.find_waiting(KEY, KEY, project=_Project())[1]
 
 
 # ── the run: the sentences that matched nothing now reach the act ──────────────────────────────

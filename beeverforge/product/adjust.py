@@ -128,7 +128,7 @@ def _count(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _missing(exc: BaseException) -> bool:
+def no_such_workflow(exc: BaseException) -> bool:
     """Whether the engine said "no such workflow" — no job ever ran for the card. Read from the
     text for `catalog._looks_missing`'s reason: the SDK raises one `RPCError` for both."""
     blob = f"{type(exc).__name__} {exc}".lower()
@@ -173,7 +173,7 @@ def _gate(project, card: str, *, last: bool) -> Gate:
 
         return from_a_thread(_run)
     except Exception as exc:  # noqa: BLE001 — a person's turn must never see a traceback
-        if _missing(exc):
+        if no_such_workflow(exc):
             # SAID, WITH WHAT WAS MATCHED (#668): this reading turns an engine error into "no job
             # ever ran", and a person is then told nothing waits on them
             log.info("BEEVERFORGE_ADJUST_GATE_NO_JOB project=%s card=#%s — the engine said %r, "
@@ -233,7 +233,7 @@ def _not_yet(project, card: str, *, instruction: str, by: str) -> str:
 
         return from_a_thread(_run)
     except Exception as exc:  # noqa: BLE001 — a person's yes must never see a traceback
-        if _missing(exc):
+        if no_such_workflow(exc):
             return NOT_WAITING
         log.error("BEEVERFORGE_NOT_YET_NOT_DELIVERED project=%s card=#%s by=%s (%s) — a person "
                   "sent a merged change back and the job was not told", name, card, by,
@@ -277,7 +277,7 @@ def answer_gate(project, card: str, *, answer: str, instruction: str = "", by: s
 
         return from_a_thread(_run)
     except Exception as exc:  # noqa: BLE001 — a person's yes must never see a traceback
-        if _missing(exc):
+        if no_such_workflow(exc):
             return NOT_WAITING
         log.error("BEEVERFORGE_ADJUST_NOT_DELIVERED project=%s card=#%s answer=%s by=%s (%s) — a "
                   "person answered the merge gate and the job was not told", name, card, said, by,

@@ -29,7 +29,8 @@ MUTATIONS = [
      # RE-PINNED 2026-10-11 (#562): the board row names the product owner's read beside the floor
      "| GET | `/api/board/{project}` | floor;", "| GET | `/api/board/{project}` | product;"),
     ("the gate's area moves and the contract is not told", APP,
-     '_UNSCOPED_ROUTES = ("/api/whoami",)', "_UNSCOPED_ROUTES = ()"),
+     # re-pinned for #783: the vocabulary is every credential's too
+     '_UNSCOPED_ROUTES = ("/api/whoami", VOCABULARY_PATH)', "_UNSCOPED_ROUTES = ()"),
 
     # 2. the page
     ("the default front end calls an address the contract does not list", PAGE,

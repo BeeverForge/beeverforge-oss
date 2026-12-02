@@ -65,6 +65,7 @@ through here too, for that reason.
 from __future__ import annotations
 
 import logging
+import re
 import threading
 import uuid
 from dataclasses import dataclass
@@ -73,7 +74,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from beeverforge.contracts.refs import canonical_ref, ref_label
+from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref, ref_label
 from beeverforge.product import progress as _progress
 from beeverforge.product.confirm import _is_requester, receipt
 from beeverforge.product.confirm import confirm as confirm_staged
@@ -734,15 +735,16 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
                 # delivered, staged for their yes — never a request to say it all again
                 staged = _a_defect_for_what_did_not_work(
                     project, loop, text=text, user=user, thread=thread, channel=channel,
-                    agent=agent, lang=lang)
+                    lang=lang, module=module)
                 if staged is not None:
                     return Settled(staged, waiting)
             say = accepted_text if verdict == "worked" else rejected_text
             # `ambiguous` NAMES what was settled when more than one delivery was waiting. The
             # comment here used to promise exactly that and the code never did it — a silent
             # choice quietly marked the wrong delivery accepted.
-            return Settled(say(loop, agent_name=agent, ambiguous=ambiguous, language=lang),
-                           waiting)
+            # …AS IT WAS FILED when its requirement is gone (#490): its number may be another's
+            return Settled(say(loop, agent_name=agent, ambiguous=ambiguous, language=lang,
+                               corpus=_named_against(module, ambiguous)), waiting)
 
     # A LATE CONFIRMATION OF AN EXPIRED PROPOSAL HEARS SO. Without this, the "sim" of somebody who
     # stepped away past the TTL found nothing staged and fell through to the conversational model —
@@ -761,7 +763,7 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
 
 
 def _a_defect_for_what_did_not_work(project, loop, *, text: str, user: str, thread: str,
-                                    channel: str, agent: str, lang) -> Reply | str | None:
+                                    channel: str, lang, module=None) -> Reply | str | None:
     """A "did not work" about a delivery, staged as the defect it is — linked to the cards the
     delivery was about, with what the person said, for their yes (#448 slice 5). None when the
     acceptance names no card — one asked before it carried them — and the reply is as it was.
@@ -792,9 +794,8 @@ def _a_defect_for_what_did_not_work(project, loop, *, text: str, user: str, thre
     if not cards or not said:
         return None
     title = str(ctx.get("title") or "") if ctx.get("ticket") else ""
-    owed = str(loop.subject or "")
-    violates = (int(owed) if owed.isdigit() and not ctx.get("defect") and not ctx.get("ticket")
-                else None)
+    violates = _violated_promise(loop, module)
+    agent = getattr(getattr(project, "product", None), "agent_name", "") or ""
     theirs = bool(ctx.get("requester")) and sealed(user) == str(ctx.get("requester"))
     key = key_for(thread, user)
     replaced = remember(key, {"kind": "defect",
@@ -812,6 +813,47 @@ def _a_defect_for_what_did_not_work(project, loop, *, text: str, user: str, thre
         if admins:
             ask += admins_must_confirm(admins, "record", language=lang)
     return offer(project, key, replaced + ask)
+
+
+def _violated_promise(loop, module) -> int | None:
+    """The requirement a delivery's defect breaks: the number a requirement's delivery was owed
+    against — None for a defect's or a card's delivery, and for a requirement since removed, whose
+    number may be another text's now (#490): the defect then links the cards it delivered."""
+    from beeverforge.product.followup import a_requirements_loop
+
+    violates = int(loop.subject) if a_requirements_loop(loop) else None
+    if violates is not None and _filed_from_a_removed_requirement(loop, module):
+        violates = None  # another text carries its number now (#490): the cards are linked
+    return violates
+
+
+def _filed_from_a_removed_requirement(loop, module) -> bool:
+    """Whether the requirement `loop` was filed from is gone from the corpus — its number may be
+    another text's now (#490, `followup.gone_from`). False when the corpus cannot be read: the
+    defect then cites the number as it always did."""
+    from beeverforge.product.followup import gone_from
+
+    corpus = _the_corpus(module)
+    return corpus is not None and gone_from(loop, corpus)
+
+
+def _named_against(module, ambiguous: bool):
+    """The corpus a settled delivery is named against — only when it is named at all (`ambiguous`,
+    `followup._which`): one delivery waiting is not named, and its reply reads no corpus."""
+    return _the_corpus(module) if ambiguous else None
+
+
+def _the_corpus(module):
+    """The module's corpus, or None when it cannot be read — what a delivery's requirement is
+    resolved against (#490). Never raises: a reply is said whatever the corpus says, as before."""
+    try:
+        ctx = module.context() if module is not None else None
+    except Exception as exc:  # the reply goes out whatever the corpus says
+        log.info("could not read the corpus to resolve the delivery's requirement (%s)", exc)
+        return None
+    if ctx is None or not getattr(ctx, "available", False):
+        return None
+    return ctx.corpus
 
 
 # ── stage 2: intents — an explicit ASK for one of the things this role does on its own ──────────
@@ -951,6 +993,62 @@ def _looking_at(ex: Exchange, module) -> dict:
     return {"context": state} if takes else {}
 
 
+def _could_not(project, error: str, *, step: str, language: str | None) -> str:
+    """The role's own model call failed (#437): the harness crashed, refused the model, or is not
+    logged in. By this point the requirements were READ, so `voice.unavailable` ("I can't see the
+    requirements… I've flagged it to the team") would be false twice over, and it was: the cause
+    was dropped, nothing was logged, and no impediment was filed.
+
+    So the cause is logged, an impediment is opened for it (once per cause: `impediment.report`
+    files one, under a lock, and asks the board again on every later occurrence), and the person is
+    told a sentence that names no requirement and promises an alert only when one is open on the
+    board. Any failure of the role reaches here, whatever the harness printed.
+
+    ONE FAILED TURN IS ENOUGH TO FILE, and the next answered turn closes it: the corpus and mount
+    seams (`module._tell_the_factory`) behave the same way, so a harness that fails once and then
+    answers leaves one ticket opened and closed, with the cause and the evidence on it. Waiting for
+    a second failure would leave the first person told nothing reached the team."""
+    from beeverforge.ops import impediment
+    from beeverforge.product import voice
+    from beeverforge.product.model import scrub_credentials
+
+    cause = impediment.PRODUCT_CANNOT_ANSWER
+    # SCRUBBED, THEN CUT (#437's review): the harness's own text can echo the prompt, a path or a
+    # credential, and this goes to the log AND to a ticket on the factory board, which may be a
+    # tracker other people read. Truncation is not redaction (`util/causes.scrubbed`).
+    detail = scrub_credentials((error or "").strip())[:400] or "no cause declared"
+    log.warning("BEEVERFORGE_PRODUCT_CANNOT_ANSWER project=%s step=%s — the product role's model "
+                "call failed: %s", getattr(project, "name", "?"), step, detail)
+    # RECHECKED: the person is about to be told the team knows, so the board is asked again rather
+    # than this process's memory, which a person closing the ticket would have made a lie
+    ref = impediment.report(project, cause, f"{step}: {detail}", recheck=True)
+    alerted = bool(ref)
+    said = voice.cannot_draft if step == "draft" else voice.cannot_answer
+    return said(alerted=alerted, language=language)
+
+
+def _answered_again(project) -> None:
+    """The role answered, so an impediment opened for its model call closes (#437), the way the
+    corpus seam closes its own: by observation. Free on the ordinary path (`impediment.resolved`
+    skips a cause it already saw working)."""
+    from beeverforge.ops import impediment
+
+    impediment.resolved(project, impediment.PRODUCT_CANNOT_ANSWER,
+                        evidence="the product role answered a turn")
+
+
+def _not_the_platform(turns: list) -> list:
+    """The conversation without the platform's own sentences (#437): a crash reply, an
+    unavailable, a could-not-answer. They are the platform's, not the role's, and a model that
+    reads them as its own earlier answers explains them, falsely ("I said I couldn't see anything,
+    but I hadn't actually tried to look"). The person's lines stay, so an unanswered question
+    still reads as asked."""
+    from beeverforge.product import voice
+
+    return [t for t in turns
+            if not (getattr(t, "role", "") == "agent" and voice.own_voice_kind(t.text))]
+
+
 def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list]:
     """This conversation as the role reads it — the rendered block and the turns it came from.
 
@@ -962,9 +1060,12 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
     project = ex.project
     agent_name = getattr(getattr(project, "product", None), "agent_name", "")
     # the CURRENT message is excluded by the ts it was recorded under: it is already the
-    # "## Question" of this prompt, and history is strictly what came before it
-    before = [t for t in transcript.recent(project, thread=ex.thread, channel=ex.channel)
-              if not (arrival_ts and t.ts == arrival_ts)]
+    # "## Question" of this prompt, and history is strictly what came before it. Excluded BEFORE
+    # the budget (#713): after it, the arrival took the newest slot and the role's long reply was
+    # dropped — and what the budget still leaves out is named in the block (ADR-0056)
+    window = transcript.recent_window(project, thread=ex.thread, channel=ex.channel,
+                                      excluding=arrival_ts)
+    before = _not_the_platform(window.turns)
     # WHEN EACH LINE WAS SAID, AND WHEN THIS TURN IS (`product/clock.py`): without them five days
     # of silence read as one sitting, and the role said "ontem" about last week
     zone, _zone_name = clock.zone_of(project)
@@ -977,8 +1078,42 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
         heading=engine_said("conversation", language=ex.lang),
         you=engine_said("you", language=ex.lang),
         somebody=engine_said("somebody", language=ex.lang),
-        stamp=lambda ts: clock.stamp(ts, zone))
+        stamp=lambda ts: clock.stamp(ts, zone),
+        left_out=(window.left_out_turns, window.left_out_chars))
     return said, before
+
+
+def _hand_the_plan(project, thread: str, module) -> None:
+    """The plan the role laid out in this conversation, rendered, told to the module before its
+    answer (#485) — "" for none, and "" when the store can't be read, so a module never keeps
+    an earlier turn's block; a module without the verb is answered as it always was."""
+    hand = getattr(module, "hand_the_plan", None)
+    if not callable(hand):
+        return
+    from beeverforge.product import plans
+
+    try:
+        block = plans.block(plans.current(project, thread))
+    except Exception:  # the plan is bookkeeping; the reply is the act
+        log.info("[%s] could not read the conversation's plan", getattr(project, "name", "?"),
+                 exc_info=True)
+        block = ""
+    hand(block)
+
+
+def _record_the_plan(project, thread: str, user: str, answer) -> None:
+    """The plan the role laid out in this reply, recorded for its conversation (#485) — never at
+    the reply's cost."""
+    laid_out = getattr(answer, "plan", None)
+    if not laid_out:
+        return
+    from beeverforge.product import plans
+
+    try:
+        plans.record(project, thread, list(laid_out), by=user)
+    except Exception:  # the plan is bookkeeping; the reply is the act
+        log.warning("[%s] could not record the plan the role laid out",
+                    getattr(project, "name", "?"), exc_info=True)
 
 
 def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
@@ -1042,6 +1177,7 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
     answering_in = getattr(module, "answering_in", None)
     if callable(answering_in):
         answering_in(thread)
+    _hand_the_plan(project, thread, module)
     ex.progress("answering")
     answer = module.answer(text, conversation=said,
                            pending=_proposal_summary(waiting) if waiting else "",
@@ -1055,11 +1191,14 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
                            **_looking_at(ex, module),
                            **({"intake": intake} if intake and _accepts_intake(module) else {}))
     if not answer.ok:
-        return unavailable(language=lang)
+        return _could_not(project, getattr(answer, "error", ""), step="answer", language=lang)
+    _answered_again(project)
     try:
         _case.note_turn(project, thread, user, text, answer, message_id=ex.message.id)
     except Exception:  # noqa: BLE001 — the case is bookkeeping; the reply is the act
         log.info("[%s] could not note the intake turn", project.name, exc_info=True)
+
+    _record_the_plan(project, thread, user, answer)
 
     # WHAT SHE ASKED A HUMAN FOR BECOMES A TRACKED LOOP. The product owner's second real
     # conversation ended with three decisions requested and NOTHING recorded: loops were only ever
@@ -1298,6 +1437,8 @@ def gestures(ex: Exchange, answer) -> Reply | str | None:
         # and this one dropped it: she answered the question and the reply was replaced by a bare
         # queue. The gesture was recognised BY reading the message; throwing away the reading is
         # the one thing that makes the marker path worse than the pattern it exists to rescue.
+        # A sentence naming cards OTHER than the staged ones is dropped in `_queue_reply` (#475):
+        # "only card #1" beside a button that queues #1-#3 is a yes to something unread.
         proposed = _run_intent(project, "queue",
                                {"preamble": f"{answer.text}\n\n" if answer.text else ""},
                                module=module, lang=lang, user=user,
@@ -1606,7 +1747,7 @@ def staging(ex: Exchange, answer) -> Reply | str | None:
         user = ex.user
         offered = offer_draft(ex.project, request=ex.text, user=user, thread=ex.thread,
                               key=ex.key, module=ex.module, on_it=ex.on_it, channel=ex.channel,
-                              seen=ex.seen,
+                              seen=ex.seen, plan_item=getattr(answer, "plan_item", None),
                               preamble=f"{answer.text}\n\n" if answer.text else "",
                               asked_by=user or "", source=ex.source or "",
                               conversation=ex.conversation, reply=answer.text or "",
@@ -1671,7 +1812,7 @@ def offer(project, key: str, text: str) -> Reply | str:
     transport renders them its own way (ADR-0038 D2) — `channel.deliver` with buttons where the
     chat surface has them, the panel with its own, anything else as the sentence, which always
     asks in words."""
-    entry = pending_for(key)
+    entry = pending_for(key, project=project)
     if entry is None:
         return text
     from beeverforge.product.voice import confirm_labels, or_just_reply
@@ -1684,7 +1825,7 @@ def offer(project, key: str, text: str) -> Reply | str:
 
 
 def offer_draft(project, *, request: str, user: str, thread: str, module,
-                asked_by: str = "", date: str = "", source: str = "", on_it=None,
+                asked_by: str = "", plan_item: int | None = None, source: str = "", on_it=None,
                 preamble: str = "", channel: str = "",
                 seen: int | None = None, key: str = "", conversation: str = "",
                 reply: str = "", replacing: str = "") -> Reply | str | None:
@@ -1705,7 +1846,12 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
     conversation as the role read it, the role's reply that proposed the draft, and the draft it
     replaces — still waiting for the person's yes, or just taken off the table by their "no". The
     request alone is the conversation's last message, and an adjustment drafted from it alone
-    drops everything the adjustment did not repeat."""
+    drops everything the adjustment did not repeat.
+
+    `plan_item` is the position of the item of the conversation's plan the role said this draft
+    writes (#485): the staged draft keeps that item's id — never its position, which a restated
+    plan renumbers — and only while the item is still to write, so its yes marks it written."""
+    linked = _plan_link(project, thread, plan_item)
     thread = key or thread
     lang = getattr(project, "language", None)
     if on_it:
@@ -1713,6 +1859,13 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
     _progress.stage("drafting")    # a model call of its own, after the answer's (#395)
     answer = module.draft(request, asked_by=asked_by or user, **_drafted_from(
         module.draft, conversation=conversation, reply=reply, replacing=replacing))
+    if not answer.ok and getattr(answer, "harness_failed", False):
+        # THE DRAFT'S MODEL CALL FAILED (#437), which is not "there was nothing to draft": the
+        # answer before it may have promised one. Said after that answer, and reported. A draft
+        # that came back and was refused (no testable outcome, an unreadable shape) is not this:
+        # the model ran, and the conversation goes on as it always did.
+        return preamble + _could_not(project, getattr(answer, "error", ""), step="draft",
+                                     language=lang)
     if not answer.ok or answer.draft is None:
         return None  # nothing to confirm; the conversation continues
 
@@ -1729,11 +1882,11 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
         log.info("BEEVERFORGE_PRODUCT_DRAFT_ASKS_FIRST project=%s questions=%d",
                  getattr(project, "name", "?"), len(first))
         return preamble + asked_first(questions=_not_yet_asked(first, preamble), language=lang)
-    replaced = remember(thread, {"answer": answer, "asked_by": asked_by or user, "date": date,
+    replaced = remember(thread, {"answer": answer, "asked_by": asked_by or user, "date": "",
                                  "source": source, "kind": "draft", "channel": channel,
                                  "seq": seen,
-                                 "number": _next_number(module)}, lang=lang, project=project,
-                        person=user)
+                                 "number": _next_number(module), **linked}, lang=lang,
+                        project=project, person=user)
     # THE REASONING GOES ABOVE THE BUTTONS, IN THE SAME MESSAGE. Returned separately it was posted
     # separately — and after the block it justifies, so the person read "confirm this?" before the
     # argument for it. Worse, concatenating an already-posted proposal into an f-string produced a
@@ -1746,6 +1899,30 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
         title=draft.title, must_be_true=draft.must_be_true,
         conflicts=[(c.kind, _conflict_line(c, lang)) for c in draft.conflicts], language=lang)
         + still_open(questions=list(draft.questions or []), language=lang))
+
+
+def _plan_link(project, conversation: str, position: int | None) -> dict:
+    """What links a staged draft to item `position` of the conversation's plan (#485) — `{}` for
+    no item, or one that is not still to write: never linked by guess, the item then stays next.
+
+    THE LINK IS THE ITEM'S ID, NOT ITS POSITION. The role may restate its plan before the person's
+    yes, and an item inserted ahead of the drafted one renumbers it: a position would then mark
+    the inserted item written, and the drafted one would be drafted again."""
+    if position is None:
+        return {}
+    from beeverforge.product import plans
+
+    try:
+        open_item = plans.to_write_at(plans.current(project, conversation), position)
+    except Exception:  # the plan is bookkeeping; the draft is the act
+        log.info("could not read the plan the draft names", exc_info=True)
+        return {}
+    if open_item is None:
+        log.info("BEEVERFORGE_PRODUCT_PLAN_ITEM_NOT_LINKED project=%s item=%s — not an item of "
+                 "this conversation's plan still to write", getattr(project, "name", "?"),
+                 position)
+        return {}
+    return {"plan_item": open_item.id, "plan_conversation": conversation}
 
 
 def _conflict_line(conflict, lang=None) -> str:
@@ -1837,13 +2014,22 @@ def _admin_mentions(project) -> str:
 
 
 def _next_number(module) -> int:
-    from beeverforge.product.authoring import next_number
-
+    """The number the next requirement will carry — counting every RETIRED one (#490) through the
+    module's one gathering; a module without it (a double) is read from its corpus, as before."""
     try:
-        return next_number(module.context().corpus)
+        return _the_next_number(module)
     except Exception as exc:  # noqa: BLE001 — a number is cosmetic in a chat message
         log.info("could not work out the next requirement number (%s) — showing none", exc)
         return 0
+
+
+def _the_next_number(module) -> int:
+    from beeverforge.product.authoring import next_number
+
+    gathered = getattr(module, "next_requirement_number", None)
+    if callable(gathered):
+        return gathered()
+    return next_number(module.context().corpus)
 
 
 def _run_intent(project, intent: str, captures: dict, *, module, lang: str | None,
@@ -2316,6 +2502,39 @@ def _align_refusal(project, corpus, req, *, number: str, requirement: int, lang)
     return _not_a_promise(requirement, req, language=lang)
 
 
+def _cards_a_sentence_names(text: str) -> set[str]:
+    """The cards a role sentence names, each in its one spelling, key refs upper-cased (#475).
+
+    A NUMBER COUNTS ONLY WRITTEN WITH `#`: "os 3 cards prontos" counts cards, it names none.
+    Jira keys and `owner/repo#N` count as `REF_AS_WRITTEN` writes them."""
+    named = set()
+    for match in re.findall(REF_AS_WRITTEN, str(text or "")):
+        if match.isdigit():
+            continue
+        named.add(canonical_ref(match).upper())
+    return named
+
+
+def _staged_numbers(proposal) -> list[str]:
+    """The numbers a queue proposal stages — the ONE list both staged and shown (#475)."""
+    return [i.ticket for i in getattr(proposal, "items", None) or []]
+
+
+def _preamble_beside(preamble: str, numbers: list[str], *, project=None) -> str:
+    """`preamble`, or "" when it names cards other than the staged `numbers` (#475).
+
+    A person approves what they read and the staged act is what runs (ADR-0029), so a sentence
+    naming a subset, a superset or other cards never reaches them beside the confirmation. The
+    sentence is dropped, never parsed into a narrower act (ADR-0028)."""
+    named = _cards_a_sentence_names(preamble)
+    staged = {canonical_ref(n).upper() for n in numbers}
+    if not named or named == staged:
+        return preamble
+    log.info("[%s] the role's sentence named %s beside a staged queue of %s — dropped",
+             getattr(project, "name", "?"), sorted(named), sorted(staged))
+    return ""
+
+
 def _queue_reply(project, module, name: str, thread: str, *,
                  channel: str = "", preamble: str = "", user: str = "") -> Reply | str | None:
     """Propose what to start next, and stage it for one yes.
@@ -2323,7 +2542,11 @@ def _queue_reply(project, module, name: str, thread: str, *,
     The proposal is the argument; the yes is the decision. Staged like a draft because it is the
     same kind of commitment: approving a specific ordered list, not a direction. Staged for `user`
     (#266 slice 4): the yes that spends money is the one who asked for the start's, like every
-    other."""
+    other.
+
+    WHAT IS STAGED IS WHAT IS NAMED (#475): the list the person reads is read from the staged
+    numbers, and the role's own sentence travels in front only when it names no card or exactly
+    the staged ones — "only card #1" beside a button that queues #1, #2 and #3 is dropped."""
     from beeverforge.product.voice import queue_proposal
 
     lang = getattr(project, "language", None)
@@ -2341,11 +2564,13 @@ def _queue_reply(project, module, name: str, thread: str, *,
         log.info("could not read ticket titles (%s) — the message will carry numbers only", exc)
         titles = {}
 
-    text = queue_proposal(state, proposal, titles=titles, language=lang, agent_name=name)
-    if proposal and proposal.items:
-        replaced = remember(thread, {"kind": "queue", "channel": channel,
-                                     "numbers": [i.ticket for i in proposal.items]},
+    numbers = _staged_numbers(proposal)
+    text = queue_proposal(state, proposal, titles=titles, language=lang, agent_name=name,
+                          numbers=numbers)
+    if numbers:
+        replaced = remember(thread, {"kind": "queue", "channel": channel, "numbers": numbers},
                             lang=lang, project=project, person=user)
+        preamble = _preamble_beside(preamble, numbers, project=project)
         # THE PREAMBLE GOES INSIDE, never around the return: an offered proposal interpolated
         # into an f-string turned into a plain `str`, and it went out twice. Same reason
         # `offer_draft` takes its preamble as an argument.

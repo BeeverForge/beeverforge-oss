@@ -9,7 +9,7 @@ The claims, each a row:
      and the product page to their own page, and a board credential at `/product/<project>` to a
      refusal — and the administrator's `null` scopes reach both;
   2. the product owner's board is read only: no clock, no floor read, no new card, nothing dragged,
-     a card opened on their own page, a step back through the boot again — with the way out and,
+     a card opened in place (#482), a step back through the boot again — with the way out and,
      after a reload from another tab's sign-in, the reason;
   3. the refusal names the board it may open, and only to a credential that may open it; the
      product owner's Board tab links to it;
@@ -60,9 +60,9 @@ MUTATIONS = [
      '</div>${movedNotice("the board, read only")}`', "</div>`"),
     ("the notice says the product page wherever it landed", PAGE,
      '${esc(landed||"the product page")}', "the product page"),
-    ("a card on the read-only board opens the board again", PAGE,
-     "      const open=()=>{location.href=`/p/${encodeURIComponent(_bd.project)}/card/",
-     "      const open=()=>{location.href=`/p/${encodeURIComponent(_bd.project)}/board/"),
+    # RETIRED 2026-12-01 (#482): a card on the read-only board no longer goes to the product
+    # owner's page — it opens in place, in the board's own drawer. The claim moved to
+    # `482_a_parked_card_reaches_the_product_page.py` (B1).
 
     # 3. the refusal and the link
     ("the refusal leaves the floor's banner waiting for a read never made", PAGE,

@@ -65,7 +65,7 @@ from tests.test_a_person_is_invited_not_signed_up import (
     invite_and_register,
     local,  # noqa: F401 — the fixture
 )
-from tests.the_tree_read_once import could_say, parsed
+from tests.the_tree_read_once import could_say, parsed, per_module
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG_PY = ROOT / "beeverforge" / "actions" / "catalog.py"
@@ -153,7 +153,7 @@ def _could_define(text: str, said: re.Pattern[str]) -> bool:
         not unicodedata.is_normalized("NFKC", text) and could_say(text, said))
 
 
-@functools.cache
+@per_module
 def _nodes(node: ast.AST) -> tuple[ast.AST, ...]:
     """`ast.walk(node)`, in its order, walked once per process: the trees are shared and never
     changed (`the_tree_read_once`). Breadth first over each node's fields in their order, as
@@ -169,7 +169,7 @@ def _nodes(node: ast.AST) -> tuple[ast.AST, ...]:
     return tuple(out)
 
 
-@functools.cache
+@per_module
 def _read_nodes(fn: ast.AST) -> tuple[ast.AST, ...]:
     """The nodes of `fn` the walk reads, in `ast.walk`'s order: a name, an attribute and a call —
     the only nodes `_written` and `_entered` give anything for."""
@@ -186,7 +186,7 @@ def _module_file(dotted: str) -> Path | None:
     return None
 
 
-@functools.cache
+@per_module
 def _from_the_package(node: ast.AST) -> dict[str, str]:
     """What `node` imports from the package: local name → dotted path, a module's (`from
     beeverforge.product import before_code`, `import beeverforge.product.onboard as onboard`,
@@ -236,7 +236,7 @@ class _Read(typing.NamedTuple):
     imports: dict[str, str]        # what it imports from the package, anywhere in it
 
 
-@functools.cache
+@per_module
 def _module(path: Path) -> _Read:
     tree = parsed(path)
     functions = {n.name: n for n in tree.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
@@ -415,13 +415,13 @@ def _bound(node: ast.AST):
             yield target.id, node.iter, True
 
 
-@functools.cache
+@per_module
 def _binds(fn: ast.AST) -> tuple[tuple[str, ast.AST, bool], ...]:
     """What every node of `fn` binds (`_bound`), in `ast.walk`'s order, read once per process."""
     return tuple(bound for n in _nodes(fn) if isinstance(n, _BINDERS) for bound in _bound(n))
 
 
-@functools.cache
+@per_module
 def _stored(fn: ast.AST) -> frozenset[str]:
     """The names `fn` stores to anywhere in it, read once per process."""
     return frozenset(n.id for n in _nodes(fn)
@@ -702,6 +702,7 @@ def _catalog_writes() -> dict[str, set[str]]:
     return {name: set(_reached(*_home(spec.run))[0]) for name, spec in catalog.CATALOG.items()}
 
 
+@pytest.mark.whole_tree
 def test_what_writes_the_installation_is_read_off_the_modules_that_write_it():
     """The rule below is only as good as this reading, so it is checked to see something: the
     registry's adding and removing, a person's invitation and withdrawal, the poller's hold."""
@@ -725,6 +726,7 @@ def test_what_writes_the_installation_is_read_off_the_modules_that_write_it():
     assert len(held) == 2 and all(h["enable"] is catalog.CATALOG["enable"] for h in held), held
 
 
+@pytest.mark.whole_tree
 def test_the_cached_reading_reads_exactly_what_the_plain_walk_reads():
     """The reading is held once per function per process (`_reached`), and that cache must read
     what the plain walk reads, row by row and command by command: the writers a row's runner
@@ -773,6 +775,7 @@ def d():
 '''
 
 
+@pytest.mark.whole_tree
 def test_the_cached_reading_is_the_plain_walk_round_every_cycle(monkeypatch):
     """The package's own graph may hold no cycle a wrong cache trips over, so the cache is held to
     the plain walk on one that does: read from each function in every order — so a later reading
@@ -805,6 +808,7 @@ def test_the_cached_reading_is_the_plain_walk_round_every_cycle(monkeypatch):
     assert not differ, "the cached reading and the plain walk disagree:\n" + "\n".join(differ[:5])
 
 
+@pytest.mark.whole_tree
 def test_what_the_reading_reads_once_is_what_a_full_walk_reads():
     """The tables the walk reads through are each read once per process, and each more narrowly
     than a full walk of the tree: a function's nodes off its fields (`_nodes`), its imports off
@@ -835,6 +839,7 @@ def test_what_the_reading_reads_once_is_what_a_full_walk_reads():
 
 # ── 1. a row that writes the installation says so, and only such a row ─────────────────────────
 
+@pytest.mark.whole_tree
 def test_a_row_that_writes_the_installation_is_declared_an_installation_row():
     writes = {name: what for name, what in _catalog_writes().items() if what}
     declared = {name for name, spec in catalog.CATALOG.items() if spec.installation}
@@ -1219,6 +1224,21 @@ def test_any_credential_that_closes_the_door_lets_the_last_person_go(local, monk
     assert _revoke("ana@acme.example").ok
 
 
+def test_a_login_withheld_under_its_0_7_name_lets_the_last_person_go(request, monkeypatch):
+    """A login this process withheld under its 0.7 name keeps the panel closed (#739), so the
+    revocation reads the door as the panel does: closed, and the last person may go."""
+    from beeverforge import former_names
+    from beeverforge.identity.local import LocalIdentity
+
+    for var in CLOSING_ENVS:
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setattr(former_names, "_WITHHELD", {"OPENFACTORY_PANEL_TOKEN"})
+    invite_and_register(request.getfixturevalue("local"))
+
+    assert _revoke("ana@acme.example").ok
+    assert not LocalIdentity().open_to_everyone(), "the panel opened after all"
+
+
 def test_the_shell_revokes_through_the_row(local, a_closed_door):  # noqa: F811
     from beeverforge.cli import app
 
@@ -1330,6 +1350,7 @@ def one_project(tmp_path, monkeypatch):
     return path
 
 
+@pytest.mark.whole_tree
 @pytest.mark.parametrize("name", TAKES_A_PROJECT)
 def test_every_installation_row_that_takes_a_project_refuses_one_nobody_registered(
         name, one_project):
@@ -1948,10 +1969,12 @@ OVER_IT = {"project_add": _add_elsewhere, "project_init": _init_elsewhere,
            "product_start": _start_before_its_code}
 
 
+@pytest.mark.whole_tree
 def test_every_row_that_registers_is_asked_to_write_over_a_project():
     assert sorted(OVER_IT) == REGISTERS, (REGISTERS, sorted(OVER_IT))
 
 
+@pytest.mark.whole_tree
 @pytest.mark.parametrize("name", REGISTERS)
 def test_a_row_that_registers_never_writes_over_what_is_registered(name, a_machine):
     """Whatever the request says, a project that is registered keeps its address, its axes and its
@@ -2534,6 +2557,7 @@ def test_the_walk_reaches_every_command_the_app_registers_and_reads_each_body():
     assert not unread, f"commands whose body the walk cannot read: {unread}"
 
 
+@pytest.mark.whole_tree
 def test_no_command_writes_the_installation_but_through_a_row():
     """A command that changes the installation is a mapping onto a row: what it writes, it writes
     through `perform`, which asks who is acting and logs it. Every command is walked into the
@@ -2559,6 +2583,7 @@ def test_no_command_writes_the_installation_but_through_a_row():
     assert not said, "\n".join(said)
 
 
+@pytest.mark.whole_tree
 def test_every_installation_row_is_the_mapping_of_a_command():
     """THE POSITIVE TWIN, and #741's other half: the shell's verbs are mappings over the
     installation's rows. Each installation row is handed to `perform`, by name, from a command the

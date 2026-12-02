@@ -1,4 +1,4 @@
-# Bringing up an BeeverForge
+# Bringing up BeeverForge Community
 
 You have cloned the repository (or installed the package) and you have a codebase you want the
 factory to work on. This document is that first session, in order — and a map of what becomes
@@ -172,7 +172,7 @@ The whole stack runs locally — Postgres, the durable engine, the worker and th
 box image.
 
 ```bash
-docker compose --env-file .env.compose up -d --build
+docker compose --env-file .env.compose --profile build up -d --build
 ```
 
 > **`--env-file .env.compose`, never `.env`, and it is not a style preference.** Docker Compose
@@ -192,8 +192,10 @@ and every job died on "image not found", one layer away from its cause).
 > is one line:
 >
 > ```bash
-> git pull && docker compose --env-file .env.compose up -d --build
+> git pull && docker compose --env-file .env.compose --profile build up -d --build
 > ```
+>
+> To restart the stack as it is, without rebuilding, run `docker compose --env-file .env.compose up -d`.
 >
 > Your registered projects, journals and proofs live in a named volume and survive it. To check
 > which code actually answered, `beeverforge doctor <project>` opens with the build it is
@@ -298,6 +300,14 @@ factory still works, you just name tickets directly. On **Azure DevOps**, regist
 Boards ships with the project, so there is no board to create:
 [docs/setup/azure-devops.md](setup/azure-devops.md) §5 is that step.)
 
+A repository that moved, a different board or a different CI is not a new registration:
+`project add` refuses a name that is registered differently, and removing then adding drops the
+project's model, language, preview policy and attached board. `beeverforge project update <name>`
+changes only where the repository, tracker or CI is — `--repo-path`, `--board-owner`/`--board-number`,
+`--provider`, `--ci` — in one write, keeps everything else, and says `changed: false` when it was
+already so. It refuses what `project add` would refuse for the same input. It writes the registry
+only; it does not move the repository, its cards or its CI definition.
+
 **The board's columns are the platform's vocabulary**: seven on GitHub Projects
 (`Backlog · TO-DO · In progress · In review · Needs Review · Needs Action · Done` — created for
 you, in that order, by the command above; *Needs Review* is optional on a board you built
@@ -387,7 +397,10 @@ step is where it gets switched ON.
 **Runs on: the WORKER.** The factory does the whole first-time setup itself — and instead of
 proposing a manifest it merely *read*, it **proves** it: the proposed `setup:` and `validate:`
 are executed inside the real box (the same container your tickets will use, streamed live)
-before the proposal ever reaches you.
+before the proposal ever reaches you. That box is built from the same settings as a ticket's box:
+the image, its pull credential, the network, the cache, the size and the variables named in
+`box.env`. A credential your `setup:` needs, such as one for a private package source, reaches
+both boxes only through `box.env`.
 
 ```bash
 docker compose --env-file .env.compose exec worker \
@@ -687,6 +700,16 @@ own `setup:` and your own `validate:` against untouched `main` — **streaming e
 happens**. Green means *your tests passed inside the factory*, and on this door it costs zero
 agent tokens.
 
+**The command is the `box_prove` row**, so a screen of your own asks for the same proof with
+`POST /api/act/box_prove` and `{"params": {"project": "myapp"}}` (`repo`, `image` and `sandbox`
+are the command's flags). `beeverforge box prove` proves in place and answers the proof document:
+what passed, what failed, and each finding by its name. Everybody else — the panel's API, and
+`beeverforge act box_prove -p myapp` too, which may be a laptop whose proof no worker would read —
+gets the proof run on the worker, and the answer comes back at once with the running proof's
+`handle`. A second ask while that proof runs gets the same handle back. `beeverforge doctor myapp`'s
+`box_proof` line says what the proof found once it ends. A `ref` is measured and never recorded, so
+it is `beeverforge box prove`'s only: anywhere else it is refused before anything starts.
+
 **On the one-machine door there is no image**, so the proof pins what there is instead: your own
 `setup:` and `validate:` run in a worktree box, the harness's version is recorded the way a
 toolchain is, and the harness is **asked one real question** — the one place this command is not
@@ -704,6 +727,18 @@ The result is a fact with a lifetime, not a checkbox: it expires when the world 
 against moves — your `setup:` or `validate:` change, the harness toolbox changes, or the box image
 changes **in a way your commands can feel**. `beeverforge box status myapp` says what changed, and
 the panel carries the same verdict beside every project.
+
+**An expired proof is proven again by the worker.** When the hold is an *expiry* — a proof that
+passed, against a world that has since moved — the worker starts one `box_prove` itself (the same
+row as above, so the same single flight and the same proof lock), once per hold reason, and only
+when the floor has a free job slot; it holds that slot while it runs, so a box sized for N lanes
+never runs a proof beside N jobs. When the proof passes, the next tick clears the hold, picks cards
+up, and tells the channel once that the box was proven again and why. When it fails, pickup stays
+held and the hold's sentence becomes the proof's own failure with its remedy; the worker does not
+prove that reason again, so run `beeverforge box prove myapp` once you have fixed it. A box that
+was *never* proven, or whose last proof *failed*, is never proven by the worker. To keep the proof
+by hand as before, set `BEEVERFORGE_BOX_REPROVE=off` (`0`, `false` and `no` say the same) on the
+worker; unset, it is on.
 
 > **Updating the platform does NOT expire your proof, and that is worth knowing before you update
 > often.** A local install builds its own box image, so every `up -d --build` gives it a new
@@ -968,7 +1003,7 @@ file here — its instructions live in the reviewer adapter, so a deployment can
 one voice that judges the work.)
 
 > **The compose trap, same as §0's:** these files are **baked into the worker image**. Editing
-> them changes nothing until `docker compose --env-file .env.compose up -d --build` rebuilds it
+> them changes nothing until `docker compose --env-file .env.compose --profile build up -d --build` rebuilds it
 > — an edit that "did nothing" is a rebuild you skipped.
 
 **Per project, additively**: the manifest's `docs.guidelines` (and per-component `guidelines:`)

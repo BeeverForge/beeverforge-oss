@@ -15,6 +15,7 @@ from collections.abc import Callable
 
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.github_cli import LoginRefused, credential_of, nothing_named, refused
+from beeverforge.adapters.rate_limit import RateLimited, rate_limited
 from beeverforge.adapters.tracker.base import Budget, BudgetUnreadable
 from beeverforge.contracts import JobState
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
@@ -136,7 +137,8 @@ def _run_gh(args: list[str], token: str | None):
 def _gh_json(args: list[str], token: str | None = None) -> dict:
     p = _run_gh(args, token)
     if p.returncode != 0:
-        raise RuntimeError(f"gh {' '.join(args)} failed: {p.stderr}")
+        message = f"gh {' '.join(args)} failed: {p.stderr}"
+        raise rate_limited(p, message) or RuntimeError(message)
     return json.loads(p.stdout)
 
 
@@ -304,6 +306,10 @@ class GitHubProjectBoard:
             log.info("gh could not type the owner of %s/%s — resolving the project through "
                      "GraphQL, organisation first and user second", self.owner, self.number)
             proj, fields = self._meta_via_graphql(exc)
+        self._learn_meta(proj["id"], fields)
+
+    def _learn_meta(self, project_id: str, fields: list[dict]) -> None:
+        """Remember the project id and the Status options, from whichever read carried them."""
         for f in fields:
             if f.get("name") == "Status":
                 self._status_field_id = f["id"]
@@ -311,7 +317,7 @@ class GitHubProjectBoard:
         # The early-return key is written LAST: a raise on either fetch above must leave the
         # instance untouched so the next call retries, not half-initialised forever (a one-blip
         # rate limit used to poison every subsequent set_column on this instance).
-        self._project_id = proj["id"]
+        self._project_id = project_id
 
     def _meta_via_graphql(self, first: Exception) -> tuple[dict, list[dict]]:
         """`(project, fields)` for a board `gh` could not address — one query, no owner typing.
@@ -376,9 +382,9 @@ class GitHubProjectBoard:
             # `gh api graphql` exits non-zero whenever the response carries GraphQL errors, so
             # the code is a reliable verdict — no payload to parse for a mutation whose result
             # this caller does not use.
-            raise RuntimeError(
-                f"adding {issue_url} to the board {self.owner}/{self.number} failed: "
-                f"{(p.stderr or '').strip()[:300]}")
+            message = (f"adding {issue_url} to the board {self.owner}/{self.number} failed: "
+                       f"{(p.stderr or '').strip()[:300]}")
+            raise rate_limited(p, message) or RuntimeError(message)
 
     def _content_id(self, issue_url: str) -> str:
         """The issue's own node id — what `addProjectV2ItemById` takes, since a URL is not an id.
@@ -453,6 +459,10 @@ class GitHubProjectBoard:
         query = f"""
         query($owner:String!, $number:Int!, $cursor:String) {{
           {root}(login:$owner) {{ projectV2(number:$number) {{
+            id
+            field(name:"Status") {{
+              ... on ProjectV2SingleSelectField {{ id options {{ id name }} }}
+            }}
             items(first:100, after:$cursor) {{
               pageInfo {{ hasNextPage endCursor }}
               nodes {{
@@ -478,6 +488,8 @@ class GitHubProjectBoard:
                 args += ["-f", f"cursor={cursor}"]
             try:
                 data = _gh_json(args, self.token)
+            except RateLimited:
+                raise  # a spent budget is neither "wrong root" nor "unreadable"
             except RuntimeError as exc:
                 # `gh api graphql` exits non-zero whenever the response carries GraphQL errors,
                 # and a project that is not under THIS root arrives exactly that way
@@ -496,6 +508,14 @@ class GitHubProjectBoard:
                 log.info("board %s/%s: the %s root carried no project",
                          self.owner, self.number, root)
                 return None
+            # THE COLUMNS THAT EXIST TRAVEL WITH THE CARDS THEY HOLD. The same document that places
+            # the cards names the Status options, so a view that wants both (`board_view`) pays
+            # for the pages once and `_ensure_meta` has nothing left to fetch.
+            status = project.get("field") or {}
+            if project.get("id") and not self._project_id:
+                self._learn_meta(project["id"], [{"name": "Status", "id": status["id"],
+                                                  "options": status.get("options") or []}]
+                                 if status.get("id") else [])
             items = project.get("items") or {}
             for node in items.get("nodes") or []:
                 content = node.get("content") or {}

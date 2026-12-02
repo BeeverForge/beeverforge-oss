@@ -15,6 +15,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import Annotated
 
 import typer
 from dotenv import load_dotenv
@@ -24,7 +25,7 @@ from dotenv import load_dotenv
 # lived here, the panel's door asked no host at all and wrote one axis, while this one refused a
 # GitLab URL by name and wrote every axis — two doors into one registry, disagreeing about what
 # the same address means.
-from beeverforge import doors, namespace
+from beeverforge import doors, former_names, namespace
 from beeverforge.cli_refusals import speaks_plainly
 from beeverforge.contracts import JobState
 from beeverforge.factory import build_runner, resolve_box_image
@@ -46,6 +47,15 @@ app.add_typer(project_app, name="project")
 #: directory they happened to run `init` from.
 _COMPOSE_ENV = ".env.compose"
 _HOST_ENV = "~/.beeverforge/env"
+
+
+def _host_env() -> Path:
+    """`_HOST_ENV` where this machine keeps it: `~/.openfactory/env` on an OpenFactory 0.7 machine
+    with only that directory (`namespace.operator_dir`, #266), so its settings are read and `init`
+    writes them where they are read."""
+    from beeverforge import namespace
+
+    return namespace.operator_path("env")
 
 
 def _load_environment() -> None:
@@ -71,9 +81,18 @@ def _load_environment() -> None:
     that is already set, so loading the deployment's file second is what makes it the FLOOR rather
     than the ceiling: a person debugging with one exported variable does not have to edit a file
     to be heard.
+
+    ONLY THE WORKING DIRECTORY'S OWN `.env` (#738). A bare `load_dotenv()` walked up from the
+    PACKAGE's directory to the root, so a clone inside a larger workspace read that workspace's
+    `.env` — another project's credentials. The file is named here instead, never searched for:
+    `find_dotenv(usecwd=True)` is not used either, because it still walks up to the root.
     """
-    load_dotenv()
-    load_dotenv(Path(_HOST_ENV).expanduser())
+    load_dotenv(Path.cwd() / ".env")
+    # UNDER `~/.openfactory/` on a 0.7 machine that has only that directory (#266).
+    load_dotenv(_host_env())
+    # AN OPENFACTORY 0.7 ENVIRONMENT IS READ UNDER ITS NEW NAMES (#264), both files included, so
+    # after the loads: every command — `serve`, `worker` and `up` among them — reads one spelling.
+    former_names.warn(former_names.carry_over())
 
 
 @app.callback()
@@ -280,6 +299,19 @@ def project_set_language(
     typer.echo("  A reply still follows whoever asked: someone who writes in English gets English.")
 
 
+@project_app.command("set-box-image")
+def project_set_box_image(
+    name: str,
+    image: str = typer.Argument(..., help="An image reference — ghcr.io/acme/box:1.2. Empty ('') "
+                                          "clears it back to the deployment's default"),
+) -> None:
+    """Which image this project's box runs — a registry value, changed here instead of by editing
+    YAML inside the worker. The image is checked the way `box prove` checks it before it starts,
+    and a changed one marks the box's proof stale, so the next job or `box prove` proves it."""
+    # A MAPPING ONTO THE `project_set_box_image` ROW (#569): the row validates, writes and marks.
+    _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
+
+
 @project_app.command("set-preview")
 def project_set_preview(
     name: str,
@@ -332,6 +364,41 @@ def project_set_preview(
                    f"{', '.join(outcome.data['dropped'])}")
 
 
+@project_app.command("set-board-columns")
+def project_set_board_columns(
+    name: str,
+    mapping: Annotated[list[str] | None, typer.Argument(
+        help="stage=column, one per stage — todo=Ready in_progress=Doing done=Shipped")] = None,
+    pickup: str | None = typer.Option(
+        None, "--pickup", help="the column that dispatches work (it is the `todo` column)"),
+) -> None:
+    """Which column of this project's board is each stage — todo, in_progress, in_review, done and
+    the rest the core defines — and which column dispatches work. Merged into what the project
+    holds; a column the board does not have, a stage the core does not define and two stages on
+    one column are refused, naming the board's columns, and nothing is changed.
+
+    With no mapping it shows the board as it is read now, which stages no column is, and what
+    dispatches. The next doctor and the poller's next pass read the change; nothing restarts."""
+    # A MAPPING ONTO THE `project_set_board_columns` AND `project_board_columns` ROWS (#585): the
+    # rows validate against the board and write; what stays here is how a terminal shows them.
+    if mapping or pickup:
+        outcome = _perform("project_set_board_columns", project=name, columns=list(mapping or []),
+                           pickup=pickup or "")
+    else:
+        outcome = _perform("project_board_columns", project=name)
+    if not outcome.ok:
+        _refuse_the_row(outcome, name)
+    data = outcome.data
+    if data.get("board") is None and "mapping" in data and not data["mapping"]:
+        typer.echo(f"{name} has no board configured — its tickets are named directly")
+        return
+    typer.echo(f"✓ {outcome.message}" if mapping or pickup else outcome.message.split(";")[0])
+    for stage, column in data["mapping"].items():
+        typer.echo(f"  {stage:<13} {column if column else 'unmapped'}")
+    typer.echo(f"  {'pickup':<13} {data['pickup']}"
+               + ("" if data["pickup_on_board"] else "  (not a column of this board)"))
+
+
 @project_app.command("show")
 def project_show(name: str) -> None:
     """One project as this deployment's registry holds it — every axis, the box, the preview
@@ -356,6 +423,16 @@ def project_list() -> None:
         flag = "" if p.enabled else " (disabled)"
         axes = f"tracker:{p.tracker.kind} forge:{p.forge.kind} ci:{p.ci.kind}"
         typer.echo(f"{p.name}\t{p.repo_path}\t[{axes}]{flag}")
+
+
+def _forget_the_plans(members) -> None:
+    """THE PLANS THE ROLE LAID OUT IN THE CONVERSATIONS (#485), deleted for every registry project
+    of the product: their requirement titles are the conversations' words. `project forget`
+    deletes them in its intake layer; `forget-conversations`, which has no intake layer, here."""
+    from beeverforge.product import plans
+
+    planned = sum(plans.forget_project(member) for member in members)
+    typer.echo(f"deleted {planned} plan(s) the role laid out in them")
 
 
 @project_app.command("forget-conversations")
@@ -410,6 +487,7 @@ def project_forget_conversations(
         named = counts["people who named them"]
         typer.echo(f"erased {counts['files sent in them']} file(s) sent in them, and the names "
                    f"{named} person(s) gave them")
+    _forget_the_plans(members)
     # AND THE RUNS THAT STILL HOLD THEM (#533): a conversation's run stays open until its next
     # turns roll it over, which a forgotten conversation never takes, so the engine's retention
     # never reached what was said in it. Closed here, the same way `project forget` closes them.
@@ -488,6 +566,45 @@ def project_forget(
     if any(w.state in (forget.REFUSED, forget.FAILED) for w in went):
         typer.echo("✗ not everything was forgotten — the layers marked ✗ above say why")
         raise typer.Exit(1)
+
+
+@project_app.command("update")
+def project_update(
+    name: str,
+    repo_path: str = typer.Option(None, "--repo-path", help="Where the code is now: a local path "
+                                                            "or clone URL"),
+    provider: str = typer.Option(None, help="The tracker's kind, when the address cannot say it"),
+    repo: str = typer.Option(None, help="Repo/board ref, e.g. owner/name"),
+    board_owner: str = typer.Option(None, help="The board's owner, for a tracker that has one"),
+    board_number: str = typer.Option(None, help="The board's number, for a tracker that has one"),
+    organization: str = typer.Option(None, help="The tracker's organisation, when it has one"),
+    ado_project: str = typer.Option(None, "--ado-project",
+                                    help="The tracker's project, when it has one"),
+    repository: str = typer.Option(None, help="The repository's name in the tracker, "
+                                              "when it has one"),
+    work_item_type: str = typer.Option(None, "--work-item-type",
+                                       help="The kind of work item the factory writes, "
+                                            "when the tracker has kinds"),
+    token_env: str = typer.Option(None, help="Name of the env var holding THIS project's "
+                                             "credential"),
+    ci: str = typer.Option(None, help="The kind of CI, e.g. github_actions, or none"),
+) -> None:
+    """Change where a registered project's repository, tracker or CI is. Only what you name is
+    changed — its model, language, previews, `enabled` and attached board stay. The same refusals
+    as `project add` apply, and nothing is written when one does or when nothing differs."""
+    # A MAPPING ONTO THE `project_update` ROW (#527): the row decides and writes.
+    outcome = _perform("project_update", project=name, repo_path=repo_path or "",
+                       provider=provider or "", repo=repo or "", board_owner=board_owner or "",
+                       board_number=board_number or "", organization=organization or "",
+                       ado_project=ado_project or "", repository=repository or "",
+                       work_item_type=work_item_type or "", token_env=token_env or "",
+                       ci=ci or "")
+    if not outcome.ok:
+        _refuse_the_row(outcome, name)
+    if outcome.data["changed"]:
+        typer.echo(f"✓ {outcome.message}")
+    else:
+        typer.echo(f"· {outcome.message}")
 
 
 @project_app.command("remove")
@@ -717,7 +834,7 @@ def init_deployment(
         answer they were about to give would not have touched. The rule is right; the moment was
         wrong (measured 2026-09-11, on the first command of a demonstration)."""
         if where.exists() and not force:
-            typer.echo(f"✗ {where} already exists — re-run with --force to rewrite it from "
+            typer.echo(f"✗ {_shown(where)} already exists — re-run with --force to rewrite it from "
                        f"your answers, keeping every value it holds (or --out <path> to write "
                        f"somewhere else). Nothing was changed.")
             raise typer.Exit(2)
@@ -770,7 +887,7 @@ def init_deployment(
         # THE DEFAULT DESTINATION FOLLOWS THE ANSWER. `.env.compose` is the compose stack's file,
         # read by `docker compose --env-file`; a host deployment has no compose to read it, and a
         # file named for a stack that is not there is the shape this generator exists to refuse.
-        dest = Path(_HOST_ENV).expanduser()
+        dest = _host_env()
     # NOW the destination is known, and it is the one this run will write.
     _refuse_to_overwrite(dest)
     answers.forge = ask(forge, "forge")
@@ -830,7 +947,7 @@ def init_deployment(
         try:
             previous = dest.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
-            typer.echo(f"✗ could not read {dest} to keep the values it holds "
+            typer.echo(f"✗ could not read {_shown(dest)} to keep the values it holds "
                        f"({getattr(exc, 'strerror', None) or exc}), so it was not rewritten — "
                        f"fix its permissions, or move it aside and re-run. Nothing was changed.")
             raise typer.Exit(2) from None
@@ -872,9 +989,9 @@ def init_deployment(
     written = row_value(text, "BEEVERFORGE_WORK_DIR")
     if written is not None and written != work_dir:
         if not written.startswith("/") or "~" in written:
-            typer.echo(f"✗ {dest} sets BEEVERFORGE_WORK_DIR={written}, which compose cannot bind: "
-                       f"it must be an absolute path with no `~`. Make it one, or empty the line "
-                       f"to have it chosen again, and re-run. Nothing was changed.")
+            typer.echo(f"✗ {_shown(dest)} sets BEEVERFORGE_WORK_DIR={written}, which compose "
+                       f"cannot bind: it must be an absolute path with no `~`. Make it one, or "
+                       f"empty the line to have it chosen again, and re-run. Nothing was changed.")
             raise typer.Exit(2)
         work_dir = written
 
@@ -892,7 +1009,7 @@ def init_deployment(
         # the half a person cannot guess.
         typer.echo(f"✗ could not create the job workspace directory {work_dir} "
                    f"({exc.strerror or exc}) — make it yourself and re-run, or point "
-                   f"BEEVERFORGE_WORK_DIR in {dest} at a directory you own")
+                   f"BEEVERFORGE_WORK_DIR in {_shown(dest)} at a directory you own")
         raise typer.Exit(2) from None
 
     # A ROW KEPT FROM THE PREVIOUS FILE WAS NOT FILLED NOW, AND IS NO LONGER TO DO: both lists name
@@ -906,7 +1023,7 @@ def init_deployment(
     # shared machine does not.
     os.chmod(dest, stat.S_IRUSR | stat.S_IWUSR)
 
-    typer.echo(f"✓ wrote {dest} (0600)")
+    typer.echo(f"✓ wrote {_shown(dest)} (0600)")
     if kept:
         # NAMES, NEVER VALUES, for the reason below.
         typer.echo(f"  kept from the file it replaced: {', '.join(kept)}")
@@ -932,7 +1049,50 @@ def init_deployment(
                    f"({dest} is read by all three.)")
     else:
         build = " --build" if _builds_from_this_checkout(Path.cwd()) else ""
-        typer.echo(f"\nthen: `docker compose --env-file {_named_as_passed(out)} up -d{build}`")
+        typer.echo(f"\nthen: {_where_to_start(out, build)}")
+
+
+#: Where `install.sh` and the README mount the installation's directory INSIDE the CLI container.
+_CONTAINER_MOUNT = "/out"
+
+
+def _shown(path: Path) -> str:
+    """A file `init` wrote or refused, as the person reading it knows it (#56).
+
+    Under the container's mount point the path means nothing on their machine: with
+    `BEEVERFORGE_HOST_DIR` (an ENVIRONMENT VARIABLE the installer sets, never an option — an older
+    CLI image ignores an unknown variable and refuses an unknown option) it is the same relative
+    path under that directory; without it, relative to the directory they mounted. DISPLAY ONLY:
+    the file is written to `path`."""
+    import os
+
+    try:
+        relative = path.relative_to(_CONTAINER_MOUNT).as_posix()
+    except ValueError:
+        return str(path)
+    host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()
+    if host:
+        return f"{host.rstrip('/')}/{relative}"
+    return f"./{relative} in the directory you mounted"
+
+
+def _where_to_start(out: str, build: str) -> str:
+    """The closing line's command, named where the person can run it (#56, and its comment of
+    2026-10-18): a file under the container's mount point is in the directory they mounted
+    (`BEEVERFORGE_HOST_DIR` when the run says which), and compose is run there with the file's
+    path relative to it, whatever the container's working directory was (`-w /` named it
+    `out/.env.compose`). Any other path is named as before (`_named_as_passed`)."""
+    import os
+
+    # A BUILD IS A CHECKOUT'S, AND THE BOX IMAGES SIT BEHIND THE `build` PROFILE (ADR-0043, #58).
+    profile = " --profile build" if build else ""
+    try:
+        relative = Path(out).relative_to(_CONTAINER_MOUNT).as_posix()
+    except ValueError:
+        return f"`docker compose --env-file {_named_as_passed(out)}{profile} up -d{build}`"
+    host = (os.environ.get("BEEVERFORGE_HOST_DIR") or "").strip()
+    where = (host.rstrip("/") or "/") if host else "the directory you mounted"
+    return f"in {where}, `docker compose --env-file {relative}{profile} up -d{build}`"
 
 
 def _named_as_passed(out: str) -> str:
@@ -1084,121 +1244,81 @@ def box_prove_cmd(
     can execute in it, then runs the project's OWN `setup:` and `validate:` against untouched
     `main`. Green means your tests passed inside the factory (ADR-0037 D3).
     """
+    from beeverforge.actions.base import CONFLICT, INVALID, NO_CODE_YET, NOT_FOUND
     from beeverforge.box_prove import (
         PROOF_DIR,
-        ProveBusy,
-        _hold_the_proof_of,
-        _let_go,
-        box_probes,
+        PROVEN,
+        RUNNING,
+        Finding,
         load,
-        prove,
+        proving_here,
         save,
+        watching,
     )
 
-    project = _with_its_code(_get_project(name), "proving its box")
-    proof_key = name
-    view = project
-    if repo:
-        # C-18: the card's-eye view of the project — forge/ci swapped to that repository, the
-        # checkout and the proof keyed so two repos never share either. THE KEY COMES FROM THE
-        # VIEW, never recomputed from the raw flag: a bare name (`--repo dsk-ui`, the natural
-        # ADO spelling) resolves to the DEFAULT repository, and hashing the raw string keyed
-        # the default repo's proof under a foreign name (adversarial review, 2026-08-13).
-        from beeverforge.runtime.card_repo import _runner_view
+    # A PROJECT BEFORE ITS CODE is refused by the row's own declaration (`needs_code`, #992):
+    # `perform` says it in the sentence every door says, before anything is read
+    project = _get_project(name)
 
-        view, proof_key = _runner_view(project, f"{repo}#0")
-        if proof_key == name:
-            typer.echo(f"· --repo {repo} names the project's default repository — proving it "
-                       f"under its own key")
-    box_kind = _box_kind(sandbox)
-    resolved = resolve_box_image(view, explicit=image, sandbox=box_kind)
-    # NAME THE BOX, not only the image (ADR-0049 D9). A worktree proof has no image at all, and
-    # "proving myapp on beeverforge-python" over a box that runs none is the sentence a person
-    # would quote back when the proof turns out to be about something else.
-    from beeverforge.adapters.sandbox.registry import installed_box_traits
-
-    runs_an_image = installed_box_traits(box_kind).honours_image
-    typer.echo(f"proving {proof_key} in the {box_kind} box"
-               + (f" on {resolved}…\n" if runs_an_image and resolved else "…\n"))
+    # A REF PROOF IS A MEASUREMENT, NOT AN AUTHORISATION. `save` writes where the POLLER looks; a
+    # branch recorded there would satisfy the gate that holds pickup on the BASE branch, unlocking
+    # work against a manifest nobody merged. The row asks this before it records, and so does this.
+    def _record(proof):
+        return None if ref else save(proof)
 
     # WHAT THE ROOM SEES WHILE IT HAPPENS. This command pulls an image, installs the client's
-    # dependencies and runs their whole suite — and until now it printed nothing until every
-    # station had finished, which on a real repository is minutes of a blank terminal in front of
-    # the people deciding whether to buy. A screen that has not moved is indistinguishable from
-    # one that has hung, and somebody reaches for Ctrl-C.
+    # dependencies and runs their whole suite — and until it streamed, it printed nothing until
+    # every station had finished, which on a real repository is minutes of a blank terminal in
+    # front of the people deciding whether to buy. A screen that has not moved is indistinguishable
+    # from one that has hung, and somebody reaches for Ctrl-C.
     #
     # PROGRESS ON STDERR, RESULTS ON STDOUT. `beeverforge box prove x > proof.txt` still captures
-    # exactly
-    # the findings and the verdict; the live half goes to the terminal, where it is for.
+    # exactly the findings and the verdict; the live half goes to the terminal, where it is for.
     def _stage(kind: str, text: str) -> None:
-        if kind == "start":
+        if kind == "said":
+            typer.echo(text)
+        elif kind == "start":
             typer.echo(f"  … {text}", err=True)
         elif kind == "line":
             typer.echo(f"      {text.rstrip()}", err=True)
 
-    # ONE box for the whole proof — setup and validate must share a container or the install is
-    # thrown away between them, which is what the first real run of this command discovered.
-    ref_root, ref_manifest = None, None
-    held = None
-    if ref:
-        # THE KEY BEFORE THE `--ref` CHECKOUT (engineering lessons §12). `resolve_repo_path` below
-        # removes and re-adds `<cache>/worktrees/<key>@<ref>`, the tree a running `--ref` proof of
-        # this key reads: taken inside `box_probes` only, the lock refused the second proof after
-        # that tree was rebuilt (review of #745, git 2.43.0, 2026-10-21: `sentinel exists: False`).
-        # The lock is re-entrant for this thread, so `box_probes` takes it again at depth 2.
-        try:
-            held = _hold_the_proof_of(proof_key)
-        except ProveBusy as exc:
-            typer.echo(exc.sentence)
-            raise typer.Exit(1) from None
-        # A KEY OF ITS OWN. Syncing a branch under the project's default key would REPLACE the
-        # base branch's checkout with it — the same hole this closes, entered from the other side
-        # — and the next proof would measure a branch while reporting the base branch.
-        import re as _re
-
-        from beeverforge.factory import resolve_repo_path
-        from beeverforge.loader import load_manifest
-
-        safe = _re.sub(r"[^A-Za-z0-9._-]", "-", ref)
-        try:
-            ref_root = resolve_repo_path(view, cache_key=f"{proof_key}@{safe}", ref=ref)
-            ref_manifest = load_manifest(view, repo_root=ref_root)
-        except Exception as exc:  # noqa: BLE001 — one sentence, the cause, never a traceback
-            typer.echo(f"✗ could not read {namespace.MANIFEST} on {ref!r} ({str(exc)[:200]}) — "
-                       f"check that the branch exists on the forge and carries the file. "
-                       f"Nothing was changed.")
-            _let_go(held)
-            raise typer.Exit(2) from None
-
-    try:
-        with box_probes(view, resolved, key=proof_key, sandbox=box_kind,
-                        repo_path=ref_root, manifest=ref_manifest) as probes:
-            proof = prove(proof_key, resolved, probes, on_stage=_stage)
-    except ProveBusy as exc:
-        # BEFORE `save`: a refused proof measured nothing, and recording it as failed would hold
-        # the pickup the running proof is about to decide
-        typer.echo(exc.sentence)
-        raise typer.Exit(1) from None
-    finally:
-        _let_go(held)
-    for f in proof.findings:
+    # THE `box_prove` ROW (#237): the row proves and records, in this shell's own process — this
+    # command is the one caller that proves here, where its record is read — and what stays here
+    # is how a terminal shows it, the box's live lines included
+    with watching(_stage), proving_here(project, record=_record, name=name):
+        outcome = _perform("box_prove", project=name, image=image or "",
+                           sandbox=_box_kind(sandbox), repo=repo or "", ref=ref or "")
+    if not outcome.ok:
+        # A PROOF OF THE SAME KEY RUNNING is its own one sentence (#745); a project before its
+        # code is refused with the ✗ every verb says it with (#992); a branch whose manifest
+        # cannot be read, like an unknown name, is a usage error
+        bare = outcome.code == CONFLICT and outcome.data.get("reason") != NO_CODE_YET
+        typer.echo(outcome.message if bare else f"✗ {outcome.message}")
+        raise typer.Exit(2 if outcome.code in (INVALID, NOT_FOUND) else 1)
+    data = dict(outcome.data)
+    if data.get("state") == RUNNING:
+        # A STARTED PROOF HAS NO VERDICT: rendering it as one would print "NOT PROVEN" for a
+        # proof that has not ended. This command proves in its own process, so it never expects it
+        typer.echo(f"✗ {outcome.message}")
+        raise typer.Exit(1)
+    proof_key = str(data.get("key") or name)
+    findings = [Finding.from_dict(f) for f in (data.get("proof") or {}).get("findings", [])]
+    proven = data.get("state") == PROVEN
+    for f in findings:
         typer.echo(f"  {f.mark:<4}  {f.check:<9} {f.message}")
         if not f.ok and f.remedy:
             typer.echo(f"          → {f.remedy}")
 
-    # A REF PROOF IS A MEASUREMENT, NOT AN AUTHORISATION, and this line is what keeps it one.
-    # `save` writes where the POLLER looks; a branch recorded there would satisfy the gate that
-    # holds pickup on the BASE branch, unlocking work against a manifest nobody merged. The whole
-    # value of `--ref` is reading the answer before the merge, and it survives exactly as long as
-    # the answer cannot be mistaken for permission.
-    where = None if ref else save(proof)
+    # A REF PROOF IS A MEASUREMENT, NOT AN AUTHORISATION: the row recorded nothing for it, and
+    # the verdict says so in the word it uses.
+    where = None if ref else data.get("recorded_at")
     typer.echo("")
     if ref:
-        typer.echo(f"{'WOULD PROVE' if proof.ok else 'WOULD NOT PROVE'} — measured on {ref!r}, "
+        typer.echo(f"{'WOULD PROVE' if proven else 'WOULD NOT PROVE'} — measured on {ref!r}, "
                    f"which is not the base branch. Nothing was recorded: the gate that holds "
                    f"pickup is a fact about the base branch, and merging is what makes it one.")
-        raise typer.Exit(0 if proof.ok else 1)
-    if proof.ok:
+        raise typer.Exit(0 if proven else 1)
+    if proven:
         if where is None:
             # PROVEN AND NOT RECORDED IS A THIRD OUTCOME, and the one that used to read as success.
             # The proof is real; the record is what the poller consults, so without it the very
@@ -1212,7 +1332,7 @@ def box_prove_cmd(
             raise typer.Exit(1)
         typer.echo(f"PROVEN — {name} can build and test in this box (recorded at {where})")
         # The number that makes the proof worth taking: this is what a client sees first.
-        gates = next((f for f in proof.findings if f.check == "validate"), None)
+        gates = next((f for f in findings if f.check == "validate"), None)
         if gates:
             typer.echo(f"  {gates.message}")
         return
@@ -2012,6 +2132,66 @@ def onboard_cmd(
         raise typer.Exit(1)
 
 
+@app.command("migrate")
+@speaks_plainly("propose the folder's rename")
+def migrate_cmd(
+    name: str = typer.Argument(..., help="the registered project"),
+    source: list[str] = typer.Option(None, "--source",  # noqa: B008 — typer's own idiom
+                                     help="Another repository of this product, owner/name "
+                                          "(repeatable). The registry's own repository and the "
+                                          "context repository are always included"),
+    yes: bool = typer.Option(False, "--yes",
+                             help="Required: this opens pull requests on YOUR repositories"),
+) -> None:
+    """Propose renaming the former `.openfactory/` folder to `.beeverforge/`, one pull request
+    per repository, for a person to merge.
+
+    Per repository of the product — its code repository, the ones named with --source, and its
+    context repository — from a throwaway clone of the base branch: a repository that carries
+    only `.openfactory/` gets one pull request on `beeverforge/migrate-folder` that moves the
+    folder and rewrites the `.openfactory/` paths written in its files; one already on
+    `.beeverforge/` is left alone; one that carries both is named, for a person to reconcile.
+    Files outside the folder that still mention `.openfactory/` are not edited: they are named
+    in the pull request and in the line printed, for you to update. Safe to run again: a pull
+    request already open is named, never opened twice, and a branch left with no open pull request
+    is named for you to delete. Nothing is written into any checkout of yours."""
+    from beeverforge.onboarding.migrate_folder import is_this_machine, migrate, repositories
+
+    project = _get_project(name)
+    if is_this_machine(project):
+        typer.echo(f"✗ {name}'s repository is a checkout on this machine, and `migrate` proposes "
+                   f"through a forge — run `git mv .openfactory .beeverforge` there and commit "
+                   f"it yourself; nothing was proposed.")
+        raise typer.Exit(2)
+    repos = repositories(project, list(source or []))
+    if not repos:
+        typer.echo(f"✗ {name} names no repository in its registry entry and no --source was "
+                   f"given — there is nothing to migrate.")
+        raise typer.Exit(2)
+    if not yes:
+        typer.echo(f"This may open a pull request on: {', '.join(repos)} — re-run with --yes.")
+        raise typer.Exit(2)
+    failed = False
+    for said in migrate(project, sources=list(source or [])):
+        if not said.ok:
+            failed = True
+            typer.echo(f"✗ {said.repo}: {said.detail}")
+        elif said.both:
+            typer.echo(f"! {said.repo}: {said.detail}")
+        elif said.nothing or said.existed or not said.url:
+            typer.echo(f"· {said.repo}: {said.detail}")
+        else:
+            moved = (f" — paths rewritten in {', '.join(said.rewritten)}"
+                     if said.rewritten else "")
+            typer.echo(f"✓ {said.repo}: the rename is proposed at {said.url}{moved}")
+            if said.outside:
+                typer.echo(f"  ! outside the folder, {', '.join(said.outside)} still mention "
+                           f"`.openfactory/` and are not changed — update them once the rename is "
+                           f"merged")
+    if failed:
+        raise typer.Exit(1)
+
+
 @app.command("floor")
 def floor_cmd(
     project: str = typer.Argument("", help="one project, or nothing for the whole deployment"),
@@ -2111,6 +2291,53 @@ def autonomy_cmd(
         typer.echo(f"    {said['causes'].get(cause, cause):<44} {n}")
 
 
+# #266: the upgrade in place of a 0.7 compose deployment (`onboarding/upgrade_from_openfactory.py`).
+@app.command("upgrade-from-openfactory")
+def upgrade_from_openfactory_cmd(
+    env_file: str = typer.Option(".env.compose", "--env-file",
+                                 help="The deployment's .env.compose, BEFORE `init --force` "
+                                      "rewrites it: only a file holding OPENFACTORY_* rows is an "
+                                      "OpenFactory 0.7 deployment being upgraded"),
+    image: str = typer.Option("", "--image",
+                              help="The image the copies run in; default: this release's cli "
+                                   "image (BEEVERFORGE_VERSION)"),
+) -> None:
+    """Carry an OpenFactory 0.7 compose stack's volumes into BeeverForge's.
+
+    Run by `install.sh --force` over a 0.7 deployment's directory, before `init` rewrites its
+    `.env.compose`. When that file is a 0.7 one, the 0.7 stack's containers are stopped (not
+    removed) and its database, state, repository cache and journals are copied into the volumes
+    BeeverForge's compose uses; 0.7's volumes are left as they were. Any other file: nothing is
+    done. A target BeeverForge already keeps data in is refused, never written over.
+    """
+    import os
+    import subprocess
+
+    from beeverforge.onboarding import upgrade_from_openfactory as up
+
+    def docker(args: list[str]) -> tuple[int, str]:
+        try:
+            done = subprocess.run(["docker", *args], capture_output=True, text=True)
+        except OSError as exc:
+            return 127, str(exc)
+        return done.returncode, (done.stdout or "") + (done.stderr or "")
+
+    version = (os.environ.get("BEEVERFORGE_VERSION") or "").strip()
+    chosen = image or (f"ghcr.io/beeverforge/beeverforge-cli:{version}" if version else "")
+    try:
+        # the early check refuses as the carry does: a file that is not UTF-8 text is said here
+        if not chosen and up.is_a_0_7_file(Path(env_file)):
+            typer.echo("✗ no image to copy with: pass --image, or set BEEVERFORGE_VERSION to the "
+                       "release being installed")
+            raise typer.Exit(2)
+        done = up.carry(Path(env_file), docker=docker, image=chosen)
+    except up.Refused as exc:
+        typer.echo(f"✗ {exc}")
+        raise typer.Exit(1) from exc
+    for line in up.report(done):
+        typer.echo(f"  {line}")
+
+
 @app.command("preflight")
 def preflight_cmd(
     as_json: bool = typer.Option(
@@ -2178,6 +2405,15 @@ def explain_cmd(
         raise typer.Exit(1) from None
 
 
+# HOW A PERSON REPLACES THE STACK (#57). `doctor` runs inside the worker's container and cannot tell
+# an installation from published images (no `docker/`, so `--build` builds nothing) from a checkout,
+# so it names both and says whose each is (ADR-0043 decision 2).
+_REPLACE_THE_STACK = (
+    "for an installation from published images, `docker compose --env-file .env.compose pull` "
+    "then `docker compose --env-file .env.compose up -d`; for a checkout, to rebuild from its own "
+    "source, `docker compose --env-file .env.compose --profile build up -d --build`")
+
+
 @app.command("doctor")
 def doctor_cmd(
     name: str,
@@ -2235,8 +2471,8 @@ def doctor_cmd(
             raise typer.Exit(1)
         return
     if code:
-        typer.echo(f"· this worker runs build {code}, from {built} — `docker compose "
-                   f"--env-file .env.compose up -d --build` is what replaces it after a pull")
+        typer.echo(f"· this worker runs build {code}, from {built} — what replaces it is "
+                   f"{_REPLACE_THE_STACK}")
         # AND WHETHER THE OTHER HALVES AGREE (#135). This command runs INSIDE the worker, so
         # everything above is the worker's opinion of itself — which is exactly what was true on
         # 2026-08-17, when the worker was two minutes old, the panel was twenty-eight hours old,
@@ -2246,7 +2482,7 @@ def doctor_cmd(
 
         for role, (stamp, when) in sorted(namespace.build_disagreement(WORKER_ROLE).items()):
             typer.echo(f"· WARNING the {role} runs a DIFFERENT build: {stamp}, from {when}. "
-                       f"Rebuild both — `up -d --build` with no service name after it.")
+                       f"Replace both, with no service name after it: {_REPLACE_THE_STACK}")
         typer.echo("")
     # WHERE PROJECT-LESS SPEECH GOES, as one line — because its absence was silent (2026-08-26:
     # a fallback row's two variables set, no declaration, `NullNotifier` built and nothing in
@@ -2529,6 +2765,26 @@ def preview_login(
     typer.echo(f"✓ previews on this deployment can pull from {registry} as {username} — the "
                f"credential is in {docker_config()}, read only by the compose CLI that runs a "
                f"preview")
+
+
+# ── a held job, closed from a shell (#653) ───────────────────────────────────────────────────────
+
+job_app = typer.Typer(help="A job the factory ran.")
+app.add_typer(job_app, name="job")
+
+
+@job_app.command("dismiss")
+def job_dismiss(name: str = typer.Argument(..., help="the registered project"),
+                issue: str = typer.Argument(..., help="the card's number"),
+                why: str = typer.Option("", "--why", help="why it needs nobody (kept with it)")
+                ) -> None:
+    """Close a held job whose workflow has ended — `dismiss`, the panel's attention-row button.
+    The card is not moved; a workflow that still runs is `skip`'s."""
+    params = {"project": name, "issue": issue, **({"why": why} if why else {})}
+    outcome = _perform("dismiss", **params)
+    typer.echo(("✓ " if outcome.ok else f"✗ {outcome.code}: ") + outcome.message)
+    if not outcome.ok:
+        raise typer.Exit(1)
 
 
 # ── a preview on demand: the panel's buttons, from a shell (ADR-0050 D6) ─────────────────────────
@@ -3270,7 +3526,7 @@ def up(
     binary, missing = host.durable_half(engine)
     if missing:
         typer.echo(f"! {missing}")
-    state = Path(_HOST_ENV).expanduser().parent
+    state = _host_env().parent
     state.mkdir(parents=True, exist_ok=True)
 
     # WHERE EVERYTHING GOES IS RESOLVED ONCE, and handed to everything that is started (#183): the
@@ -3531,6 +3787,7 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
         BY_THE_ATTENDED_DRIVER,
         record_ending,
         record_job,
+        record_job_ending,
     )
 
     started = time.monotonic()
@@ -3542,6 +3799,8 @@ def _drive_one(view, issue: str, *, sandbox: str, image: str, review: bool = Tru
                wall_s=round(time.monotonic() - started, 1),
                total_cost_usd=result.total_cost_usd, pr_url=result.pr_url or "",
                knowledge=result.knowledge, agent_runs=result.agent_runs)
+    # AND ITS ENDING ROW IN THE METRICS (#609), the one the workflow's `record_outcome` writes too
+    record_job_ending(project=view.name, issue=str(issue), state=state, pr_url=result.pr_url or "")
     # AND HOW IT ENDED, IN ITS JOURNAL (#551): the line `query.outcomes` reads a job's ending
     # from, written by the same function the workflow's `record_outcome` writes it with. Without
     # it every job this driver ran read as never ended, and a one-machine deployment's evidence
@@ -4495,6 +4754,26 @@ def product_requirements_cmd(
         raise typer.Exit(1)
 
 
+def _echo_under_a_pending_row(row: dict) -> None:
+    """The line `product pending` prints under a row — none when it has nothing to say.
+
+    THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed: it
+    identifies the proposal that was SHOWN, and a reply naming a position in this list would land
+    on its replacement. A PARKED CARD CARRIES NONE (#482): it is answered on the card, so the line
+    under it is what the stop means, never an empty token."""
+    under = row.get("token") or row.get("means") or ""
+    if under:
+        typer.echo(f"             {under}")
+
+
+def _without_its_ref(text: str, ref: str) -> str:
+    """A pending row's text without the card's ref it opens with — the ref has its own column, and
+    a parked card's line says "#7 needs you: …" (#482), which printed `#7  #7 needs you`."""
+    if ref and text.startswith(ref) and text[len(ref):len(ref) + 1] in (" ", ":"):
+        return text[len(ref):].lstrip(" :")
+    return text
+
+
 @product_app.command("pending")
 def product_pending_cmd(
     name: str = typer.Argument(..., help="A registered project"),
@@ -4508,12 +4787,12 @@ def product_pending_cmd(
     typer.echo(outcome.message if outcome.ok else f"{outcome.code}: {outcome.message}")
     for row in (outcome.data.get("pending") or []):
         number = row.get("number")
-        typer.echo(f"  {row.get('kind',''):<10} {('#' + str(number)) if number else '':<7} "
-                   f"{row.get('text','')}")
-        # THE TOKEN IS WHAT AN ANSWER MUST CARRY, so it is printed rather than left to be guessed:
-        # it identifies the proposal that was SHOWN, and a reply naming a position in this list
-        # would land on its replacement.
-        typer.echo(f"             {row.get('token','')}")
+        ref = f"#{number}" if number else ""
+        # A ROW'S LINES SIT UNDER THE ROW (#825), at the token's indentation: printed at column 0,
+        # its criteria read as if they belonged to no row
+        text = str(row.get("text", "")).replace("\n", "\n             ")
+        typer.echo(f"  {row.get('kind',''):<10} {ref:<7} {_without_its_ref(text, ref)}")
+        _echo_under_a_pending_row(row)
     if not outcome.ok:
         raise typer.Exit(1)
 
@@ -4672,6 +4951,86 @@ def product_name(name: str,
         typer.echo(f"✗ {outcome.message}")
         raise typer.Exit(2)
     typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else outcome.message)
+
+
+product_people_app = typer.Typer(help="Who may approve or act on a product.")
+product_app.add_typer(product_people_app, name="people")
+
+
+@product_people_app.command("set")
+def product_people_set(
+    name: str,
+    people: Annotated[list[str] | None, typer.Argument(
+        help="who, as person:role — the role is admin or engineer")] = None,
+    file: Annotated[Path | None, typer.Option(
+        "--file", help="a file with one person:role per line")] = None,
+    yes: Annotated[bool, typer.Option(
+        "--yes", help="write it; without it the change is only shown")] = False,
+) -> None:
+    """Set the WHOLE list of the product's people: a person left out is removed.
+
+    Shows what would change and writes only with --yes. Naming nobody is refused — it never
+    empties the lists (the `product_people_set` action does, with `[]`). The ids are the ones the
+    identity provider gives."""
+    # A MAPPING ONTO THE `product_people_set` ROW (#528): the row reads, decides and writes.
+    given = list(people or [])
+    if file is not None:
+        try:
+            given += [line for line in file.read_text(encoding="utf-8").splitlines()
+                      if line.strip() and not line.lstrip().startswith("#")]
+        except (UnicodeDecodeError, OSError) as exc:
+            typer.echo(f"✗ {file} could not be read: {exc}")
+            raise typer.Exit(2) from exc
+    if not given:
+        typer.echo("✗ nobody was named — give person:role arguments or --file; nothing was changed")
+        raise typer.Exit(2)
+    entries = []
+    for text in given:
+        who, _, role = text.rpartition(":")
+        if not who:
+            typer.echo(f"✗ {text!r} is not person:role; nothing was changed")
+            raise typer.Exit(2)
+        entries.append({"person": who, "role": role})
+    held = _perform("product_people_list", project=name)
+    if not held.ok:
+        typer.echo(f"✗ {held.code}: {held.message}")
+        raise typer.Exit(2)
+    if not yes:
+        from beeverforge.product import people as the_people
+
+        admins, engineers, why = the_people.read(entries)
+        if why:
+            typer.echo(f"✗ invalid: {why}. Nothing was changed")
+            raise typer.Exit(2)
+        for role, new in zip(("admin", "engineer"), (admins, engineers), strict=True):
+            now = [p["person"] for p in held.data["people"] if p["role"] == role]
+            said = the_people.moved(now, new)
+            typer.echo(f"  {role}: +{said['added']} -{said['removed']} ={len(said['unchanged'])}")
+        typer.echo("nothing was written — run it again with --yes to write it")
+        return
+    outcome = _perform("product_people_set", project=name, people=entries)
+    if not outcome.ok:
+        typer.echo(f"✗ {outcome.code}: {outcome.message}")
+        raise typer.Exit(2)
+    typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else outcome.message)
+    for role in ("admins", "engineers"):
+        said = outcome.data[role]
+        typer.echo(f"  {role}: +{len(said['added'])} -{len(said['removed'])} "
+                   f"={len(said['unchanged'])}")
+    typer.echo(f"  digest {outcome.data['digest']}")
+
+
+@product_people_app.command("list")
+def product_people_list(name: str) -> None:
+    """Who may approve or act on the product, with the digest `set` answers."""
+    outcome = _perform("product_people_list", project=name)
+    if not outcome.ok:
+        typer.echo(f"✗ {outcome.code}: {outcome.message}")
+        raise typer.Exit(2)
+    typer.echo(outcome.message)
+    for person in outcome.data["people"]:
+        typer.echo(f"  {person['role']:<9} {person['person']}")
+    typer.echo(f"  digest {outcome.data['digest']}")
 
 
 @product_app.command("declare")

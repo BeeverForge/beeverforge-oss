@@ -70,7 +70,7 @@ from typing import NamedTuple
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from beeverforge import gitpin, namespace, preview
+from beeverforge import gitcredential, gitpin, namespace, preview
 from beeverforge.adapters.preview.base import PREFIX, refusals
 from beeverforge.preview.assemble import shape_edits, url_var
 from beeverforge.preview.plan import (
@@ -504,7 +504,11 @@ class TreeSource(BaseModel):
 
 
 def _git(*args: str, timeout: float = 600) -> Ran:
-    return _host(["git", *args], env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}, timeout=timeout)
+    """One git command on the worker. One that reaches a URL carrying the platform's credential (a
+    clone, a fetch) asks no credential helper (#744)."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    env = gitcredential.cleared_for(gitcredential.reached(args), env)
+    return _host(["git", *args], env=env, timeout=timeout)
 
 
 def _default_branch(source: str) -> str:
@@ -803,7 +807,8 @@ def _own_shape(layout: Layout, project, unit: Unit, tree: str, base_cfg):
     # checkout — a link out of it would hand the reader any file on the worker — and a failure is
     # said WITHOUT the reader's words, which can quote the file they could not parse
     root = os.path.realpath(layout.root(tree, "change"))
-    where = os.path.realpath(os.path.join(root, project.manifest_path))
+    where = os.path.realpath(os.path.join(
+        root, namespace.in_repo(Path(root), project.manifest_path)))
     if not where.startswith(root + os.sep) or not os.path.isfile(where):
         return ("the change's manifest is not a file inside its checkout, so the preview runs the "
                 "base branch's version.", "", "base", base_cfg)
@@ -940,6 +945,15 @@ class ComposeRuntime:
                        f"{plugin.said} — the worker image carries it at /usr/local/lib/docker/"
                        f"cli-plugins; a worker on the host needs Docker Desktop's, or the "
                        f"`docker-compose-plugin` package")
+        # COMPOSE v5 HAS NO BUILDER OF ITS OWN (#753): `up --build` hands a `build:` section to
+        # Docker Bake, which is the buildx plugin, so without it every preview that builds fails at
+        # its first build, in compose's words, minutes in. Asked here instead, in one sentence.
+        buildx = _host(["docker", "buildx", "version"], env=env, timeout=30)
+        if buildx.rc:
+            out.append(f"the buildx plugin is not usable with DOCKER_CONFIG={docker_config()}: "
+                       f"{buildx.said} — compose builds a preview's `build:` through it; the "
+                       f"worker image carries it at /usr/local/lib/docker/cli-plugins; a worker "
+                       f"on the host needs Docker Desktop's, or the `docker-buildx-plugin` package")
         if self.reach == "network":
             if not self.panel_container:
                 out.append("BEEVERFORGE_PANEL_CONTAINER is not set — the panel cannot join a "

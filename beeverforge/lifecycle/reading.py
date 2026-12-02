@@ -15,7 +15,8 @@ is which step.
     preview ready   a pull request a person decides (`pr_opened` with `needs_person`), and every
                     pass a person asked for, ready to try again (`adjusted`)
     adjusting       a pass sent back (`resumed`), and a "not yet" at a stage whose words become
-                    the next pass (`stage_rejected`)
+                    the next pass (`stage_rejected`) — never a park sent back to work (`resumed`
+                    with `gate: park`, #482), which leaves the card where its park left it
     accepted        the requester's "that's it" (`accepted`)
     merged          the change went in (`merged`)
     in staging      on a stage, before it reaches everyone (`staged`)
@@ -75,7 +76,7 @@ def step_of(event: str, facts: dict | None = None) -> str | None:
     leaves the card at the step it was at."""
     facts = facts or {}
     if event in _BY_EVENT:
-        return _BY_EVENT[event]
+        return _loop_step(event, facts)
     if event == "pr_opened":
         # A PERSON DECIDES IT: the change is theirs to try. An armed merge waits on a build
         return PREVIEW_READY if facts.get("needs_person") else None
@@ -84,6 +85,15 @@ def step_of(event: str, facts: dict | None = None) -> str | None:
     if event in _OUT_OF_THE_LOOP:
         return ""
     return None
+
+
+def _loop_step(event: str, facts: dict) -> str | None:
+    """The step an event of the loop is — `None` for a park sent back to work (#482), which is not
+    a pass of the requester's loop: the park took the card out of it, and the work restarting does
+    not put it back."""
+    if event == "resumed" and facts.get("gate") == "park":
+        return None
+    return _BY_EVENT[event]
 
 
 def step(history) -> Reading:

@@ -1,0 +1,43 @@
+projects:
+  tidewater:
+    accepts_test_work: false
+    adjust_passes: 2
+    admins: []
+    box: null
+    channel: ''
+    channel_options: {}
+    ci:
+      kind: github
+      options: {}
+      repo: tidewater/tidewater
+    enabled: true
+    factory_board: null
+    forge:
+      kind: github
+      options: {}
+      repo: tidewater/tidewater
+    harness: null
+    knowledge_experiment: false
+    language: en
+    manifest_path: .beeverforge/project.yaml
+    model: null
+    name: tidewater
+    people: {}
+    preview: null
+    product:
+      accept_on_behalf: false
+      admins: []
+      agent_name: Nina
+      channel_options: {}
+      docs_branch: main
+      docs_repo: tidewater/context
+      enabled: true
+      engineers: []
+      staging_url: ''
+      timezone: ''
+    release_by_requester: false
+    repo_path: /srv/products/tidewater
+    tracker:
+      kind: github
+      options: {}
+      repo: tidewater/tidewater

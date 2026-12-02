@@ -19,6 +19,8 @@ import subprocess
 
 import pytest
 
+from beeverforge.adapters.sandbox.worktree import tree_path
+
 
 def _git(where, *args) -> subprocess.CompletedProcess:
     return subprocess.run(["git", "-C", str(where), *args], capture_output=True, text=True,
@@ -105,7 +107,7 @@ def test_a_branch_that_really_is_gone_still_degrades_to_a_fresh_start(box, repo,
     that is this repository."""
     box.prepare(repo_path=repo, base_branch="main", branch="beeverforge/1",
                 checkout_existing=False, remote_url=str(repo))
-    _git(repo, "worktree", "remove", "--force", str(pathlib.Path(box.root) / "beeverforge-1"))
+    _git(repo, "worktree", "remove", "--force", str(tree_path(box.root, repo, "beeverforge/1")))
     _git(repo, "branch", "-D", "beeverforge/1")
 
     fresh = box.prepare(repo_path=repo, base_branch="main", branch="beeverforge/1",
@@ -235,7 +237,10 @@ def test_the_auto_hold_carries_the_WHOLE_sentence_and_the_address():
 
     src = inspect.getsource(machine.JobRunner._auto_merge)
     assert "str(exc)[:150]" not in src, "the sentence is truncated before the file name"
-    assert "pr_url=pr" in src, "the hold names no pull request"
+    # THIS hold's call, not the function's: a lease refused after the rebase holds with the
+    # address too (#11), and would answer for this one
+    said = src.index("could not be merged — needs a human")
+    assert "pr_url=pr" in src[said:src.index(")", said)], "the hold names no pull request"
 
 
 # ── one refusal, asked by every door ────────────────────────────────────────────────────────────

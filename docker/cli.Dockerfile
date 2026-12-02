@@ -41,7 +41,7 @@
 # without a `TARGETARCH` branch, and both are pinned — an unpinned client is the moving dependency
 # this project refuses everywhere else.
 FROM docker:28-cli AS docker-client
-FROM docker/compose-bin:v2.32.4 AS compose-plugin
+FROM docker/compose-bin:v5.8.1 AS compose-plugin
 
 FROM python:3.12-slim
 
@@ -104,6 +104,8 @@ COPY pyproject.toml README.md LICENSE NOTICE ./
 # the backend warns and installs an empty description today; a newer one may refuse the build.
 COPY docs/pypi.md ./docs/pypi.md
 COPY beeverforge ./beeverforge
+# OpenFactory 0.7's import name, which 0.7 add-ons import until 1.1 — a package pyproject.toml declares
+COPY openfactory ./openfactory
 # THE SAME INSTALL STEP THE OTHER TWO IMAGES RUN, as the same script — see
 # `docker/install-addons.sh` for why it is a script a guard can EXECUTE rather than a shell line a
 # guard can only read (a reviewer once replaced its existence test with one that is always true and

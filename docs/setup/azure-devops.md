@@ -2,7 +2,7 @@
 
 The all-Microsoft scenario, end to end: work items on **Azure Boards**, code and pull requests
 on **Azure Repos**, builds observed on **Azure Pipelines** — no GitHub anywhere, and the `gh`
-CLI is not needed. Each of those is an **adapter**: the platform ships at least two for every
+CLI is not needed. Each of those is an **adapter**: BeeverForge Community ships at least two for every
 axis, so this page is one connector's setup rather than a requirement, and
 [github.md](github.md) is the same walkthrough for the other side. Everything below was exercised against a live Azure DevOps organisation
 (fx-ado, 2026-08-06); where a screen name could still drift with Microsoft's UI, the step says
@@ -99,6 +99,16 @@ kept from reaching the endpoint itself, so `beeverforge doctor` adds a `box_iden
   stored secret instead.
 - **remote box**: it receives the minted token and never the declaration. What the remote
   machine can reach is for its own platform to bound.
+
+**A private package source is not reached through the identity.** Only a remote box's launcher is
+handed the minted token. A container or worktree box is handed none, and neither is the box that
+proves your `setup:` during onboarding, which is built from the same settings as the job's box.
+So a `setup:` that restores from a private feed (a `nuget.config` listing your organisation's
+Azure Artifacts feed, for example) fails in both the proof and the job, with the same error. The
+box runs code the agent wrote, so the identity's token is deliberately kept out of it. To restore
+from a private feed, give the box a credential scoped to reading that feed: name its variable in
+the project's `box.env`, and have your `setup:` hand it to the build tool the way the tool reads
+one.
 
 ## 2 · Tell `init`, fill one row
 

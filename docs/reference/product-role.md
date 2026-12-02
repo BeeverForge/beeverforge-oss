@@ -15,7 +15,9 @@ The role refuses to run half-configured, so three places name each other:
 | the context repo | `.beeverforge/product.yaml` — `product: <name>` + `sources:` (EVERY repo implementing it) |
 | each source repo | `docs_repo: <org>/<name>-context` in its `.beeverforge/project.yaml` |
 
-A mismatch is reported as a sentence naming both sides, not a stack trace. Two of the three are
+A mismatch is reported as a sentence naming both sides, not a stack trace. `product.yaml` is read
+as UTF-8: a file saved in another encoding (Latin-1, UTF-16) is refused with a sentence naming the
+byte offset where it stops being UTF-8 and the remedy, save it as UTF-8. Two of the three are
 written for you:
 
 ```bash
@@ -121,6 +123,40 @@ the place of the budgeted board section in an answer; `board.md` holds every car
 `BEEVERFORGE_PRODUCT_BRIEFING=off` turns it off and brings the board section back — the "without"
 arm of a measurement with the evaluation battery ([configuration](../configuration.md)).
 
+**A parked card reaches the product page (#482).** A card whose job is parked on a person (a
+state the briefing calls parked, `on_hold` or `needs_refinement` — its work stopped, for example
+after its repair attempts ran out) is read from the engine's job list
+(`beeverforge/product/parked.py`). It is listed in a product admin's Pending tab — what is waited on
+from them (ADR-0052) — as "#n needs you: …" with what the stop means, and the item opens the card
+(on a narrow screen, the side pane opens with it); their "what is waiting on me"
+(`product_pending`) counts it, in the same words. Anybody else does not see it there: they read
+that it is stopped on the card itself, and that it waits on a product admin, named. When the
+engine's job list cannot be read, both say the parked cards could not be read, never that nothing
+is parked (ADR-0041). A card clicked on the read-only board opens in
+place, in the board's drawer, read only. **The product side never shows the tech-lead's triage**
+(ADR-0052 D10, the maintainer's scope on #482): the card view (`product_board` with `card=`) and
+the read-only drawer say what the stop means for the product — and, to a product admin, what is
+needed from them — and carry the card's latest comments written by people: every comment the
+platform itself wrote is left out — the triage, the job's hold comment with its technical reason,
+the door's notes — known by its posting identity (the local board's, `BEEVERFORGE_BOT_LOGIN`, an
+app's `…[bot]`) or by its own marks, each by its catalogued wording (a person's comment that
+opens with emphasis is still a person's). The drawer also says what the viewer may do about it — a product admin acts
+on the card on the product page, anybody else is told whom to ask — and links to that card. On a parked card a product admin may send it back with an instruction for
+the next attempt, or narrow what it must meet on a card the role opened from a request or a defect
+(`product_resume_parked`): both are written on the card, under `## Instruction for the next
+attempt` and the acceptance criteria, and the job is resumed. Anybody else is told who may; a park
+that asks a question with options of its own is answered with one of them on the factory's
+question, and is refused here, naming them. The role's board section (briefing off) marks a parked
+card as parked whatever column the board read it in, in the turn's register: the tech-lead's
+recommendation to an engineer in a private conversation alone, what the stop means to a client,
+and to a product admin also what is needed from them (narrowing offered only on a card that may be
+narrowed) — for a park that asks a decision, that it is
+answered with one of its options on the factory's question; it says when whether a card is parked
+could not be read. With the briefing on (the default), where the briefing takes the board section's
+place, the same parked marks ride with the briefing. A turn reads the engine's job list and each
+parked card's thread once, however often the role is built in it; the product page's lists read
+no thread, and a card's view reads its own. `beeverforge product pending` lists a parked card with what the stop means under it.
+
 **It checks the map against the code, and says where the map is thin (#268).** On every turn
 each concept of each source's bundle is re-checked against the code mounted for that source
 (`check_concepts`, the tech-lead's own check); one whose code moved is **named stale** in the
@@ -162,7 +198,13 @@ like the schedule's. `product_status` answers `knowledge`: when the index was la
 (`refreshed_at`), how the last pass ended (`outcome`: `refreshed`, `degraded`, `failed` or
 `no-context`) and whether the schedule or a person ran it (`by`), what it brought the index up to
 (`sources`), each thing it did not bring up, in a sentence (`degraded`), and since when a pass is
-running (`running_since`); a pass whose worker stopped is said to have never finished. The records are derived: they live under the product's
+running (`running_since`); a pass whose worker stopped is said to have never finished. It answers
+`readable` too (#493): what the role can read — `documents` (`count`, and `at`, the index's
+`checked_at`), `bundle` (`at`, the latest bundle's `generated_at`; `missing`, the declared sources
+with no bundle; `why`, what could not be read, as a fixed sentence: the cause is in the
+worker's log, never on the page) and `concepts` (`count`, and `at`, the latest
+concept's `generated_at`), each `at` null when there is none, plus `sources`, one entry per
+declared source. The product page's System tab shows the three, with their dates or "none". The records are derived: they live under the product's
 state directory and are rebuilt from the repository when deleted. A file that **cannot** be
 read — a protected PDF, a format nothing reads, a file over the size limit, a link out of the
 repository — is recorded with why, listed under *Documents* on the product page, and named in
@@ -212,6 +254,27 @@ where it came from (`origin`), the order to review it in (`order`), where the de
   or `conversations/` — which only a person's confirmation and the distiller write — ever lands;
   nothing is read or written through a link the context repository holds, and what is left out
   counts toward the import's bound of files like what is read.
+
+**A requirement's number is never reused (#490).** A requirement removed from the context
+repository takes its file with it, not its number: a number found in the context repository's
+history (any `NNNN-slug.md` ever added under the requirements directory), cited by a card's
+`## Source`, or held by a requirement's own loop in the ledger (the product's delivery or
+acceptance of it, or a release's acceptance naming it) stays retired, and the next requirement is
+numbered after all of them. An import numbers what it brings from the same floor, when it plans
+and when it lands. A question, remedy or finding about a card has the card's number as
+its subject and retires nothing. A requirement removed while delivered cards cite it is reported as a
+`requirement-removed` corpus error naming those cards, with the remedy: restore the file from the
+repository's history, or write a requirement that supersedes it. The removal is not refused, since
+it happens outside the platform. Loops and cards resolve a requirement by the file they were
+filed from, as a card's `## Source` records it (`` `requirements/0001-x.md` @ `<commit>` ``), so a
+different requirement under the same number is never taken for the one they were filed from. The
+commit is recorded beside the path, on the card and on the delivery's loop, for a later check; it
+is not compared yet, so a file rewritten in place under the same path still reads as the same
+requirement.
+When the requirement a delivery was filed from is gone, the person is told about it by that path,
+not by its number: in the delivery announcement, and in the reply naming which delivery a "yes"
+settled. The panel's requirements list shows the `requirement-removed` error with the corpus's
+other findings.
 
 What is imported lands **as it came, not scrubbed**: the person said yes to that plan, and a scrub
 would land another text. What reaches a model from the context repository is withheld where it is
@@ -264,6 +327,22 @@ product's whole memory (#269): a card closed years ago, a requirement dropped or
 document, a distilled conversation — each with its date and what became of it, searched before
 anything is locked, and only among what this conversation may be shown. A draft is checked
 against the same list before it is shown for its yes.
+
+**A long reply is kept whole (#713).** Each line of a conversation is stored whole up to 64,000
+characters; a longer one is kept to that length and marked where it was cut, and the page, a
+reload and the role all show the mark. When the role reads its conversation back, its own latest
+reply is read whole, and the earlier turns its budget leaves out are named in its prompt by count
+and characters.
+
+**It keeps the plan it lays out (#485).** When the role sets out a plan of requirements to write
+in a conversation, it marks the plan, and the platform records it for that conversation in
+`plans.json` in the project's memory directory, read back by every process. Each item has a
+state: to write, written as REQ-n, agreed, or broken down. A state moves forward only when the
+write really happens, never because the role said so. Every turn in that conversation hands the
+role the plan, its next unwritten item and how many items remain, so "the next requirement"
+means the next item of the plan still to write, not the next requirement on record. The role is
+told never to call the plan complete while any item remains, and after each requirement of the
+plan is written the platform says which item is next and how many are left.
 
 **What a quiet conversation came to is kept (#269).** A requirement, a decision, a card or a fact
 is written the moment it is confirmed. What nobody confirmed — an option refused, a preference, a

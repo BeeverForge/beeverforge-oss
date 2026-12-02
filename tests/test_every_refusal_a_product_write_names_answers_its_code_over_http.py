@@ -27,6 +27,7 @@ from fastapi.testclient import TestClient
 
 from beeverforge.actions import catalog
 from beeverforge.product.authoring import REFUSALS, WriteResult
+from tests.no_0_7_workflow import HoldsNoFormerWorkflow
 from tests.test_a_card_nobody_started_can_be_closed_and_removed import (  # noqa: F401 — fixtures
     _opened_by_product,
     board,
@@ -63,6 +64,7 @@ ROWS: dict[str, tuple[dict[str, object], str]] = {
     "product_correct_card": ({"number": "7", "text": "Lock it", "yes": True}, "correct_card"),
     "product_adjust": ({"number": "7", "instruction": "make it monthly"}, "send_back"),
     "product_accept_change": ({"number": "7"}, "accept_change"),
+    "product_resume_parked": ({"number": "7", "instruction": "try again"}, "resume_parked"),
     "product_record_decision": ({"number": "7", "decision": "monthly", "yes": True},
                                 "record_decision"),
     "product_confirm_capability": ({"capability": "billing", "yes": True},
@@ -150,7 +152,7 @@ class _PastTheGates:
                                corpus=SimpleNamespace(by_number=lambda n: promise))
 
 
-class _Worker:
+class _Worker(HoldsNoFormerWorkflow):
     """The durable engine's client, handing back the activity's dict as the worker would."""
 
     def __init__(self, answer: dict):

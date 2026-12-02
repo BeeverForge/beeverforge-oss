@@ -259,7 +259,7 @@ def _instructions(name: str) -> list[str]:
 
 def _stages(name: str) -> list[list[str]]:
     """One list per `FROM`. Checked PER STAGE and never per file, because the worker builds its
-    toolbox in a `node:20-slim` of its own: a step present in the final stage only leaves that one
+    toolbox in a stage of its own: a step present in the final stage only leaves that one
     broken, which is exactly how it broke."""
     out: list[list[str]] = []
     for line in _instructions(name):

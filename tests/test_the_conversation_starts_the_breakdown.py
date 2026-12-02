@@ -367,6 +367,8 @@ def started(monkeypatch):
     monkeypatch.setattr(staging, "_EXPIRED_TOMBSTONES", {})
     monkeypatch.setattr(transcript, "record", lambda *a, **k: "")
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     seen = SimpleNamespace(calls=[], answer=breaking.STARTED)
 
     def _start(project, number, **kw):
