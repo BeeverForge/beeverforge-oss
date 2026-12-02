@@ -56,6 +56,24 @@ say() { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }
 stop() { printf 'rehearse-upgrade: %s\n' "$*" >&2; exit 1; }
 
+# WHAT THE NETWORK DROPS IS TRIED AGAIN, AND NOTHING ELSE (#894). ghcr.io answered `EOF` half way
+# through the previous CLI on 2026-12-02, and the release stopped with its version pull request
+# merged. A download runs up to four times, 15, 30 and 60 seconds apart, and says each failed try.
+# A check is never tried again: a sum, a function, the upgrade's init, a value, a port.
+rehearsal_tries=4
+rehearsal_again() {
+    rehearsal_tried=1
+    rehearsal_wait=15
+    until "$@"; do
+        [ "$rehearsal_tried" -lt "$rehearsal_tries" ] || return 1
+        # on stderr: what is tried again may have its own output sent away
+        say "\`$1 $2\` failed (try $rehearsal_tried of $rehearsal_tries), trying again in ${rehearsal_wait}s" >&2
+        sleep "$rehearsal_wait"
+        rehearsal_tried=$((rehearsal_tried + 1))
+        rehearsal_wait=$((rehearsal_wait * 2))
+    done
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
         --from) [ $# -ge 2 ] || stop "--from needs a release tag, such as v0.2.0"; rehearsal_from="$2"; shift 2 ;;
@@ -130,14 +148,14 @@ init_as_the_installer_does() {
 
 step "The previous release, $rehearsal_from: its installer and its CLI write a fresh .env.compose"
 for asset in install.sh SHA256SUMS; do
-    curl -fsSL -o "$rehearsal_scratch/previous/$asset" "$rehearsal_releases/download/$rehearsal_from/$asset" \
-        || stop "could not download $asset of $rehearsal_from from its release page"
+    rehearsal_again curl -fsSL -o "$rehearsal_scratch/previous/$asset" "$rehearsal_releases/download/$rehearsal_from/$asset" \
+        || stop "could not download $asset of $rehearsal_from from its release page, in $rehearsal_tries tries"
 done
 ( cd "$rehearsal_scratch/previous" && sha256sum -c SHA256SUMS --ignore-missing >/dev/null 2>&1 ) \
     || ( cd "$rehearsal_scratch/previous" && shasum -a 256 -c SHA256SUMS --ignore-missing >/dev/null 2>&1 ) \
     || stop "the installer of $rehearsal_from does not match its release's SHA256SUMS"
-docker pull --quiet "${rehearsal_registry}/beeverforge-cli:${rehearsal_from}" >/dev/null \
-    || stop "could not pull the CLI of $rehearsal_from"
+rehearsal_again docker pull --quiet "${rehearsal_registry}/beeverforge-cli:${rehearsal_from}" >/dev/null \
+    || stop "could not pull the CLI of $rehearsal_from in $rehearsal_tries tries"
 BEEVERFORGE_WORK_DIR="$rehearsal_scratch/work" \
     init_as_the_installer_does "$rehearsal_scratch/previous/install.sh" "$rehearsal_from" 0
 [ -f "$rehearsal_dir/.env.compose" ] || stop "the CLI of $rehearsal_from wrote no .env.compose"
@@ -149,13 +167,14 @@ cp "$rehearsal_dir/.env.compose" "$rehearsal_scratch/before.env"
 step "The new version, $rehearsal_to: its CLI from this tree"
 if [ -z "$rehearsal_cli" ]; then
     rehearsal_cli="beeverforge-cli:rehearsal-$$"
-    docker build --quiet -f "$ROOT/docker/cli.Dockerfile" -t "$rehearsal_cli" "$ROOT" >/dev/null \
-        || stop "could not build the CLI from $ROOT/docker/cli.Dockerfile"
+    rehearsal_again docker build --quiet -f "$ROOT/docker/cli.Dockerfile" -t "$rehearsal_cli" "$ROOT" >/dev/null \
+        || stop "could not build the CLI from $ROOT/docker/cli.Dockerfile in $rehearsal_tries tries"
     rehearsal_built=1
     say "built from $ROOT"
 else
-    docker image inspect "$rehearsal_cli" >/dev/null 2>&1 || docker pull --quiet "$rehearsal_cli" >/dev/null \
-        || stop "the image \`$rehearsal_cli\` is not on this machine and could not be pulled"
+    docker image inspect "$rehearsal_cli" >/dev/null 2>&1 \
+        || rehearsal_again docker pull --quiet "$rehearsal_cli" >/dev/null \
+        || stop "the image \`$rehearsal_cli\` is not on this machine and could not be pulled in $rehearsal_tries tries"
     say "given: $rehearsal_cli"
 fi
 say "image: $(docker image inspect --format '{{.Id}}' "$rehearsal_cli")"

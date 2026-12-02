@@ -232,6 +232,21 @@ What a run does, each step being the one [Making a release](#making-a-release) d
 **It does not lock `main`.** A pull request that merges after the version pull request is not in
 the release. One that merged beside it with a fragment stops the tag (step 3).
 
+**What the network drops is tried again, and nothing else** (#894). A download or a push can fail
+on a dropped connection, and at 02:00 nobody starts a run again. So each of these steps runs up to
+four times, 15, 30 and 60 seconds apart, and the log says each failed try:
+- `git fetch`, the push of the version branch, and the push of the tag. A tag already pushed is
+  found up to date;
+- the release script's reads of GitHub: `gh api` with no method and no field, `gh run list`, and
+  `gh run view`;
+- in the rehearsal, the previous release's installer and sums, the pull of its CLI, the build of
+  the new CLI, and the pull of a CLI given with `--cli-image`.
+
+A step that writes is never run twice: a comment, a pull request, a merge, a rerun, a commit. A
+check that fails is an answer and is not tried again: the installer's sums, its functions, the
+upgrade's `init`, a value it lost, a port. A step that fails four times stops the release, which
+says why, as below.
+
 **A night that cannot release says why in an issue**, and takes no further step:
 - before the release has a tracking issue (a red CI on `main`, a release left half made, a hotfix
   `main` cannot carry), in the issue `The nightly release did not start`, one comment a night;

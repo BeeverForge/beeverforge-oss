@@ -344,7 +344,7 @@ jobs:
           git config user.name "${AUTHOR}[bot]"
           git config user.email "$(gh api "/users/${AUTHOR}[bot]" --jq .id)+${AUTHOR}[bot]@users.noreply.github.com"
           git tag -a "$TAG" "$SHA" -m "BeeverForge $VERSION"
-          git push origin "$TAG"
+          python3 scripts/nightly_release.py push "$TAG"
       # THE WORKFLOW'S OWN TOKEN FROM HERE: it only reads, and a release can outlast the App's hour.
       - id: published
         name: release.yml publishes it, and it is Latest
