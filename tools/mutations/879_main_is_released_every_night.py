@@ -18,6 +18,10 @@ each decision being a function of `scripts/nightly_release.py`, and the upgrade 
   the rehearsal  marks what a real installation holds, fails on any loss, runs this tree's CLI
                  the way the installer does, and removes what it made
   the workflow   the order of the jobs, who can read the App's key, and a night that says why
+  the go         a night needs none; an admin's start is one; anybody else's waits for the team,
+                 in an environment read before it is named
+  the scope      every pull request of a release names #881, and a closing word in its notes
+                 never reaches its description
 """
 
 TEST = "tests/test_main_is_released_every_night.py"
@@ -26,6 +30,9 @@ MARKS = "scripts/rehearse_upgrade.py"
 REHEARSAL = "scripts/rehearse-upgrade.sh"
 WORKFLOW = ".github/workflows/nightly-release.yml"
 RELEASING = "docs/RELEASING.md"
+
+GO_ENVIRONMENT = ("    environment: ${{ needs.plan.outputs.go == 'release' && 'release'"
+                  " || 'release-by-hand' }}\n")
 
 MUTATIONS = [
     # ── the hour ────────────────────────────────────────────────────────────────────────────
@@ -312,6 +319,74 @@ MUTATIONS = [
     ("a fork's schedule releases too", WORKFLOW,
      "    if: github.repository == 'BeeverForge/beeverforge-oss'\n",
      ""),
+
+    # ── the go ────────────────────────────────────────────────────────────────────────────
+    ("THE DEFECT: anybody who can write starts a release, and the App tags it", SCRIPT,
+     "    if admin:\n        return ENVIRONMENT,",
+     "    if True:\n        return ENVIRONMENT,"),
+
+    ("a maintainer's role is read as an admin's", SCRIPT,
+     '        admin = role.get("permission") == "admin"\n',
+     '        admin = role.get("permission") in ("admin", "maintain", "write")\n'),
+
+    ("a role that cannot be read is an admin's", SCRIPT,
+     "    except (Stop, ValueError, AttributeError):\n        admin = False\n",
+     "    except (Stop, ValueError, AttributeError):\n        admin = True\n"),
+
+    ("a night started again by a person is still the night's", SCRIPT,
+     '    if event == "schedule" and attempt == 1:\n',
+     '    if event == "schedule":\n'),
+
+    ("an environment that asks nobody lets the run through", SCRIPT,
+     "    if not asked:\n        raise Stop(",
+     "    if False:\n        raise Stop("),
+
+    ("an environment that asks somebody besides the team lets the run through", SCRIPT,
+     '    if asked != [f"Team {MANAGERS}"]:\n',
+     '    if f"Team {MANAGERS}" not in asked:\n'),
+
+    ("an environment that cannot be read is taken as asking nobody", SCRIPT,
+     '        raise Stop(f"{cannot}could not be read ({error}){setup}") from None\n',
+     '        return BY_HAND, "unread"\n'),
+
+    ("the job `go` waits in the environment that holds the key", WORKFLOW,
+     GO_ENVIRONMENT,
+     "    environment: release\n"),
+
+    ("an answer that is not `release` goes through without a wait", WORKFLOW,
+     GO_ENVIRONMENT,
+     "    environment: ${{ needs.plan.outputs.go == 'release-by-hand' && 'release-by-hand'"
+     " || 'release' }}\n"),
+
+    ("the version pull request does not wait for the go", WORKFLOW,
+     "    needs: [plan, go]\n    if: needs.plan.outputs.release == 'true'\n",
+     "    needs: plan\n    if: needs.plan.outputs.release == 'true'\n"),
+
+    ("the run is asked about whoever started its first attempt", WORKFLOW,
+     '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"',
+     '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_ACTOR"'),
+
+    # ── the scope ─────────────────────────────────────────────────────────────────────────
+    ("THE DEFECT: a release's pull request names no scope, and the review cannot pass it", SCRIPT,
+     '        f"Closes #{SCOPE}, the issue',
+     '        f"See #{SCOPE}, the issue'),
+
+    ("the development version's pull request names no scope", SCRIPT,
+     '            f"minor{tracked} (`docs/RELEASING.md`, \\"Versions\\").{by}\\n\\n{scope}"\n',
+     '            f"minor{tracked} (`docs/RELEASING.md`, \\"Versions\\").{by}\\n\\n"\n'),
+
+    ("a closing word in the notes reaches the description", SCRIPT,
+     "    if _CLOSING.search(notes):\n",
+     "    if False:\n"),
+
+    ("the scope is an issue the page does not name", SCRIPT,
+     "SCOPE = 881\n",
+     "SCOPE = 882\n"),
+
+    # ── the rehearsal's installer ─────────────────────────────────────────────────────────
+    ("an installer without a function the rehearsal calls is run anyway", REHEARSAL,
+     '            || stop "the installer of $rehearsal_version has no function',
+     '            || say "the installer of $rehearsal_version has no function'),
 
     # ── the installer and the docs ──────────────────────────────────────────────────────────
     ("the installer no longer ends with the line the rehearsal cuts", "install.sh",

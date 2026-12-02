@@ -8,6 +8,7 @@ Docker, so each one is a function a test can ask:
 
   due           is this scheduled run the one that is 02:00 in Lisbon
   plan          is there a release to make, which version, and upgraded from which release
+  go            whose go the run has: the night's, an admin's, or a release manager's to wait for
   declare       write a version in `pyproject.toml` and `beeverforge/__init__.py`
   next-dev      the development version `main` declares after a release
   versions      the last release and the next minor, for a rehearsal that is not a release
@@ -16,8 +17,9 @@ Docker, so each one is a function a test can ask:
   left          no fragment is left at the commit to be tagged
   published     the release workflow published the tag, and the release is Latest
 
-The last four do call GitHub, through `gh` and `git`, and every call goes through one function a
-test replaces. What `pull-request` decides between two calls is `checks`, which a test asks too.
+`go` and the last four do call GitHub, through `gh` and `git`, and every call goes through one
+function a test replaces. What `pull-request` decides between two calls is `checks`, which a test
+asks too.
 
 A COMMAND THAT STOPS SAYS WHY TWICE: as an error in the run's log, and as the step's output
 `stopped`, which the workflow writes in the release's tracking issue. A red run alone tells the
@@ -97,6 +99,23 @@ PASSED = ("success", "skipped", "neutral")
 #: `pull-request` exits with this when `main` moved while the pull request was checked.
 MOVED = 3
 
+#: The environment that holds the release App's key, which a night and an admin's start go
+#: straight to, and the one where any other start waits for a release manager. The second asks
+#: the team below for a review, and nobody else (`docs/RELEASING.md`, "One-time setup").
+ENVIRONMENT = "release"
+BY_HAND = "release-by-hand"
+MANAGERS = "release-managers"
+
+#: The issue that says what a release's own pull requests may contain. Each of them names it with
+#: a closing word, because that is how the review finds the scope it reads a pull request against
+#: (`.github/workflows/opus-semantic-review.yml`), and nobody writes an issue at 02:00. The first
+#: merge closes it, and a closed issue is still the scope of the pull requests that name it.
+SCOPE = 881
+
+_CLOSING = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:[\w.-]+/[\w.-]+)?#\d+", re.IGNORECASE
+)
+
 
 class Stop(Exception):
     """The release cannot be made, and somebody has to look: the run fails with this text."""
@@ -128,6 +147,66 @@ def due(schedule: str, now: dt.datetime) -> bool:
         )
     offset = now.astimezone(ZONE).utcoffset() or dt.timedelta(0)
     return offset == dt.timedelta(hours=CRONS[schedule])
+
+
+def go(event: str, attempt: int, actor: str, *, repo: str,
+       run: Callable[[list[str]], str] | None = None) -> tuple[str, str]:
+    """Whose go this run has: the environment the job `go` names, and how the run started.
+
+    THE NIGHT STARTS ITSELF. The first attempt of a scheduled run is nobody's start, and it is
+    asked nothing: a night does not depend on what GitHub says of whoever last touched the cron
+    line. A scheduled run that somebody starts AGAIN is that person's start, because `due` reads
+    the cron line and not the clock, and the run would release in the middle of the afternoon.
+
+    AN ADMIN'S START IS A GO: the ruleset `release tag creation` lets the admin role create the
+    tag, so an admin who starts a release could have made it by hand.
+
+    ANYBODY ELSE'S START WAITS FOR A RELEASE MANAGER. Being able to write here is not being
+    allowed to tag, and the App would tag for whoever started the run. The workflow's token can
+    read a person's role in this repository and cannot read a team's members, so GitHub is the
+    one that asks the team: the job `go` names the environment `release-by-hand`, whose required
+    reviewers are the team. A role that cannot be read is not an admin's.
+
+    THAT ENVIRONMENT IS READ BEFORE ANY JOB NAMES IT. GitHub creates an environment a job names
+    and nobody made, with no rule at all, and the wait for a go would be no wait. It has to ask
+    the team for a review, and nobody else."""
+    run = run or _command
+    if event == "schedule" and attempt == 1:
+        return ENVIRONMENT, "by itself"
+    try:
+        role = json.loads(run(["gh", "api", f"repos/{repo}/collaborators/{actor}/permission"]))
+        admin = role.get("permission") == "admin"
+    except (Stop, ValueError, AttributeError):
+        admin = False
+    if admin:
+        return ENVIRONMENT, f"by hand, by {actor}, an admin of this repository"
+    cannot = (f"{actor} started this release by hand and is not an admin of this repository, so "
+              f"it waits for a release manager's go in the environment `{BY_HAND}`; but that "
+              f"environment ")
+    setup = ". Nothing is released (docs/RELEASING.md, \"One-time setup\")"
+    try:
+        rules = json.loads(run(["gh", "api", f"repos/{repo}/environments/{BY_HAND}"]))
+    except (Stop, ValueError) as error:
+        raise Stop(f"{cannot}could not be read ({error}){setup}") from None
+    asked = sorted(
+        _reviewer(reviewer)
+        for rule in rules.get("protection_rules") or []
+        if rule.get("type") == "required_reviewers"
+        for reviewer in rule.get("reviewers") or []
+    )
+    if not asked:
+        raise Stop(f"{cannot}asks nobody for a review, and would let anybody through{setup}")
+    if asked != [f"Team {MANAGERS}"]:
+        raise Stop(f"{cannot}asks {', '.join(asked)} for a review, and not the team "
+                   f"`{MANAGERS}` alone{setup}")
+    return BY_HAND, (f"by hand, by {actor}: a release manager lets it through, in the "
+                     f"environment `{BY_HAND}`")
+
+
+def _reviewer(reviewer: dict) -> str:
+    """A required reviewer of an environment, as `Team <slug>` or `User <login>`."""
+    who = reviewer.get("reviewer") or {}
+    return f"{reviewer.get('type')} {who.get('slug') or who.get('login')}"
 
 
 def last_final(tags: list[str]) -> tuple[int, int, int] | None:
@@ -298,10 +377,17 @@ def body_of(version: str, notes: str, fragments: int, date: str, issue: str, whe
     the notes of a night after a long gap are longer, so they are then left to `CHANGELOG.md`."""
     tracked = f", tracked in #{issue}" if issue else ""
     by = f" Opened by the nightly release workflow: {where}." if where else ""
+    # THE ONE CLOSING WORD OF THE DESCRIPTION, and never on the tracking issue, which the last
+    # job closes after the tag.
+    scope = (
+        f"Closes #{SCOPE}, the issue that says what a pull request of a release may contain: "
+        f"the review reads this one against it. It is closed already, and stays the scope of "
+        f"every such pull request.\n\n"
+    )
     if not _FINAL.match(version):
         return (
             f"The package declares `{version}`, the development version of the next night's "
-            f"minor{tracked} (`docs/RELEASING.md`, \"Versions\").{by}\n\n"
+            f"minor{tracked} (`docs/RELEASING.md`, \"Versions\").{by}\n\n{scope}"
             f"- **Version line:** `{PYPROJECT}`, `{PACKAGE}`, and `{OPENAPI}` written again with "
             f"`python -m beeverforge.api.openapi`.\n"
             f"- **Nothing else changes.** It carries `{LABEL}`: there is nothing here a reader of "
@@ -309,7 +395,7 @@ def body_of(version: str, notes: str, fragments: int, date: str, issue: str, whe
         )
     head = (
         f"Release {version}{tracked}: the package declares `{version}`, and its notes are "
-        f"assembled (`docs/RELEASING.md`, \"The version pull request\").{by}\n\n"
+        f"assembled (`docs/RELEASING.md`, \"The version pull request\").{by}\n\n{scope}"
         f"- **Version line:** `{PYPROJECT}`, `{PACKAGE}`, and `{OPENAPI}` written again with "
         f"`python -m beeverforge.api.openapi`.\n"
         f"- **Notes:** `python3 scripts/release_notes.py assemble {version} --date {date}` wrote "
@@ -318,6 +404,13 @@ def body_of(version: str, notes: str, fragments: int, date: str, issue: str, whe
         f"- **Nothing else changes.** It carries `{LABEL}` because it assembles the notes and "
         f"adds none.\n"
     )
+    # A CLOSING WORD IN THE NOTES WOULD ACT: GitHub reads a description for them, links the issue
+    # to this pull request and closes it at the merge, and the review would read it as scope.
+    if _CLOSING.search(notes):
+        return (
+            f"{head}\nThe section names an issue after a closing word, which a description would "
+            f"act on: read it in this pull request's `{CHANGELOG}`.\n"
+        )
     whole = f"{head}\n## The notes\n\n{notes.strip()}\n"
     if len(whole) <= 60000:
         return whole
@@ -590,6 +683,10 @@ def main(argv: list[str] | None = None) -> int:
     asking.add_argument("--schedule", required=True, help="the cron line that started the run")
     planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
     planning.add_argument("--kind", required=True, choices=("minor", "patch"))
+    going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
+    going.add_argument("--event", required=True, help="what started the run")
+    going.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
+    going.add_argument("--actor", required=True, help="who started this attempt")
     declaring = commands.add_parser("declare", help="write a version in the package's two files")
     declaring.add_argument("version")
     following = commands.add_parser("next-dev", help="the development version after a release")
@@ -607,7 +704,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
 
     try:
-        if args.command in ("ci", "left", "published", "pull-request") and not repo:
+        if args.command in ("go", "ci", "left", "published", "pull-request") and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "due":
             now = dt.datetime.now(dt.UTC)
@@ -619,6 +716,9 @@ def main(argv: list[str] | None = None) -> int:
             declared = declared_in(PYPROJECT.read_text(encoding="utf-8"))
             found = plan(args.kind, declared, listed.stdout.split(), fragments_in(Path(".")))
             print(_outputs(found), end="")
+        elif args.command == "go":
+            environment, started = go(args.event, args.attempt, args.actor, repo=repo)
+            print(f"go={environment}\nstarted={started}")
         elif args.command == "declare":
             declare(Path("."), args.version)
         elif args.command == "versions":

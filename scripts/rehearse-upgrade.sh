@@ -102,6 +102,13 @@ init_as_the_installer_does() {
     rehearsal_force=$3
     [ "$(tail -n 1 "$rehearsal_installer")" = 'main "$@"' ] \
         || stop "$rehearsal_installer does not end with the line \`main \"\$@\"\`, so its functions cannot be read without running it"
+    # THE FUNCTIONS ARE CALLED BY NAME, in an installer that was published as it is: one renamed
+    # since that release is said here, before half of an installer's run is done.
+    for rehearsal_function in resolve_the_docker_socket resolve_the_work_directory \
+        resolve_the_socket_group_a_container_sees run_init _cli; do
+        grep -Eq "^${rehearsal_function}\(\) *\{" "$rehearsal_installer" \
+            || stop "the installer of $rehearsal_version has no function \`$rehearsal_function\`, which the rehearsal calls: rehearse from a release that has it, or teach scripts/rehearse-upgrade.sh the name that release uses"
+    done
     # THE NAMES BELOW ARE THE INSTALLER'S, not this script's: its functions read them, and a
     # linter cannot see into the `eval`.
     # shellcheck disable=SC2034,SC2329

@@ -2,6 +2,7 @@
 #
 # WHAT A RUN DOES, which is "Making a release" in RELEASING.md, step by step, with nobody at it:
 #   plan      is there a release tonight, which version, and is `main`'s CI green on its commit
+#   go        a release a person started waits here for a release manager's go
 #   version   the pull request that declares the version and assembles its notes, to its merge
 #   rehearse  the upgrade rehearsal (rule 2) on that merge commit, with the CLI built from it
 #   tag       the tag on that commit, then `release.yml` publishes it, as for a tag made by hand
@@ -15,6 +16,12 @@
 #
 # A HOTFIX IS THE SAME RUN, STARTED BY HAND with `kind: patch`. It refuses when `main` carries
 # more than fixes since the last release: that patch goes on a release branch, by hand.
+#
+# A RELEASE A PERSON STARTED HAS A RELEASE MANAGER'S GO. Anybody who can write here can start
+# this workflow, and the App would tag for them. The night needs no go, and an admin's start is
+# one; anybody else's waits in the job `go`, whose environment `release-by-hand` asks the team
+# `release-managers` for a review. `scripts/nightly_release.py go` says which, and stops when
+# that environment would let anybody through.
 #
 # A NIGHT THAT CANNOT RELEASE WRITES WHY IN AN ISSUE: the release's tracking issue once it exists,
 # and before that the issue `The nightly release did not start`. A red run alone tells nobody why.
@@ -84,7 +91,9 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       previous: ${{ steps.plan.outputs.previous }}
       issue: ${{ steps.track.outputs.issue }}
-      stopped: ${{ steps.plan.outputs.stopped || steps.ci.outputs.stopped }}
+      go: ${{ steps.go.outputs.go }}
+      started: ${{ steps.go.outputs.started }}
+      stopped: ${{ steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -118,6 +127,12 @@ jobs:
           SHA: ${{ steps.plan.outputs.sha }}
         run: python3 scripts/nightly_release.py ci "$SHA"
 
+      - id: go
+        name: whose go this release has
+        if: steps.plan.outputs.release == 'true'
+        run: |
+          python3 scripts/nightly_release.py go --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR" | tee -a "$GITHUB_OUTPUT"
+
       - id: track
         name: the release's tracking issue
         if: steps.plan.outputs.release == 'true'
@@ -126,6 +141,7 @@ jobs:
           PREVIOUS: ${{ steps.plan.outputs.previous }}
           REASON: ${{ steps.plan.outputs.reason }}
           SHA: ${{ steps.plan.outputs.sha }}
+          STARTED: ${{ steps.go.outputs.started }}
         run: |
           issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"Release $VERSION\" in:title" \
                     --json number,title --jq "[.[] | select(.title == \"Release $VERSION\")][0].number // empty")
@@ -133,7 +149,9 @@ jobs:
             {
               echo "Made by the nightly release workflow: $RUN"
               echo
-              echo "- kind: \`$KIND\`, from \`main\` at $SHA (CI green), upgrading from \`$PREVIOUS\`"
+              echo "- kind: \`$KIND\`, planned on \`main\` at $SHA, whose CI is green, upgrading from \`$PREVIOUS\`"
+              echo "- the version pull request is built on \`main\` as it is when it opens, which may be a later commit, and merges only when the whole of CI passed on its own head"
+              echo "- started $STARTED"
               echo "- $REASON"
               echo
               echo "Every step writes its result below (docs/RELEASING.md, \"Making a release\")."
@@ -143,9 +161,28 @@ jobs:
           fi
           echo "issue=$issue" | tee -a "$GITHUB_OUTPUT"
 
+  # NOTHING IS WRITTEN BEFORE THIS JOB PASSES. It checks nothing out and runs nothing of the
+  # repository's: its environment is the go. Only the word `release`, the plan's answer for a
+  # night and an admin's start, goes straight through; any other answer, a missing one included,
+  # waits in `release-by-hand` for a release manager.
+  go:
+    name: a release manager's go, when a person started it
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ needs.plan.outputs.go == 'release' && 'release' || 'release-by-hand' }}
+    permissions: {}
+    steps:
+      - name: who let it through
+        env:
+          STARTED: ${{ needs.plan.outputs.started }}
+        run: |
+          echo "Started $STARTED. The run's page names who approved it, when a release manager had to (Actions → this run → approvals)."
+
   version:
     name: the version pull request
-    needs: plan
+    needs: [plan, go]
     if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 120
