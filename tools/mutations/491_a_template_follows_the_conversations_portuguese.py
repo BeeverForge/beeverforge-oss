@@ -16,6 +16,10 @@ and the harness directive naming the code as typed. Rows 19 to 24 put each other
 its own exact match: the tech lead's `pick`, an impediment's title, the repointed-cards notice,
 the shipped card layout, the product's own layout, and the language floor's `base`. Rows 25 to 32
 put back, one at a time, each European form the scan found in a Brazilian template.
+
+Row 33 lets the product's own layout tier reach for another region, the regression the review of
+35594f1 named. Row 34 writes a European form into a shipped `.md` layout, which the scan reads
+as text.
 """
 
 TEST = "tests/test_a_template_follows_the_conversations_portuguese.py"
@@ -23,6 +27,7 @@ TEST = "tests/test_a_template_follows_the_conversations_portuguese.py"
 VOICE = "beeverforge/product/voice.py"
 TECHLEAD = "beeverforge/techlead/voice.py"
 VARIANT = "beeverforge/language/variant.py"
+LAYOUT = "beeverforge/org_defaults/cards/template.pt-BR.md"
 WRITTEN = "beeverforge/language/written.py"
 ROLES = "beeverforge/adapters/agent/roles.py"
 IMPEDIMENT = "beeverforge/ops/impediment.py"
@@ -36,6 +41,7 @@ REGION = TEST + "::test_the_dialect_rule_never_names_a_variant_nobody_asked_for"
 DIRECTIVE = TEST + "::test_the_harness_directive_names_the_variant_of_a_bare_code"
 TECH = TEST + "::test_the_tech_lead_speaks_portuguese_however_the_code_is_spelled"
 OWN_LAYOUT = TEST + "::test_a_products_own_portuguese_layout_serves_a_pt_conversation"
+OTHER_REGION = TEST + "::test_a_products_layout_of_another_region_does_not_displace_the_shipped_one"
 FLOOR = TEST + "::test_the_language_floor_reads_a_code_spelled_with_an_underscore"
 SCAN = TEST + "::test_no_pt_br_template_carries_a_european_form"
 BREAKDOWN = TEST + "::test_a_breakdown_reads_portuguese_in_a_pt_conversation"
@@ -156,8 +162,8 @@ MUTATIONS = [
      SITES),
 
     ("the product's own card layout is named from the code as it was typed", CARDS,
-     "    for candidate in dict.fromkeys((_in_language(name, language, theirs), name)):\n",
-     "    for candidate in dict.fromkeys((_in_language(name, language), name)):\n",
+     "    in_language = _in_language(name, language, theirs, another_region=False)\n",
+     "    in_language = _in_language(name, language)\n",
      OWN_LAYOUT),
 
     ("the language floor reads `pt_BR` as a language of its own", WRITTEN,
@@ -180,4 +186,11 @@ MUTATIONS = [
               "o cartão fica \"\n                 \"com você até",
               "o cartão fica \"\n                 \"consigo até"),
     _european("actual", VOICE, "o comportamento atual em", "o comportamento actual em"),
+
+    ("the product's own layout tier reaches for another region", CARDS,
+     "    in_language = _in_language(name, language, theirs, another_region=False)\n",
+     "    in_language = _in_language(name, language, theirs)\n",
+     OTHER_REGION),
+
+    _european("ficheiro", LAYOUT, "## Fora do escopo", "## Fora do escopo do ficheiro"),
 ]

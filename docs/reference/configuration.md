@@ -426,9 +426,11 @@ notices, confirmations, buttons), the card layouts and the dialect rule given to
 order: the code itself in any spelling (`pt-br`, `pt_BR`); its language's own entry; for a code
 that names no region, the product's variant — a bare `pt` is Brazilian Portuguese, whatever
 order a table is written in; then another region of the same language, so `pt-PT` reads its own
-wording where there is one and Brazilian Portuguese where there is not; then English. The
-dialect rule alone stops before "another region": a `pt-AO` product is told neither "write
-Brazilian" nor "write European". A model is told to write in `pt-BR` for a bare `pt`.
+wording where there is one and Brazilian Portuguese where there is not; then English. Two
+readers stop before "another region". The dialect rule: a `pt-AO` product is told neither "write
+Brazilian" nor "write European". And a product's own card layout: its `cards/template.pt-PT.md`
+serves a `pt-PT` conversation only, and a Brazilian one keeps the product's `cards/template.md`
+or the Brazilian layout that ships. A model is told to write in `pt-BR` for a bare `pt`.
 
 **An unknown key here is IGNORED and reported by name**, not fatal — the opposite of the manifest,
 and for a concrete reason: this file is often gitignored and baked into a worker image, so nobody
