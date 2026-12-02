@@ -124,4 +124,14 @@ MUTATIONS = [
      'x.why?esc(x.why)+(x.at?" · "+esc(x.at):""):x.at?esc(x.at):"none"',
      'x.why&&!x.at?esc(x.why):x.at?esc(x.at):"none"',
      f"{PAGE}::test_the_system_tab_says_why_a_dated_item_could_not_be_read"),
+
+    ("N1a: a source whose read failed is counted as having no concepts", READABLE,
+     '            if not s["why"] and (not s["bundle"] or not s["concepts"])]',
+     '            if (not s["bundle"] or not s["concepts"])]',
+     f"{NEW}::test_a_source_whose_concepts_could_not_be_read_is_not_counted_as_having_none"),
+
+    ("N1b: doctor says an unread source as 0 concepts", DOCTOR,
+     '    if source["why"] and not source["concepts"]:\n',
+     '    if False:\n',
+     f"{NEW}::test_doctor_says_a_source_it_could_not_read_as_unread_and_names_no_backfill"),
 ]

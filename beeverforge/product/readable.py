@@ -143,8 +143,13 @@ def _sources_of(docs_root: Path, repos: list[str]) -> list[SourceRead]:
 
 
 def lacking_concepts(sources: list[SourceRead]) -> list[str]:
-    """Those of `sources` with no bundle, or a bundle that holds no concept."""
-    return [s["repo"] for s in sources if not s["bundle"] or not s["concepts"]]
+    """Those of `sources` with no bundle, or a bundle that holds no concept.
+
+    A SOURCE WHOSE READ FAILED IS NOT AMONG THEM (ADR-0045, the review of #866): its `why` says
+    what could not be read, and a failed read is said, never counted as none — counting it would
+    send the operator to re-run the onboarding backfill, an agent pass, over a read error."""
+    return [s["repo"] for s in sources
+            if not s["why"] and (not s["bundle"] or not s["concepts"])]
 
 
 def missing_concepts(docs_root: Path) -> list[str]:

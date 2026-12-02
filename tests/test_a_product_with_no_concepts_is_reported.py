@@ -391,3 +391,36 @@ def test_probes_for_wires_the_knowledge_bundle_line_only_for_a_product(tmp_path:
 
     assert getattr(probes_for(with_product), "knowledge_bundle", None) is not None
     assert getattr(probes_for(without), "knowledge_bundle", None) is None
+
+
+# ── a read that failed is not a source with no concepts (the review of #866, ADR-0045) ──────────
+
+def _source(repo: str, *, bundle: bool = True, concepts: int = 0, why: str = "") -> dict:
+    return {"repo": repo, "bundle": bundle, "bundle_at": "2026-11-30" if bundle else None,
+            "concepts": concepts, "concepts_at": None, "why": why}
+
+
+def test_a_source_whose_concepts_could_not_be_read_is_not_counted_as_having_none():
+    from beeverforge.product import readable
+
+    unread = _source("acme/api", why=f"acme/api's concepts {readable.UNREAD}")
+    empty = _source("acme/web")
+
+    assert readable.lacking_concepts([unread, empty]) == ["acme/web"]
+
+
+def test_doctor_says_a_source_it_could_not_read_as_unread_and_names_no_backfill(
+        tmp_path: Path, monkeypatch):
+    from beeverforge import doctor
+    from beeverforge.product import readable
+
+    unread = _source("acme/api", why=f"acme/api's concepts {readable.UNREAD}")
+    monkeypatch.setattr(doctor, "_context_checkout", lambda _project: tmp_path)
+    monkeypatch.setattr(readable, "declared_sources_read", lambda _docs: ([unread], ""))
+
+    ok, said, note = doctor.knowledge_bundle_line(SimpleNamespace(name="shop"))
+
+    assert ok is True
+    assert "could not be read" in said, said
+    assert "0 concept" not in said, said
+    assert "onboard" not in note and "onboard" not in said, (said, note)

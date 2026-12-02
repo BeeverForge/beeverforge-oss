@@ -3827,6 +3827,9 @@ def knowledge_bundle_line(project) -> tuple[bool, str, str]:
 def _bundle_said(source: SourceRead) -> str:
     """One source's part of the green `knowledge_bundle` line: its bundle's date and concept count,
     and — when its manifest could not be read — that, with why, never only "an unknown date"."""
+    if source["why"] and not source["concepts"]:
+        # a read that failed is said as such, never as "0 concept(s)" (ADR-0045)
+        return f"{source['repo']}: {source['why']}"
     said = (f"{source['repo']}: bundle of {source['bundle_at'] or 'an unknown date'}, "
             f"{source['concepts']} concept(s)")
     if source["why"]:
