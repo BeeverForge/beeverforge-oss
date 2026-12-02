@@ -30,7 +30,10 @@ CI = ".github/workflows/ci.yml"
 #: so a flag alone names two places.
 DIFF = ('          if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv '
         '--no-color \\\n'
-        '              --ignore-submodules=none "$base_sha...$HEAD_SHA" > context/pr.diff')
+        '              --ignore-submodules=none --no-renames "$base_sha...$HEAD_SHA" > context/pr.diff')
+#: What reads the two listings side by side.
+AWK = ("            | awk -F '\\t' '{ printf \"%s\\t%s\\t%s\\n\", $1, ($3 == \"-\" ? \"binary\" : "
+       "\"+\" $3 \" -\" $4), $2 }'")
 #: The command that lists the files, whole.
 LISTING = ('            if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff '
            '--no-textconv --no-color \\\n'
@@ -227,7 +230,7 @@ MUTATIONS = [
     ("#882'S DEFECT: the diff is asked of GitHub, which refuses 301 files and an escape sequence",
      REVIEW,
      '          if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv '
-     '--no-color \\\n              --ignore-submodules=none "$base_sha...$HEAD_SHA" '
+     '--no-color \\\n              --ignore-submodules=none --no-renames "$base_sha...$HEAD_SHA" '
      '> context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then\n',
      '          if ! gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --color never '
      '> context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then\n'),
@@ -277,12 +280,19 @@ MUTATIONS = [
 
     # ── 8. a large pull request: every file named, and the cut said (#891) ──────────────────────
     ("THE DEFECT of #891: no file is named before the diff", REVIEW,
-     "            | awk -F '\\t' '{ printf \"%s\\t+%s -%s\\t%s\\n\", $1, $3, $4, $2 }' > context/pr-files.txt\n",
-     "            | awk -F '\\t' '{ printf \"%s\\t+%s -%s\\t%s\\n\", $1, $3, $4, $2 }' > /dev/null\n"),
+     AWK + " > context/pr-files.txt\n", AWK + " > /dev/null\n"),
     ("the list reads the base's gains as the pull request's", REVIEW,
      LISTING, LISTING.replace('"$base_sha...$HEAD_SHA"', '"$base_sha..$HEAD_SHA"')),
     ("the pull request's own .gitattributes hides its lines from the list", REVIEW,
      LISTING, LISTING.replace('--attr-source="$empty_tree" ', "")),
+    ("the list lets the pull request's .gitmodules hide a submodule", REVIEW,
+     LISTING, LISTING.replace("--ignore-submodules=none ", "")),
+    ("the list reads a rename as one row, and its two listings fall apart", REVIEW,
+     LISTING, LISTING.replace("--no-renames ", "")),
+    ("the diff reads a rename as one file, and its count is not the list's", REVIEW,
+     DIFF, DIFF.replace("--no-renames ", "")),
+    ("a binary file is listed with counts it does not have", REVIEW,
+     '($3 == "-" ? "binary" : "+" $3 " -" $4)', '"+" $3 " -" $4'),
     ("the list is cut like any other context file", REVIEW,
      "                cat \"$file\"\n                continue\n",
      "                head -c 16000 \"$file\"\n                continue\n"),

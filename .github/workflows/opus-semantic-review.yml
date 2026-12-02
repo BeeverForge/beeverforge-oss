@@ -242,7 +242,7 @@ jobs:
           # checkout's configuration says.
           empty_tree="$(git -C source hash-object -t tree /dev/null)"
           if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv --no-color \
-              --ignore-submodules=none "$base_sha...$HEAD_SHA" > context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then
+              --ignore-submodules=none --no-renames "$base_sha...$HEAD_SHA" > context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then
             echo "::error::The review could not compare the head of #$PR_NUMBER with its base commit ${base_sha:0:12} ($(head -c 200 "$RUNNER_TEMP/diff.err" | tr '\n' ' ' | sed 's/ *$//')). If the base branch was rewritten, update the pull request's branch; otherwise run the review again (gh workflow run opus-semantic-review.yml -f pr=$PR_NUMBER)."
             exit 1
           fi
@@ -250,8 +250,10 @@ jobs:
           # bound, and a file after the cut was named nowhere: on the version pull request of 0.3.0
           # (#888 at 3bae052) it could not say that nothing else changed. The list is made by the
           # same comparison, under the same protections, one line a file: git's status, the
-          # lines added and removed (`- -` for a binary file), the path. No rename is detected,
-          # so both lists hold the same paths in the same order and are read side by side.
+          # lines added and removed (`binary` for a binary file), the path. NO RENAME IS DETECTED,
+          # in the list or in the diff: a renamed file is deleted at one path and added at
+          # another, so both listings hold the same paths in the same order and are read side by
+          # side, and a cut diff's count of files is the list's.
           for listing in name-status numstat; do
             if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv --no-color \
                 --ignore-submodules=none --no-renames "--$listing" "$base_sha...$HEAD_SHA" \
@@ -261,7 +263,7 @@ jobs:
             fi
           done
           paste "$RUNNER_TEMP/name-status.txt" "$RUNNER_TEMP/numstat.txt" \
-            | awk -F '\t' '{ printf "%s\t+%s -%s\t%s\n", $1, $3, $4, $2 }' > context/pr-files.txt
+            | awk -F '\t' '{ printf "%s\t%s\t%s\n", $1, ($3 == "-" ? "binary" : "+" $3 " -" $4), $2 }' > context/pr-files.txt
           gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
             | jq -cs '[.[][] | .filename]' > context/changed-files.json
           if ! gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
