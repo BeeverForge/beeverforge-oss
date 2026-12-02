@@ -372,7 +372,7 @@ def confirm_in_repository(*, docs_repo: str, clone_url: str, slug: str, flow: Fl
         NOT_WAITING,
         WriteResult,
         _git,
-        _scrub,
+        _tail,
     )
     from beeverforge.product.voice import record_said
 
@@ -385,7 +385,7 @@ def confirm_in_repository(*, docs_repo: str, clone_url: str, slug: str, flow: Fl
 
     def failed(step: str, out: str) -> WriteResult:
         log.warning("BEEVERFORGE_PRODUCT_WRITE_FAILED act=confirm capability %s ref=%s — %s in "
-                    "%s: %s", slug, rel, step, docs_repo, _scrub(out)[-200:])
+                    "%s: %s", slug, rel, step, docs_repo, _tail(out))
         return WriteResult(ok=False, detail=record_said("capability_failed", term=slug,
                                                         language=language),
                            refusal=NOT_REFUSED)

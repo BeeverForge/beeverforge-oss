@@ -320,6 +320,31 @@ def timed_out(path: object, args: Sequence[str], timeout: float) -> str:
             f"status` shows it), and run again")
 
 
+#: What each remote-reaching subcommand asks of the repository it names: the side git starts there.
+_SERVES = {"clone": "upload-pack", "fetch": "upload-pack", "ls-remote": "upload-pack",
+           "pull": "upload-pack", "push": "receive-pack"}
+
+
+@contextmanager
+def serving(args: Sequence[str], target: object = "") -> Iterator[list[str]]:
+    """`args` of a git call a caller builds whole, with the side that serves its target named in
+    them: the word after `--`, for a clone, a fetch, an ls-remote, a pull or a push, set before
+    that `--`. Unchanged for another subcommand, a call with no `--`, a target that is no local
+    path, or a side the call names itself (#893). `target` is the repository where the call names
+    it by a remote's name (`origin`), as the pipeline's push does. Raises `Refused` as
+    `upload_pack` does."""
+    words = list(args)
+    side = _SERVES.get(gitpin.subcommand(words) or "")
+    if (side is None or "--" not in words
+            or any(w.startswith(("--upload-pack", "--receive-pack")) for w in words)):
+        yield words
+        return
+    at = words.index("--")
+    target = target or (words[at + 1] if at + 1 < len(words) else "")
+    with (upload_pack if side == "upload-pack" else receive_pack)(target) as option:
+        yield [*words[:at], *option, *words[at:]]
+
+
 def served_command(option: Sequence[str]) -> str:
     """The command an `upload_pack` option names, for `remote.<name>.uploadpack`; `""` for
     none. Never written to a configuration file: it names a home that is gone after the call."""

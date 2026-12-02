@@ -78,9 +78,9 @@ MUTATIONS = [
     # ── reachability ────────────────────────────────────────────────────────────────────────────
     # RE-PINNED 2026-10-10 (#594): every clone passes `--no-local`
     ("`_clone` spells the URL by hand and the port is decoration", BOX,
-     'gitpin.argv(["clone", "--no-local", "--no-single-branch", "--", clone_url(cfg, token=token),',
-     'gitpin.argv(["clone", "--no-local", "--no-single-branch",\n'
-     '                     f"https://x-access-token:{token}@github.com/{cfg.repo}.git",'),
+     # RE-PINNED 2026-12-02 (#893): the URL is read once, above the served side's clone
+     "    url = clone_url(cfg, token=token)\n",
+     '    url = f"https://x-access-token:{token}@github.com/{cfg.repo}.git"\n'),
 
     ("the origin reset is dropped — the agent keeps a credentialed remote", BOX,
      '            gitpin.argv(["-C", str(dest), "remote", "set-url", "--", "origin",\n'

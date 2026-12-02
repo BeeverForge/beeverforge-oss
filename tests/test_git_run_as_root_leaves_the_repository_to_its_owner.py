@@ -218,3 +218,54 @@ def test_a_directory_is_tried_as_the_user_itself(scene):
     assert gitowner._can_enter(gitowner.Owner(UID, GID), shut) is False
     shut.chmod(0o701)
     assert gitowner._tried_and_entered(gitowner.Owner(UID, GID), shut) is True
+
+
+# ── the calls #733 did not reach (#893), and a repository with no commits yet ───────────────────
+
+def test_a_repository_with_no_commits_yet_is_read_in_silence_as_root(scene, git_bed, caplog):
+    """The probe of `failed_read` (`rev-parse --verify -q HEAD`) runs as the owner too: as root it
+    would be refused as dubious ownership, and the empty answer would be said as a fault."""
+    import logging
+
+    from beeverforge import gitowner
+
+    unborn = scene.root / "owned" / "unborn"
+    the_git_bed.an_unborn_repository(git_bed, unborn)
+    _give(unborn)
+    caplog.set_level(logging.INFO)
+
+    got = gitowner.read_as_owner(unborn, ["rev-parse", "HEAD"], timeout=15)
+    probe = gitowner.run_git(unborn, ["rev-parse", "--verify", "-q", "HEAD"], timeout=15)
+
+    assert got == ("", "")
+    assert probe.returncode == 1 and "dubious" not in probe.stderr
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_a_fact_written_to_the_owners_context_leaves_nothing_of_roots(scene):
+    from beeverforge.product.authoring import record_fact
+
+    got = record_fact(docs_repo="ctx", clone_url=str(scene.bare), term="Churn", body="Leaving.",
+                      said_by="ana", today="2026-01-01")
+
+    assert got.ok, got.detail
+    assert _owners_git(scene.bare, "log", "-1", "--format=%s", "main").startswith("fact")
+    assert _roots(scene.bare) == []
+
+
+def test_a_history_clone_of_the_owners_repository_is_whole_and_fetches_nothing_later(scene):
+    """A partial clone leaves its blobs to be fetched from `origin` by whoever reads it: root."""
+    from beeverforge.onboarding.propose_manifest import clone_for_proposal
+
+    checkout, why = clone_for_proposal(clone_url=str(scene.repo), history=True)
+    try:
+        assert checkout is not None, why
+        config = subprocess.run(["git", "-C", str(checkout), "config", "--get-regexp",
+                                 "remote.origin.(promisor|partialclonefilter)"],
+                                capture_output=True, text=True, check=False)
+        assert config.stdout == ""
+        assert subprocess.run(["git", "-C", str(checkout), "fsck", "--no-dangling"],
+                              capture_output=True, check=False).returncode == 0
+    finally:
+        shutil.rmtree(checkout, ignore_errors=True)
+    assert _roots(scene.repo) == []

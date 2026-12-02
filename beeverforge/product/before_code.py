@@ -52,7 +52,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from beeverforge import gitcredential, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 
 log = logging.getLogger("beeverforge.product.before_code")
 
@@ -408,16 +408,21 @@ def _list_in_context(project, would_be, entry: str) -> bool:
     env = gitcredential.forge_env(url)
 
     def git(*args: str, cwd: Path) -> subprocess.CompletedProcess:
-        return subprocess.run(["git", "-C", str(cwd), *ident, *args], capture_output=True,
-                              text=True, timeout=_GIT_TIMEOUT, check=False, env=env)
+        # THE CONTEXT REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893): the push to `origin`
+        # names `url`, which the clone wrote down
+        with gitowner.serving(args, url) as served:
+            return subprocess.run(["git", "-C", str(cwd), *ident, *served], capture_output=True,
+                                  text=True, timeout=_GIT_TIMEOUT, check=False, env=env)
 
     try:
         with semaphore.held(project), tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "context"
-            cloned = subprocess.run(
-                gitpin.argv(["clone", "--no-local", "-q", *(["--branch", branch] if branch else []),
-                             "--", url, str(root)]),
-                capture_output=True, text=True, timeout=_GIT_TIMEOUT, check=False, env=env)
+            with gitowner.upload_pack(url) as served:
+                cloned = subprocess.run(
+                    gitpin.argv(["clone", "--no-local", "-q", *served,
+                                 *(["--branch", branch] if branch else []), "--", url,
+                                 str(root)]),
+                    capture_output=True, text=True, timeout=_GIT_TIMEOUT, check=False, env=env)
             if cloned.returncode != 0:
                 raise Refused(UNAVAILABLE, f"{project.name}'s context repository "
                                            f"{cfg.docs_repo} could not be read: "
@@ -469,6 +474,10 @@ def _list_in_context(project, would_be, entry: str) -> bool:
             return True
     except semaphore.Busy as exc:
         raise Refused(UNAVAILABLE, str(exc)) from None
+    except gitowner.Refused as exc:
+        raise Refused(UNAVAILABLE, f"{project.name}'s context repository {cfg.docs_repo} could "
+                                   f"not be reached as its owner: {scrub(str(exc))} — nothing "
+                                   f"was written, so running this again is safe") from None
 
 
 def _waiting(project) -> tuple[int, ...]:

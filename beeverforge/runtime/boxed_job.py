@@ -29,7 +29,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from beeverforge import former_names, gitcredential, gitpin
+from beeverforge import former_names, gitcredential, gitowner, gitpin
 
 RESULT_PREFIX = "BEEVERFORGE_RESULT_JSON:"
 _DONE = {"pr_open", "merged", "done", "awaiting_prod_approval"}
@@ -220,11 +220,18 @@ def _reaching_the_forge(argv: list[str], *, timeout: int) -> subprocess.Complete
 
 
 def _clone(cfg: BoxConfig, dest: Path, token: str | None) -> None:
-    p = _reaching_the_forge(
-        gitpin.argv(["clone", "--no-local", "--no-single-branch", "--", clone_url(cfg, token=token),
-                     str(dest)]),
-        timeout=300,
-    )
+    url = clone_url(cfg, token=token)
+    # A REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893): a refusal is the clone's failure,
+    # with its cause and remedy
+    try:
+        with gitowner.upload_pack(url) as served:
+            p = _reaching_the_forge(
+                gitpin.argv(["clone", "--no-local", "--no-single-branch", *served, "--", url,
+                             str(dest)]),
+                timeout=300,
+            )
+    except gitowner.Refused as exc:
+        raise RuntimeError(f"clone failed: {redact(str(exc))}") from exc
     if p.returncode != 0:
         raise RuntimeError(f"clone failed: {redact(p.stderr)}")
     # Strip the embedded bot token from `origin` so the sandboxed agent can't `git push`

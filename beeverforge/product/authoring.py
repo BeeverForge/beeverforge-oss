@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from beeverforge import gitcredential, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 
 # the private regexes on purpose: reader and writers must share the ONE pattern object (see the
 # note on `_STATUS_RE` in corpus.py) — a copy here is how the two drifted the first time
@@ -349,19 +349,40 @@ def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
     had carried the identity since the beginning; this file simply never learned the same lesson.
 
     `-c` rather than env vars: it applies to commits and leaves every other git call unchanged,
-    and it cannot be lost by a subprocess that rebuilds its environment."""
+    and it cannot be lost by a subprocess that rebuilds its environment.
+
+    A REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893): a clone or a push whose target is
+    one on this machine names the side that runs as that user, and one git refuses is answered as
+    a failed call (128) with its cause and remedy, logged whole: the callers keep the tail."""
     from beeverforge.credentials import bot_identity
 
     bot = bot_identity()
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
-    p = subprocess.run(["git", *ident, *args], cwd=cwd, capture_output=True, text=True,
-                       timeout=_GIT_TIMEOUT, check=False,
-                       env=gitcredential.forge_env(gitcredential.reached(args)))
+    try:
+        with gitowner.serving(args) as served:
+            p = subprocess.run(["git", *ident, *served], cwd=cwd, capture_output=True, text=True,
+                               timeout=_GIT_TIMEOUT, check=False,
+                               env=gitcredential.forge_env(gitcredential.reached(args)))
+    except gitowner.Refused as exc:
+        log.warning("BEEVERFORGE_PRODUCT_GIT_REFUSED git %s: %s", gitpin.subcommand(args),
+                    _scrub(str(exc)))
+        return 128, _Refused(_scrub(str(exc)))
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
 def _scrub(text: str) -> str:
     return re.sub(r"(https://)[^@/\s]+@", r"\1***@", text or "")
+
+
+class _Refused(str):
+    """What `_git` answers for a repository git refused its owner (#893): the cause and the remedy
+    as `gitowner` words them, which `_tail` keeps whole."""
+
+
+def _tail(out: str) -> str:
+    """What a person reads of a failed git call: its last 200 characters, scrubbed, and a refusal's
+    cause and remedy whole, because the cause is what a cut from the front takes first."""
+    return _scrub(out) if isinstance(out, _Refused) else _scrub(out)[-200:]
 
 
 def branch_for(number: int, title: str) -> str:
@@ -664,7 +685,7 @@ def propose_requirement(
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
-                               detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
 
         # THE PRODUCT'S OWN TEMPLATE IS READ FROM THE CLONE, the base this write lands on
         # (ADR-0058): what is written is what the corpus will read back. One that cannot be used
@@ -781,7 +802,7 @@ def propose_requirement(
                    + (f"Source: {source}\n" if source else ""))
         rc, out = _git(["commit", "-m", message], cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"nothing to commit: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
 
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
@@ -797,11 +818,11 @@ def propose_requirement(
                     _scrub(out)[-160:], branch)
         rc, out = _git(["checkout", "-b", branch], cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"could not create {branch}: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"could not create {branch}: {_tail(out)}",
                                refusal=NOT_REFUSED)
         rc, out = _git(gitpin.pinned(["push", "-u", "--", clone_url, branch]), cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"could not push {branch}: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"could not push {branch}: {_tail(out)}",
                                refusal=NOT_REFUSED)
 
         pr_body = _pr_body(draft, number=number, asked_by=asked_by, source=source)
@@ -2014,7 +2035,7 @@ def record_fact(*, docs_repo: str, clone_url: str, term: str, body: str, said_by
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
-                               detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
         target = tmp / path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(text, encoding="utf-8")
@@ -2028,7 +2049,7 @@ def record_fact(*, docs_repo: str, clone_url: str, term: str, body: str, said_by
                            where=_w(language, "fact_where", where=where) if where else "")],
                        cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"nothing to commit: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
@@ -2108,7 +2129,7 @@ def record_distillate(*, docs_repo: str, clone_url: str, path: str, text: str, a
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
-                               detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
         target = tmp / path
         latest = _distilled_until_across_trees(tmp, path)
         if target.exists() or (latest and latest > after):
@@ -2121,7 +2142,7 @@ def record_distillate(*, docs_repo: str, clone_url: str, path: str, text: str, a
                                          "span of a conversation that went quiet — evidence, "
                                          "never a decision."], cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"nothing to commit: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
@@ -2206,7 +2227,7 @@ def forget_distillates(*, docs_repo: str, clone_url: str, base: str = "main") ->
                                       str(tmp)]))
         if rc != 0:
             return ContextForgotten(ok=False,
-                                    detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                                    detail=f"could not clone {docs_repo}: {_tail(out)}")
         from beeverforge.product.documents.record import DISTILLATES, distillate_of
 
         rc, listed = _git(["ls-files", "-z", "--", DISTILLATES], cwd=tmp)
@@ -2221,7 +2242,7 @@ def forget_distillates(*, docs_repo: str, clone_url: str, base: str = "main") ->
         if rc != 0:
             return ContextForgotten(ok=False, requirements=requirements,
                                     detail=f"could not remove the distillates: "
-                                           f"{_scrub(out)[-200:]}")
+                                           f"{_tail(out)}")
         refused = _refused_staging(tmp, [DISTILLATES], docs_repo=docs_repo,
                                    writer="forget_distillates")
         if refused:
@@ -2232,7 +2253,7 @@ def forget_distillates(*, docs_repo: str, clone_url: str, base: str = "main") ->
                        cwd=tmp)
         if rc != 0:
             return ContextForgotten(ok=False, requirements=requirements,
-                                    detail=f"nothing to commit: {_scrub(out)[-200:]}")
+                                    detail=f"nothing to commit: {_tail(out)}")
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
             return ContextForgotten(ok=False, requirements=requirements,
@@ -2266,7 +2287,7 @@ def file_document(*, docs_repo: str, clone_url: str, name: str, data: bytes, mes
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
-                               detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
         folder = tmp / FILED_FOLDER
         folder.mkdir(parents=True, exist_ok=True)
         path, n = f"{FILED_FOLDER}/{day}-{stem}{suffix}", 1
@@ -2277,7 +2298,7 @@ def file_document(*, docs_repo: str, clone_url: str, name: str, data: bytes, mes
         _git(["add", "--", path], cwd=tmp)
         rc, out = _git(["commit", "-m", message], cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"nothing to commit: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
@@ -2386,7 +2407,7 @@ a conversation that scrolls. The role said it better than anybody: *"if this onl
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
-                               detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
         target = tmp / path
         text, refused = _requirement_text(target, path, missing=WriteResult(
             ok=False, refusal=NOT_FOUND, detail=_w(language, "decision_not_found", number=number)))
@@ -2417,7 +2438,7 @@ a conversation that scrolls. The role said it better than anybody: *"if this onl
         rc, out = _git(["commit", "-m",
                         _w(language, "decision_commit", number=number, by=decided_by)], cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"nothing to commit: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
@@ -2459,7 +2480,7 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
-                               detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
         target = tmp / path
         text, refused = _requirement_text(target, path, missing=WriteResult(
             ok=False, detail=_w(language, "accept_not_found", number=number), refusal=NOT_FOUND))
@@ -2495,7 +2516,7 @@ def accept_requirement(*, docs_repo: str, clone_url: str, path: str, number: int
                         _w(language, "accept_commit", number=number, by=accepted_by)],
                        cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"nothing to commit: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
@@ -2540,7 +2561,7 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
-                               detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
         target = tmp / path
         text, refused = _requirement_text(target, path, missing=WriteResult(
             ok=False, refusal=NOT_FOUND, detail=_w(language, "drop_not_found", number=number)))
@@ -2569,7 +2590,7 @@ def drop_requirement(*, docs_repo: str, clone_url: str, path: str, number: int,
         message = _w(language, "drop_commit", number=number, by=dropped_by)
         rc, out = _git(["commit", "-m", message + (f"\n\n{reason}" if reason else "")], cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"nothing to commit: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
@@ -2798,10 +2819,10 @@ def propose_baseline(*, docs_repo: str, clone_url: str, files: dict[str, str],
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return WriteResult(ok=False, refusal=NOT_REFUSED,
-                               detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
         rc, out = _git(["checkout", "-b", branch], cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"could not create {branch}: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"could not create {branch}: {_tail(out)}",
                                refusal=NOT_REFUSED)
 
         for path, body in sorted(files.items()):
@@ -2814,11 +2835,11 @@ def propose_baseline(*, docs_repo: str, clone_url: str, files: dict[str, str],
                         _w(language, "baseline_commit", observations=observations,
                            product=product)], cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"nothing to commit: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
                                refusal=NOT_REFUSED)
         rc, out = _git(gitpin.pinned(["push", "-u", "--", clone_url, branch]), cwd=tmp)
         if rc != 0:
-            return WriteResult(ok=False, detail=f"could not push {branch}: {_scrub(out)[-200:]}",
+            return WriteResult(ok=False, detail=f"could not push {branch}: {_tail(out)}",
                                refusal=NOT_REFUSED)
 
         body = "\n".join([
