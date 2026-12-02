@@ -462,7 +462,7 @@ _SAFE = frozenset({
     "accept", "ado_project", "agent_name", "approver", "auto_start", "before", "board",
     "board_number", "board_owner", "capability", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
-    "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
+    "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
     "organization", "origin", "path", "people", "pickup", "pr", "product", "project", "promote",
     "provider", "ref", "repo", "repo_path", "repository", "required", "role", "room", "sandbox",
     "session", "severity", "source", "target", "thread", "token_env", "unit", "version", "wait",

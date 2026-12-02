@@ -35,7 +35,7 @@ import logging
 import os
 import tempfile
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -890,6 +890,27 @@ class ProjectRegistry:
             else:
                 box.pop("image", None)
             raw[name]["box"] = box
+            self._save_raw(raw)
+            return True
+
+    def set_pickup_priority(self, name: str, labels: Sequence[str]) -> bool:
+        """Write this project's `pickup_priority` — the labels it picks up first, in order; an
+        empty list clears it back to board order. True when the file was written, False — and not
+        rewritten — when the list is the one held. The rest of the entry is kept as it is.
+
+        RAISES `KeyError` for a name not held. What the list may hold is
+        `pickup_order.labels_of`'s, asked by the row before this; it is asked again here so the
+        file never holds a spelling the model would read differently."""
+        from beeverforge.contracts.labels import labels_of
+
+        wanted = labels_of(list(labels or []))
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            if list(raw[name].get("pickup_priority") or []) == wanted:
+                return False
+            raw[name]["pickup_priority"] = wanted
             self._save_raw(raw)
             return True
 

@@ -1,4 +1,4 @@
-"""No test and no mutation plan reads a release-note fragment (docs/RELEASING.md §5).
+"""No test and no mutation plan reads a release-note fragment (docs/RELEASING.md, step 2).
 
 The final's commit removes every fragment it assembles, so a reader of one turns red on the final's
 pull request and nowhere before it. This finds the reader on the pull request that adds it. Parsed,

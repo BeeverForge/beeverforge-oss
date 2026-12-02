@@ -81,8 +81,13 @@ def _load_environment() -> None:
     that is already set, so loading the deployment's file second is what makes it the FLOOR rather
     than the ceiling: a person debugging with one exported variable does not have to edit a file
     to be heard.
+
+    ONLY THE WORKING DIRECTORY'S OWN `.env` (#738). A bare `load_dotenv()` walked up from the
+    PACKAGE's directory to the root, so a clone inside a larger workspace read that workspace's
+    `.env` — another project's credentials. The file is named here instead, never searched for:
+    `find_dotenv(usecwd=True)` is not used either, because it still walks up to the root.
     """
-    load_dotenv()
+    load_dotenv(Path.cwd() / ".env")
     # UNDER `~/.openfactory/` on a 0.7 machine that has only that directory (#266).
     load_dotenv(_host_env())
     # AN OPENFACTORY 0.7 ENVIRONMENT IS READ UNDER ITS NEW NAMES (#264), both files included, so
@@ -305,6 +310,31 @@ def project_set_box_image(
     and a changed one marks the box's proof stale, so the next job or `box prove` proves it."""
     # A MAPPING ONTO THE `project_set_box_image` ROW (#569): the row validates, writes and marks.
     _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
+
+
+@project_app.command("pickup-priority")
+def project_pickup_priority(
+    name: str,
+    labels: list[str] = typer.Argument(  # noqa: B008 — typer's own idiom
+        None, help="the labels to pick up first, highest first, as separate words or separated "
+                   "by commas; none prints the list in force"),
+    clear: bool = typer.Option(False, "--clear", help="take the board's own order again"),
+) -> None:
+    """Which labels this project picks up first, in order — `urgent bug` takes every card
+    labelled `urgent`, then every card labelled `bug`, then the rest, in board order within each.
+
+    It orders which card takes the next free slot and nothing else: no slot is kept for a label and
+    a running job is never interrupted. Every deployment that shares this board should carry the
+    same list, or each takes the queue in its own order."""
+    # A MAPPING ONTO THE `pickup_priority` ROW: the row reads, writes and answers the list
+    if clear and labels:
+        typer.echo("✗ pass labels or --clear, not both — nothing was changed", err=True)
+        raise typer.Exit(2)
+    # A COMMA SEPARATES LABELS HERE AS IN THE ROW'S OWN STRING SPELLING: the shell hands a list,
+    # which the row keeps item by item, so `"urgent,bug"` was stored as one label of that name
+    wanted = [part for label in labels or [] for part in label.split(",")]
+    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}
+    _says_the_row(_perform("pickup_priority", project=name, **params), name)
 
 
 @project_app.command("set-preview")

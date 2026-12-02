@@ -23,6 +23,7 @@ projects:
     model: null
     name: tidewater
     people: {}
+    pickup_priority: []
     preview: null
     product:
       accept_on_behalf: false

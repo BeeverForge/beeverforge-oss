@@ -77,8 +77,11 @@ def _load_environment() -> None:
 
     The `.env` read here again may still carry an OpenFactory 0.7 deployment's names, so they are
     carried over to their new names after it, as the command line's entry does (#264).
+
+    Only the working directory's own `.env` is read, never one above the installed package or the
+    working directory: a bare `load_dotenv()` walked up from the package's directory (#738).
     """
-    load_dotenv()
+    load_dotenv(Path.cwd() / ".env")
     former_names.warn(former_names.carry_over())
 
 # NO KEY IS WRITTEN TO DISK AT IMPORT (#742). This block copied an App key delivered as content
@@ -1542,6 +1545,8 @@ def list_projects() -> list[dict]:
             # "the poller will refuse every card anyway" is one answer, and splitting it across two
             # requests is how a panel comes to show a green project with a dead queue.
             "box": box_of(p),
+            # WHY A CARD JUMPED THE QUEUE: the labels this project picks up first, in order
+            "pickup_priority": list(getattr(p, "pickup_priority", None) or []),
         }
         for p in projects
     ]
