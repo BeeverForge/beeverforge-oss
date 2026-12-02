@@ -246,6 +246,25 @@ def test_an_open_context_review_is_found_not_force_pushed_over(tmp_path, wired):
     assert before == after, "the repository was pushed to despite the open review"
 
 
+def test_a_context_this_run_pushed_is_a_change_and_one_found_open_is_not(tmp_path, wired):
+    """`changed` is what lets an onboarding run twice say that the second changed nothing (#237):
+    true when this run pushed to the context repository, false when it found the review open."""
+    origins, forge, _ = wired
+    origins["acme/api"] = _bare(tmp_path, "api",
+                                seed={"pkg/app.py": "def main():\n    return 1\n"})
+    origins["acme/dsk-context"] = _bare(tmp_path, "ctx", seed={"README.md": "docs live here\n"})
+
+    pushed = ob.onboard_product_context(_project("acme/dsk-context"), sources=["acme/api"])
+
+    assert pushed.ok and pushed.changed is True, pushed.detail
+
+    forge.pr_for_head = lambda head, repo="": "https://github.com/acme/dsk-context/pull/9"
+    forge.pr_status = lambda *, pr, repo="": "active"
+    found = ob.onboard_product_context(_project("acme/dsk-context"), sources=["acme/api"])
+
+    assert found.ok and found.changed is False, found.detail
+
+
 def test_without_a_harness_credential_the_backfill_says_deterministic_and_why(
         tmp_path, wired, monkeypatch):
     """THE BINARY IS PINNED PRESENT, and without that this guard asserts a fact about the machine

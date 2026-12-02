@@ -290,6 +290,22 @@ async def test_a_repository_that_fails_is_said_by_its_step_and_the_others_still_
     assert "acme/web" in out.message, out.message
 
 
+async def test_a_run_where_every_repository_failed_is_not_said_already_onboarded(demo):
+    """The headline is the run's `detail` and the journal's last line, the first thing the panel
+    reads. A run that changed nothing because every repository failed is not one that found
+    everything already there."""
+    demo.broken = {"acme/demo"}
+
+    with _in_the_shell():
+        out = await actions.perform("onboard", by=_shell(), project="demo", skip_context=True)
+
+    assert out.data["ok"] is False and out.data["changed"] is False, out.data
+    assert "did not finish" in out.message, out.message
+    assert "already as an onboarding leaves them" not in out.message, out.message
+    assert "nothing else changed" in out.message, out.message
+    assert _journal()[-1]["message"] == out.message, _journal()[-1]
+
+
 async def test_a_provider_that_refuses_one_repository_is_its_failed_step(demo, monkeypatch):
     """A forge that answered no is that repository's failed step, in the sentence that names the
     remedy — the others still run, and nothing raises."""
@@ -333,6 +349,59 @@ def test_a_defect_in_one_repository_is_journaled_as_an_error_and_raised(demo, mo
     errors = [e for e in _journal() if e["kind"] == "error"]
     assert len(errors) == 1, _journal()
     assert "acme/demo" in errors[0]["message"] and "TypeError" in errors[0]["message"]
+
+
+async def test_a_provider_s_refusal_is_said_at_the_read_and_nothing_is_said_cloned(
+        demo, monkeypatch):
+    """Which step the provider struck is not known, so the refusal is said at the first one and
+    the rest as not reached: a repository that was never cloned is never said cloned."""
+    def source(project, repo, **_kw):
+        raise RuntimeError("gh api failed: HTTP 401: Bad credentials")
+
+    monkeypatch.setattr(ob, "onboard_source_repo", source)
+    with _in_the_shell():
+        out = await actions.perform("onboard", by=_shell(), project="demo", skip_context=True)
+
+    steps = out.data["repos"][0]["steps"]
+    assert (steps[0]["step"], steps[0]["state"]) == ("read", actions.STEP_FAILED), steps
+    assert {s["state"] for s in steps[1:]} == {actions.STEP_SKIPPED}, steps
+    assert not any("cloned" in s["said"] for s in steps), steps
+
+
+#: A remote as a failed clone or `gh` call quotes it, with the token git was handed.
+_A_REMOTE_WITH_ITS_TOKEN = "https://x-access-token:ghs_NOT_FOR_THE_JOURNAL@github.com/acme/web.git"
+
+
+async def test_a_credential_in_a_provider_s_refusal_reaches_neither_the_answer_nor_the_journal(
+        demo, monkeypatch):
+    """The sentence that names the remedy quotes the provider's own words, and those reach the
+    answer and the journal the panel serves."""
+    def source(project, repo, **_kw):
+        raise RuntimeError(f"gh api failed: HTTP 401: Bad credentials ({_A_REMOTE_WITH_ITS_TOKEN})")
+
+    monkeypatch.setattr(ob, "onboard_source_repo", source)
+    with _in_the_shell():
+        out = await actions.perform("onboard", by=_shell(), project="demo", skip_context=True)
+
+    assert "gh auth login" in out.data["repos"][0]["detail"], out.data
+    assert "github.com/acme/web.git" in json.dumps(out.data), "the provider's words were dropped"
+    assert "ghs_NOT_FOR_THE_JOURNAL" not in json.dumps(out.data) + json.dumps(_journal())
+
+
+def test_a_credential_in_a_defect_s_words_never_reaches_the_journal(demo, monkeypatch):
+    from beeverforge.registry import ProjectRegistry
+
+    def source(project, repo, **_kw):
+        raise TypeError(f"could not read {_A_REMOTE_WITH_ITS_TOKEN}")
+
+    monkeypatch.setattr(ob, "onboard_source_repo", source)
+    with pytest.raises(TypeError):
+        ob.onboard_the_product(ProjectRegistry().get("demo"), repos=["acme/demo"],
+                               skip_context=True, create_context=lambda _name: None)
+
+    (error,) = [e for e in _journal() if e["kind"] == "error"]
+    assert "github.com/acme/web.git" in error["message"], error
+    assert "ghs_NOT_FOR_THE_JOURNAL" not in json.dumps(_journal())
 
 
 async def test_a_context_repository_nobody_declared_is_created_through_product_init(
@@ -456,6 +525,70 @@ async def test_away_from_the_shell_a_box_the_worker_cannot_prove_in_is_refused(d
     assert not out.ok and out.code == actions.INVALID and kind in out.message, out.message
     assert "Nothing was started." in out.message and out.data["sandbox"] == kind
     assert engine.started == [] and demo.asked == []
+
+
+async def test_an_unknown_box_is_refused_in_two_whole_sentences(demo, engine):
+    out = await actions.perform("onboard", by=_panel(), project="demo", sandbox="nonsuch")
+
+    assert not out.ok and out.message.endswith(". Nothing was started."), out.message
+
+
+async def test_on_a_worktree_deployment_an_ask_naming_no_box_is_refused(demo, engine, monkeypatch):
+    """The box an ask does not name is the deployment's (`BEEVERFORGE_SANDBOX`), as `box_prove`
+    reads it — not `container`, which would be asked about while another box proves."""
+    monkeypatch.delenv("BEEVERFORGE_OWN_WORK", raising=False)
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+
+    out = await actions.perform("onboard", by=_panel(), project="demo")
+
+    assert not out.ok and out.code == actions.INVALID, out.message
+    assert "Nothing was started." in out.message and out.data["sandbox"] == "worktree"
+    assert engine.started == [] and demo.asked == []
+
+
+async def test_on_a_container_deployment_an_ask_naming_no_box_is_stamped_container(
+        demo, engine, monkeypatch):
+    monkeypatch.delenv("BEEVERFORGE_SANDBOX", raising=False)
+
+    out = await actions.perform("onboard", by=_panel(), project="demo")
+
+    assert out.ok, out.message
+    assert engine.started[0]["arg"].sandbox == "container"
+
+
+def test_the_worker_refuses_to_prove_in_its_own_unbounded_box(demo, monkeypatch):
+    """The worker proves each repository in ITS default box, whatever the row stamped (#587). On a
+    worker whose default bounds nothing and is not declared its operator's own, nothing is
+    onboarded, and the journal says why."""
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import OnboardInput
+
+    monkeypatch.delenv("BEEVERFORGE_OWN_WORK", raising=False)
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+
+    said = acts._do_onboard(OnboardInput(project="demo", sources=["acme/demo"],
+                                         sandbox="container", asked_by="ana", via="panel"))
+
+    assert said["ok"] is False and said["changed"] is False and demo.asked == [], said
+    assert "'worktree' box" in said["detail"] and "Nothing was onboarded." in said["detail"]
+    last = _journal()[-1]
+    assert last["kind"] == "error" and last["job_id"] == ob.workflow_id("demo"), last
+    assert "Nothing was onboarded." in last["message"], last
+
+
+def test_the_worker_onboards_in_an_unbounded_box_its_operator_declared_their_own(
+        demo, monkeypatch):
+    """The declaration stands in for the boundary (ADR-0049 D9), on the worker as at every door."""
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.io import OnboardInput
+
+    monkeypatch.setenv("BEEVERFORGE_OWN_WORK", "1")
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+
+    said = acts._do_onboard(OnboardInput(project="demo", sources=["acme/demo"],
+                                         asked_by="ana", via="panel"))
+
+    assert said["ok"] is True and [r for r, _ in demo.asked] == ["acme/demo"], said
 
 
 def test_one_run_per_project_and_never_two_projects_on_one():
