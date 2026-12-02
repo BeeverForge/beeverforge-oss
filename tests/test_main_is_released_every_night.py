@@ -291,6 +291,112 @@ def test_a_command_that_stops_says_why_in_the_log_and_in_the_step_s_output(tmp_p
     assert "70845.behaviour.md" in written[0] and "release branch" in written[0]
 
 
+# ── what the network drops is tried again (#894) ─────────────────────────────────────────────
+
+class _Dropped:
+    """`subprocess.run` for `_command`: the first `drops` calls fail as a dropped connection."""
+
+    def __init__(self, drops: int):
+        self.drops, self.calls = drops, []
+
+    def __call__(self, command, **_):
+        self.calls.append(command)
+        if len(self.calls) <= self.drops:
+            return subprocess.CompletedProcess(command, 1, "", "fatal: unable to access: EOF")
+        return subprocess.CompletedProcess(command, 0, "answered", "")
+
+
+@pytest.fixture
+def slept(monkeypatch) -> list[float]:
+    waits: list[float] = []
+    monkeypatch.setattr(NIGHT, "_pause", waits.append)
+    return waits
+
+
+READS_OR_PUTS_BACK = [
+    ["gh", "api", "repos/o/r/releases/latest"],
+    ["gh", "api", "repos/o/r/collaborators/somebody/permission", "--jq", ".permission"],
+    ["gh", "run", "list", "--repo", "o/r", "--workflow", "ci.yml"],
+    ["gh", "run", "view", "1234", "--repo", "o/r"],
+    ["git", "fetch", "--quiet", "origin", "main"],
+    ["git", "push", "--quiet", "--force", "origin", "HEAD:refs/heads/version/9.9.0"],
+    ["git", "push", "origin", "v9.9.0"],
+]
+WRITES = [
+    ["gh", "api", "repos/o/r/pulls/7", "-X", "PATCH"],
+    ["gh", "api", "repos/o/r/pulls", "-f", "title=x"],
+    ["gh", "api", "repos/o/r/issues/7/comments", "-F", "body=@x.md"],
+    ["gh", "api", "repos/o/r/pulls/7/merge", "--method", "PUT"],
+    ["gh", "api", "repos/o/r/pulls", "--input", "x.json"],
+    ["gh", "run", "rerun", "1234", "--repo", "o/r", "--failed"],
+    ["git", "commit", "--quiet", "-m", "x"],
+    ["git", "checkout", "--quiet", "-B", "version/9.9.0", "origin/main"],
+    ["git", "rev-parse", "HEAD"],
+]
+
+
+@pytest.mark.parametrize("command", READS_OR_PUTS_BACK, ids=lambda c: " ".join(c[:3]))
+def test_a_command_that_reads_or_puts_back_is_tried_again_when_the_network_drops_it(
+        monkeypatch, slept, command):
+    """A connection dropped once is not a failed release: the run of 2026-12-02 pushed
+    `version/0.3.0` on its second attempt, after `fatal error in commit_refs_rules`."""
+    dropped = _Dropped(3)
+    monkeypatch.setattr(NIGHT.subprocess, "run", dropped)
+    assert NIGHT._command(command) == "answered"
+    assert dropped.calls == [command] * 4
+    assert slept == [15, 30, 60]
+
+
+def test_each_try_the_network_dropped_is_said_in_the_log(monkeypatch, slept, capsys):
+    monkeypatch.setattr(NIGHT.subprocess, "run", _Dropped(2))
+    NIGHT._command(["gh", "api", "repos/o/r/releases/latest"])
+    said = capsys.readouterr().err
+    assert said.count("trying again in") == 2
+    assert "trying again in 15s" in said and "trying again in 30s" in said and "EOF" in said
+
+
+@pytest.mark.parametrize("command", READS_OR_PUTS_BACK, ids=lambda c: " ".join(c[:3]))
+def test_a_command_the_network_drops_four_times_stops_the_release_and_says_how_often(
+        monkeypatch, slept, command):
+    dropped = _Dropped(4)
+    monkeypatch.setattr(NIGHT.subprocess, "run", dropped)
+    with pytest.raises(NIGHT.Stop) as stopped:
+        NIGHT._command(command)
+    assert f"`{' '.join(command[:4])}` failed" in str(stopped.value)
+    assert "4 tries" in str(stopped.value) and "EOF" in str(stopped.value)
+    assert len(dropped.calls) == 4
+
+
+@pytest.mark.parametrize("command", WRITES, ids=lambda c: " ".join(c[:4]))
+def test_a_command_that_writes_runs_once_whatever_it_answers(monkeypatch, slept, command):
+    """It could act twice: a second comment, a second merge, a second rerun."""
+    dropped = _Dropped(1)
+    monkeypatch.setattr(NIGHT.subprocess, "run", dropped)
+    with pytest.raises(NIGHT.Stop) as stopped:
+        NIGHT._command(command)
+    assert dropped.calls == [command] and slept == []
+    assert "tries" not in str(stopped.value)
+
+
+def test_the_push_command_pushes_a_ref_and_tries_it_again(monkeypatch, slept):
+    dropped = _Dropped(2)
+    monkeypatch.setattr(NIGHT.subprocess, "run", dropped)
+    assert NIGHT.main(["push", "v9.9.0"]) == 0
+    assert dropped.calls == [["git", "push", "origin", "v9.9.0"]] * 3
+    assert slept == [15, 30]
+
+
+def test_a_push_the_network_drops_four_times_says_why_in_the_step_s_output(
+        monkeypatch, slept, tmp_path):
+    outputs = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    monkeypatch.setattr(NIGHT.subprocess, "run", _Dropped(4))
+    assert NIGHT.main(["push", "v9.9.0"]) == 1
+    written = outputs.read_text()
+    assert written.startswith("stopped=") and "git push origin v9.9.0" in written
+    assert "4 tries" in written
+
+
 # ── the checks ───────────────────────────────────────────────────────────────────────────────
 
 _ids = iter(range(1000, 100000))
@@ -1016,6 +1122,17 @@ from pathlib import Path
 state, args = Path(os.environ["FAKE_STATE"]), sys.argv[1:]
 with (state / "calls").open("a") as calls:
     calls.write(json.dumps(args) + "\n")
+# FAKE_DROPS="pull=3,build:<image>=1": the first n such calls fail as a dropped connection
+drops = dict(one.rsplit("=", 1) for one in os.environ.get("FAKE_DROPS", "").split(",") if one)
+for key in (f"{args[0]}:{args[-1]}", args[0]):
+    if key in drops:
+        count = state / ("dropped-" + key.replace("/", "_").replace(":", "_"))
+        dropped = int(count.read_text()) if count.exists() else 0
+        if dropped < int(drops[key]):
+            count.write_text(str(dropped + 1))
+            print("failed to copy: httpReadSeeker: failed open: EOF", file=sys.stderr)
+            sys.exit(1)
+        break
 images = state / "images"
 images.mkdir(exist_ok=True)
 image = lambda name: images / name.replace("/", "_")
@@ -1060,6 +1177,17 @@ elif args[0] == "run":
 
 FAKE_CURL = r'''#!/bin/sh
 # curl -fsSL -o <file> <address>: the previous release's assets are this tree's installer.
+echo "$4" >> "$FAKE_STATE/curls"
+# FAKE_DROPS="curl=2": the first n downloads fail as a dropped connection
+n="$(printf '%s\n' "${FAKE_DROPS:-}" | tr ',' '\n' | sed -n 's/^curl=//p')"
+if [ -n "$n" ]; then
+    dropped="$(cat "$FAKE_STATE/dropped-curl" 2>/dev/null || echo 0)"
+    if [ "$dropped" -lt "$n" ]; then
+        echo $((dropped + 1)) > "$FAKE_STATE/dropped-curl"
+        echo "curl: (56) Recv failure: Connection reset by peer" >&2
+        exit 56
+    fi
+fi
 case "$4" in
     */install.sh) cp "$FAKE_INSTALLER" "$3" ;;
     */SHA256SUMS)
@@ -1072,6 +1200,11 @@ case "$4" in
 esac
 '''
 
+FAKE_SLEEP = r'''#!/bin/sh
+# sleep <seconds>: written down, not waited
+echo "$1" >> "$FAKE_STATE/sleeps"
+'''
+
 NEW_CLI = "ghcr.io/beeverforge/beeverforge-cli:v9.9.0"
 OLD_CLI = "ghcr.io/beeverforge/beeverforge-cli:v9.8.0"
 
@@ -1082,7 +1215,7 @@ class Rehearsal:
         fakes = tmp / "bin"
         for directory in (self.state, self.scratch, self.home, fakes):
             directory.mkdir()
-        for name, text in (("docker", FAKE_DOCKER), ("curl", FAKE_CURL)):
+        for name, text in (("docker", FAKE_DOCKER), ("curl", FAKE_CURL), ("sleep", FAKE_SLEEP)):
             (fakes / name).write_text(text)
             (fakes / name).chmod(0o755)
         self.env = {
@@ -1110,6 +1243,14 @@ class Rehearsal:
 
     def inits(self) -> list[list[str]]:
         return [call for call in self.calls if call[0] == "run" and "init" in call]
+
+    def sleeps(self) -> list[str]:
+        file = self.state / "sleeps"
+        return file.read_text().split() if file.exists() else []
+
+    def curls(self) -> list[str]:
+        file = self.state / "curls"
+        return file.read_text().split() if file.exists() else []
 
 
 @pytest.fixture
@@ -1226,6 +1367,66 @@ def test_the_rehearsal_refuses_what_it_cannot_rehearse(rehearsal, arguments, sai
     done = rehearsal.run(*arguments)
     assert done.returncode == 1 and said in done.stderr
     assert rehearsal.calls == []
+
+
+# ── what the network drops is tried again, and what the rehearsal checks is not (#894) ─────────
+
+DOWNLOADS = [
+    # what the network dropped, what the rehearsal says when it drops it every time
+    ("pull", "could not pull the CLI of v9.8.0"),
+    ("curl", "could not download install.sh of v9.8.0 from its release page"),
+    ("build", "could not build the CLI from"),
+]
+
+
+@pytest.mark.parametrize("dropped, said", DOWNLOADS, ids=[d[0] for d in DOWNLOADS])
+def test_a_download_the_network_drops_three_times_passes_on_its_fourth_try(
+        rehearsal, dropped, said):
+    """ghcr.io answered `EOF` half way through the previous CLI on 2026-12-02 (run
+    46921282503), and the release stopped with its version pull request merged."""
+    done = rehearsal.upgrade(FAKE_DROPS=f"{dropped}=3")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stderr.count("trying again in") == 3
+    assert rehearsal.sleeps() == ["15", "30", "60"]
+
+
+@pytest.mark.parametrize("dropped, said", DOWNLOADS, ids=[d[0] for d in DOWNLOADS])
+def test_a_download_the_network_drops_four_times_stops_the_rehearsal_and_says_how_often(
+        rehearsal, dropped, said):
+    done = rehearsal.upgrade(FAKE_DROPS=f"{dropped}=4")
+    assert done.returncode == 1
+    assert said in done.stderr and "in 4 tries" in done.stderr
+    assert rehearsal.sleeps() == ["15", "30", "60"]
+    assert [call for call in rehearsal.calls if call[0] == "run" and "--force" in call] == []
+
+
+def test_a_cli_that_is_given_is_pulled_again_when_the_network_drops_it(rehearsal):
+    done = rehearsal.upgrade("--cli-image", "registry/cli@sha256:abc",
+                             FAKE_DROPS="pull:registry/cli@sha256:abc=2")
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert [call for call in rehearsal.calls if call[:1] == ["pull"]
+            and call[-1] == "registry/cli@sha256:abc"] == [["pull", "--quiet",
+                                                             "registry/cli@sha256:abc"]] * 3
+    assert rehearsal.sleeps() == ["15", "30"]
+
+
+def test_a_check_that_fails_is_not_tried_again(rehearsal, tmp_path):
+    """A check that fails is an answer, not a dropped connection."""
+    done = rehearsal.upgrade(FAKE_SUMS="wrong")
+    assert done.returncode == 1 and "does not match" in done.stderr
+    assert len(rehearsal.curls()) == 2 and rehearsal.sleeps() == []
+
+    (tmp_path / "again").mkdir()
+    again = Rehearsal(tmp_path / "again")
+    done = again.upgrade(FAKE_UPGRADE="fails")
+    assert done.returncode != 0
+    assert len([call for call in again.inits() if "--force" in call]) == 1
+    assert again.sleeps() == []
+
+    (tmp_path / "lost").mkdir()
+    lost = Rehearsal(tmp_path / "lost")
+    done = lost.upgrade(FAKE_UPGRADE="empties")
+    assert done.returncode != 0 and lost.sleeps() == []
 
 
 def test_the_installer_still_ends_the_way_the_rehearsal_reads_it():
@@ -1371,7 +1572,9 @@ def test_the_tag_is_the_app_s_on_the_merge_commit_and_its_publication_is_waited_
     tagging = next(step for step in _steps(job) if step.get("name") == "tag the merge commit")
     assert tagging["env"]["GH_TOKEN"] == "${{ steps.app.outputs.token }}"
     assert 'git tag -a "$TAG" "$SHA" -m "BeeverForge $VERSION"' in tagging["run"]
-    assert 'git push origin "$TAG"' in tagging["run"]
+    # pushed through the script, which tries the push again when the network drops it (#894)
+    assert 'python3 scripts/nightly_release.py push "$TAG"' in tagging["run"]
+    assert "git push" not in tagging["run"]
     waiting = next(step for step in _steps(job) if step.get("id") == "published")
     assert waiting["run"] == 'python3 scripts/nightly_release.py published "$TAG"'
     assert waiting["env"]["GH_TOKEN"] == "${{ github.token }}"     # a release outlasts the App's hour
