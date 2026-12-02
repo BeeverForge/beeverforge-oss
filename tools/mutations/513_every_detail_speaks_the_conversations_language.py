@@ -89,9 +89,9 @@ MUTATIONS = [
      '    return _pick(_CARD_SAID[reason], "pt-BR").format(\n'),
 
     ("the breakdown's card is named as the module held it — `12`, not `#12`", VOICE,
-     '        ref=ref_label(ref), title=title, why=why, number=number, default=where, '
-     'target=target,',
-     '        ref=ref, title=title, why=why, number=number, default=where, target=target,'),
+     # re-pinned (#476): `breakdown_said` formats its sentence's own values through `_Unsaid`
+     '        _Unsaid(values, ref=ref_label(ref), default=where))',
+     '        _Unsaid(values, ref=ref, default=where))'),
 
     ("the refusal to aim the factory at a proposal is said in Portuguese everywhere", MOD,
      '    return not_a_promise(reason, number=number, language=language)',

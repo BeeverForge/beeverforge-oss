@@ -146,6 +146,16 @@ FROM_THE_PARENT = "From the parent card"
 _REWRITTEN_BY_THE_SIZER = ("objective", "acceptance criteria")
 
 
+def _lines_before_the_first_heading(md: str) -> list[str]:
+    """The lines a body holds above its first `## ` heading — its preamble."""
+    preamble: list[str] = []
+    for line in md.splitlines():
+        if line.startswith("## "):
+            break
+        preamble.append(line)
+    return preamble
+
+
 def carried_sections(body: str) -> tuple[str, list[tuple[str, str]]]:
     """What a split child carries of its parent's `body` (#624): the preamble above the first
     heading (front matter stripped), and `(heading as written, text)` for every `## ` section the
@@ -156,14 +166,18 @@ def carried_sections(body: str) -> tuple[str, list[tuple[str, str]]]:
     `## Housekeeping`, the factory template's `## What was asked` — is carried whether or not the
     parser has a name for it, because the parent is closed and the child is all anybody reads."""
     _fm, md = _split_front_matter(body or "")
-    preamble: list[str] = []
-    for line in md.splitlines():
-        if line.startswith("## "):
-            break
-        preamble.append(line)
+    preamble = _lines_before_the_first_heading(md)
     kept = [(written, text) for written, norm, text in _sections(md)
             if _CANONICAL.get(norm, norm) not in _REWRITTEN_BY_THE_SIZER]
     return "\n".join(preamble).strip(), kept
+
+
+def front_matter_of(body: str) -> dict:
+    """The keys of the YAML fence `body` opens with (#62), as written; `{}` when it has none or
+    it does not parse. What a split child inherits, so `parse_ticket_body` reads the same
+    `base_branch`, `belongs_to`, `depends_on` and `relevant_docs` from it as from its parent."""
+    fm, _md = _split_front_matter(body or "")
+    return fm
 
 
 def section_names(body: str) -> list[str]:
@@ -224,17 +238,13 @@ def _continues_the_item(line: str) -> bool:
     return line[:1].isspace() or not _STARTS_A_BLOCK.match(stripped)
 
 
-def _list_items(text: str) -> list[str]:
-    """One string per `- ` bullet, with the lines a person wrapped it across joined back (#139).
-
-    A WRAPPED BULLET LOST ITS TAIL IN SILENCE. This read one bullet per line, so a criterion wrapped
-    to fit eighty columns kept its first line and dropped the rest — and the rest is usually the
-    operative clause, the condition or the "must not". The count did not change, so nothing looked
-    wrong: on one real ticket 11 of 25 criteria lost their tails, and one of them kept "create the
-    file" while dropping "and never execute it". A line under a bullet is that bullet's, indented
-    or not — `_continues_the_item` is the rule and says where it stops. A blank line ends the
-    item, and an indented `- ` is still a bullet of its own."""
+def _read_list(text: str) -> tuple[list[str], list[str]]:
+    """`(items, unlisted)` for a scope section: one string per `- ` bullet, with the lines a person
+    wrapped it across joined back (#139), and the lines that are no bullet's — prose, a heading's
+    worth of explanation — which `_list_items` has always dropped and `unnamed_text` now carries
+    (#60)."""
     items: list[str] = []
+    unlisted: list[str] = []
     open_item = False
     for line in text.splitlines():
         stripped = line.strip()
@@ -245,7 +255,21 @@ def _list_items(text: str) -> list[str]:
             items[-1] = f"{items[-1]} {stripped}"
         else:
             open_item = False
-    return items
+            unlisted.append(line.rstrip())
+    return items, unlisted
+
+
+def _list_items(text: str) -> list[str]:
+    """One string per `- ` bullet, with the lines a person wrapped it across joined back (#139).
+
+    A WRAPPED BULLET LOST ITS TAIL IN SILENCE. This read one bullet per line, so a criterion wrapped
+    to fit eighty columns kept its first line and dropped the rest — and the rest is usually the
+    operative clause, the condition or the "must not". The count did not change, so nothing looked
+    wrong: on one real ticket 11 of 25 criteria lost their tails, and one of them kept "create the
+    file" while dropping "and never execute it". A line under a bullet is that bullet's, indented
+    or not — `_continues_the_item` is the rule and says where it stops. A blank line ends the
+    item, and an indented `- ` is still a bullet of its own."""
+    return _read_list(text)[0]
 
 
 #: A Gherkin scenario's opening line, by what it MEANS (normalised as a heading is, so `Cenário:`,
@@ -421,6 +445,43 @@ def criteria_heading(body: str) -> str | None:
                  if _CANONICAL.get(norm) == "acceptance criteria"), None)
 
 
+def unnamed_text(body: str) -> list[tuple[str, str]]:
+    """`(heading as written, text)` for everything a person wrote on a card that the Ticket's
+    fields do not carry, in the order written (#60).
+
+    THE BRIEF RENDERS FIELDS, AND A SECTION NO ALIAS NAMES IS NO FIELD. The factory's own card
+    template writes `## What was asked`, `## Related` and `## In the words of who asked`; none of
+    them reached the job, and neither did a sentence under `## Scope` that is not a bullet. What
+    is carried: every section the parser has no name for, a repeat of a section it does name (only
+    the first fills the field), and the lines of a scope section that no bullet holds. NOT carried:
+    what already reaches the brief — a named section's own text, the parent block of a split child
+    (`Ticket.from_parent`) — so nothing is said twice."""
+    _fm, md = _split_front_matter(body or "")
+    carried = _normalise(FROM_THE_PARENT)
+    out: list[tuple[str, str]] = []
+    # THE TEXT ABOVE THE FIRST HEADING, as a split child's parent block carries it (#624, review
+    # of #788): a hand-written issue often opens with a paragraph before `## Objective`. No field
+    # takes it (the objective falls back to the title), so it is carried, under an empty heading.
+    preamble = "\n".join(_lines_before_the_first_heading(md)).strip()
+    if preamble:
+        out.append(("", preamble))
+    seen: set[str] = set()
+    for written, norm, text in _sections(md):
+        key = _CANONICAL.get(norm)
+        if norm.startswith(carried):
+            continue
+        if key is None or key in seen:
+            if text:
+                out.append((written, text))
+        elif key in ("in scope", "out of scope"):
+            prose = "\n".join(_read_list(text)[1]).strip()
+            if prose:
+                out.append((written, prose))
+        if key is not None:
+            seen.add(key)
+    return out
+
+
 def form_fields(body: str) -> dict[str, object]:
     """The card as the panel's form holds it — its sections, its criteria, its scope lists.
 
@@ -493,6 +554,29 @@ def changed_sections(before: str, after: str) -> list[str]:
     return changed
 
 
+def _depends_on(fm: dict, card_id: str) -> list[str]:
+    """`depends_on` as the fence wrote it, read by its shape (#792).
+
+    A bare string is ONE ref: `depends_on: '#7'` read through `list(...)` became `['#', '7']`.
+    A list reads as it always did. Any other shape (`depends_on: 7`, a mapping) is read as no
+    dependency, with a warning naming the card and the value, never raised: `list(7)` raised
+    inside the parser and made the whole card unreadable, from `scan_todo` to the breakdown.
+    An absent key, `depends_on:` and an empty string or list are no dependency, in silence; a
+    falsy value of another shape (`0`, `false`, `{}`) is warned about like any other shape.
+    The value is bounded in the log, like `_split_front_matter`'s first line."""
+    deps = fm.get("depends_on")
+    if deps is None:
+        return []
+    if isinstance(deps, str):
+        return [deps] if deps else []
+    if isinstance(deps, list):
+        return list(deps)
+    log.warning("the card %s writes depends_on as %s, neither one ref nor a list of refs: "
+                "reading it as no dependency — write one ref (depends_on: \"#7\") or a list "
+                "(depends_on: [\"#7\", \"#8\"])", card_id, repr(deps)[:120])
+    return []
+
+
 def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
     fm, md = _split_front_matter(body)
     s = _split_sections(md)
@@ -509,7 +593,7 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
         acceptance_criteria=[
             AcceptanceCriterion(text=t) for t in _criteria_items(s.get("acceptance criteria", ""))
         ],
-        depends_on=list(fm.get("depends_on", []) or []),
+        depends_on=_depends_on(fm, id),
         relevant_docs=list(fm.get("relevant_docs", []) or []),
         repo=repo,
         base_branch=fm.get("base_branch"),

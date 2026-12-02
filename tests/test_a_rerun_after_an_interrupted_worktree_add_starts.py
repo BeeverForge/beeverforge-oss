@@ -122,6 +122,10 @@ class Slow:
     def admin(self) -> Path:
         return (self.repo / ".git" / "worktrees" / NAME)
 
+    def tree(self, root: Path) -> Path:
+        """Where the box puts this repository's tree of the card's branch under `root` (#79)."""
+        return worktree_box.tree_path(root, self.repo, BRANCH)
+
 
 def _wait_for(what, why: str) -> None:
     deadline = time.monotonic() + WAIT
@@ -178,7 +182,7 @@ def _interrupt(slow: Slow, root: Path, shape: str, *, env: dict[str, str] | None
     """Run the box's own `prepare` (or, `plain_git`, a bare `git worktree add -b` as a release
     before this one or a person would) in a session of its own, and interrupt it as `shape` says.
     Kills only the process group it started; returns once every process of it has ended."""
-    wt = root / NAME
+    wt = worktree_box.tree_path(root, slow.repo, BRANCH)
     if plain_git:
         root.mkdir(parents=True, exist_ok=True)
         # as the box's `prepare` did before it: the branch is deleted, then made by the add
@@ -230,8 +234,9 @@ def _snapshot(path: Path) -> dict[str, bytes | None]:
 
 
 def _beside(root: Path, wt: Path) -> list[str]:
-    """What the root holds besides the tree itself: a mark the box left would be here."""
-    return sorted(n for n in os.listdir(root) if n != wt.name)
+    """What the repository's directory in the root holds besides the tree itself: a mark the box
+    left would be here."""
+    return sorted(n for n in os.listdir(wt.parent) if n != wt.name)
 
 
 def _assert_started_clean(ws, wt: Path, slow: Slow, root: Path) -> None:
@@ -273,7 +278,7 @@ def test_a_box_killed_while_git_checked_out_its_tree_starts_again_on_the_rerun(
     whether its checkout finished is git's version's, `index` present on 2.43.0 and absent on
     2.55.0 (measured 2026-10-19)."""
     slow = Slow(tmp_path / "myapp")
-    wt = box_root / NAME
+    wt = slow.tree(box_root)
     _interrupt(slow, box_root, shape)
     assert (slow.admin / "locked").read_bytes() == b"initializing\n"
     if shape == "process_group_killed":
@@ -325,7 +330,7 @@ def test_no_mark_is_left_by_an_add_that_returned(tmp_path, monkeypatch, outcome)
     slow = Slow(tmp_path / "myapp")
     slow.release.touch()
     root = tmp_path / "boxes"
-    wt = root / NAME
+    wt = slow.tree(root)
     if outcome == "refused":
         review = tmp_path / "review tree"
         real, calls = worktree_box._holder, []
@@ -358,7 +363,7 @@ def test_a_mark_a_killed_box_left_goes_on_the_rerun(tmp_path, shape):
     unlink turn it red."""
     slow = Slow(tmp_path / "myapp")
     root = tmp_path / "boxes"
-    wt = root / NAME
+    wt = slow.tree(root)
     _interrupt(slow, root, shape)
     assert not (slow.admin / "locked").exists()
     _assert_started_clean(_again(root, slow), wt, slow, root)
@@ -369,7 +374,7 @@ def test_a_mark_a_killed_box_left_goes_on_the_rerun(tmp_path, shape):
 def _held_and_untouched(slow: Slow, root: Path) -> None:
     """Re-run, and assert the refusal is the hold naming the unlock, and that nothing of the tree,
     its porcelain line or its lock bytes changed."""
-    wt = root / NAME
+    wt = slow.tree(root)
     (wt / "kept.txt").write_text("keep this\n")
     tree, lines, locked = (_snapshot(wt), _porcelain_of(slow.repo, wt),
                            (slow.admin / "locked").read_bytes())
@@ -393,7 +398,7 @@ def test_a_person_s_lock_with_the_reason_initializing_on_a_finished_tree_is_left
     slow.release.touch()
     root = tmp_path / "boxes"
     _again(root, slow)
-    _git(slow.repo, "worktree", "lock", "--reason", "initializing", str(root / NAME))
+    _git(slow.repo, "worktree", "lock", "--reason", "initializing", str(slow.tree(root)))
     assert (slow.admin / "locked").read_bytes() == b"initializing\n"
     _held_and_untouched(slow, root)
 
@@ -407,27 +412,26 @@ def test_a_person_s_lock_on_a_tree_whose_add_was_interrupted_is_left_with_what_i
     slow = Slow(tmp_path / "myapp")
     root = tmp_path / "boxes"
     _interrupt(slow, root, "process_group_killed")
-    _git(slow.repo, "worktree", "unlock", str(root / NAME))
-    _git(slow.repo, "worktree", "lock", *lock, str(root / NAME))
+    _git(slow.repo, "worktree", "unlock", str(slow.tree(root)))
+    _git(slow.repo, "worktree", "lock", *lock, str(slow.tree(root)))
     _held_and_untouched(slow, root)
 
 
 def test_an_interrupted_add_of_another_repository_at_the_box_s_path_is_left_as_it_was(tmp_path):
     """C6, ours means THIS repository's. In the shared root, another repository's box was killed
-    mid-add at the same path, and its mark names that repository. This repository's re-run leaves
-    that tree, its lock, and the root (where that box's mark is) as they were. REVERSE GUARD: green
-    on c0a50f3 (git refused the add over the path); the mutation that stops comparing the mark's
-    repository turns it red."""
+    mid-add on the same branch name, and its mark names that repository. Since #79 the two are at
+    different paths, so this repository's re-run starts, and leaves that tree, its lock, and the
+    directory (where that box's mark is) as they were."""
     root = tmp_path / "boxes"
     theirs = Slow(tmp_path / "their app")
     _interrupt(theirs, root, "process_group_killed")
-    wt = root / NAME
+    wt = theirs.tree(root)
     ours = Slow(tmp_path / "myapp")
     ours.release.touch()
     tree, lines = _snapshot(wt), _porcelain_of(theirs.repo, wt)
     locked, beside = (theirs.admin / "locked").read_bytes(), _beside(root, wt)
-    with pytest.raises(RuntimeError):
-        _again(root, ours)
+    started = _again(root, ours)
+    assert started.path != wt and started.path.is_dir()
     assert _snapshot(wt) == tree, "the other repository's tree was changed"
     assert _porcelain_of(theirs.repo, wt) == lines
     assert (theirs.admin / "locked").read_bytes() == locked
@@ -442,7 +446,7 @@ def test_an_interrupted_tree_is_kept_when_the_working_tree_list_cannot_be_read(t
     list turns it red."""
     slow = Slow(tmp_path / "myapp")
     root = tmp_path / "boxes"
-    wt = root / NAME
+    wt = slow.tree(root)
     _interrupt(slow, root, "process_group_killed")
     tree, lines = _snapshot(wt), _porcelain_of(slow.repo, wt)
     monkeypatch.setattr(worktree_box, "_working_trees", lambda repo_path: None)
@@ -486,7 +490,7 @@ def test_an_interrupted_add_is_still_the_box_s_own_after_a_rerun_that_could_not_
     worktree add that was interrupted …") over the box's own interrupted add."""
     slow = Slow(tmp_path / "myapp")
     root = tmp_path / "boxes"
-    wt = root / NAME
+    wt = slow.tree(root)
     _interrupt(slow, root, "process_group_killed")
     monkeypatch.setattr(worktree_box, "_working_trees", lambda repo_path: None)
     with pytest.raises(RuntimeError):
@@ -503,7 +507,7 @@ def test_an_interrupted_add_whose_unlock_failed_is_still_the_box_s_own_on_the_ne
     held behind "may be a person's lock"."""
     slow = Slow(tmp_path / "myapp")
     root = tmp_path / "boxes"
-    wt = root / NAME
+    wt = slow.tree(root)
     _interrupt(slow, root, "process_group_killed")
     real = worktree_box._run
 
@@ -517,3 +521,19 @@ def test_an_interrupted_add_whose_unlock_failed_is_still_the_box_s_own_on_the_ne
         _again(root, slow)
     monkeypatch.undo()
     _assert_started_clean(_again(root, slow), wt, slow, root)
+
+
+def test_a_mark_another_repository_wrote_at_this_path_is_not_this_repository_s(tmp_path):
+    """Since #79 two repositories' adds never share a path, so no re-run meets the other's mark; the
+    mark still names its repository, and a mark at this path naming another one is not ours (an
+    earlier version's shared root, or a directory copied across). Held directly, so the comparison
+    is not decoration (plan 746's row "the mark's repository is not compared")."""
+    ours = Slow(tmp_path / "ours")
+    theirs = Slow(tmp_path / "theirs")
+    wt = ours.tree(tmp_path / "boxes")
+    wt.parent.mkdir(parents=True)
+    their_common = worktree_box._common_dir(theirs.repo)
+    worktree_box._add_mark(wt).write_bytes(worktree_box._mark_bytes(their_common, wt))
+
+    assert not worktree_box._a_mark_of(ours.repo, wt)
+    assert worktree_box._a_mark_of(theirs.repo, wt)

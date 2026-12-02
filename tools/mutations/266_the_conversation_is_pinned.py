@@ -166,10 +166,12 @@ MUTATIONS = [
     # that made the call site's `asked_by` the same value `offer_draft` falls back to, so cutting
     # it there changed nothing (it SURVIVED the re-pin to that line, an equivalent mutant). The
     # staged entry is where the draft remembers who asked, and it is cut there
+    # RE-PINNED 2026-12-02 (#485): `offer_draft` took no date from any caller, and its keyword
+    # became the plan item the draft writes; the entry's date is the empty one it always held
     ("the draft forgets who asked for it", ENGINE,
      '    replaced = remember(thread, {"answer": answer, "asked_by": asked_by or user, '
-     '"date": date,',
-     '    replaced = remember(thread, {"answer": answer, "asked_by": "", "date": date,'),
+     '"date": "",',
+     '    replaced = remember(thread, {"answer": answer, "asked_by": "", "date": "",'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-24 (#266 slice 6): who asked is the person's id, no mention syntax
@@ -791,8 +793,10 @@ MUTATIONS = [
      '                               {"preamble": ""},'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
+    # RE-PINNED 2026-12-01 (#475): the guard reads the staged numbers, built once from the items
     ("an empty queue proposal is staged for a yes that promotes nothing", ENGINE,
-     "    if proposal and proposal.items:", "    if proposal is not None:"),
+     '    if numbers:\n        replaced = remember(thread, {"kind": "queue"',
+     '    if True:\n        replaced = remember(thread, {"kind": "queue"'),
 
     # ── 11. the acceptance loop ──────────────────────────────────────────────────────────────────
     # RE-PINNED 2026-09-24: moved to engine.py
@@ -808,9 +812,10 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-10-11 (#535): the reply is told in the project's language
+    # RE-PINNED (#490): the reply is handed the corpus on the next line
     ("the delivery a bare yes settled among several is not named", ENGINE,
-     "            return Settled(say(loop, agent_name=agent, ambiguous=ambiguous, language=lang),",
-     "            return Settled(say(loop, agent_name=agent, language=lang),"),
+     "            return Settled(say(loop, agent_name=agent, ambiguous=ambiguous, language=lang,",
+     "            return Settled(say(loop, agent_name=agent, language=lang,"),
 
     # RE-PINNED 2026-09-24 (#267 slice 3): the acceptance is asked where the reply is written
     ("a sentence the word list cannot read never reaches the acceptance judge", MODULE,
@@ -919,14 +924,19 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24 (#266 slice 3): the history is read from the project's PRODUCT, handed
     # the project itself
     # RE-PINNED 2026-09-25 (#335): the history is read into `before`, which the clock reads
+    # RE-PINNED 2026-11-06 (#437): the same call, now inside `_not_the_platform(...)`
+    # RE-PINNED 2026-12-01 (#713): the same read, now `recent_window`
     ("a thread's history forgets the room's rolling exchange", ENGINE,
-     "    before = [t for t in transcript.recent(project, thread=ex.thread, channel=ex.channel)",
-     '    before = [t for t in transcript.recent(project, thread=ex.thread, channel="")'),
+     "    window = transcript.recent_window(project, thread=ex.thread, channel=ex.channel,\n",
+     '    window = transcript.recent_window(project, thread=ex.thread, channel="",\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-25 (#335): the same filter, on `before`
+    # RE-PINNED 2026-11-06 (#437): the same filter, inside `_not_the_platform(...)`
+    # RE-PINNED 2026-12-01 (#713): the filter is the window's own, handed the arrival's ts
     ("the current message is handed to the model as its own history", ENGINE,
-     "              if not (arrival_ts and t.ts == arrival_ts)]", "              if True]"),
+     "                                      excluding=arrival_ts)",
+     '                                      excluding="")'),
 
     # RE-PINNED 2026-09-24 (#266 slice 4): the scan moved into `_staged_here`, which finds a
     # proposal by its room OR by its conversation (another person's key in the same one); the cut
@@ -944,9 +954,11 @@ MUTATIONS = [
      '        log.warning("[%s] product module unavailable: %s", project.name, ctx.reason)\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
+    # RE-PINNED 2026-11-06 (#437): a failed answer is said as the role's failure, not as an
+    # unreadable product; the cut still lets it through as an answer
     ("an answer the model could not give is passed on as one", ENGINE,
-     "    if not answer.ok:\n        return unavailable(language=lang)",
-     "    if False:\n        return unavailable(language=lang)"),
+     "    if not answer.ok:\n        return _could_not(",
+     "    if False:\n        return _could_not("),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-24 (#266 slice 3): the read-only path says the same sentence twice, so the

@@ -226,6 +226,22 @@ For code, the natural trigger is **post-merge** (the moment reality changed) —
 point the deploy-watch already uses. For docs/ADRs, the same: a merge to a canonical doc
 regenerates the bundle. Incremental where possible (only rebuild the touched module) to stay cheap.
 
+## A source with no concepts is said (#493)
+The refresh — after a merge and on the schedule — regenerates the module map, re-authors the
+concepts that already exist, and publishes the system layer. It never makes the first concepts:
+those come **only** from the onboarding backfill (`onboard_product_context`), run by
+`beeverforge onboard <project> --yes` on the worker, capped per pass by `okf_concept_budget` in
+`.beeverforge/project.yaml`. So a product onboarded after its code can have no concepts while the
+refresh runs, and the refresh now says so: its outcome is `unchanged` or `published` followed by
+`; <repo> has no concepts published: <how to run the backfill>`, and it logs
+`BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS project=… repo=…` at warning. An asked product refresh
+(`product_refresh`) appends the same sentence for every declared source with no bundle or no
+concepts. A renewal that failed, or a bundle manifest that cannot be read, is not reported as an
+absence. `beeverforge doctor <project>` carries a `knowledge_bundle` line: a pass with a note
+naming the backfill when a declared source has no bundle (or no concepts) the product role can
+read, because such a product still runs tickets and the verdict stays ready; otherwise it names
+each bundle's date and concept count.
+
 ---
 
 # 12. ⭐ Consistency & staleness (the part with teeth)

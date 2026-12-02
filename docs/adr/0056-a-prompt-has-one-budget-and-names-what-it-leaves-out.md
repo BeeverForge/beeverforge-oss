@@ -45,10 +45,10 @@ What that costs:
 
 Three things were found while reading the real code, and the issue did not say them:
 
-1. **The reviewer pays nothing today.** `ReviewInput.constraints` is never filled by any caller, so
-   no decision record reaches the reviewer. This record does not change that, because nothing
-   reaches it to bound. It is a follow-up: D-9 says a document is a constraint when it is "also
-   checked by the reviewer".
+1. **The reviewer paid nothing when this record was written.** `ReviewInput.constraints` was filled
+   by no caller, so no decision record reached the reviewer, and there was nothing to bound. D-9
+   says a document is a constraint when it is "also checked by the reviewer"; that is now so, and
+   the reviewer's records are bounded as below ("The reviewer").
 2. **The plan and the failure log reach the prompt outside `build_context`.** The planner's plan
    is set on the context after it is built and rendered by each harness. A repair's failure log is
    handed to `ticket_brief` at render time. So the only place that sees every part of the prompt
@@ -187,7 +187,11 @@ project's own guidelines left out, where the job leaves the operator's out.
 ### What it does not reach
 
 - **`handed_to_a_live_session`** carries no documents. A resumed session already holds its brief.
-- **The reviewer** is handed no decision records today (see Context, item 1).
+- **The reviewer** is handed the project's decision records, read from the base the job started
+  from, each cut at the same `_MAX_DOC_CHARS`. They are held to the same budget over the reviewer's
+  WHOLE prompt: the card, the diff and the validations are counted first, in both reviewer prompt
+  builders, and the records fill what is left, newest first, every record left out named by its
+  path and its size (`adapters/reviewer/fit.py`, `orchestrator/context.review_constraints`).
 
 ## How this relates to ADR-0001 D-9
 

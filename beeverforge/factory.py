@@ -11,7 +11,9 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shlex
 import shutil
+import stat
 from pathlib import Path
 
 log = logging.getLogger("beeverforge.factory")
@@ -217,6 +219,18 @@ def _worktree_at(repo: Path, ref: str, key: str) -> Path:
     # this measurement worktree is cut from a local repository and needs no mark.)
     dest = default_root() / "worktrees" / key
     dest.parent.mkdir(parents=True, exist_ok=True)
+    # NOT OURS, NOT TOUCHED (#317, the defect #124 fixed for the box's `prepare`). The path is
+    # fixed and reused, so whatever stands there is looked at before git is asked to change a
+    # worktree: `exists()` follows a link, `worktree remove --force <link>` removes the tree the
+    # link names, and `worktree add` checks out through it. A link (dangling too, so `is_symlink`
+    # first) or a file is refused, and the person moves it.
+    if dest.is_symlink() or (dest.exists() and not dest.is_dir()):
+        there = "a symbolic link" if dest.is_symlink() else "a file"
+        raise RuntimeError(
+            f"{dest} is {there}, not a checkout this made, so {ref!r} was not checked out there — "
+            f"move it aside (`mv {shlex.quote(str(dest))} <a path of yours>`) and run again. "
+            f"Nothing was changed"
+        )
     if dest.exists():
         # Left by the previous measurement of this key. `worktree remove` unregisters it with git,
         # which a plain rmtree does not — and a stale registration makes the next `add` fail on a
@@ -224,11 +238,70 @@ def _worktree_at(repo: Path, ref: str, key: str) -> Path:
         _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])
         if dest.exists():
             shutil.rmtree(dest, ignore_errors=True)
-    _git(["-C", str(repo), "worktree", "prune"])
+        if dest.exists() or dest.is_symlink():
+            # `ignore_errors=True` says nothing when it fails, or when a link stands there now.
+            raise RuntimeError(
+                f"{dest} could not be removed to make way for {ref!r} and is still "
+                f"{_what_stands_at(dest)} — remove or move it yourself "
+                f"(`mv {shlex.quote(str(dest))} <a path of yours>`) and run again"
+            )
+        # A leftover git still lists but `remove` would not take (its `.git` gone: "validation
+        # failed") was only rmtree'd, so its registration stands and `add` would refuse the path.
+        # Now the directory is gone, this path's own `remove` drops it (the `else` branch's clear).
+        _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])
+    else:
+        # The directory is gone but git may still list it (a cache wiped by hand), and `add`
+        # refuses a path it still believes in. THIS path's registration is dropped, never a
+        # blanket `worktree prune`: that drops every other registration whose directory is
+        # momentarily missing, other people's included (see adapters/sandbox/worktree.py).
+        _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])
+    # THIS FUNCTION MAKES THE PATH ITSELF, RIGHT BEFORE THE ADD (the shape #124 / PR #312 settled).
+    # The guard above reads the path once and git creates it only at the add; in between run a
+    # `worktree remove` and an `rmtree`, so a link planted in that window was still checked out
+    # through. `os.mkdir` never follows a final link and fails on anything at the path, and git
+    # accepts the empty directory it makes. Not `makedirs(exist_ok=True)`: that follows a link to
+    # a directory and calls it fine.
+    try:
+        os.mkdir(dest)
+    except FileExistsError:
+        raise RuntimeError(_appeared_at(dest, ref)) from None
+    except OSError as exc:
+        raise RuntimeError(
+            f"could not make {dest} to check {ref!r} out into ({exc.strerror or exc}) — fix that "
+            f"(permissions, free space, the directory above it) and run again"
+        ) from exc
     rc, out = _git(["-C", str(repo), "worktree", "add", "--detach", str(dest), ref])
     if rc != 0:
+        # Only the empty directory made above, so a rerun is not blocked: `rmdir`, never
+        # recursive, so whatever is in it now, or a link now at the path, stays.
+        try:
+            os.rmdir(dest)
+        except OSError:
+            pass
         raise RuntimeError(f"could not check {ref!r} out of {repo}: {out.strip()[:300]}")
     return dest
+
+
+def _appeared_at(dest: Path, ref: str) -> str:
+    """The sentence for what `os.mkdir(dest)` met after the guard had read `dest` as free."""
+    return (
+        f"{dest} became {_what_stands_at(dest)} after it was read as free, so {ref!r} was not "
+        f"checked out there — move it aside (`mv {shlex.quote(str(dest))} <a path of yours>`) "
+        f"and run again"
+    )
+
+
+def _what_stands_at(path: Path) -> str:
+    """What is at `path`, read with `lstat` so a link is named and never followed."""
+    try:
+        mode = os.lstat(path).st_mode
+    except OSError as exc:
+        return f"unreadable ({exc.strerror or exc})"
+    if stat.S_ISLNK(mode):
+        return "a symbolic link"
+    if stat.S_ISDIR(mode):
+        return "a directory"
+    return "a file"
 
 
 def _authenticated(project, url: str, token: str | None) -> str:
@@ -270,6 +343,21 @@ def _authenticated(project, url: str, token: str | None) -> str:
                     url.split("://", 1)[-1].split("/")[0], getattr(project, "name", "?"),
                     str(exc)[:120])
         return url
+
+
+_IMAGE_REFERENCE = re.compile(
+    r"(?:[A-Za-z0-9.-]+:[0-9]+/)?[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*"
+    r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?")
+
+
+def image_refused(image: str) -> str:
+    """Why `image` is not an image reference, or "" when it is (#569): `[host[:port]/]name[/name]
+    [:tag][@sha256:digest]`. A value `docker run` would read as a flag or split on a space is
+    refused here, where the setting is written."""
+    if not _IMAGE_REFERENCE.fullmatch(image or ""):
+        return (f"{image!r} is not an image reference — name[:tag] or "
+                f"host/name[:tag][@sha256:...], with no spaces")
+    return ""
 
 
 def resolve_box_image(project=None, *, explicit: str | None = None,
@@ -384,60 +472,36 @@ def _bot_token_provider():
 
 
 def bot_token_provider_for(project, axis: str):
-    """`_bot_token_provider()` for `project`'s `axis` — and None when that axis's own credential
-    is REFUSED by the credential store (#822). The minter is the last step of the axis's
-    resolution, and a refusal ends the resolution: every construction point that hands an
-    adapter the minter when the project holds no token asks this, not the minter itself
-    (`tests/test_a_refused_credential_opens_no_door.py` holds each one to that)."""
-    from beeverforge.credentials import axis_refusal
+    """The re-minting provider this deployment holds for `project`'s `axis` VENDOR, or None — and
+    None when that axis's own credential is REFUSED by the credential store (#822). The provider
+    is the last step of the axis's resolution, and a refusal ends the resolution: every
+    construction point that hands an adapter a provider when the project holds no token asks this
+    (`tests/test_a_refused_credential_opens_no_door.py` holds each one to that).
 
-    if axis_refusal(project, axis):
-        return None
-    return _bot_token_provider()
+    THE VENDOR'S OWN, NEVER THE GITHUB APP'S FOR EVERYBODY (#101, review of
+    openfactory-core#1142). This returned `_bot_token_provider()`, the App minter, for any
+    vendor: on a deployment with the App trio, the poller's queue scan, the worker's tracker and
+    forge, the product role's board and the impediment sweep handed a Jira board or a
+    `forge.gitlab` add-on a provider of `ghs_…` tokens (measured on openfactory-core#1142's second
+    head with the minter stubbed). It now asks the axis vendor's credential row, as
+    `build_runner` already did (`credentials.deployment_*_provider`): GitHub's row is the App
+    minter, through this module's `_bot_token_provider`; a row that declares no provider gets
+    None."""
+    from beeverforge.credentials import deployment_forge_provider, deployment_tracker_provider
+
+    row_s = deployment_tracker_provider if axis == "tracker" else deployment_forge_provider
+    return row_s(project)
 
 
-def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
-                 repo_key: str | None = None, change: int = 0):
-    """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
-    reviewer + manifest + bot identity, credentials from env. `events` overrides the
-    default journal (e.g. a Tee that also streams to stdout in a Fargate task).
+def box_knobs(project) -> dict:
+    """The knobs a box is built with for `project`: the registry's `box:` block, the image's pull
+    credential, and the deployment's toolbox and operator guidelines.
 
-    `repo_key` NAMES WHICH OF THE PROJECT'S REPOSITORIES this run works in (C-18). One product can
-    own several — a card qualified `owner/name#n` is worked against its own — and two of them must
-    share neither a checkout nor a container name. Absent → the project's name, which is what every
-    single-repo project has always used, so nothing moves for them.
-
-    `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
-    the branch's name follows it, so every runner of one job must be handed the same number."""
-    from beeverforge.adapters.agent import build_executor, build_reviewer
-    from beeverforge.adapters.forge.registry import build_forge
-    from beeverforge.adapters.sandbox.registry import build_sandbox
-    from beeverforge.adapters.tracker.registry import build_tracker
-    from beeverforge.credentials import (
-        bot_identity,
-        deployment_forge_provider,
-        deployment_forge_token,
-        deployment_tracker_provider,
-        forge_token_for,
-        tracker_token_for,
-    )
-    from beeverforge.loader import load_manifest
-    from beeverforge.observability.registry import journal_for
-    from beeverforge.orchestrator import JobRunner
-    from beeverforge.paths import events_file, project_log_dir
-
-    # RESOLVED, not assumed to be a directory. A registered clone URL is fetched here, once, so
-    # every consumer below — the manifest reader, the box's `git clone --local`, the worktree root
-    # — gets a real path instead of `https:/github.com/...` (#65).
-    repo_path = resolve_repo_path(project, token=forge_token_for(project)
-                                  or deployment_forge_token(project), cache_key=repo_key)
-    # The REGISTRY decides which box — a ternary here meant any unknown kind silently produced a
-    # worktree, which isolates the code state and nothing else. Untrusted work outside a sandbox,
-    # from a typo (C-10).
-    # `project=` so the box carries WHOSE it is. Without it the container is named from the branch
-    # alone (`beeverforge/<issue>`), and issue numbers are per-repository — one deployment hosts N
-    # projects, so two clients' ticket #12 were literally the same container name.
-    #
+    ONE FUNCTION FOR THE JOB'S BOX AND THE PROOF'S (#191). `build_runner` and
+    `box_prove.box_probes` each built these by hand, and the proof's copy had fallen one knob
+    behind: it never passed the image's pull credential (#742), so a proof of an image in a private
+    registry pulled with no login while the job's box pulled with one. A proof taken in a box the
+    job would not get proves the box nobody runs."""
     # And the registry's `box:` knobs are FORWARDED, not merely declarable. `BoxConfig` shipped with
     # network / cache_volume / cpus / memory and this call passed none of them — the same defect
     # D4 had just fixed for `image`, one field over, in the change that fixed it. Only the keys the
@@ -475,6 +539,59 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
     from beeverforge.orchestrator import operator_guidelines
 
     knobs.update(operator_guidelines.box_knobs())
+    return knobs
+
+
+def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool, events=None,
+                 repo_key: str | None = None, change: int = 0):
+    """Assemble a JobRunner for one ticket: tracker + forge + agent + sandbox +
+    reviewer + manifest + bot identity, credentials from env. `events` overrides the
+    default journal (e.g. a Tee that also streams to stdout in a Fargate task).
+
+    `repo_key` NAMES WHICH OF THE PROJECT'S REPOSITORIES this run works in (C-18). One product can
+    own several — a card qualified `owner/name#n` is worked against its own — and two of them must
+    share neither a checkout nor a container name. Absent → the project's name, which is what every
+    single-repo project has always used, so nothing moves for them.
+
+    `change` is which change of the card the runner builds (#448 slice 4, `JobRunner.change`) —
+    the branch's name follows it, so every runner of one job must be handed the same number."""
+    from beeverforge.adapters.agent import build_executor, build_reviewer
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.adapters.sandbox.registry import build_sandbox
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.credentials import (
+        axis_answer_for,
+        bot_identity,
+        deployment_forge_provider,
+        deployment_forge_token,
+        deployment_tracker_provider,
+        stored_token_provider,
+    )
+    from beeverforge.loader import load_manifest
+    from beeverforge.observability.registry import journal_for
+    from beeverforge.orchestrator import JobRunner
+    from beeverforge.paths import events_file, project_log_dir
+
+    # RESOLVED, not assumed to be a directory. A registered clone URL is fetched here, once, so
+    # every consumer below — the manifest reader, the box's `git clone --local`, the worktree root
+    # — gets a real path instead of `https:/github.com/...` (#65).
+    # EACH AXIS'S CREDENTIAL IS READ ONCE, HERE, and handed on (#236, engineering lesson 10): a
+    # read of an add-on's store may be a network round trip, and this function asked each axis
+    # twice and each provider twice more — 11 reads of the bot token per runner at the first cut
+    # of #236, 5 on `main`, 2 now (`credentials.axis_answer_for`).
+    forge_found = axis_answer_for(project, "forge")
+    tracker_found = axis_answer_for(project, "tracker")
+    forge_tok, tracker_tok = forge_found.value, tracker_found.value
+    repo_path = resolve_repo_path(project, token=forge_tok
+                                  or deployment_forge_token(project), cache_key=repo_key)
+    # The REGISTRY decides which box — a ternary here meant any unknown kind silently produced a
+    # worktree, which isolates the code state and nothing else. Untrusted work outside a sandbox,
+    # from a typo (C-10).
+    # `project=` so the box carries WHOSE it is. Without it the container is named from the branch
+    # alone (`beeverforge/<issue>`), and issue numbers are per-repository — one deployment hosts N
+    # projects, so two clients' ticket #12 were literally the same container name.
+    #
+    knobs = box_knobs(project)
     if knobs:
         _warn_unhonoured_knobs(project, sandbox, knobs)
     _warn_if_a_pause_will_cost_a_second_pass(project, sandbox)
@@ -495,11 +612,18 @@ def build_runner(project, issue: str, *, sandbox: str, image: str, review: bool,
         change=change,  # #448 slice 4: which change of the card — it names the branch
         # the REGISTRY decides which provider — the factory composes a runner, it does not pick
         # a vendor (a client on Jira changes one registry value and nothing here)
-        tracker=build_tracker(project, token=tracker_token_for(project),
-                              token_provider=(None if tracker_token_for(project)
+        tracker=build_tracker(project, token=tracker_tok,
+                              token_provider=(stored_token_provider(project, "tracker",
+                                                                    tracker_found)
+                                              if tracker_tok
                                               else deployment_tracker_provider(project))),
-        forge=build_forge(project, token=forge_token_for(project),
-                          token_provider=(None if forge_token_for(project)
+        # A TOKEN A ROTATING STORE ANSWERED IS READ AGAIN BEFORE IT EXPIRES (#236): with a stored
+        # token this passed no provider, so the forge pushed for the whole job with the string
+        # read here, and a job longer than the hour an installation token lives pushed with an
+        # expired one. `stored_token_provider` is None for the environment and a PAT, as before.
+        forge=build_forge(project, token=forge_tok,
+                          token_provider=(stored_token_provider(project, "forge", forge_found)
+                                          if forge_tok
                                           else deployment_forge_provider(project))),
         # WHICH harness writes the code is config, not an import (agent/registry.py)
         agent=build_executor(project, log_dir=project_log_dir(project)),
@@ -529,11 +653,11 @@ def build_promotion_runner(project, issue: str):
     from beeverforge.adapters.forge.registry import build_forge
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import (
+        axis_answer_for,
         deployment_forge_provider,
         deployment_forge_token,
         deployment_tracker_provider,
-        forge_token_for,
-        tracker_token_for,
+        stored_token_provider,
     )
     from beeverforge.loader import load_manifest
     from beeverforge.observability.registry import journal_for
@@ -548,19 +672,30 @@ def build_promotion_runner(project, issue: str):
     app_tok = deployment_forge_token(project)  # observer takes a static token (short op)
     # Resolved here too: the promotion path reads the manifest for the deploy/verify commands, and
     # a URL-registered project would otherwise look for it under `https:/...` (#65).
-    repo_path = resolve_repo_path(project, token=forge_token_for(project) or app_tok)
+    # read once and handed on, as in `build_runner` (#236)
+    forge_found = axis_answer_for(project, "forge")
+    tracker_found = axis_answer_for(project, "tracker")
+    forge_tok, tracker_tok = forge_found.value, tracker_found.value
+    repo_path = resolve_repo_path(project, token=forge_tok or app_tok)
+    forge_provider = (stored_token_provider(project, "forge", forge_found)
+                      if forge_tok
+                      else deployment_forge_provider(project))
     return PromotionRunner(
         # the REGISTRY decides which provider — the factory composes a runner, it does not pick
         # a vendor (a client on Jira changes one registry value and nothing here). The re-minting
         # provider is the AXIS VENDOR's own (the App minter on the reference vendor, None on a
         # vendor that declares none) — see `build_runner` for the measurement.
-        tracker=build_tracker(project, token=tracker_token_for(project),
-                              token_provider=(None if tracker_token_for(project)
+        tracker=build_tracker(project, token=tracker_tok,
+                              token_provider=(stored_token_provider(project, "tracker",
+                                                                    tracker_found)
+                                              if tracker_tok
                                               else deployment_tracker_provider(project))),
-        forge=build_forge(project, token=forge_token_for(project),
-                          token_provider=(None if forge_token_for(project)
-                                          else deployment_forge_provider(project))),
-        observer=build_observer(project, token=forge_token_for(project) or app_tok),
+        # …and here, for the same reason (#236): see `build_runner`
+        forge=build_forge(project, token=forge_tok, token_provider=forge_provider),
+        # THE OBSERVER READS THE FORGE'S TOKEN THE WAY THE FORGE DOES (#589): it was handed the
+        # string read at composition, so a promotion that outlived it observed under an expired one
+        observer=build_observer(project, token=forge_tok or app_tok,
+                                token_provider=forge_provider),
         manifest=load_manifest(project, repo_root=repo_path),
         events=journal_for(events_file(project, issue)),
         # AND WHICH LANGUAGE IT SAYS ALL OF THAT IN (#160). Every sentence the promotion runner

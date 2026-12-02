@@ -114,7 +114,7 @@ def test_a_symbolic_link_at_the_box_s_path_is_refused_when_the_list_cannot_be_re
     """The criterion. Red before the fix: git accepted the add (rc 0) and wrote the card's tree
     into the empty directory the link names."""
     door = _door(door_name, tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     wt.parent.mkdir(parents=True, exist_ok=True)
     target = tmp_path / "their empty directory"
     target.mkdir()
@@ -136,7 +136,7 @@ def test_a_regular_file_at_the_box_s_path_is_refused_when_the_list_cannot_be_rea
         tmp_path, root, unread):
     """Red before the fix: git's `worktree add failed: ... already exists`, after `branch -D`."""
     door = _door("fresh", tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     wt.parent.mkdir(parents=True, exist_ok=True)
     wt.write_bytes(b"a file, where the box would put a directory\n")
     refs = _refs(door)
@@ -155,7 +155,7 @@ def test_a_directory_at_the_box_s_path_still_goes_to_git_when_the_list_cannot_be
     """REVERSE GUARD: green before the fix, and it stays green. Unread, the list cannot say
     whether a directory is this repository's own tree, so git judges it as before."""
     door = _door("fresh", tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     wt.mkdir(parents=True)
     (wt / "notes.txt").write_text("a person's notes\n")
 
@@ -210,7 +210,7 @@ def test_a_symbolic_link_that_appears_between_the_check_and_the_add_is_refused(
         tmp_path, root, monkeypatch, door_name):
     """Red before the box made the path itself: git checked the card out through the link."""
     door = _door(door_name, tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     target = tmp_path / "their empty directory"
     target.mkdir()
     seen = _in_the_window(monkeypatch, door, wt, lambda p: os.symlink(target, p))
@@ -229,7 +229,7 @@ def test_a_symbolic_link_that_appears_between_the_check_and_the_add_is_refused(
 def test_a_symbolic_link_that_appears_in_the_window_is_refused_when_the_list_cannot_be_read(
         tmp_path, root, unread, monkeypatch):
     door = _door("fresh", tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     target = tmp_path / "their empty directory"
     target.mkdir()
     seen = _in_the_window(monkeypatch, door, wt, lambda p: os.symlink(target, p))
@@ -248,7 +248,7 @@ def test_a_regular_file_that_appears_between_the_check_and_the_add_is_refused(
         tmp_path, root, monkeypatch, door_name):
     """Red before: git's `worktree add failed: ... already exists`."""
     door = _door(door_name, tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     seen = _in_the_window(monkeypatch, door, wt,
                           lambda p: p.write_bytes(b"a file that appeared\n"))
 
@@ -265,7 +265,7 @@ def test_a_path_the_box_cannot_make_is_refused_by_name(tmp_path, root, monkeypat
     """Any other `OSError` from making the path refuses, naming the path and the cause, and git
     never runs the add."""
     door = _door("fresh", tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     real_mkdir = os.mkdir
 
     def mkdir(path, *args, **kwargs):
@@ -291,7 +291,7 @@ def test_the_box_checks_out_into_the_directory_it_made(tmp_path, root, monkeypat
     """Git accepts the empty directory the box made on every door, and the card is checked out
     in it, not through anything."""
     door = _door(door_name, tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     made = []
     real_mkdir = os.mkdir
 
@@ -319,7 +319,7 @@ def test_an_add_that_fails_after_the_box_made_its_path_leaves_no_directory_behin
     if listed == "unread":
         request.getfixturevalue("unread")
     door = _door("fresh", tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     real_run = worktree_box._run
 
     def run(cmd, **kwargs):
@@ -346,7 +346,7 @@ def test_an_empty_directory_left_at_the_box_s_path_is_read_as_free(
     if listed == "unread":
         request.getfixturevalue("unread")
     door = _door("fresh", tmp_path, root)
-    wt = root / BRANCH.replace("/", "-")
+    wt = worktree_box.tree_path(root, door.repo, BRANCH)
     wt.mkdir(parents=True)
 
     assert door.prepare().path == wt

@@ -15,6 +15,7 @@ and each is told:
     the search record      the searches made in it, whose queries were its words
     its files              each one's claim dropped, and a file no other conversation holds
                            erased, bytes and all (`attachments.forget_conversation`)
+    its plan               the requirement titles the role laid out in it (`plans`, #485)
 
 WHAT THE CONVERSATION ALREADY BECAME STAYS: a requirement it drafted, a decision it recorded, a
 fact it taught, a card it opened, a summary filed into the context repository — those are the
@@ -132,13 +133,16 @@ def delete(project, *, conversation: str) -> Deleted:
     from beeverforge.product.attachments import forget_conversation as forget_files
 
     files = forget_files(key, conversation)
+    from beeverforge.product.plans import forget_conversation as forget_plan
+
+    planned = forget_plan(project, conversation)
     owner = owner_of(conversation)
     names = titles(key, owner)
     if names.pop(session_of(conversation), None) is not None:
         _write(key, owner, names)
     log.warning("BEEVERFORGE_PRODUCT_CONVERSATION_DELETED product=%s lines=%d remembered=%d "
-                "indexed=%d searches=%d files=%d complete=%s", key, lines, remembered, indexed,
-                searches, files, complete)
+                "indexed=%d searches=%d files=%d plans=%d complete=%s", key, lines, remembered,
+                indexed, searches, files, planned, complete)
     return Deleted(lines=lines, remembered=remembered, indexed=indexed, searches=searches,
                    complete=complete)
 

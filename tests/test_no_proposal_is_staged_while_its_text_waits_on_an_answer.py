@@ -92,7 +92,7 @@ def conversation(monkeypatch):
 
 
 def _waiting():
-    return pc.find_waiting(KEY, KEY, person=ADMIN)[1]
+    return pc.find_waiting(KEY, KEY, person=ADMIN, project=_project())[1]
 
 
 # ── 1. nothing staged, the person asked ────────────────────────────────────────────────────────

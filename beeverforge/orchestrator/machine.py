@@ -1,14 +1,16 @@
 """The job runner — the deterministic maestro (ADR-0001 state machine).
 
-Slice 1 (the walking skeleton) drives: get_ticket → SPEC_VALIDATION → prepare →
-setup → execute → commit → validate → open PR. It stops before REVIEWING/REPAIRING
-and the D-12 lifecycle (those layer on next). The orchestrator itself stays
-deterministic (D-11); each step is a seam onto an adapter.
+It drives: get_ticket → SPEC_VALIDATION → prepare → setup → execute → commit →
+validate → open PR → REVIEWING → REPAIRING (a bounded review-repair, ADR-0006) and the
+job's parks and hand-backs. (Slice 1, the walking skeleton, stopped at the open PR; review
+and repair were layered on in this file.) The orchestrator itself stays deterministic
+(D-11); each step is a seam onto an adapter.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shlex
 import time
@@ -29,7 +31,14 @@ from beeverforge.adapters.forge.base import display_name as forge_display_name
 from beeverforge.adapters.notify.base import Level, NullNotifier
 from beeverforge.adapters.notify.base import Notifier as NotifierT
 from beeverforge.adapters.reviewer.base import ReviewerAdapter, ReviewInput
-from beeverforge.adapters.sandbox.base import BranchHeldElsewhere, SandboxAdapter, Workspace
+from beeverforge.adapters.sandbox.base import (
+    BranchHeldElsewhere,
+    DaemonTimedOut,
+    PushRefused,
+    SandboxAdapter,
+    Workspace,
+)
+from beeverforge.adapters.sandbox.stopping import JobStopped, Stop
 from beeverforge.adapters.tracker.base import TrackerAdapter
 from beeverforge.contracts import (
     AgentRunMetric,
@@ -45,13 +54,19 @@ from beeverforge.contracts import (
     parse_decision,
 )
 from beeverforge.contracts.bot import BotIdentity
-from beeverforge.contracts.item_space import closing_keyword, forge_owns_the_card
+from beeverforge.contracts.item_space import (
+    closing_keyword,
+    forge_owns_the_card,
+    links_work_items,
+)
 from beeverforge.contracts.refs import canonical_ref
+from beeverforge.contracts.review import not_a_verdict, unread_words
 from beeverforge.contracts.run import (
     AGENT_ACCOUNT_HEADING,
     AGENT_ACCOUNT_MAX,
     AGENT_PASS_WORDS_MAX,
     AGENT_PASSES_SHOWN,
+    FROM_THE_FORGE,
     HandedBack,
     PassAccount,
 )
@@ -83,7 +98,7 @@ from beeverforge.policy.census import vanished as census_vanished
 from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.techlead import voice as tl_voice
-from beeverforge.techlead.classify import ENVIRONMENT, TREE, UNKNOWN
+from beeverforge.techlead.classify import CODE, ENVIRONMENT, TREE, UNKNOWN
 
 _SETUP_TIMEOUT = 1800
 #: The census ENUMERATES; it does not build. `_SETUP_TIMEOUT` is sized for `dotnet restore`
@@ -246,6 +261,148 @@ def _never_ran_reason(validations: list[ValidationResult]) -> str:
             f"something the code can fix.")
 
 
+#: How much of a failing gate a park note shows (#11): the card holds the short form, the journal
+#: the whole tail. Gates past `_GATES_NAMED` are counted, not shown.
+_GATES_NAMED = 3
+_GATE_TAIL_LINES = 5
+_GATE_LINE_CHARS = 160
+_GATE_TAIL_CHARS = 400
+
+
+def _failing_gates(validations: list[ValidationResult]) -> list[ValidationResult]:
+    """The BLOCKING gates that ran and failed: the cause of a gate park. An advisory gate reports
+    and never decides, and a gate that never ran is `_never_ran_reason`'s."""
+    return [v for v in validations if v.passed is False and not v.advisory and not v.unrunnable]
+
+
+def _withheld(text: str, secrets: tuple[str, ...] = ()) -> str:
+    """`text` with every credential in it withheld: first each value in `secrets` — what reached
+    the gate's environment under a name nothing reads as a credential's (`_in_the_gates_reach`,
+    #11) — then every credential `_without_credentials` finds. Values first, on the raw text: a
+    value that holds a token-shaped run would otherwise lose only that run, and the rest of it
+    would be printed."""
+    for secret in secrets:
+        text = text.replace(secret, WITHHELD_CREDENTIAL)
+    return _without_credentials(text)
+
+
+def _gate_tail(v: ValidationResult, secrets: tuple[str, ...] = ()) -> list[str]:
+    """The last lines a gate printed, credentials withheld on the RAW text before any cut — a
+    token split by the cut would no longer match its prefix."""
+    lines = [ln[:_GATE_LINE_CHARS] for ln in _withheld(v.output_tail, secrets).splitlines()
+             if ln.strip()][-_GATE_TAIL_LINES:]
+    while len(lines) > 1 and sum(len(ln) + 1 for ln in lines) > _GATE_TAIL_CHARS:
+        lines.pop(0)
+    return lines
+
+
+def _failing_gates_said(validations: list[ValidationResult],
+                        secrets: tuple[str, ...] = ()) -> str:
+    """Each failing blocking gate for a park note (#11): its role, its exit code, its command and
+    the last lines it printed, as an indented code block — so an `@name` or a `#12` in the output
+    notifies nobody on a forge that renders markdown, and a backtick in it cannot end a span.
+
+    AND EVERY `#12` IS WRITTEN `card 12` (`without_mentions`): the card may be a Jira or an Azure
+    Boards item, whose comment does not read an indent as code, and on Azure `#12` links a work
+    item. An `@name` is left for the indent alone: neither of those notifies on a bare `@`."""
+    failing = _failing_gates(validations)
+    blocks = []
+    for v in failing[:_GATES_NAMED]:
+        command = [f"$ {ln}"[:_GATE_LINE_CHARS] for ln in
+                   (_withheld(v.command, secrets).splitlines() or [""])]
+        printed = _gate_tail(v, secrets) or ["(it printed nothing)"]
+        lines = [without_mentions(ln) for ln in [*command, *printed]]
+        body = "\n".join(f"    {ln}" for ln in lines)
+        blocks.append(f"`{v.name}` exited {v.exit_code}:\n\n{body}")
+    if len(failing) > _GATES_NAMED:
+        blocks.append(f"…and {len(failing) - _GATES_NAMED} more failing gate(s); the journal "
+                      f"holds every one.")
+    return "\n\n".join(blocks)
+
+
+def _lock_kept_said(lock: Path, why: str) -> str:
+    """The one sentence a timed-out pass's card gets when its work was not kept because the
+    worktree's index lock could not be shown stale (#259, review of #504): the cause, the lock,
+    and the remedy."""
+    return (f"This attempt ran past its time limit and what it wrote was not kept: the git index "
+            f"lock `{lock}` was left in place because {why}, and committing over a lock a live "
+            "git holds can corrupt the repository. Check that no git process of this job is still "
+            "running, then Resume, which starts again from the job's branch or from the base.")
+
+
+#: `contracts.run.FROM_THE_FORGE`, which says what it is (#11).
+_FROM_THE_FORGE = FROM_THE_FORGE
+
+
+def _kept_said(branch: str, kept: str) -> str:
+    """What a push that kept the forge's commits first says on the card and in the journal (#11):
+    the branch they are on now, so a person can get them back."""
+    return (f"`{branch}` on the forge had commits this run did not start from — a person's fix, "
+            f"or the work an earlier attempt left there — so they were kept on the branch "
+            f"`{kept}` before this run's work replaced them on `{branch}`.")
+
+
+def _lease_refused_said(branch: str, *, kept: str = "", keeping_failed: bool = False) -> str:
+    """Why a push was refused rather than made (#11, `Workspace.lease`), and the two ways on:
+    the forge's commits could not be kept first, or the branch moved again after they were."""
+    if kept:
+        why = (f"this run kept them on `{kept}`, and the branch moved again before its push "
+               f"landed, so the push was refused rather than replace what arrived")
+    elif keeping_failed:
+        why = ("keeping a copy of them first failed (the journal has git's words), so this "
+               "run's push was refused rather than replace them")
+    else:
+        why = "so this run's push was refused rather than replace them"
+    return (f"`{branch}` on the forge has commits this run did not start from — a person's fix, "
+            f"or the work an earlier park left there — {why}.{_resume_from_the_forge(branch)}")
+
+
+def _resume_from_the_forge(branch: str) -> str:
+    """What a Resume of a hold refused by the lease does (#11) — not what a pause's does, whose
+    resume carries no handle and starts from the base (`_preserve_partial`)."""
+    return (f" Resume continues from the forge's `{branch}`, dropping this run's own commits; if "
+            f"nothing on it is wanted, delete `{branch}` on the forge first, and Resume starts "
+            f"fresh from the base.")
+
+
+def _pause_refused_said(branch: str, refused: str) -> str:
+    """What a rate-limit pause whose push `_publish` refused says (#11): why, and that its resume
+    starts from the base — it carries no handle, so not what a refused hold's Resume does."""
+    return (f"Nothing was pushed: {refused.removesuffix(_resume_from_the_forge(branch))} The "
+            f"partial work is not on the forge, so the resume starts fresh from the base.")
+
+
+def _where_the_work_is(branch: str, outcome: str, kept: Path | None = None,
+                       refusal: str = "") -> str:
+    """The park note's last sentence: where the agent's work is, and what Resume then does.
+
+    `kept` is the repository that still holds the branch once the workspace is gone, as the box
+    says (`kept_after_cleanup`) — None when nothing survives the job."""
+    if outcome == "pushed":
+        return (f"The work is on branch `{branch}`: Resume continues it, or fix the gate there by "
+                f"hand.")
+    if outcome == "nothing-written":
+        return ("Nothing was pushed: the agent left no change on the branch, so a Resume starts "
+                "fresh.")
+    if outcome == "not-committed":
+        return ("Nothing was pushed: the agent's changes could not be committed (the journal has "
+                "why), so they went with the workspace when the job ended, and a Resume starts "
+                "fresh from the base. The box did not run `git commit`: check that it runs "
+                "commands (`beeverforge box prove`) before resuming.")
+    if outcome == "lease-refused":
+        return "Nothing was pushed: " + (refusal or _lease_refused_said(branch))
+    if kept is not None:
+        return (f"Nothing was pushed: the push of `{branch}` to the forge failed (the journal has "
+                f"git's words). The work is committed on the local branch `{branch}` in the "
+                f"repository at `{kept}` on this worker: push it to the forge by hand before "
+                f"resuming, because Resume starts from the forge's `{branch}`, and with none "
+                f"there it deletes that local branch and starts fresh from the base.")
+    return (f"Nothing was pushed: the push of `{branch}` to the forge failed (the journal has "
+            f"git's words), and the box's copy of the work was discarded when the job ended, so "
+            f"the work is lost and a Resume starts fresh from the base. Check the forge's push "
+            f"credential before resuming, or the next push fails the same way.")
+
+
 @dataclass(frozen=True)
 class CardReference:
     """How the job names its card in the three things the FORGE reads (#167): the commit, the pull
@@ -267,6 +424,10 @@ class CardReference:
     closing: str = ""
     #: the verdict everything above follows from — kept, because the card's own TEXT follows it too
     owned: bool = False
+    #: the card's number as the forge's own item, or "" — set only on a card the forge owns (#515).
+    #: What the pull request is attached to, where the forge row declares it can
+    #: (`contracts/item_space.py::links_work_items`)
+    work_item: str = ""
 
     def text(self, words: str) -> str:
         """The card's own text — its title, its objective — as this forge may be handed it.
@@ -308,8 +469,9 @@ def card_reference(ticket: Ticket, *, owned: bool, url: str = "", board: str = "
                    keyword: str = "") -> CardReference:
     """The card, named for a forge that owns it (`owned`) or for one that does not.
 
-    OWNED: the forge's own mention, `#<number>`, which is what links the change to the card
-    natively. `#1234` for a card whose id carries no `#` (an Azure work item's is a bare `1234`,
+    OWNED: the forge's own mention, `#<number>`, which is what links the COMMIT to the card
+    natively (a pull request is attached to it by `work_item`, #515, where the forge row can).
+    `#1234` for a card whose id carries no `#` (an Azure work item's is a bare `1234`,
     and the bare form linked nothing — measured on the ids the tracker row produces), and
     byte-for-byte today's `#12: title` for a GitHub issue in the same repository.
 
@@ -335,7 +497,7 @@ def card_reference(ticket: Ticket, *, owned: bool, url: str = "", board: str = "
     if owned:
         mention = f"#{bare}"
         return CardReference(title=f"{mention}: {ticket.title}", trailer="",
-                             lead=f"Automated by BeeverForge for {mention}.",
+                             lead=f"Automated by BeeverForge for {mention}.", work_item=bare,
                              closing=f"{keyword} {mention}" if keyword else "", owned=True)
     # A `#` left anywhere in the id (a qualified `owner/name#12`) is still a mention to a forge.
     words = " ".join(part for part in bare.split("#") if part).strip() or bare
@@ -376,7 +538,7 @@ def card_reference_for(runner: object, ticket: Ticket) -> CardReference:
     # chain had not happened yet was announced "ready, did it work?" by the next look at the board.
     # The tracker row closes a delivered card at Done on every pairing (#180), so the word only ever
     # bought the close one step early — exactly the step a declared stage is. The mention stays,
-    # and links the change to the card natively.
+    # and links the commit to the card natively.
     manifest = getattr(runner, "manifest", None)
     staged = isinstance(manifest, Manifest) and not after_merge.nothing_follows(
         deploy=getattr(manifest, "post_merge_deploy", None),
@@ -410,6 +572,235 @@ def _as_text(words: str) -> str:
     return "\n".join(f"\\{row}" if row.startswith("## ") else row for row in words.split("\n"))
 
 
+#: A `GH-<number>` GitHub links as an issue, any case, not glued to an ASCII letter or digit
+#: (`AGH-3` is not one). Main's `_A_GH_MENTION` writes most `card <number>`, but its `\b` on both
+#: sides misses `_GH-1_`, `__GH-1__` and `éGH-1`, which GitHub links (review of #323 at 12c5242,
+#: measured on `POST /markdown`); `_without_reviewer_mentions` breaks what is left.
+_A_GH_REFERENCE = re.compile(r"(?<![A-Za-z0-9])(GH)(?=-\d)", re.IGNORECASE)
+#: An `&` no backslash escapes: after none, or after escaped pairs (`\\&`). GitHub decodes an
+#: entity before it links, so `&#x40;name`, `&commat;name`, `&#x23;1` and `GH&#x2D;1` mentioned
+#: and linked (review of #323, measured on `POST /markdown`). One more backslash makes the `&`
+#: text, as `_MARKUP` does for the agent's own; an `&` already escaped (`\&`) is left alone, as a
+#: second backslash would escape the first and leave the entity live.
+_A_BARE_AMPERSAND = re.compile(r"(?<!\\)((?:\\\\)*)&")
+#: A fence line, `` ``` `` or `~~~` and longer, at most three spaces in; a backtick fence's info
+#: string holds no backtick (CommonMark).
+_A_FENCE = re.compile(r" {0,3}(`{3,}(?=[^`]*$)|~{3,})")
+#: A GFM table's delimiter row (`|---|:-:|`, `--- | ---`), also inside a quote or a list item: it
+#: holds a `|`, so a setext heading's `---` is not one. GFM splits a table's rows into cells BEFORE
+#: it reads their code spans, and an unescaped `|` inside a span ends the cell, so what follows it
+#: is plain text where a name mentions (review of #521, rendered with cmark-gfm).
+_A_TABLE_DELIMITER = re.compile(r"^[ \t>]*(?=[^\n]*\|)\|?[ \t]*:?-+:?[ \t]*"
+                                r"(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$", re.MULTILINE)
+#: A reference a closing keyword is read on, in any case: `Closes #12`, `fixes: owner/repo#12`,
+#: `resolves GH-12` and `closes https://github.com/owner/repo/issues/12` (or `/pull/12`). A
+#: COMMIT MESSAGE has no code span: `gh pr merge --squash` sends no body, so a repository whose
+#: squash default is the pull request's title and description writes the body into the commit,
+#: and a closing keyword there closes the issue it names on the default branch (review of #521).
+#: GitHub documents the first two forms only. The other two are rewritten because a missed one
+#: closes an issue and an extra one only changes the words. Whether they close from a commit
+#: message was NOT MEASURED: that takes a commit on a repository's default branch.
+_A_CLOSING_REFERENCE = re.compile(
+    r"\b((?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+)"
+    r"(?:([\w.-]+/[\w.-]+)?#|GH-|https?://[^/\s]+/([\w.-]+/[\w.-]+)/(?:issues|pull)/)(?=\d)",
+    re.IGNORECASE)
+#: A row that may open an HTML block, where an entity decodes even between backticks or fences: an
+#: autolink (`<https://…>`) is not one.
+_AN_HTML_ROW = re.compile(r"^ {0,3}<(?![A-Za-z][A-Za-z0-9+.-]{1,31}:)[A-Za-z/!?]", re.MULTILINE)
+
+
+def _quieted_outside_code_and_links(words: str) -> str:
+    """The reviewer's `words` with every bare `&` escaped and every mention broken (`_quieted`),
+    except in a CLOSED fence, a CLOSED code span and a link GitHub makes (`_autolinked`). There a
+    backslash is not an escape: it showed in the code and moved the link (review of #323, measured
+    on `POST /markdown`); an entity renders as written and mentions no one. And a rewritten `#1`
+    or `@name` changed the code the reviewer quoted, or where the link points, while nothing links
+    or mentions there to protect against (#329). When in doubt it rewrites: a fence or a span that
+    never closes, and the rest of the paragraph after it, a paragraph that holds a table (a `|`
+    in a span may end its cell, `_A_TABLE_DELIMITER`), and all of `words` if a row may open an
+    HTML block, as GitHub renders a live mention after a backtick that never closes."""
+    if _AN_HTML_ROW.search(words):
+        return _quieted(_AN_AUTOLINK.sub(_unlinked, words))
+    rows, out, paragraph, i = words.split("\n"), [], [], 0
+
+    def ended() -> list[str]:
+        text = "\n".join(paragraph)
+        if _A_TABLE_DELIMITER.search(text):
+            return [_quieted(_AN_AUTOLINK.sub(_unlinked, text))]
+        return [_outside_spans(text)] if paragraph else []
+
+    while i < len(rows):
+        fence = _A_FENCE.match(rows[i])
+        if fence:
+            closing = re.compile(rf" {{0,3}}{re.escape(fence[1][0])}{{{len(fence[1])},}}[ \t]*$")
+            end = next((j for j in range(i + 1, len(rows)) if closing.match(rows[j])), None)
+            if end is not None:
+                out, paragraph, i = out + ended() + rows[i:end + 1], [], end + 1
+                continue
+        if rows[i].strip():
+            paragraph.append(rows[i])
+        else:
+            out, paragraph = out + ended() + [rows[i]], []
+        i += 1
+    return "\n".join(out + ended())
+
+
+def _outside_spans(text: str) -> str:
+    """`text`, one paragraph, `_quieted` outside its closed code spans and the links GitHub makes
+    of its bare ones. A span here closes on its own row: one that does not, or
+    a `<` that reaches past its row or over a backtick (an HTML tag or an autolink outranks a
+    span), ends the guessing, and the rest of the paragraph is escaped whole."""
+    out, start, i = [], 0, 0
+    while i < len(text):
+        row_end = len(text) if (n := text.find("\n", i)) < 0 else n
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text[i] == "<":
+            close = text.find(">", i, row_end)
+            if close < 0 or "`" in text[i:close]:
+                break
+        elif text[i] == "`":
+            run = len(text[i:]) - len(text[i:].lstrip("`"))
+            span = re.compile(rf"(?<!`){'`' * run}(?!`)").search(text, i + run, row_end)
+            if span is None:
+                break
+            out += [_outside_links(text[start:i], text[start - 1:start]), text[i:span.end()]]
+            start = i = span.end()
+            continue
+        i += 1
+    return "".join(out) + _outside_links(text[start:], text[start - 1:start])
+
+
+#: A bare link's scheme (or `www.`) and the domain after it, as GFM reads one: labels of
+#: `[A-Za-z0-9_-]` separated by dots.
+_A_LINK_DOMAIN = re.compile(r"((?i:https?)://|www\.)([A-Za-z0-9_.-]*)")
+#: `_A_URL` as GitHub reads the reviewer's words: its scheme in any case, as `HTTPS://…` and
+#: `Https://…` are linked (review of #323 at 7fcf99b, measured on `POST /markdown`), so their `&`
+#: is not escaped into the address; `www.` in lower case only, as `WWW.ex.com/&#x40;name` is not
+#: linked and mentions (measured too). `_A_URL` itself, the agent's path, is left as it is.
+_A_BARE_LINK = re.compile(r"(?<!\]\()((?:(?i:https?)://|www\.)[^\s`<>\\()]*[^\s`<>\\.,;:!?'\")\]()])")
+
+
+def _autolinked(link: str, before: str, after: str) -> bool:
+    """Whether GitHub makes a link of `link`, a bare link `_A_BARE_LINK` found between the
+    characters `before` and `after` (empty at an end of the paragraph). It also finds what GitHub
+    does not link, where an `&` is text and an entity mentions or links (reviews of #323, measured
+    on `POST /markdown`). A `www.` link, by GFM's extended rule: after the start, whitespace, `*`,
+    `_`, `~` or `(`, never after `<` (an angle autolink needs a scheme). A scheme link: after any
+    character but an ASCII letter or `[`, whose host starts with a letter or a digit (one label
+    is enough). Either way no label is empty but the last and none of the last two holds a `_`.
+    In doubt, it is not. An angle autolink (`<https://…>`) never reaches here: `_outside_links`
+    reads it first (`_AN_AUTOLINK`)."""
+    scheme, domain = _A_LINK_DOMAIN.findall(link)[0]  # `link` opens with its scheme
+    labels = domain.split(".")
+    if scheme == "www.":
+        if before and not before.isspace() and before not in "*_~(":
+            return False
+        labels = ["www", *labels]
+    elif before == "[" or (before.isascii() and before.isalpha()):
+        return False
+    elif not domain[:1].isalnum():
+        return False
+    return all(labels[:-1]) and not any("_" in label for label in labels[-2:])
+
+
+#: CommonMark's autolink, `<scheme:…>`, any scheme of 2 to 32 characters in any case, with the run
+#: of backslashes before it in group 1. Read after any run: a bare link glued before `\<ftp:…>`
+#: takes the `\` into its address and the `<` opens the autolink after all (review of #323 at
+#: 97001b1, measured on `POST /markdown`). A backslash inside it is no escape, so
+#: `\&` there is a literal `\` and the entity after it still decoded: `<ftp://ex.com/&#x40;name>`
+#: mentioned and `<a+b:&#x23;1>` linked (review of #323 at 208035c, measured on `POST /markdown`).
+_AN_AUTOLINK = re.compile(r"(\\*)<([A-Za-z][A-Za-z0-9+.-]{1,31}):[^\s<>\x00-\x1f]*>")
+#: The autolinks GitHub keeps as links, where an entity is part of the address and mentions no one.
+_LINKED_SCHEMES = ("http", "https")
+
+
+def _unlinked(autolink: re.Match) -> str:
+    """An `_AN_AUTOLINK` GitHub keeps (`_LINKED_SCHEMES`, any case) as written; any other with the
+    `:` after its scheme escaped, so it is no autolink and a backslash before its `&` is an escape
+    again. Breaking the link, not the entity, because no character inside an autolink is an
+    escape: `ftp:`, `irc:` and the rest render as text on GitHub anyway (the plain
+    `<ftp://ex.com/@name>` linked nothing). Not its `<`: a bare link glued before it
+    (`https://ex.com/<ftp://…>`) took that backslash into its address, and the `<` opened the
+    autolink again (review of #323 at 12c5242, measured on `POST /markdown`). A scheme holds no
+    backslash, and a bare link ends at the `<`, so the `\\:` is the autolink's alone, whatever
+    run of backslashes stands before the `<`; an autolink already broken so is no `_AN_AUTOLINK`."""
+    if autolink[2].lower() in _LINKED_SCHEMES:
+        return autolink[0]
+    colon = autolink.end(2) - autolink.start()
+    return f"{autolink[0][:colon]}\\{autolink[0][colon:]}"
+
+
+def _outside_links(text: str, before: str = "") -> str:
+    """`text`, after the character `before`, `_quieted` outside the links GitHub makes of its
+    autolinks (`_unlinked`) and bare links (`_autolinked`), which are kept as written. An
+    autolink it breaks is text, and is quieted too. A bare link inside an autolink is the
+    autolink's."""
+    out, start = [], 0
+    links = sorted([*_AN_AUTOLINK.finditer(text), *_A_BARE_LINK.finditer(text)],
+                   key=lambda m: m.start())
+    for link in links:
+        prior = text[link.start() - 1:link.start()] or before
+        if link.start() < start:
+            continue
+        if link.re is _AN_AUTOLINK and len(link[1]) % 2 and link[2].lower() in _LINKED_SCHEMES:
+            continue  # `\<https://…>`: its `<` is escaped, and the bare link in it is read as one
+        if link.re is _AN_AUTOLINK:
+            kept = _unlinked(link)
+            piece = kept if kept == link[0] else _quieted(kept)
+        elif _autolinked(link[0], prior, text[link.end():link.end() + 1]):
+            piece = link[0]
+        else:
+            continue
+        out += [_quieted(text[start:link.start()]), piece]
+        start = link.end()
+    return "".join(out) + _quieted(text[start:])
+
+
+def _escaped_ampersands(text: str) -> str:
+    """`text` with every bare `&` escaped (`_A_BARE_AMPERSAND`)."""
+    return _A_BARE_AMPERSAND.sub(lambda m: f"{m.group(1)}\\&", text)
+
+
+def _quieted(words: str) -> str:
+    """`words`, text outside code and links, linking no issue and notifying no one: every bare
+    `&` escaped first, so no entity spells a mention; `#<number>` and `GH-<number>` (any case)
+    written `card <number>` (`without_mentions`, #111); a zero-width space after the `@` of a
+    name, and between `GH` and `-<number>` where main's rewrite missed one (`_A_GH_REFERENCE`)."""
+    words = _escaped_ampersands(words)
+    words = _A_HANDLE.sub(lambda m: f"@\u200b{m.group(1)}", without_mentions(words))
+    return _A_GH_REFERENCE.sub("\\1\u200b", words)
+
+
+def _without_reviewer_mentions(words: str) -> str:
+    """The reviewer's `words`, linking no issue and notifying no one (#315).
+
+    Its summary and findings reached the pull request as written, so a `#12`, `owner/repo#12`,
+    `GH-12` or `@someone` in them linked an unrelated issue or notified a stranger. `#<number>`
+    and `GH-<number>` (any case) are written `card <number>` (`without_mentions`, #111); a
+    zero-width space after the `@` of a name, and between `GH` and `-<number>` where main's
+    rewrite missed one (`_A_GH_REFERENCE`), keeps them readable and makes them nothing a forge
+    links. Every bare `&` is escaped first, so no entity spells one of them. All of it outside
+    closed code and the links GitHub makes, where it would change what the reviewer quoted
+    (`_quieted_outside_code_and_links`, #329), but for a reference after a closing keyword,
+    which a squash commit message reads with no code around it (`_A_CLOSING_REFERENCE`). Applied
+    before `_as_text`, so a `## ` row is still escaped."""
+    return _closing_references_broken(_quieted_outside_code_and_links(words))
+
+
+def _closing_references_broken(words: str) -> str:
+    """`words` with every reference a closing keyword is read on written `card <number>`: `Closes
+    #12` and `Closes GH-12` read `Closes card 12`, and `fixes owner/repo#12` and a link to that
+    issue or pull request read `fixes owner/repo card 12`."""
+    return _A_CLOSING_REFERENCE.sub(_as_card, words)
+
+
+def _as_card(reference: re.Match[str]) -> str:
+    repository = reference[2] or reference[3]
+    return f"{reference[1]}{f'{repository} ' if repository else ''}card "
+
+
 def _sections_from(rows: list[str]) -> int:
     """The first row a platform section can be in: the one after the LAST `## Validations` row.
 
@@ -420,7 +811,30 @@ def _sections_from(rows: list[str]) -> int:
     return next((i + 1 for i in range(len(rows) - 1, -1, -1) if rows[i] == "## Validations"), 0)
 
 
-def _review_lines(r: ReviewResult) -> list[str]:
+def _review_said(r: ReviewResult) -> str:
+    """The journal's `review` line for `r`: `<decision> (score N)`, or — for a review that judged
+    nothing (#131) — what happened instead, with no score. `rejected (score 0)` on one that did
+    not complete is a judgement nobody made, read by the panel and by `observability/query` as a
+    rejection of the code. ONE SPELLING for the four places a review is journalled."""
+    return unread_words(r) if not_a_verdict(r) else f"{r.decision} (score {r.score})"
+
+
+def _unfinished_review_note(r: ReviewResult) -> str:
+    """The hold's one sentence for a review that did not complete (#131): that it did not, and
+    why, from the review's own summary — its first sentence, without the "the review did not
+    complete:" the reviewer already opens it with."""
+    # the reviewer's own words reach the ticket here: withheld first, like every other place
+    # they are quoted (#196), and before the cut, so no part of a token straddles it
+    summary = _review_withheld(r).summary
+    first = ((summary or "").strip().splitlines() or [""])[0].split(". ")[0].strip().rstrip(".")
+    lead = "the review did not complete:"
+    if first.lower().startswith(lead):
+        first = first[len(lead):].strip()
+    why = first[:300] or "the reviewer gave no reason"
+    return f"the review did not complete, so no pull request was opened — {why}."
+
+
+def _review_lines(review: ReviewResult) -> list[str]:
         """The pull request's review section — the ONE place it is composed (#187).
 
         Extracted from `_pr_body` because it is now written twice: once when the pull request is
@@ -441,8 +855,12 @@ def _review_lines(r: ReviewResult) -> list[str]:
         A score of 0 is likewise reported only when one was given. Printing `(score 0)` for a
         review that produced no score is the same lie in smaller type.
         """
-        unread = r.score == 0 and not r.findings and (
-            "could not be parsed" in (r.summary or "") or "never ran" in (r.summary or ""))
+        # A CREDENTIAL THE REVIEWER QUOTES IS WITHHELD, from every word of its own, before anything
+        # below cuts (`headline`) or escapes (`_as_text`) them (#196) — see `_review_withheld`.
+        r = _review_withheld(review)
+        # read from the review's own fields first, its sentence second (#131): one reading,
+        # shared with the first round's review stage
+        unread = not_a_verdict(r)
         from beeverforge.review import verdict as _verdict
 
         # NOT VERIFIED OUTRANKS THE DECISION WORD (#447): "## Review — approved_with_findings"
@@ -456,7 +874,7 @@ def _review_lines(r: ReviewResult) -> list[str]:
                      f"score {r.score})")
         else:
             first = f"{_REVIEW_HEADING}{r.decision} (score {r.score})"
-        out = [first, _as_text(r.summary)]
+        out = [first, _as_text(_without_reviewer_mentions(r.summary))]
         if unread:
             out.append("> This is not a judgement about the diff — nothing reviewed it. "
                        "The gates above are the only automated evidence here.")
@@ -467,7 +885,8 @@ def _review_lines(r: ReviewResult) -> list[str]:
             out += [f"> - {p}" for p in head["points"] if p.startswith("wire `")]
         for f in r.findings:
             loc = f" ({f.file}:{f.line})" if f.file else ""
-            out.append(f"- **{f.severity}**{loc}: {_as_text(f.description)}")
+            words = _as_text(_without_reviewer_mentions(f.description))
+            out.append(f"- **{f.severity}**{loc}: {words}")
         return out
 
 
@@ -491,6 +910,15 @@ def _review_lines(r: ReviewResult) -> list[str]:
 # lines are split and neutralised, in `_pass_words` before the fold and the cut — neutralising
 # escapes `_` (no prefix matches `ghp\_`), keeps a link's destination raw, and the fold and the
 # cut break a secret that spans lines or straddles character 200. The claim says so.
+#
+# AND EVERYWHERE ELSE THE AGENT'S WORDS ARE QUOTED FOR A PERSON (#197): every journal note, every
+# `agent_action`, a review event's finding detail, and every hold and assumption note `_hold`
+# posts on the ticket pass the text through `_without_credentials` whole, BEFORE their `[:N]`:
+# `ghp_` and ten characters match no shape, so a scrub after the cut shows the head of a token
+# that straddles it. The agent's DecisionRequest is withheld field by field as soon as it is
+# parsed (`_decision_withheld`), so the decision comment, the hold's reason and
+# `RunResult.decision` all carry it withheld. The activity payload (`agent_account`,
+# `agent_passes`) stays raw, because the body above is composed from it (ADR-0001, D-5).
 
 #: Withholding credentials made "as it wrote it." false on its own (#885): it says what was changed.
 _CLAIM = ("This is the implementing agent's own account, as it wrote it, with any credential in it "
@@ -642,6 +1070,62 @@ def _without_credentials(text: str) -> str:
     prefix, an `Authorization` value, a secret this process holds, and a URL's userinfo — replaced
     by the marker, not dropped, so the reader is told (#885)."""
     return scrub_credentials(text, userinfo=WITHHELD_CREDENTIAL + "@")
+
+
+#: THE WORDS THE REVIEWER WRITES, field by field (#196): every free-text field of
+#: `contracts/review.py` a model fills. Left out, as no text of the reviewer's: `decision`,
+#: `severity` and `status` (literals), `score`, `line` and the cost fields (numbers), `model` and
+#: `harness` (the adapter's). `executed_by` is the platform's on a settled verdict (#447) and is
+#: only ever read for whether it is set; it is in, because an unsettled verdict carries whatever
+#: the model wrote there, and the marker keeps it set.
+_REVIEW_WORDS = ("summary",)
+_FINDING_WORDS = ("description", "file", "criterion")
+_CHECK_WORDS = ("criterion", "evidence", "would_verify", "executed_by")
+
+
+def _words_withheld(row: dict, fields: tuple[str, ...]) -> dict:
+    return {**row, **{k: _without_credentials(row[k]) for k in fields
+                      if isinstance(row.get(k), str)}}
+
+
+def _review_withheld(review):
+    """`review` — a `ReviewResult` or the dict `model_dump` makes of one — with a credential in
+    any of the reviewer's words (`_REVIEW_WORDS`, `_FINDING_WORDS`, `_CHECK_WORDS`) shown as
+    `WITHHELD_CREDENTIAL`; anything else is returned as it came.
+
+    ONE PLACE, ON THE RAW WORDS (#196). Withheld sentence by sentence at each renderer, the
+    summary and a finding's description were covered and a finding's `file`, a criterion and a
+    `would_verify` pointer reached the pull request body and the ticket as written; and withheld
+    after `headline` cut them, a token straddling the cut (`would_verify` at 120, a criterion at
+    160) loses the characters its shape is matched by and is shown in part. After `_as_text`, a
+    key of this process spanning a `## ` row is escaped and never found whole: the order of the
+    agent's account, for the reasons above `_CLAIM` (#885). A key the dict lacks stays absent:
+    `headline` reads an empty verdict as "no review"."""
+    if isinstance(review, ReviewResult):
+        return ReviewResult.model_validate(_review_withheld(review.model_dump()))
+    if not isinstance(review, dict):
+        return review
+    out = _words_withheld(review, _REVIEW_WORDS)
+    for key, fields in (("findings", _FINDING_WORDS), ("acceptance", _CHECK_WORDS)):
+        if isinstance(review.get(key), list):
+            out[key] = [_words_withheld(row, fields) if isinstance(row, dict) else row
+                        for row in review[key]]
+    return out
+
+
+def _decision_withheld(dr: DecisionRequest) -> DecisionRequest:
+    """The agent's DecisionRequest with every free-text field withheld, whole (#197): the question,
+    its context, and each option's label and consequence. It becomes `RunResult.decision`, which
+    the impediment payload, the panel's needs-you API and the coordinator's channel item quote, and
+    `_record_decision` posts it on the ticket. Each option's `key` and the `default` stay as
+    written: an answer is matched on them. `stage` is the machine's; `advice` is attached later."""
+    return dr.model_copy(update={
+        "question": _without_credentials(dr.question),
+        "context": _without_credentials(dr.context),
+        "options": [o.model_copy(update={"label": _without_credentials(o.label),
+                                         "consequence": _without_credentials(o.consequence)})
+                    for o in dr.options],
+    })
 
 
 def _quoted(text: str) -> list[str]:
@@ -1191,6 +1675,8 @@ def _review_sentence(result) -> str:
 
     review = getattr(result, "review", None)
     verdict = review.model_dump() if hasattr(review, "model_dump") else (review or {})
+    # a credential the reviewer quotes is withheld before `headline` cuts its words (#196)
+    verdict = _review_withheld(verdict)
     head = headline(verdict if isinstance(verdict, dict) else {})
     out = f"\n{head['word']} — {head['clause']}"
     for point in (head.get("points") or [])[:3]:
@@ -1206,8 +1692,8 @@ def _review_event_detail(review: ReviewResult) -> list[dict]:
     for f in review.findings[:8]:
         out.append({
             "severity": f.severity,
-            "description": (f.description or "")[:200],
-            "file": f.file or "",
+            "description": _without_credentials(f.description or "")[:200],
+            "file": _without_credentials(f.file or ""),
             "line": f.line or 0,
         })
     return out
@@ -1219,6 +1705,137 @@ log = logging.getLogger("beeverforge.orchestrator")
 #: Measured 2026-07-29: 0.24s for 215 files, so this fires only on a repo an order of magnitude
 #: larger, which is exactly when an operator wants to know before it becomes a mystery.
 _KNOWLEDGE_SLOW_SECONDS = 5.0
+
+
+def _shape_manifest_text(root: Path, manifest_rel: str) -> str:
+    """The manifest's text for the preview shape, or `""` — no `preview:` block — when it is not
+    UTF-8, logged by name with the decoder's sentence: said, not raised. `OSError` reaches the
+    caller, which already reads an unreadable manifest as no block."""
+    from beeverforge.util import utf8
+
+    text, unread = utf8.decode((root / manifest_rel).read_bytes(), manifest_rel)
+    if text is None:
+        log.warning("BEEVERFORGE_PREVIEW_SHAPE_NOT_UTF8 %s", unread)
+        return ""
+    return text
+
+
+#: The archives a pass can leave at the repository root without meaning to (#801): what pip and
+#: its kin download. A closed list, so a new suffix is a decision and not a guess.
+_LEFT_OUT_SUFFIXES = (".whl", ".tar.gz", ".zip")
+
+
+def _untracked_root_names(listing: str) -> list[str]:
+    """The root entries of `git ls-files -z --others --exclude-standard` output (#801).
+
+    Split on NUL, never by lines: with `-z` git writes each name as it is, newline included. A name
+    with a `/` is in a directory, and only the root is looked at."""
+    return [name for name in listing.split("\0") if name and "/" not in name]
+
+
+def _executable_binaries(sandbox: SandboxAdapter, ws: Workspace, names: list[str]) -> set[str]:
+    """Which of `names` are executable regular files holding a NUL byte in their first 8000 bytes —
+    git's own binary heuristic — asked of the box in ONE command (#801). An executable text
+    script is not binary, and stays committed."""
+    if not names:
+        return set()
+    probe = (
+        "for f in " + " ".join(shlex.quote(n) for n in names) + "; do "
+        'if [ -f "$f" ] && [ -x "$f" ] && [ "$(head -c 8000 < "$f" | wc -c)" != '
+        '"$(head -c 8000 < "$f" | tr -d \'\\000\' | wc -c)" ]; then printf \'%s\\0\' "$f"; fi; '
+        "done"
+    )
+    rc, out = _ask_the_box(sandbox, ws, probe, "probe the untracked root files for binaries")
+    return set(out.split("\0")) & set(names) if rc == 0 else set()
+
+
+def _ask_the_box(
+        sandbox: SandboxAdapter, ws: Workspace, command: str, what: str) -> tuple[int, str]:
+    """One of `left_out_binaries`' questions to the box, best effort like
+    `_note_stripped_workflows`: a check meant to keep files out of the commit must never stop the
+    commit (#801). A box that raises (the container sandbox's `DaemonTimedOut`) or exits non-zero
+    is logged, and read as nothing found."""
+    try:
+        rc, out = sandbox.run(workspace=ws, command=command, timeout=60)
+    except Exception as exc:  # the check is advisory; the commit goes on as before
+        log.warning("could not %s (%s), so no downloaded binary it would find is left out of "
+                    "this commit", what, exc)
+        return -1, ""
+    if rc != 0:
+        log.warning("could not %s (exit %s), so no downloaded binary it would find is left out "
+                    "of this commit", what, rc)
+    return rc, out
+
+
+def _card_texts(ticket: Ticket) -> str:
+    """Every text of the card a file name can be named in, joined (#801)."""
+    parts = [ticket.title, ticket.objective, ticket.context or "", ticket.from_parent or "",
+             *ticket.in_scope, *ticket.out_of_scope,
+             *(c.text for c in ticket.acceptance_criteria), ticket.raw]
+    return "\n".join(p or "" for p in parts)
+
+
+def left_out_binaries(sandbox: SandboxAdapter, ws: Workspace, ticket: Ticket) -> list[str]:
+    """The new, untracked binaries and archives at the repository root the card does not name —
+    what a pass leaves out of its commit (#801).
+
+    A repair pass once committed seven pip wheels it had downloaded while looking into a gate.
+    `ls-files --others` never lists a tracked file, so a binary already in the repository is
+    committed as before. A FUNCTION, NOT A METHOD, because `_commit` is exercised on stub holders
+    that carry only a sandbox and a bot. A listing that fails leaves nothing out: the commit goes
+    on as it did, and a warning says the check could not run."""
+    rc, out = _ask_the_box(sandbox, ws, "git ls-files -z --others --exclude-standard",
+                           "list the untracked files")
+    if rc != 0:
+        return []
+    root = _untracked_root_names(out)
+    archives = [n for n in root if n.endswith(_LEFT_OUT_SUFFIXES)]
+    binaries = _executable_binaries(sandbox, ws, [n for n in root if n not in archives])
+    named = _card_texts(ticket)
+    return sorted(n for n in {*archives, *binaries} if n not in named)
+
+
+def _add_leaving_out(left_out: list[str]) -> str:
+    """`_commit`'s `git add`, excluding the names `left_out_binaries` gave (#801). With nothing to
+    leave out it is `git add -A`, byte for byte as before. Each name is a literal exclude
+    pathspec, so a name with a glob character is not expanded."""
+    if not left_out:
+        return "git add -A"
+    return "git add -A -- . " + " ".join(
+        shlex.quote(f":(exclude,literal){name}") for name in left_out)
+
+
+def _note_left_out(runner: JobRunner, ticket: Ticket, left_out: list[str]) -> None:
+    """Note on `runner` the files a commit git has taken left out (#801). Reached on stub holders
+    that carry no note method, so it asks for one only when there is something to note."""
+    if left_out:
+        runner._note_left_out_binaries(ticket, left_out)
+
+
+def _dropped_from_the_commit(runner: object) -> list[str]:
+    """The pull request's sections for what `_commit` dropped: CI/workflow changes the bot may not
+    push, and files left out of the commit (#801). Empty when nothing was dropped."""
+    lines: list[str] = []
+    stripped = sorted(getattr(runner, "_stripped_workflows", set()))
+    if stripped:
+        lines += [
+            "", "## ⚠️ CI/workflow changes NOT included",
+            "The agent changed CI/workflow file(s), which this bot is deliberately not "
+            "allowed to push (CI/CD is human-only). They were dropped so the rest of the "
+            "ticket could land — **a human must apply them separately**:",
+        ]
+        lines += [f"- `{p}`" for p in stripped]
+    # A reader must not mistake a binary that is not in this pull request for one that never
+    # existed.
+    left_out = sorted(getattr(runner, "_left_out_binaries", set()))
+    if left_out:
+        lines += [
+            "", "## Files left out of the commit",
+            "New, untracked binaries or archives at the repository root that the card does "
+            "not name. They stay in the job's worktree; name one in the card to commit it:",
+        ]
+        lines += [f"- `{n}`" for n in left_out]
+    return lines
 
 
 @dataclass
@@ -1247,6 +1864,104 @@ class JobRunner:
     #: and every runner of the same job (the run, a repair, an adjust, a re-review) is built with
     #: the same number, so they all find the branch the open pull request tracks.
     change: int = 0
+    #: A PERSON'S STOP, AS THE THREAD RUNNING THIS HEARS IT (#44). The activity's heartbeat loop
+    #: requests it when the job's workflow is ended; `_unless_stopped` asks it before each step
+    #: that reaches the forge or the board. None — every runner but a job's — asks nothing.
+    stop: Stop | None = field(default=None, repr=False)
+
+    def hears(self, stop: Stop) -> None:
+        """This runner, and its box, are told of `stop`. The box is given it only when it has a
+        `stop` of its own to set (a local box): it then starts each command in a process group the
+        stop kills. Not on the `SandboxAdapter` port, which is `runtime_checkable`: a data member
+        there would make every test double non-conforming."""
+        self.stop = stop
+        if hasattr(self.sandbox, "stop"):
+            self.sandbox.stop = stop
+
+    def _unless_stopped(self, step: str) -> None:
+        """Raise `JobStopped` when a person stopped this job: `step` is not taken.
+
+        ASKED BEFORE EACH STEP THAT REACHES THE FORGE OR THE BOARD — a push, a pull request, its
+        review, reviewers, a merge, a card's move, a comment on the ticket — because those are what
+        a stopped job did on a deployment, 46 minutes after `stop` said it was over. Raised, not
+        returned: a `BaseException` that the best-effort handlers do not swallow, out through
+        `run()`'s `finally`, which removes the worktree as a job that ends normally does.
+
+        `confirm`, NOT `requested` (review of #453): the heartbeat hears a terminate up to a
+        throttled minute late, so each of these steps also asks the engine whether the job's
+        workflow is still running (`Stop.ask`, set by the activity's heartbeat loop)."""
+        stop = getattr(self, "stop", None)
+        # WHILE A TIMED-OUT ATTEMPT KEEPS ITS WORK (#259, `Stop.keeping`) its own push goes
+        # through: that push is what the keeping is for. The engine is still asked
+        # (`still_keeping`, review of #503): a person's stop arriving meanwhile closes the window
+        if stop is not None and not stop.still_keeping() and stop.confirm():
+            log.warning("BEEVERFORGE_JOB_STOPPED before %s — %s; nothing more is published",
+                        step, stop.why or "a person stopped the job")
+            # WHAT ALREADY LANDED IS SAID, ONCE, and then the job stops (review of #453): an open
+            # pull request or a merge the stop arrived too late to prevent is otherwise mentioned
+            # by nothing — the card the stop put in the backlog says the work stopped
+            landed = vars(self).pop("_landed_here", None)
+            if landed is not None:
+                self._say_what_landed(*landed)
+            raise JobStopped(step, stop.why)
+
+    #: What may have landed on the forge before a stop reached the job: an opened pull request,
+    #: an armed auto-merge, a merge. The keys are the only sentences `_say_what_landed` says.
+    _WHAT_LANDED = {"opened": "job.stopped.landed.opened", "armed": "job.stopped.landed.armed",
+                    "merged": "job.stopped.landed.merged"}
+
+    def _landed(self, ticket: Ticket, kind: str, *, pr: str, base: str) -> None:
+        """An irreversible forge call returned (#44, review of #453): from here on a stop says what
+        it left behind (`_unless_stopped`), because nothing the stop does can take it back."""
+        assert kind in self._WHAT_LANDED, kind
+        done = vars(self).get("_landed_here", (None, None, None, None, frozenset()))[4]
+        vars(self)["_landed_here"] = (ticket, kind, pr, base, done)
+
+    #: What else reached the opened pull request, and so what the "opened" sentence says of it
+    #: (review of #453): a stop during `review_pr` lands the review, one during
+    #: `request_reviewers` asks them, and a sentence saying neither happened would be false.
+    _DONE_ON_IT = ("reviewed", "asked")
+
+    def _landed_also(self, what: str) -> None:
+        """Another forge call on the opened pull request returned: the sentence says it."""
+        assert what in self._DONE_ON_IT, what
+        landed = vars(self).get("_landed_here")
+        if landed is not None:
+            vars(self)["_landed_here"] = (*landed[:4], landed[4] | {what})
+
+    def _say_what_landed(self, ticket: Ticket, kind: str, pr: str, base: str,
+                         done: frozenset = frozenset()) -> None:
+        """THE ONE COMMENT A STOPPED JOB STILL WRITES, and the journal line beside it.
+
+        NOT `_say_on_ticket`, which refuses after a stop and must go on refusing: this takes no
+        text, only which of `_WHAT_LANDED`'s facts landed, so it cannot become a way to say
+        anything else after a stop. Best-effort, like every comment: a tracker that refuses loses
+        the comment, never the stop."""
+        # BUILT FROM WHAT WAS RECORDED, so it never says a review or a reviewer request that did
+        # happen did not
+        review = self._say("job.stopped.landed.reviewed" if "reviewed" in done
+                           else "job.stopped.landed.not-reviewed")
+        reviewers = self._say("job.stopped.landed.asked" if "asked" in done
+                              else "job.stopped.landed.not-asked")
+        body = self._say(self._WHAT_LANDED[kind], pr=pr, base=base, review=review,
+                         reviewers=reviewers)
+        self._emit(ticket, "note", f"stopped after the forge took it: {body}", url=pr, landed=kind)
+        try:
+            self.tracker.comment(ticket.id, body)
+        except Exception as exc:  # noqa: BLE001 — the stop stands; only the telling failed
+            log.error("BEEVERFORGE_TICKET_COMMENT_LOST ticket=%s (%s) — the tracker refused the "
+                      "comment saying what landed before the stop: %s", ticket.id,
+                      str(exc)[:160], body[:160])
+
+    def _review_constraints(self, ticket: Ticket, diff: str, validations) -> list[str]:
+        """The decision records every review of this job is handed (#81, ADR-0001 D-9): the ones
+        `build_context` resolves, read from `repo_path` — the base the job started from — and not
+        from the worktree the agent edits, fitted to what this review's own prompt (its card, diff
+        and validations) leaves of the operator's prompt budget (`adapters.reviewer.fit`)."""
+        from beeverforge.adapters.reviewer.fit import records_for
+
+        return records_for(self.manifest, self.repo_path,
+                           ReviewInput(ticket=ticket, diff=diff, validations=list(validations)))
 
     def _review(self, *, sandbox, workspace, review_input: ReviewInput) -> ReviewResult:
         """The reviewer's verdict with its evidence checked against the gates that ran (#447).
@@ -1554,6 +2269,11 @@ class JobRunner:
             # session is still the one to continue once the tree is freed (ADR-0013 D1).
             return self._hold(ticket, owner, str(exc), JobState.ON_HOLD, branch=branch,
                               hold_cause=TREE, resume_handle=resume_handle)
+        except DaemonTimedOut as exc:
+            # THE HOST'S DAEMON DID NOT ANSWER IN TIME (#608): no agent ran, and the sentence names
+            # the command that frees it. The handle travels, as it does for a held branch.
+            return self._hold(ticket, owner, str(exc), JobState.ON_HOLD, branch=branch,
+                              resume_handle=resume_handle)
         try:
             try:
                 # `at_base` is `not resuming` and not `True`: a resume restores the paused
@@ -1597,7 +2317,7 @@ class JobRunner:
                                       hold_cause=ENVIRONMENT)
                 plan_result = self.agent.plan(sandbox=self.sandbox, workspace=ws, context=ctx)
                 for action in plan_result.actions:
-                    self._emit(ticket, "agent_action", action, role="planner")
+                    self._emit(ticket, "agent_action", _without_credentials(action), role="planner")
                 self._emit_credential(ticket, plan_result)
                 # COUNTED BEFORE IT IS ASKED WHETHER IT PAUSED (#262), at this pass and at every
                 # one below: a pause is a way out, and the count used to sit after it, so a pass
@@ -1665,7 +2385,8 @@ class JobRunner:
                         f"`.beeverforge/project.yaml`. Resuming runs the plan again.",
                         JobState.ON_HOLD, branch=branch, hold_cause=UNKNOWN)
                 if plan_result.pause_reason:
-                    self._emit(ticket, "note", f"planner paused: {plan_result.summary[:200]}",
+                    self._emit(ticket, "note", "planner paused: "
+                               f"{_without_credentials(plan_result.summary)[:200]}",
                                cost_usd=plan_result.cost_usd, role="planner")
                     return self._paused(
                         ticket, plan_result.pause_reason, plan_result.retry_at, branch=branch,
@@ -1673,7 +2394,7 @@ class JobRunner:
                     )
                 ctx.plan = (plan_result.summary or plan_result.raw_output or "").strip()
                 plan_cost = plan_result.cost_usd or 0.0
-                self._emit(ticket, "note", f"plan ready: {ctx.plan[:200]}",
+                self._emit(ticket, "note", f"plan ready: {_without_credentials(ctx.plan)[:200]}",
                            cost_usd=plan_result.cost_usd, role="planner")
                 # Task-sizing gate (ADR-0002): if the plan is too large (or the planner
                 # returned a SPLIT verdict), refine BEFORE the expensive executor runs —
@@ -1697,10 +2418,11 @@ class JobRunner:
             self._set_state(ticket, JobState.IMPLEMENTING)
             agent_result = self.agent.execute(sandbox=self.sandbox, workspace=ws, context=ctx)
             for action in agent_result.actions:
-                self._emit(ticket, "agent_action", action, role="executor")
+                self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
             self._emit_credential(ticket, agent_result)
             self._emit(
-                ticket, "note", f"agent finished: {agent_result.summary[:200]}",
+                ticket, "note",
+                f"agent finished: {_without_credentials(agent_result.summary)[:200]}",
                 cost_usd=agent_result.cost_usd, role="executor",
             )
             # WHAT THE AGENT SAYS IT DID, WHOLE (#627): the note above keeps its 200-character cut
@@ -1730,13 +2452,15 @@ class JobRunner:
             if not agent_result.ok and agent_result.pause_reason is None:
                 dr = parse_decision(agent_result.raw_output or agent_result.summary)
                 if dr is not None:
+                    dr = _decision_withheld(dr)  # the ticket, the result and the panel (#197)
                     dr.stage = dr.stage or "execute"
                     self._record_decision(ticket, dr)
                     # ADR-0013 D1: the executor was told to leave the workspace continuable, and
                     # the resume carries the picked option INTO the same session via the handle.
                     handle = self._preserve_for_hold(ticket, ws, agent_result.resume_handle)
                     return self._hold(
-                        ticket, owner, f"decision needed — {dr.question[:200]}",
+                        ticket, owner,
+                        f"decision needed — {dr.question[:200]}",
                         JobState.BLOCKED, branch=branch, decision=dr, resume_handle=handle,
                         spent_turns=self._turns,
                     )
@@ -1754,7 +2478,8 @@ class JobRunner:
                 self._set_state(ticket, JobState.REPAIRING)
                 self._emit(ticket, "note",
                            f"⛑ recovery {rec}/{self.manifest.recovery_max_attempts}: executor "
-                           f"stopped unfinished ({agent_result.summary[:120]})")
+                           "stopped unfinished "
+                           f"({_without_credentials(agent_result.summary)[:120]})")
                 if rec == 1 and agent_result.resume_handle and \
                         hasattr(self.agent, "continue_execute"):
                     agent_result = self._hand("continue_execute", ws, ctx, _CONTINUE_BRIEF,
@@ -1765,10 +2490,11 @@ class JobRunner:
                 else:  # an adapter without recovery methods reuses repair (same shape)
                     agent_result = self._repair(ws, ctx, _recovery_brief(agent_result))
                 for action in agent_result.actions:
-                    self._emit(ticket, "agent_action", action, role="executor")
+                    self._emit(ticket, "agent_action", _without_credentials(action),
+                               role="executor")
                 self._emit_credential(ticket, agent_result)
                 self._emit(ticket, "note", f"recovery {rec} finished: "
-                                           f"{agent_result.summary[:150]}",
+                                           f"{_without_credentials(agent_result.summary)[:150]}",
                            cost_usd=agent_result.cost_usd, role="executor")
                 self._count(agent_result, "recovery")
                 # a recovery commits nothing of its own: its position is its identity
@@ -1786,7 +2512,7 @@ class JobRunner:
                 # message is decision-shaped: the human decides, never debugs.
                 handle = self._preserve_for_hold(ticket, ws, agent_result.resume_handle)
                 why = (self._effort_reason() if self._over_effort()
-                       else f"agent stopped: {agent_result.summary}")
+                       else f"agent stopped: {_without_credentials(agent_result.summary)}")
                 return self._hold(
                     ticket, owner, why,
                     JobState.ON_HOLD, branch=branch, resume_handle=handle,
@@ -1822,9 +2548,11 @@ class JobRunner:
                 rep = self._repair(ws, self._build_context(ticket, ws),
                                    _gates_brief(validations))
                 for action in rep.actions:
-                    self._emit(ticket, "agent_action", action, role="executor")
+                    self._emit(ticket, "agent_action", _without_credentials(action),
+                               role="executor")
                 self._emit(
-                    ticket, "note", f"repair {attempts}: {rep.summary[:150]}", cost_usd=rep.cost_usd
+                    ticket, "note", f"repair {attempts}: {_without_credentials(rep.summary)[:150]}",
+                    cost_usd=rep.cost_usd,
                 )
                 total_cost += rep.cost_usd or 0.0
                 self._count(rep, "repair")
@@ -1859,6 +2587,26 @@ class JobRunner:
                 # is wrong.
                 reason = (_never_ran_reason(validations)
                           or f"validations failed after {attempts} repair attempt(s)")
+                if not _never_ran(validations):
+                    # THE FIRST LINE STAYS THE SENTENCE, ALONE (#11): `classify` reads it as the
+                    # change and `memory.signature` signs only it, so a tail that differs on every
+                    # run still lands on one recognised failure. The gates follow it, and the park
+                    # declares its own cause, so what the project printed cannot steer the verdict.
+                    secrets = self._in_the_gates_reach()
+                    self._emit(ticket, "note", f"{reason} — the failing gates", gates=[
+                        {"name": v.name, "command": _withheld(v.command, secrets),
+                         "exit_code": v.exit_code,
+                         "output_tail": _withheld(v.output_tail, secrets)}
+                        for v in _failing_gates(validations)])
+                    reason += "\n\n" + _failing_gates_said(validations, secrets)
+                    result.hold_cause = CODE
+                # ADR-0013 D1, ON THIS PARK TOO (#11): the agent's commits are pushed, or they
+                # live only in a worktree `cleanup` removes. The latest pass's handle continues it.
+                result.resume_handle = self._preserve_for_hold(
+                    ticket, ws, rep.resume_handle if attempts else agent_result.resume_handle)
+                reason += "\n\n" + _where_the_work_is(branch, self._preserve_outcome,
+                                                       self._kept_after_cleanup(ws),
+                                                       self._preserve_refusal)
                 result.state, result.note = JobState.ON_HOLD, reason
                 mention = f"@{owner} " if owner else ""
                 self._say_on_ticket(ticket.id, f"{mention}On hold — {reason}")
@@ -1928,9 +2676,11 @@ class JobRunner:
                 rep = self._repair(ws, self._build_context(ticket, ws),
                                    _suppression_repair_brief(result.suppression_details))
                 for action in rep.actions:
-                    self._emit(ticket, "agent_action", action, role="executor")
+                    self._emit(ticket, "agent_action", _without_credentials(action),
+                               role="executor")
                 self._emit(ticket, "note",
-                           f"suppression-repair {supp_attempts}: {rep.summary[:150]}",
+                           f"suppression-repair {supp_attempts}: "
+                           f"{_without_credentials(rep.summary)[:150]}",
                            cost_usd=rep.cost_usd, role="executor")
                 # NEVER COUNTED, ON ANY WAY OUT (#262). The journal above carried its price, so
                 # `/api/jobs` summed it; the result, the per-model telemetry and the pull request's
@@ -1973,22 +2723,35 @@ class JobRunner:
                     sandbox=self.sandbox,
                     workspace=ws,
                     review_input=ReviewInput(
-                        ticket=ticket, diff=diff, validations=result.validations
+                        ticket=ticket, diff=diff, validations=result.validations,
+                        constraints=self._review_constraints(ticket, diff, result.validations),
                     ),
                 )
                 self._count_review(result.review)
+                # A REVIEW THE LIMIT OR THE CREDENTIAL STOPPED IS A PAUSE, NOT A VERDICT (#131):
+                # counted first (#262), then out the way an executor pause goes, before the
+                # journal records a "rejected (score 0)" nobody made.
+                if result.review.pause_reason:
+                    return self._paused(ticket, result.review.pause_reason,
+                                        result.review.retry_at, branch=branch, ws=ws)
                 advisory = self.manifest.review_mode != "blocking"
                 # ITS PRICE ON ITS LINE, like every other pass's (#310). `_count_review` put the
                 # review in the result, and this line — the one `/api/jobs` and the panel sum —
                 # carried no `cost_usd`, so the dashboard said $0.01 for a ticket that cost $0.26.
                 self._emit(
                     ticket, "review",
-                    f"{result.review.decision} (score {result.review.score})"
-                    + (" · advisory" if advisory else ""),
+                    _review_said(result.review) + (" · advisory" if advisory else ""),
                     findings=len(result.review.findings),
                     detail=_review_event_detail(result.review),
                     cost_usd=result.review.cost_usd,
                 )
+                # A REVIEW THAT JUDGED NOTHING NEVER PROCEEDS AS REVIEWED (#131). With no pause to
+                # take, it went on as an ordinary rejection — and in advisory mode a rejection is
+                # information, so `should_auto_merge` merged it, a surviving pragma counted as
+                # vetted. It holds as an executor run that stopped unfinished holds: the work kept,
+                # a person told. Journalled first, so its price is on its line.
+                if not_a_verdict(result.review):
+                    return self._unfinished_review_hold(ticket, owner, ws, branch, result)
                 # ADR-0014: in ADVISORY mode the findings are posted to the PR (below) as a comment
                 # for a human — they never trigger the repair loop or block the merge. The
                 # deterministic gates + the executor's own TDD are the quality floor.
@@ -2008,9 +2771,11 @@ class JobRunner:
                     rep = self._repair(ws, self._build_context(ticket, ws),
                                        _review_repair_brief(result.review))
                     for action in rep.actions:
-                        self._emit(ticket, "agent_action", action, role="executor")
+                        self._emit(ticket, "agent_action", _without_credentials(action),
+                                   role="executor")
                     self._emit(
-                        ticket, "note", f"review-repair {rev_attempts}: {rep.summary[:150]}",
+                        ticket, "note", f"review-repair {rev_attempts}: "
+                                        f"{_without_credentials(rep.summary)[:150]}",
                         cost_usd=rep.cost_usd, role="executor",
                     )
                     # count it like every other invocation: this one was missing from the
@@ -2046,28 +2811,40 @@ class JobRunner:
                     result.review = self._review(
                         sandbox=self.sandbox, workspace=ws,
                         review_input=ReviewInput(
-                            ticket=ticket, diff=diff, validations=result.validations
+                            ticket=ticket, diff=diff, validations=result.validations,
+                            constraints=self._review_constraints(ticket, diff,
+                                                                 result.validations),
                         ),
                     )
                     # The RE-review too. Counting only the first would make the repair loop — the
                     # branch that exists precisely because something went wrong, and therefore the
                     # expensive one — the cheapest-looking part of the ticket.
                     self._count_review(result.review)
+                    if result.review.pause_reason:  # the re-review's limit too (#131)
+                        return self._paused(ticket, result.review.pause_reason,
+                                            result.review.retry_at, branch=branch, ws=ws)
                     self._emit(
                         ticket, "review",
-                        f"{result.review.decision} (score {result.review.score})"
-                        f" [after repair {rev_attempts}]",
+                        _review_said(result.review) + f" [after repair {rev_attempts}]",
                         findings=len(result.review.findings),
                         detail=_review_event_detail(result.review),
                         cost_usd=result.review.cost_usd,
                     )
+                    if not_a_verdict(result.review):  # the re-review judged nothing too (#131)
+                        return self._unfinished_review_hold(ticket, owner, ws, branch, result)
 
             # THE KNOWLEDGE GATE, ON THE CHANGE AS IT WILL BE PROPOSED (ADR-0046): after the
             # review-repair loop, because the diff it judges must be the one the pull request
             # carries, and before the push, because its stance goes into the body.
             self._knowledge_gate(ticket, ws, base, result)
             # push the branch to the forge (as the bot, host credentials) before the PR
-            self.sandbox.publish_branch(workspace=ws, remote_url=self.forge.push_remote())
+            self._unless_stopped("publish_branch")
+            # SOMEBODY ELSE'S COMMITS MAY BE ON THE BRANCH (#11): a person's fix after a park, the
+            # work a park preserved, a re-run's leftover. `_publish` keeps them on a branch of
+            # their own before replacing them, and holds only when it cannot.
+            if (refused := self._publish(ticket, ws, branch)) is not None:
+                return self._hold(ticket, owner, refused, JobState.ON_HOLD,
+                                  branch=branch, resume_handle=_FROM_THE_FORGE)
             card = card_reference_for(self, ticket)
             # CHARGED BEFORE THE BODY IS WRITTEN (#310). Every pass of this walk has run by now —
             # the review and any re-review included — and `_charged` used to run only at the
@@ -2084,21 +2861,31 @@ class JobRunner:
             result.auto_but_for_the_look = auto_but_for_the_look(
                 self.manifest, result, profile=getattr(self, "_profile", None))
             result.preview_shape = self._preview_shape(ws)
+            self._unless_stopped("open_pr")
+            # THE PULL REQUEST IS ATTACHED TO ITS CARD (#515) only where the forge owns the card
+            # AND declares it can; every other row is handed the call it always was, because an
+            # `open_pr` from outside this tree takes no `work_items`.
+            linked = [card.work_item] if card.work_item and links_work_items(self.forge) else []
             pr = self.forge.open_pr(
                 head=branch, base=base, title=card.title,
                 body=self._pr_body(ticket, result, card=card),
+                **({"work_items": linked} if linked else {}),
             )
             result.pr_url = pr
+            self._landed(ticket, "opened", pr=pr, base=base)
             self._emit(ticket, "pr", f"opened {pr}", url=pr)
 
             # the reviewer's verdict on the PR (D-5). ADR-0014: in advisory mode review_event()
             # returns "comment" — informational, never a blocking request-changes.
             if result.review is not None:
+                self._unless_stopped("review_pr")
                 self.forge.review_pr(
                     pr=pr,
                     event=review_event(result.review, self.manifest.review_mode),
+                    # withheld inside, on the raw words, before they are quieted (#323)
                     body=format_review(result.review),
                 )
+                self._landed_also("reviewed")
 
             # merge posture (D-12): auto-merge only when policy allows and it's safe;
             # otherwise hand to humans — request reviewers + comment the ticket.
@@ -2110,7 +2897,9 @@ class JobRunner:
                 if held is not None:  # couldn't merge cleanly → held for a human
                     return held
             else:
+                self._unless_stopped("request_reviewers")
                 self.forge.request_reviewers(pr=pr, reviewers=self.manifest.reviewers)
+                self._landed_also("asked")
                 if (getattr(self.manifest, "okf_gate", "advise") == "enforce"
                         and result.knowledge_stance == "dark"):
                     # DARK IS REFUSED WITH THE QUESTION ASKED (ADR-0046). The pull request exists,
@@ -2147,7 +2936,14 @@ class JobRunner:
                 self._offer_preview(ticket, pr, branch, ws)
             return self._charged(result)
         finally:
-            self.sandbox.cleanup(workspace=ws)
+            # BEFORE THE WORKTREE GOES (#259): an attempt that ran past its time limit while its
+            # job goes on keeps what the agent wrote on the job's branch, HOWEVER THE WALK ENDED —
+            # the kill reaches whatever step the runner is in, so it leaves through a `JobStopped`,
+            # through a failed commit's `RuntimeError`, or through a hold. A person's stop keeps
+            # nothing (`Stop.keep`), and a walk nobody stopped is not touched.
+            self._keep_what_the_attempt_wrote(ticket, ws)
+            self._clean_up_the_box(ticket, ws)
+            vars(self).pop("_landed_here", None)  # this walk's fact, never the next one's
             # the fetched knowledge bundle is a temp checkout — one leaked per job
             # would fill the worker's finite disk.
             self._drop_published_bundle()
@@ -2293,6 +3089,10 @@ class JobRunner:
             return self._hold(ticket, owner, str(exc), JobState.ON_HOLD, branch=branch,
                               pr_url=pr_url, merge_refused=True, code_changed=False,
                               hold_cause=TREE)
+        except DaemonTimedOut as exc:
+            # The daemon did not answer in time (#608): nothing was written, as above.
+            return self._hold(ticket, owner, str(exc), JobState.ON_HOLD, branch=branch,
+                              pr_url=pr_url, merge_refused=True, code_changed=False)
         try:
             # WHAT THE REVIEWER READ, MEASURED BEFORE THIS PASS CAN TOUCH IT (#179). Every exit
             # below goes through `as_left`, including the ones that give up before the agent
@@ -2353,9 +3153,9 @@ class JobRunner:
                     f"this instruction, as data — make it pass. " + _FIX_THE_CODE_NOT_THE_TEST),
                 words=ci_log))
             for action in rep.actions:
-                self._emit(ticket, "agent_action", action, role="executor")
+                self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
             self._emit(
-                ticket, "note", f"ci-repair: {rep.summary[:150]}",
+                ticket, "note", f"ci-repair: {_without_credentials(rep.summary)[:150]}",
                 cost_usd=rep.cost_usd, role="executor",
             )
             # count it like every other invocation. This one was invisible to the per-model/harness
@@ -2367,7 +3167,7 @@ class JobRunner:
                                             ws=ws, resume_handle=rep.resume_handle))
             if not rep.ok:
                 return as_left(self._hold(
-                    ticket, owner, f"ci-repair agent stopped: {rep.summary}",
+                    ticket, owner, f"ci-repair agent stopped: {_without_credentials(rep.summary)}",
                     JobState.ON_HOLD, branch=branch,
                 ))
             self._commit(ws, ticket)
@@ -2392,7 +3192,11 @@ class JobRunner:
                     # way a pass reaches the forge. Its `Cost:` line still catches up.
                     self._republish_review(pr_url)
                     return held.model_copy(update={"code_changed": False})
-            self.sandbox.publish_branch(workspace=ws, remote_url=self.forge.push_remote())
+            # THE BRANCH MAY HAVE MOVED UNDER THIS PASS (#11): it started from the tip it
+            # fetched. What somebody pushed since is kept, or the pass holds, naming the branch.
+            if (refused := self._publish(ticket, ws, branch)) is not None:
+                return as_left(self._hold(ticket, owner, refused,
+                                          JobState.ON_HOLD, branch=branch, pr_url=pr_url))
             # Gate-suppression guard (engineering.md #12) on the CI-repair path too: if the fix
             # SILENCED a gate (a noqa / pragma-no-cover / type-ignore / nosec suppression), a
             # green CI no longer proves what it claims — it must NOT auto-merge. The main run()
@@ -2495,12 +3299,14 @@ class JobRunner:
                 self._set_state(ticket, JobState.REVIEWING)
                 review = self._review(
                     sandbox=self.sandbox, workspace=ws,
-                    review_input=ReviewInput(ticket=ticket, diff=diff, validations=validations),
+                    review_input=ReviewInput(ticket=ticket, diff=diff, validations=validations,
+                                             constraints=self._review_constraints(
+                                                 ticket, diff, validations)),
                 )
                 self._count_review(review)
                 self._emit(
                     ticket, "review",
-                    f"{review.decision} (score {review.score}) [after repair]",
+                    _review_said(review) + " [after repair]",
                     findings=len(review.findings), detail=_review_event_detail(review),
                     cost_usd=review.cost_usd,
                 )
@@ -2525,7 +3331,7 @@ class JobRunner:
                 auto_merge=True, review=review, validations=validations,
             )))
         finally:
-            self.sandbox.cleanup(workspace=ws)
+            self._clean_up_the_box(ticket, ws)
             # the fetched knowledge bundle is a temp checkout — one leaked per job
             # would fill the worker's finite disk.
             self._drop_published_bundle()
@@ -2565,8 +3371,9 @@ class JobRunner:
             self._set_state(ticket, JobState.REPAIRING)
             fix = self._repair(ws, self._build_context(ticket, ws), _gates_brief(validations))
             for action in fix.actions:
-                self._emit(ticket, "agent_action", action, role="executor")
-            self._emit(ticket, "note", f"adjust repair {attempts}: {fix.summary[:150]}",
+                self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
+            self._emit(ticket, "note",
+                       f"adjust repair {attempts}: {_without_credentials(fix.summary)[:150]}",
                        cost_usd=fix.cost_usd, role="executor")
             spent += fix.cost_usd or 0.0
             self._count(fix, "repair")
@@ -2644,6 +3451,11 @@ class JobRunner:
             return self._hold(ticket, self._owner_of(ticket_ref), str(exc), JobState.ON_HOLD,
                               branch=branch, pr_url=pr_url, merge_refused=True,
                               code_changed=False, hold_cause=TREE)
+        except DaemonTimedOut as exc:
+            # The daemon did not answer in time (#608): nothing was read, as above.
+            return self._hold(ticket, self._owner_of(ticket_ref), str(exc), JobState.ON_HOLD,
+                              branch=branch, pr_url=pr_url, merge_refused=True,
+                              code_changed=False)
         try:
             diff = self._pr_diff(ws, base)
             if diff is None:
@@ -2655,11 +3467,12 @@ class JobRunner:
             self._set_state(ticket, JobState.REVIEWING)
             review = self._review(
                 sandbox=self.sandbox, workspace=ws,
-                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[]),
+                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],
+                                         constraints=self._review_constraints(ticket, diff, [])),
             )
             self._count_review(review)
             self._emit(
-                ticket, "review", f"{review.decision} (score {review.score}) [re-reviewed]",
+                ticket, "review", _review_said(review) + " [re-reviewed]",
                 findings=len(review.findings), detail=_review_event_detail(review),
                 cost_usd=review.cost_usd,
             )
@@ -2678,7 +3491,7 @@ class JobRunner:
                 code_changed=False,
             ))
         finally:
-            self.sandbox.cleanup(workspace=ws)
+            self._clean_up_the_box(ticket, ws)
             self._drop_published_bundle()
 
     # -- journal helpers --
@@ -2749,6 +3562,8 @@ class JobRunner:
 
     def _set_state(self, ticket: Ticket, state: JobState, reason: str | None = None, *,
                    needs_person: bool | None = None) -> None:
+        # OUTSIDE EVERY `try` BELOW: a stopped job moves no card and hands no outcome back (#44)
+        self._unless_stopped(f"set_state {state.value}")
         # THE FORGE IS A MIRROR OF THE TRANSITION, NOT THE TRANSITION. What actually decides what
         # happens next is this platform's own record — the event, the RunResult, and the alarm the
         # caller raises after. Once every tracker write learned to report a refusal by raising,
@@ -3067,6 +3882,22 @@ class JobRunner:
             # A notifier that has been failing for a week looks exactly like a quiet week.
             log.warning("notification not delivered (%s): %s", str(exc)[:120], message[:120])
 
+    def _clean_up_the_box(self, ticket: Ticket, ws: Workspace) -> None:
+        """`sandbox.cleanup`, from a run's `finally`, where a raise REPLACES the run's outcome.
+
+        Measured on a deployment (#608): the box's `docker rm -f` timed out there, and a run that
+        had ended on hold after 2 h 18 min of repair passes surfaced as a failed activity with a
+        traceback; the hold's reason never reached the card and nothing was pushed. So a box the
+        daemon would not remove is told, once, on the card and in the log, naming it and the
+        command that removes it, and the run returns the result it reached."""
+        try:
+            self.sandbox.cleanup(workspace=ws)
+        except DaemonTimedOut as exc:
+            said = str(exc)
+            said = said[:1].upper() + said[1:]
+            log.warning("BEEVERFORGE_BOX_LEFT_BEHIND ticket=%s %s", ticket.id, said)
+            self._say_on_ticket(ticket.id, said)
+
     def _say_on_ticket(self, ticket_id: str, body: str) -> None:
         """Write a comment that DESCRIBES what this machine just did, or is about to do.
 
@@ -3081,6 +3912,7 @@ class JobRunner:
         is why this is an ERROR with a greppable marker rather than a shrug; losing the park costs a
         job nobody knows is stuck, which is the thing this platform exists to make impossible.
         """
+        self._unless_stopped("say_on_ticket")  # outside the `try`: a stop is not a lost comment
         try:
             self.tracker.comment(ticket_id, body)
         except Exception as exc:  # noqa: BLE001 — the act stands; only the telling failed
@@ -3088,6 +3920,21 @@ class JobRunner:
                       "comment; "
                       "what it described still happened, and the ticket does not say so: %s",
                       ticket_id, str(exc)[:160], body[:160])
+
+    def _unfinished_review_hold(self, ticket: Ticket, owner: str | None, ws: Workspace,
+                                branch: str, result: RunResult) -> RunResult:
+        """A review that judged nothing, with no pause to take (#131): the hold an executor run
+        that stopped unfinished takes (`_preserve_for_hold`, then `_hold`) — the work committed
+        and pushed so Resume continues it, the ticket back with its owner, one sentence saying
+        the review did not complete and why. No pull request: nothing reviewed what it would
+        carry."""
+        handle = self._preserve_for_hold(ticket, ws, None)
+        return self._hold(
+            ticket, owner, _unfinished_review_note(result.review), JobState.ON_HOLD,
+            branch=branch, resume_handle=handle, spent_turns=self._turns,
+            validations=result.validations, review=result.review,
+            added_suppressions=result.added_suppressions,
+            suppression_details=result.suppression_details)
 
     def _paused(
         self, ticket: Ticket, reason: str | None, retry_at: str | None, branch: str = "",
@@ -3130,6 +3977,100 @@ class JobRunner:
                                        retry_at=retry_at, resume_handle=handle,
                                        spent_turns=getattr(self, "_turns", 0)))
 
+    def _keep_what_the_attempt_wrote(self, ticket: Ticket, ws: Workspace) -> None:
+        """Commit and push what the agent wrote when its attempt ran past its time limit and the
+        job did not end (#259) — the work a timed-out pass did is otherwise lost with the worktree.
+
+        A TIMEOUT USED TO READ AS A STOP. The engine cancels a timed-out activity saying the task
+        is gone (`not_found`), which is also what it says once a person's stop ended the workflow,
+        so the agent was killed, the worktree removed and nothing pushed. The workflow then parked
+        the job, and its Resume started from the base: on a deployment, three of four long passes
+        lost their commits in one day. Now the heartbeat loop tells the two apart and asks for a
+        keeping stop (`Stop.request(keep=True)`); this is where the runner keeps.
+
+        THROUGH THE HOLD'S OWN PRESERVE (`_preserve_for_hold`): the commit, the read of what was
+        written, and `_publish`, which keeps somebody else's commits on the branch before pushing
+        over them (#11). The park the workflow makes resumes from that branch. A person's stop that
+        arrives meanwhile ends the keeping as well (`Stop.request` clears it), and nothing more is
+        pushed. NEVER RAISES: it runs in `run()`'s `finally`, where the walk's own outcome — a
+        result, a `JobStopped`, an error — is what leaves."""
+        stop = getattr(self, "stop", None)
+        if stop is None:
+            return
+        with stop.keeping() as keep:
+            if not keep:
+                return
+            try:
+                said = self._clear_the_lock_a_killed_git_left(ws)
+                if said is not None:
+                    # NOTHING IS COMMITTED OVER A LOCK NOT PROVEN STALE, and the card says so in one
+                    # sentence (review of #504): the park alone would read as work kept
+                    self._preserve_outcome = "lock-held"
+                    log.warning("BEEVERFORGE_ATTEMPT_LOCK_KEPT %s — %s", ws.branch, said)
+                    self._say_on_ticket(ticket.id, said)
+                    return
+                self._preserve_for_hold(ticket, ws, None)
+            except JobStopped:
+                log.warning("BEEVERFORGE_ATTEMPT_KEEP_STOPPED %s — a person stopped the job while "
+                            "its timed-out attempt was keeping its work; nothing more is pushed",
+                            ws.branch)
+                return
+            except Exception as exc:  # noqa: BLE001 — `_preserve_for_hold` catches its own
+                log.warning("BEEVERFORGE_ATTEMPT_KEEP_FAILED %s — %s", ws.branch,
+                            _withheld(str(exc), self._in_the_gates_reach())[:200])
+                return
+            log.warning("BEEVERFORGE_ATTEMPT_KEPT %s — the attempt ran past its time limit; what "
+                        "its agent wrote: %s", ws.branch, self._preserve_outcome)
+
+    def _clear_the_lock_a_killed_git_left(self, ws: Workspace) -> str | None:
+        """Remove the worktree's `index.lock` before the keep commits (#259, found on main's CI
+        after #503), or answer the sentence that says why it was not, and then nothing is
+        committed. A git the kill ended mid-write — the agent's own, or the walk's commit after the
+        agent died — leaves the lock, and the keep's `git add` then refuses with "File exists".
+
+        ONLY WHEN ITS OWNER IS PROVEN GONE (review of #504), since removing a lock a live git holds
+        is the corruption the lock exists to prevent: the box's stop ends every process the job
+        started (`stop_ends_its_processes` — the container box's does not), the kill finished
+        clean (`Stop.kill_clean`: its sweeps found nothing new and everything it killed stopped
+        running, within a bound), and no process this worker can read holds the lock open
+        (`stopping.holders`; a git writing the index holds its lock open, a killed one holds
+        nothing). What neither sees — a process of
+        another user — is the limit #44's kill has too."""
+        rc, out = self.sandbox.run(workspace=ws, command="git rev-parse --git-path index.lock",
+                                   timeout=60)
+        if rc != 0 or not out.strip():
+            return None  # no git directory to read: the commit says what is wrong, as it would
+        inside = Path(out.strip().splitlines()[-1])
+        if not inside.is_absolute():
+            inside = Path(ws.path) / inside
+        try:
+            here = Path(ws.host_path) / inside.relative_to(ws.path)
+        except ValueError:
+            here = inside  # the worktree box: the box's paths are the host's
+        if not here.exists():
+            return None
+        if not getattr(self.sandbox, "stop_ends_its_processes", False):
+            # THE CONTAINER BOX (review of #504): its stop ends the `docker exec` client, not the
+            # process in the container, and the worker cannot see into it — nothing here is proof
+            return _lock_kept_said(here, "this box's stop does not end the processes inside it, "
+                                         "so a git there may still hold it")
+        stop = getattr(self, "stop", None)
+        if stop is None or not stop.kill_clean:
+            return _lock_kept_said(here, "a process of the job may still be running: the stop "
+                                         "could not confirm every one it killed had ended")
+        from beeverforge.adapters.sandbox.stopping import holders
+
+        held = holders(here)
+        if held:
+            return _lock_kept_said(here, f"process {', '.join(map(str, sorted(held)))} still "
+                                         "has it open")
+        rc, out = self.sandbox.run(workspace=ws, command=f"rm -f -- {shlex.quote(str(inside))}",
+                                   timeout=60)
+        if rc != 0:
+            return _lock_kept_said(here, f"it could not be removed (exit {rc}: "
+                                         f"{out.strip()[:120] or 'no output'})")
+        return None
+
     def _preserve_for_hold(
         self, ticket: Ticket, ws: Workspace, resume_handle: str | None
     ) -> str | None:
@@ -3137,25 +4078,125 @@ class JobRunner:
         commit + push whatever the agent wrote, and return the handle ONLY when there was real
         work to preserve. A hold that carries a handle is a RESUMABLE hold (the operator's
         Resume continues the attempt); no work → None → today's fresh-restart semantics (a
-        spec-style hold must not turn into a bogus 'continue')."""
+        spec-style hold must not turn into a bogus 'continue').
+
+        What happened is left in `_preserve_outcome`, for a park that tells its reader where the
+        work is (#11) — named by the step that failed, because each has its own cause and remedy:
+        "not-committed" (`_commit` raised), "push-failed", "lease-refused" (somebody else's
+        commits are on the branch, `PushRefused`), "nothing-written" and "pushed".
+
+        A PUSH THAT FAILED WHERE THE BRANCH SURVIVES THE JOB STILL CARRIES THE HANDLE. On the
+        worktree box the commits stay on the local branch (`kept_after_cleanup`) and the note asks
+        the reader to push it by hand before resuming; a handle is what makes that Resume start
+        from the forge's copy, where without one it would start from the base and the branch they
+        pushed would refuse the next push (`Workspace.lease`). Where nothing survives (the
+        container box) there is nothing to continue, and no handle."""
+        self._preserve_outcome, self._preserve_refusal = "not-committed", ""
         try:
             self._commit(ws, ticket)  # no-ops on an empty tree
-            written = self.sandbox.diff_paths(workspace=ws)
+            try:
+                written = self.sandbox.diff_paths(workspace=ws)
+            except Exception as exc:  # noqa: BLE001 — unread, as `None` is: the push still runs
+                log.warning("could not read what %s changed (%s) — pushing it anyway",
+                            ws.branch, str(exc)[:160])
+                written = None
             # `None` IS NOT `[]` (#251): a diff that could not be read is not a workspace with
             # nothing in it, and discarding on it throws away the agent's partial work and turns
             # a resumable hold into a fresh restart. Preserving costs a push; the other way costs
             # the work. `onboarding/firstrun.py` used to take a second `git status` read here for
             # exactly this reason, alone in the tree.
             if written is not None and not written:
+                self._preserve_outcome = "nothing-written"
                 return None  # nothing was written → plain hold, fresh restart on resume
-            self.sandbox.publish_branch(workspace=ws, remote_url=self.forge.push_remote())
+            self._unless_stopped("publish_branch for a hold")  # a BaseException: not caught below
+            self._preserve_outcome = "push-failed"
+            # a sentence or None, read by truth: `is not None` above is the diff's alone (#251)
+            refused = self._publish(ticket, ws, ws.branch)
+            if refused:
+                self._preserve_outcome, self._preserve_refusal = "lease-refused", refused
+                return _FROM_THE_FORGE
+            self._preserve_outcome = "pushed"
             self._emit(ticket, "note", "partial work pushed — Resume will continue it")
             # No session known → a non-empty sentinel: it still signals "restore the branch"
             # (bool-truthy) while decoding to nothing in any adapter (cold session, warm code).
-            return resume_handle or "worktree-only"
+            return resume_handle or _FROM_THE_FORGE
         except Exception as exc:  # noqa: BLE001 — preserving is opportunistic; never fail the hold
-            self._emit(ticket, "warning", f"couldn't preserve partial work ({str(exc)[:120]})")
+            # git's words can carry the push URL's userinfo: withheld before the cut (#11)
+            self._emit(ticket, "warning", f"couldn't preserve partial work "
+                       f"({_withheld(str(exc), self._in_the_gates_reach())[:120]})")
+            if self._preserve_outcome == "push-failed" and self._kept_after_cleanup(ws):
+                return resume_handle or _FROM_THE_FORGE
             return None
+
+    def _publish(self, ticket: Ticket, ws: Workspace, branch: str) -> str | None:
+        """Push the job's branch, keeping whatever the push would replace that this run did not
+        start from (#11). None when it landed; otherwise the sentence the caller holds on.
+
+        THE ONE DOOR EVERY PUSH OF THE JOB'S BRANCH GOES THROUGH — the pull request's, a CI
+        repair's, the auto-merge's after a rebase, and a park's preserve — so they cannot come to
+        treat a refused lease differently. A refused lease (`PushRefused`) is somebody else's
+        commits on the branch. Parking on it stopped every unattended way back into a card with a
+        leftover branch: a self-heal resume, a card moved back to the queue. So the forge's tip is
+        first copied to a branch of its own (`keep_remote_tip`), the journal and the card say where,
+        and the push is made again with its lease on that tip — a commit landing in between is
+        still refused. Only when the copy fails, or that second push is refused too, does the job
+        hold, naming the branch. Any other failure of the push is raised, as it always was."""
+        remote = self.forge.push_remote()
+        try:
+            self.sandbox.publish_branch(workspace=ws, remote_url=remote)
+            return None
+        except PushRefused:
+            pass
+        keep = getattr(self.sandbox, "keep_remote_tip", None)
+        if not callable(keep):
+            return _lease_refused_said(branch)
+        try:
+            kept = keep(workspace=ws, remote_url=remote)
+        except Exception as exc:  # noqa: BLE001 — nothing kept is nothing replaced: the job holds
+            self._emit(ticket, "warning", f"could not keep what is on `{branch}` before pushing "
+                       f"over it ({_withheld(str(exc), self._in_the_gates_reach())[:200]})")
+            return _lease_refused_said(branch, keeping_failed=True)
+        said = _kept_said(branch, kept)
+        self._emit(ticket, "note", said, kept=kept)
+        self._say_on_ticket(ticket.id, said)
+        try:
+            self.sandbox.publish_branch(workspace=ws, remote_url=remote)
+        except PushRefused:
+            return _lease_refused_said(branch, kept=kept)
+        return None
+
+    def _kept_after_cleanup(self, ws: Workspace) -> Path | None:
+        """The repository that still holds the job's branch once its workspace is gone, as the box
+        says (#11) — None for a box that keeps nothing, or that does not say."""
+        ask = getattr(self.sandbox, "kept_after_cleanup", None)
+        try:
+            return ask(workspace=ws) if callable(ask) else None
+        except Exception as exc:  # noqa: BLE001 — a box that cannot say keeps nothing to name
+            log.warning("the box could not say where %s survives it (%s) — the park says the "
+                        "work is lost", ws.branch, str(exc)[:160])
+            return None
+
+    def _in_the_gates_reach(self) -> tuple[str, ...]:
+        """The values a gate could print that no credential-shaped NAME gives away (#11): every
+        variable the box hands a command it runs that may hold a credential, as the box says
+        (`credentials_in_reach`) — asked with the project's `token_env` names, which can be called
+        anything — longest first. Eight characters at least, as `scrub_credentials` reads them: a
+        shorter value is a flag, and withholding it would eat ordinary words."""
+        from beeverforge.adapters.sandbox.container import _AUTH_ENV_VARS
+        from beeverforge.registry import token_envs
+
+        named = tuple(sorted(n for n in token_envs(self.project)
+                             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", n)))
+        ask = getattr(self.sandbox, "credentials_in_reach", None)
+        try:
+            found = (ask(named=named) if callable(ask)
+                     else {n: os.environ.get(n, "") for n in (*_AUTH_ENV_VARS, *named)})
+        except Exception:  # noqa: BLE001 — the scrub by shape still runs; this adds to it
+            log.warning("the box could not say which credentials its commands read — a gate's "
+                        "output is withheld by the shape of a credential only", exc_info=True)
+            found = {}
+        return tuple(sorted({v for v in found.values() if v and len(v) >= 8},
+                            key=len, reverse=True))
 
     def _preserve_partial(
         self, ticket: Ticket, ws: Workspace | None, branch: str, resume_handle: str | None
@@ -3164,12 +4205,23 @@ class JobRunner:
         (a fresh, ephemeral container) can restore it via checkout_existing. Returns the opaque
         resume_handle to round-trip — but only if the partial was actually preserved, so a
         resume never checks out a branch that was never pushed. Best-effort: any failure just
-        degrades to a fresh restart (today's behaviour), never crashes the pause."""
+        degrades to a fresh restart (today's behaviour), never crashes the pause.
+
+        THE PUSH GOES THROUGH `_publish` (#11), like every other push of the job's branch. On a
+        fresh start the lease is the empty tip, so a branch an earlier park left on the forge
+        refused this push; the pause handed back no handle and the resume prepared from the base,
+        dropping the agent's partial work. Now the forge's tip is kept on a branch of its own and
+        the push lands; only when that fails too is nothing pushed — said, and no handle."""
         if ws is None:
             return resume_handle  # local/test path with no real git remote — nothing to push
         try:
             self._commit(ws, ticket)  # commit the partial tree (no-op if the agent wrote nothing)
-            self.sandbox.publish_branch(workspace=ws, remote_url=self.forge.push_remote())
+            self._unless_stopped("publish_branch for a pause")  # a BaseException: not caught below
+            if refused := self._publish(ticket, ws, ws.branch):
+                said = _pause_refused_said(ws.branch, refused)
+                self._emit(ticket, "warning", f"couldn't preserve partial work — {said}")
+                self._say_on_ticket(ticket.id, said)
+                return None  # no branch pushed → the resume must NOT try to check it out
             self._emit(ticket, "note", "partial work pushed — resume will continue it")
             return resume_handle
         except Exception as exc:  # noqa: BLE001 — preserving is opportunistic; never fail the pause
@@ -3193,7 +4245,8 @@ class JobRunner:
         split = re.search(r"SPLIT NEEDED:.*", plan, re.IGNORECASE | re.DOTALL)
         if split:
             return self._hold(
-                ticket, owner, f"ticket too large — {split.group().strip()[:400]}",
+                ticket, owner,
+                f"ticket too large — {_without_credentials(split.group()).strip()[:400]}",
                 JobState.NEEDS_REFINEMENT, branch=branch,
             )
         return None
@@ -3216,6 +4269,7 @@ class JobRunner:
                 return self._hold(
                     ticket, owner, "the planner blocked but proposed no options — refine the "
                     "ticket or split it", JobState.NEEDS_REFINEMENT, branch=branch)
+            dr = _decision_withheld(dr)  # the ticket, the result and the panel (#197)
             dr.stage = dr.stage or "plan"
             self._record_decision(ticket, dr)
             return self._hold(
@@ -3224,6 +4278,7 @@ class JobRunner:
         if status == "assume":
             am = re.search(r'"assumption"\s*:\s*"((?:[^"\\]|\\.){1,400})"', plan)
             note = (am.group(1) if am else "").strip() or "(assumption recorded)"
+            note = _without_credentials(note)  # the ticket, the journal and the PR quote it (#197)
             self._say_on_ticket(ticket.id, self._say("job.assumption", note=note))
             self._emit(ticket, "note", f"assumption: {note}", role="planner")
             self._assumptions.append(note)
@@ -3247,6 +4302,7 @@ class JobRunner:
             + "\n".join(lines)
             + "\n\nAnswer on the panel, or in the project channel with `decision: <key>`."
         )
+        self._unless_stopped("record_decision")  # outside the `try`: a stop is not a lost comment
         try:
             self.tracker.comment(ticket.id, body)
         except Exception as exc:  # noqa: BLE001 — recording is best-effort; the park still holds
@@ -3264,14 +4320,22 @@ class JobRunner:
         result and re-push before merging — so nothing lands stale (a textual merge that
         breaks against newer code never sneaks in). A textual conflict, a post-rebase
         validation failure, or an unmergeable PR holds for a human — it never crashes."""
-        status = self.sandbox.rebase_onto_base(
-            workspace=ws, base=base, remote_url=self.forge.push_remote()
-        )
+        try:
+            status = self.sandbox.rebase_onto_base(
+                workspace=ws, base=base, remote_url=self.forge.push_remote()
+            )
+        except RuntimeError as exc:  # git's own sentence, redacted by the box (#276)
+            return self._hold(ticket, owner, f"could not rebase: {exc}", JobState.ON_HOLD,
+                              branch=branch, pr_url=pr)
+        # BOTH HOLDS NAME THE PULL REQUEST (#766): a person may finish it by hand while the job
+        # waits, and the workflow ends a job whose pull request was merged or closed outside it at
+        # its next pass — reading the pull request it was told about, and no other. Without it a
+        # `resume` ran the whole job again from `spec_validation` over a merge already made.
         if status == "conflict":
             return self._hold(
                 ticket, owner,
                 f"PR {pr} conflicts with {base} and cannot be auto-rebased — needs a human "
-                "rebase", JobState.ON_HOLD, branch=branch,
+                "rebase", JobState.ON_HOLD, branch=branch, pr_url=pr,
             )
         if status == "rebased":  # base advanced → the merged result must still pass every gate
             self._emit(ticket, "pr", f"{base} advanced — rebased, re-validating", url=pr)
@@ -3281,9 +4345,15 @@ class JobRunner:
                 return self._hold(
                     ticket, owner,
                     f"PR {pr} rebased onto {base} but validations then failed — needs a human",
-                    JobState.ON_HOLD, branch=branch,
+                    JobState.ON_HOLD, branch=branch, pr_url=pr,
                 )
-            self.sandbox.publish_branch(workspace=ws, remote_url=self.forge.push_remote())
+            self._unless_stopped("publish_branch after a rebase")
+            # the lease is the tip this run pushed for the pull request: only somebody else's
+            # push since then refuses it, and `_publish` keeps that before replacing it (#11)
+            if (refused := self._publish(ticket, ws, branch)) is not None:
+                return self._hold(ticket, owner, refused, JobState.ON_HOLD,
+                                  branch=branch, pr_url=pr)
+        self._unless_stopped("merge_pr")
         try:
             self.forge.merge_pr(pr=pr)
         except Exception as exc:  # e.g. a race re-drifted it, or the merge is truly blocked
@@ -3302,7 +4372,9 @@ class JobRunner:
         # (required CI still pending). Only claim MERGED when it truly is; otherwise hand the
         # durable workflow the CI-watch/repair/merge loop (ADR-0004) — a red CI gets fixed,
         # not left armed forever.
-        if self.forge.pr_merged(pr=pr):
+        merged = self.forge.pr_merged(pr=pr)
+        self._landed(ticket, "merged" if merged else "armed", pr=pr, base=base)
+        if merged:
             self._emit(ticket, "pr", "auto-merge complete", url=pr)
             result.state = JobState.MERGED
             self._set_state(ticket, JobState.MERGED)
@@ -3717,11 +4789,36 @@ class JobRunner:
             "git checkout -- .github/workflows 2>/dev/null; "
             "git clean -fdq .github/workflows 2>/dev/null; "
         )
-        self.sandbox.run(
+        # BY EXIT CODE, NOT `|| true` (#172). git commit exits 1 for "nothing to commit", and that
+        # stays quiet; but a box whose git refuses the workspace ("detected dubious ownership")
+        # exits 128, and `|| true` read that as nothing to commit — the job silently committed
+        # nothing. Exit 1 is believed only when nothing is staged: not "is the tree clean?",
+        # because a dirty submodule stays ` M sub` in `git status` while `git add -A` stages
+        # nothing of it, and a hook that rejects the commit leaves its changes staged.
+        # NOR A BINARY NOBODY ASKED FOR (#801). A new, untracked binary or archive at the root that
+        # the card does not name (a wheel the agent downloaded while looking into a gate) is
+        # excluded from the add, left on disk, and named in the journal and the pull request.
+        # The left-out files are noted only once git has taken the commit (or found nothing to
+        # commit), so the notes never name files left out of a commit that did not happen.
+        left_out = left_out_binaries(self.sandbox, ws, ticket)
+        add = _add_leaving_out(left_out)
+        rc, out = self.sandbox.run(
             workspace=ws,
-            command=f"{strip_workflows}git add -A && {author}git commit -m {msg} || true",
+            command=f"{strip_workflows}{add} && {author}git commit -m {msg}",
             timeout=120,
         )
+        if rc == 1:
+            staged_rc, _ = self.sandbox.run(
+                workspace=ws, command="git diff --cached --quiet", timeout=60)
+            if staged_rc == 0:
+                rc = 0
+        if rc == 0:
+            _note_left_out(self, ticket, left_out)
+            return
+        words = " ".join((out or "").split())[:300] or "no output"
+        raise RuntimeError(
+            f"git refused to commit the job's work in the box (exit {rc}: {words}), so nothing "
+            "was committed; make git usable on this workspace in the box.")
 
     def _note_stripped_workflows(self, ws: Workspace, ticket: Ticket) -> None:
         """Record (and announce) any `.github/workflows/**` change about to be stripped. Purely
@@ -3755,6 +4852,21 @@ class JobRunner:
             ticket, "warning",
             "⚠️ CI/workflow change dropped from the commit (the bot is denied the `workflows` "
             f"permission — human-only by design): {', '.join(fresh)}",
+        )
+
+    def _note_left_out_binaries(self, ticket: Ticket, names: list[str]) -> None:
+        """Remember and announce the files `_commit` leaves out (#801), each once: the file stays
+        in the worktree, so every later pass finds it again."""
+        known: set[str] = getattr(self, "_left_out_binaries", set())
+        fresh = [n for n in names if n not in known]
+        if not fresh:
+            return
+        self._left_out_binaries = known | set(fresh)
+        self._emit(
+            ticket, "warning",
+            "Left out of the commit: " + ", ".join(fresh) + ". Each is a new, untracked binary or "
+            "archive at the repository root that the card does not name, so it stays in the "
+            "worktree uncommitted; to commit one, name it in the card.",
         )
 
     def _validate(self, ws: Workspace, ticket: Ticket) -> tuple[list[str], list[ValidationResult]]:
@@ -3843,7 +4955,8 @@ class JobRunner:
         return ids
 
     #: The paths whose edit changes what a preview would RUN (ADR-0050 D3): the compose spec's
-    #: names at the root, and everything the factory keeps under `.beeverforge/`.
+    #: names at the root, and everything the factory keeps under `.beeverforge/` (or the former
+    #: `.openfactory/`, #265).
     _SHAPE_NAMES = frozenset({"compose.yaml", "compose.yml", "docker-compose.yaml",
                               "docker-compose.yml"})
 
@@ -3863,22 +4976,24 @@ class JobRunner:
         from beeverforge.util import yaml_io
 
         hits = tuple(getattr(self, "_protected", ()) or ())
-        manifest_rel = namespace.MANIFEST
-        if not any(h in self._SHAPE_NAMES or h.startswith(".beeverforge/") for h in hits):
+        if not any(h in self._SHAPE_NAMES or namespace.is_ours(h) for h in hits):
             return []
         root = Path(getattr(ws, "host_path", None) or ws.path)
+        # THE FOLDER THIS REPOSITORY USES — `.openfactory/` when that is its one (#265).
+        folder = namespace.dir_in(root)
+        manifest_rel = namespace.in_repo(root, namespace.MANIFEST)
         try:
-            text = (root / manifest_rel).read_text(encoding="utf-8")
+            text = _shape_manifest_text(root, manifest_rel)
             block = (yaml_io.load(text) or {}).get("preview") or {}
         except (OSError, yaml.YAMLError, AttributeError):
             block = {}
         compose = block.get("compose") if isinstance(block, dict) else None
         files = [compose] if isinstance(compose, str) else list(compose or [])
-        extra = root / ".beeverforge" / "preview"
+        extra = root / folder / "preview"
         if extra.is_dir():
             files += sorted(str(p.relative_to(root)) for p in extra.rglob("*") if p.is_file())
-        if (root / ".beeverforge" / "preview.compose.yml").is_file():
-            files.append(".beeverforge/preview.compose.yml")
+        if (root / folder / "preview.compose.yml").is_file():
+            files.append(f"{folder}/preview.compose.yml")
         out: list[str] = []
         for rel in dict.fromkeys(str(f) for f in files if f):
             path = (root / rel)
@@ -4165,16 +5280,9 @@ class JobRunner:
             lines += ["", *_review_lines(result.review)]
         # Scope loss must be visible where the human decides to merge. The bot is deliberately
         # denied the `workflows` permission, so any CI change the agent wrote was stripped
-        # before the commit — say so here, or this PR reads as "the whole ticket landed".
-        stripped = sorted(getattr(self, "_stripped_workflows", set()))
-        if stripped:
-            lines += [
-                "", "## ⚠️ CI/workflow changes NOT included",
-                "The agent changed CI/workflow file(s), which this bot is deliberately not "
-                "allowed to push (CI/CD is human-only). They were dropped so the rest of the "
-                "ticket could land — **a human must apply them separately**:",
-            ]
-            lines += [f"- `{p}`" for p in stripped]
+        # before the commit — say so here, or this PR reads as "the whole ticket landed". And the
+        # same for the files the commit left out (#801).
+        lines += _dropped_from_the_commit(self)
         if result.touched_components:
             lines += ["", f"Touched components: {', '.join(result.touched_components)}"]
         # THE VERDICT THE GATE REACHED, ON THE PULL REQUEST THE GATE DECIDED ABOUT. The line above

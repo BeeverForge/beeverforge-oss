@@ -51,7 +51,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
-from beeverforge.util import yaml_io
+from beeverforge.util import utf8, yaml_io
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger(__name__)
@@ -61,6 +61,10 @@ log = logging.getLogger(__name__)
 #: confirmed reached the board cut mid-word. Nothing slices it now: a longer title is a floor
 #: problem and the draft is asked again.
 TITLE_LIMIT = 80
+
+#: The rubric's critical failure for a card that decides what its requirement leaves open (#487):
+#: a refusal naming it asks the judge's question, with the answer it proposes.
+OPEN_QUESTION = "decides_open_question"
 
 #: One draft, and one redraft with what the floor or the judge found — ADR-0006's bound. A third try
 #: at the same conversation is a loop; what is missing then is information only the person has.
@@ -266,7 +270,7 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
         problems.append(_problem(
             "title_too_long", f"the title has {len(draft.title)} characters; the limit is "
             f"{TITLE_LIMIT} — write a shorter one, never a cut one",
-            length=len(draft.title), limit=TITLE_LIMIT))
+            length=len(draft.title), limit=TITLE_LIMIT, title=draft.title))
     description = _said(draft.description)
     if not described:
         # A CARD OF A REQUIREMENT CARRIES NO DESCRIPTION OF ITS OWN (#392): its objective and its
@@ -376,7 +380,7 @@ class Rubric:
 
 
 def _shipped(name: str) -> str:
-    return (_DEFAULTS / name).read_text()
+    return (_DEFAULTS / name).read_text(encoding="utf-8")
 
 
 def _in_language(name: str, language: str | None) -> str:
@@ -408,7 +412,7 @@ def load_rubric(docs_path: str = "") -> Rubric:
     own = _own(docs_path, RUBRIC_FILE)
     if own is not None:
         try:
-            return Rubric.parse(own.read_text(), source=f"{OVERRIDE_DIR}/{RUBRIC_FILE}")
+            return Rubric.parse(utf8.text_of(own, str(own)), source=f"{OVERRIDE_DIR}/{RUBRIC_FILE}")
         except Exception as exc:  # noqa: BLE001 — a product's file must never lose the card
             log.warning("BEEVERFORGE_CARD_RUBRIC_REFUSED path=%s — %s; the shipped rubric is used",
                         own, exc)
@@ -431,13 +435,22 @@ def load_template(docs_path: str = "", kind: str = "ticket", language: str | Non
         own = _own(docs_path, candidate)
         if own is None:
             continue
-        text = own.read_text()
-        problem = template_problem(text, kind)
+        text, problem = _own_template(own, kind)
         if not problem:
             return text
         log.warning("BEEVERFORGE_CARD_TEMPLATE_REFUSED path=%s — %s; the shipped template is used",
                     own, problem)
     return _shipped_for(name, language)
+
+
+def _own_template(own: Path, kind: str) -> tuple[str, str]:
+    """A product's template file and why it cannot be a template for `kind` — `""` when it can.
+    Bytes that are not UTF-8 text cannot: the decoder's sentence names the file, the offset and
+    the remedy, so the refusal tells its author what to re-save."""
+    text, unread = utf8.decode(own.read_bytes(), str(own))
+    if text is None:
+        return "", unread
+    return text, template_problem(text, kind)
 
 
 def template_problem(text: str, kind: str = "ticket") -> str:
@@ -487,6 +500,9 @@ class Ruling:
     #: the findings as the PERSON is told them, in their language (#677) — `()` when the judge
     #: gave none; `findings` stay the redraft's
     told: tuple[str, ...] = ()
+    #: the answer the judge proposes to its own `ask` when the card decides an open question
+    #: (#487) — `""` when it proposed none
+    proposed: str = ""
 
 
 def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
@@ -520,6 +536,9 @@ def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
         "words; at most three `findings`, one line each. Nothing outside the JSON.\n"
         "- Describing a screen, a control or a message by what it shows is as good as its name: "
         "never mark a card down for a name the conversation did not give.\n"
+        "- `proposed`: ONLY with an `ask`, when the card decides something the requirement leaves "
+        "open — the answer you would propose to that question, in the person's language, one "
+        "line. Otherwise \"\".\n"
         f"- `ask`: ONLY when a fact without which an implementer cannot start, or cannot tell "
         f"when the work is done, was never said in the conversation — the ONE question that gets "
         f"it, in the person's language. Never for a name, a label or wording. Otherwise \"\".\n\n"
@@ -542,6 +561,7 @@ def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
         "## Answer\n\nReturn ONLY a JSON object (no prose, no code fences):\n"
         f'{{"scores": {{{ids}}}, "evidence": {{"<criterion id>": str}}, '
         '"critical": ["<critical failure id>"], "findings": [str], "told": [str], "ask": str}\n'
+        "The object also carries `\"proposed\": str`. "
         "`findings` are what the author must change, one per line, most important first. "
         f"`told` is the same findings said to the person who asked, one line each, in "
         f"{_told_in(language)} — plain words, no criterion ids; empty when `findings` is."
@@ -596,8 +616,14 @@ def ruling(answer: str | None, rubric: Rubric) -> Ruling | None:
                  if isinstance(raw.get("told"), list) and str(t).strip())
     return Ruling(scores=scores, evidence={str(k): str(v) for k, v in evidence.items()},
                   critical=critical, findings=findings,
+                  proposed=_one_line(raw.get("proposed")),
                   ask=" ".join(str(raw.get("ask") or "").split()), average=average,
                   passed=not because, because=tuple(because), told=told)
+
+
+def _one_line(value: object) -> str:
+    """A value of the judge's answer as one line of text — `""` for none."""
+    return " ".join(str(value or "").split())
 
 
 def in_a_room(project, harness, phase: str) -> Judge:
@@ -1140,7 +1166,38 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
         fields = {**fields, **{k: again[k] for k in
                                ("title", "objective", "acceptance_criteria", "out_of_scope")
                                if k in again}}
-    return None, "; ".join(review_said(feedback, said, language))
+    return None, _refused_why(feedback, said, language)
+
+
+def _refused_why(feedback: list[str], said: Ruling | None, language: str | None) -> str:
+    """Why `vet_issue` refused, as a person is told it — and, when the last draft's floor said its
+    title is over `TITLE_LIMIT`, a `Problem` of kind `title_too_long` carrying the length, the limit
+    and that draft's title WHOLE (#476), so the breakdown names the front and the cause instead of
+    a generic "did not pass the review". The text is the same sentence either way. Only when the
+    length is ALL the floor found: with other gaps beside it, the plain refusal names every gap,
+    never only "ask for a shorter title" (review of #476).
+
+    A RULING THAT DECIDES AN OPEN QUESTION (#487) — the rubric's `decides_open_question`, with the
+    judge's one question — is a `Problem` of kind `open_question` carrying the question and the
+    answer the judge proposes, so the breakdown asks it in the same message."""
+    why = "; ".join(review_said(feedback, said, language))
+    asked = _open_question(why, said)
+    return asked if asked is not None else _over_the_limit(why, feedback)
+
+
+def _open_question(why: str, said: Ruling | None) -> Problem | None:
+    """The refusal as an open question to ask (#487), or None when the ruling is not one."""
+    if said is None or OPEN_QUESTION not in said.critical or not said.ask:
+        return None
+    return Problem(why, "open_question", question=said.ask, proposed=said.proposed)
+
+
+def _over_the_limit(why: str, feedback: list[str]) -> str:
+    """The refusal as a title over the limit (#476), or `why` as it is."""
+    [over] = feedback if len(feedback) == 1 else [None]
+    if not (isinstance(over, Problem) and over.kind == "title_too_long"):
+        return why
+    return Problem(why, "title_too_long", **over.fields)
 
 
 def _record_verdict(project_name: str, attempt: int, rubric: Rubric, *,

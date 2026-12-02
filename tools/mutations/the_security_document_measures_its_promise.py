@@ -77,10 +77,11 @@ MUTATIONS = [
      CONTAINER,
      # RE-PINNED 2026-10-18 (#742): the declared names are resolved through the credential store
      # RE-PINNED 2026-10-19 (#822): …as an `Answer`, so a refused one crosses nothing
+     # RE-PINNED 2026-12-01: …and a product's knowledge token never crosses (ADR-0052 D15)
      "        for var in self.extra_env:\n"
-     "            if var not in seen and (value := lookup(var).value):",
+     "            if var not in seen and var not in withheld and (value := lookup(var).value):",
      "        for var in (*self.extra_env, *os.environ):\n"
-     "            if var not in seen and (value := lookup(var).value):"),
+     "            if var not in seen and var not in withheld and (value := lookup(var).value):"),
     # ── the document, cut the way a reviewer cuts a document ────────────────────────────────────
     ("the table keeps the name and moves it out of the claim",
      SECURITY,

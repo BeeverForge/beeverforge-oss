@@ -58,8 +58,8 @@ MUTATIONS = [
      "            return validations, None, fixes\n"),
 
     ("the re-review is handed no gates, so it can only read NOT VERIFIED", M,
-     "review_input=ReviewInput(ticket=ticket, diff=diff, validations=validations),",
-     "review_input=ReviewInput(ticket=ticket, diff=diff, validations=[]),"),
+     "review_input=ReviewInput(ticket=ticket, diff=diff, validations=validations,",
+     "review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],"),
 
     ("the gates the pass ran are not on its result", M,
      "                auto_merge=True, review=review, validations=validations,\n",

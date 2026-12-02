@@ -16,16 +16,16 @@ READING = "beeverforge/floor/reading.py"
 
 MUTATIONS = [
     ("the box read runs git on the loop's own thread again — the defect", READING,
-     "got.projects = await asyncio.to_thread(_projects)",
-     "got.projects = _projects()"),
+     "    return await asyncio.to_thread(_projects)",
+     "    return _projects()"),
 
     ("the build stamps are read on the loop's own thread again", READING,
      "got.build = await asyncio.to_thread(_build)",
      "got.build = _build()"),
 
     ("the read leaves the loop but its answer is dropped", READING,
-     "got.projects = await asyncio.to_thread(_projects)",
-     "got.projects = await asyncio.to_thread(lambda: None)"),
+     "    return await asyncio.to_thread(_projects)",
+     "    return await asyncio.to_thread(lambda: None)"),
 
     ("an unreadable registry reads as no projects", READING,
      '        log.warning("floor: could not read the project list (%s)", str(exc)[:160])\n'

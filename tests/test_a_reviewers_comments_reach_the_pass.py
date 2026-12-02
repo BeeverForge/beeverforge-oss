@@ -474,9 +474,17 @@ def test_only_a_forge_row_that_lists_comments_is_offered_the_verb(tmp_path):
 
 
 def test_the_inbox_and_the_floor_offer_it_only_where_the_server_says():
-    app = (ROOT / "beeverforge/api/app.py").read_text()
+    from beeverforge.floor.ladder import answers_offered
+
+    def offered(**action) -> list[str]:
+        """What the inbox and the job's row offer at a merge gate (`answers_offered`, #783)."""
+        gate = {"state": "awaiting_your_merge", "action": {"kind": "merge_wait", **action}}
+        return [option["key"] for option in answers_offered(gate)]
+
     panel = (ROOT / "beeverforge/api/panel.html").read_text()
     view = (ROOT / "beeverforge/runtime/temporal/view.py").read_text()
-    assert 'if act.get("can_address") and act.get("adjusts_left") != 0:' in app
+    assert "address" not in offered() and "address" not in offered(can_address=False)
+    assert "address" in offered(can_address=True)
+    assert "address" not in offered(can_address=True, adjusts_left=0)
     assert "a.can_address&&a.adjusts_left!==0?" in panel and 'data-k="address"' in panel
     assert '"can_address": _lists_review_comments(' in view

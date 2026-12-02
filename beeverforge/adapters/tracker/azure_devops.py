@@ -1050,6 +1050,8 @@ class _HtmlToMarkdown(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self._parts: list[str] = []
+        self._depth = 0  # how many lists deep the parse is
+        self._bullet = False  # a `<li>` has opened and its `- ` is not written yet
 
     def _newline(self) -> None:
         if self._parts and not self._parts[-1].endswith("\n"):
@@ -1062,15 +1064,31 @@ class _HtmlToMarkdown(HTMLParser):
             self._parts.append("#" * level + " ")
         elif tag == "li":
             self._newline()
-            self._parts.append("- ")
+            self._bullet = True  # the `- ` goes before the item's first text, not before its block
         elif tag in self._BLOCKS:
+            if tag in ("ul", "ol"):
+                self._depth += 1
             self._newline()
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "li" and self._bullet:
+            self._parts.append("- ")  # an item with no text is still an item
+            self._bullet = False
         if tag in self._HEADINGS or tag in self._BLOCKS:
             self._newline()
+        if tag in ("ul", "ol") and self._depth:
+            self._depth -= 1
+            if not self._depth:
+                # #96: a list ends on a blank line, or lazy continuation reads the next paragraph
+                # into its last criterion.
+                self._parts.append("\n")
 
     def handle_data(self, data: str) -> None:
+        if self._bullet:
+            if not data.strip():
+                return
+            self._parts.append("- ")
+            self._bullet = False
         self._parts.append(data)
 
     def text(self) -> str:

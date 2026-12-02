@@ -81,7 +81,7 @@ def _confirmed(project, module, numbers: list[str]) -> str:
     """A person staged an order and says yes — the confirmation, as the conversation runs it."""
     staging.forget(KEY)
     staging.remember(KEY, {"kind": "reorder", "numbers": numbers}, project=project, person=ADMIN)
-    return confirm_module.confirm(project, key=KEY, entry=staging.pending_for(KEY), module=module,
+    return confirm_module.confirm(project, key=KEY, entry=staging.pending_for(KEY, project=project), module=module,
                                   user=ADMIN, lang=LANG)
 
 

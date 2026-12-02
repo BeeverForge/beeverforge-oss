@@ -41,8 +41,11 @@ from beeverforge.onboarding.preview_propose import (
     Outcome,
     _first_error,
     draft,
+    in_folder,
     pr_body,
+    relocated,
 )
+from beeverforge.util import utf8
 
 log = logging.getLogger("beeverforge.onboarding.preview_product")
 
@@ -160,7 +163,8 @@ def _dirs_asked(repo: str, found: PreviewProposal, checkout: Path,
     texts = {}
     for rel in found.compose.value or []:
         text = _read_inside(str(checkout), str(checkout / rel))
-        if text is not None:
+        # a file that is missing, out of the tree or not UTF-8 text reaches nothing to ask about
+        if isinstance(text, str):
             texts[posixpath.join(side, rel)] = text
     reached = prescan(texts).dirs
     return [f"`{repo}`'s compose file reaches `../{d}`, which is not the short name of any "
@@ -220,6 +224,35 @@ def draft_product(readings: list[tuple[str, PreviewProposal]], *, product: str, 
     return reading, out
 
 
+def _as_written(checkout: Path, rel: str) -> tuple[str | None, str]:
+    """The text of `rel` in `checkout` before a proposal rewrites it — or `(None, sentence)`
+    naming `rel`, the offset where its bytes stop being UTF-8 text, and the remedy.
+
+    Its comments are compared after the rewrite, so the file is read as the person wrote it; a
+    file saved in another encoding is refused here by name, never raised out of the proposal."""
+    return utf8.decode((checkout / rel).read_bytes(), rel)
+
+
+def _with_block(project, checkout: Path, product_yaml: str,
+                block: dict[str, Any]) -> tuple[str, bool]:
+    """Write the drafted `preview:` block into `product_yaml` in `checkout`, merged by `plan`.
+
+    `(refusal, comments_kept)`: a refusal means nothing was written; `comments_kept` says whether
+    every comment the person wrote survived the rewrite."""
+    from beeverforge.product.onboard import plan
+
+    before, unread = _as_written(checkout, product_yaml)
+    if before is None:
+        return unread + " Nothing was written.", False
+    onboarded = plan(project, checkout, preview=block)
+    if onboarded.refusal:
+        return onboarded.refusal, False
+    (checkout / product_yaml).write_text(onboarded.product_yaml, encoding="utf-8")
+    header = {ln for ln in onboarded.product_yaml.splitlines() if ln.startswith("#")}
+    return "", not [ln for ln in before.splitlines()
+                    if ln.lstrip().startswith("#") and ln not in header]
+
+
 def propose_product(project, *, accept: bool = False,
                     answers: dict[str, Any] | None = None) -> Outcome:
     """Draft how this product is previewed, from every source of its `product.yaml`, and propose
@@ -237,7 +270,6 @@ def propose_product(project, *, accept: bool = False,
         _context_token,
         context_clone_url,
         context_forge,
-        plan,
     )
 
     cfg = getattr(project, "product", None)
@@ -304,6 +336,11 @@ def propose_product(project, *, accept: bool = False,
             readings.append((repo, infer_preview(there, name=_short(repo))))
         reading, out = draft_product(readings, product=project.name, context=context,
                                      accept=accept, answers=answers, checkouts=clones)
+        # WRITTEN UNDER THE FOLDER THE CONTEXT REPOSITORY USES (#265) — `.openfactory/` when that
+        # is the one it has: the drafted files, the `compose:` value naming them, the body.
+        folder = namespace.dir_in(checkout)
+        out = relocated(out, folder)
+        product_yaml = namespace.in_repo(checkout, PRODUCT_YAML)
         if out.refusal:
             return Outcome(repo=context, detail=out.refusal + " Nothing was written.",
                            questions=reading.questions)
@@ -321,22 +358,17 @@ def propose_product(project, *, accept: bool = False,
         paths: list[str] = []
         comments_kept = True
         if out.block is not None:
-            before = (checkout / PRODUCT_YAML).read_text(encoding="utf-8")
-            onboarded = plan(project, checkout, preview=out.block)
-            if onboarded.refusal:
-                return Outcome(repo=context, detail=onboarded.refusal)
-            (checkout / PRODUCT_YAML).write_text(onboarded.product_yaml, encoding="utf-8")
-            paths.append(PRODUCT_YAML)
-            header = {ln for ln in onboarded.product_yaml.splitlines() if ln.startswith("#")}
-            comments_kept = not [ln for ln in before.splitlines()
-                                 if ln.lstrip().startswith("#") and ln not in header]
+            refusal, comments_kept = _with_block(project, checkout, product_yaml, out.block)
+            if refusal:
+                return Outcome(repo=context, detail=refusal)
+            paths.append(product_yaml)
         for rel, body in out.files.items():
             target = checkout / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(body, encoding="utf-8")
             paths.append(rel)
-        body = pr_body(reading, out, project=project.name, repo=context,
-                       comments_kept=comments_kept)
+        body = in_folder(pr_body(reading, out, project=project.name, repo=context,
+                                 comments_kept=comments_kept), folder)
         base = default_branch(checkout)
         result = propose(
             checkout=checkout, manifest_path=paths[0], repo=context, clone_url=url, base=base,

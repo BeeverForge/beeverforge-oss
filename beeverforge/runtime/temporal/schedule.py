@@ -4,9 +4,9 @@
 
 The same command also creates or refreshes the per-project schedules: for each enabled project
 the tech-lead watch, the knowledge refresh and the card-question sweep, and the product sweep for
-each project with the product module. The history retention, the previews' reaper and the
-retirement of orphaned schedules are not reconciled by this command; the worker reconciles them,
-with everything above, at boot (`ensure_all`).
+each project with the product module. The history retention, the previews' reaper, the
+retirement of orphaned schedules and of OpenFactory 0.7's are not reconciled by this command; the
+worker reconciles them, with everything above, at boot (`ensure_all`).
 
 Idempotent: updates the schedule if it already exists. Overlap policy SKIP — a tick
 that fires while the previous one still runs is dropped (the next one catches up),
@@ -19,6 +19,7 @@ import argparse
 import asyncio
 import logging
 import os
+from dataclasses import dataclass
 from datetime import timedelta
 
 from dotenv import load_dotenv
@@ -37,6 +38,7 @@ from temporalio.client import (
     ScheduleUpdate,
 )
 
+from beeverforge import former_names
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.connection import (
     EngineNotDeclared,
@@ -89,6 +91,24 @@ OKF_EVERY_HOURS = 6
 #: same second, and a tick is one `docker ps` plus one forge read per live preview.
 PREVIEW_REAP_SCHEDULE_ID = "beeverforge-preview-reaper"
 PREVIEW_REAP_EVERY_MINUTES = 10
+
+#: The metrics store's expired rows, deleted from the file (#201). One deployment-wide schedule:
+#: the store is the deployment's. SIX HOURS is how long a row may outlive its period on disk —
+#: the shortest period kept there is a staged suggestion's twelve hours, and every read already
+#: hides an expired row, so the purge keeps a promise about the file, not about an answer.
+METRICS_PURGE_SCHEDULE_ID = "beeverforge-metrics-purge"
+METRICS_PURGE_EVERY_HOURS = 6
+
+#: OPENFACTORY 0.7'S SCHEDULES, RETIRED AT BOOT UNTIL 1.0 (#264). A 0.7 deployment upgraded in
+#: place against the same engine still has them, each firing onto 0.7's task queue — which the
+#: worker polls until 1.0 (`FORMER_TASK_QUEUE`) — beside the `beeverforge-*` schedules above: every
+#: board scanned twice a tick, every sweep and every round reported twice, two reapers. The names
+#: are 0.7's own, read at its tag v0.7.0: the poller and the reaper by their exact ids, the four
+#: per-project schedules as `<prefix>-<project>`. 0.7 had no metrics purge. Nothing else is
+#: considered (`retire_former_schedules`). Removed in 1.0.
+FORMER_SCHEDULE_IDS = ("openfactory-poller", "openfactory-preview-reaper")
+FORMER_SCHEDULE_PREFIXES = ("openfactory-product-sweep", "openfactory-techlead-watch",
+                            "openfactory-card-questions", "openfactory-okf-refresh")
 
 
 def _schedule(every_minutes: int, sandbox: str | None) -> Schedule:
@@ -162,7 +182,7 @@ async def hold_poller(*, on: bool, note: str) -> dict:
     return {"changed": True, "was_on": was_on, "note": note}
 
 
-async def ensure_all() -> list[str]:
+async def ensure_all(former: FormerInstall | None = None) -> list[str]:
     """Every schedule this codebase expects to exist, reconciled at worker boot.
 
     THIS FUNCTION EXISTS BECAUSE OF A REAL DEFECT CLASS. `ensure_techlead_watch` and
@@ -170,7 +190,10 @@ async def ensure_all() -> list[str]:
     so the tech-lead's rounds and the product sweep would simply never have fired. A capability
     nobody can reach is indistinguishable from a capability that does not exist, and it is worse,
     because the tests are green. Reconciling at boot ties every schedule's existence to a deploy,
-    which is the one event guaranteed to happen."""
+    which is the one event guaranteed to happen.
+
+    `former` is the boot's decision about OpenFactory 0.7's install (`decide_former`), made once
+    by the worker; without it, this decides on its own listing after every `ensure_*`."""
     out: list[str] = []
     out.append(await ensure_retention())
     out.append(await ensure_poller())
@@ -179,7 +202,12 @@ async def ensure_all() -> list[str]:
     out += await ensure_okf_refresh()
     out += await ensure_card_question_sweeps()
     out.append(await ensure_preview_reaper())
+    out.append(await ensure_metrics_purge())
+    # After every `ensure_*` above and never before: a boot that could not create BeeverForge's
+    # schedules raised out of this function, and 0.7's poller is then the only one there is.
+    out += await retire_former_schedules(former)
     out += await retire_orphan_schedules()
+    out += await retire_disabled_rounds()
     return out
 
 
@@ -237,6 +265,159 @@ async def ensure_retention() -> str:
     return f"retention raised to {want.days}d on {client.namespace}"
 
 
+def _is_former(sid: str) -> bool:
+    """Whether `sid` is one of OpenFactory 0.7's schedules: an exact id, or a per-project prefix
+    followed by `-` and a project. `openfactory-poller-copy` and a bare prefix are not."""
+    return sid in FORMER_SCHEDULE_IDS or any(
+        sid.startswith(f"{prefix}-") for prefix in FORMER_SCHEDULE_PREFIXES)
+
+
+def _former_owner(sid: str) -> str | None:
+    """The project a per-project 0.7 schedule id names, or None for any other id."""
+    for prefix in FORMER_SCHEDULE_PREFIXES:
+        if sid.startswith(f"{prefix}-"):
+            return sid[len(prefix) + 1:]
+    return None
+
+
+@dataclass(frozen=True)
+class FormerInstall:
+    """What this boot decided about the OpenFactory 0.7 install on its engine (#739): whether it
+    is the one this deployment upgrades, and so which of 0.7's schedules are this deployment's to
+    retire and whether 0.7's task queue is its to poll.
+
+    A 0.7 per-project schedule names a project; this deployment's registry says whether that
+    project is its own. One that is not is ANOTHER install's — a neighbour sharing the engine —
+    and then the global ones and the former queue are that install's too."""
+
+    #: the engine's schedules were listed and the registry read; False retires and polls nothing
+    listed: bool = False
+    #: per-project 0.7 ids whose project this registry holds, disabled ones included
+    ours: tuple[str, ...] = ()
+    #: per-project 0.7 ids whose project this registry does not hold: another install's
+    neighbours: tuple[str, ...] = ()
+    #: the `FORMER_SCHEDULE_IDS` on the engine
+    globals: tuple[str, ...] = ()
+
+    @property
+    def to_retire(self) -> tuple[str, ...]:
+        if not self.listed:
+            return ()
+        if self.neighbours:
+            return self.ours
+        return self.ours + self.globals
+
+    @property
+    def poll_former(self) -> bool:
+        return self.listed and not self.neighbours
+
+
+async def decide_former() -> FormerInstall:
+    """Decide, once per boot, whether the 0.7 install on the engine is this deployment's: one
+    listing of the engine's schedules and one read of the registry. NEVER RAISES: a listing or a
+    read that failed retires nothing and polls nothing, and says so as an ERROR. An empty registry
+    is a registry with no projects, so every per-project 0.7 schedule is then a neighbour's."""
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        client = await connect()
+        former = sorted({sid async for sid in _schedule_ids(client) if _is_former(sid)})
+    except Exception as exc:  # a boot that ensured the new ones must go on
+        _could_not_decide("list the engine's schedules", exc)
+        return FormerInstall()
+    try:
+        known = {p.name for p in ProjectRegistry().list()}
+    except Exception as exc:  # an unreadable registry is never read as "no projects"
+        _could_not_decide("read the project registry", exc)
+        return FormerInstall()
+    decided = _split(former, known)
+    _say_neighbours(decided)
+    return decided
+
+
+def _split(former: list[str], known: set[str]) -> FormerInstall:
+    """0.7's schedule ids on the engine, split by whose they are against the registry's names."""
+    owned = [(sid, _former_owner(sid)) for sid in former]
+    return FormerInstall(
+        listed=True,
+        ours=tuple(sid for sid, owner in owned if owner is not None and owner in known),
+        neighbours=tuple(sid for sid, owner in owned if owner is not None and owner not in known),
+        globals=tuple(sid for sid, owner in owned if owner is None))
+
+
+def _say_neighbours(decided: FormerInstall) -> None:
+    """One warning, when another install's 0.7 schedules share the engine, naming every one left."""
+    if decided.neighbours:
+        log.warning("another OpenFactory install shares this engine: its 0.7 schedules name "
+                    "projects this deployment's registry does not have, so %s are left to it and "
+                    "its queue openfactory-jobs is not polled here — register the project if it "
+                    "is this deployment's, or delete them in the Temporal UI if nothing runs them",
+                    ", ".join(sorted(decided.neighbours + decided.globals)))
+
+
+def _could_not_decide(what: str, exc: BaseException) -> None:
+    log.error("could not %s to decide which OpenFactory 0.7 schedules are this deployment's (%s) "
+              "— 0.7's schedules were not retired and its queue openfactory-jobs is not polled "
+              "until a boot that can %s", what, exc, what)
+
+
+async def retire_former_schedules(former: FormerInstall | None = None) -> list[str]:
+    """Delete this deployment's own OpenFactory 0.7 schedules, which fire onto a queue this worker
+    polls until 1.0 (`FORMER_SCHEDULE_IDS`). Returns one line naming every schedule it deleted, or
+    none.
+
+    ONLY WHAT THE BOOT'S DECISION SAYS IS OURS (`decide_former`, made here when `former` is not
+    given): 0.7's names (`_is_former`), for projects this registry holds, and the global ones only
+    when no other install's schedules share the engine. A schedule this code did not create is not
+    this code's to delete, so `retire_orphan_schedules`' rule holds here too.
+
+    NEVER RAISES, NEVER QUIET. It runs after the new schedules are ensured, and a failure here
+    must not undo that boot; but a 0.7 schedule left in place keeps doubling the work, so each one
+    that could not be deleted is an ERROR naming it, and so is a decision that could not be made.
+    A schedule already gone when its delete arrives — deleted by a person, or by a second worker
+    booting beside this one — is the state this wants, and says nothing."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    if former is None:
+        former = await decide_former()
+    if not former.to_retire:
+        return []
+    try:
+        client = await connect()
+    except Exception as exc:  # the boot's other clean-ups still run
+        _could_not_retire(", ".join(former.to_retire), exc)
+        return []
+    retired: list[str] = []
+    for sid in former.to_retire:
+        try:
+            await client.get_schedule_handle(sid).delete()
+        except RPCError as exc:
+            if exc.status == RPCStatusCode.NOT_FOUND:
+                continue
+            _could_not_retire(sid, exc)
+            continue
+        except Exception as exc:  # noqa: BLE001 — one schedule's failure must not keep the rest
+            _could_not_retire(sid, exc)
+            continue
+        retired.append(sid)
+    if not retired:
+        return []
+    return [f"retired OpenFactory 0.7's {', '.join(retired)} — BeeverForge's schedules do "
+            f"their work now"]
+
+
+async def _schedule_ids(client):
+    """Every schedule id on the engine, as `client.list_schedules()` yields them."""
+    async for sched in await client.list_schedules():
+        yield str(getattr(sched, "id", ""))
+
+
+def _could_not_retire(sid: str, exc: BaseException) -> None:
+    log.error("could not retire OpenFactory 0.7's schedule %s (%s) — it keeps firing beside "
+              "BeeverForge's own until the next boot retires it, or it is deleted in the "
+              "Temporal UI", sid, exc)
+
+
 async def retire_orphan_schedules() -> list[str]:
     """Delete our per-project schedules whose project is no longer registered.
 
@@ -286,6 +467,79 @@ async def retire_orphan_schedules() -> list[str]:
     return retired
 
 
+def _round_ids(project_name: str) -> list[str]:
+    """The three schedules that are a project's rounds: the tech-lead's watch, the knowledge
+    refresh and the card-question sweep. The product sweep is not one: it follows the product
+    module, not the project's pickup switch."""
+    return [f"{prefix}-{project_name}" for prefix in
+            (WATCH_SCHEDULE_PREFIX, OKF_SCHEDULE_PREFIX, CARD_QUESTION_SCHEDULE_PREFIX)]
+
+
+async def schedule_project_rounds(project_name: str) -> list[str]:
+    """Create or update the three rounds of ONE project, now. Idempotent.
+
+    THE SWITCH MUST NOT WAIT FOR A DEPLOY. `ensure_all` reconciles at worker boot, so a project
+    enabled afterwards had no rounds until the worker next restarted. Scoped to the one project:
+    enabling `a` never touches `b`'s schedules."""
+    client = await connect()
+    made: list[str] = []
+    for sid, schedule in zip(_round_ids(project_name), (
+            _watch_schedule(project_name, WATCH_EVERY_HOURS),
+            _okf_schedule(project_name, OKF_EVERY_HOURS),
+            _card_question_schedule(project_name, CARD_QUESTION_EVERY_HOURS)), strict=True):
+        try:
+            await client.create_schedule(sid, schedule)
+            made.append(f"created {sid}")
+        except ScheduleAlreadyRunningError:
+            handle = client.get_schedule_handle(sid)
+            await handle.update(lambda _, sch=schedule: ScheduleUpdate(schedule=sch))
+            made.append(f"updated {sid}")
+    return made
+
+
+async def retire_project_rounds(project_name: str) -> list[str]:
+    """Delete the three rounds of ONE project; the rounds stop. Idempotent: a schedule already
+    gone is the state this wants. Any other failure raises, for the caller to say."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    client = await connect()
+    retired: list[str] = []
+    for sid in _round_ids(project_name):
+        try:
+            await client.get_schedule_handle(sid).delete()
+        except RPCError as exc:
+            if exc.status != RPCStatusCode.NOT_FOUND:
+                raise
+            continue
+        retired.append(sid)
+    return retired
+
+
+async def retire_disabled_rounds() -> list[str]:
+    """Delete the rounds of every REGISTERED project that is disabled — the boot's half of the
+    switch, converging the other way like `retire_orphan_schedules` does for unregistered ones.
+
+    A project disabled while the engine was down, or by hand-editing the registry, still has its
+    three schedules, firing hourly onto a floor that is deliberately off. NEVER RAISES: an
+    unreadable registry retires nothing, and one project's failed delete is a log line."""
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        disabled = [p.name for p in ProjectRegistry().list() if not p.enabled]
+    except Exception as exc:  # an unreadable registry must not retire anything
+        log.warning("could not read the registry; retiring no disabled project's rounds (%s)", exc)
+        return []
+    out: list[str] = []
+    for name in disabled:
+        try:
+            retired = await retire_project_rounds(name)
+        except Exception as exc:  # one project's failure must not keep the rest
+            log.warning("could not retire the rounds of disabled project %s (%s)", name, exc)
+            continue
+        out += [f"retired {sid} (project {name!r} is disabled)" for sid in retired]
+    return out
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--every-minutes", type=int, default=3)
@@ -294,6 +548,7 @@ async def main() -> None:
     args = ap.parse_args()
 
     load_dotenv()
+    former_names.warn(former_names.carry_over())  # an OpenFactory 0.7 `.env` too (#264)
     # Dialled as the worker is born (#73): the bare `connect()` ended an unreachable engine in a
     # traceback; this waits a bounded time for it to listen, then says so in one sentence. An
     # engine nobody declared is refused at once, and its message is the sentence too.
@@ -449,6 +704,34 @@ def _preview_reap_schedule(every_minutes: int) -> Schedule:
         spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(minutes=every_minutes))]),
         policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
     )
+
+
+def _metrics_purge_schedule(every_hours: int) -> Schedule:
+    return Schedule(
+        action=ScheduleActionStartWorkflow(
+            "MetricsPurgeWorkflow",
+            id=METRICS_PURGE_SCHEDULE_ID,
+            task_queue=TASK_QUEUE,
+            # one 10m activity, no retry — the next tick is the retry
+            execution_timeout=timedelta(minutes=15),
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(hours=every_hours))]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+
+
+async def ensure_metrics_purge(every_hours: int = METRICS_PURGE_EVERY_HOURS) -> str:
+    """The metrics store's purge (#201), created or brought to this build's definition.
+    Idempotent."""
+    client = await connect()
+    schedule = _metrics_purge_schedule(every_hours)
+    try:
+        await client.create_schedule(METRICS_PURGE_SCHEDULE_ID, schedule)
+        return f"created {METRICS_PURGE_SCHEDULE_ID}"
+    except ScheduleAlreadyRunningError:
+        handle = client.get_schedule_handle(METRICS_PURGE_SCHEDULE_ID)
+        await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
+        return f"updated {METRICS_PURGE_SCHEDULE_ID}"
 
 
 async def ensure_preview_reaper(every_minutes: int = PREVIEW_REAP_EVERY_MINUTES) -> str:

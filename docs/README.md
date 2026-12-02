@@ -1,6 +1,7 @@
 # The documentation, and which page is for you
 
-**One path, a set of references, and the design rationale behind them.** There used to be three
+**One path, a set of references, and the design rationale behind them**, for BeeverForge
+Community, the open-source edition of BeeverForge. There used to be three
 places that looked like a beginning — this README, a quickstart and an "onboarding a project"
 page — and a reader had to guess which one was current. There is now exactly one.
 
@@ -18,16 +19,18 @@ page — and a reader had to guess which one was current. There is now exactly o
 | | |
 |---|---|
 | [STATUS.md](STATUS.md) | **what works today**, and what does not. Read before deciding anything |
+| [upgrading-from-openfactory.md](upgrading-from-openfactory.md) | **upgrading an OpenFactory 0.7 deployment** in place: what changes, what keeps working and until when, the steps for a compose and a one-machine deployment, and going back |
 | [reference/cli.md](reference/cli.md) | every command, what it does, when you need it |
 | [reference/configuration.md](reference/configuration.md) | the manifest, the registry, the environment — who owns which setting |
+| [reference/metrics.md](reference/metrics.md) | the `job` rows (attempt or ending) and the `card_transition` rows (transition or effect): what to count, and by which field |
 | [reference/product-role.md](reference/product-role.md) | switching on the product owner: context repo, per-person tokens, the release gate |
 | [reference/product-role-evaluation.md](reference/product-role-evaluation.md) | the product role's evaluation battery: writing its questions, running it, reading a score |
 | [project.yaml.example](project.yaml.example) | the annotated manifest |
 | the `beeverforge-aws` add-on package | putting this on a cloud: the reference deployment and its walkthrough ship with that package, outside this tree — [STATUS.md](STATUS.md) lists what it carries |
-| [RELEASING.md](RELEASING.md) | how a version is cut, verified and published: the release branch per minor line, candidates, backports, security releases, and the agent that runs it |
+| [RELEASING.md](RELEASING.md) | how `main` is released as a minor every night and a hotfix as a patch, verified and published: optional candidates, release branches, security releases, and the agent that runs it |
 | [agents.md](agents.md) | the agent roles the platform runs — what each one can do, what it cannot, and where to change it |
 | [developer-guide.md](developer-guide.md) | why an agent was given an instruction, answered by `beeverforge explain`; where a developer or an AI engineer may change what it is given. Every command on it is run by the suite |
-| [adr/](adr/) | why it is built this way — 58 decision records |
+| [adr/](adr/) | why it is built this way — 59 decision records |
 
 ## What is not in the core arrives as an add-on
 

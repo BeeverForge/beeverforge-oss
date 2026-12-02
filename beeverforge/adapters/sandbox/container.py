@@ -42,18 +42,26 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
-from beeverforge import gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters.sandbox.base import (
+    DaemonTimedOut,
     OutputBuffer,
     SandboxAdapter,
     Workspace,
     run_and_stream,
 )
+from beeverforge.adapters.sandbox.host_push import (
+    keep_the_remote_tip,
+    push_from_the_hosts_own_repository,
+)
 from beeverforge.adapters.sandbox.pull import PullCredential
+from beeverforge.adapters.sandbox.stopping import Stop, adopted, own_group
 from beeverforge.observability import logs
 
 log = logging.getLogger("beeverforge.sandbox.container")
@@ -61,6 +69,9 @@ log = logging.getLogger("beeverforge.sandbox.container")
 _AUTH_ENV_VARS = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
 _GATE_SECRET = "BEEVERFORGE_GATE_SECRET"
 _WORKDIR = "/workspace"
+#: The mode of a workspace made under `BEEVERFORGE_WORK_DIR`: the owner and the work dir's group or
+#: ACL principals in (an ACL's mask is the group bits), "other" kept out (#519).
+_SHARED_WORKSPACE_MODE = 0o770
 
 #: Where the framework's harness toolbox is mounted inside the box (ADR-0037 D2).
 #:
@@ -105,9 +116,94 @@ def _container_name(project: str | None, safe_branch: str) -> str:
     return "-".join(parts)
 
 
-def _host(cmd: list[str], timeout: int = 120, env: dict[str, str] | None = None) -> tuple[int, str]:
+#: How long a host command may take before `_host` gives up on it (`subprocess.TimeoutExpired`).
+_HOST_TIMEOUT = 120
+
+
+def _host(cmd: list[str], timeout: int = _HOST_TIMEOUT,
+          env: dict[str, str] | None = None) -> tuple[int, str]:
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
+
+
+def _from_the_forge(cmd: list[str], remote_url: str | None) -> tuple[int, str]:
+    """Run a host git `cmd` that reaches `remote_url`. When the URL carries the platform's own
+    credential, every configured credential helper is cleared for it (#744); otherwise it runs as
+    every other host command does. `env` is passed only when there is one: a call with none keeps
+    `_host`'s two-argument shape, which the suite's `_host` doubles (`def host(cmd, timeout=120)`)
+    are written against."""
+    env = gitcredential.forge_env(remote_url)
+    return _host(cmd) if env is None else _host(cmd, env=env)
+
+
+def _must(args: list[str], what: str, served: Sequence[str] = (),
+          remote_url: str | None = None) -> None:
+    """Run a git step of the workspace, or raise saying which failed. `served` is the option that
+    made a local repository's owner serve it (`gitowner`), empty when nobody did; `remote_url` is
+    the forge URL the step reaches, None when it reaches none."""
+    rc, out = _from_the_forge(args, remote_url)
+    if rc != 0:
+        raise _unread(out, served, f"{what} failed ({rc})")
+
+
+def _unread(out: str, served: Sequence[str], what: str, said: str = "") -> RuntimeError:
+    """The failure of a read. Served by the owner, git's own words lead, uncut, and what was being
+    done follows, or leads where git left no words; otherwise `said`, or `what` and the first of
+    git's words."""
+    words = _redact(out).strip()
+    if served and not words:
+        return gitowner.Refused(what, "git said nothing more")
+    if served:
+        return gitowner.Refused(words, detail=what)
+    return RuntimeError(said or f"{what}: {words[:300]}")
+
+
+def _served_by_its_owner(remote_url: str | None,
+                         repo_path: Path) -> AbstractContextManager[list[str]]:
+    """`gitowner.upload_pack` for a fetch from the forge, or from the clone's `origin`: that is a
+    name, and the directory it names is `repo_path`."""
+    return gitowner.upload_pack(remote_url or repo_path)
+
+
+def _quietly(served: Sequence[str]) -> list[str]:
+    """The clone's `served` option, and no progress line before what git says of a failure."""
+    return ["--quiet", *served] if served else []
+
+
+#: The wait before the one retry of a `docker rm -f` the daemon did not finish within
+#: `_HOST_TIMEOUT` (#608). Measured on a deployment: the daemon was slow to remove a box whose
+#: processes the OOM killer had just killed, and finished on its own minutes later. One short
+#: retry covers a daemon that was busy for a moment; a longer one would only hold the job while a
+#: person could already be told the one command that frees it.
+REMOVE_RETRY_WAIT = 10.0
+
+
+def remove_the_box(cname: str, *, sleep: Callable[[float], None],
+                   at_start: bool) -> tuple[int, str]:
+    """`docker rm -f <cname>`, tried again once after `REMOVE_RETRY_WAIT` when the daemon does not
+    finish it within the bound, and refused with one sentence (`DaemonTimedOut`) when it does not
+    finish the second time either.
+
+    `sleep` is the clock the wait is read from, so a test waits on none. `at_start` says which
+    removal this is: the leftover of an interrupted attempt, which keeps this job from starting,
+    or the job's own box after its run, which keeps nothing from finishing but is left on the
+    host. Either way the remedy is the same command, by name."""
+    argv = ["docker", "rm", "-f", cname]
+    try:
+        return _host(argv)
+    except subprocess.TimeoutExpired:
+        log.warning("the Docker daemon did not remove the box %s within %d s; trying once more in "
+                    "%g s", cname, _HOST_TIMEOUT, REMOVE_RETRY_WAIT)
+    sleep(REMOVE_RETRY_WAIT)
+    try:
+        return _host(argv)
+    except subprocess.TimeoutExpired:
+        then = ("so this job could not start; run `docker rm -f {name}`, then resume" if at_start
+                else "after its run, so it is still on the host; run `docker rm -f {name}` to "
+                     "remove it")
+        raise DaemonTimedOut(
+            f"the Docker daemon did not remove the {'leftover ' * at_start}box {cname!r} within "
+            f"{_HOST_TIMEOUT} s, twice, {then.format(name=cname)}.", name=cname) from None
 
 
 #: The link-local address a cloud machine's instance metadata — and the tokens of the identity its
@@ -225,15 +321,12 @@ def _materialize_workspace(*, repo_path: Path, host_clone: Path, base_branch: st
     directory. Found by running `beeverforge box prove` inside the compose worker.
 
     Module-level, docker-free, so the branch topology is testable against real git repos."""
-    def _must(args: list[str], what: str) -> None:
-        rc, out = _host(args)
-        if rc != 0:
-            raise RuntimeError(f"{what} failed ({rc}): {_redact(out).strip()[:300]}")
-
     # A clone has its own refs, so a branch a person has out in a working tree of `repo_path` does
     # not stop it: unlike the worktree box, this one never raises `BranchHeldElsewhere` (#623).
-    _must(gitpin.argv(["clone", "--no-local", "--", str(repo_path), str(host_clone)]),
-          f"cloning {repo_path} into the box's workspace")
+    with gitowner.upload_pack(repo_path) as served:
+        _must(gitpin.argv(["clone", "--no-local", *_quietly(served), "--", str(repo_path),
+                           str(host_clone)]),
+              f"cloning {repo_path} into the box's workspace", served)
     if checkout_existing:
         # FETCH THE PR BRANCH FROM THE FORGE, NOT FROM THE CACHE. This clone's `origin` is the
         # worker's cache DIRECTORY (cloned by path above), which only ever holds the base branch its
@@ -253,9 +346,10 @@ def _materialize_workspace(*, repo_path: Path, host_clone: Path, base_branch: st
         source = remote_url or "origin"
         # A failed fetch here would leave the clone on the BASE branch, so a CI repair would run
         # against code that does not contain the change it is repairing — hence `_must`.
-        _must(gitpin.argv(["-C", str(host_clone), "fetch", "--", source,
-                           f"+{branch}:refs/remotes/origin/{branch}"]),
-              f"fetching the existing branch {branch!r}")
+        with _served_by_its_owner(remote_url, repo_path) as served:
+            _must(gitpin.argv(["-C", str(host_clone), "fetch", *served, "--", source,
+                               f"+{branch}:refs/remotes/origin/{branch}"]),
+                  f"fetching the existing branch {branch!r}", served, remote_url=remote_url)
         _must(["git", "-C", str(host_clone), "checkout", "-B", branch, f"origin/{branch}"],
               f"checking out {branch!r}")
         # A REOPENED PULL REQUEST IS MEASURED FROM WHERE IT LEFT THE BASE, as the worktree box
@@ -281,6 +375,17 @@ def _materialize_workspace(*, repo_path: Path, host_clone: Path, base_branch: st
     # is measured from never depends on which refs its clone happens to carry.
     rc, out = _host(["git", "-C", str(host_clone), "rev-parse", "HEAD"])
     return out.strip() if rc == 0 else None
+
+
+def _lease_of(host_clone: Path, branch: str, checkout_existing: bool) -> str:
+    """What this box's first push may replace (`Workspace.lease`, #11): the branch's tip as
+    `_materialize_workspace` fetched it on a resume or a repair, and nothing — the branch must not
+    be on the remote — on a fresh start. The clone is never the remote, so there is always one."""
+    if not checkout_existing:
+        return ""
+    from beeverforge.adapters.sandbox.worktree import _tip
+
+    return _tip(host_clone, f"refs/remotes/origin/{branch}")
 
 
 def _the_base(host_clone: Path, base_branch: str, remote_url: str | None, repo_path: Path) -> str:
@@ -320,13 +425,15 @@ def _read_the_forges_base(host_clone: Path, base_branch: str, remote_url: str) -
     costs nothing the job could have kept, and it refuses before an agent has spent anything."""
     from beeverforge.adapters.sandbox.worktree import _remote_has_no_such_branch, no_such_base
 
-    rc, out = _host(gitpin.argv(["-C", str(host_clone), "fetch", "--", remote_url,
-                                 f"refs/heads/{base_branch}"]))
+    with gitowner.upload_pack(remote_url) as served:
+        rc, out = _from_the_forge(gitpin.argv(["-C", str(host_clone), "fetch", *served, "--",
+                                               remote_url, f"refs/heads/{base_branch}"]),
+                                  remote_url)
     if rc != 0:
         if _remote_has_no_such_branch(out):
             raise RuntimeError(no_such_base(base_branch, "the forge"))
-        raise RuntimeError(f"could not read {base_branch!r} from the forge, the base this job "
-                           f"starts from and is measured against: {_redact(out).strip()[:300]}")
+        raise _unread(out, served, f"could not read {base_branch!r} from the forge, the base this "
+                                   "job starts from and is measured against")
 
 
 #: Said after a refused `docker run` whose daemon had no init to give the box (#532): Docker ships
@@ -336,6 +443,14 @@ _NO_INIT_BINARY = (" — the box is started with `--init` (#532), and this daemo
 
 
 class ContainerSandbox(SandboxAdapter):
+    #: WHETHER A STOP ENDS EVERY PROCESS THE JOB STARTED (#259, review of #504): it does not here.
+    #: The stop kills the `docker exec` client on the host; the process inside the container is the
+    #: daemon's, and ends only at `cleanup()`'s `docker rm -f`, after a timed-out attempt's keep.
+    #: So nothing the worker can read proves a git in the container has ended, and the keep leaves
+    #: an `index.lock` it finds there and says so (`JobRunner._clear_the_lock_a_killed_git_left`).
+    #: Read through `getattr`, as `kept_after_cleanup` is: a box that does not say is not trusted.
+    stop_ends_its_processes = False
+
     def __init__(
         self,
         *,
@@ -410,6 +525,14 @@ class ContainerSandbox(SandboxAdapter):
         #: What the command currently running has written — the buffer `tail()` reads (C-39). One
         #: per box for the same reason as the handle above: one job at a time.
         self._output = OutputBuffer()
+        #: A job's stop (#44), set by `JobRunner.hears` on a job's box only; see `run`.
+        self.stop: Stop | None = None
+        #: The clock the wait before a `docker rm -f` retry is read from (`remove_the_box`), so a
+        #: test hands the box its own and waits on none.
+        self.sleep: Callable[[float], None] = time.sleep
+        #: The clone `_start` made for a box that is not up yet, which `prepare` removes when the
+        #: start times out: `_start` records the handle only once the box is up.
+        self._starting: Path | None = None
 
 
     def guidelines_path(self, host_dir: Path) -> str | None:
@@ -520,8 +643,15 @@ class ContainerSandbox(SandboxAdapter):
             # is and the sweep over the package holds every other read to the declared store.
             if value := look(f"{ENV}:{var}").value or found.value:
                 seen[var] = value
+        # A PRODUCT'S BEEVERFORGE KNOWLEDGE TOKEN NEVER CROSSES (ADR-0052 D15), whatever `box.env`
+        # names: the framework searches the service before the role runs, so nothing in a box
+        # needs one, and a box of one product holding another's could read that product as its
+        # role — the worktree box withholds the same names (`worktree._scrubbed_env`)
+        from beeverforge.adapters.knowledge_source.service import withheld_from
+
+        withheld = withheld_from(self.extra_env, declared=self.extra_env)
         for var in self.extra_env:
-            if var not in seen and (value := lookup(var).value):
+            if var not in seen and var not in withheld and (value := lookup(var).value):
                 seen[var] = value
         return seen
 
@@ -539,6 +669,36 @@ class ContainerSandbox(SandboxAdapter):
     def prepare(
         self, *, repo_path: Path, base_branch: str, branch: str, checkout_existing: bool = False,
         remote_url: str | None = None,
+    ) -> Workspace:
+        """`_start`, with every host command of the start that does not finish within its bound
+        refused in one sentence (`DaemonTimedOut`) rather than raised as `TimeoutExpired` (#608).
+
+        THE WHOLE START, NOT ONLY THE REMOVAL: the probe, the pull, the clone's git, `docker run`
+        and the `docker exec` after it all go through `_host`, and a daemon slow enough to miss
+        one bound is slow for the next. The leftover's removal is the one step retried
+        (`remove_the_box`), because it is the one measured to finish on its own a moment later."""
+        safe = branch.replace("/", "-")
+        cname = _container_name(self.project, safe)
+        self._starting = None
+        try:
+            return self._start(repo_path=repo_path, base_branch=base_branch, branch=branch,
+                               checkout_existing=checkout_existing, remote_url=remote_url)
+        except (subprocess.TimeoutExpired, DaemonTimedOut) as exc:
+            if self._starting is not None:
+                shutil.rmtree(self._starting, ignore_errors=True)
+            if isinstance(exc, DaemonTimedOut):
+                raise
+            step = " ".join(exc.cmd[:2]) if exc.cmd[0] == "docker" else str(exc.cmd[0])
+            raise DaemonTimedOut(
+                f"the box {cname!r} could not be started: `{step}` did not finish within "
+                f"{exc.timeout:g} s, so no work began; check that the Docker daemon answers "
+                "(`docker info`), then resume.", name=cname) from None
+        finally:
+            self._starting = None
+
+    def _start(
+        self, *, repo_path: Path, base_branch: str, branch: str, checkout_existing: bool,
+        remote_url: str | None,
     ) -> Workspace:
         """See `_materialize_workspace` for the git steps — factored out so the branch topology
         is testable without a docker daemon."""
@@ -560,6 +720,20 @@ class ContainerSandbox(SandboxAdapter):
         if work_dir:
             Path(work_dir).mkdir(parents=True, exist_ok=True)
         host_clone = Path(tempfile.mkdtemp(prefix=f"beeverforge-{safe}-", dir=work_dir or None))
+        self._starting = host_clone
+        if work_dir:
+            # THE BOX MAY NOT BE THE CORE'S UID (#519). `mkdtemp` makes 0700, and a shared work dir
+            # is how a deployment lets a daemon that runs as ANOTHER uid in — a rootless daemon,
+            # measured: `docker run` exited 126, `chdir to cwd ("/workspace") ... permission
+            # denied`. Its default ACL is inherited, but a new directory's ACL mask is its mode's
+            # group bits, `---` for 0700, so the entry reads `#effective:---`. 0770 opens the mask
+            # and the group, never "other". `chmod`, not a mode handed to a mkdir, because the
+            # umask does not touch it. What this covers is a work dir shared through a DEFAULT
+            # ACL. The setgid bit a group-shared work dir hands down is kept (dropping it gives
+            # every directory the clone makes the core's own group), but that case also needs the
+            # core to run with umask 0002/0007: under 0022 the clone's subdirectories are 0755
+            # and the box's `git commit` is still refused.
+            os.chmod(host_clone, _SHARED_WORKSPACE_MODE | (host_clone.stat().st_mode & 0o2000))
         base_commit = _materialize_workspace(repo_path=repo_path, host_clone=host_clone,
                                              base_branch=base_branch, branch=branch,
                                              checkout_existing=checkout_existing,
@@ -585,7 +759,7 @@ class ContainerSandbox(SandboxAdapter):
         if probe_rc == 0:
             logs.announce(log, f"BEEVERFORGE: removing the leftover box {cname!r} from an "
                                f"interrupted attempt before starting fresh", logging.WARNING)
-            rm_rc, rm_out = _host(["docker", "rm", "-f", cname])
+            rm_rc, rm_out = remove_the_box(cname, sleep=self.sleep, at_start=True)
             if rm_rc != 0:
                 # An unremovable corpse still refuses below with the daemon's own words — this
                 # only adds WHY to the trail instead of letting the collision masquerade as new.
@@ -633,8 +807,17 @@ class ContainerSandbox(SandboxAdapter):
             raise RuntimeError(
                 f"could not start the box {cname!r} (docker run exited {rc}): {out.strip()[:300]}"
                 + _NO_INIT_BINARY * any(w in out for w in ("init binary", "catatonit")))
-        _host(["docker", "exec", cname, "git", "config", "--global",
-               "--add", "safe.directory", _WORKDIR])
+        # THE WRITE IS CHECKED (#172). A client image whose HOME cannot hold a global config (a
+        # `HOME=/nonexistent` user, measured 2026-10-20) fails this write, and every later git call
+        # in the box is then refused with "detected dubious ownership", exit 128 — which used to
+        # read as "nothing to commit" further down. Refuse here, by name, with no box left behind.
+        rc, out = _host(["docker", "exec", cname, "git", "config", "--global",
+                         "--add", "safe.directory", _WORKDIR])
+        if rc != 0:
+            refusal = self._safe_directory_refusal(cname, rc, out)
+            _host(["docker", "rm", "-f", cname])
+            shutil.rmtree(host_clone, ignore_errors=True)
+            raise RuntimeError(refusal)
 
         self._container, self._host_clone = cname, host_clone
         # A NEW container is a new HOME: the image may differ from the last job's (ADR-0037 D4
@@ -644,7 +827,38 @@ class ContainerSandbox(SandboxAdapter):
         # `path` is the IN-CONTAINER mount point; `host_path` is the same checkout as the
         # orchestrator sees it (the bind-mounted clone) — what host-side readers must use.
         return Workspace(path=Path(_WORKDIR), host_path=host_clone,
-                         branch=branch, base_branch=base_branch, base_commit=base_commit)
+                         branch=branch, base_branch=base_branch, base_commit=base_commit,
+                         lease=_lease_of(host_clone, branch, checkout_existing))
+
+    #: What git says when the global config it was asked to write cannot be written - the only
+    #: answers that make HOME the cause. Anything else (no git in the image, a box that stopped)
+    #: is named for what it is: a confident wrong remedy is worse than none (ADR-0020).
+    _HOME_WRITE_FAILURES = ("could not lock config file", "$HOME not set")
+
+    def _safe_directory_refusal(self, cname: str, rc: int, out: str) -> str:
+        """The one sentence a failed `safe.directory` write refuses with, naming its real cause."""
+        words = " ".join((out or "").split())[:200] or "no output"
+        what = (f"the box image {self.image!r} could not mark {_WORKDIR} as a safe git directory "
+                f"(`git config --global` exited {rc}: {words})")
+        if "is not running" in (out or ""):
+            return (f"{what} because the box stopped right after it started, so no command can "
+                    "run in it; run the image by hand with `docker run --entrypoint sleep "
+                    f"{self.image} infinity` to see why it exits.")
+        if rc in (126, 127):
+            return (f"{what} because the box could not run git, so every git call in the box "
+                    "would fail; make sure the image has git on PATH.")
+        if not any(w in (out or "") for w in self._HOME_WRITE_FAILURES):
+            return (f"{what}, so every git call in the box would be refused; make "
+                    f"`git config --global --add safe.directory {_WORKDIR}` succeed in the image.")
+        home_rc, home_out = _host(
+            ["docker", "exec", cname, "sh", "-c", 'printf "OFHOME:%s\\n" "$HOME"'])
+        home = next((ln[len("OFHOME:"):].strip() for ln in (home_out or "").splitlines()
+                     if ln.startswith("OFHOME:")), "") if home_rc == 0 else ""
+        return (f"{what} because "
+                + (f"its HOME {home!r}" if home else "an unreadable HOME")
+                + " cannot hold a global git config, so every git call in the box would be "
+                "refused; give the image a writable HOME (set `HOME` to a writable directory in "
+                "its Dockerfile, or run it as a user whose home directory exists).")
 
     def harness_path(self, name: str) -> str:
         """An absolute path into the mounted toolbox — never a bare name.
@@ -806,8 +1020,14 @@ class ContainerSandbox(SandboxAdapter):
         passing = self._passthrough()
         for var in passing:
             env_flags += ["-e", var]
-        return run_and_stream(
-            subprocess.Popen(
+        # A JOB'S `docker exec` CLIENT IN A GROUP OF ITS OWN (#44), as on the worktree box: a
+        # person's stop kills the client at once, and `cleanup`'s `docker rm -f` — which `run()`'s
+        # `finally` reaches as soon as the pass returns — takes the process inside the container.
+        # So this box needs neither the worktree box's mark nor its `TMPDIR` (review of #453):
+        # `docker rm -f` ends every process in the container, a `setsid`'d one included, and the
+        # container's `/tmp` goes with it.
+        stop = self.stop
+        proc = subprocess.Popen(
                 # `sh -c`, NEVER `sh -lc`. A login shell sources the CLIENT IMAGE's /etc/profile
                 # and /etc/profile.d/* before the command — arbitrary third-party code running
                 # ahead of everything the platform issues, with the harness token already in the
@@ -825,9 +1045,12 @@ class ContainerSandbox(SandboxAdapter):
                  "sh", "-c", command],
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 text=True, errors="replace", bufsize=1, env=self._client_env(passing),
-            ),
-            command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+                **own_group(stop),
         )
+        with adopted(stop, proc):
+            return run_and_stream(
+                proc, command=command, timeout=timeout, buffer=self._output, on_output=on_output,
+            )
 
     def tail(self) -> list[str] | None:
         """Never None: `docker exec` is a local subprocess and the daemon relays the container
@@ -857,20 +1080,113 @@ class ContainerSandbox(SandboxAdapter):
         # commits live in the host-side ephemeral clone; push from the HOST (never the
         # container). Prefer the authenticated bot remote; else the repo's origin URL.
         assert self._host_clone and self._repo_path, "prepare() must be called first"
-        target = remote_url
-        if not target:
-            rc, url = _host(["git", "-C", str(self._repo_path), "remote", "get-url", "origin"])
-            if rc != 0:
-                raise RuntimeError(f"could not resolve origin remote: {url}")
-            target = url.strip()
-        # --force: the bot's dedicated beeverforge/<id> branch, unique per job, serial execution
-        # — a retry after a partial failure must overwrite, not dead-lock on non-ff.
-        rc, out = _host(
-            gitpin.argv(["-C", str(self._host_clone), "push", "--force", "--", target,
-                         workspace.branch])
-        )
+        target, ambient_env = self._push_door(remote_url)
+        # FORCED, BUT ONLY OVER WHAT THIS WORKSPACE SAW (#11) — the worktree box's
+        # `publish_branch` says why. This clone is a fresh one per job, so its lease is the only
+        # memory of the remote's tip it has.
+        #
+        # NEVER FROM THE HOST CLONE'S OWN GIT DIRECTORY (#386): the box sees that clone as
+        # /workspace, `.git/config` included, and a push run there reads what the job wrote —
+        # `insteadOf` sends the push elsewhere, `core.sshCommand` runs on the host. The push goes
+        # from a repository the host makes for it, outside the mount (`host_push`).
+        #
+        # THE CLONE'S `.git` MUST BE THE DIRECTORY THE MATERIALISER MADE: the box can replace it
+        # with a symlink or a `gitdir:` file naming another repository on the host. The ambient
+        # door keeps the worker's own git configuration, which no mount puts in the box's reach.
+        #
+        # AND THE BOX IS FROZEN WHILE THE HOST READS IT (review of #403): the container, and
+        # anything the job left running in it, lives until `cleanup()`, which comes after this,
+        # so a process the job started could plant a link under `objects` after the walk. From
+        # `docker pause` until the push's git calls are done, nothing in the box runs. The host
+        # reads the clone through its own filesystem, which a paused container does not hold, and
+        # nothing here needs the box running (no `docker exec`). No freeze, no push.
+        with self._frozen(workspace.branch) as git_dir:
+            pushed = push_from_the_hosts_own_repository(
+                git_dir=git_dir, branch=workspace.branch, target=target, run=_host,
+                redact=_redact, ambient_env=ambient_env, lease=workspace.lease)
+        if workspace.lease is not None:
+            workspace.lease = pushed
+
+    def keep_remote_tip(self, *, workspace: Workspace, remote_url: str | None = None) -> str:
+        """The remote's tip of the branch, kept on a branch of its own before a push replaces it
+        (`host_push.keep_the_remote_tip`, #11) — from the host's own repository, borrowing the
+        clone's objects with the box frozen, as the push does."""
+        assert self._host_clone and self._repo_path, "prepare() must be called first"
+        target, ambient_env = self._push_door(remote_url)
+        with self._frozen(workspace.branch) as git_dir:
+            kept, workspace.lease = keep_the_remote_tip(
+                git_dir=git_dir, branch=workspace.branch, target=target, run=_host,
+                redact=_redact, ambient_env=ambient_env)
+        return kept
+
+    def _push_door(self, remote_url: str | None) -> tuple[str, dict[str, str] | None]:
+        """Where this box pushes and the door's environment: the forge's authenticated URL with
+        none of its own, else the repository's origin in the worker's own environment (no mount
+        puts the worker's HOME in this box's reach). One answer for the push and the keep (#11)."""
+        if remote_url:
+            return remote_url, None
+        rc, url = _host(["git", "-C", str(self._repo_path), "remote", "get-url", "origin"])
         if rc != 0:
-            raise RuntimeError(f"push failed: {_redact(out)}")
+            raise RuntimeError(f"could not resolve origin remote: {url}")
+        return url.strip(), dict(os.environ)
+
+    @contextmanager
+    def _frozen(self, branch: str) -> Iterator[Path]:
+        """The clone's git directory, with the box paused (`docker pause`) until the caller's git
+        calls are done, and refused when it is no longer the directory the materialiser made. The
+        publish comment says why; `keep_remote_tip` reads the same objects, so it is frozen too."""
+        if not self._container:
+            raise RuntimeError(
+                f"push failed: the box for {branch!r} has no container to freeze while "
+                "the host reads the job's commits — prepare the box again (run the job again)")
+        try:
+            rc, out = _host(["docker", "pause", self._container])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            rc, out = -1, str(exc)
+        if rc != 0:
+            raise RuntimeError(
+                f"push failed: could not freeze the box {self._container} before reading the "
+                f"job's commits (docker pause exited {rc}): {out.strip()[:300]} — a process the "
+                "job left running could change the repository while the host reads it, so "
+                "nothing was pushed; check that the container is still running (`docker ps`), "
+                "then run the job again")
+        try:
+            git_dir = self._host_clone / ".git"
+            if git_dir.is_symlink() or not git_dir.is_dir():
+                raise RuntimeError(
+                    f"push failed: {git_dir} is no longer the git directory the box was given "
+                    "(the job replaced it with a link or a file) — the job's commits cannot be "
+                    "read from it; run the job again")
+            yield git_dir
+        finally:
+            self._thaw()
+
+    def _thaw(self) -> None:
+        """`docker unpause`, after the push. A failure is said and not raised: the branch is
+        pushed, or the push's own failure is already on its way out. `cleanup()`'s `docker rm -f`
+        removes the container paused or not; a box left paused is frozen until then, and a later
+        `docker exec` in it fails saying it is paused (`docker unpause <name>` frees it)."""
+        try:
+            rc, out = _host(["docker", "unpause", self._container])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            rc, out = -1, str(exc)
+        if rc != 0:
+            log.warning("could not unfreeze the box %s after the push (docker unpause exited %s):"
+                        " %s — it stays frozen until cleanup removes it; until then a command run "
+                        "in it fails, and `docker unpause %s` frees it", self._container, rc,
+                        (out or "").strip()[:200], self._container)
+
+    def kept_after_cleanup(self, *, workspace: Workspace) -> Path | None:
+        """Nothing (#11): the commits live in the host clone `prepare` made for this job, and
+        `cleanup` deletes it with the container, so a branch that was never pushed is gone."""
+        return None
+
+    def credentials_in_reach(self, *, named: tuple[str, ...] = ()) -> dict[str, str]:
+        """`{name: value}` of every variable a command this box runs can read that may hold a
+        credential (#11): exactly what crosses into it (`_passthrough`) — the harness's own model
+        credential and the project's `box.env`. Nothing else of the worker's environment reaches
+        the box, so `named` (the project's `token_env` names) adds nothing here."""
+        return self._passthrough()
 
     def rebase_onto_base(
         self, *, workspace: Workspace, base: str, remote_url: str | None = None
@@ -885,9 +1201,13 @@ class ContainerSandbox(SandboxAdapter):
             if rc != 0:
                 raise RuntimeError(f"could not resolve origin remote: {url}")
             target = url.strip()
-        rc, out = _host(gitpin.argv(["-C", hc, "fetch", "--", target, base]))
+        with gitowner.upload_pack(target) as served:
+            # the forge's URL when one was given; the person's `origin` keeps their config
+            rc, out = _from_the_forge(gitpin.argv(["-C", hc, "fetch", *served, "--", target, base]),
+                                      remote_url)
         if rc != 0:
-            raise RuntimeError(f"fetch failed: {_redact(out)}")
+            raise _unread(out, served, f"fetching {base!r} to rebase onto it failed ({rc})",
+                          f"fetch failed: {_redact(out)}")
         rc, _ = _host(["git", "-C", hc, "merge-base", "--is-ancestor", "FETCH_HEAD", "HEAD"])
         if rc == 0:
             return "up_to_date"
@@ -898,8 +1218,14 @@ class ContainerSandbox(SandboxAdapter):
         return "rebased"
 
     def cleanup(self, *, workspace: Workspace) -> None:
-        if self._container:
-            _host(["docker", "rm", "-f", self._container])
-        if self._host_clone and self._host_clone.exists():
-            shutil.rmtree(self._host_clone, ignore_errors=True)
-        self._container, self._host_clone = None, None
+        """Remove the box and its clone. RAISES `DaemonTimedOut` when the daemon did not remove the
+        container, twice (#608), and only after the clone and the handles are gone too: the
+        caller reports the box left on the host, and nothing else of this job is kept for it."""
+        name, self._container = self._container, None
+        try:
+            if name:
+                remove_the_box(name, sleep=self.sleep, at_start=False)
+        finally:
+            if self._host_clone and self._host_clone.exists():
+                shutil.rmtree(self._host_clone, ignore_errors=True)
+            self._host_clone = None

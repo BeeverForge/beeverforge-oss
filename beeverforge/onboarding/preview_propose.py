@@ -51,7 +51,7 @@ from beeverforge.onboarding.preview_infer import (
     infer_preview,
     weakest,
 )
-from beeverforge.util import yaml_io
+from beeverforge.util import utf8, yaml_io
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.onboarding.preview_propose")
@@ -949,6 +949,45 @@ class _Written(BaseModel):
     merged: Merged | None = None
     paths: list[str] = Field(default_factory=list)
     base: str = "main"
+    #: the folder the drafted files were written under — the one the repository uses (#265)
+    folder: str = namespace.DIR
+
+
+#: Our folder's name where a drafted path or a sentence spells it — not `~/.beeverforge/`, the
+#: operator's own directory, and not a longer name that merely ends in it.
+_OUR_FOLDER = re.compile(r"(?<![\w~/.-])" + re.escape(namespace.DIR) + r"/")
+
+
+def in_folder(text: str, folder: str) -> str:
+    """`text` with every drafted path under `.beeverforge/` moved under `folder` — the folder
+    the repository being written into uses (`namespace.dir_in`). The draft is composed under the
+    current name; a repository that keeps `.openfactory/` is written there, its `compose:` value
+    names it there, and the pull request says so (#265)."""
+    if folder == namespace.DIR:
+        return text
+    return _OUR_FOLDER.sub(lambda _m: f"{folder}/", text)
+
+
+def relocated(out: Draft, folder: str) -> Draft:
+    """The same draft, every path and every sentence in it under `folder` (`in_folder`)."""
+    if folder == namespace.DIR:
+        return out
+    return Draft.model_validate_json(in_folder(out.model_dump_json(), folder))
+
+
+def _manifest_text(checkout: Path, manifest: Path, *, repo: str, name: str) -> str | Outcome:
+    """The manifest the `preview:` block goes into, as text — or the refusal: there is none, or
+    its bytes are not UTF-8 text, named with the byte and the remedy. Nothing is written either
+    way."""
+    if not manifest.is_file():
+        return Outcome(repo=repo, detail=(
+            f"`{repo}` declares no manifest on its base branch, and the `preview:` block goes "
+            f"into it — `beeverforge onboard {name} --yes` proposes the manifest; propose "
+            f"the preview once that is merged. Nothing was written."))
+    text, unread = utf8.decode(manifest.read_bytes(), manifest.relative_to(checkout).as_posix())
+    if text is None:
+        return Outcome(repo=repo, detail=unread + " Nothing was written.")
+    return text
 
 
 def _draft_into(checkout: Path, project, *, repo: str, accept: bool,
@@ -962,14 +1001,12 @@ def _draft_into(checkout: Path, project, *, repo: str, accept: bool,
         manifest = namespace.resolve(checkout, manifest_rel, project=project.name)
     except namespace.RetiredNamespace as exc:
         return Outcome(repo=repo, detail=str(exc))
-    if not manifest.is_file():
-        return Outcome(repo=repo, detail=(
-            f"`{repo}` declares no manifest on its base branch, and the `preview:` block goes "
-            f"into it — `beeverforge onboard {project.name} --yes` proposes the manifest; propose "
-            f"the preview once that is merged. Nothing was written."))
-    text = manifest.read_text(encoding="utf-8")
+    text = _manifest_text(checkout, manifest, repo=repo, name=project.name)
+    if isinstance(text, Outcome):
+        return text
     proposal = infer_preview(checkout, name=_short(repo) or project.name)
-    out = draft(proposal, accept=accept, answers=answers)
+    folder = namespace.dir_in(checkout)
+    out = relocated(draft(proposal, accept=accept, answers=answers), folder)
     if out.refusal:
         return Outcome(repo=repo, detail=out.refusal + " Nothing was written.",
                        questions=proposal.questions)
@@ -1007,7 +1044,7 @@ def _draft_into(checkout: Path, project, *, repo: str, accept: bool,
         manifest.write_text(merged.text, encoding="utf-8")
         paths.insert(0, str(manifest.relative_to(checkout)))
     return _Written(proposal=proposal, out=out, merged=merged, paths=paths,
-                    base=_base_branch(text))
+                    base=_base_branch(text), folder=folder)
 
 
 def _base_branch(manifest_text: str) -> str:
@@ -1054,8 +1091,10 @@ def _propose_local(project, *, repo: str, accept: bool, answers: dict[str, Any] 
         return written
     proof = prove(project, written.out.files, written.out.block or {}) if prove and \
         written.out.block else ""
-    body = pr_body(written.proposal, written.out, project=project.name, repo=repo, proof=proof,
-                   comments_kept=written.merged is None or written.merged.comments_kept)
+    body = in_folder(pr_body(written.proposal, written.out, project=project.name, repo=repo,
+                             proof=proof, comments_kept=(written.merged is None
+                                                         or written.merged.comments_kept)),
+                     written.folder)
     return Outcome(ok=True, repo=repo, wrote=written.paths, base=written.base, body=body,
                    questions=written.proposal.questions,
                    detail=(f"wrote {', '.join(f'`{p}`' for p in written.paths)} into {checkout} "
@@ -1116,9 +1155,10 @@ def _propose_hosted(project, *, repo: str, accept: bool, answers: dict[str, Any]
             return written
         proof = prove(project, written.out.files, written.out.block or {}) if prove and \
             written.out.block else ""
-        body = pr_body(written.proposal, written.out, project=project.name, repo=repo,
-                       proof=proof,
-                       comments_kept=written.merged is None or written.merged.comments_kept)
+        body = in_folder(pr_body(written.proposal, written.out, project=project.name, repo=repo,
+                                 proof=proof, comments_kept=(written.merged is None
+                                                             or written.merged.comments_kept)),
+                         written.folder)
         first, rest = written.paths[0], written.paths[1:]
         result = propose(
             checkout=checkout, manifest_path=first, repo=repo, clone_url=url, base=base,

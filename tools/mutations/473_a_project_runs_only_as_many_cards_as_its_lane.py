@@ -28,8 +28,8 @@ SCAN = "beeverforge/actions/catalog.py"
 MUTATIONS = [
     # 1. the poller's read goes through the lane
     ("TODAY'S DEFECT: scan_todo answers every admitted card", ACTIVITIES,
-     "    return await _within_the_projects_lane(inp.project, admitted)\n",
-     "    return admitted\n"),
+     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n",
+     "    pass\n"),
 
     # 2. whose jobs count
     ("every running job takes this project's lane", ACTIVITIES,

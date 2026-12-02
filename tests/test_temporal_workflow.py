@@ -362,10 +362,11 @@ async def test_human_path_holds_until_deadline_when_never_merged(env: WorkflowEn
     assert "not merged" in (result.note or "").lower()
 
 
-async def test_closed_pr_holds_immediately_not_at_deadline(env: WorkflowEnvironment):
+async def test_closed_pr_ends_the_job_immediately_not_at_deadline(env: WorkflowEnvironment):
     # ADR-0007: a human who CLOSES the PR without merging must free the floor AT ONCE. The
     # merge_deadline is the DEFAULT 14 days here — if the watch polled it out the test would
-    # hang; a prompt ON_HOLD proves the closed-PR early-exit, not a deadline timeout.
+    # hang; a prompt ending proves the closed-PR early-exit, not a deadline timeout. Since #766
+    # the close ENDS the job (skipped, a person's decision) instead of parking it for one.
     worker = Worker(
         env.client, task_queue=TQ, workflows=[JobWorkflow],
         activities=[mock_run_job, mock_status_closed, mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
@@ -374,7 +375,7 @@ async def test_closed_pr_holds_immediately_not_at_deadline(env: WorkflowEnvironm
     async with worker:
         h = await _start(env.client, JobParams(project="p", issue="10", promote=False))
         result = await h.result()
-    assert result.state == JobState.ON_HOLD
+    assert result.state == JobState.SKIPPED
     assert "closed without merging" in (result.note or "").lower()
 
 
@@ -575,7 +576,7 @@ async def test_preflight_split_creates_children_and_frees_the_floor(env: Workflo
     async with worker:
         h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
         result = await h.result()
-    assert result.state == JobState.DONE
+    assert result.state == JobState.SPLIT
     assert "split into" in (result.note or "")
     assert len(_SPLIT_CALLS) == 1 and len(_SPLIT_CALLS[0].children) == 2
     assert ran == []  # the expensive path never launched

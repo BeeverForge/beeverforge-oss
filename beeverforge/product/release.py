@@ -53,12 +53,11 @@ def version_for(issue: str) -> str:
     return f"{_VERSION_PREFIX}-{str(issue).lstrip('#')}"
 
 
-def _job_id(project_name: str, issue: str) -> str:
-    return f"beeverforge-{project_name}-{str(issue).lstrip('#')}"
-
-
 async def _awaiting(client, project_name: str, issue: str) -> bool:
-    handle = client.get_workflow_handle(_job_id(project_name, issue))
+    from beeverforge.runtime.temporal.view import job_handle
+
+    # 0.7's job too, until 1.0 (`job_handle`)
+    handle = job_handle(client, project_name, str(issue).lstrip("#"))
     return bool(await handle.query("awaiting_approval"))
 
 
@@ -177,8 +176,9 @@ async def _client():
     other's any more; the refusal while a read is remembered as silent is why this stays apart.)
 
     KEPT ONLY WHILE IT IS STILL THE RIGHT ONE, by the pool's own two tests. `fingerprint()` is how
-    this tree says "the same engine, as the same caller", so a rotated key or a certificate
-    rewritten in place is approved with a new client, never the old credential. And the loop: the
+    this tree says "the same engine, as the same caller", so a key that appears or goes away, or a
+    certificate rewritten in place, is approved with a new client, never the old credential; a key
+    whose value rotates is handed to the client already held (#657). And the loop: the
     entry's lock belongs to the loop that made it, and the standing loop is replaced if it ever
     ends, so a new loop makes a new entry — around the same client since #681, because a client
     answers from any loop (temporalio 1.29 and later). A client per ROTATION, not per approval.
@@ -214,6 +214,12 @@ async def _client():
         if kept.client is None:
             kept.client = await connect()
         return kept.client
+
+
+async def client():
+    """The process's engine client, as the release path keeps it (`_client`) — the public seam a
+    reader outside this module asks the engine through (#482), so how it is kept stays here."""
+    return await _client()
 
 
 def release(project, issue: str, *, approver: str, comment: str = "") -> tuple[bool, str]:

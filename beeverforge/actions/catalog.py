@@ -27,11 +27,12 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from beeverforge import gitpin, namespace
+from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.actions.base import (
     CONFLICT,
     DENIED,
@@ -53,6 +54,10 @@ from beeverforge.actions.base import (
     refused,
 )
 from beeverforge.actions.base import step as _step
+
+if TYPE_CHECKING:
+    from beeverforge.adapters.board.base import BoardAdapter
+    from beeverforge.contracts.project import Project
 
 log = logging.getLogger("beeverforge.actions")
 
@@ -138,12 +143,13 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
         return bad
     try:
         await tv.act_job(client, found.name, issue, action=action, choice=choice)
-    except RuntimeError as exc:  # the engine answered: this job is not parked
-        return refused(
-            CONFLICT,
-            f"#{issue} is not parked waiting for anybody — there is nothing to {action}. "
-            f"({first_message(exc, limit=120)})",
-        )
+    except RuntimeError as exc:  # the engine answered: not parked, or not an answer it takes
+        # A SKIP NAMES WHAT ENDS THE JOB INSTEAD (#766): a job that runs, or waits at a merge gate,
+        # holds its lane all the same, and "nothing to skip" left the person with no way out
+        # named. Only for the engine's "not parked" — a park that asks a question is parked
+        instead = (await _what_ends_it_instead(client, found.name, issue)
+                   if action == "skip" and isinstance(exc, tv.NotParked) else "")
+        return _not_taken(issue, action, exc, instead=instead)
     except ValueError as exc:  # act_job's own guardrail: only resume/skip may be signalled
         return refused(FAILED, first_message(exc))
     except Exception as exc:  # noqa: BLE001
@@ -161,6 +167,97 @@ async def _signal_parked(*, project: str, issue: str, by: Actor, action: str,
     )
 
 
+def _not_taken(issue: str, action: str, exc: RuntimeError, *, instead: str = "") -> Outcome:
+    """The refusal for an answer the engine did not take: the job is not parked at all, or it IS
+    parked and this is not an answer its park takes (`view.NotThisParksAnswer`).
+
+    TWO CAUSES, TWO SENTENCES (#746). Both arrived as one, and a resume with a choice the question
+    does not offer read "not parked waiting for anybody" about a job waiting on this very person,
+    with the real cause cut off inside a parenthesis. The engine's sentence carries the cause and
+    the remedy both, so it is said whole. `instead` names what ends a job that is not parked
+    (#766, `_what_ends_it_instead`)."""
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.util.causes import first_message
+
+    if isinstance(exc, tv.NotThisParksAnswer):
+        return refused(CONFLICT,
+                       f"#{issue} is parked on a question, and {first_message(exc, limit=600)}.")
+    return refused(
+        CONFLICT,
+        f"#{issue} is not parked waiting for anybody — there is nothing to {action}. "
+        f"({first_message(exc, limit=120)}){instead}",
+    )
+
+
+async def _what_ends_it_instead(client, project: str, issue: str) -> str:
+    """The sentence naming the action that ends a job no `skip` can answer (#766) — `""` when the
+    engine cannot say. A gate's own verbs while it waits at one; `stop` while it runs."""
+    try:
+        from beeverforge.runtime.temporal import view as tv
+
+        waiting = await _what_it_is_waiting_on(tv.job_handle(client, project, issue))
+        if waiting:
+            what, how = waiting
+            return f" It is waiting on {what} — answer it with `{how}`."
+        if await _running(client, project, issue):
+            return " It is running and waits on nobody — `stop` ends it."
+    except Exception as exc:  # noqa: BLE001 — the refusal stands; only what to do instead is lost
+        log.info("could not ask what ends #%s instead (%s)", issue, str(exc)[:120])
+    return ""
+
+
+#: WHERE A CARD MAY BE WHILE ITS JOB ENDS IN THE ENGINE ALONE (#766): delivered, closed, off the
+#: tracker, or in the backlog — left there, since no ending moves it and the poller picks up none
+#: of them — or back in TO-DO, where the poller WOULD pick it up again as a new job, so it is moved
+#: to the backlog through the door once the job has ended (review of #834, `_where_the_card_goes`).
+#: Nowhere else: a card the table refuses in any other place is refused as before.
+_LEFT_AS_IT_IS = frozenset({"delivered", "closed", "removed", "backlog", "todo"})
+
+
+def _the_door_does_not_take(seen, event) -> bool:
+    """Whether the card was read and is somewhere `event` does not move it (#766).
+
+    THE DOOR JUDGES WHERE A CARD MAY GO; WHETHER A JOB MAY END IS THE ENGINE'S QUESTION. A job
+    whose pull request a person merged outside it sits under a delivered card, and every action
+    that ends a job refused it there — "is delivered — it cannot be skipped from there" — while
+    the job held its lane. So where the table refuses the event for the card's place, the action
+    ends the job in the engine alone and the card is left as it is (`_left_where_it_is`). A card
+    that could not be read is not this: it has no place (`state` None), which the table refuses
+    none of these events for, so it still goes through the door, which refuses it."""
+    from beeverforge.lifecycle.table import allowed
+
+    return (getattr(seen.state, "value", "") in _LEFT_AS_IT_IS
+            and allowed(seen.state, event, open_card=seen.open) is not None)
+
+
+async def _where_the_card_goes(proj, issue: str, seen, *, by: Actor, tracker, board) -> str:
+    """What becomes of the card of a job just ended in the engine alone, said (#766). A card in
+    TO-DO is taken out of the queue through the door, as a person rearranging the columns
+    (`reordered`), so the poller does not start it again; any other is left where it is."""
+    if getattr(seen.state, "value", "") != "todo":
+        return _left_where_it_is(seen, issue)
+    from beeverforge.lifecycle import CardEvent
+
+    moved = await _through_the_door(proj, issue, CardEvent.REORDERED, by=by,
+                                    why="its job was ended", tracker=tracker, board=board)
+    if moved.refused or moved.failed:
+        why = moved.refused or "; ".join(moved.failed)
+        return (f"Its card is still in TO-DO, where it would be picked up again as a new job "
+                f"({why}) — move it to the backlog.")
+    return "Its card was in TO-DO and is now in the backlog, so it is not picked up again."
+
+
+def _left_where_it_is(seen, issue: str) -> str:
+    """What an action that ended a job without the door says about the card it did not move."""
+    from beeverforge.lifecycle import State
+    from beeverforge.product.voice import card_where
+
+    if seen.state is State.REMOVED or not seen.open:
+        return f"#{issue} is not on the board, so nothing was moved on it."
+    where = card_where(seen.state.value if seen.state else "", language="en", column=seen.column)
+    return f"Its card is {where}, and was left there."
+
+
 async def _resume(*, project: str, issue: str, by: Actor, choice: str = "") -> Outcome:
     return await _signal_parked(project=project, issue=issue, by=by, action="resume", choice=choice)
 
@@ -170,12 +267,39 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     goes back to the backlog with one comment saying who decided, its requester is told where it
     is, its preview comes down and the role's snapshot is forgotten. The engine's half — the
     signal, refused when the job is not parked — runs inside the door, after it asked whether the
-    card may be skipped at all."""
+    card may be skipped at all.
+
+    A CARD THAT HAS LEFT THE BOARD HAS NO DOOR TO GO THROUGH, AND ITS JOB STILL HOLDS THE SLOT. A
+    park whose card was closed or removed by hand (or whose tracker changed) is the orphan this row
+    exists for: the door refuses to move a card that is not there, so the engine is signalled
+    without it and the answer says nothing was moved. Closed for any reason counts, "completed"
+    included. A card the door cannot read is not one that left — it goes through the door, which
+    refuses it.
+
+    NOR DOES A CARD THE DOOR WOULD NOT MOVE (#766): one still open in Done because its pull
+    request was merged outside the job, or dragged back to the backlog. The job is still parked and
+    still holds the lane, so it is ended the same way, and the answer says where the card was
+    left."""
+    import asyncio
+
     from beeverforge.lifecycle import CardEvent
+    from beeverforge.lifecycle.ports import Ports
 
     proj, tracker, board, bad = _board_pair(project)
     if bad:
         return bad
+    seen = await asyncio.to_thread(Ports(proj, tracker=tracker, board=board).seen, issue)
+    # GONE OR WHERE A SKIP DOES NOT MOVE IT: absent from the tracker, closed there for any reason
+    # ("completed", GitHub's default close, reads as DELIVERED, and a person closing a card by hand
+    # closes it that way), in Done, or back in the backlog — the table refuses `skipped` in every
+    # one of them, so this one test is #46's and #766's both
+    if _the_door_does_not_take(seen, CardEvent.SKIPPED):
+        ended = await _signal_parked(project=project, issue=issue, by=by, action="skip")
+        if not ended.ok:
+            return ended
+        return Outcome(ok=True, data=ended.data, code=ended.code,
+                       message=f"{ended.message} " + await _where_the_card_goes(
+                           proj, issue, seen, by=by, tracker=tracker, board=board))
     said: dict[str, Outcome] = {}
 
     async def signal() -> Outcome:
@@ -185,6 +309,107 @@ async def _skip(*, project: str, issue: str, by: Actor) -> Outcome:
     moved = await _through_the_door(proj, issue, CardEvent.SKIPPED, by=by, act=signal,
                                     tracker=tracker, board=board)
     return _refusal_of(moved) or _after_the_door(moved, said["it"])
+
+
+# ── dismiss — a held job whose workflow has ended (#653) ─────────────────────────────────────────
+
+async def _running(client, project: str, issue: str) -> bool:
+    """Whether the engine holds a RUNNING workflow for this job. A workflow it does not know is not
+    running — decided by the RPC status code NOT_FOUND, never by the error's text, and not when
+    that NOT_FOUND is about the NAMESPACE (the engine is then not the one we meant to ask). Any
+    other failure is the engine's and is raised as it came, never read as "ended"."""
+    from temporalio.api.errordetails.v1 import NamespaceNotFoundFailure
+    from temporalio.client import WorkflowExecutionStatus
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from beeverforge.runtime.temporal import view as tv
+
+    try:
+        described = await tv.job_handle(client, project, issue).describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND and not any(
+                d.Is(NamespaceNotFoundFailure.DESCRIPTOR) for d in exc.grpc_status.details):
+            return False
+        raise
+    return described.status == WorkflowExecutionStatus.RUNNING
+
+
+def _last_state(project, issue: str) -> str:
+    """The message of the journal's last `state` line ("" when none, or unreadable)."""
+    import json
+
+    from beeverforge.paths import events_file
+
+    try:
+        lines = events_file(project, issue).read_text().splitlines()
+    except OSError:
+        return ""
+    for raw in reversed(lines):
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            continue
+        if event.get("kind") == "state":
+            return str(event.get("message") or "")
+    return ""
+
+
+async def _dismiss(*, project: str, issue: str, by: Actor, why: str = "") -> Outcome:
+    """Close a held job whose workflow has ended: ONE `dismissed` state line with who and why, and
+    nothing else. The card is not moved — `skip` would send a closed ticket back to the backlog.
+
+    A workflow that still runs is `skip`'s to answer, so it is refused naming it; a job nobody ran
+    for this issue is NOT_FOUND. Repeating it writes nothing more (the journal's last word is
+    already `dismissed`)."""
+    from temporalio.service import RPCError
+
+    from beeverforge.api.attention import _already_ended
+    from beeverforge.observability.job_record import record_ending
+    from beeverforge.paths import events_file
+    from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
+    from beeverforge.util.causes import first_message
+    from beeverforge.util.filelock import Waited, lock_beside
+
+    if not re.fullmatch(r"\d+", issue or "", re.ASCII):
+        return refused(INVALID, f"{issue!r} is not an issue number — digits only.")
+    found, bad = _project(project)
+    if bad:
+        return bad
+    client, bad = await _connected()
+    if bad:
+        return bad
+    try:
+        runs = await _running(client, found.name, issue)
+    except RPCError as exc:  # an engine that cannot say is unknown, not "ended"
+        log.warning("dismiss #%s: the engine could not say whether it runs: %r", issue, exc)
+        return refused(UNAVAILABLE, f"could not ask the engine whether #{issue}'s workflow "
+                                    f"still runs ({first_message(exc, limit=100)}) — nothing "
+                                    f"was written.")
+    if runs:
+        return refused(
+            CONFLICT,
+            f"#{issue}'s workflow still runs — dismissing is for a job that has ended. "
+            f"Use `skip` to stop it.")
+    journal = events_file(found, issue)
+    if not journal.exists():
+        return refused(NOT_FOUND, f"no job has ever run for #{issue} on {found.name} — check the "
+                                  f"ticket reference.")
+    note = (why or "").strip()
+    try:
+        with lock_beside(journal).held(timeout=2.0):
+            if _already_ended(found, issue, "dismissed"):
+                return done(f"#{issue} was already dismissed.", project=found.name, issue=issue,
+                            written=False)
+            last = _last_state(found, issue)
+            if last not in ATTENTION_STATES:
+                return refused(CONFLICT, f"#{issue} is {last or 'not held'}, not held — only a "
+                                         f"held job can be dismissed, and nothing was written.")
+            record_ending(found, issue, "dismissed", by=str(by), note=note)
+    except Waited:
+        return refused(UNAVAILABLE, f"#{issue}'s journal is being written by somebody else — "
+                                    f"try again in a moment.")
+    return done(f"#{issue} dismissed — {by} closed it; the card was not moved.",
+                project=found.name, issue=issue, written=True, why=note or None)
 
 
 # ── the card's door, from a row (ADR-0055) ───────────────────────────────────────────────────────
@@ -779,6 +1004,21 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
     state = "enabled" if enabled else "disabled"
     tail = ("new tickets in TO-DO will be picked up." if enabled
             else "nothing new will be picked up; jobs already running are unaffected.")
+    # The project's rounds follow the switch at once, not at the next worker boot. The switch is
+    # already made: an engine that cannot be reached is said, and the boot reconcile converges.
+    from beeverforge.runtime.temporal import schedule
+
+    try:
+        if enabled:
+            await schedule.schedule_project_rounds(found.name)
+        else:
+            await schedule.retire_project_rounds(found.name)
+    except Exception as exc:  # the registry write stands; the boot reconciles
+        log.warning("could not %s %s's rounds (%s)", "schedule" if enabled else "retire",
+                    found.name, exc)
+        tail += (f" Its tech-lead, knowledge and card-question rounds could not be "
+                 f"{'scheduled' if enabled else 'retired'} now (the engine said: {exc}); the "
+                 f"next worker boot does it.")
     return done(f"{found.name} is {state} — {tail} ({by})",
                 project=found.name, enabled=bool(enabled))
 
@@ -1084,7 +1324,7 @@ async def _answer_gate(*, project: str, issue: str, by: Actor, answer: str,
         waiting = None
         try:
             waiting = await _what_it_is_waiting_on(
-                client.get_workflow_handle(tv.job_id(found.name, issue)))
+                tv.job_handle(client, found.name, issue))
         except Exception as ask:  # noqa: BLE001 — the refusal stands; only its reason is lost
             log.info("could not ask #%s what it waits on instead (%s)", issue, ask)
         if waiting:
@@ -1253,7 +1493,10 @@ async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> 
     door; the card's half — back to the backlog, one comment saying who decided, the requester told
     where it is, the preview down, the snapshot forgotten — is the table's. The job's own settle
     still writes the column too, until slice 2 moves job endings in (#413)."""
+    import asyncio
+
     from beeverforge.lifecycle import CardEvent
+    from beeverforge.lifecycle.ports import Ports
 
     proj, tracker, board, bad = _board_pair(project)
     if bad:
@@ -1265,13 +1508,33 @@ async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> 
                                                  answer="discard")
         return refusal
 
+    def discarded(left: str = "") -> Outcome:
+        return done(
+            f"#{issue}: PR closed without merging by {by} — the floor is free. The branch and its "
+            f"commits are untouched, so the work can be picked up again." + (f" {left}" if left
+                                                                              else ""),
+            project=project, issue=issue, answer="discard",
+            pr_url=(gate.get("it") or {}).get("pr_url"), by=str(by), reason=reason[:280],
+            freed=True)
+
+    # A CARD THE DOOR WOULD NOT MOVE STILL HAS ITS JOB ENDED (#766, `_the_door_does_not_take`)
+    seen = await asyncio.to_thread(Ports(proj, tracker=tracker, board=board).seen, issue)
+    if _the_door_does_not_take(seen, CardEvent.DISCARDED):
+        refusal = await answer()
+        if refusal:
+            return refusal
+        left = await _where_the_card_goes(proj, issue, seen, by=by, tracker=tracker, board=board)
+        if getattr(seen.state, "value", "") == "delivered":
+            # A DELIVERED CARD'S PULL REQUEST MAY BE THE ONE THAT MERGED (review of #834): the
+            # answer says the job ended, and claims no close of a pull request it did not read
+            return done(f"#{issue}: {by}'s discard ended the job waiting at its merge gate — the "
+                        f"floor is free. {left}", project=project, issue=issue, answer="discard",
+                        pr_url=(gate.get("it") or {}).get("pr_url"), by=str(by),
+                        reason=reason[:280], freed=True)
+        return discarded(left)
     moved = await _through_the_door(proj, issue, CardEvent.DISCARDED, by=by, why=reason[:280],
                                     act=answer, tracker=tracker, board=board)
-    return _refusal_of(moved) or _after_the_door(moved, done(
-        f"#{issue}: PR closed without merging by {by} — the floor is free. The branch and its "
-        f"commits are untouched, so the work can be picked up again.",
-        project=project, issue=issue, answer="discard", pr_url=(gate.get("it") or {}).get("pr_url"),
-        by=str(by), reason=reason[:280], freed=True))
+    return _refusal_of(moved) or _after_the_door(moved, discarded())
 
 
 # ── stop — end a job that is going nowhere, without opening the engine ──────────────────────────
@@ -1307,6 +1570,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     import asyncio
 
     from beeverforge.lifecycle import CardEvent
+    from beeverforge.lifecycle.ports import Ports
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
 
@@ -1317,7 +1581,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     if unreachable:
         return unreachable
 
-    handle = client.get_workflow_handle(tv.job_id(found.name, issue))
+    handle = tv.job_handle(client, found.name, issue)
     try:
         described = await handle.describe()
     except Exception as exc:  # noqa: BLE001 — a job nobody can find is not a job to terminate
@@ -1361,6 +1625,20 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             tv.forget_jobs()
         return None
 
+    # A CARD THE DOOR WOULD NOT MOVE STILL HAS ITS JOB ENDED (#766, `_the_door_does_not_take`):
+    # a job running under a card already delivered held its lane, and `stop` refused it there
+    seen = await asyncio.to_thread(Ports(found, tracker=tracker, board=board).seen, issue)
+    if _the_door_does_not_take(seen, CardEvent.STOPPED):
+        bad = await terminate()
+        if bad:
+            return bad
+        await asyncio.to_thread(_journal_the_stop, found, issue, by=by, why=why)
+        worker, told = _what_the_worker_hears(described, now=_now())
+        return done(
+            f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
+            + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board),
+            project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=False,
+            worker=worker)
     moved = await _through_the_door(found, issue, CardEvent.STOPPED, by=by, why=why,
                                     act=terminate, tracker=tracker, board=board)
     bad = _refusal_of(moved)
@@ -1368,11 +1646,64 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
         return bad
     settled = not moved.outcome("column").startswith("failed")
     await asyncio.to_thread(_journal_the_stop, found, issue, by=by, why=why)
+    # WHAT ENDED IS THE WORKFLOW (#44). The job's work runs on a worker, which hears of it at its
+    # next heartbeat, or not at all while it is gone — so the sentence says what the worker was
+    # last heard doing, read from the description taken before the terminate, and claims no more.
+    worker, told = _what_the_worker_hears(described, now=_now())
     return _after_the_door(moved, done(
-        f"#{issue}: stopped by {by} — the floor is free. This does not resume: the ticket goes "
-        f"back to the board and a fresh job starts from the beginning, so whatever that run had "
-        f"in flight is gone.",
-        project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=settled))
+        f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
+        f"This does not resume: the ticket goes back to the board and a fresh job starts from "
+        f"the beginning, so whatever that run had in flight is gone.",
+        project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=settled,
+        worker=worker))
+
+
+def _now():
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC)
+
+
+#: The job activity's heartbeat window (`workflow.py`, `_run_job_once`: `heartbeat_timeout`): a
+#: worker heard within it is still beating, and is told of the stop at its next beat.
+_HEARD_WITHIN_SECONDS = 120
+
+
+def _what_the_worker_hears(described, *, now) -> tuple[str, str]:
+    """`(heard | silent | none, the sentence)` — what the worker running the job's `run_job` is
+    known to hear of a stop, from `describe()`'s pending activities. Read with `getattr` all the
+    way down: a description that cannot say is read as no step reported running, never as heard."""
+    raw = getattr(described, "raw_description", None)
+    pending = [p for p in (getattr(raw, "pending_activities", None) or ())
+               if getattr(getattr(p, "activity_type", None), "name", "") == "run_job"]
+    if not pending:
+        return "none", "No step of it was reported running on a worker"
+    beat = _when(getattr(pending[0], "last_heartbeat_time", None))
+    if beat is not None and (now - beat).total_seconds() <= _HEARD_WITHIN_SECONDS:
+        # ITS RUNNER ASKS THE ENGINE BEFORE EACH PUBLISHING STEP (review of #453), so "publish
+        # nothing" holds from the terminate on; only the agent's END waits for the heartbeat
+        return "heard", (f"Its worker was heard at {_said(beat)} and is told at its next heartbeat "
+                         f"to end the agent and remove the worktree; it asks the engine before "
+                         f"each step that would publish, so it will publish nothing")
+    since = _said(beat) if beat is not None else "it started"
+    return "silent", (f"Its worker has not been heard from since {since}, so whether its agent is "
+                      f"still running there is not known; a worker that comes back is told at its "
+                      f"first heartbeat and publishes nothing, and its log says "
+                      f"BEEVERFORGE_JOB_STOPPED when it has been")
+
+
+def _when(stamp):
+    """A protobuf `Timestamp` as an aware datetime, or None when it is unset or unreadable."""
+    from datetime import UTC, datetime
+
+    seconds = getattr(stamp, "seconds", 0) or 0
+    if not isinstance(seconds, int) or seconds <= 0:
+        return None
+    return datetime.fromtimestamp(seconds, UTC)
+
+
+def _said(at) -> str:
+    return at.strftime("%Y-%m-%d %H:%M:%S UTC")
 
 
 def _journal_the_stop(project, issue: str, *, by: Actor, why: str) -> None:
@@ -2311,11 +2642,19 @@ async def _product_status(*, project: str, by: Actor) -> Outcome:
     from beeverforge.product import refresh as knowledge
 
     refreshed = await asyncio.to_thread(knowledge.state, proj)
+    # WHAT THE ROLE CAN READ (#493): its documents, and each declared source's bundle and concepts,
+    # each with its date or None — a product with no concepts is seen on its page, not discovered
+    # when the role answers "no knowledge bundle yet". A context with no checkout here is said.
+    from beeverforge.product import readable
+
+    can_read = await asyncio.to_thread(readable.what_the_role_reads, proj,
+                                       getattr(ctx, "docs_path", None))
     return done(corpus_state(available=bool(available), requirements=len(requirements),
                              promises=len(promises), language=getattr(proj, "language", None)),
                 project=proj.name, available=bool(available),
                 requirements=len(requirements), accepted=len(promises),
                 knowledge=refreshed,
+                readable=can_read,
                 # THE OPERATOR'S LINE IS NOT LOST — it travels for a surface whose reader has a
                 # checkout, and a client-safe sentence that discarded the diagnosis would trade
                 # one bad outcome for nobody able to fix the thing.
@@ -2364,6 +2703,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     # is accepted with NO work filed — and the page's confirm dialog says which of the two things
     # a click will do from this field alone. A page that guessed from `status == "observed"` would
     # agree today and drift the day the rule learns something the status does not say.
+    findings = await asyncio.to_thread(_corpus_findings, module, corpus, proj.name)
     rows = [{"number": r.number, "title": r.title, "status": r.status, "slug": r.slug,
              "asked_by": r.asked_by, "date": r.date, "path": r.path,
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
@@ -2376,8 +2716,20 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
                 # THE CORPUS'S OWN COMPLAINTS travel with it. A requirement that contradicts
                 # another is a thing the person reading this list is the one who can settle.
                 findings=[{"level": f.level, "message": f.message, "path": getattr(f, "path", "")}
-                          for f in corpus.findings],
+                          for f in findings],
                 measured_on=_measured_on(by))
+
+
+def _corpus_findings(module, corpus, name: str) -> list:
+    """What the requirements list warns a person of: the corpus's own findings and a requirement
+    removed while delivered cards cite it (#490, `ProductModule.corpus_findings`) — the removal
+    happens in the context repository, and this list is where a person sees it. A board that
+    cannot be read costs that warning only, and the log says so; the corpus's own still show."""
+    try:
+        return list(module.corpus_findings())
+    except Exception:  # the list stands without this warning, and the log says why
+        log.warning("the removed requirements of %s could not be read", name, exc_info=True)
+        return list(corpus.findings)
 
 
 #: How long one ingestion started from a row may read before it answers — inside a request a
@@ -2535,15 +2887,70 @@ async def _product_pending(*, project: str, by: Actor) -> Outcome:
             "thread": q.token.partition("|")[0],
         })
 
+    # AND THE CARDS WHOSE WORK STOPPED AND WAIT ON THIS PERSON (#482): a product admin's alone —
+    # answered on the card, so they carry no token, and counted in their own words; `None` when
+    # they could not be read, which is said (ADR-0041)
+    stopped = await asyncio.to_thread(_parked_rows, proj, by)
     # THE CLIENT'S LANGUAGE, AND NO INTERNAL SLUGS. This answered "2 proposal(s) waiting on a
     # person (accept, draft)" — English, in a thread whose every other line is the product's
     # Portuguese voice, listing routing keys nobody outside this codebase has a meaning for. The
     # kinds still travel in `pending` for a surface that wants to group by them.
-    from beeverforge.product.voice import waiting_on_you
+    said, unread, stopped = _waiting_said(proj, staged=len(rows), stopped=stopped)
+    return done(said, project=proj.name, pending=rows + stopped,
+                count=len(rows) + len(stopped), unread=unread, measured_on=_measured_on(by))
 
-    return done(waiting_on_you(count=len(rows), language=getattr(proj, "language", None)),
-                project=proj.name, pending=rows, count=len(rows),
-                measured_on=_measured_on(by))
+
+def _waiting_said(proj, *, staged: int,
+                  stopped: list[dict] | None) -> tuple[str, str, list[dict]]:
+    """`product_pending`'s sentence, the one saying the parked cards could not be read (`""` when
+    they were) — which it carries too, never "nothing is parked" (#482, ADR-0041) — and the parked
+    rows it counted."""
+    from beeverforge.product.voice import parked_unread, waiting_with_the_parked
+
+    language = getattr(proj, "language", None)
+    unread = parked_unread(language) if stopped is None else ""
+    if unread and not staged:
+        # NOTHING IS KNOWN TO BE WAITING, SO NOTHING IS SAID TO BE (ADR-0041, the review of #837):
+        # "nothing waiting on you right now" before "could not be read" is the empty answer the
+        # rule forbids. The Pending tab already says the unread sentence alone.
+        return unread, unread, []
+    said = waiting_with_the_parked(count=staged, parked=len(stopped or []), language=language)
+    return f"{said} {unread}".strip(), unread, stopped or []
+
+
+def _vouched(by: Actor) -> bool:
+    """Whether this row vouches for `by` as an operator: an admin who may enter the floor."""
+    return bool(by.admin) and by.may_enter(FLOOR)
+
+
+def _answers_parks(proj, by: Actor) -> bool:
+    """Whether `by` answers a parked card, asked of the module's own decision
+    (`ProductModule.may_resume_parked`, #482), so the wording and the act cannot drift: "#n needs
+    you" is said to them alone. Building the module reads nothing; it only holds the project."""
+    from beeverforge.product.module import ProductModule
+
+    module = ProductModule(proj, via=getattr(by, "via", "") or "api")
+    return module.may_resume_parked(by.id, vouched=_vouched(by))
+
+
+def _parked_rows(proj, by: Actor) -> list[dict] | None:
+    """`product_pending`'s row for each parked card waiting on `by` (#482) — `None` when they could
+    not be read, which is said, never "nothing is parked" (ADR-0041).
+
+    A PRODUCT ADMIN'S ALONE (the maintainer's decision on #482): a parked card waits on whoever can
+    act on it, and Pending is what is waited on from you (ADR-0052); anybody else reads that it is
+    stopped on the card itself."""
+    from beeverforge.product.voice import parked_agenda, parked_said
+
+    found = _parked_for(proj, by)
+    if found is None:
+        return None
+    language = getattr(proj, "language", None)
+    return [{"kind": "parked", "number": p.ref, "card": p.ref, "since": p.since,
+             # WHAT THE STOP MEANS, never the tech-lead's triage (ADR-0052 D10)
+             "means": parked_said("means", ref=p.ref, language=language),
+             "text": parked_agenda(p.ref, p.title, language=language)}
+            for p in found.values()]
 
 
 #: How a staged proposal may be answered, and the third thing is never accepted. Named here rather
@@ -3275,11 +3682,42 @@ async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     language = getattr(proj, "language", None)
     found = [*agenda.pending(rows, viewer, room=events.room_of(proj), language=language),
              *agenda.from_the_import(review, viewer, language=language)]
+    # AND EVERY CARD WHOSE WORK STOPPED AND WAITS ON THIS PERSON (#482), read from the engine now
+    # — a product admin's alone; `None` when it could not be read, which is said (ADR-0041)
+    stopped = await asyncio.to_thread(_parked_for, proj, by)
+    found += agenda.from_the_parked(stopped, viewer, language=language)
+    unread = _parked_unread(stopped, language=language)
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
-    return done(agenda.render(found, language=language), project=proj.name,
+    return done(_agenda_said(found, unread, language=language), project=proj.name,
                 measured_on=_measured_on(by), items=[item.as_dict() for item in found],
                 about=agenda_about(agent_name=agent, language=language),
-                empty=agenda_empty(language))
+                empty=agenda_empty(language), unread=unread)
+
+
+def _parked_for(proj, by: Actor):
+    """The parked cards that wait on `by` (#482): `parked.read`'s answer for a product admin —
+    `None` when it could not be read — and `{}` for anybody else, whose Pending they are not
+    (ADR-0052), so the engine is not asked for them."""
+    from beeverforge.product import parked
+
+    return parked.read(proj) if _answers_parks(proj, by) else {}
+
+
+def _parked_unread(stopped, *, language: str | None) -> str:
+    """The sentence saying the parked cards could not be read — `""` when they were (#482)."""
+    from beeverforge.product.voice import parked_unread
+
+    return parked_unread(language) if stopped is None else ""
+
+
+def _agenda_said(found: list, unread: str, *, language: str | None) -> str:
+    """The agenda as text, and the sentence saying the parked cards could not be read — in place
+    of "nothing is waiting", never beside it (#482, ADR-0041)."""
+    from beeverforge.product import agenda
+
+    if unread and not found:
+        return unread
+    return f"{agenda.render(found, language=language)}\n{unread}".strip()
 
 
 async def _product_cases(*, project: str, by: Actor, thread: str = "") -> Outcome:
@@ -4005,7 +4443,18 @@ async def _broken_down_on_the_worker(*, project: str, number: int, by: Actor,
     # conversation, so the one the requirement was asked in hears what it filed, when its record
     # names one; otherwise this door's own answer is all that is said, as before
     conversation, room = await asyncio.to_thread(_where_it_was_written, project, number)
+    from beeverforge.product.breaking import former_running
+
+    class _FormerRunning(Exception):
+        """OpenFactory 0.7's breakdown of this requirement is running (review of #500)."""
+
     try:
+        # OPENFACTORY 0.7'S BREAKDOWN, UNTIL 1.0: it keeps 0.7's id, so the engine would accept
+        # this start beside it; read as the refusal below, waiting on 0.7's execution
+        former = await former_running(client, project, number)
+        if former:
+            breaking = former
+            raise _FormerRunning
         return await client.execute_workflow(
             "ProductBreakdownWorkflow",
             ProductBreakdownInput(project=project, number=number, actor=by.id,
@@ -4013,7 +4462,7 @@ async def _broken_down_on_the_worker(*, project: str, number: int, by: Actor,
             id=breaking,
             task_queue=TASK_QUEUE,
         ) or []
-    except WorkflowAlreadyStartedError:
+    except (WorkflowAlreadyStartedError, _FormerRunning):
         # THE REFUSAL THIS ID WAS SHARED FOR, SAID AS WHAT IT IS (#563, ADR-0051 D18). The engine
         # does not hand a second start the running execution's result: it refuses the start, and
         # both callers' catch-alls turned that into "nothing was filed" / "I could not turn it
@@ -4499,6 +4948,7 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
                           "body": raw, "state": state, "column": column or "",
                           "opened_by_product": opened,
                           "owed": _owed_line(proj, by, wanted, column=column or "", board=board),
+                          "comments": _people_comments(tracker, wanted),
                           **card_view(proj, tracker, board, wanted, opened_by=opened,
                                       column=column, state=state)}
         return {"cards": cards, "card": detail}
@@ -4525,8 +4975,80 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
         shown["queue"] = await asyncio.to_thread(
             lambda: module.queue_view(shown["ref"], actor=by.id, column=shown.get("column", ""),
                                       board=board))
+    # A CARD WHOSE WORK STOPPED AND WAITS ON A PERSON (#482): what the stop means, and what this
+    # viewer may do about it — the module says (`ProductModule.parked_view`)
+    read["card"] = await asyncio.to_thread(_with_its_park, module, proj, shown, by)
     count ="could not be read" if read["cards"] is None else f"{len(read['cards'])} open"
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
+
+
+def _people_comments(tracker, ref: str) -> list[dict] | None:
+    """The card's latest comments written by people (#482), the tech-lead's triage left out
+    (`board.said_by_people`) — `None` when its thread could not be read."""
+    from beeverforge.product.board import said_by_people
+
+    try:
+        thread = tracker.comments(ref)
+    except Exception:  # the card stands without its thread, and says it was not read
+        log.info("the product view could not read the thread of card %r", ref, exc_info=True)
+        return None
+    return said_by_people(thread)
+
+
+def _with_its_park(module, proj, shown: dict | None, by: Actor) -> dict | None:
+    """A copy of the card view `shown` with `parked` for an open card whose job is parked on a
+    person (#482) — `shown` itself, untouched, for any other card or when whether it is parked
+    could not be read."""
+    if not (shown and shown.get("readable") and shown.get("open")):
+        return shown
+    stopped = _parked_on_the_card(module, proj, shown["ref"], by)
+    return shown if stopped is None else {**shown, "parked": stopped}
+
+
+def _parked_on_the_card(module, proj, ref: str, by: Actor) -> dict | None:
+    """The card's park (#482) — what the stop means, what is needed from this viewer and what they
+    may do about it — or `None` when it is not parked or that could not be read.
+
+    NEVER THE TECH-LEAD'S TRIAGE (ADR-0052 D10): a raw diagnosis goes only to an engineer, in a
+    private conversation, and the product page is shared — so no recommendation is read here
+    (`parked.of_card`), and the card's comments leave the triage out (`_people_comments`). A client
+    is told what the stop means; a product admin also what is needed from them to move it.
+
+    EVERYONE READS IT HERE (the maintainer's decision on #482): a parked card is in a product
+    admin's Pending alone, so a person who cannot act on it reads on the card that it waits on a
+    product admin, named — unless it asks a question of its own, answered on the factory's."""
+    from beeverforge.product import parked
+
+    found = parked.of_card(proj, ref)
+    if found is None:
+        return None
+    vouched = _vouched(by)
+    view = module.parked_view(ref, actor=by.id, vouched=vouched, asks=found.asks)
+    admin = module.may_resume_parked(by.id, vouched=vouched)
+    line = _parked_line(module, proj, ref, view, admin=admin, asks=found.asks)
+    if not admin and not found.asks:
+        # THE LINE NAMES WHOM IT WAITS ON: the `not_yours` note would name them twice, and its
+        # "Nothing changed" answers an attempt this person never made
+        view = {k: v for k, v in view.items() if k != "note"}
+    return {"since": found.since, "asks": list(found.asks), "line": line, **view}
+
+
+def _parked_line(module, proj, ref: str, view: dict, *, admin: bool, asks) -> str:
+    """What the stop means, then what is needed from a product admin who may act (`view`'s
+    offer), or whom it waits on for a person who may not."""
+    from beeverforge.product.module import approvers_of
+    from beeverforge.product.voice import parked_said
+
+    language = getattr(proj, "language", None)
+    line = parked_said("means", ref=ref, language=language)
+    if view.get("offered"):
+        needed = "needed" if view.get("corrects") else "needed_instruction"
+        return f"{line} {parked_said(needed, ref=ref, language=language)}"
+    if not admin and not asks:
+        waits = parked_said("waits_on", ref=ref, language=language,
+                            approvers=approvers_of(module.project))
+        return f"{line} {waits}"
+    return line
 
 
 def _owed_line(proj, by: Actor, card: str, *, column: str, board) -> str:
@@ -4651,6 +5173,33 @@ async def _product_adjust(*, project: str, number: str, instruction: str, by: Ac
     return done("\n\n".join(filter(None, [said, str(result.detail or "")])), project=project,
                 issue=ref, through="product", pass_number=result.pass_number,
                 passes=result.passes, corrected=result.corrected)
+
+
+async def _product_resume_parked(*, project: str, number: str, by: Actor, instruction: str = "",
+                                 criteria: str = "") -> Outcome:
+    """Send a card whose work stopped and waits on a person back to work, with an instruction for
+    the next attempt or narrower criteria — from the card on the product view (#482).
+
+    THE PRODUCT PAGE'S ANSWER TO A PARK. The floor's `resume`/`skip` are the operator's, and the
+    tech-lead's triage told the product person to reply `resume #n` somewhere they could not. WHO
+    MAY is the module's answer (`resume_parked`) — a product admin, or an operator this row vouches
+    for — so no `needs_admin`. `criteria` is the card's bar as the person narrowed it, one per line;
+    the module writes both onto the card through its door, then resumes the job."""
+    import asyncio
+
+    module, _proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(number or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card.")
+    bar = [line.strip().lstrip("-*").strip() for line in str(criteria or "").splitlines()]
+    vouched = _vouched(by)
+    result = await asyncio.to_thread(
+        lambda: module.resume_parked(ref, actor=by.id, instruction=str(instruction or ""),
+                                     criteria=[c for c in bar if c], vouched=vouched))
+    return _write_outcome(result, did=f"send #{ref} back to work", project=project, issue=ref,
+                          through="product")
 
 
 async def _product_accept_change(*, project: str, number: str, by: Actor,
@@ -5426,7 +5975,7 @@ async def _job_on_the_card(project: str, issue: str) -> _JobOnTheCard:
             f"there is no way to tell whether a job is still on {issue} — {unreachable.message} "
             f"Closing a card from under a running job is what this gate exists for, so nothing "
             f"was changed; say it on the card meanwhile."))
-    handle = client.get_workflow_handle(tv.job_id(project, issue))
+    handle = tv.job_handle(client, project, issue)
     try:
         described = await handle.describe()
     except Exception as exc:  # noqa: BLE001 — an engine that cannot answer is a state, not a crash
@@ -6258,10 +6807,121 @@ def _semantic_pass(project, checkout: Path, ctx):
             f"`beeverforge env context <target> --ask` where the harness is installed. The "
             f"deterministic survey needs none of this and costs nothing — run it again "
             f"without `ask`.")
-    return ctx.agent_ask(
-        build_asker(project),
-        sandbox=judging_worktree(project, root=checkout),
-        workspace=Workspace(path=str(checkout), branch="main", base_branch="main"))
+    asker = build_asker(project)
+    # A HARNESS THAT CANNOT JUDGE IS SAID NOW, before the survey, as it always was: binding it
+    # raises `TypeError` and asks nothing
+    ctx.agent_ask(asker, sandbox=None, workspace=None)
+    # WHAT THE COPY WILL HOLD IS DECIDED NOW TOO (#467's review), so a checkout too large to copy,
+    # or one git cannot list, is refused with a sentence before the survey rather than as a
+    # traceback inside it. `ValueError` reaches the person as it is.
+    names = _what_to_copy(checkout)
+
+    def ask(prompt: str) -> str:
+        """ASKED IN A COPY OF THE CHECKOUT, NEVER IN THE CHECKOUT ITSELF (#167). The checkout is
+        the path the person typed or the project's registered `repo_path`, which on a local
+        deployment is the repository they commit from. A harness that is read-only by
+        instruction only (Kimi, `roles.py`) and disobeys it wrote there, and the file was left in
+        their working tree for them to commit. The copy holds what they see (the files git tracks
+        and the untracked ones it does not ignore, as they are now, uncommitted edits included),
+        holds no `.git` (a harness asked here cannot read the history), and is removed when the
+        question is answered or fails, whatever the harness wrote into it."""
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="beeverforge-ask-") as tmp:
+            room = _copy_into(checkout, names, Path(tmp) / (checkout.name or "checkout"))
+            return ctx.agent_ask(
+                asker,
+                sandbox=judging_worktree(project, root=room),
+                workspace=Workspace(path=str(room), branch="main", base_branch="main"))(prompt)
+
+    return ask
+
+
+#: The most an `env context --ask` copy may hold, in bytes (#467's review). The copy is made in the
+#: system's temporary directory, which on many machines is memory, once per question. A checkout
+#: past this is refused before anything is copied, with the remedy.
+_ASK_COPY_LIMIT = 256 * 1024 * 1024
+
+
+def _what_to_copy(checkout: Path) -> list[str]:
+    """The paths under `checkout`, relative to it, that a copy for a question holds: in a git
+    working tree, what `git ls-files --cached --others --exclude-standard` lists (so `node_modules`,
+    build output and `.git` stay behind); anywhere else, or where git is not installed, every file
+    and link but those under a `.git` directory. A tracked file deleted from the working tree is not
+    there, so it is not listed.
+
+    Raises `ValueError`, in one sentence naming the cause and the remedy, when git does not answer
+    in time or the files listed come to more than `_ASK_COPY_LIMIT`."""
+    import os
+    import subprocess
+
+    try:
+        listed = subprocess.run(
+            ["git", "-C", str(checkout), "ls-files", "-z", "--cached", "--others",
+             "--exclude-standard"], capture_output=True, check=False, timeout=60)
+    except FileNotFoundError:
+        listed = None                    # no git on this machine: the whole tree, as for a folder
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(
+            f"git did not list the files of {checkout} within {int(exc.timeout)} seconds, so it "
+            f"could not be copied for the question. Run `beeverforge env context` without `ask`, "
+            f"which reads the checkout itself and needs no copy.") from exc
+    if listed is not None and listed.returncode == 0:
+        names = sorted({n for n in listed.stdout.decode("utf-8", "surrogateescape").split("\0")
+                        if n})
+    else:
+        names = []
+        for top, dirs, files in os.walk(checkout):
+            dirs[:] = sorted(d for d in dirs if d != ".git")
+            links = [d for d in dirs if (Path(top) / d).is_symlink()]
+            names += [os.path.relpath(Path(top) / f, checkout) for f in sorted(files + links)]
+    size = 0
+    for name in names:
+        try:
+            info = (checkout / name).lstat()
+        except OSError:
+            continue
+        size += info.st_size
+    if size > _ASK_COPY_LIMIT:
+        raise ValueError(
+            f"the files a question would be asked over in {checkout} come to "
+            f"{size // (1024 * 1024)} MB, over the {_ASK_COPY_LIMIT // (1024 * 1024)} MB a copy "
+            f"for `--ask` may hold. Add what it should not read to `.gitignore`, or run "
+            f"`beeverforge env context` without `ask`.")
+    return names
+
+
+def _copy_into(checkout: Path, names: list[str], room: Path) -> Path:
+    """`names` (from `_what_to_copy`), copied from `checkout` to `room`, as they are now.
+
+    A LINK IS COPIED ONLY WHEN IT STAYS INSIDE THE CHECKOUT (#467's review). A link with an
+    absolute target, or one that climbs out of the checkout, would reach the person's real files
+    from inside the copy, and a write through it would land there: the very write the copy exists
+    to keep out. Such a link is left out of the copy. Raises `RuntimeError`, in one sentence naming
+    the file and the remedy, when a file cannot be read."""
+    import os
+    import shutil
+
+    root = checkout.resolve()
+    room.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        source, target = checkout / name, room / name
+        if source.is_symlink():
+            pointed = os.readlink(source)
+            lands = (source.parent / pointed).resolve()
+            if os.path.isabs(pointed) or not lands.is_relative_to(root):
+                continue
+        elif not source.is_file():
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            shutil.copy2(source, target, follow_symlinks=False)
+        except OSError as exc:
+            raise RuntimeError(
+                f"{name} in {checkout} could not be copied for the question "
+                f"({exc.strerror or exc}). Make it readable, add it to `.gitignore`, or run "
+                f"`beeverforge env context` without `ask`.") from exc
+    return room
 
 
 async def _env_read(*, target: str, by: Actor) -> Outcome:
@@ -6424,10 +7084,12 @@ async def _preview_proposal(*, target: str, by: Actor, accept: object = None) ->
 
     def _read():
         from beeverforge.onboarding.preview_infer import infer_preview
-        from beeverforge.onboarding.preview_propose import draft
+        from beeverforge.onboarding.preview_propose import draft, relocated
 
         found = infer_preview(checkout, name=(repo.rsplit("/", 1)[-1] if repo else ""))
-        return found, draft(found, accept=_said_yes(accept))
+        # SHOWN WHERE IT WOULD BE WRITTEN: the folder this repository uses (#265).
+        return found, relocated(draft(found, accept=_said_yes(accept)),
+                                namespace.dir_in(checkout))
 
     try:
         found, drafted = await asyncio.to_thread(_read)
@@ -7180,7 +7842,10 @@ async def _env_apply_impl(*, project: str, by: Actor, yes: object = False,
     when = datetime.now(UTC).date().isoformat()
     body = _yaml_header(written, skipped, when=when, who=str(by)) + yaml_io.dump(
         document, sort_keys=False, allow_unicode=True, default_flow_style=False)
-    destination = (Path(str(out)).expanduser() if out else checkout / found.manifest_path)
+    # INTO THE DIRECTORY THE REPOSITORY USES (#265): a repository that keeps `.openfactory/` gets
+    # its manifest written there, never a second one under `.beeverforge/` that would shadow it.
+    in_repo = namespace.in_repo(checkout, str(found.manifest_path))
+    destination = (Path(str(out)).expanduser() if out else checkout / in_repo)
 
     if not consented:
         return refused(
@@ -7231,7 +7896,7 @@ async def _env_apply_impl(*, project: str, by: Actor, yes: object = False,
         from beeverforge.onboarding.propose_manifest import propose
 
         outcome = propose(
-            checkout=clone_to_discard, manifest_path=str(found.manifest_path),
+            checkout=clone_to_discard, manifest_path=in_repo,
             repo=repo_of(found), clone_url=url, base=base, forge=forge,
             project_name=found.name,
             summary=f"{len(written)} field(s) proposed from the repository: {kept}")
@@ -7244,7 +7909,7 @@ async def _env_apply_impl(*, project: str, by: Actor, yes: object = False,
             + (f". {len(skipped)} field(s) were left out on purpose."
                if skipped else ". Nothing was left out.")
             + f" Merge it, then: `beeverforge env check {found.name}`.",
-            verb="apply", measured_on=where, wrote=str(found.manifest_path),
+            verb="apply", measured_on=where, wrote=in_repo,
             project=found.name, pull_request=outcome.url, ref=outcome.ref,
             existed=outcome.existed, written=written, skipped=skipped, content=body)
 
@@ -7343,7 +8008,7 @@ async def _people_revoke(*, person: str, by: Actor) -> Outcome:
     shared panel token's, which is only CALLED "panel" — is refused before anything is read."""
     from beeverforge.adapters.credential_store.registry import held, refusals
     from beeverforge.identity import people as _people
-    from beeverforge.identity.local import CLOSING_ENVS
+    from beeverforge.identity.local import CLOSING_ENVS, closes_the_door
     from beeverforge.observability.query import StoreUnreadable
 
     ident = str(person or "").strip()
@@ -7366,10 +8031,10 @@ async def _people_revoke(*, person: str, by: Actor) -> Outcome:
         return refused(NOT_FOUND, f"nobody called {ident!r} is registered or invited here — "
                                   f"`beeverforge people list` shows who is", person=ident)
     # THE DOOR'S CREDENTIALS ARE ASKED OF THE STORE (#742), as the door itself asks them: one
-    # held in a file closes it too, and so does one the store refuses
+    # held in a file closes it too, and so does one the store refuses — and the door's own rule
+    # decides, so a login withheld under its 0.7 name keeps it closed here as there (#739)
     if (registered and set(snap.people) == {ident}
-            and not refusals(CLOSING_ENVS)
-            and not any(value.strip() for value in held(CLOSING_ENVS).values())):
+            and not closes_the_door(held(CLOSING_ENVS), refused=refusals(CLOSING_ENVS))):
         return refused(
             CONFLICT,
             f"{ident} is the last person registered here, and with nobody registered and no "
@@ -7552,6 +8217,102 @@ async def _product_declare(*, project: str, docs_repo: str, by: Actor) -> Outcom
                 project=project, docs_repo=repo, reachable=False, why=why, cause=cause)
 
 
+def _people_refusal(project: str, exc: ValueError) -> Outcome:
+    return refused(NOT_FOUND, str(exc), project=project)
+
+
+def _people_said(admins: Sequence[str], engineers: Sequence[str]) -> dict:
+    """The two lists as the answer says them: one `{id, role}` list and its digest."""
+    from beeverforge.product import people as the_people
+
+    return dict(people=[*({"person": p, "role": "admin"} for p in sorted(admins)),
+                        *({"person": p, "role": "engineer"} for p in sorted(engineers))],
+                digest=the_people.digest(admins, engineers))
+
+
+async def _product_people_list(*, project: str, by: Actor) -> Outcome:
+    """Who may approve or act on this product, as the registry holds it — `product.admins` and
+    `product.engineers` as one `{person, role}` list, with the digest a set answers."""
+    from beeverforge.registry import ProjectRegistry
+
+    try:
+        admins, engineers = ProjectRegistry().people(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was read")
+    except ValueError as exc:
+        return _people_refusal(project, exc)
+    return done(f"{project}: {len(admins)} admins, {len(engineers)} engineers", project=project,
+                **_people_said(admins, engineers))
+
+
+#: the doors a grant of access may come through: the panel's own credential, a shell on the host,
+#: and the factory itself
+_INSTALLATION_DOORS = frozenset({"panel", "cli", "internal"})
+
+
+async def _product_people_set(*, project: str, by: Actor, people: object = None) -> Outcome:
+    """Set who may approve or act on this product: the whole list, in one registry write.
+
+    THE LIST IS THE STATE: a person left out is removed, an empty list empties both, and a call
+    that names nothing (`people` missing) is refused rather than read as "nobody". `product.admins`
+    is what `may_act` reads, so this row decides who may make the product role write — which is
+    why it is the installation's (a product credential, or a person on the list, cannot widen
+    their own access through it) and why it is refused to anyone asking from a room: only the
+    panel, the shell and the factory itself (`_INSTALLATION_DOORS`) may make a grant, and no
+    person may be ADDED by themselves (ADR-0057).
+
+    DECIDED BEFORE ANYTHING IS WRITTEN: every entry is read first, and one that is not an
+    `{person, role}` of a known role, a second role for a person, or more than the bound refuses the
+    whole call, naming the entry. The rest of the `product:` entry is kept as the file has it.
+    The audit line is `perform`'s: the project, the counts, the digest and the person ids
+    changed, never a credential."""
+    from beeverforge.product import people as the_people
+    from beeverforge.registry import ProjectRegistry
+
+    # A ROOM IS NOT THE INSTALLATION: an unscoped admin of a chat room passes the generic check
+    # (`scopes is None`), so who asks is decided here, by the door, before anything is read
+    if by.via not in _INSTALLATION_DOORS:
+        return refused(DENIED, f"{project}'s people are set from the panel or the shell, not "
+                               f"from {by.via or 'a room'}. Nothing was changed", project=project)
+    # AN UNREGISTERED NAME IS ASKED FIRST, as `project_update` does: a typo is the commonest cause
+    try:
+        ProjectRegistry().get(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was set")
+    if people is None:
+        return refused(INVALID, f"{project}'s people were not set — `people` is the whole list "
+                                f"of {{id, role}}; an empty list empties both", project=project)
+    admins, engineers, why = the_people.read(people)
+    if why:
+        return refused(INVALID, f"{project}'s people were not set — {why}. Nothing was changed",
+                       project=project)
+    moved: dict = {}
+
+    def change(held_admins: list[str],
+               held_engineers: list[str]) -> tuple[list[str], list[str]]:
+        moved["admins"] = the_people.moved(held_admins, admins)
+        moved["engineers"] = the_people.moved(held_engineers, engineers)
+        joining = {*moved["admins"]["added"], *moved["engineers"]["added"]}
+        if by.via != "cli" and by.id and by.id in joining:
+            raise _Refusal(refused(
+                DENIED, f"{by.id} cannot add themselves to {project}'s people — a grant is not "
+                        f"made to the one who makes it. Nothing was changed", project=project))
+        return admins, engineers
+
+    try:
+        wrote = ProjectRegistry().set_people(project, change)
+    except KeyError:
+        return _no_such_project(project, so="nothing was set")
+    except ValueError as exc:
+        return _people_refusal(project, exc)
+    except _Refusal as exc:
+        return exc.outcome
+    said = _people_said(admins, engineers)
+    return done(f"{project}'s people: {len(admins)} admins, {len(engineers)} engineers"
+                + ("" if wrote else " — as it was; nothing was changed"),
+                project=project, changed=wrote, digest=said["digest"], **moved)
+
+
 async def _doctor(*, project: str, by: Actor) -> Outcome:
     """Every prerequisite of running a ticket on this project, checked — the
     `beeverforge.doctor/1` document as `data`, exactly as `beeverforge doctor --json` prints it.
@@ -7586,6 +8347,110 @@ async def _doctor(*, project: str, by: Actor) -> Outcome:
     else:
         said = f"{project} is not ready — failing: {', '.join(failed)}"
     return done(said, **document)
+
+
+async def _box_prove(*, project: str, by: Actor, repo: str = "", ref: str = "", image: str = "",
+                     sandbox: str = "") -> Outcome:
+    """Prove one project's box (ADR-0037 D3) — `beeverforge box prove` as a row (#237).
+
+    TWO ANSWERS, BY WHERE THE PROOF RUNS. The shell's own `box prove` proves in its process, as
+    the command always did (`box_prove.proving_here`, which no transport can send), and answers
+    the proof document — `data.proof`: what passed, what failed, every finding by its name — and
+    where it was recorded. Every other caller — the panel's route, `beeverforge act` — is
+    somewhere the proof's record is not, and a proof pulls an image and runs the client's whole
+    suite: the row STARTS `BoxProveWorkflow` on the worker and answers at once with the running
+    proof's handle, like `product_refresh`. The doctor's `box_proof` says afterwards what it found,
+    from the record.
+
+    A `ref` IS THE SHELL'S ONLY. It is measured and never recorded, so on the worker its answer
+    would reach nobody: it is refused there, before anything starts, with the command that answers.
+
+    ONE FLIGHT PER KEY AND REF (`box_prove.workflow_id`): a second ask while one runs is refused by
+    the engine as already started, and this answers the same handle, `joined`.
+
+    `ok` IS ABOUT THE ROW HAVING RUN, as `doctor`'s is: a box that is not proven is a done outcome
+    whose document says `"ok": false` and what failed. A refusal is a proof that did not run — an
+    unknown project, a branch whose manifest cannot be read, one of the same key already running."""
+    import asyncio
+
+    from beeverforge import box_prove
+
+    shell = box_prove.here()
+    if shell is not None and (shell.name or getattr(shell.project, "name", None)) == project:
+        run = await asyncio.to_thread(box_prove.prove_the_box, shell.project, repo=repo, ref=ref,
+                                      image=image, sandbox=sandbox, record=shell.record)
+        if run.busy:
+            return refused(CONFLICT, run.refused, project=project, key=run.key, ref=run.ref)
+        if run.refused or run.proof is None:
+            return refused(INVALID, run.refused or "the proof measured nothing.",
+                           project=project, key=run.key, ref=run.ref)
+        return done(run.sentence(), project=project, key=run.key, ref=run.ref,
+                    state=run.state, proof=box_prove.document(run.proof),
+                    recorded_at=None if run.recorded_at is None else str(run.recorded_at),
+                    handle=None, joined=False)
+    found, bad = _project(project)
+    if bad:
+        return bad
+    if ref:
+        return refused(INVALID, f"a branch's manifest is measured in a shell where the factory "
+                                f"runs — `beeverforge box prove {found.name} --ref {ref}`: it is "
+                                f"never recorded, so a proof of it here would answer nobody. "
+                                f"Nothing was started.", project=found.name, ref=ref)
+    from beeverforge.adapters.sandbox.registry import durable_refusal, installed_box_traits
+    from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.runtime.temporal.io import BoxProveInput, default_sandbox
+
+    # THE KEY THE WORKER WILL PROVE UNDER, asked of the same view `prove_the_box` takes, so a
+    # repository's proof and the default one never share a flight
+    view, key = found, found.name
+    if repo:
+        from beeverforge.actions import _REPO_MAX, _REPO_RE
+        from beeverforge.runtime.card_repo import _runner_view
+
+        if len(repo) > _REPO_MAX or not _REPO_RE.match(repo):
+            return refused(INVALID, f"that is not a repository — owner/name, letters, digits, "
+                                    f"'.', '-' or '_', got {repo!r}. Nothing was started.",
+                           project=found.name, repo=repo)
+        view, key = _runner_view(found, f"{repo}#0")
+    # A BOX THE WORKER CANNOT RUN IS REFUSED HERE, as `_start` refuses it: an unknown box, or an
+    # image the box cannot honour, would otherwise be answered `running` and fail on the worker
+    # where nobody reads it. The box is stamped into the input, so the worker proves what was asked.
+    box_kind = (sandbox or "").strip().lower() or default_sandbox()
+    try:
+        resolve_box_image(view, explicit=image or None, sandbox=box_kind)
+        why = durable_refusal(box_kind)
+        if not why and installed_box_traits(box_kind).remote:
+            why = (f"the {box_kind!r} box is remote: a proof builds its box on the worker, and "
+                   f"this one has none there — ask for the 'container' box.")
+    except ValueError as exc:
+        why = str(exc)
+    if why:
+        return refused(INVALID, f"{why} Nothing was started.", project=found.name,
+                       sandbox=box_kind)
+    client, bad_engine = await _connected()
+    if bad_engine:
+        return bad_engine
+    handle = box_prove.workflow_id(key, ref, image, box_kind)
+    try:
+        await client.start_workflow(
+            "BoxProveWorkflow",
+            BoxProveInput(project=found.name, repo=repo, ref=ref, image=image, sandbox=box_kind),
+            id=handle, task_queue=TASK_QUEUE, execution_timeout=box_prove.PROOF_FLIGHT)
+        joined = False
+    except Exception as exc:  # a start the engine refused is said, never raised
+        joined = "AlreadyStarted" in type(exc).__name__
+        if not joined:
+            reference = failure_reference()
+            log.exception("the box proof of %s could not be started reference=%s (%s)",
+                          key, reference, exc)
+            return refused(FAILED, "the box proof could not be started just now.",
+                           project=found.name, reference=reference)
+    said = (f"a proof of {key}'s box is already running on the worker — this ask joined it"
+            if joined else f"the proof of {key}'s box is running on the worker")
+    return done(f"{said}; `doctor {found.name}` says what it found once it ends.",
+                project=found.name, key=key, ref=ref, state=box_prove.RUNNING, proof=None,
+                recorded_at=None, handle=handle, joined=joined)
 
 
 # ── a project's own settings, and its removal (#741) ────────────────────────────────────────────
@@ -7667,6 +8532,56 @@ async def _project_set_language(*, project: str, language: str, by: Actor) -> Ou
     return done(f"{project}: unprompted messages in {chosen!r} — takes effect on the next one, "
                 f"no restart needed (the registry is read per run).", project=project,
                 language=chosen)
+
+
+async def _project_set_box_image(*, project: str, by: Actor, image: str = "") -> Outcome:
+    """Which image this project's box runs — `box.image`, written the way `project_set_preview`
+    writes its field. An empty `image` clears it back to the deployment's default.
+
+    REFUSES WHAT `box prove` REFUSES BEFORE IT STARTS (#539): the same `resolve_box_image`, asked
+    of the box this deployment runs, says an image its sandbox kind cannot honour; and a reference
+    that does not parse is refused with it. Every refusal is `INVALID` with "Nothing was changed".
+
+    AN IMAGE THAT CHANGED MARKS EVERY RECORDED PROOF OF THE PROJECT STALE, so the gate holds with
+    the reason and the next job or `box prove` proves the box in the new image. The same image set
+    again is no change: nothing is written and no proof is marked."""
+    from beeverforge import box_prove
+    from beeverforge.contracts.project import BoxConfig
+    from beeverforge.factory import image_refused, resolve_box_image
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal.io import default_sandbox
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    wanted = str(image or "").strip()
+    why = image_refused(wanted) if wanted else ""
+    if not why and wanted:
+        box = (found.box or BoxConfig()).model_copy(update={"image": wanted})
+        try:
+            resolve_box_image(found.model_copy(update={"box": box}), sandbox=default_sandbox())
+        except ValueError as exc:
+            why = str(exc)
+    if why:
+        return refused(INVALID, f"the image was not changed — {' '.join(why.split())[:400]}. "
+                                f"Nothing was changed.", project=found.name, image=wanted)
+    try:
+        changed = ProjectRegistry().set_box_image(found.name, wanted)
+    except KeyError:
+        return _no_such_project(project)
+    marked = 0
+    if changed:
+        previous = (found.box.image if found.box else None) or "the deployment's default"
+        now = wanted or "the deployment's default"
+        marked = box_prove.mark_stale(found.name,
+                                      f"the box image was changed ({previous} → {now})")
+    said = (f"{found.name}: box image {wanted!r}" if wanted else
+            f"{found.name}: box image cleared — the deployment's default applies")
+    said += (" — unchanged" if not changed else
+             f" — the box's proof is stale, so the next job or `box prove {found.name}` proves "
+             f"it in the new image" if marked else
+             " — takes effect on the next job (no proof was recorded to go stale)")
+    return done(said, project=found.name, image=wanted, changed=changed, stale=marked)
 
 
 def _either(value: object) -> bool | None:
@@ -7760,6 +8675,278 @@ async def _project_set_preview(*, project: str, by: Actor, required: object = No
     return done(said, project=project, preview=saved.model_dump(mode="json"), dropped=dropped)
 
 
+# ── a project's board columns: read and set (#585) ─────────────────────────────────────────────
+#
+# THE MAPPING FROM A STAGE TO A COLUMN WAS A LINE OF YAML, written by hand inside the worker image
+# from the sentence the doctor's `board_columns` and `board_stages` findings print. These two rows
+# are the same line, read and written through the board's own row: the option THIS board reads
+# (`columns`, or `status_map` on Jira), and `pickup_status` for the column that dispatches work.
+
+def _board_columns_of(proj: Project) -> tuple[BoardAdapter | None, list[str] | None]:
+    """`(board, its column names)` — the board the project's row builds, and what it reports.
+    `(None, None)` when the project has no board; `(board, None)` when it could not be read,
+    which is not a board without columns."""
+    from beeverforge.adapters.board.factory import build_board
+    from beeverforge.credentials import deployment_tracker_token, tracker_token_for
+
+    board = build_board(
+        proj, token_provider=lambda: tracker_token_for(proj) or deployment_tracker_token(proj))
+    if board is None:
+        return None, None
+    return board, board.column_names()
+
+
+def _board_mapping(board: BoardAdapter, names: list[str]) -> dict[str, str | None]:
+    """Each stage the core defines, and the column of this board that is it — `None` for a stage
+    no column is, which is what the doctor's `board_columns` reports as missing."""
+    from beeverforge.adapters.board.base import stage_column
+    from beeverforge.adapters.board.columns import BOARD_ORDER
+
+    return {key: stage_column(board, key, existing=True, names=names) or None
+            for key in BOARD_ORDER}
+
+
+def _the_board_of(proj: Project, *, nothing_changed: bool,
+                  ) -> tuple[BoardAdapter | None, list[str], Outcome | None]:
+    """`(board, names, None)`, or `(None, [], why)` — the refusal for a project with no board and
+    for a board that could not be read. A board that cannot say which columns it has is UNAVAILABLE,
+    never "has none": the caller would map a stage to a column it could not check."""
+    tail = " Nothing was changed." if nothing_changed else ""
+    try:
+        board, names = _board_columns_of(proj)
+    except ValueError as exc:
+        return None, [], refused(INVALID, f"{proj.name}'s board cannot be built: {exc}.{tail}",
+                                 project=proj.name)
+    if board is None:
+        return None, [], refused(INVALID, f"{proj.name} has no board configured, so there are no "
+                                          f"columns to map.{tail}", project=proj.name)
+    if names is None:
+        return None, [], refused(
+            UNAVAILABLE, f"{proj.name}'s board could not be read, so its columns are not known "
+                         f"and a mapping cannot be checked against them.{tail} Run "
+                         f"`beeverforge doctor {proj.name}` for what stopped the read.",
+            project=proj.name)
+    return board, names, None
+
+
+def _columns_asked(columns: object) -> dict[str, str]:
+    """`{stage: column}` from what a caller handed: a mapping, a list of `stage=column`, or the
+    words of a front end — a JSON object or `stage=column` pairs, comma-separated. A stage is
+    named by the core's key, in any case and with `-` or a space for `_` (`in progress`)."""
+    import json
+
+    if columns in (None, "", [], (), {}):
+        return {}
+    if isinstance(columns, Mapping):
+        pairs = [(k, v) for k, v in columns.items()]
+    else:
+        items = columns if isinstance(columns, list | tuple) else None
+        if items is None:
+            text = str(columns).strip()
+            if text.startswith("{"):
+                try:
+                    obj = json.loads(text)
+                except ValueError:
+                    raise ValueError(f"{text!r} is not a JSON object of stage: column") from None
+                if not isinstance(obj, dict):
+                    raise ValueError(f"{text!r} is not a JSON object of stage: column")
+                return _columns_asked(obj)
+            items = text.split(",")
+        pairs = []
+        for item in (str(i).strip() for i in items):
+            if not item:
+                continue
+            stage, eq, column = item.partition("=")
+            if not eq:
+                raise ValueError(f"{item!r} is not stage=column")
+            pairs.append((stage, column))
+    return {re.sub(r"[\s-]+", "_", str(stage).strip().lower()): str(column).strip()
+            for stage, column in pairs}
+
+
+def _said_mapping(mapping: dict[str, str | None]) -> str:
+    mapped = [f"{k}→{v}" for k, v in mapping.items() if v]
+    unmapped = [k for k, v in mapping.items() if not v]
+    return (f"mapped: {', '.join(mapped) or 'none'}"
+            + (f"; unmapped: {', '.join(unmapped)}" if unmapped else ""))
+
+
+async def _project_board_columns(*, project: str, by: Actor) -> Outcome:
+    """A project's board as the platform reads it: its kind and address, the columns the board
+    reports, the stage each of them is, and the column that dispatches work.
+
+    A STAGE NO COLUMN IS, IS `None` — what the doctor's `board_columns` and `board_stages`
+    findings call unmapped. `pickup_on_board` says whether the column that dispatches is one the
+    board has: `pickup` alone would read as healthy when it names the platform's own `TO-DO` on a
+    board that renamed it. A project with no board answers `board: null`, which is a legitimate
+    setup; a board that could not be read is UNAVAILABLE, never a board with no columns."""
+    import asyncio
+
+    from beeverforge.adapters.board.base import stage_option
+    from beeverforge.adapters.board.columns import BOARD_ORDER
+    from beeverforge.doctor import _board_coordinates
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    try:
+        board, names = await asyncio.to_thread(_board_columns_of, found)
+    except ValueError as exc:
+        return refused(INVALID, f"{project}'s board cannot be built: {exc}", project=project)
+    if board is None:
+        return done(f"{project} has no board configured — its tickets are named directly",
+                    project=project, board=None, columns=[], mapping={}, pickup=None,
+                    pickup_on_board=False, stages=list(BOARD_ORDER))
+    if names is None:
+        return refused(UNAVAILABLE, f"{project}'s board could not be read, so its columns are "
+                                    f"not known. Run `beeverforge doctor {project}` for what "
+                                    f"stopped the read.", project=project)
+    mapping = _board_mapping(board, names)
+    pickup = str(board.pickup_column() or "")
+    address = _board_coordinates(found)
+    kind = (found.tracker.kind or "").strip().lower()
+    return done(f"{project}: {kind} board {address} has {len(names)} columns "
+                f"({', '.join(names)}); {_said_mapping(mapping)}; work is picked up from "
+                f"{pickup!r}" + ("" if pickup in names else ", which the board does not have"),
+                project=project, board={"kind": kind, "address": address}, columns=names,
+                mapping=mapping, pickup=pickup, pickup_on_board=pickup in names,
+                option=stage_option(board), stages=list(BOARD_ORDER))
+
+
+async def _project_set_board_columns(*, project: str, by: Actor, columns: object = None,
+                                     pickup: object = None) -> Outcome:
+    """Map the core's stages onto a project's board columns and name the column that dispatches
+    work — written to the tracker options the way `project_set_preview` writes its field, merged
+    into what is held, and answering the new mapping.
+
+    DECIDED BEFORE ANYTHING IS WRITTEN, AND EVERY REFUSAL IS `INVALID` WITH "Nothing was changed"
+    AND THE BOARD'S ACTUAL COLUMNS: a column the board does not have (matched without case, and
+    written as the board spells it), a stage the core does not define, two stages on one column
+    (a column reads back as one stage), a `pickup` that is not the `todo` column asked beside it.
+
+    THE BOARD ITSELF IS ASKED WHETHER IT WILL READ WHAT IS ABOUT TO BE WRITTEN: the project's
+    options are merged on a copy, the board the registry's row builds from the copy is read, and
+    what it answers for each stage asked is compared with the ask. A board that ignores the option
+    (the local one reads its own rows) is refused, not reported as changed — the same board the
+    poller, the doctor and the card's door build, from the same options, on their next pass and
+    with no restart.
+
+    THE QUEUE IS THE `todo` COLUMN, and `pickup_status` is the poller's own name for it, which
+    wins where both are held. So a `todo` set while a `pickup_status` is held moves it too, and a
+    `pickup` set beside a held `todo` mapping moves that, or the one written last would be silently
+    the other's loser."""
+    import asyncio
+    import json
+
+    from beeverforge.adapters.board.base import stage_option
+    from beeverforge.adapters.board.columns import BOARD_ORDER
+    from beeverforge.adapters.board.factory import build_board
+    from beeverforge.credentials import deployment_tracker_token, tracker_token_for
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    board, names, bad = await asyncio.to_thread(_the_board_of, found, nothing_changed=True)
+    if bad or board is None:
+        # `board` is only ever None beside a refusal; the second test is for the type checker
+        return bad or refused(INVALID, f"{project} has no board configured. Nothing was changed.",
+                              project=project)
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{why}. Nothing was changed. The board's columns are: "
+                                f"{', '.join(names) or 'none'}.", project=project, columns=names,
+                       stages=list(BOARD_ORDER))
+
+    def on_the_board(column: str) -> str:
+        return next((n for n in names if n.casefold() == column.strip().casefold()), "")
+
+    try:
+        asked = _columns_asked(columns)
+    except ValueError as exc:
+        return no(str(exc))
+    wanted_pickup = str(pickup or "").strip()
+    if not asked and not wanted_pickup:
+        return no("say a stage and its column (`todo=Ready`), a pickup column, or both")
+    chosen: dict[str, str] = {}
+    for stage, column in asked.items():
+        if stage not in BOARD_ORDER:
+            return no(f"{stage!r} is not a stage the core defines (the stages are "
+                      f"{', '.join(BOARD_ORDER)})")
+        spelled = on_the_board(column)
+        if not spelled:
+            return no(f"the board has no column {column!r} to map {stage!r} to")
+        chosen[stage] = spelled
+    if wanted_pickup and not (queue := on_the_board(wanted_pickup)):
+        return no(f"the board has no column {wanted_pickup!r} to pick work up from")
+    if wanted_pickup:
+        if "todo" in chosen and chosen["todo"].casefold() != queue.casefold():
+            return no(f"`todo` is {chosen['todo']!r} and the pickup is {queue!r}, and the queue is "
+                      f"one column")
+        wanted_pickup = queue
+
+    option = stage_option(board)
+    if not option:
+        return no(f"this board declares its columns nowhere, so {', '.join(chosen)} cannot be "
+                  f"mapped")
+    options = dict(found.tracker.options or {})
+    try:
+        held = json.loads(options.get(option) or "{}")
+        if not isinstance(held, dict):
+            raise ValueError("not an object")
+    except ValueError:
+        return no(f"the project's tracker option `{option}` is not a JSON object of stage: "
+                  f"column, so it cannot be merged into and would be lost")
+    held = {str(k): str(v) for k, v in held.items()}
+    merged = {**held, **chosen}
+    for stage, column in chosen.items():
+        other = next((o for o, c in merged.items()
+                      if o != stage and c.strip().casefold() == column.casefold()), "")
+        if other:
+            return no(f"{stage!r} and {other!r} cannot both be the column {column!r}: a column is "
+                      f"one stage")
+
+    # THE QUEUE, ONE COLUMN UNDER TWO NAMES (see the docstring)
+    queue_now = wanted_pickup or chosen.get("todo", "")
+    write = {option: json.dumps(merged, ensure_ascii=False)}
+    if queue_now and (wanted_pickup or options.get("pickup_status")):
+        write["pickup_status"] = queue_now
+    if wanted_pickup and "todo" in held and "todo" not in chosen:
+        merged["todo"] = chosen["todo"] = wanted_pickup
+        write[option] = json.dumps(merged, ensure_ascii=False)
+
+    # ASK THE BOARD IT WILL BE BUILT AS, from a copy: what it answers is the new mapping.
+    trial = found.model_copy(deep=True)
+    trial.tracker.options = {**options, **write}
+    after = build_board(
+        trial, token_provider=lambda: tracker_token_for(trial) or deployment_tracker_token(trial))
+    if after is None:
+        return no("this board cannot be built from the options it would hold")
+    seen = _board_mapping(after, names)
+    unread = [s for s, c in chosen.items() if (seen.get(s) or "").casefold() != c.casefold()]
+    if unread or (queue_now and str(after.pickup_column()).casefold() != queue_now.casefold()):
+        return no(f"this board does not read `{option}`/`pickup_status` for "
+                  f"{', '.join(unread) or 'its pickup column'}, so it would go on reading the old "
+                  f"mapping")
+
+    changed = any(options.get(k) != v for k, v in write.items())
+    if changed:
+        try:
+            ProjectRegistry().set_tracker_options(project, write)
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            why = " ".join(str(exc).split())[:300]
+            return refused(INVALID, f"the mapping was not saved — {why}. Nothing was changed.",
+                           project=project)
+    pick = str(after.pickup_column() or "")
+    return done(f"{project}: {_said_mapping(seen)}; work is picked up from {pick!r}"
+                + (" — takes effect on the next pass, no restart needed (the registry is read "
+                   "per run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, mapping=seen, pickup=pick,
+                pickup_on_board=pick in names, columns=names, option=option)
+
+
 # ── registering a project, and making it ready to move a ticket (#741) ──────────────────────────
 #
 # THREE DOORS WROTE A PROJECT, AND NONE WAS A ROW. `beeverforge project add` and `project init`
@@ -7787,9 +8974,9 @@ def _the_steps_came_to(project: str, steps: list[dict], **data: object) -> Outco
 
 def _differs(held, asked) -> list[str]:
     """The fields `asked` was given that `held` does not hold the same — `[]` when the registry
-    already says what was asked. An axis agrees when its kind and its repository are the same and
-    every option asked for is held with the same value, so a board attached since, or a credential
-    variable named since, is not a disagreement."""
+    already says what was asked. An axis agrees when its kind and its repository are the same (in
+    any case, #385) and every option asked for is held with the same value, so a board attached
+    since, or a credential variable named since, is not a disagreement."""
     from beeverforge.contracts.project import ProviderRef
 
     out = []
@@ -7797,7 +8984,7 @@ def _differs(held, asked) -> list[str]:
         want, have = getattr(asked, key), getattr(held, key, None)
         if isinstance(want, ProviderRef):
             same = (isinstance(have, ProviderRef) and want.kind == have.kind
-                    and want.repo == have.repo
+                    and (want.repo or "").casefold() == (have.repo or "").casefold()
                     and all(have.options.get(k) == v for k, v in want.options.items()))
         else:
             same = want == have
@@ -7822,7 +9009,7 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
     answer (`changed: false`), so a script that adds and then initialises can be run twice; one
     registered differently is refused, naming what differs, and nothing is written. Adding again is
     not how a project is changed — its own rows are (`project_set_model`, `project_set_language`),
-    and `project_remove` first is how it is replaced."""
+    and `project_update` changes where its repository, tracker or CI is."""
     from pydantic import ValidationError
 
     from beeverforge import doors
@@ -7875,9 +9062,10 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
         differs = _differs(held, asked)
         if differs:
             return refused(CONFLICT, f"{name} is already registered, with a different "
-                                     f"{', '.join(differs)} — nothing was changed. A project is "
-                                     f"changed by its own rows (project_set_model, "
-                                     f"project_set_language), or removed first and added again",
+                                     f"{', '.join(differs)} — nothing was changed. Where its "
+                                     f"repository, tracker or CI is changes with project_update; "
+                                     f"its model and language by their own rows "
+                                     f"(project_set_model, project_set_language)",
                            project=name, differs=differs)
         return done(f"{name} is already registered as asked — nothing was changed", project=name,
                     changed=False, registered=held.model_dump(mode="json", exclude_none=True))
@@ -7890,6 +9078,129 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
         return refused(CONFLICT, f"{name} was not registered — {exc}", project=name)
     return done(f"registered project {name!r}", project=name, changed=True,
                 registered=asked.model_dump(mode="json", exclude_none=True))
+
+
+class _Refusal(Exception):
+    """A refusal `project_update` decided inside the registry's lock, carried out of it."""
+
+    def __init__(self, outcome: Outcome) -> None:
+        super().__init__(outcome.message)
+        self.outcome = outcome
+
+
+def _axes_updated(held, *, name: str, repo_path: str, provider: str, repo: str, board_owner: str,
+                  board_number: str, organization: str, ado_project: str, repository: str,
+                  work_item_type: str, token_env: str, ci: str) -> dict:
+    """The `Project` fields `project_update` writes over `held`: `{field: value}`, or `_Refusal`.
+
+    THE QUESTIONS ARE `project_add`'s, ASKED OF THE SAME FUNCTIONS (`doors.foreign_host`,
+    `doors.axes_for`): whose host the address is, the kind on every axis, whether the coordinates
+    were given. What is not said is what is HELD — the kind and repository of the tracker when the
+    address is not moved, and every option the axis already has (the attached board, a credential
+    variable) when its kind stays — so an update changes what it names and nothing else."""
+    from beeverforge import doors
+    from beeverforge.contracts.project import ProviderRef
+
+    moved = bool(repo_path)
+    where = repo_path or held.repo_path
+    fields: dict = {}
+    if moved:
+        fields["repo_path"] = where
+    axes: dict = {}
+    if moved or provider or repo or board_owner or board_number or organization or ado_project \
+            or repository or work_item_type or token_env:
+        chosen = provider or ("" if moved else held.tracker.kind)
+        try:
+            foreign = doors.foreign_host(where, provider=chosen)
+        except ValueError as exc:
+            raise _Refusal(refused(INVALID, str(exc), project=name)) from exc
+        if foreign:
+            raise _Refusal(refused(INVALID, doors.foreign_refusal(foreign), project=name,
+                                   foreign=foreign))
+        # THE HELD REPOSITORY STANDS IN for one not given, except where it is not the code's name:
+        # on Azure DevOps the tracker's is the project inside the organisation
+        seed = "" if moved or held.tracker.kind == "azure_devops" else held.tracker.repo or ""
+        try:
+            axes = doors.axes_for(
+                name, where, provider=chosen, repo=repo or seed, organization=organization,
+                ado_project=ado_project, repository=repository, work_item_type=work_item_type,
+                token_env=token_env, board_owner=board_owner, board_number=board_number)
+        except doors.MissingCoordinates as exc:
+            missing = [flag.lstrip("-").replace("-", "_") for flag in exc.missing]
+            them = "it" if len(missing) == 1 else "them"
+            raise _Refusal(refused(
+                INVALID, f"{name} was not updated: {', '.join(missing)} could not be read from "
+                         f"{where!r}, and a project of this kind needs {them} — pass {them}",
+                project=name, missing=missing)) from exc
+    if ci:
+        axes["ci"] = ProviderRef(kind=ci.lower(), repo=None, options={})
+    for axis, new in axes.items():
+        have = getattr(held, axis, None)
+        if have is not None and have.kind == new.kind:
+            new = ProviderRef(kind=new.kind, repo=new.repo or have.repo,
+                              options={**have.options, **new.options})
+        elif axis == "ci" and new.repo is None:
+            new = ProviderRef(kind=new.kind, repo=held.tracker.repo, options={})
+        fields[axis] = new
+    return fields
+
+
+async def _project_update(*, project: str, by: Actor, repo_path: object = "",
+                          provider: object = "", repo: object = "", board_owner: object = "",
+                          board_number: object = "", organization: object = "",
+                          ado_project: object = "", repository: object = "",
+                          work_item_type: object = "", token_env: object = "",
+                          ci: object = "") -> Outcome:
+    """Change where a registered project's repository, tracker or CI is — one write, and only the
+    axes named.
+
+    `project_add` REFUSES A NAME THAT IS REGISTERED DIFFERENTLY, and `project_remove` then
+    `project_add` drops the entry's model, language, preview policy, `enabled` and attached board.
+    This keeps them: it reads the entry under the registry's lock, writes the repository and the
+    axes the address and options say, and leaves the rest as the file has it.
+
+    EVERY REFUSAL `project_add` MAKES FOR THE SAME INPUT IS MADE HERE, by the same functions (the
+    host, the coordinates, the credential variable's name, one GitHub organisation per
+    installation, one preview slug), and each leaves the entry as it was. A call that matches what
+    is held answers `changed: false` and does not rewrite the file. THE NAME IS NOT CHANGED, and
+    neither is where the code lives — this says only what the registry says."""
+    from pydantic import ValidationError
+
+    from beeverforge.registry import ProjectRegistry
+
+    given = dict(repo_path=_given(repo_path), provider=_given(provider), repo=_given(repo),
+                 board_owner=_given(board_owner), board_number=_given(board_number),
+                 organization=_given(organization), ado_project=_given(ado_project),
+                 repository=_given(repository), work_item_type=_given(work_item_type),
+                 token_env=_given(token_env), ci=_given(ci))
+    # AN UNREGISTERED NAME IS ASKED FIRST: a typo is the commonest cause, and "say what to change"
+    # to a name nobody holds would send the person to the wrong problem
+    try:
+        ProjectRegistry().get(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was updated")
+    if not any(given.values()):
+        return refused(INVALID, f"{project} was not updated — say what to change: "
+                                f"{', '.join(given)}", project=project)
+    try:
+        fields = list(ProjectRegistry().set_axes(
+            project, lambda held: _axes_updated(held, name=project, **given)))
+    except KeyError:
+        return _no_such_project(project, so="nothing was updated")
+    except _Refusal as exc:
+        return exc.outcome
+    except ValidationError as exc:
+        return refused(INVALID, f"{project} was not updated — "
+                                f"{' '.join(str(exc).split())[:300]}", project=project)
+    except ValueError as exc:
+        return refused(CONFLICT, f"{project} was not updated — {exc}", project=project)
+    if not fields:
+        return done(f"{project} is already as asked — nothing was changed", project=project,
+                    changed=False, fields=[])
+    # THE AUDIT RECORD IS `perform`'s, ONE PER CALL: who, and the parameters given (a credential
+    # parameter masked there) — this row adds no second line
+    return done(f"updated {project!r}: {', '.join(fields)}", project=project, changed=True,
+                fields=fields)
 
 
 # ── making a registered project ready: a row of several steps (#741) ────────────────────────────
@@ -8092,12 +9403,21 @@ def _the_context_step(name: str) -> dict | None:
                                        f"for the product role — {where}")
 
 
-def _the_manifest_step(project, *, local: bool) -> tuple[dict, str]:
+def _the_manifest_step(project, *, local: bool,
+                       reach_only: bool = False) -> tuple[dict, str]:
     """The manifest scaffolded into the project's checkout — `(step, base_branch)`. Skipped for a
-    project registered by its clone URL, which has no checkout here to write into."""
-    import subprocess
+    project registered by its clone URL, which has no checkout here to write into.
 
-    from beeverforge.onboarding.starter import MANIFEST_TEMPLATE
+    `reach_only` (the panel's add route, #689) writes into a checkout that is THERE and skips one
+    that is not, saying so: a panel in a container does not see the operator's path, and `project
+    init` run where the checkout is makes the manifest. Without it a missing directory is made.
+
+    ON THE COMPOSE STACK THE PROCESS IS ROOT and the checkout is a person's (#732): the branch is
+    read, and the manifest WRITTEN, as the checkout's owner — never written by root and handed
+    over, which would follow a link the person made to a path only root can write. A manifest
+    already there is already there whatever the read says; a read git or gitowner refuses when
+    one is to be written is a failed step with its reason, never a quiet `main`."""
+    from beeverforge.onboarding.starter import scaffold_manifest
     from beeverforge.util.causes import first_message
 
     name, where = project.name, project.repo_path
@@ -8105,31 +9425,45 @@ def _the_manifest_step(project, *, local: bool) -> tuple[dict, str]:
         return _step("manifest", STEP_SKIPPED, f"{name} is registered by its clone URL — the "
                                                f"factory fetches the code itself, so there is no "
                                                f"checkout here to write a manifest into"), "main"
+    if reach_only and not Path(where).expanduser().is_dir():
+        return _step("manifest", STEP_SKIPPED,
+                     f"manifest: {where} is not reachable from here, so none was scaffolded — "
+                     f"`beeverforge project init {name}` run where the checkout is completes it",
+                     left=True), "main"
     base_branch = "main"
+    checkout = str(Path(where).expanduser())
     try:
-        # WHICH BRANCH THIS CHECKOUT IS ON: the manifest names it, and `git init` still yields
-        # `master` on plenty of machines — a manifest naming a branch that does not exist made the
-        # pickup gate hold every card with nothing saying why. `symbolic-ref --short HEAD` answers
-        # on an unborn branch too, where `rev-parse --abbrev-ref HEAD` exits 128.
-        head = subprocess.run(["git", "-C", str(Path(where).expanduser()), "symbolic-ref",
-                               "--short", "HEAD"], capture_output=True, text=True, check=False)
-        named = (head.stdout or "").strip()
-        base_branch = named if head.returncode == 0 and named else "main"
         # THE ONE READER DECIDES WHETHER THIS CHECKOUT HAS A MANIFEST: a checkout still on the
         # directory's retired name is refused with what to rename, and nothing is written beside
-        # the manifest it has (review, 2026-08-25).
+        # the manifest it has (review, 2026-08-25). ASKED BEFORE THE BRANCH IS READ (#732): a
+        # manifest already there is a step already done, as every step asks first, and a read
+        # that fails then costs nothing — it was `main`, quietly, before #732.
         dest = namespace.resolve(Path(where).expanduser(), project.manifest_path, project=name)
         if dest.exists():
+            try:
+                unread, base_branch = _the_branch_the_checkout_is_on(checkout)
+            except gitowner.Refused:
+                unread = "refused"
             return _step("manifest", STEP_ALREADY, f"manifest already exists: {dest}",
-                         path=str(dest)), base_branch
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        scaffold = MANIFEST_TEMPLATE.replace("base_branch: main", f"base_branch: {base_branch}")
+                         path=str(dest)), ("main" if unread else base_branch)
+        unread, base_branch = _the_branch_the_checkout_is_on(checkout)
+        if unread:
+            return _step("manifest", STEP_FAILED, unread), "main"
+        scaffold = scaffold_manifest(Path(where).expanduser()).replace(
+            "base_branch: main", f"base_branch: {base_branch}")
         if local:
             # THE SOURCE SAYS WHOSE CONTEXT IT IS: the product module reads the pair from both
             # ends, and on this runtime both are ours to write.
             scaffold += "\n# The product role's context repository (created for you).\n"
             scaffold += f"docs_repo: {name}-context\n"
-        dest.write_text(scaffold)
+        if gitowner.is_switched(checkout):
+            _write_as_the_owner(checkout, dest, scaffold)
+        else:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(scaffold)
+    except gitowner.Refused as exc:
+        # WHOLE, cause and remedy: the broad branch below cuts at 300 characters (#704).
+        return _step("manifest", STEP_FAILED, f"manifest: {exc}"), base_branch
     except namespace.RetiredNamespace as exc:
         return _step("manifest", STEP_FAILED, str(exc)), base_branch
     except Exception as exc:  # noqa: BLE001 — a checkout that cannot be written is a failed step
@@ -8145,10 +9479,63 @@ def _the_manifest_step(project, *, local: bool) -> tuple[dict, str]:
         path=str(dest)), base_branch
 
 
+def _the_branch_the_checkout_is_on(checkout: str) -> tuple[str, str]:
+    """`("", branch)`, or `(why, "main")` when git could not read it in a repository (#732).
+
+    WHICH BRANCH THIS CHECKOUT IS ON: the manifest names it, and `git init` still yields `master`
+    on plenty of machines — a manifest naming a branch that does not exist made the pickup gate
+    hold every card with nothing saying why. `symbolic-ref` answers on an unborn branch too, where
+    `rev-parse --abbrev-ref HEAD` exits 128; `--quiet` makes a detached HEAD exit 1, which is
+    `main` as before. Read as the checkout's owner: root is refused there for dubious ownership.
+    A directory that is no repository is `main`, as it always was. Raises `gitowner.Refused`."""
+    import subprocess
+
+    with gitowner.running_as_owner(checkout) as (at, how):
+        head = subprocess.run(["git", "-C", at, "symbolic-ref", "--quiet", "--short", "HEAD"],
+                              capture_output=True, text=True, check=False, **how)
+    named = (head.stdout or "").strip()
+    if head.returncode == 0 and named:
+        return "", named
+    if head.returncode in (0, 1) or not gitowner.is_repository(checkout):
+        return "", "main"
+    # A REFUSAL SAYS ITS CAUSE AND ITS REMEDY: git's words are the cause, and the remedy is to
+    # mend what they name and run init again, never to accept a manifest naming a guessed `main`
+    return (f"manifest: the branch the checkout is on could not be read "
+            f"(git: {(head.stderr or '').strip()}) — nothing was written; mend what git names in "
+            f"{checkout} and run `beeverforge project init` again"), "main"
+
+
+def _write_as_the_owner(checkout: str, dest: Path, text: str) -> None:
+    """Make `dest`'s directory and write `text` to it AS THE CHECKOUT'S OWNER (#732), the user git
+    runs as there (`gitowner`). Root writes nothing in the person's checkout: written by root and
+    then handed over, a `.beeverforge` or `project.yaml` the person had made a link would have had
+    root create, and then give them, a file anywhere root can write. As the owner, a link reaches
+    only what the owner could already write. Refused as `gitowner` refuses; a write the owner
+    cannot make raises with the shell's own words."""
+    import subprocess
+
+    with gitowner.running_as_owner(checkout) as (_at, how):
+        done = subprocess.run(
+            ["sh", "-c", 'umask 022 && mkdir -p -- "$1" && cat > "$2"', "sh",
+             str(dest.parent), str(dest)],
+            input=text, capture_output=True, text=True, check=False, **how)
+    if done.returncode != 0:
+        # SAID WHOLE, WITH ITS REMEDY (a `Refused`, not the broad branch's 300 characters): the
+        # likely cause is an entry an earlier release wrote there as root, which the owner cannot
+        # write into, and giving it back to the owner is the way out (the review of #826).
+        owner = f"{how.get('user')}:{how.get('group')}" if how else "the checkout's owner"
+        raise gitowner.Refused(
+            f"{dest} could not be written as the checkout's owner: "
+            f"{(done.stderr or '').strip() or f'exit {done.returncode}'}",
+            f"give what is already there back to the owner (`chown -R {owner} "
+            f"{dest.parent}`) and run `beeverforge project init` again")
+
+
 def _project_init_steps(name: str, *, repo_path: str, repo: str, board_owner: str,
-                        language: str, provider: str) -> Outcome:
+                        language: str, provider: str, reach_only: bool = False) -> Outcome:
     """`project_init`'s steps, in order, off the loop that called it. NONE RAISES: each says what
-    it came to, a failure included, so the answer names every step that ran."""
+    it came to, a failure included, so the answer names every step that ran. `reach_only` is the
+    manifest step's (#689): the panel's add route does not make a checkout it cannot see."""
     from beeverforge.registry import ProjectRegistry
     from beeverforge.util.causes import first_message
 
@@ -8187,14 +9574,14 @@ def _project_init_steps(name: str, *, repo_path: str, repo: str, board_owner: st
              or getattr(getattr(found, "tracker", None), "kind", "")) == "local"
     if local and (context := _the_context_step(name)) is not None:
         steps.append(context)
-    manifest, base_branch = _the_manifest_step(found, local=local)
+    manifest, base_branch = _the_manifest_step(found, local=local, reach_only=reach_only)
     steps.append(manifest)
     return _the_steps_came_to(name, steps, local=local, base_branch=base_branch)
 
 
 async def _project_init(*, project: str, by: Actor, repo_path: object = "", repo: object = "",
                         board_owner: object = "", language: object = "",
-                        provider: object = "") -> Outcome:
+                        provider: object = "", reach_only: object = "") -> Outcome:
     """From nothing to a project that can move a ticket — everything an API can do, done.
 
     CONVERGES rather than performs a fixed script: each step runs only if its result is missing,
@@ -8208,7 +9595,8 @@ async def _project_init(*, project: str, by: Actor, repo_path: object = "", repo
 
     return await asyncio.to_thread(
         _project_init_steps, _given(project), repo_path=_given(repo_path), repo=_given(repo),
-        board_owner=_given(board_owner), language=_given(language), provider=_given(provider))
+        board_owner=_given(board_owner), language=_given(language), provider=_given(provider),
+        reach_only=str(_given(reach_only)).lower() in ("1", "true", "yes"))
 
 
 # ── onboarding a product's context repository: a row of several steps (#741) ────────────────────
@@ -8294,8 +9682,12 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
     withhold.append(_the_credential_in(url))
     clone = gitpin.argv(["clone", "--no-local", *([] if made_now else ["--depth", "1"]), "--", url,
                          str(root)])
+    # the clone writes `url`, credential and all, down as `origin`, which the push below reaches:
+    # both ask no credential helper (#744)
+    env = gitcredential.forge_env(url)
     try:
-        cloned = subprocess.run(clone, capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S)
+        cloned = subprocess.run(clone, capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S,
+                                env=env)
     except subprocess.TimeoutExpired:
         # SAID IN A SENTENCE, NEVER AS THE COMMAND: `str(TimeoutExpired)` is the whole argv, and
         # the address in it carries the forge's credential — a clone that ran out of time put
@@ -8333,20 +9725,22 @@ def _the_declaration_step(project, docs_repo: str, root: Path, *, sources: list[
                           capture_output=True, text=True, timeout=60, check=False)
     named = (head.stdout or "").strip()
     base_branch = named if (head.returncode == 0 and named and named != "HEAD") else "main"
-    target = root / PRODUCT_YAML
+    # WHERE THE CONTEXT REPOSITORY KEEPS IT (#265): `.openfactory/` when that is its folder.
+    product_yaml = namespace.in_repo(root, PRODUCT_YAML)
+    target = root / product_yaml
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(result.product_yaml, encoding="utf-8")
     branch = proposal_branch(name)
     bot = bot_identity()
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
-    for args in (["checkout", "-b", branch], ["add", "--", PRODUCT_YAML],
+    for args in (["checkout", "-b", branch], ["add", "--", product_yaml],
                  ["commit", "-m", f"{name}: declare this product for BeeverForge"],
                  # --force: the bot's OWN onboarding branch, so a run after a partial failure
                  # (pushed, then the review request did not open) overwrites rather than
                  # dead-locking on a non-fast-forward — and an open review shows the latest
                  gitpin.pinned(["push", "--force", "-u", "--", "origin", branch])):
         ran = subprocess.run(["git", "-C", str(root), *ident, *args],
-                             capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S)
+                             capture_output=True, text=True, timeout=_A_CONTEXT_GIT_S, env=env)
         if ran.returncode != 0:
             # `origin` IS THE CLONE'S ADDRESS, and a push that cannot reach it names it.
             said = _withheld(ran.stderr or '', *withhold)[-200:]
@@ -8506,6 +9900,19 @@ CATALOG: dict[str, ActionSpec] = {
             choose_when="for a parked job a re-run cannot advance, and for an ORPHANED one "
                         "(ticket closed, workflow still holding the line). The ticket is left for "
                         "its owner rather than thrown away",
+        ),
+        ActionSpec(
+            name="dismiss",
+            summary="close a held job whose workflow has ended, leaving its card where it is",
+            run=_dismiss,
+            refuses=(NOT_FOUND, CONFLICT, INVALID, UNAVAILABLE),
+            required=("project", "issue"),
+            optional=("why",),
+            params={"why": "one sentence saying why it needs nobody — it is stored with the "
+                           "dismissal and shown"},
+            choose_when="for a held job whose workflow already ended and which needs nobody "
+                        "(shipped by hand, rebuilt elsewhere). A workflow that still runs is "
+                        "`skip`'s",
         ),
         ActionSpec(
             name="ack",
@@ -9105,6 +10512,24 @@ CATALOG: dict[str, ActionSpec] = {
                         "operator's",
         ),
         ActionSpec(
+            name="product_resume_parked",
+            scope=PRODUCT,
+            summary="send a card whose work stopped and waits on a person back to work, with an "
+                    "instruction for the next attempt or narrower criteria written on the card",
+            run=_product_resume_parked,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "number"),
+            optional=("instruction", "criteria"),
+            params={"criteria": "what the card must meet now, one per line — only on a card the "
+                                "product role opened from a request or a defect"},
+            # THE MODULE DECIDES WHO (#482): a product admin, or an operator this row vouches for
+            needs_admin=False,
+            choose_when="when a product person answers a parked card from the card on the "
+                        "product view — the floor's `resume` and `skip` are the operator's, and "
+                        "a park that asks a question is answered with one of its options there; "
+                        "the conversation can say the same",
+        ),
+        ActionSpec(
             name="product_accept_change",
             scope=PRODUCT,
             summary="record that the change waiting on a card, as its requester tried it in its "
@@ -9446,6 +10871,28 @@ CATALOG: dict[str, ActionSpec] = {
             needs_code=False,
         ),
         ActionSpec(
+            name="product_people_set",
+            summary="set who may approve or act on a product: the whole list of people and their "
+                    "role (admin or engineer), in one write",
+            run=_product_people_set,
+            refuses=(INVALID, NOT_FOUND, DENIED),
+            required=("project", "people"),
+            installation=True,
+            # A PRODUCT BEFORE ITS CODE HAS PEOPLE TOO (#992): who may approve is the product's
+            needs_code=False,
+            params={"people": "the whole list, as `{person, role}` entries — the id the identity "
+                              "provider knows the person by, and `admin` or `engineer`; a person "
+                              "left out is removed, `[]` empties both lists"},
+        ),
+        ActionSpec(
+            name="product_people_list",
+            summary="read who may approve or act on a product, with the digest a set answers",
+            run=_product_people_list,
+            refuses=(NOT_FOUND,),
+            required=("project",),
+            needs_code=False,
+        ),
+        ActionSpec(
             name="project_remove",
             summary="unregister a project — nothing else about it is touched",
             run=_project_remove,
@@ -9490,6 +10937,23 @@ CATALOG: dict[str, ActionSpec] = {
                                 "agents understand"},
         ),
         ActionSpec(
+            name="project_set_box_image",
+            summary="say which image a project's box runs; empty goes back to the deployment's "
+                    "default, and a changed image marks the box proof stale",
+            run=_project_set_box_image,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project",),
+            # OPTIONAL BECAUSE EMPTY IS AN ANSWER: a required parameter that is empty is "missing"
+            # to the catalogue, and clearing the image is what an empty one asks for
+            optional=("image",),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): this is the registry's row for it, and
+            # reads nothing of the code
+            needs_code=False,
+            params={"image": "an image reference, e.g. `ghcr.io/acme/box:1.2`; empty clears it "
+                             "back to the deployment's default"},
+        ),
+        ActionSpec(
             name="project_set_preview",
             summary="decide a project's previews: whether one is required before a merge, how "
                     "long it lives, the names each service may receive, egress and limits",
@@ -9515,6 +10979,39 @@ CATALOG: dict[str, ActionSpec] = {
                 "cpus": "the CPU limit of each service, e.g. `2`",
                 "memory": "the memory limit of each service, e.g. `2g`",
                 "clear_env": "`true` to drop every run-time name before adding these",
+            },
+        ),
+        ActionSpec(
+            name="project_board_columns",
+            summary="read a project's board: its kind and address, the columns the board "
+                    "reports, the stage each is, and the column that dispatches work",
+            run=_project_board_columns,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            # NOT AN INSTALLATION ROW: it writes nothing (that flag is for a row that does), but
+            # it is the administrator's like the rest, `needs_admin` by default
+            # A PROJECT BEFORE ITS CODE IS READ TOO (#992): the board is the registry's row, and
+            # reads nothing of the code
+            needs_code=False,
+        ),
+        ActionSpec(
+            name="project_set_board_columns",
+            summary="map a project's stages onto its board's columns and name the column that "
+                    "dispatches work, written to the tracker options the way the board reads them",
+            run=_project_set_board_columns,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("columns", "pickup"),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "columns": "stage to column, merged into what is held: a mapping, or "
+                           "`todo=Ready,done=Shipped`; a stage is one the core defines "
+                           "(backlog, todo, in_progress, in_review, needs_review, needs_action, "
+                           "done) and a column is one the board has",
+                "pickup": "the column that dispatches work, one the board has; it is the `todo` "
+                          "column, and the two cannot differ",
             },
         ),
         ActionSpec(
@@ -9559,6 +11056,41 @@ CATALOG: dict[str, ActionSpec] = {
             },
         ),
         ActionSpec(
+            name="project_update",
+            summary="change where a registered project's repository, tracker or CI is — only "
+                    "the axes named, in one write, the rest of its entry kept",
+            run=_project_update,
+            refuses=(INVALID, NOT_FOUND, CONFLICT),
+            required=("project",),
+            optional=("repo_path", "provider", "repo", "board_owner", "board_number",
+                      "organization", "ado_project", "repository", "work_item_type", "token_env",
+                      "ci"),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS UPDATED TOO (#992): this is the registry's row for it
+            needs_code=False,
+            params={
+                "project": "the registered project to change",
+                "repo_path": "where the code is now: a path on the machine the factory runs on, "
+                             "or a clone URL; the axes its host says are written with it",
+                "provider": "the kind of the tracker, when the address cannot say it",
+                "repo": "the repository as its forge names it, e.g. `owner/name`",
+                "board_owner": "who owns the board the cards are on, given with `board_number`",
+                "board_number": "the board's number, given with `board_owner`",
+                "organization": "the organisation the project lives in, where its kind has one "
+                                "and the address does not carry it",
+                "ado_project": "the project inside that organisation, where the address does "
+                               "not carry it",
+                "repository": "the repository inside that project, where the address does not "
+                              "carry it",
+                "work_item_type": "the kind of card the factory writes on a board that has "
+                                  "several, spelled as the board spells it",
+                "token_env": "the NAME of the environment variable holding this project's "
+                             "credential — never the credential itself",
+                "ci": "the kind of CI that reports on its pull requests, e.g. `github_actions`, "
+                      "or `none`",
+            },
+        ),
+        ActionSpec(
             name="project_init",
             summary="make a project ready to move a ticket: register it if it is not, create its "
                     "board, seed its context repository where this installation owns it, and "
@@ -9566,9 +11098,11 @@ CATALOG: dict[str, ActionSpec] = {
             run=_project_init,
             refuses=(INVALID, NOT_FOUND, CONFLICT, FAILED),
             required=("project",),
-            optional=("repo_path", "repo", "board_owner", "language", "provider"),
+            optional=("repo_path", "repo", "board_owner", "language", "provider", "reach_only"),
             installation=True,
             params={
+                "reach_only": "`true` from a door that cannot see the operator's paths (the panel, "
+                              "#689): a checkout that is not there is skipped and said, never made",
                 "project": "the project's name in this deployment's registry — or the name to "
                            "register it under, with `repo_path`",
                 "repo_path": "where the code is, a path on the machine the factory runs on or a "
@@ -9619,6 +11153,22 @@ CATALOG: dict[str, ActionSpec] = {
             # A PROJECT BEFORE ITS CODE IS DIAGNOSED, NOT REFUSED (#992): the doctor's answer for
             # one is its `code` line, as `env_check`'s is
             needs_code=False,
+        ),
+        ActionSpec(
+            name="box_prove",
+            summary="prove one project's box — its image, its toolbox, its own `setup:` and "
+                    "gates; answers the proof document, or the handle of the proof running on "
+                    "the worker",
+            run=_box_prove,
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project",),
+            optional=("repo", "ref", "image", "sandbox"),
+            params={"repo": "owner/name — another of the product's repositories, proven on its "
+                            "own manifest",
+                    "ref": "a branch or tag whose manifest is measured and never recorded — "
+                           "by the shell's own `box prove` only; refused anywhere else",
+                    "image": "an image for this proof only",
+                    "sandbox": "which box to prove — default: the one this deployment runs"},
         ),
     )
 }

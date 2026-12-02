@@ -22,7 +22,8 @@ offer, and the next deployment writing it again. The layers are the core's; so i
                                                           `preview`, `channel_message`,
                                                           `card_transition`
     intake           "I already noted this"               `case.forget_project`,
-                                                          `events.forget_record`
+                     "the next item of the plan is..."    `events.forget_record`,
+                                                          `plans.forget_project`
     closed cards     "this was already reported as #N"    the row's own `remove_ticket`, each
     context          "requirement 66 covers this"         `authoring.forget_distillates`, only with
                                                           `--with-context`
@@ -335,8 +336,14 @@ async def close_runs(where, *, coordinator: str = "", client=None) -> Closed:
                 if str(wf.id).startswith(prefix)]
         await close_idle(client, mine, closed=closed, at_work=at_work)
         if coordinator:
+            # and OpenFactory 0.7's, until 1.0: an upgraded deployment may still run it
+            # (`FORMER_WORKFLOW_ID_PREFIX`)
+            from beeverforge.runtime.temporal import FORMER_WORKFLOW_ID_PREFIX
+
+            former = FORMER_WORKFLOW_ID_PREFIX + coordinator.removeprefix("beeverforge-")
             async for wf in client.list_workflows(
-                    f'WorkflowId = "{coordinator}" AND ExecutionStatus = "Running"'):
+                    f'(WorkflowId = "{coordinator}" OR WorkflowId = "{former}") '
+                    f'AND ExecutionStatus = "Running"'):
                 await client.get_workflow_handle(str(wf.id)).terminate(reason=CLOSED_BECAUSE)
                 closed.append(str(wf.id))
     except Exception as exc:  # noqa: BLE001 — said; what closed before stays closed
@@ -417,10 +424,11 @@ def _records(t: Target, **_flags) -> Went:
 
 
 def _intake(t: Target, **_flags) -> Went:
-    from beeverforge.product import case, events
+    from beeverforge.product import case, events, plans
 
     return Went(INTAKE, FORGOTTEN, {"intake cases": case.forget_project(t.project),
-                                    "events told": events.forget_record(t.project)})
+                                    "events told": events.forget_record(t.project),
+                                    "plans": plans.forget_project(t.project)})
 
 
 class _Partly(RuntimeError):
@@ -562,7 +570,8 @@ def plan(t: Target, *, with_context: bool = False, keep_closed_cards: bool = Fal
         f"{RECORDS}: the card verdicts, the preview records (a preview still up runs to its own "
         f"expiry) and the panel's messages — the staged proposals' mirror, the tech-lead's "
         f"thread and the factory's notices",
-        f"{INTAKE}: the intake cases and the record of what the role told",
+        f"{INTAKE}: the intake cases, the record of what the role told and the plans it laid "
+        f"out in the conversations",
         f"{CLOSED_CARDS}: " + ("kept (--keep-closed-cards)" if keep_closed_cards else
                                "every closed card on the board, removed — refused by name where "
                                "the board has no removal of its own"),

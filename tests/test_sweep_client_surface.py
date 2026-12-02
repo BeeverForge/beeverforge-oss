@@ -546,6 +546,8 @@ def test_after_a_rejection_the_prompt_no_longer_claims_a_pending_proposal(monkey
     from beeverforge.memory import transcript
 
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(transcript, "render", lambda *a, **k: "")
     project = _Project(admins=["UADM"])
     pc.remember("C1", {"kind": "draft", "asked_by": "<@UADM>", "channel": "C1"})
@@ -589,6 +591,8 @@ def test_the_incoming_turn_is_recorded_before_the_module_answers(monkeypatch):
     monkeypatch.setattr(transcript, "record",
                         lambda *a, **k: order.append(f"record:{k.get('role')}"))
     monkeypatch.setattr(transcript, "recent", lambda *a, **k: [])
+    monkeypatch.setattr(transcript, "recent_window",
+                        lambda *a, **k: transcript.Window(turns=[]))
     monkeypatch.setattr(transcript, "render", lambda *a, **k: "")
     # no intent shortcut: this test is about the conversational path, the slow one
     monkeypatch.setattr(product_intents, "match_intent", lambda t: None)

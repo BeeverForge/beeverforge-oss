@@ -68,6 +68,7 @@ import urllib.request
 from datetime import UTC, datetime
 
 from beeverforge.adapters.credential.registry import SHIPPED_ENV
+from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
 from beeverforge.contracts import JobState, Ticket
 
 log = logging.getLogger("beeverforge.tracker.jira")
@@ -149,6 +150,29 @@ def _not_one_account(email: str, method: str, path: str, *, has_token: bool,
             f"token was revoked — {seen} Pair the email with an API token created by that same "
             f"account (id.atlassian.com → Security → API tokens), or replace a token that was "
             f"revoked.")
+
+
+#: Inline nodes of Atlassian Document Format that carry their content in `attrs`, not in a `text`
+#: node, and the attrs that hold it, in the order they are tried (#97).
+_ATTR_INLINE = {"mention": ("text",), "inlineCard": ("url",), "emoji": ("text", "shortName"),
+                "date": ("timestamp",), "status": ("text",)}
+
+
+def _attr_text(kind: str, attrs: object) -> str:
+    """What an attrs-only inline node says; a missing or non-string attr says nothing (#97)."""
+    if not isinstance(attrs, dict):
+        return ""
+    for name in _ATTR_INLINE[kind]:
+        value = attrs.get(name)
+        if not isinstance(value, str) or value == "":
+            continue
+        if kind != "date":
+            return value
+        try:
+            return datetime.fromtimestamp(int(value) / 1000, UTC).strftime("%Y-%m-%d")
+        except (ValueError, OverflowError, OSError):
+            return ""
+    return ""
 
 
 def _jql_since(stamp: str) -> str:
@@ -290,7 +314,8 @@ class JiraTracker:
                  status_map: dict[str, str] | None = None, issue_type: str = "Task",
                  not_delivered_resolution: str = "", not_delivered_status: str = "",
                  intake_status: str = "", language: str | None = None,
-                 scope_jql: str = "", refused: str = "") -> None:
+                 scope_jql: str = "", scope_labels: list[str] | str | None = None,
+                 scope_component: str = "", refused: str = "") -> None:
         self.site = site.rstrip("/")
         self.project_key = project_key
         self.email = email
@@ -336,6 +361,14 @@ class JiraTracker:
                 f"a string it never closes — the quotes appended after it would close it and "
                 f"change what {project_key} reads, so it is refused; close that string or remove "
                 f"the {flaw[0]} in tracker.options.scope_jql")
+        #: WHAT A TICKET THIS ROW CREATES CARRIES TO LAND INSIDE `scope_jql` (#105): labels added
+        #: to `fields.labels` and a component added to `fields.components`. Without them a split's
+        #: children, the product role's cards and an impediment were outside the slice the
+        #: factory reads, and `find_ticket` did not find them, so a retry filed another. Both
+        #: empty = the create is what it was. The labels travel as a JSON list (options are
+        #: strings); anything but a list of non-empty strings is refused, naming the option.
+        self.scope_labels = _scope_labels(scope_labels)
+        self.scope_component = str(scope_component or "").strip()
         #: The PROJECT's language, for the one sentence this row writes to a person in its own
         #: name — the note on a card it could not record as not delivered. Everything else it
         #: posts was composed by its caller, already in that language.
@@ -455,6 +488,8 @@ class JiraTracker:
                 return str(node.get("text", ""))
             if kind == "hardBreak":
                 return "\n"
+            if kind in _ATTR_INLINE:
+                return _attr_text(kind, node.get("attrs"))
             return inline(node.get("content") or [])
 
         def item(node) -> None:
@@ -467,7 +502,11 @@ class JiraTracker:
             for child in node.get("content") or []:
                 kind = child.get("type") if isinstance(child, dict) else None
                 if not opened and kind == "paragraph":
-                    out.append("- " + inline(child))
+                    line = inline(child)
+                    if line.strip() == "":
+                        # An item that renders empty is left out, never drawn as a bare `-` (#97).
+                        continue
+                    out.append("- " + line)
                     opened = True
                     continue
                 start = len(out)
@@ -791,14 +830,19 @@ class JiraTracker:
         return self.intake_status
 
     def create_ticket(self, *, title: str, body: str) -> str:
-        created = self._call("POST", "issue", {
-            "fields": {
-                "project": {"key": self.project_key},
-                "summary": title,
-                "description": self._adf(body),
-                "issuetype": {"name": self.issue_type},
-            },
-        })
+        fields: dict = {
+            "project": {"key": self.project_key},
+            "summary": title,
+            "description": self._adf(body),
+            "issuetype": {"name": self.issue_type},
+        }
+        # what the project's `scope_jql` selects, so the ticket is inside the slice the factory
+        # reads and `find_ticket` finds it again (#105)
+        if self.scope_labels:
+            fields["labels"] = list(self.scope_labels)
+        if self.scope_component:
+            fields["components"] = [{"name": self.scope_component}]
+        created = self._call("POST", "issue", {"fields": fields})
         return str(created.get("key") or "")
 
     def find_ticket(self, *, title: str) -> str | None:

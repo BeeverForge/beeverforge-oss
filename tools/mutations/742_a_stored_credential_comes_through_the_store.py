@@ -69,8 +69,9 @@ MUTATIONS = [
     # re-pinned 2026-10-19 (#822): the key is looked up as an `Answer`
     ("the engine's API key is read from its variable again",
      "beeverforge/runtime/temporal/connection.py",
-     '        return {"api_key": api_key.value, "tls": True}',
-     '        return {"api_key": os.environ.get("TEMPORAL_API_KEY"), "tls": True}', SWEEP),
+     # re-pinned 2026-11-22 (#657): the key is added beside whatever TLS the connection has
+     '        auth["api_key"] = api_key.value',
+     '        auth["api_key"] = os.environ.get("TEMPORAL_API_KEY")', SWEEP),
     ("the sweep's exemption swallows the whole package", SWEEP,
      'STORE = PACKAGE / "adapters" / "credential_store"',
      "STORE = PACKAGE", SWEEP),
@@ -149,9 +150,10 @@ MUTATIONS = [
      "        return {**os.environ, **passing}",
      "        return dict(os.environ)"),
     # re-pinned 2026-10-19 (#822): the names are looked up as `Answer`s
+    # re-pinned 2026-12-01: a product's knowledge token is withheld beside it (ADR-0052 D15)
     ("the container box reads a `box.env` name from the environment alone", CONTAINER,
-     "            if var not in seen and (value := lookup(var).value):",
-     "            if var not in seen and (value := os.environ.get(var)):"),
+     "            if var not in seen and var not in withheld and (value := lookup(var).value):",
+     "            if var not in seen and var not in withheld and (value := os.environ.get(var)):"),
     # re-pinned 2026-10-19 (#822): the process's own value is its `env:` reference
     ("a file undoes the token the pool rotated to", CONTAINER,
      '            if value := look(f"{ENV}:{var}").value or found.value:',
@@ -225,13 +227,13 @@ MUTATIONS = [
      '    return credential_store.chain(("BEEVERFORGE_TRACKER_TOKEN", "BEEVERFORGE_BOT_TOKEN")).value',
      '    return stored("BEEVERFORGE_TRACKER_TOKEN") or stored("BEEVERFORGE_BOT_TOKEN")', FAMILY),
     ("a refused project reference falls back to the deployment's own", CREDENTIALS,
-     "        found = credential_store.look(named)\n        if found.refused:",
-     "        found = credential_store.look(named)\n        if False:", FAMILY),
+     "        found = credential_store.look(named, quiet=quiet)\n        if found.refused:",
+     "        found = credential_store.look(named, quiet=quiet)\n        if False:", FAMILY),
     ("a refused vendor default falls back to the deployment's pair", CREDENTIALS,
-     "        found = credential_store.lookup(default)\n        if found.refused:",
-     "        found = credential_store.lookup(default)\n        if False:", FAMILY),
+     "        found = credential_store.lookup(default, quiet=quiet)\n        if found.refused:",
+     "        found = credential_store.lookup(default, quiet=quiet)\n        if False:", FAMILY),
     ("a refused pair is not said, so the mint after it answers", CREDENTIALS,
-     "    found = credential_store.chain(_GENERIC[axis])\n    return _refused_at(",
+     "    found = credential_store.chain(_GENERIC[axis], quiet=quiet)\n    return _refused_at(",
      "    found = credential_store.NOTHING\n    return _refused_at(", FAMILY),
     ("a mint answers after a refused reference", CREDENTIALS,
      '    if axis_refusal(project, "tracker"):\n        return None\n'
@@ -409,11 +411,15 @@ MUTATIONS = [
      '    token = kw.get("token") or (None if refused\n'
      '                                else vendor_default(getattr(project, "tracker", None)))',
      '    token = kw.get("token") or vendor_default(getattr(project, "tracker", None))', FAMILY),
+    # RE-PINNED 2026-10-25 (#101): the box's pair step is gone (`boxed_job.forge_credential_of`
+    # reads the axis then the mint, both of which refuse on their own); the cut puts it back,
+    # unconditionally, which is what answered a refused reference with the pair
     ("the remote box takes the deployment's pair after a refused reference",
      "beeverforge/runtime/boxed_job.py",
-     '                 or (None if axis_refusal(carried, "forge")\n'
-     "                     else forge_token())",
-     "                 or forge_token()", FAMILY),
+     "    return forge_token_for(carried) or deployment_forge_token(carried)\n",
+     "    from beeverforge.credentials import forge_token\n"
+     "    return forge_token_for(carried) or forge_token() or deployment_forge_token(carried)\n",
+     FAMILY),
     ("the doctor's deployment forge credential mints over a refused pair", "beeverforge/doctor.py",
      '    return forge_token() or (None if pair_refusal("forge") else github_app_token_from_env())',
      "    return forge_token() or github_app_token_from_env()", FAMILY),
@@ -424,9 +430,12 @@ MUTATIONS = [
      "        from beeverforge.credentials import deployment_tracker_token, tracker_token_for\n",
      "        from beeverforge.credentials import deployment_tracker_token, tracker_token\n"
      "        tracker_token_for = lambda _project: tracker_token()  # noqa: E731\n", FAMILY),
-    ("the guarded minter mints whatever the refusal", "beeverforge/factory.py",
-     "    if axis_refusal(project, axis):\n        return None\n    return _bot_token_provider()",
-     "    return _bot_token_provider()", FAMILY),
+    # RE-PINNED 2026-10-25 (#101): `factory.bot_token_provider_for` is the vendor row's provider
+    # now, `credentials.deployment_tracker_provider`, and the refusal question moved there with it
+    ("the guarded minter mints whatever the refusal", "beeverforge/credentials.py",
+     '    if axis_refusal(project, "tracker"):\n        return None\n'
+     '    return _deployment_provider(getattr(project, "tracker", None))',
+     '    return _deployment_provider(getattr(project, "tracker", None))', FAMILY),
 
     # ── every reader asks the store ─────────────────────────────────────────────────────────────
     ("readiness reads the door's tokens from the environment alone",
@@ -656,8 +665,8 @@ MUTATIONS = [
      "        log.log(logging.DEBUG if quiet else logging.WARNING,",
      "        log.log(logging.WARNING,", "tests/test_the_read_model.py"),
     ("a quiet read of a store that fails carries its traceback", REGISTRY,
-     "\"nothing is used in its place\", kind, name, exc_info=not quiet)",
-     "\"nothing is used in its place\", kind, name, exc_info=True)", "tests/test_the_read_model.py"),
+     "type(exc).__name__, exc,\n                exc_info=not quiet)",
+     "type(exc).__name__, exc,\n                exc_info=True)", "tests/test_the_read_model.py"),
     ("a bare name stands for the environment alone, whatever store is declared",
      "beeverforge/doctor.py",
      "        return {kind} if kind else {store.ENV, store.deployment_store()}",

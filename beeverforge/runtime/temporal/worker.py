@@ -30,7 +30,8 @@ except ModuleNotFoundError as _exc:
 
     raise SystemExit(f"✗ the worker cannot start: {CLIENT_MISSING}") from None
 
-from beeverforge.runtime.temporal import TASK_QUEUE
+from beeverforge import former_names
+from beeverforge.runtime.temporal import FORMER_TASK_QUEUE, TASK_QUEUE
 from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
@@ -60,6 +61,7 @@ from beeverforge.runtime.temporal.activities import (
     notify_coordinator_say,
     notify_deploy,
     open_review_loop,
+    pr_ended_by,
     pr_mergeable_state,
     preflight_check,
     preview_down,
@@ -79,6 +81,8 @@ from beeverforge.runtime.temporal.activities import (
     product_role_say,
     product_sweep,
     promote_staging,
+    prove_box,
+    purge_expired_records,
     read_ci_checks,
     reap_previews,
     record_job_metrics,
@@ -116,12 +120,14 @@ from beeverforge.runtime.temporal.poller import PollWorkflow
 from beeverforge.runtime.temporal.vocabulary import WORKER_ROLE
 from beeverforge.runtime.temporal.workflow import (
     AskWorkflow,
+    BoxProveWorkflow,
     CardQuestionSweepWorkflow,
     CoordinatorWorkflow,
     DeployWatchWorkflow,
     GateKeyProbeWorkflow,
     JobWorkflow,
     KnowledgeRefreshWorkflow,
+    MetricsPurgeWorkflow,
     PreviewReapWorkflow,
     PreviewWorkflow,
     ProductAnswerWorkflow,
@@ -150,6 +156,7 @@ log = logging.getLogger("beeverforge.worker")
 # registration guard holds it: the workflows' referenced activities must all be here.
 WORKER_ACTIVITIES = [
     run_job, stop_job, check_pr_merged, check_pr_status, check_ci_status, read_ci_checks,
+    pr_ended_by,  # #766: who merged a pull request outside the job, for its note
     repair_ci, check_deploy_status, notify_deploy, fetch_ticket_title,
     promote_staging, release_prod, scan_projects, scan_todo, start_jobs,
     # The check a human gate's answer must pass before a release or a merge acts on it. A gate
@@ -186,6 +193,8 @@ WORKER_ACTIVITIES = [
     ingest_documents, distil_conversations,
     # #1004 — a product's knowledge brought up to date when somebody asks, not only on the tick
     refresh_product_knowledge,
+    # #237 — one project's box proven when somebody asks through the `box_prove` row
+    prove_box,
     # the tech-lead's chat runs WHERE AGENTS AUTHENTICATE — the panel dispatches here
     techlead_ask,
     # …and so does the product role's drafting, for the same reason and by the same route (#98).
@@ -213,6 +222,9 @@ WORKER_ACTIVITIES = [
     # ADR-0050 — the previews' end. Registered for the rule at the top of this list: the schedule
     # fires it every ten minutes on a worker nobody is watching.
     reap_previews,
+    # #201 — the metrics store's expired rows, deleted from the file on the same rule: a schedule
+    # fires it every six hours.
+    purge_expired_records,
     # …and a preview on demand: a person presses start on a card hours after the job moved on,
     # and an unregistered step fails at exactly that moment.
     preview_materialise, preview_plan, preview_up, preview_watch, preview_logs, preview_down,
@@ -300,8 +312,47 @@ def start_channel_listeners(projects) -> list:
     return held
 
 
+async def run_together(workers) -> None:
+    """Run every worker until ONE of them ends, then end the rest — and raise what it raised.
+
+    One worker's `run` ending, by returning or by raising, always ended this process; with a
+    second worker on 0.7's queue (until 1.0) that must stay true. `asyncio.gather` did not do it:
+    a worker that raised left the other polling until the loop was torn down, and one that
+    returned left the process up on half its queues. So: wait for the first to end, cancel the
+    others (a Temporal worker's `run` shuts it down when cancelled), wait for them to finish, and
+    hand back the first one's outcome. Cancelled from outside, every worker is cancelled too."""
+    tasks = [asyncio.ensure_future(worker.run()) for worker in workers]
+    try:
+        done, _pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in tasks:
+            task.cancel()
+        # what the others raise on their way down is not the cause; the first one's is
+        await asyncio.gather(*tasks, return_exceptions=True)
+    for task in done:
+        task.result()
+
+
+def _queues(poll_former: bool) -> tuple[str, ...]:
+    """The queues that get a worker: this deployment's, and OpenFactory 0.7's when the boot
+    decided the 0.7 install on the engine is the one this deployment upgrades (#739)."""
+    if poll_former:
+        return (TASK_QUEUE, FORMER_TASK_QUEUE)
+    return (TASK_QUEUE,)
+
+
+def _former_queue_said(queues: tuple[str, ...]) -> str:
+    """What the worker's first line adds about 0.7's queue: only that it is polled, when it is."""
+    if FORMER_TASK_QUEUE in queues:
+        return f" (and OpenFactory 0.7's {FORMER_TASK_QUEUE}, until 1.0)"
+    return ""
+
+
 async def main() -> None:
     load_dotenv()  # bot credentials + Claude token for the activities
+    # …and an OpenFactory 0.7 `.env`'s names, read under the new ones (#264). `born` carried
+    # the container's own environment before the log was set up; this carries the file's.
+    former_names.warn(former_names.carry_over())
     # NO KEY IS WRITTEN TO DISK AT BOOT (#742). An App key handed over as content used to be copied
     # into a temp file here; the minter takes the content (`credentials.app_private_key` reads it
     # first, through the credential store), so the copy was read by nothing.
@@ -368,10 +419,15 @@ async def main() -> None:
 
     log.info("this worker runs build %s", _ns.announce_build(WORKER_ROLE) or "(not a built image)")
 
-    from beeverforge.runtime.temporal.schedule import ensure_all
+    from beeverforge.runtime.temporal.schedule import decide_former, ensure_all
 
+    # WHETHER THE OPENFACTORY 0.7 INSTALL ON THIS ENGINE IS THE ONE THIS DEPLOYMENT UPGRADES
+    # (#739), decided ONCE, here, before any worker starts: a worker that reached another
+    # install's engine deleted its schedules and polled its queue. Never raises; a decision that
+    # could not be made retires nothing and polls nothing, and says so.
+    former = await decide_former()
     try:
-        for line in await ensure_all():
+        for line in await ensure_all(former=former):
             log.info("schedule %s", line)
     except Exception as exc:  # noqa: BLE001 — serving jobs matters more than reconciling schedules
         log.error(
@@ -383,9 +439,19 @@ async def main() -> None:
     # `ensure_techlead_watch`, and has since f1d9fb2 — the duplicate was added on a mistaken
     # reading that nothing called it, and reconciled half of what the line above reconciles.)
 
-    worker = Worker(
+    # TWO WORKERS, ONE PER QUEUE, UNTIL 1.0 (#264): this deployment's own queue, and OpenFactory
+    # 0.7's, where a deployment upgraded in place against the same engine still has the workflows
+    # 0.7 started and the activities they scheduled. A Temporal worker polls exactly one task
+    # queue, so the former one gets a worker of its own, built from the same lists — a workflow
+    # 0.7 started replays here and schedules its activities and children on the queue it runs on,
+    # so the former queue needs every type the new one knows. Nothing starts work on it
+    # (`FORMER_TASK_QUEUE` says why), so on a fresh deployment its worker simply never gets a task.
+    # ONLY THIS DEPLOYMENT'S OWN 0.7 INSTALL (#739): with another install's schedules on the engine,
+    # or none of them listed, the former queue is that install's and gets no worker here.
+    queues = _queues(former.poll_former)
+    workers = [Worker(
         client,
-        task_queue=TASK_QUEUE,
+        task_queue=queue,
         workflows=[JobWorkflow, PollWorkflow, DeployWatchWorkflow, CoordinatorWorkflow,
                    ProductSweepWorkflow, TechLeadWatchWorkflow, AskWorkflow,
                    CardQuestionSweepWorkflow,
@@ -393,10 +459,12 @@ async def main() -> None:
                    ProductQueueWorkflow, ProductCardWorkflow,
                    ProductSayWorkflow, ProductNeedsActionWorkflow,
                    ProductBaselineWorkflow, ProductAnswerWorkflow,
-                   PreviewReapWorkflow, PreviewWorkflow,
+                   PreviewReapWorkflow, PreviewWorkflow, MetricsPurgeWorkflow,
                    KnowledgeRefreshWorkflow,
                    # an asked refresh of a product's knowledge, one flight per product (#1004)
                    ProductKnowledgeRefreshWorkflow,
+                   # an asked box proof, one flight per key and ref (#237)
+                   BoxProveWorkflow,
                    # one per conversation with the product role (#266 slice 3)
                    ConversationWorkflow,
                    # `beeverforge doctor`'s question: does this worker accept the key there?
@@ -413,12 +481,12 @@ async def main() -> None:
         # activities barely overlap by construction. 8 lets the read-only checks (check_*,
         # notify_*, scan_*) interleave with a running job — the panel and Slack stay real-time.
         max_concurrent_activities=8,
-    )
+    ) for queue in queues]
     # Printed for a person, as it always was — or, with JSON log lines, logged, so stdout carries
     # JSON too: a container's log is stdout and stderr together (review of #818).
     logs.announce(log, f"beeverforge worker up · {address()} · ns={namespace()} · "
-                       f"queue={TASK_QUEUE}")
-    await worker.run()
+                       f"queue={TASK_QUEUE}{_former_queue_said(queues)}")
+    await run_together(workers)
 
 
 async def born() -> None:
@@ -436,7 +504,12 @@ async def born() -> None:
     `configure` hands the exception nobody catches to the log (fourth review of #818)."""
     from beeverforge.observability import logs
 
+    # AN OPENFACTORY 0.7 ENVIRONMENT IS READ UNDER ITS NEW NAMES (#264) — carried BEFORE the log
+    # is set up, because `OPENFACTORY_LOG_FORMAT` is how a 0.7 deployment asked for JSON lines,
+    # and said after it, so the warning is a line of that log.
+    carried = former_names.carry_over()
     logs.configure()
+    former_names.warn(carried)
     try:
         await main()
     # AN ENGINE NOBODY DECLARED is the other refusal at birth (#163), said the same way (#73):

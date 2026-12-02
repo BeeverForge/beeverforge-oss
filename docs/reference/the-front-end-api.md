@@ -133,7 +133,7 @@ means any credential the deployment issued.
 | POST | `/api/messages/{project}/answer` | floor | a person's answer to a question the factory asked |
 | POST | `/api/messages/{project}/suggestion` | floor | a person's yes to the one action the tech-lead proposed |
 | GET | `/api/metrics` | floor | deprecated alias of `/api/v1/metrics` |
-| GET | `/api/preview/{project}/{unit}` | every credential | one unit's preview, and a key into it |
+| GET | `/api/preview/{project}/{unit}` | every credential | one unit's preview, and a key into it; deprecated alias |
 | POST | `/api/preview/{project}/{unit}/own_shape` | every credential | let a preview run its change's own shape |
 | POST | `/api/preview/{project}/{unit}/rebuild` | every credential | build a preview again from its pull request's head |
 | POST | `/api/preview/{project}/{unit}/start` | every credential | start a preview |
@@ -160,6 +160,7 @@ means any credential the deployment issued.
 | POST | `/api/temporal/jobs` | floor | start a durable job (the `start` action) |
 | GET | `/api/temporal/stream` | floor | the durable jobs' state as it changes (stream, section 4) |
 | GET | `/api/v1/actions` | floor | the catalogue of actions this deployment can be asked to do |
+| GET | `/api/v1/preview/{project}/{unit}` | every credential | one unit's preview, and a key into it |
 | GET | `/api/v1/address` | floor | how a repository address would be read, before a project is added |
 | GET | `/api/v1/attention` | floor | the jobs that need a person |
 | GET | `/api/v1/board/{project}` | floor; product, for a project with a product role and without `?pr=` | a project's board, as its tracker holds it |
@@ -183,6 +184,7 @@ means any credential the deployment issued.
 | GET | `/api/v1/promote/{project}/{issue}` | floor | what the production approval asks: the version, the bumps, the approvers |
 | GET | `/api/v1/temporal/jobs` | floor | the jobs, live, from the durable engine |
 | GET | `/api/v1/version` | floor | which version this deployment runs, and every add-on installed into it (below) |
+| GET | `/api/v1/vocabulary` | every credential | the words the server owns, and the name this deployment gives its panel (below) |
 | GET | `/api/v1/whoami` | every credential | who this credential is, and which areas it may act in |
 | GET | `/api/whoami` | every credential | deprecated alias of `/api/v1/whoami` |
 <!-- routes:end -->
@@ -203,6 +205,33 @@ python -m beeverforge.api.openapi
 
 writes it again.
 
+**A board's columns.** `GET /api/v1/board/{project}` names the columns as the board spells them,
+and a name does not say what a column is for: every project may call its stages what it likes. Read
+`column_keys`, one stage per column in the same order (`backlog`, `todo`, `in_progress`,
+`in_review`, `needs_review`, `needs_action`, `done`, or `""` for a column mapped to no stage). A
+person may open a card in, or move one to, a column keyed `backlog` or `todo`
+(`card_create`, `card_move`); every other column is refused. `pickup_column` is the column work is
+picked up from, which may be none of `columns` on a project that is not set up, and
+`backlog_column` is `null` on a board that has no backlog.
+
+**The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
+own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
+project does not have; every one of the `states` a job is reported in, with its `station` (`null`
+for a state that says nothing about where it is), the sentence for what it is doing `now`, whether
+it is `past_the_merge` and, for a run that `ended` in it, the word; the `needs`, the kinds of ask,
+with their labels; the `board_stages` that a board's `column_keys` name, each with its `meaning`
+and whether `person_moves` a card there; the `deploys` a job's `deploy` takes; the `gate_answers`
+of a pull request waiting for a person; the `attention` states, the `merge_wait` sentences and
+`stream_ended`, the event a stream ends with (section 4). Everything but `brand` is the same on
+every deployment of a version, and is committed as [`vocabulary.json`](vocabulary.json), which
+`python -m beeverforge.api.vocabulary` writes and a test holds to the code. A key a front end does
+not know is possible: this read only grows, so show it as it is.
+
+Each job of `/api/v1/temporal/jobs` and of the temporal stream says why it needs a person, in
+`need` (a key of `needs`), and which choices are offered, in `options`, the same two
+`/api/v1/inbox` answers: `[]` where the ask carries no list, and both `null` on a job nobody is
+asked about.
+
 **The deliberately unversioned reads.** These JSON reads are not under `/api/v1/` and declare no
 model, each for the reason it gives; `tests/test_the_api_is_versioned.py` fails when a JSON read
 under `/api/` is neither typed nor named here, and when a read named here has been typed since.
@@ -212,7 +241,6 @@ under `/api/` is neither typed nor named here, and when a read named here has be
 |---|---|
 | `/api/factory/{project}` | the default panel's operator cockpit: its deep links and vendor consoles are particular to a deployment, and its shape follows that one screen |
 | `/api/jobs/{project}/{issue}/events` | a run's raw journal rows, which every producer writes free-form; a model of them would be an object under another name |
-| `/api/preview/{project}/{unit}` | the preview is still being designed (ADR-0050, #265) and its answer carries a short-lived key |
 <!-- unversioned:end -->
 
 ### Versions, and the aliases
@@ -276,18 +304,44 @@ saying so.
 | `product_name` | `project`, [`agent_name`] | what the product role is called; omit `agent_name` to read it, `""` for no name (`beeverforge product name`) |
 | `product_init` | `project`, [`source`], [`write`], [`create_context`] | onboards the product's context repository: creates it in the client's organisation when there is none and `create_context` is `true`, and shows the declaration it needs — `data.product_yaml` and `data.todo` — or with `write` proposes it for review on the platform's own branch; `data.steps` says what each step came to, a review already open is the one the run updates, and a step that failed makes it a 500 that names what was done before it. It runs for a product that started before its code, declaring it with `sources: []`, and refuses a `source` there: listing one is `product_first_source`'s (`beeverforge product init`) |
 | `product_declare` | `project`, `docs_repo` | records the product's existing context repository and reads it back; `data.reachable` says whether every credential that will read it can (`beeverforge product declare`) |
+| `product_people_set` | `project`, `people` | sets who may approve or act on a product: `people` is the whole list of `{person, role}` (`admin` or `engineer`) written to `product.admins` and `product.engineers` in one write, keeping the rest of the entry; a person left out is removed, `[]` empties both, a missing `people`, a malformed entry, a person with two roles or an id with a control character or past 256 characters, or more than 1000 entries are `invalid` naming the entry (ids are stored as given, never trimmed), a project with no `product:` section is `not_found` naming `product declare`, a credential scoped to an area, anyone asking from a room (only the panel, the shell and the factory itself may grant) or a person adding themselves is `denied`; the answer names `added`, `removed` and `unchanged` per role and a `digest`, and a list equal to what is held answers `data.changed` `false` (`beeverforge product people set`) |
 | `project_add` | `project`, `repo_path`, [`provider`], [`repo`], [`board_owner`], [`board_number`], [`organization`], [`ado_project`], [`repository`], [`work_item_type`], [`token_env`], [`model`], [`language`] | registers a project with every axis its address and options say; a name already registered as asked changes nothing (`data.changed` is `false`), and one registered differently is refused with a 409 naming what differs (`beeverforge project add`, and `POST /api/projects`) |
-| `project_init` | `project`, [`repo_path`], [`repo`], [`board_owner`], [`language`], [`provider`] | makes a project ready to move a ticket — registers it from `repo_path` if it is not registered, creates its board (or adds the columns a board it has lacks, where the board's row can), seeds its context repository where this installation owns it, scaffolds its manifest — each step only if it is missing; `data.steps` says what each came to, and a step that failed makes it a 500 that names what was done before it (`beeverforge project init`) |
+| `project_update` | `project`, [`repo_path`], [`provider`], [`repo`], [`board_owner`], [`board_number`], [`organization`], [`ado_project`], [`repository`], [`work_item_type`], [`token_env`], [`ci`] | changes where a registered project's repository, tracker or CI is, in one write, keeping the rest of its entry; refuses what `project_add` refuses for the same input, a call with nothing to change as `invalid`, and an unregistered name as `not_found` naming the roster; a call that matches what is held answers `data.changed` `false` and `data.fields` names what changed (`beeverforge project update`) |
+| `project_init` | `project`, [`repo_path`], [`repo`], [`board_owner`], [`language`], [`provider`], [`reach_only`] | makes a project ready to move a ticket — registers it from `repo_path` if it is not registered, creates its board (or adds the columns a board it has lacks, where the board's row can), seeds its context repository where this installation owns it, scaffolds its manifest — each step only if it is missing (with `reach_only`, a checkout this door cannot see is skipped and said, never made); `data.steps` says what each came to, and a step that failed makes it a 500 that names what was done before it (`beeverforge project init`) |
 | `project_remove` | `project` | unregisters a project; nothing else about it is touched (`beeverforge project remove`) |
+| `project_set_board_columns` | `project`, [`columns`], [`pickup`] | maps stages onto the board's columns, written to the tracker option the board reads (`columns`, `status_map` on Jira) and `pickup_status`, merged into what is held and idempotent (`data.changed` is `false` when it already was so); `columns` is a mapping or `todo=Ready,done=Shipped`, and the answer is the new `data.mapping` and `data.pickup`. A column the board does not have, a stage the core does not define, two stages on one column and a `pickup` that is not the `todo` column are a 400 that says `Nothing was changed` and names the board's columns; the doctor's `board_columns` and `board_stages` and the poller read the change on their next pass, with no restart (`beeverforge project set-board-columns`) |
 | `project_set_model` | `project`, `model`, [`role`] | the model the coding agent runs, passed to the harness verbatim, for every role or one (`beeverforge project set-model`) |
 | `project_set_language` | `project`, `language` | the language a project speaks first; a reply follows whoever asked (`beeverforge project set-language`) |
+| `project_set_box_image` | `project`, [`image`] | the image the project's box runs (`box.image`); an empty `image` clears it to the deployment's default; refused as `INVALID` when it does not parse or the sandbox cannot honour it; a changed image marks the box proof stale (`beeverforge project set-box-image`) |
 | `project_set_preview` | `project`, [`required`], [`hours`], [`auto_start`], [`env`], [`build_arg`], [`network`], [`cpus`], [`memory`], [`clear_env`] | the operator's preview policy, merged into what is held; `data.preview` is the policy saved and `data.dropped` the names a preview may never receive (`beeverforge project set-preview`) |
 <!-- installation:end -->
+
+`project_board_columns` (`project`) reads and changes nothing, and is the administrator's like the rows above (a credential scoped to the product is refused it):
+
+| action | takes | what it answers |
+|---|---|---|
+| `project_board_columns` | `project` | reads the project's board: `data.board` (its `kind` and `address`, `null` for a project with no board), `data.columns` as the board reports them, `data.mapping` from each stage the core defines to its column (`null` for a stage no column is, which is what the doctor's `board_columns` reports as unmapped), and `data.pickup`, the column that dispatches work, with `data.pickup_on_board`; a board that cannot be read is a 503, never a board with no columns (`beeverforge project set-board-columns <name>`) |
+| `product_people_list` | `project` | reads the product's people as one `{person, role}` list, sorted by role then person, with the `digest` a set answers; empty for a product nobody is on (`beeverforge product people list`) |
+
 
 `[name]` is optional. Beside them, `doctor` (`project`) changes nothing and answers any floor
 credential: its `data` is the `beeverforge.doctor/1` document `beeverforge doctor --json` prints,
 and its `ok` is about the doctor having run — the document's own `ok` says whether the project can
 run a ticket.
+
+`box_prove` (`project`, [`repo`], [`ref`], [`image`], [`sandbox`]) proves one project's box: the
+image, the toolbox, the project's own `setup:` and gates (`beeverforge box prove`). Through the API
+— and through `beeverforge act` — the proof runs on the worker and the answer comes back at once:
+`data.state` is `running`, `data.handle` names the running proof, and `data.joined` is `true` when
+the ask joined a proof of the same project already running. A `ref` there is a 400: it is measured
+and never recorded, so only `beeverforge box prove` takes one. A box the worker cannot prove in (an
+unknown one, a remote one, one that bounds nothing on a worker that is not its operator's, or one
+that cannot honour the project's `box.image`) is a 400, and nothing starts. That command proves in place and
+`data.proof` is the proof document: `ok`, `passed` and `failed` (check names), `advisory`, and
+`findings`, each `{check, ok, message, remedy, advisory}`. `data.state` is then `proven` or
+`not_proven`, and `data.recorded_at` is `null` for a `ref`. An unknown project is a 404 that names
+the registered ones. A proof of the same key already running on the host is a 409. The doctor's
+`box_proof` reads what the proof recorded. The row is the floor's, for an admin.
 
 **Rows of several steps.** `project_init` and `product_init` take several steps with the network
 between them, and say in `data.steps` what each came to: in order, each `{step, state, said}`, the
