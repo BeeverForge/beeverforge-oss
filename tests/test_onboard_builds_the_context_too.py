@@ -19,13 +19,18 @@ have none (CREATED, in their own organisation). What these hold:
 from __future__ import annotations
 
 import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from beeverforge.contracts.product import ProductConfig
 from beeverforge.contracts.project import Project, ProviderRef
+from beeverforge.onboarding import history
 from beeverforge.onboarding import onboard as ob
+
+#: `read_history` itself, kept before a test puts its clock elsewhere.
+_READ_HISTORY = history.read_history
 
 
 def _bare(tmp_path: Path, name: str, *, seed: dict[str, str] | None = None) -> Path:
@@ -265,6 +270,19 @@ def test_a_context_this_run_pushed_is_a_change_and_one_found_open_is_not(tmp_pat
     assert found.ok and found.changed is False, found.detail
 
 
+def _the_backfill_runs_at(monkeypatch, when: datetime) -> None:
+    """Both clocks the backfill reads, put where the test says: the instant it stamps on what it
+    generates (`generated_at`), and the day its history window is counted back from (the
+    documents say `from <date>`)."""
+    monkeypatch.setattr(ob, "_now_iso", lambda: when.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    monkeypatch.setattr(history, "read_history",
+                        lambda repo, **kw: _READ_HISTORY(repo, **{**kw, "now": when}))
+
+
+def _window_start(when: datetime) -> str:
+    return (when - timedelta(days=history.DEFAULT_WINDOW_DAYS)).date().isoformat()
+
+
 def _refs(bare: Path) -> str:
     return subprocess.run(["git", "for-each-ref"], cwd=bare, capture_output=True, text=True,
                           check=True).stdout
@@ -283,8 +301,9 @@ def _merged(forge, ctx: Path) -> None:
 def test_a_context_onboarded_again_after_its_review_merged_changes_nothing_and_opens_nothing(
         tmp_path, wired, monkeypatch):
     """The other half of running twice (#237): the first run's review was MERGED, so no review is
-    open for the second to find. A day later the backfill regenerates the same documents from the
-    same sources, and only the time it stamps on them differs: nothing is pushed, nothing is
+    open for the second to find. A day later the backfill reads the same sources. The documents
+    it wrote are kept as the base has them, the first run's `from <date>` included, and what it
+    regenerates beside them differs only in the time stamped on it. Nothing is pushed, nothing is
     opened, and the run says it changed nothing."""
     origins, forge, _ = wired
     origins["acme/api"] = _bare(tmp_path, "api",
@@ -292,22 +311,25 @@ def test_a_context_onboarded_again_after_its_review_merged_changes_nothing_and_o
     ctx = origins["acme/dsk-context"] = _bare(tmp_path, "ctx", seed={"README.md": "docs\n"})
     project = _project("acme/dsk-context")
 
-    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-01T08:00:00Z")
+    today = datetime.now(UTC).replace(microsecond=0)
+    _the_backfill_runs_at(monkeypatch, today)
     first = ob.onboard_product_context(project, sources=["acme/api"])
     assert first.ok and first.changed is True and len(forge.opened) == 1, first.detail
     _merged(forge, ctx)
-    stamped = subprocess.run(["git", "grep", "-l", "2031-01-01T08:00:00Z", "main"], cwd=ctx,
-                             capture_output=True, text=True).stdout
-    assert stamped, "the backfill stamps no time on what it writes: this test holds nothing"
+    for written in (today.strftime("%Y-%m-%dT%H:%M:%SZ"), f"from {_window_start(today)}"):
+        assert subprocess.run(["git", "grep", "-l", written, "main"], cwd=ctx,
+                              capture_output=True, text=True).stdout, (
+            f"the backfill wrote no {written!r}: this test holds nothing about it")
     refs = _refs(ctx)
 
-    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-02T09:30:00Z")
+    _the_backfill_runs_at(monkeypatch, today + timedelta(days=1, minutes=90))
     second = ob.onboard_product_context(project, sources=["acme/api"])
 
     assert second.ok and second.changed is False, second.detail
     assert "nothing new to write" in second.detail, second.detail
-    assert len(forge.opened) == 1, "a second review was opened for a diff of timestamps"
+    assert len(forge.opened) == 1, "a second review was opened for a diff of dates and times"
     assert _refs(ctx) == refs, "the second run pushed to the repository"
+    assert second.documents, "the second run read no source: it had nothing to regenerate"
 
 
 def test_a_context_whose_source_moved_after_the_merge_is_proposed_again(
@@ -320,7 +342,8 @@ def test_a_context_whose_source_moved_after_the_merge_is_proposed_again(
     ctx = origins["acme/dsk-context"] = _bare(tmp_path, "ctx", seed={"README.md": "docs\n"})
     project = _project("acme/dsk-context")
 
-    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-01T08:00:00Z")
+    today = datetime.now(UTC).replace(microsecond=0)
+    _the_backfill_runs_at(monkeypatch, today)
     assert ob.onboard_product_context(project, sources=["acme/api"]).changed is True
     _merged(forge, ctx)
     work = tmp_path / "seed-api"
@@ -332,12 +355,13 @@ def test_a_context_whose_source_moved_after_the_merge_is_proposed_again(
         subprocess.run(["git", *args], cwd=work, check=True, capture_output=True)
     assert api.exists()
 
-    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-02T09:30:00Z")
+    later = today + timedelta(days=1, minutes=90)
+    _the_backfill_runs_at(monkeypatch, later)
     second = ob.onboard_product_context(project, sources=["acme/api"])
 
     assert second.ok and second.changed is True, second.detail
     assert len(forge.opened) == 2, "a source that moved was not proposed again"
-    shown = subprocess.run(["git", "grep", "-c", "2031-01-02T09:30:00Z",
+    shown = subprocess.run(["git", "grep", "-c", later.strftime("%Y-%m-%dT%H:%M:%SZ"),
                             forge.opened[1]["head"]], cwd=ctx, capture_output=True, text=True)
     assert shown.stdout, "the proposal does not carry the time it was generated at"
 
@@ -351,7 +375,7 @@ def test_a_context_born_empty_onboarded_again_changes_nothing(tmp_path, wired, m
                                 seed={"pkg/app.py": "def main():\n    return 1\n"})
     ctx = origins["acme/dsk-context"] = _bare(tmp_path, "ctx")
     project = _project("acme/dsk-context")
-    monkeypatch.setattr(ob, "_now_iso", lambda: "2031-01-01T08:00:00Z")
+    _the_backfill_runs_at(monkeypatch, datetime.now(UTC).replace(microsecond=0))
 
     first = ob.onboard_product_context(project, sources=["acme/api"])
     assert first.ok and first.changed is True, first.detail
