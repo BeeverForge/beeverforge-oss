@@ -13,7 +13,13 @@ merge gate. The claims, each a group of rows:
   4. only a pass is green, and what is published is the head that was reviewed, as Markdown;
   5. no pull request is left without a status, and filling a gap is bounded;
   6. a pull request into another branch than the default one is reviewed against the issues its
-     body names with a closing keyword, and only those (#773).
+     body names with a closing keyword, and only those (#773);
+  7. the diff is made in the review's own checkout, from the pull request's base commit, whatever
+     its size and whatever bytes it holds; nothing is executed to make it and nothing the pull
+     request wrote decides what it shows; a pull request that moved meanwhile is not reviewed,
+     and a base that cannot be compared is said (#882). The diff that holds a terminal escape
+     sequence has no row of its own: the refusal was `gh pr diff`'s, so the only way back to it
+     is the first row.
 """
 
 TEST = "tests/test_the_opus_review_runs_on_every_pull_request.py"
@@ -205,4 +211,52 @@ MUTATIONS = [
     ("an issue that cannot be read stops the review without saying which", REVIEW,
      '                echo "::error::#$number, an issue of #$PR_NUMBER, could not be read',
      '                : "::error::#$number, an issue of #$PR_NUMBER, could not be read'),
+
+    # 7. the diff is made here
+    ("#882'S DEFECT: the diff is asked of GitHub, which refuses 301 files and an escape sequence",
+     REVIEW,
+     '          if ! git -C source --attr-source="$empty_tree" diff --no-ext-diff --no-textconv '
+     '--no-color \\\n              --ignore-submodules=none "$base_sha...$HEAD_SHA" '
+     '> context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then\n',
+     '          if ! gh pr diff "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --color never '
+     '> context/pr.diff 2> "$RUNNER_TEMP/diff.err"; then\n'),
+    ("the checkout holds one commit, and no merge base", REVIEW,
+     "          fetch-depth: 0\n", ""),
+    ("the checkout leaves its credential in the tree's configuration", REVIEW,
+     "          persist-credentials: false\n", "          persist-credentials: true\n"),
+    ("what the base gained since is read as the pull request's", REVIEW,
+     '"$base_sha...$HEAD_SHA"', '"$base_sha..$HEAD_SHA"'),
+    ("the base commit is not asked for", REVIEW,
+     "closingIssuesReferences,baseRefName,baseRefOid > context/pr.json",
+     "closingIssuesReferences,baseRefName > context/pr.json"),
+    ("a base that moved while the diff was collected is not noticed", REVIEW,
+     "'.head.sha == $head and .base.sha == $base'", "'.head.sha == $head'"),
+    ("a head that moved while the diff was collected is not noticed", REVIEW,
+     "'.head.sha == $head and .base.sha == $base'", "'.base.sha == $base'"),
+    ("a pull request that moved meanwhile is reviewed all the same", REVIEW,
+     '            echo "The PR changed while the diff was being fetched."\n            exit 1\n',
+     '            echo "The PR changed while the diff was being fetched."\n'),
+    ("a branch, a ref or an option of git's is taken for the base commit", REVIEW,
+     'if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then', 'if [[ -z "$base_sha" ]]; then'),
+    ("a base that is no commit id ends the step with no word", REVIEW,
+     '            echo "::error::GitHub named no base commit',
+     '            : "::error::GitHub named no base commit'),
+    ("a base that is no commit id is compared all the same", REVIEW,
+     'the workflow no longer reads the base commit."\n            exit 1\n',
+     'the workflow no longer reads the base commit."\n'),
+    ("git's refusal ends the step on git's own line, with no commit and nothing to do", REVIEW,
+     '            echo "::error::The review could not compare',
+     '            : "::error::The review could not compare'),
+    ("a diff git could not make is reviewed all the same", REVIEW,
+     'otherwise run the review again (gh workflow run opus-semantic-review.yml '
+     '-f pr=$PR_NUMBER)."\n            exit 1\n',
+     'otherwise run the review again (gh workflow run opus-semantic-review.yml '
+     '-f pr=$PR_NUMBER)."\n'),
+    ("the pull request's own .gitattributes hides its diff", REVIEW,
+     '--attr-source="$empty_tree" ', ""),
+    ("the pull request's own .gitmodules hides a submodule it moved or added", REVIEW,
+     "--ignore-submodules=none ", ""),
+    ("an external diff program runs", REVIEW, "--no-ext-diff ", ""),
+    ("a textconv filter runs", REVIEW, "--no-textconv ", ""),
+    ("the checkout's colours are written into the diff", REVIEW, "--no-color ", ""),
 ]
