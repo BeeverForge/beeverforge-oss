@@ -115,11 +115,14 @@ def test_the_workflow_starts_at_the_hours_the_script_knows():
 
 # ── the plan ─────────────────────────────────────────────────────────────────────────────────
 
+# THE FRAGMENTS BELOW ARE NAMED AFTER NO ISSUE THIS REPOSITORY HAS: a test that names a real one
+# is read as a reader of `changes/`, and turns red on the pull request that assembles the notes
+# (tests/test_no_test_reads_a_release_note_fragment.py).
 TAGS = ["v0.1.0", "v0.2.0-rc.3", "v0.2.0", "v0.1.9"]
 
 
 def test_a_night_with_fragments_releases_the_next_minor():
-    found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, ["845.behaviour.md", "876.fix.md"])
+    found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, ["70845.behaviour.md", "70876.fix.md"])
     assert (found.release, found.version, found.tag, found.previous) == (
         True, "0.3.0", "v0.3.0", "v0.2.0")
     assert "2 fragments" in found.reason
@@ -132,7 +135,7 @@ def test_a_night_without_a_fragment_releases_nothing_and_says_so():
 
 
 def test_the_night_waits_while_a_candidate_is_tried():
-    found = NIGHT.plan("minor", "0.3.0-rc.1", TAGS, ["845.behaviour.md"])
+    found = NIGHT.plan("minor", "0.3.0-rc.1", TAGS, ["70845.behaviour.md"])
     assert not found.release
     assert "candidate" in found.reason
 
@@ -140,29 +143,29 @@ def test_the_night_waits_while_a_candidate_is_tried():
 def test_the_last_release_is_the_highest_final_not_the_newest_or_a_candidate():
     tags = ["v0.2.0", "v0.10.0", "v0.9.4", "v0.11.0-rc.1", "not-a-version"]
     assert NIGHT.last_final(tags) == (0, 10, 0)
-    assert NIGHT.plan("minor", "0.11.0.dev0", tags, ["1.fix.md"]).version == "0.11.0"
+    assert NIGHT.plan("minor", "0.11.0.dev0", tags, ["70001.fix.md"]).version == "0.11.0"
     assert NIGHT.next_minor(tags) == ("v0.10.0", "v0.11.0")
 
 
 def test_a_hotfix_is_the_next_patch_when_main_carries_nothing_but_fixes():
-    fragments = ["876.fix.md", "GHSA-aaaa-bbbb-cccc.security.md", "876.upgrade.md",
-                 "876.limitation.md"]
+    fragments = ["70876.fix.md", "GHSA-aaaa-bbbb-cccc.security.md", "70876.upgrade.md",
+                 "70876.limitation.md"]
     found = NIGHT.plan("patch", "0.3.0.dev0", TAGS, fragments)
     assert (found.release, found.version, found.previous) == (True, "0.2.1", "v0.2.0")
 
 
 @pytest.mark.parametrize("beyond", [
-    "845.behaviour.md",          # more than a fix
-    "900.upgrade.md",            # an upgrade note with no fix of its own issue
-    "900.limitation.md",
+    "70845.behaviour.md",          # more than a fix
+    "70900.upgrade.md",            # an upgrade note with no fix of its own issue
+    "70900.limitation.md",
     "notes.txt",                 # not a fragment: what it is cannot be said
 ])
 def test_a_hotfix_stops_when_main_carries_more_than_fixes(beyond):
     with pytest.raises(NIGHT.Stop) as stop:
-        NIGHT.plan("patch", "0.3.0.dev0", TAGS, ["876.fix.md", beyond])
+        NIGHT.plan("patch", "0.3.0.dev0", TAGS, ["70876.fix.md", beyond])
     assert beyond in str(stop.value)
     assert "release branch" in str(stop.value)
-    assert NIGHT.more_than_fixes(["876.fix.md", beyond]) == [beyond]
+    assert NIGHT.more_than_fixes(["70876.fix.md", beyond]) == [beyond]
 
 
 def test_a_hotfix_with_nothing_to_fix_stops():
@@ -175,21 +178,21 @@ def test_a_release_left_half_made_stops_the_next_one(kind):
     """`main` declares a final version nothing tagged: a release stopped after its version pull
     request merged. Releasing over it would skip a version, or tag a commit nobody verified."""
     with pytest.raises(NIGHT.Stop, match="no tag v0.3.0"):
-        NIGHT.plan(kind, "0.3.0", TAGS, ["876.fix.md"])
+        NIGHT.plan(kind, "0.3.0", TAGS, ["70876.fix.md"])
 
 
 def test_a_final_that_is_tagged_does_not_stop_the_next_night():
     """The development-version pull request did not merge after last night's tag. Tonight's
     release does not wait for it."""
-    found = NIGHT.plan("minor", "0.3.0", [*TAGS, "v0.3.0"], ["901.fix.md"])
+    found = NIGHT.plan("minor", "0.3.0", [*TAGS, "v0.3.0"], ["70901.fix.md"])
     assert found.version == "0.4.0" and found.previous == "v0.3.0"
 
 
 def test_a_repository_without_a_release_and_an_unknown_kind_stop():
     with pytest.raises(NIGHT.Stop, match="no final release tag"):
-        NIGHT.plan("minor", "0.1.0.dev0", ["v0.1.0-rc.1"], ["1.fix.md"])
+        NIGHT.plan("minor", "0.1.0.dev0", ["v0.1.0-rc.1"], ["70001.fix.md"])
     with pytest.raises(NIGHT.Stop, match="not a kind of release"):
-        NIGHT.plan("major", "0.3.0.dev0", TAGS, ["1.fix.md"])
+        NIGHT.plan("major", "0.3.0.dev0", TAGS, ["70001.fix.md"])
 
 
 def test_after_a_release_main_declares_the_next_minor_as_a_development_version():
@@ -257,7 +260,7 @@ def _script(root: Path, *arguments: str, outputs: Path | None = None,
 
 
 def test_the_plan_command_reads_the_repository_and_prints_the_workflow_s_outputs(tmp_path):
-    root = _a_checkout(tmp_path / "busy", ["845.behaviour.md", "876.fix.md"])
+    root = _a_checkout(tmp_path / "busy", ["70845.behaviour.md", "70876.fix.md"])
     done = _script(root, "plan", "--kind", "minor")
     assert done.returncode == 0, done.stderr
     printed = dict(line.split("=", 1) for line in done.stdout.splitlines())
@@ -278,19 +281,119 @@ def test_the_plan_command_reads_the_repository_and_prints_the_workflow_s_outputs
 def test_a_command_that_stops_says_why_in_the_log_and_in_the_step_s_output(tmp_path):
     """A red run tells the maintainers that a night did not release, and not why. The reason is
     the step's output `stopped`, which the workflow writes in an issue."""
-    root = _a_checkout(tmp_path / "checkout", ["845.behaviour.md", "876.fix.md"])
+    root = _a_checkout(tmp_path / "checkout", ["70845.behaviour.md", "70876.fix.md"])
     outputs = tmp_path / "outputs"
     done = _script(root, "plan", "--kind", "patch", outputs=outputs)
     assert done.returncode == 1
-    assert "::error::" in done.stderr and "845.behaviour.md" in done.stderr
+    assert "::error::" in done.stderr and "70845.behaviour.md" in done.stderr
     written = outputs.read_text().splitlines()
     assert len(written) == 1 and written[0].startswith("stopped=")
-    assert "845.behaviour.md" in written[0] and "release branch" in written[0]
+    assert "70845.behaviour.md" in written[0] and "release branch" in written[0]
 
 
 # ── the checks ───────────────────────────────────────────────────────────────────────────────
 
 _ids = iter(range(1000, 100000))
+
+
+# ── whose go a release has ───────────────────────────────────────────────────────────────────
+
+
+class Asked:
+    """GitHub, for the two questions `go` asks: a person's role here, and who the environment of a
+    start by hand asks for a review."""
+
+    def __init__(self, role: str | None = "write", reviewers=(("Team", "release-managers"),),
+                 environment: bool = True):
+        self.role, self.reviewers, self.environment = role, reviewers, environment
+        self.calls: list[str] = []
+
+    def __call__(self, command: list[str]) -> str:
+        assert command[:2] == ["gh", "api"], command
+        self.calls.append(command[2])
+        if command[2] == "repos/o/r/collaborators/somebody/permission":
+            if self.role is None:
+                raise NIGHT.Stop("`gh api` failed: HTTP 404")
+            return json.dumps({"permission": self.role, "role_name": self.role})
+        if command[2] == "repos/o/r/environments/release-by-hand":
+            if not self.environment:
+                raise NIGHT.Stop("`gh api` failed: HTTP 404: Not Found")
+            rules = [{"type": "branch_policy"}]
+            if self.reviewers:
+                rules.append({"type": "required_reviewers", "reviewers": [
+                    {"type": kind, "reviewer": {"slug": name, "login": name}}
+                    for kind, name in self.reviewers]})
+            return json.dumps({"name": "release-by-hand", "protection_rules": rules})
+        raise AssertionError(command)
+
+
+def _go(asked: Asked, event: str = "workflow_dispatch", attempt: int = 1):
+    return NIGHT.go(event, attempt, "somebody", repo="o/r", run=asked)
+
+
+def test_the_night_starts_itself_and_asks_nobody():
+    asked = Asked()
+    environment, started = _go(asked, "schedule")
+    assert environment == "release" and started == "by itself"
+    assert asked.calls == []          # a night never depends on who GitHub says started it
+
+
+def test_an_admin_s_start_is_a_go():
+    """The ruleset `release tag creation` lets the admin role tag: an admin who starts a release
+    could have tagged it by hand."""
+    asked = Asked(role="admin")
+    environment, started = _go(asked)
+    assert environment == "release"
+    assert "somebody" in started and "admin" in started
+    assert asked.calls == ["repos/o/r/collaborators/somebody/permission"]
+
+
+@pytest.mark.parametrize("role", ["write", "maintain", "read", None])
+def test_anybody_else_s_start_waits_for_a_release_manager(role):
+    """Who can write here is not who may tag. The workflow's token cannot read a team's members,
+    so GitHub asks the team: the environment of a start by hand has it as its reviewers. A role
+    that could not be read is nobody's go."""
+    environment, started = _go(Asked(role=role))
+    assert environment == "release-by-hand"
+    assert "somebody" in started and "release manager" in started
+
+
+def test_a_night_started_again_by_a_person_is_a_start_by_hand():
+    """`due` reads the cron line and not the clock, so a scheduled run started again in the
+    afternoon would release: it is then somebody's start, and needs a go like any other."""
+    assert _go(Asked(), "schedule", attempt=2)[0] == "release-by-hand"
+    assert _go(Asked(role="admin"), "schedule", attempt=2)[0] == "release"
+
+
+@pytest.mark.parametrize("asked, said", [
+    (Asked(environment=False), "could not be read"),
+    (Asked(reviewers=()), "asks nobody"),
+    (Asked(reviewers=(("Team", "everybody"),)), "everybody"),
+    (Asked(reviewers=(("Team", "release-managers"), ("User", "a-friend"))), "a-friend"),
+])
+def test_a_start_by_hand_stops_when_its_environment_would_let_anybody_through(asked, said):
+    """GitHub creates an environment a job names and nobody made, with no rule at all: the wait
+    for a go would then be no wait. So the environment is read before any job names it."""
+    with pytest.raises(NIGHT.Stop) as stopped:
+        _go(asked)
+    assert said in str(stopped.value) and "release-by-hand" in str(stopped.value)
+    assert "somebody" in str(stopped.value)
+
+
+def test_the_go_command_prints_the_environment_and_how_the_run_started(monkeypatch, capsys):
+    seen = {}
+
+    def go(event, attempt, actor, *, repo):
+        seen.update(event=event, attempt=attempt, actor=actor, repo=repo)
+        return "release-by-hand", "by hand, by somebody"
+
+    monkeypatch.setattr(NIGHT, "go", go)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    assert NIGHT.main(["go", "--event", "workflow_dispatch", "--attempt", "2",
+                       "--actor", "somebody"]) == 0
+    assert capsys.readouterr().out == "go=release-by-hand\nstarted=by hand, by somebody\n"
+    assert seen == {"event": "workflow_dispatch", "attempt": 2, "actor": "somebody", "repo": "o/r"}
 
 
 def _check(name: str, conclusion: str | None = "success", started: str = "2026-12-02T02:05:00Z",
@@ -482,7 +585,7 @@ def _everything_passes(forge: Forge) -> None:
 def forge(tmp_path) -> Forge:
     root = _a_package(tmp_path)
     (root / "changes").mkdir()
-    for name in ("845.behaviour.md", "876.fix.md"):
+    for name in ("70845.behaviour.md", "70876.fix.md"):
         (root / "changes" / name).write_text("A line.\n")
     made = Forge(root)
     # the note check GitHub starts when the pull request opens, before it can carry a label
@@ -530,21 +633,35 @@ def test_the_version_pull_request_is_built_opened_and_merged(forge):
     assert forge.reran == []
 
 
-def test_the_description_never_closes_the_tracking_issue_and_never_outgrows_github():
-    """The tracking issue is closed by the last job, after the tag. A closing word in a pull
-    request to `main` would close it at the merge."""
-    closing = re.compile(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#\d+", re.IGNORECASE)
+def test_the_description_names_its_scope_and_closes_nothing_else():
+    """The review passes a pull request only against an issue a maintainer wrote, and reads the
+    issues the description names with a closing word. Nobody writes an issue at 02:00, so every
+    pull request of a release names the one that says what such a pull request may contain. The
+    tracking issue is closed by the last job, after the tag: a closing word would close it at the
+    merge. A closing word in the notes would act on an issue the release only tells about."""
+    closing = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+#(\d+)", re.IGNORECASE)
+    scope = str(NIGHT.SCOPE)
     short = NIGHT.body_of("0.3.0", "## 0.3.0\n\n- A fix (#876).\n", 2, "2026-12-02", "77", "RUN")
     assert "tracked in #77" in short and "RUN" in short and "- A fix (#876)." in short
-    assert not closing.search(short.split("## The notes")[0])
+    assert closing.findall(short) == [scope]
 
     long = NIGHT.body_of("0.3.0", "- A line of the notes.\n" * 4000, 96, "2026-12-02", "77", "")
     assert len(long) < 65536 and "A line of the notes" not in long
     assert "too long for a description" in long and "CHANGELOG.md" in long
+    assert closing.findall(long) == [scope]
+
+    acting = NIGHT.body_of("0.3.0", "- The panel no longer fixes #12 by hand.\n", 1,
+                           "2026-12-02", "77", "")
+    assert "#12" not in acting and "closing word" in acting and "CHANGELOG.md" in acting
+    assert closing.findall(acting) == [scope]
 
     development = NIGHT.body_of("0.4.0.dev0", "", 0, "2026-12-02", "77", "")
     assert "development version" in development and "#77" in development
-    assert not closing.search(development)
+    assert closing.findall(development) == [scope]
+
+
+def test_the_scope_is_an_issue_the_page_names():
+    assert f"#{NIGHT.SCOPE}" in RELEASING.read_text()
 
 
 def test_the_label_goes_on_after_the_note_check_that_cannot_read_it(forge):
@@ -746,10 +863,10 @@ def test_the_fragments_left_at_a_commit_are_read_from_that_commit():
 
     def git(command: list[str]) -> str:
         asked.append(command)
-        return "changes/.gitkeep\nchanges/901.fix.md\nchanges/845.behaviour.md\n" \
+        return "changes/.gitkeep\nchanges/70901.fix.md\nchanges/70845.behaviour.md\n" \
             if command[1] == "ls-tree" else ""
 
-    assert NIGHT.left_at("abc123", run=git) == ["845.behaviour.md", "901.fix.md"]
+    assert NIGHT.left_at("abc123", run=git) == ["70845.behaviour.md", "70901.fix.md"]
     assert asked == [["git", "fetch", "--quiet", "origin", "main"],
                      ["git", "ls-tree", "--name-only", "abc123", "changes/"]]
     assert NIGHT.left_at("abc123", run=lambda command: "") == []
@@ -1085,6 +1202,19 @@ def test_an_installer_that_does_not_match_its_release_is_not_run(rehearsal):
     assert rehearsal.inits() == []
 
 
+def test_an_installer_without_a_function_the_rehearsal_calls_is_named_and_not_run(rehearsal, tmp_path):
+    """The previous release's installer is run as it was published. When a function the rehearsal
+    calls has another name there, the rehearsal says which one and in which release, and does
+    not go on with half of what an installer does."""
+    older = tmp_path / "older" / "install.sh"
+    older.parent.mkdir()
+    older.write_text(INSTALLER.read_text().replace("run_init", "run_the_init"))
+    done = rehearsal.upgrade(FAKE_INSTALLER=str(older))
+    assert done.returncode == 1
+    assert "has no function `run_init`" in done.stderr and "v9.8.0" in done.stderr
+    assert rehearsal.inits() == []
+
+
 @pytest.mark.parametrize("arguments, said", [
     ((), "--from takes a release tag"),
     (("--from", "v9.8.0"), "--to takes the version to be tagged"),
@@ -1144,9 +1274,10 @@ def test_one_release_at_a_time_and_a_step_that_fails_stops_it():
 
 def test_the_jobs_run_in_the_order_the_release_is_made():
     jobs = _workflow()["jobs"]
-    assert list(jobs) == ["plan", "version", "rehearse", "tag", "after", "not-started"]
-    assert jobs["version"]["needs"] == "plan"
-    assert jobs["version"]["if"] == "needs.plan.outputs.release == 'true'"
+    assert list(jobs) == ["plan", "go", "version", "rehearse", "tag", "after", "not-started"]
+    assert jobs["go"]["needs"] == "plan"
+    assert set(jobs["version"]["needs"]) == {"plan", "go"}
+    assert jobs["go"]["if"] == jobs["version"]["if"] == "needs.plan.outputs.release == 'true'"
     assert set(jobs["rehearse"]["needs"]) == {"plan", "version"}
     assert set(jobs["tag"]["needs"]) == {"plan", "version", "rehearse"}
     assert set(jobs["after"]["needs"]) == {"plan", "version", "tag"}
@@ -1160,13 +1291,40 @@ def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
     for name, job in workflow["jobs"].items():
         writes_as_the_app = name in ("version", "tag", "after")
         assert (job.get("environment") == "release") is writes_as_the_app, name
+        assert ("environment" in job) is (writes_as_the_app or name == "go"), name
         assert ("RELEASE_APP_PRIVATE_KEY" in _text(job)) is writes_as_the_app, name
+        assert ("secrets." in _text(job)) is writes_as_the_app, name
         # the workflow's own token never writes to the repository, and reads issues at most
         assert job["permissions"].get("contents", "read") == "read", name
         assert set(job["permissions"]) <= {"contents", "actions", "issues"}, name
         for step in _steps(job):
             if writes_as_the_app and str(step.get("uses", "")).startswith("actions/checkout@"):
                 assert step["with"]["persist-credentials"] is False, name
+
+
+def test_a_release_a_person_started_waits_for_a_go_before_anything_is_written():
+    """The job `go` stands between the plan and the first job that writes as the App. Its
+    environment is the plan's answer: only the word `release`, which the script gives a night and
+    an admin, passes without a wait, so an answer that is missing or misspelt waits too."""
+    jobs = _workflow()["jobs"]
+    plan = jobs["plan"]
+    asking = next(step for step in _steps(plan) if step.get("id") == "go")
+    assert asking["if"] == "steps.plan.outputs.release == 'true'"
+    assert ('scripts/nightly_release.py go --event "$GITHUB_EVENT_NAME" '
+            '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"') in asking["run"]
+    assert '| tee -a "$GITHUB_OUTPUT"' in asking["run"]
+    assert plan["outputs"]["go"] == "${{ steps.go.outputs.go }}"
+    ids = [step.get("id") for step in _steps(plan)]
+    assert ids.index("ci") < ids.index("go") < ids.index("track")
+
+    go = jobs["go"]
+    assert go["environment"] == (
+        "${{ needs.plan.outputs.go == 'release' && 'release' || 'release-by-hand' }}")
+    assert NIGHT.ENVIRONMENT == "release" and NIGHT.BY_HAND == "release-by-hand"
+    # it checks nothing out and runs nothing of the repository's: it only waits, and says who let
+    # it through
+    assert not [step for step in _steps(go) if "uses" in step]
+    assert "scripts/" not in _text(go) and "approvals" in _text(go)
 
 
 def test_a_token_of_the_app_is_made_just_before_it_is_used():
@@ -1237,7 +1395,7 @@ def test_a_night_that_cannot_release_says_why_in_an_issue():
     assert told["env"]["STOPPED"] == "${{ needs.plan.outputs.stopped }}"
     assert "gh issue comment" in _text(told) and "gh issue create" in _text(told)
     assert jobs["plan"]["outputs"]["stopped"] == (
-        "${{ steps.plan.outputs.stopped || steps.ci.outputs.stopped }}")
+        "${{ steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}")
     # after it exists: every job writes its result there, whether it passed or not
     for name in ("version", "rehearse", "tag", "after"):
         last = _steps(jobs[name])[-1]
@@ -1257,7 +1415,7 @@ def test_every_command_the_workflows_give_the_script_is_one_it_has():
 
 def test_the_plan_reads_main_and_stops_before_any_other_job_on_a_red_ci():
     job = _workflow()["jobs"]["plan"]
-    checkout, due, plan, ci, track = _steps(job)
+    checkout, due, plan, ci, _go_step, track = _steps(job)
     assert checkout["with"] == {"ref": "main", "fetch-depth": 0}       # the tags are read
     assert 'due --schedule "$SCHEDULE"' in due["run"]
     assert plan["if"] == "steps.due.outputs.due == 'true'"
@@ -1294,6 +1452,10 @@ def test_releasing_says_the_night_runs_by_itself_and_how():
     # the App is named among who may create a tag, and nowhere else
     setup = page.split("## One-time setup")[1]
     assert "release tag creation" in setup and "the release App" in setup
+    # who lets a release through when a person started it, and where GitHub asks them
+    assert "`release-by-hand`" in setup and "`release-managers`" in setup
+    night = page.split("## The night, by itself")[1].split("\n## ")[0]
+    assert "`release-by-hand`" in night and "admin" in night
 
 
 def test_the_agent_no_longer_makes_the_nightly_release_by_hand():
