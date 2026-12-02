@@ -16,7 +16,9 @@ each a row:
   6. the panel's "Scan TO-DO now" button makes the same cut, counting this project's jobs as
      the poller does, and says when the lane is what held the queue (#480);
   7. the lane sits inside the floor: the scan cuts what the lane let through to the slots free now
-     (#614), and a lane that cannot be counted raises instead of letting every card through.
+     (#614), and a lane that cannot be counted raises instead of letting every card through;
+  8. the lane cuts the queue after `pickup_priority` has ordered it (#845), so it keeps the cards
+     the order puts first.
 """
 
 TEST = "tests/test_a_project_runs_only_as_many_cards_as_its_lane.py"
@@ -112,4 +114,14 @@ MUTATIONS = [
      "                running += 1\n"
      "    except Exception:\n"
      "        return admitted\n"),
+
+    # 8. after the order
+    ("the lane cuts before pickup_priority orders the queue, so it keeps the board's first card",
+     ACTIVITIES,
+     "    if priority:\n"
+     "        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)\n"
+     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n",
+     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n"
+     "    if priority:\n"
+     "        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)\n"),
 ]

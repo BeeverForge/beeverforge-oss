@@ -4194,7 +4194,8 @@ def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[
     ONLY CARDS OF THIS COLUMN, AND ONLY WHEN THE PROJECT NAMES LABELS. A card whose prerequisite
     has left the column is not held here. Where it left because its job started, a floor of one
     slot starts nothing else until that job resolves (ADR-0010); a floor of several slots can
-    start the card that waits while it runs, with or without a `pickup_priority`."""
+    start the card that waits while it runs, with or without a `pickup_priority`, unless the
+    project's lane has no room for it (`_within_the_projects_lane`, #473)."""
     from beeverforge.contracts.refs import canonical_ref, ref_sort_key, split_parent_of
     from beeverforge.runtime.pickup_order import held_back, ordered
 

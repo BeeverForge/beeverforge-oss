@@ -191,8 +191,10 @@ def test_a_lane_that_is_not_a_number_is_said_in_the_log(monkeypatch, caplog):
 QUEUE = "TO-DO"
 
 
-def _a_project_with_three_cards_in_todo(monkeypatch, tmp_path) -> None:
-    """`shop` and `shop-admin` registered on the local row, `shop`'s #1–#3 in TO-DO."""
+def _a_project_with_three_cards_in_todo(monkeypatch, tmp_path, *, hotfix_first: str = "") -> None:
+    """`shop` and `shop-admin` registered on the local row, `shop`'s #1–#3 in TO-DO. With
+    `hotfix_first`, `shop` picks up cards labelled `hotfix` first (`pickup_priority`, #845) and
+    that card carries the label."""
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board_setup.local import LocalBoardSetup
     from beeverforge.adapters.tracker.registry import build_tracker
@@ -206,12 +208,15 @@ def _a_project_with_three_cards_in_todo(monkeypatch, tmp_path) -> None:
     registry = ProjectRegistry()
     for name in ("shop", "shop-admin"):
         registry.add(Project(name=name, repo_path=str(tmp_path), language="en",
-                             tracker=ProviderRef(kind="local", repo=name, options={})))
+                             tracker=ProviderRef(kind="local", repo=name, options={}),
+                             **({"pickup_priority": ["hotfix"]} if hotfix_first else {})))
     project = registry.get("shop")
     LocalBoardSetup().create(project=project, owner="", title="shop", token=None)
     tracker = build_tracker(project)
     cards = [tracker.create_ticket(title=t, body="x") for t in ("create", "edit", "delete")]
     assert cards == ["#1", "#2", "#3"]
+    if hotfix_first:
+        tracker.add_label(hotfix_first, "hotfix")
     board = build_board(project)
     for n in ("1", "2", "3"):
         assert board.set_column(issue=n, issue_url="", name=QUEUE) is True
@@ -258,6 +263,20 @@ def test_the_floors_free_slots_cut_what_the_lane_lets_through(monkeypatch, tmp_p
 
     _engine(monkeypatch, ["beeverforge-web-1", "beeverforge-web-2", "beeverforge-api-4"])
     assert _scan() == []
+
+
+def test_the_lane_keeps_the_card_the_projects_pickup_priority_puts_first(monkeypatch, tmp_path):
+    """The queue is ordered before it is cut (#845): with a lane of one and the last card of the
+    board labelled `hotfix`, that card is the one that starts, never the board's first."""
+    _a_project_with_three_cards_in_todo(monkeypatch, tmp_path, hotfix_first="#3")
+    _lane(monkeypatch, "1")
+    _floor(monkeypatch, 4)
+    _engine(monkeypatch, [])
+
+    assert _scan() == ["3"]
+
+    _lane(monkeypatch, "2")
+    assert _scan() == ["3", "1"]
 
 
 def test_without_a_lane_the_floor_alone_cuts_the_pollers_read(monkeypatch, tmp_path):

@@ -538,7 +538,11 @@ How the column is ordered:
   the column are ordered and held. What keeps the second card back until the first has merged is
   the floor: with one slot, the default (`BEEVERFORGE_MAX_CONCURRENT_JOBS`), nothing else starts
   while a job runs or is parked. With more slots both cards can run at the same time, as they can
-  in board order without this setting.
+  in board order without this setting, unless the project's lane holds it to fewer jobs at once:
+  with `BEEVERFORGE_JOBS_PER_PROJECT=1`
+  ([reference](reference/configuration.md#the-floor-the-limits-and-the-state-directory)), a
+  project's next card starts only when its running job has ended, and the lane keeps the card
+  this order puts first.
 - **Empty is board order**, exactly as before the setting existed: the poller reads the column the
   way it always did.
 
