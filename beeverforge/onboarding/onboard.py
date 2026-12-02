@@ -1416,6 +1416,27 @@ def _refused_by_the_provider(said: str) -> list[dict]:
             *(step(s, STEP_SKIPPED, not_reached) for s in (MANIFEST, PROOF, MAP, PULL_REQUEST))]
 
 
+def _a_provider_s_refusal(exc: Exception, journal: _Journal, subject: str, *, doing: str) -> str:
+    """What a step that raised says when a PROVIDER answered no: the sentence that names its cause
+    and its remedy (`cli_refusals`, #111), scrubbed — it quotes the provider's own words, and they
+    reach the answer and the journal the panel serves. The caller says that step failed and the
+    run goes on. Before the row, the verb's `@speaks_plainly` said this; `perform` now stands
+    between the two and catches what raises, so every step that asks the forge says it itself — a
+    repository, its preview's proposal, the context repository.
+
+    ANYTHING ELSE IS A DEFECT AND KEEPS ITS TRACEBACK: raised again from here, once the journal is
+    told the onboarding stopped and at what, so the panel reading it is not left watching a run
+    that went quiet."""
+    from beeverforge.cli_refusals import as_a_sentence, looks_like_a_provider
+    from beeverforge.onboarding.propose_manifest import scrub
+
+    if not looks_like_a_provider(exc):
+        journal.emit("error", f"{subject}: the onboarding stopped — "
+                              f"{type(exc).__name__}: {scrub(str(exc))[:300]}", repo=subject)
+        raise exc
+    return scrub(as_a_sentence(exc, doing=doing))
+
+
 #: How the preview's proposal is opened for one repository, `(project, repo) -> Outcome`, or None
 #: when nobody asked for one. Handed in by the `onboard` row, in the name of the person who asked
 #: (`catalog.previews_opened_as`): opening a proposal is a person's act, so this body never names
@@ -1523,40 +1544,49 @@ def onboard_the_product(project, *, repos: list[str], with_preview: bool = False
         try:
             outcome = onboard_source_repo(project, repo, sandbox=sandbox, stream=heard)
         except Exception as exc:
-            # A PROVIDER THAT ANSWERED NO IS THIS REPOSITORY'S FAILED STEP, in the sentence that
-            # names its remedy (`cli_refusals`, #111), and the others still run. Anything else is
-            # a defect and keeps its traceback — journaled first, so the panel reading the journal
-            # is told the onboarding stopped rather than watching it go quiet
-            from beeverforge.cli_refusals import as_a_sentence, looks_like_a_provider
-            from beeverforge.onboarding.propose_manifest import scrub
-
-            if not looks_like_a_provider(exc):
-                journal.emit("error", f"{repo}: the onboarding stopped — "
-                                      f"{type(exc).__name__}: {scrub(str(exc))[:300]}",
-                             repo=repo)
-                raise
-            outcome = RepoOutcome(repo=repo,
-                                  detail=scrub(as_a_sentence(exc, doing=f"onboard {repo}")))
+            # A PROVIDER THAT ANSWERED NO IS THIS REPOSITORY'S FAILED STEP, and the others still
+            # run; anything else stops the run, with its last word in the journal
+            outcome = RepoOutcome(repo=repo, detail=_a_provider_s_refusal(
+                exc, journal, repo, doing=f"onboard {repo}"))
             steps = _refused_by_the_provider(outcome.detail)
         else:
             steps = steps_of(outcome)
         mark = "✓" if outcome.ok else "✗"
         _tell("said", f"{mark} {outcome.detail or outcome.pr or outcome.proof}")
-        if with_preview:
-            steps.append(_preview_step(project, repo, outcome, open_preview))
+        # EACH STEP IS JOURNALED AS IT ENDS: the repository's before its preview is asked for, so a
+        # preview that stops the run leaves on record what ran before it
         for done in steps:
             journal.step(repo, done)
+        if with_preview:
+            try:
+                preview = _preview_step(project, repo, outcome, open_preview)
+            except Exception as exc:
+                # THE PREVIEW'S PROPOSAL ASKS THE FORGE TOO: refused there, it is this
+                # repository's failed preview, as a proposal that did not open is
+                said = _a_provider_s_refusal(exc, journal, repo,
+                                             doing=f"propose the preview of {repo}")
+                _tell("said", f"  ✗ preview: {said}")
+                preview = step(PREVIEW, STEP_FAILED, said)
+            steps.append(preview)
+            journal.step(repo, preview)
         documents.append(_repo_document(outcome, steps))
 
     context = None
     if not skip_context:
         _tell("said", "\n── the context repository")
-        project, created, not_made = _a_context_repository_for(project, create_context, heard)
-        if not_made:
-            made = ContextOutcome(detail=not_made)
-        else:
-            made = onboard_product_context(project, sources=repos, stream=heard)
-            made.created = created
+        created = False
+        try:
+            project, created, not_made = _a_context_repository_for(project, create_context, heard)
+            made = (ContextOutcome(detail=not_made) if not_made
+                    else onboard_product_context(project, sources=repos, stream=heard))
+        except Exception as exc:
+            # THE CONTEXT ASKS THE FORGE TOO — for its token, its clone, the review it opens: a
+            # provider that answered no is the context's failed step, as it is a repository's
+            docs_repo = (getattr(getattr(project, "product", None), "docs_repo", "") or "").strip()
+            made = ContextOutcome(docs_repo=docs_repo, detail=_a_provider_s_refusal(
+                exc, journal, docs_repo or "the context repository",
+                doing=f"onboard the context repository {docs_repo}".rstrip()))
+        made.created = created
         mark = "✓" if made.ok else "✗"
         _tell("said", f"{mark} {made.docs_repo or 'context'}{' (created)' if made.created else ''}"
                       f" — {made.detail}")
