@@ -7,10 +7,10 @@ counted, whenever the URL it reaches carries the platform's credential in its us
 cache (ls-remote, clone, fetch, and the sparse cache's `insteadOf` environment), the worktree box's
 four forge fetches and the container box's three, and the fourteen other modules that clone, probe,
 fetch or push with a forge token (the product role's writes, the knowledge pipeline, the
-onboarding, the tech-lead's checkouts, the boxed job, the preview and the context declaration). A helper in the
-operator's system or user config (macOS's `osxkeychain`) is then never asked to get, store or
-erase the deployment's token. A URL with no credential (a `forge: local` path) keeps its calls
-exactly as they were, which `test_git_runs_as_the_repositorys_owner.py` holds.
+onboarding, the tech-lead's checkouts, the boxed job, the preview and the context declaration).
+A helper in the operator's system or user config (macOS's `osxkeychain`) is then never asked to
+get, store or erase the deployment's token. A URL with no credential (a `forge: local` path)
+keeps its calls exactly as they were, which `test_git_runs_as_the_repositorys_owner.py` holds.
 
 HOW EACH ROW IS SEEN. The guard installs a recording helper in a temp global config and points the
 call at a loopback https forge that answers 401: git rejects the URL's credential and asks every
@@ -39,6 +39,7 @@ SPARSE = _t("test_a_credentialed_sparse_sync_never_asks_the_operators_helper")
 CLONE = _t("test_a_credentialed_clone_through_the_repo_cache_never_asks_the_operators_helper")
 FETCH = _t("test_a_credentialed_fetch_through_the_repo_cache_never_asks_the_operators_helper")
 HEAD = _t("test_the_remotes_head_asked_with_a_credential_never_asks_the_operators_helper")
+STORED = _t("test_a_call_that_authenticates_never_asks_the_operators_helper_to_store_the_token")
 WT_BASE = _t("test_the_worktree_boxs_forge_fetch_never_asks_the_operators_helper")
 WT_RESUME = _t("test_the_worktree_boxs_resume_fetch_never_asks_the_operators_helper")
 WT_REVIEW = _t("test_the_worktree_boxs_review_fetch_never_asks_the_operators_helper")
@@ -48,8 +49,14 @@ CT_BRANCH = _t("test_the_container_boxs_branch_fetch_never_asks_the_operators_he
 CT_REBASE = _t("test_the_container_boxs_rebase_fetch_never_asks_the_operators_helper")
 MODULE_ENV = _e("test_a_modules_own_environment_is_kept_beside_the_cleared_helper")
 AUTHORING = _e("test_the_product_roles_direct_write_never_asks_the_operators_helper")
+CAPABILITY = _e("test_a_capabilitys_confirmation_never_asks_the_operators_helper")
+IMPORT = _e("test_an_imports_clone_never_asks_the_operators_helper")
+REACHABILITY = _e("test_the_context_reachability_probe_never_asks_the_operators_helper")
+CONTEXT_ONBOARDING = _e("test_the_context_onboardings_clone_never_asks_the_operators_helper")
 SEED = _e("test_seeding_a_context_repository_never_asks_the_operators_helper")
 LISTING = _e("test_listing_a_source_in_the_context_never_asks_the_operators_helper")
+LISTING_PUSHED = _e("test_listing_a_source_in_a_context_that_takes_the_credential_never_asks_the_"
+                    "helper")
 KNOWLEDGE_FETCH = _e("test_the_knowledge_pipelines_fetch_never_asks_the_operators_helper")
 KNOWLEDGE_PUBLISH = _e("test_the_knowledge_pipelines_publish_never_asks_the_operators_helper")
 PROPOSAL = _e("test_a_manifests_proposal_never_asks_the_operators_helper")
@@ -112,6 +119,10 @@ MUTATIONS = [
     ("the cache's remote probe asks the operator's helper", CACHE,
      '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
      '                                          "HEAD"]))', HEAD),
+
+    ("the cache's remote probe asks the operator's helper to store the token that worked", CACHE,
+     '                                          "HEAD"]), env=gitcredential.forge_env(clone_url))',
+     '                                          "HEAD"]))', STORED),
 
     ("no URL is read as carrying a credential", BUILDER,
      '    return bool(USERINFO_URL.search(url or ""))', "    return False", WT_BASE),
@@ -191,11 +202,28 @@ MUTATIONS = [
      "                       env=gitcredential.forge_env(gitcredential.reached(args)))",
      "                       env=None)", AUTHORING),
 
+    ("a capability's confirmation clones and pushes asking the operator's helper",
+     AUTHORING_FILE,
+     "                       env=gitcredential.forge_env(gitcredential.reached(args)))",
+     "                       env=None)", CAPABILITY),
+
+    ("an import's clone asks the operator's helper", AUTHORING_FILE,
+     "                       env=gitcredential.forge_env(gitcredential.reached(args)))",
+     "                       env=None)", IMPORT),
+
     # ── the onboarding: the manifest proposal, the context onboarding and the reachability probe
     # share the proposal's runner ──────────────────────────────────────────────────────────────
     ("a manifest proposal's git runner asks the operator's helper", PROPOSE_FILE,
      "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
      "                           env=None)", PROPOSAL),
+
+    ("the context's reachability probe asks the operator's helper", PROPOSE_FILE,
+     "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
+     "                           env=None)", REACHABILITY),
+
+    ("the context onboarding's clone asks the operator's helper", PROPOSE_FILE,
+     "                           env=gitcredential.forge_env(gitcredential.reached(args)))",
+     "                           env=None)", CONTEXT_ONBOARDING),
 
     # ── product/onboard.py and product/before_code.py ─────────────────────────────────────────
     ("seeding a context repository clones and pushes asking the operator's helper",
@@ -205,6 +233,10 @@ MUTATIONS = [
     ("listing a source in the context clones and pushes asking the operator's helper",
      BEFORE_CODE_FILE,
      "    env = gitcredential.forge_env(url)", "    env = None", LISTING),
+
+    ("listing a source in a context that takes the credential stores the token in the operator's "
+     "helper", BEFORE_CODE_FILE,
+     "    env = gitcredential.forge_env(url)", "    env = None", LISTING_PUSHED),
 
     # ── the knowledge pipeline ─────────────────────────────────────────────────────────────────
     ("the knowledge pipeline's git runner asks the operator's helper", PIPELINE_FILE,

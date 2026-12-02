@@ -47,7 +47,18 @@ def reached(argv: Sequence[str]) -> str | None:
     """The argument of a git command line that carries a credential — the forge a clone, a probe,
     a fetch or a push reaches with the platform's token — or None when none does. A module whose
     runner hands every command it runs to `forge_env(reached(argv))` covers each of its calls that
-    names such a URL, the ones written later included."""
+    names such a URL, the ones written later included.
+
+    A BARE REMOTE NAME IS NOT A FORGE URL. `origin` carries no userinfo, so a push or fetch that
+    names only `origin` is read as reaching none, even when `origin` was cloned from a
+    credentialed URL. That is safe at each caller because none leaves such a call to this
+    function alone: the runners that read the forge off the command line (the product role's,
+    the manifest proposal's — the context onboarding included —, the boxed job's, the preview's)
+    name the credentialed URL on every clone, probe, fetch and push they make (the manifest
+    proposal and the boxed job also rewrite `origin` to a tokenless URL after cloning), and the
+    modules that push to `origin` (the context's seeding, listing and declaration, the knowledge
+    pipeline's publish) build their environment from the URL they cloned, or hand the runner
+    that URL as its `forge`, so the push to `origin` clears the helper too."""
     return next((arg for arg in argv if carries_credential(arg)), None)
 
 

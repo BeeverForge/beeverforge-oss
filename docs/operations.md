@@ -293,8 +293,10 @@ git's credential helper list cleared (`credential.helper` set to empty, appended
   clone, and the preview's head probe, clones and fetches. A push to an `origin` that one of these
   clones wrote down carries the same credential, so it is treated the same way.
 
-A call is treated this way when its URL carries the credential (`https://<user>:<token>@…`, as
-both the GitHub and the Azure DevOps forge hand it to git). A URL with no credential, such as a
+A call is treated this way when its URL carries any user part, not only `user:token`:
+`https://<user>:<token>@…`, as both the GitHub and the Azure DevOps forge hand it to git, and a
+user name alone (`https://<token>@…`, `ssh://git@…`) too, since a token can be passed as the user
+name and a name cannot be told from a token. A URL with no user part, such as a
 `forge: local` path, keeps the machine's configuration. A module that builds its own environment
 for git keeps every entry of it; the empty helper is appended after the entries it counts.
 

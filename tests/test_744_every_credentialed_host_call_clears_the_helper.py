@@ -257,6 +257,24 @@ def test_listing_a_source_in_the_context_never_asks_the_operators_helper(helper,
     assert _asked(helper) == []
 
 
+def test_listing_a_source_in_a_context_that_takes_the_credential_never_asks_the_helper(
+        helper, served, monkeypatch, tmp_path):
+    """`_list_in_context` on its success path: the clone, and the push of the listing to the
+    `origin` that clone wrote down, both authenticated, so on the base git asks the helper to
+    `store` the token after each."""
+    from beeverforge.product import before_code, onboard
+
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "journal"))
+    monkeypatch.setattr(onboard, "context_clone_url", lambda project, repo: served)
+    project = SimpleNamespace(name="p", language="en",
+                              product=SimpleNamespace(docs_repo="o/docs"))
+    was = _main_of(served, tmp_path)
+
+    assert before_code._list_in_context(project, project, "o/api") is True
+    assert _main_of(served, tmp_path) != was
+    assert _asked(helper) == []
+
+
 # ── knowledge/pipeline.py ───────────────────────────────────────────────────────────────────────
 
 def test_the_knowledge_pipelines_fetch_never_asks_the_operators_helper(helper, served):
