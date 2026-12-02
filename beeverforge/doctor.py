@@ -574,10 +574,10 @@ class Probes:
     #: OpenFactory 0.7's names this deployment still uses (`former_in_use.StillInUse`), handed the
     #: checkout `diagnose` resolved once. None = an older Probes; the check is skipped.
     former_names: Callable[[pathlib.Path | None], list] | None = None
-    #: The sentence for a Jira project that declares `scope_jql` and no option that puts what the
-    #: factory creates inside it (#105), `""` for every other project. None = an older Probes; the
-    #: check is skipped.
-    jira_scope_create: Callable[[], str] | None = None
+    #: `(ok, sentence)` for a Jira project whose `scope_jql` does not select what the factory
+    #: creates (#105, #810): not ok on a mismatch, ok with a sentence for a scope the doctor cannot
+    #: read, `(True, "")` for every other project. None = an older Probes; the check is skipped.
+    jira_scope_create: Callable[[], tuple[bool, str]] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -1518,12 +1518,15 @@ def _jql_values(text: str, operator: str) -> list[str] | None:
     return found if found and (operator.lower() == "in" or len(found) == 1) else None
 
 
-def scope_selects(jql: str, labels: list[str], component: str) -> bool | None:
-    """Whether a ticket the factory creates with `labels` and `component` is selected by `jql`
-    (#105, the review of #809), read without asking Jira: True, False, or None when `jql` is not
-    made only of `labels`, `component` and `project` clauses (`=` or `in`) joined by `AND` and
-    `OR` — the shapes the configuration reference shows. `project` is the project the ticket is
-    created in, so it is taken as selected."""
+def scope_selects(jql: str, labels: list[str], component: str, project_key: str) -> bool | None:
+    """Whether a ticket the factory creates with `labels` and `component` in `project_key` is
+    selected by `jql` (#105, the review of #809), read without asking Jira: True, False, or None
+    when `jql` is not made only of `labels`, `component` and `project` clauses (`=` or `in`) joined
+    by `AND` and `OR` — the shapes the configuration reference shows.
+
+    A `project` clause is compared with `project_key`, without regard to case as Jira compares
+    keys (#810): the adapter sends `project = "<project_key>" AND (<scope>)`, so a scope naming
+    another project selects nothing. With no key to compare it with, the answer is None."""
     alternatives = _jql_clauses(jql.strip(), "OR")
     if alternatives is None:
         return None
@@ -1532,67 +1535,111 @@ def scope_selects(jql: str, labels: list[str], component: str) -> bool | None:
         clauses = _jql_clauses(alternative, "AND")
         if clauses is None:
             return None
-        every = True
-        for clause in clauses:
-            m = _JQL_FIELD.match(clause)
-            values = _jql_values(m.group(3).strip(), m.group(2)) if m else None
-            if values is None:
-                return None
-            name = m.group(1).lower()
-            if name == "labels":
-                every = every and any(v in labels for v in values)
-            elif name == "component":
-                every = every and bool(component) and any(
-                    v.casefold() == component.casefold() for v in values)
-        verdicts.append(every)
+        each = [_clause_selects(clause, labels, component, project_key) for clause in clauses]
+        if None in each:
+            return None
+        verdicts.append(all(each))
     return any(verdicts)
 
 
-def jira_scope_create_line(project) -> str:
-    """The one line for a Jira project whose `scope_jql` would not select the tickets the factory
-    creates, `""` when it would, declares no scope, or is not a Jira project (#105). Read off the
-    registry row's options, which is all that is declared, and compared without a call to Jira
-    (`scope_selects`): a scope with no create-side option, a create-side option the scope does not
-    select (a label copied from a sibling project), an option the tracker refuses, and a scope too
-    complex to read here, each said in one line."""
+def _clause_selects(clause: str, labels: list[str], component: str,
+                    project_key: str) -> bool | None:
+    """One `labels`, `component` or `project` clause of a scope against what is created, None
+    when the clause cannot be read or names a project with no key to compare it with (#810)."""
+    m = _JQL_FIELD.match(clause)
+    values = _jql_values(m.group(3).strip(), m.group(2)) if m else None
+    if m is None or values is None:
+        return None
+    name = m.group(1).lower()
+    if name == "labels":
+        return any(v in labels for v in values)
+    if name == "component":
+        return bool(component) and any(v.casefold() == component.casefold() for v in values)
+    if not project_key:
+        return None
+    return any(v.casefold() == project_key.casefold() for v in values)
+
+
+def jira_scope_create_line(project) -> tuple[bool, str]:
+    """`(ok, sentence)` for a Jira project whose `scope_jql` would not select the tickets the
+    factory creates, `(True, "")` when it would, declares no scope, or is not a Jira project (#105,
+    #810). Read off the registry row's options, which is all that is declared, and compared
+    without a call to Jira (`scope_selects`) with what a created ticket carries: its labels, its
+    component, and the tracker's `project_key` (the option, else `repo`, as the registry builds
+    it). A scope that does not select it — no create-side option, a label copied from a sibling
+    project, a `project` clause naming another project — is not ok; an option the tracker refuses
+    and a scope too complex to read here are ok with a sentence, said as a note. The kind is read
+    by the registry's own rule (`tracker_kind`), so a `Jira` row is checked too."""
+    from beeverforge.adapters.tracker.registry import tracker_kind
+
     tracker = getattr(project, "tracker", None)
     options = getattr(tracker, "options", None) or {}
     jql = str(options.get("scope_jql") or "").strip()
-    if getattr(tracker, "kind", "") != "jira" or not jql:
-        return ""
+    if tracker_kind(project) != "jira" or not jql:
+        return True, ""
     from beeverforge.adapters.tracker.scope_options import scope_labels as _scope_labels
 
     try:
         labels = _scope_labels(options.get("scope_labels"))
     except ValueError as exc:
-        return f"tracker.options.{str(exc)}"
+        return True, f"tracker.options.{str(exc)}"
     component = str(options.get("scope_component") or "").strip()
+    key = str(options.get("project_key") or getattr(tracker, "repo", "") or "").strip()
+    return _scope_verdict(jql, labels, component, key)
+
+
+def _scope_verdict(jql: str, labels: list[str], component: str, key: str) -> tuple[bool, str]:
+    """`jira_scope_create_line`'s comparison of a declared scope with what is created (#810)."""
     if not labels and not component:
-        return ("tracker.options.scope_jql is declared without scope_labels or scope_component, "
-                "so the tickets the factory creates fall outside the scope")
-    selected = scope_selects(jql, labels, component)
+        bare = scope_selects(jql, [], "", key)
+        if bare:
+            return True, ""
+        if bare is None:
+            return True, (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} "
+                          f"selects a ticket created in project {key!r} with no label or "
+                          f"component; check that one such ticket is in the scope")
+        return False, ("tracker.options.scope_jql is declared without scope_labels or "
+                       "scope_component, so the tickets the factory creates fall outside the "
+                       "scope and each retry files them again")
+    selected = scope_selects(jql, labels, component, key)
     if selected:
-        return ""
+        return True, ""
     created = ", ".join([*(f"label {x!r}" for x in labels),
                          *([f"component {component!r}"] if component else [])])
     if selected is None:
-        return (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} selects a "
-                f"ticket created with {created}: it reads only labels, component and project "
-                f"clauses joined by AND and OR; check that one such ticket is in the scope")
-    return (f"tracker.options.scope_jql {jql!r} does not select a ticket created with {created}, "
-            f"so the tickets the factory creates fall outside the scope")
+        return True, (f"the doctor cannot tell whether tracker.options.scope_jql {jql!r} selects "
+                      f"a ticket created in project {key!r} with {created}: it reads only labels, "
+                      f"component and project clauses joined by AND and OR; check that one such "
+                      f"ticket is in the scope")
+    return False, (f"tracker.options.scope_jql {jql!r} does not select a ticket created in project "
+                   f"{key!r} with {created}, so the tickets the factory creates fall outside the "
+                   f"scope and each retry files them again")
+
+
+def _scope_note(said: str) -> str:
+    """The note on a passing scope check: only a sentence said gets one, so the silent pass
+    `diagnose` leaves out carries nothing it does not mean (#810)."""
+    if not said:
+        return ""
+    return ("set tracker.options.scope_labels (a JSON list of labels) or scope_component to what "
+            "scope_jql selects")
 
 
 def _jira_scope_create(p: Probes) -> Finding:
-    """A PASS WITH A NOTE, NOT A FAILURE: the factory runs, and its own tickets are the ones that
-    fall outside the slice (#105). An empty message is left out by `diagnose`."""
+    """A FAILURE when the scope does not select what the factory creates: every split child,
+    product card and impediment would fall outside it and be filed again on each retry, so the
+    verdict must not read "OK — can run a ticket" (#810). A scope the doctor cannot read, or a
+    `scope_labels` the tracker refuses, is a pass with a note: the doctor may be wrong about it.
+    An empty message is left out by `diagnose`."""
     assert p.jira_scope_create is not None
-    said = p.jira_scope_create()
-    if not said:
-        return Finding("jira_scope_create", True, "")
-    return Finding("jira_scope_create", True, said,
-                   note="set tracker.options.scope_labels (a JSON list of labels) or "
-                        "scope_component to what scope_jql selects")
+    ok, said = p.jira_scope_create()
+    if ok:
+        return Finding("jira_scope_create", True, said, note=_scope_note(said))
+    return Finding("jira_scope_create", False, said,
+                   remedy="set tracker.options.scope_labels (a JSON list of labels, none with a "
+                          "space) or scope_component to what scope_jql selects, and make any "
+                          "project clause in scope_jql name the tracker's project_key, not the "
+                          "project's name or id")
 
 
 def _guidelines(p: Probes) -> Finding:
