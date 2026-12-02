@@ -2680,6 +2680,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     # is accepted with NO work filed — and the page's confirm dialog says which of the two things
     # a click will do from this field alone. A page that guessed from `status == "observed"` would
     # agree today and drift the day the rule learns something the status does not say.
+    findings = await asyncio.to_thread(_corpus_findings, module, corpus, proj.name)
     rows = [{"number": r.number, "title": r.title, "status": r.status, "slug": r.slug,
              "asked_by": r.asked_by, "date": r.date, "path": r.path,
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
@@ -2692,8 +2693,20 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
                 # THE CORPUS'S OWN COMPLAINTS travel with it. A requirement that contradicts
                 # another is a thing the person reading this list is the one who can settle.
                 findings=[{"level": f.level, "message": f.message, "path": getattr(f, "path", "")}
-                          for f in corpus.findings],
+                          for f in findings],
                 measured_on=_measured_on(by))
+
+
+def _corpus_findings(module, corpus, name: str) -> list:
+    """What the requirements list warns a person of: the corpus's own findings and a requirement
+    removed while delivered cards cite it (#490, `ProductModule.corpus_findings`) — the removal
+    happens in the context repository, and this list is where a person sees it. A board that
+    cannot be read costs that warning only, and the log says so; the corpus's own still show."""
+    try:
+        return list(module.corpus_findings())
+    except Exception:  # the list stands without this warning, and the log says why
+        log.warning("the removed requirements of %s could not be read", name, exc_info=True)
+        return list(corpus.findings)
 
 
 #: How long one ingestion started from a row may read before it answers — inside a request a

@@ -735,15 +735,16 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
                 # delivered, staged for their yes — never a request to say it all again
                 staged = _a_defect_for_what_did_not_work(
                     project, loop, text=text, user=user, thread=thread, channel=channel,
-                    agent=agent, lang=lang)
+                    lang=lang, module=module)
                 if staged is not None:
                     return Settled(staged, waiting)
             say = accepted_text if verdict == "worked" else rejected_text
             # `ambiguous` NAMES what was settled when more than one delivery was waiting. The
             # comment here used to promise exactly that and the code never did it — a silent
             # choice quietly marked the wrong delivery accepted.
-            return Settled(say(loop, agent_name=agent, ambiguous=ambiguous, language=lang),
-                           waiting)
+            # …AS IT WAS FILED when its requirement is gone (#490): its number may be another's
+            return Settled(say(loop, agent_name=agent, ambiguous=ambiguous, language=lang,
+                               corpus=_named_against(module, ambiguous)), waiting)
 
     # A LATE CONFIRMATION OF AN EXPIRED PROPOSAL HEARS SO. Without this, the "sim" of somebody who
     # stepped away past the TTL found nothing staged and fell through to the conversational model —
@@ -762,7 +763,7 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
 
 
 def _a_defect_for_what_did_not_work(project, loop, *, text: str, user: str, thread: str,
-                                    channel: str, agent: str, lang) -> Reply | str | None:
+                                    channel: str, lang, module=None) -> Reply | str | None:
     """A "did not work" about a delivery, staged as the defect it is — linked to the cards the
     delivery was about, with what the person said, for their yes (#448 slice 5). None when the
     acceptance names no card — one asked before it carried them — and the reply is as it was.
@@ -793,9 +794,8 @@ def _a_defect_for_what_did_not_work(project, loop, *, text: str, user: str, thre
     if not cards or not said:
         return None
     title = str(ctx.get("title") or "") if ctx.get("ticket") else ""
-    owed = str(loop.subject or "")
-    violates = (int(owed) if owed.isdigit() and not ctx.get("defect") and not ctx.get("ticket")
-                else None)
+    violates = _violated_promise(loop, module)
+    agent = getattr(getattr(project, "product", None), "agent_name", "") or ""
     theirs = bool(ctx.get("requester")) and sealed(user) == str(ctx.get("requester"))
     key = key_for(thread, user)
     replaced = remember(key, {"kind": "defect",
@@ -813,6 +813,47 @@ def _a_defect_for_what_did_not_work(project, loop, *, text: str, user: str, thre
         if admins:
             ask += admins_must_confirm(admins, "record", language=lang)
     return offer(project, key, replaced + ask)
+
+
+def _violated_promise(loop, module) -> int | None:
+    """The requirement a delivery's defect breaks: the number a requirement's delivery was owed
+    against — None for a defect's or a card's delivery, and for a requirement since removed, whose
+    number may be another text's now (#490): the defect then links the cards it delivered."""
+    from beeverforge.product.followup import a_requirements_loop
+
+    violates = int(loop.subject) if a_requirements_loop(loop) else None
+    if violates is not None and _filed_from_a_removed_requirement(loop, module):
+        violates = None  # another text carries its number now (#490): the cards are linked
+    return violates
+
+
+def _filed_from_a_removed_requirement(loop, module) -> bool:
+    """Whether the requirement `loop` was filed from is gone from the corpus — its number may be
+    another text's now (#490, `followup.gone_from`). False when the corpus cannot be read: the
+    defect then cites the number as it always did."""
+    from beeverforge.product.followup import gone_from
+
+    corpus = _the_corpus(module)
+    return corpus is not None and gone_from(loop, corpus)
+
+
+def _named_against(module, ambiguous: bool):
+    """The corpus a settled delivery is named against — only when it is named at all (`ambiguous`,
+    `followup._which`): one delivery waiting is not named, and its reply reads no corpus."""
+    return _the_corpus(module) if ambiguous else None
+
+
+def _the_corpus(module):
+    """The module's corpus, or None when it cannot be read — what a delivery's requirement is
+    resolved against (#490). Never raises: a reply is said whatever the corpus says, as before."""
+    try:
+        ctx = module.context() if module is not None else None
+    except Exception as exc:  # the reply goes out whatever the corpus says
+        log.info("could not read the corpus to resolve the delivery's requirement (%s)", exc)
+        return None
+    if ctx is None or not getattr(ctx, "available", False):
+        return None
+    return ctx.corpus
 
 
 # ── stage 2: intents — an explicit ASK for one of the things this role does on its own ──────────
@@ -1908,13 +1949,22 @@ def _admin_mentions(project) -> str:
 
 
 def _next_number(module) -> int:
-    from beeverforge.product.authoring import next_number
-
+    """The number the next requirement will carry — counting every RETIRED one (#490) through the
+    module's one gathering; a module without it (a double) is read from its corpus, as before."""
     try:
-        return next_number(module.context().corpus)
+        return _the_next_number(module)
     except Exception as exc:  # noqa: BLE001 — a number is cosmetic in a chat message
         log.info("could not work out the next requirement number (%s) — showing none", exc)
         return 0
+
+
+def _the_next_number(module) -> int:
+    from beeverforge.product.authoring import next_number
+
+    gathered = getattr(module, "next_requirement_number", None)
+    if callable(gathered):
+        return gathered()
+    return next_number(module.context().corpus)
 
 
 def _run_intent(project, intent: str, captures: dict, *, module, lang: str | None,

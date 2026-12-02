@@ -249,6 +249,27 @@ where it came from (`origin`), the order to review it in (`order`), where the de
   nothing is read or written through a link the context repository holds, and what is left out
   counts toward the import's bound of files like what is read.
 
+**A requirement's number is never reused (#490).** A requirement removed from the context
+repository takes its file with it, not its number: a number found in the context repository's
+history (any `NNNN-slug.md` ever added under the requirements directory), cited by a card's
+`## Source`, or held by a requirement's own loop in the ledger (the product's delivery or
+acceptance of it, or a release's acceptance naming it) stays retired, and the next requirement is
+numbered after all of them. An import numbers what it brings from the same floor, when it plans
+and when it lands. A question, remedy or finding about a card has the card's number as
+its subject and retires nothing. A requirement removed while delivered cards cite it is reported as a
+`requirement-removed` corpus error naming those cards, with the remedy: restore the file from the
+repository's history, or write a requirement that supersedes it. The removal is not refused, since
+it happens outside the platform. Loops and cards resolve a requirement by the file they were
+filed from, as a card's `## Source` records it (`` `requirements/0001-x.md` @ `<commit>` ``), so a
+different requirement under the same number is never taken for the one they were filed from. The
+commit is recorded beside the path, on the card and on the delivery's loop, for a later check; it
+is not compared yet, so a file rewritten in place under the same path still reads as the same
+requirement.
+When the requirement a delivery was filed from is gone, the person is told about it by that path,
+not by its number: in the delivery announcement, and in the reply naming which delivery a "yes"
+settled. The panel's requirements list shows the `requirement-removed` error with the corpus's
+other findings.
+
 What is imported lands **as it came, not scrubbed**: the person said yes to that plan, and a scrub
 would land another text. What reaches a model from the context repository is withheld where it is
 read — the facts pack withholds credentials.
