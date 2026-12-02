@@ -517,7 +517,7 @@ class AzureBoardsBoard:
             where.append(clause)
         return self._run(" AND ".join(where))
 
-    def _qualify(self, ids: list[str]) -> list[str]:
+    def _qualify(self, ids: list[str], *, rows: list[dict] | None = None) -> list[str]:
         """Ids → refs carrying their repository, when this board knows how to say (C-18).
 
         A NO-OP UNTIL A DEPLOYMENT ASKS FOR IT. With no `default_repo` the refs come back exactly
@@ -535,7 +535,8 @@ class AzureBoardsBoard:
         if not self._default_repo or not ids:
             return ids
         try:
-            rows = self._client().values(
+            # `rows` when a caller already read them, area paths and all, in its own batch
+            rows = rows if rows is not None else self._client().values(
                 "wit/workitems",
                 params={"ids": ",".join(ids[:_MAX_ITEMS]), "fields": "System.Id,System.AreaPath",
                         "$expand": "none"})
@@ -670,6 +671,11 @@ class AzureBoardsBoard:
         `System.BoardColumn = 'Todo'` on a board whose column is `To Do` — an entire factory
         standing still because of one space, reported as a quiet day. The check costs the columns
         read this adapter already needs, and its miss is loud."""
+        return self._qualify(self._queue_ids(status))
+
+    def _queue_ids(self, status: str) -> list[str]:
+        """The ids in column `status`, the name checked against the board's real columns first —
+        the read behind both queue reads (see `items_in_status` for why it is checked)."""
         wanted = str(status or "")
         if not wanted:
             log.warning("items_in_status was asked for an unnamed column on %s/%s — returning "
@@ -693,7 +699,39 @@ class AzureBoardsBoard:
         # THE PICKUP QUEUE IS WHERE THE REPOSITORY STARTS TRAVELLING WITH THE TICKET (C-18) —
         # everything downstream (the clone, the tracker call, the board move) acts on the ref this
         # returns, so a bare one here is what sends the agent to the wrong repository.
-        return self._qualify(self._ids(f"[{_COLUMN_FIELD}] = '{_wiql_literal(wanted)}'") or [])
+        return self._ids(f"[{_COLUMN_FIELD}] = '{_wiql_literal(wanted)}'") or []
+
+    def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
+        """`items_in_status`, each work item with its tags (`System.Tags`, one `; `-separated
+        string) — `Labelled`.
+
+        ONE BATCH READ FOR THE WHOLE COLUMN, NEVER ONE PER CARD. A flat WIQL answer carries ids
+        and nothing else, whatever the SELECT says (see `_qualify`), so the tags are read in one
+        `wit/workitems` call per 200 ids — this board's own page — and the area paths
+        `_qualify` needs ride in the same call when the deployment asks for them.
+
+        UNREADABLE TAGS KEEP THE QUEUE: the cards are answered with no labels, in board order, and
+        the warning says the priority did not apply this time — an empty queue would be a factory
+        standing still over a label."""
+        ids = self._queue_ids(status)
+        if not ids:
+            return []
+        fields = "System.Id,System.Tags" + (",System.AreaPath" if self._default_repo else "")
+        try:
+            rows = self._client().values(
+                "wit/workitems",
+                params={"ids": ",".join(ids[:_MAX_ITEMS]), "fields": fields, "$expand": "none"})
+        except Exception as exc:  # noqa: BLE001 — a label read must never empty the queue
+            log.warning("could not read the tags of %s/%s's %r column (%s) — the queue is taken "
+                        "in board order this time, whatever the project's pickup_priority says",
+                        self.organization, self.project, status, str(exc)[:160])
+            return [(ref, []) for ref in self._qualify(ids)]
+        from beeverforge.adapters.tracker.azure_devops import split_tags
+
+        fields_of = {str(r.get("id")): (r.get("fields") or {}) for r in rows}
+        refs = self._qualify(ids, rows=rows)
+        return [(ref, split_tags(fields_of.get(i, {}).get("System.Tags")))
+                for ref, i in zip(refs, ids, strict=True)]
 
     def add_item(self, *, issue_url: str) -> None:
         """An Azure DevOps work item is ON its team's board by existing — there is nothing to add.

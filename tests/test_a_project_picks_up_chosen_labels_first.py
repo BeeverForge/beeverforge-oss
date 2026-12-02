@@ -71,6 +71,14 @@ def test_a_card_is_never_put_before_a_card_it_waits_on_and_its_prerequisite_rise
     assert _ordered(queue, ["urgent"], {"4": ["2"]}) == ["2", "4", "1", "3"]
 
 
+def test_a_card_above_the_card_it_waits_on_on_the_board_still_follows_it():
+    """Board order alone would start #1 first; it waits on #2, so #2 goes first."""
+    queue = [("1", ["urgent"]), ("2", []), ("3", [])]
+
+    assert _ordered(queue, ["urgent"], {"1": ["2"]}) == ["2", "1", "3"]
+    assert _ordered(queue, [], {"1": ["2"]}) == ["2", "1", "3"]
+
+
 def test_a_cycle_of_waits_falls_back_to_board_order_and_ends():
     queue = [("1", []), ("2", ["urgent"]), ("3", [])]
 

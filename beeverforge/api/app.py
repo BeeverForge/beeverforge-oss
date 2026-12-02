@@ -1542,6 +1542,8 @@ def list_projects() -> list[dict]:
             # "the poller will refuse every card anyway" is one answer, and splitting it across two
             # requests is how a panel comes to show a green project with a dead queue.
             "box": box_of(p),
+            # WHY A CARD JUMPED THE QUEUE: the labels this project picks up first, in order
+            "pickup_priority": list(getattr(p, "pickup_priority", None) or []),
         }
         for p in projects
     ]

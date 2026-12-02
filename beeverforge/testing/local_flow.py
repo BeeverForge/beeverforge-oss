@@ -50,7 +50,8 @@ class InMemoryTracker:
     def create(self, title: str, body: str = "", column: str = "Backlog") -> str:
         self._n += 1
         num = str(self._n)
-        self._tickets[num] = {"title": title, "body": body, "open": True, "column": column}
+        self._tickets[num] = {"title": title, "body": body, "open": True, "column": column,
+                              "labels": []}
         return f"#{num}"
 
     def all_open(self) -> list[str]:
@@ -61,7 +62,8 @@ class InMemoryTracker:
         t = self._tickets[self._bare(ref)]
         return Ticket(id=f"#{self._bare(ref)}", title=t["title"], repo="testbed/app",
                       objective=t["body"] or "x",
-                      acceptance_criteria=[AcceptanceCriterion(text="c")], labels=[])
+                      acceptance_criteria=[AcceptanceCriterion(text="c")],
+                      labels=list(t.get("labels") or []))
 
     def set_state(self, ref: str, state: JobState, reason: str | None = None, *,
                   needs_person: bool | None = None) -> bool:
@@ -111,6 +113,16 @@ class InMemoryTracker:
     # -- board scan (what the poller's scan_todo reads) ---------------------------------
     def items_in_status(self, status: str) -> list[str]:
         return [n for n, t in self._tickets.items() if t["open"] and t["column"] == status]
+
+    def items_in_status_with_labels(self, status: str) -> list[tuple[str, list[str]]]:
+        """The same queue with each card's labels, as a board that reads them answers it."""
+        return [(n, list(t.get("labels") or [])) for n, t in self._tickets.items()
+                if t["open"] and t["column"] == status]
+
+    def add_label(self, ref: str, label: str) -> None:
+        held = self._tickets[self._bare(ref)].setdefault("labels", [])
+        if label and label not in held:
+            held.append(label)
 
     # -- the board the cards are placed on: this tracker's own, as a local row's is --------
     #

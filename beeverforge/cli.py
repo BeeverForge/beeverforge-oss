@@ -307,6 +307,28 @@ def project_set_box_image(
     _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
 
 
+@project_app.command("pickup-priority")
+def project_pickup_priority(
+    name: str,
+    labels: list[str] = typer.Argument(  # noqa: B008 — typer's own idiom
+        None, help="the labels to pick up first, highest first; none prints the list in force"),
+    clear: bool = typer.Option(False, "--clear", help="take the board's own order again"),
+) -> None:
+    """Which labels this project picks up first, in order — `urgent bug` takes every card
+    labelled `urgent`, then every card labelled `bug`, then the rest, in board order within each.
+
+    It orders which card takes the next free slot and nothing else: no slot is kept for a label and
+    a running job is never interrupted. Every deployment that shares this board should carry the
+    same list, or each takes the queue in its own order."""
+    # A MAPPING ONTO THE `pickup_priority` ROW: the row reads, writes and answers the list
+    if clear and labels:
+        typer.echo("✗ pass labels or --clear, not both — nothing was changed", err=True)
+        raise typer.Exit(2)
+    params: dict[str, object] = {"labels": []} if clear else {"labels": list(labels)} if labels \
+        else {}
+    _says_the_row(_perform("pickup_priority", project=name, **params), name)
+
+
 @project_app.command("set-preview")
 def project_set_preview(
     name: str,

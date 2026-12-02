@@ -4082,9 +4082,21 @@ async def scan_todo(inp: ScanInput) -> list[str]:
                                 "configuration, not because nothing is waiting",
                                 inp.board_owner, inp.board_number)
         return []
-    candidates = await asyncio.to_thread(
-        lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
-    )
+    # THE LABELS COME WITH THE COLUMN, AND ONLY WHEN THE PROJECT NAMES SOME (`pickup_priority`):
+    # with the setting empty the queue is read exactly as it always was, so the forge sees the
+    # same calls; with it, the same read answers each card's labels (`board.base.Labelled`).
+    priority = list(getattr(project, "pickup_priority", None) or [])
+    labels_of: dict[str, list[str]] = {}
+    if priority:
+        from beeverforge.adapters.board.base import items_with_labels
+
+        queue = await asyncio.to_thread(items_with_labels, board, inp.pickup_status)
+        candidates = [ref for ref, _ in queue]
+        labels_of = dict(queue)
+    else:
+        candidates = await asyncio.to_thread(
+            lambda: [str(n) for n in board.items_in_status(inp.pickup_status)]
+        )
     if not candidates:
         return []
     # A CLOSED ISSUE IN THE PICKUP COLUMN IS A STALE CARD, NOT WORK (found live, 2026-08-04):
@@ -4098,7 +4110,11 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # THE STALE CARD IS ALSO HEALED, best-effort: filtering alone would re-log the same skip
     # every three minutes for ever, and the card's own issue already says where it belongs.
     tracker = _tracker_for(project)
-    open_refs = await _open_refs(tracker, candidates)
+    # THE CARDS READ HERE ARE KEPT when the queue is to be ordered: what each waits on is in the
+    # card the open check already reads, so the order costs no read of its own
+    read: dict[str, object] = {}
+    open_refs = await (_open_refs(tracker, candidates, read=read) if priority
+                       else _open_refs(tracker, candidates))
     for ref in [r for r in candidates if r not in open_refs]:
         try:
             healed = await asyncio.to_thread(_a_closed_card_in_the_queue, project, tracker, board,
@@ -4146,7 +4162,53 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
+    if priority:
+        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
     return await _no_more_than_the_floor_has_free(admitted)
+
+
+def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[str, list[str]],
+                     read: dict[str, object], priority: list[str]) -> list[str]:
+    """`admitted`, ordered by the project's `pickup_priority` (`runtime/pickup_order.py`).
+
+    BEFORE THE FREE-SLOT CUT, so the cut keeps the cards the order puts first. ORDERED OVER EVERY
+    OPEN CARD OF THE COLUMN, not only those admitted this tick: a card held by its repository's
+    box gate still holds its place in what the others wait on, so a card that waits on it is not
+    let ahead because the gate held the one it waits for.
+
+    WHAT THE CARDS THEMSELVES DECLARE WINS over a label: a card is never put ahead of a card of
+    the column it waits on (`depends_on`), and a split's parts (`[auto-split of #N]`) keep their
+    order — the split writes each part's predecessors into its `depends_on`, and parts of one
+    parent are also held in the order they were created, for a part written before it did."""
+    from beeverforge.contracts.refs import canonical_ref, ref_sort_key, split_parent_of
+    from beeverforge.runtime.pickup_order import ordered
+
+    def key(ref: object) -> str:
+        return canonical_ref(ref).upper()
+
+    here = {key(ref): ref for ref in open_refs}
+    waits: dict[str, list[str]] = {}
+    parts: dict[str, list[str]] = {}
+    for ref in open_refs:
+        ticket = read.get(ref)
+        waits[ref] = [here[key(d)] for d in (getattr(ticket, "depends_on", None) or [])
+                      if key(d) in here]
+        parent = split_parent_of(getattr(ticket, "title", ""))
+        if parent:
+            parts.setdefault(parent, []).append(ref)
+    for siblings in parts.values():
+        earlier: list[str] = []
+        for ref in sorted(siblings, key=ref_sort_key):
+            waits[ref] = [*waits[ref], *earlier]
+            earlier.append(ref)
+    order = ordered([(ref, labels_of.get(ref, [])) for ref in open_refs], priority,
+                    waits_on=waits)
+    chosen = set(admitted)
+    out = [ref for ref in order if ref in chosen]
+    if out != admitted:
+        activity.logger.info("BEEVERFORGE_PICKUP_PRIORITY %s → %s (pickup_priority: %s)",
+                             admitted, out, ", ".join(priority))
+    return out
 
 
 async def _no_more_than_the_floor_has_free(admitted: list[str]) -> list[str]:
@@ -4226,7 +4288,8 @@ def _taken_out_for_its_repository(project, tracker, board, ref: str) -> bool:
     return True
 
 
-async def _open_refs(tracker, candidates: list[str]) -> list[str]:
+async def _open_refs(tracker, candidates: list[str], *,
+                     read: dict[str, object] | None = None) -> list[str]:
     """Which candidates the tracker still considers OPEN.
 
     Extracted so it can be exercised against the REAL `Ticket`. It could not be before: the check
@@ -4242,6 +4305,8 @@ async def _open_refs(tracker, candidates: list[str]) -> list[str]:
     for ref in candidates:
         try:
             ticket = await asyncio.to_thread(tracker.get_ticket, ref)
+            if read is not None:
+                read[ref] = ticket  # the caller orders the queue by what the card declares
             state = str(getattr(ticket, "state", None) or "open").lower()
         except Exception as exc:  # noqa: BLE001 — an unreadable ticket must not hold the queue
             activity.logger.warning("could not read #%s while scanning TO-DO (%s) — picking it "

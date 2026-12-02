@@ -578,6 +578,9 @@ class Probes:
     #: factory creates inside it (#105), `""` for every other project. None = an older Probes; the
     #: check is skipped.
     jira_scope_create: Callable[[], str] | None = None
+    #: The labels the project picks up first, in order (`Project.pickup_priority`) — `[]` for board
+    #: order. None = an older Probes; the line is not printed.
+    pickup_priority: Callable[[], list[str]] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -695,6 +698,8 @@ def diagnose(probes: Probes) -> Report:
         *([_guarded("box_identity", lambda: Finding("box_identity", *probes.box_identity()))]
           if probes.box_identity else []),
         _guarded("board_columns", lambda: _board(probes)),
+        *([_guarded("pickup_priority", lambda: _pickup_priority(probes))]
+          if probes.pickup_priority else []),
         *_intake_findings(probes),
         *_board_stages(probes),
         *_pid_findings(probes),
@@ -1986,6 +1991,19 @@ def credential_missing_remedy(env: str = "") -> str:
     return ("set the variable this project names in `forge.options.token_env` — in the "
             "environment the worker reads; a project that names none is given the deployment's "
             "own BEEVERFORGE_FORGE_TOKEN")
+
+
+def _pickup_priority(p: Probes) -> Finding:
+    """The order this project takes its pickup column in — always a pass, and always said: a card
+    that jumped the queue, or one that waits behind an urgent one, is explained by this line, and
+    deployments sharing one board are compared by it (each should carry the same list)."""
+    from beeverforge.runtime.pickup_order import said as _pickup_said
+
+    probe = p.pickup_priority
+    labels = list((probe() if probe else None) or [])
+    return Finding("pickup_priority", True,
+                   "picks up " + _pickup_said(labels)
+                   + ("" if labels else " — no pickup_priority set"))
 
 
 def _board(p: Probes) -> Finding:
@@ -3574,6 +3592,7 @@ def probes_for(project) -> Probes:
         installation_scope=_installation_scope_probe,
         former_names=lambda checkout: _former_names_probe(project, checkout),
         jira_scope_create=lambda: jira_scope_create_line(project),
+        pickup_priority=lambda: list(getattr(project, "pickup_priority", None) or []),
     )
 
 

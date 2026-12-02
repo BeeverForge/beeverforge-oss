@@ -189,6 +189,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     # No Jira scope without a create-side option (#105), so no `jira_scope_create` line. A test
     # about that line names its own sentence.
     "jira_scope_create": lambda: "",
+    # No `pickup_priority`: board order, said on its own green `pickup_priority` line.
+    "pickup_priority": lambda: [],
 }
 
 
