@@ -142,6 +142,19 @@ def test_the_shell_verb_runs_the_row(held):
     assert _held() == []
 
 
+def test_the_shell_verb_reads_a_comma_as_the_row_does(held):
+    """The row reads `urgent,bug` as two labels, and so does the verb: a person who types the
+    spelling the row's own help names must not store one label called `urgent,bug`."""
+    from typer.testing import CliRunner
+
+    from beeverforge.cli import app
+
+    out = CliRunner().invoke(app, ["project", "pickup-priority", "acme", "urgent,bug", "chore"])
+
+    assert out.exit_code == 0, out.output
+    assert _held() == ["urgent", "bug", "chore"]
+
+
 # ── it is reported ──────────────────────────────────────────────────────────────────────────────
 
 def test_the_projects_read_model_carries_it(held, monkeypatch):

@@ -15,7 +15,9 @@ What is driven here:
     starts the `hotfix` card ranked last on the board, ahead of two unlabelled ones;
   * with the setting empty, one scan makes exactly the calls it made before the setting existed;
   * priority never jumps an ordering the platform already holds: a card that waits on another
-    (`depends_on`) is not started before it, and a split's parts keep their order.
+    (`depends_on`) is not started before it, and a split's parts keep their order;
+  * a card the scan does not start holds the cards that wait on it: a prerequisite its
+    repository's box gate holds this scan keeps its dependents in the column with it.
 """
 
 from __future__ import annotations
@@ -91,6 +93,43 @@ def test_a_wait_on_a_card_outside_the_column_is_not_an_ordering_here():
     queue = [("1", []), ("2", ["urgent"])]
 
     assert _ordered(queue, ["urgent"], {"2": ["99"]}) == ["2", "1"]
+
+
+# ── the rule: a card that does not start holds the cards that wait on it ────────────────────────
+
+
+def _held_back(order, admitted, waits_on=None):
+    from beeverforge.runtime.pickup_order import held_back
+
+    return held_back(order, admitted, waits_on=waits_on or {})
+
+
+def test_a_card_whose_prerequisite_does_not_start_is_held_back_and_names_it():
+    """#2 is ahead of #4 in the order and is not admitted this scan (its box gate holds it): #4,
+    which waits on it, is held back with it, and the answer names the card it waits for."""
+    assert _held_back(["2", "4", "1", "3"], ["4", "1", "3"], {"4": ["2"]}) == {"4": "2"}
+
+
+def test_the_hold_runs_down_the_chain_of_cards_that_wait():
+    assert _held_back(["2", "4", "5", "1"], ["4", "5", "1"],
+                      {"4": ["2"], "5": ["4"]}) == {"4": "2", "5": "4"}
+
+
+def test_a_card_whose_prerequisite_starts_ahead_of_it_is_not_held_back():
+    assert _held_back(["2", "4", "1"], ["2", "4", "1"], {"4": ["2"]}) == {}
+
+
+def test_a_card_that_waits_on_nothing_is_never_held_back():
+    assert _held_back(["2", "4", "1"], ["1"], {"4": ["2"]}) == {}
+
+
+def test_in_a_cycle_a_card_is_held_only_by_a_card_the_order_put_ahead_of_it():
+    """A cycle is taken in board order (`ordered`), so #1 goes ahead of #2 whatever #1 says it
+    waits on: #1 is never held by #2, and #2 is held when #1 does not start."""
+    waits = {"1": ["2"], "2": ["1"]}
+
+    assert _held_back(["1", "2"], ["1", "2"], waits) == {}
+    assert _held_back(["1", "2"], ["2"], waits) == {"2": "1"}
 
 
 # ── the poller's own read, on the local row ─────────────────────────────────────────────────────
@@ -180,6 +219,106 @@ def test_a_split_keeps_its_parts_in_order_whatever_their_labels(monkeypatch, tmp
     _free(monkeypatch, 1)
 
     assert _scan(queue) == ["2"], "a later part of a split ran before an earlier one"
+
+
+# ── a prerequisite the box gate holds ───────────────────────────────────────────────────────────
+
+WEB = "acme/web#9"
+
+
+def _two_repositories(monkeypatch, tmp_path, *, cards, unproven=("acme/web",)):
+    """A product of two repositories on one board, `pickup_priority: [hotfix]`, whose pickup
+    column holds `cards` — `(ref, depends_on, labels)` — in that board order. The box of each
+    repository in `unproven` has no proof, so the gate holds that repository's cards. The cards
+    are the real `Ticket`, read through a tracker double."""
+    import beeverforge.adapters.board as board_pkg
+    import beeverforge.runtime.temporal.activities as acts
+    from beeverforge import box_prove
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.contracts.ticket import Ticket
+
+    monkeypatch.setenv("BEEVERFORGE_PROOFS", str(tmp_path))
+    monkeypatch.setattr(box_prove, "PROOF_DIR", tmp_path)
+    project = Project(name="dsk", repo_path=str(tmp_path),
+                      tracker=ProviderRef(kind="github", repo="acme/api",
+                                          options={"board_owner": "acme", "board_number": "1"}),
+                      forge=ProviderRef(kind="github", repo="acme/api"),
+                      pickup_priority=["hotfix"])
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+    tickets = {ref: Ticket(id=ref, title=f"Card {ref}", objective="x", repo="acme/api",
+                           state="open", depends_on=list(waits))
+               for ref, waits, _ in cards}
+
+    class _Board:
+        def items_in_status(self, status):
+            return [ref for ref, _, _ in cards]
+
+        def items_in_status_with_labels(self, status):
+            return [(ref, list(labels)) for ref, _, labels in cards]
+
+    class _Tracker:
+        def get_ticket(self, ref):
+            return tickets[ref]
+
+    def _gate(project, *, sandbox, repo=""):
+        return (f"the box for {repo} has never been proven — run …" if repo in unproven
+                else None)
+
+    monkeypatch.setattr(board_pkg, "build_board", lambda *a, **kw: _Board())
+    monkeypatch.setattr(acts, "_tracker_for", lambda p: _Tracker())
+    monkeypatch.setattr("beeverforge.credentials.tracker_token_for", lambda p: "tok")
+    monkeypatch.setattr("beeverforge.box_prove.gate_reason", _gate)
+
+
+def _scan_the_product() -> list[str]:
+    import beeverforge.runtime.temporal.activities as acts
+    from beeverforge.runtime.temporal.io import ScanInput
+
+    return asyncio.run(acts.scan_todo(ScanInput(project="dsk", board_owner="acme",
+                                                board_number="1", pickup_status="TO-DO")))
+
+
+#: #7 waits on nothing; the hotfix #8 waits on a card of the other repository, ranked above it
+_A_HOTFIX_BEHIND_ANOTHER_REPOSITORY = [("7", [], []), (WEB, [], []), ("8", [WEB], ["hotfix"])]
+
+
+@pytest.mark.parametrize("slots", [1, 5])
+def test_a_hotfix_that_waits_on_a_card_its_box_gate_holds_is_not_started(monkeypatch, tmp_path,
+                                                                         caplog, slots):
+    """The card the hotfix waits on belongs to a repository whose box is not proven, so the gate
+    holds it this scan. Started now, the hotfix would go before the card it waits on: it stays in
+    the column with it, the log names both, and the card that waits on nothing takes the slot."""
+    _two_repositories(monkeypatch, tmp_path, cards=_A_HOTFIX_BEHIND_ANOTHER_REPOSITORY)
+    _free(monkeypatch, slots)
+
+    with caplog.at_level("INFO"):
+        got = _scan_the_product()
+
+    assert got == ["7"], f"the hotfix started while the gate held the card it waits on: {got}"
+    said = next((r.getMessage() for r in caplog.records
+                 if "BEEVERFORGE_PICKUP_WAITS" in r.getMessage()), "")
+    assert "8" in said and WEB in said, f"the hold did not name its two cards: {said!r}"
+
+
+def test_a_card_that_waits_on_a_held_hotfix_is_held_with_it(monkeypatch, tmp_path):
+    _two_repositories(monkeypatch, tmp_path, cards=[
+        (WEB, [], []), ("8", [WEB], ["hotfix"]), ("10", ["#8"], []), ("7", [], [])])
+    _free(monkeypatch, 5)
+
+    assert _scan_the_product() == ["7"]
+
+
+def test_once_the_gate_lets_the_prerequisite_through_the_hotfix_follows_it(monkeypatch,
+                                                                           tmp_path):
+    _two_repositories(monkeypatch, tmp_path, cards=_A_HOTFIX_BEHIND_ANOTHER_REPOSITORY,
+                      unproven=())
+    _free(monkeypatch, 5)
+
+    assert _scan_the_product() == [WEB, "8", "7"]
+
+    _free(monkeypatch, 1)
+
+    assert _scan_the_product() == [WEB], "the hotfix jumped the card it waits on"
 
 
 def test_with_the_setting_empty_a_scan_makes_the_same_calls_it_always_made(monkeypatch,
