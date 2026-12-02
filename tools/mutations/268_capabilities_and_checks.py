@@ -163,11 +163,13 @@ MUTATIONS = [
      "           if g.key not in held and g.path not in cited]",
      "           if g.key not in held]"),
 
+    # RE-PINNED 2026-12-01 (#493): the published word is `_published(renewal)`, said through
+    # `_no_concepts_said`
     ("the requests the refresh published are never marked taken",
      "beeverforge/runtime/temporal/activities.py",
      "        asked.taken(inbox, repo, [g.key for g in wanted], at=now)\n"
-     "        return f\"published+concepts",
-     "        return f\"published+concepts"),
+     "        return _no_concepts_said(_published(renewal)",
+     "        return _no_concepts_said(_published(renewal)"),
 
     ("a taken request is pending again", "beeverforge/knowledge/requests.py",
      "           if not row.get(\"taken\") and isinstance(row.get(\"gap\"), dict)",

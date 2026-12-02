@@ -18,6 +18,7 @@ TWO RULES THROUGHOUT
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -701,3 +702,39 @@ def _cross_check(reqs: list[Requirement]) -> list[Finding]:
                         "happened against it, what was learned has not reached the document — the "
                         "way this corpus decays into a wish-list nobody trusts."))
     return out
+
+
+def removed_requirements(corpus: Corpus,
+                         cited: Mapping[tuple[int, str], list[str]]) -> list[Finding]:
+    """A requirement removed from the context repository while delivered cards cite it (#490).
+
+    `cited` is `{(number, path): [card refs]}` as DELIVERED cards' `## Source` cite it. A path that
+    no corpus requirement carries under that number any more is an `error` finding naming the
+    cards: what they delivered is no longer written anywhere the role reads, and another text may
+    now carry the number. The removal happens in the context repository, outside the platform, so
+    it is reported, never refused. Pure; never raises."""
+    out: list[Finding] = []
+    for (number, path), cards in sorted((cited or {}).items()):
+        live = corpus.by_number(number)
+        if not cards or (live is not None and file_name(live.path) == file_name(path)):
+            continue
+        out.append(Finding(
+            level="error", code="requirement-removed", path=path,
+            message=f"REQ-{number:04d} at {path} was removed from the context repository while "
+                    f"cards {', '.join(cards)} delivered it. Restore the file from the "
+                    f"repository's history, or write a requirement that supersedes it; either way "
+                    f"its number stays retired and is never given to another requirement."))
+    return out
+
+
+def number_in_file_name(name: str) -> int | None:
+    """The requirement number a file name carries (`0003-x.md` -> 3), as the corpus reads it, or
+    None for a name that is no requirement's (`README.md`) (#490)."""
+    found = _FILE_RE.match(str(name or ""))
+    return int(found.group("num")) if found else None
+
+
+def file_name(path: str) -> str:
+    """A requirement's file name — how two spellings of its path compare: the corpus reads bare
+    names (`0001-x.md`), a card's `## Source` cites the directory too (#490)."""
+    return str(path or "").rsplit("/", 1)[-1]

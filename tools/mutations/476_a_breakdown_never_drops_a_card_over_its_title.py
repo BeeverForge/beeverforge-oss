@@ -5,11 +5,14 @@ Run:  .venv/bin/python tools/mutate.py \
 
 Row 1 is the bound in the decomposition prompt. Rows 2-3 are the length carried out of
 `vet_issue`: the floor's problem without the drafted title, and the refusal as a plain string.
-Row 4 is `_file_one`'s choice of the length sentence. Rows 5-8 put a cut back on a front's name:
-in the length sentence, in the held sentence's base and title, and in the review's sentence.
-Row 9 is the limit dropped from the person's sentence. Row 10 answers the length sentence even
-when the floor found other gaps beside it, and row 11 says a value the sentence does not know as
-nothing (both from the review of #476).
+Row 4 is `_file_one`'s choice of the length sentence. Rows 5-6 put a cut back on a front's name:
+in the length sentence and in the review's sentence. Row 7 is the limit dropped from the person's
+sentence. Row 8 answers the length sentence even when the floor found other gaps beside it, and
+row 9 says a value the sentence does not know as nothing (both from the review of #476).
+
+RETIRED BY #487: the two rows that cut the held sentence's base and title — a front on one not
+filed is filed waiting on it now, and the held sentence is gone. The titles of the breakdown's
+summary are proven whole by `487_a_refused_front_files_its_dependents_as_waiting.py`.
 """
 
 TEST = "tests/test_a_break_down_never_drops_a_card_over_its_title.py"
@@ -41,13 +44,8 @@ MUTATIONS = [
      '            "title_too_long", title=over["title"][:80], length=over["length"], '
      'limit=over["limit"],'),
 
-    ("the held sentence names the front it waits on by a cut", MOD,
-     "                                   base=waits_on.title.strip(), language=lang),",
-     "                                   base=waits_on.title.strip()[:80], language=lang),"),
-
-    ("the held sentence names the held front by a cut", MOD,
-     '                    breakdown_said("held", title=draft.title.strip(),',
-     '                    breakdown_said("held", title=draft.title.strip()[:80],'),
+    # RETIRED 2026-12-02 (#487): the held sentence's base and title cut — the held sentence is
+    # gone; `487_…` cuts the summary's titles
 
     ("the review's sentence names the front by a cut", MOD,
      '                       detail=breakdown_said("not_vetted", title=draft.title.strip(), why=why,',

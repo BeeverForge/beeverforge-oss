@@ -42,6 +42,9 @@ class Readiness(BaseModel):
     needs_refinement: list[str] = Field(default_factory=list)
     #: open tickets a person is holding — never proposed, and never counted as idle capacity
     parked: list[str] = Field(default_factory=list)
+    #: backlog tickets filed waiting on a front of their breakdown that is not filed (#487) — not
+    #: ready work, so never "idle beside ready work" over them (review of PR #867)
+    waiting: list[str] = Field(default_factory=list)
 
     @property
     def idle(self) -> bool:
@@ -62,7 +65,7 @@ class Readiness(BaseModel):
 
 
 
-    @field_validator("todo", "ready", "needs_refinement", "parked", mode="before")
+    @field_validator("todo", "ready", "needs_refinement", "parked", "waiting", mode="before")
     @classmethod
     def _ref_lists_are_strings(cls, v):
         """Same rule as the scalar refs above, for the collections of them."""
@@ -106,6 +109,19 @@ def readiness(tickets: list[Ticket], *, todo_key: str = "todo",
                 out.ready.append(t.number)
             else:
                 out.needs_refinement.append(t.number)
+    return _waiting_apart(out, tickets)
+
+
+def _waiting_apart(out: Readiness, tickets: list[Ticket]) -> Readiness:
+    """`out` with the ready cards filed waiting on a front not filed moved to `waiting`.
+
+    A CARD FILED WAITING IS NOT READY WORK (review of PR #867, #487): the queue never offers it
+    (`waiting`), so counting it as ready had the reply call the floor idle beside ready work while
+    proposing nothing."""
+    by_number = {t.number: t for t in tickets}
+    held = waiting([by_number[n] for n in out.ready if n in by_number], tickets)
+    out.waiting = [n for n in out.ready if n in held]
+    out.ready = [n for n in out.ready if n not in held]
     return out
 
 
@@ -144,6 +160,24 @@ class QueueProposal(BaseModel):
     #: anyone asks of a proposed queue, and a silent omission reads as an oversight.
     held_back: list[Proposed] = Field(default_factory=list)
     note: str = ""
+    #: the sentence naming the cards left out because each waits on a front not filed (#487) —
+    #: set by `propose_queue`, never by the role
+    left_waiting: str = ""
+
+
+def waiting(candidates: list[Ticket], tickets: list[Ticket]) -> dict[str, str]:
+    """`{card: the title it waits on}` for every candidate that carries a breakdown's waiting mark
+    (`authoring.waiting_section`) while the front it names is unresolved — no card on the board
+    carries that title, so it was never filed (#487).
+
+    #576's CONCERN, KEPT: #487 files a front standing on a refused one in the Backlog, waiting,
+    instead of holding it, because Backlog cards are not queued. A queue proposal offering it
+    would queue a card on a foundation that is not there — the run #576 saw parked a move later."""
+    from beeverforge.product.authoring import waiting_on_in
+
+    on_the_board = {" ".join((t.title or "").split()) for t in tickets}
+    marked = {t.number: waiting_on_in(t.body) for t in candidates}
+    return {n: title for n, title in marked.items() if title and title not in on_the_board}
 
 
 def whole_batches(items: list[Proposed], limit: int) -> tuple[list[Proposed], list[Proposed]]:

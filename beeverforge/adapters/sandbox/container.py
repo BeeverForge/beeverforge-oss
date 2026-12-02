@@ -48,7 +48,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
-from beeverforge import gitowner, gitpin
+from beeverforge import gitcredential, gitowner, gitpin
 from beeverforge.adapters.sandbox.base import (
     DaemonTimedOut,
     OutputBuffer,
@@ -126,10 +126,22 @@ def _host(cmd: list[str], timeout: int = _HOST_TIMEOUT,
     return p.returncode, (p.stdout or "") + (p.stderr or "")
 
 
-def _must(args: list[str], what: str, served: Sequence[str] = ()) -> None:
+def _from_the_forge(cmd: list[str], remote_url: str | None) -> tuple[int, str]:
+    """Run a host git `cmd` that reaches `remote_url`. When the URL carries the platform's own
+    credential, every configured credential helper is cleared for it (#744); otherwise it runs as
+    every other host command does. `env` is passed only when there is one: a call with none keeps
+    `_host`'s two-argument shape, which the suite's `_host` doubles (`def host(cmd, timeout=120)`)
+    are written against."""
+    env = gitcredential.forge_env(remote_url)
+    return _host(cmd) if env is None else _host(cmd, env=env)
+
+
+def _must(args: list[str], what: str, served: Sequence[str] = (),
+          remote_url: str | None = None) -> None:
     """Run a git step of the workspace, or raise saying which failed. `served` is the option that
-    made a local repository's owner serve it (`gitowner`), empty when nobody did."""
-    rc, out = _host(args)
+    made a local repository's owner serve it (`gitowner`), empty when nobody did; `remote_url` is
+    the forge URL the step reaches, None when it reaches none."""
+    rc, out = _from_the_forge(args, remote_url)
     if rc != 0:
         raise _unread(out, served, f"{what} failed ({rc})")
 
@@ -337,7 +349,7 @@ def _materialize_workspace(*, repo_path: Path, host_clone: Path, base_branch: st
         with _served_by_its_owner(remote_url, repo_path) as served:
             _must(gitpin.argv(["-C", str(host_clone), "fetch", *served, "--", source,
                                f"+{branch}:refs/remotes/origin/{branch}"]),
-                  f"fetching the existing branch {branch!r}", served)
+                  f"fetching the existing branch {branch!r}", served, remote_url=remote_url)
         _must(["git", "-C", str(host_clone), "checkout", "-B", branch, f"origin/{branch}"],
               f"checking out {branch!r}")
         # A REOPENED PULL REQUEST IS MEASURED FROM WHERE IT LEFT THE BASE, as the worktree box
@@ -414,8 +426,9 @@ def _read_the_forges_base(host_clone: Path, base_branch: str, remote_url: str) -
     from beeverforge.adapters.sandbox.worktree import _remote_has_no_such_branch, no_such_base
 
     with gitowner.upload_pack(remote_url) as served:
-        rc, out = _host(gitpin.argv(["-C", str(host_clone), "fetch", *served, "--", remote_url,
-                                     f"refs/heads/{base_branch}"]))
+        rc, out = _from_the_forge(gitpin.argv(["-C", str(host_clone), "fetch", *served, "--",
+                                               remote_url, f"refs/heads/{base_branch}"]),
+                                  remote_url)
     if rc != 0:
         if _remote_has_no_such_branch(out):
             raise RuntimeError(no_such_base(base_branch, "the forge"))
@@ -1189,7 +1202,9 @@ class ContainerSandbox(SandboxAdapter):
                 raise RuntimeError(f"could not resolve origin remote: {url}")
             target = url.strip()
         with gitowner.upload_pack(target) as served:
-            rc, out = _host(gitpin.argv(["-C", hc, "fetch", *served, "--", target, base]))
+            # the forge's URL when one was given; the person's `origin` keeps their config
+            rc, out = _from_the_forge(gitpin.argv(["-C", hc, "fetch", *served, "--", target, base]),
+                                      remote_url)
         if rc != 0:
             raise _unread(out, served, f"fetching {base!r} to rebase onto it failed ({rc})",
                           f"fetch failed: {_redact(out)}")

@@ -198,7 +198,13 @@ like the schedule's. `product_status` answers `knowledge`: when the index was la
 (`refreshed_at`), how the last pass ended (`outcome`: `refreshed`, `degraded`, `failed` or
 `no-context`) and whether the schedule or a person ran it (`by`), what it brought the index up to
 (`sources`), each thing it did not bring up, in a sentence (`degraded`), and since when a pass is
-running (`running_since`); a pass whose worker stopped is said to have never finished. The records are derived: they live under the product's
+running (`running_since`); a pass whose worker stopped is said to have never finished. It answers
+`readable` too (#493): what the role can read — `documents` (`count`, and `at`, the index's
+`checked_at`), `bundle` (`at`, the latest bundle's `generated_at`; `missing`, the declared sources
+with no bundle; `why`, what could not be read, as a fixed sentence: the cause is in the
+worker's log, never on the page) and `concepts` (`count`, and `at`, the latest
+concept's `generated_at`), each `at` null when there is none, plus `sources`, one entry per
+declared source. The product page's System tab shows the three, with their dates or "none". The records are derived: they live under the product's
 state directory and are rebuilt from the repository when deleted. A file that **cannot** be
 read — a protected PDF, a format nothing reads, a file over the size limit, a link out of the
 repository — is recorded with why, listed under *Documents* on the product page, and named in
@@ -248,6 +254,27 @@ where it came from (`origin`), the order to review it in (`order`), where the de
   or `conversations/` — which only a person's confirmation and the distiller write — ever lands;
   nothing is read or written through a link the context repository holds, and what is left out
   counts toward the import's bound of files like what is read.
+
+**A requirement's number is never reused (#490).** A requirement removed from the context
+repository takes its file with it, not its number: a number found in the context repository's
+history (any `NNNN-slug.md` ever added under the requirements directory), cited by a card's
+`## Source`, or held by a requirement's own loop in the ledger (the product's delivery or
+acceptance of it, or a release's acceptance naming it) stays retired, and the next requirement is
+numbered after all of them. An import numbers what it brings from the same floor, when it plans
+and when it lands. A question, remedy or finding about a card has the card's number as
+its subject and retires nothing. A requirement removed while delivered cards cite it is reported as a
+`requirement-removed` corpus error naming those cards, with the remedy: restore the file from the
+repository's history, or write a requirement that supersedes it. The removal is not refused, since
+it happens outside the platform. Loops and cards resolve a requirement by the file they were
+filed from, as a card's `## Source` records it (`` `requirements/0001-x.md` @ `<commit>` ``), so a
+different requirement under the same number is never taken for the one they were filed from. The
+commit is recorded beside the path, on the card and on the delivery's loop, for a later check; it
+is not compared yet, so a file rewritten in place under the same path still reads as the same
+requirement.
+When the requirement a delivery was filed from is gone, the person is told about it by that path,
+not by its number: in the delivery announcement, and in the reply naming which delivery a "yes"
+settled. The panel's requirements list shows the `requirement-removed` error with the corpus's
+other findings.
 
 What is imported lands **as it came, not scrubbed**: the person said yes to that plan, and a scrub
 would land another text. What reaches a model from the context repository is withheld where it is
@@ -306,6 +333,16 @@ characters; a longer one is kept to that length and marked where it was cut, and
 reload and the role all show the mark. When the role reads its conversation back, its own latest
 reply is read whole, and the earlier turns its budget leaves out are named in its prompt by count
 and characters.
+
+**It keeps the plan it lays out (#485).** When the role sets out a plan of requirements to write
+in a conversation, it marks the plan, and the platform records it for that conversation in
+`plans.json` in the project's memory directory, read back by every process. Each item has a
+state: to write, written as REQ-n, agreed, or broken down. A state moves forward only when the
+write really happens, never because the role said so. Every turn in that conversation hands the
+role the plan, its next unwritten item and how many items remain, so "the next requirement"
+means the next item of the plan still to write, not the next requirement on record. The role is
+told never to call the plan complete while any item remains, and after each requirement of the
+plan is written the platform says which item is next and how many are left.
 
 **What a quiet conversation came to is kept (#269).** A requirement, a decision, a card or a fact
 is written the moment it is confirmed. What nobody confirmed — an option refused, a preference, a

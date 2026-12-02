@@ -396,6 +396,12 @@ class _Project:
         return clone
 
 
+def _word(outcome: str) -> str:
+    """The refresh's outcome word, without the sentence a source with no concepts adds after
+    `; ` (#493) — for a test about the map, not about the concepts."""
+    return outcome.split("; ", 1)[0]
+
+
 def _patch_activity(monkeypatch, tmp_path: Path, source_remote: Path, context_remote: Path,
                     *, enabled: bool = True, base_branch: str = "",
                     docs_repo: str | None = "owner/repo-context"):
@@ -439,9 +445,9 @@ def test_activity_publishes_then_converges(tmp_path: Path, monkeypatch):
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
     inp = KnowledgeRefreshInput(project="p", issue="42")
 
-    assert acts._do_refresh_knowledge(inp) == "published"
+    assert _word(acts._do_refresh_knowledge(inp)) == "published"
     # the refresh's OWN commit must not read as a reason to refresh again
-    assert acts._do_refresh_knowledge(inp) == "unchanged"
+    assert _word(acts._do_refresh_knowledge(inp)) == "unchanged"
     assert len(_branch_commits(context, "main")) == 1
 
     # a real merge lands new code on main → exactly one more knowledge commit
@@ -449,8 +455,8 @@ def test_activity_publishes_then_converges(tmp_path: Path, monkeypatch):
     _git(work, "add", "-A")
     _git(work, "commit", "-qm", "feat: extra")
     _git(work, "push", "-q", "origin", "main")
-    assert acts._do_refresh_knowledge(inp) == "published"
-    assert acts._do_refresh_knowledge(inp) == "unchanged"
+    assert _word(acts._do_refresh_knowledge(inp)) == "published"
+    assert _word(acts._do_refresh_knowledge(inp)) == "unchanged"
     assert len(_branch_commits(context, "main")) == 2
 
 
@@ -462,7 +468,7 @@ def test_activity_leaves_no_bundle_in_the_shared_repo_cache(tmp_path: Path, monk
     remote, _ = _client_repo(tmp_path)
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
-    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "published"
+    assert _word(acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))) == "published"
     assert not (tmp_path / "cache" / "p" / BUNDLE_DIRNAME).exists()
 
 
@@ -726,8 +732,8 @@ def test_the_refresh_publishes_for_a_client_whose_default_is_not_main(tmp_path: 
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context)
 
-    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "published"
-    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "unchanged"
+    assert _word(acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))) == "published"
+    assert _word(acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))) == "unchanged"
 
 
 def test_a_manifest_that_DECLARES_a_base_branch_is_still_obeyed(tmp_path: Path, monkeypatch):
@@ -744,7 +750,7 @@ def test_a_manifest_that_DECLARES_a_base_branch_is_still_obeyed(tmp_path: Path, 
     context = _context_repo(tmp_path, with_docs=False)
     acts = _patch_activity(monkeypatch, tmp_path, remote, context, base_branch="release")
 
-    assert acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p")) == "published"
+    assert _word(acts._do_refresh_knowledge(KnowledgeRefreshInput(project="p"))) == "published"
 
 
 def test_a_client_who_MOVES_their_default_branch_stops_being_served_the_old_one(tmp_path: Path):

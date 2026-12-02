@@ -76,11 +76,12 @@ MUTATIONS = [
      "            owed = self._track_requirement(requirement.number, cards,\n",
      "            owed = self._track_requirement(requirement.number, cards[:1],\n"),
 
-    # re-pinned 2026-10-05: integration of slices 4/5 with the door stack (#485)
+    # re-pinned 2026-10-05: integration of slices 4/5 with the door stack (#485); re-pinned
+    # 2026-12-01: the promise also records the requirement it was filed from (#490)
     ("the promise forgets where it was asked and who asked", MODULE,
-     "            owed = self._track_requirement(requirement.number, cards,\n"
-     "                                           conversation=conversation, requester=requester)\n",
-     "            owed = self._track_requirement(requirement.number, cards)\n"),
+     "                                           conversation=conversation, requester=requester,\n"
+     "                                           **_filed_as(self, requirement))\n",
+     "                                           **_filed_as(self, requirement))\n"),
 
     # ── 3. one promise, once ────────────────────────────────────────────────────────────────────
     ("every card of a breakdown opens a promise of its own", LOOPS,

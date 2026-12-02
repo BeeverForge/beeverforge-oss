@@ -176,6 +176,26 @@ def test_after_an_asked_pass_every_kind_a_client_reads_is_in_the_index(product):
     assert any(hit.kind == "requirement" for hit in found.hits), found.hits
 
 
+def test_an_asked_refresh_names_the_sources_with_no_concepts(product, caplog):
+    """#493 — a declared source whose bundle the role cannot read is said in the asked pass's own
+    sentence and log, with the onboarding backfill that makes its concepts and how to run it."""
+    import logging
+
+    manifest = product.tree / ".beeverforge" / "product.yaml"
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text("product: tidewater\nsources:\n  - tidewater/tidewater\n",
+                        encoding="utf-8")
+
+    with caplog.at_level(logging.WARNING):
+        said = acts._do_refresh_product_knowledge(_inp(product))
+
+    assert said.startswith(knowledge.REFRESHED), said
+    assert "tidewater/tidewater" in said
+    assert "onboard_product_context" in said
+    assert "beeverforge onboard tidewater --yes" in said
+    assert any("BEEVERFORGE_KNOWLEDGE_NO_CONCEPTS" in r.getMessage() for r in caplog.records)
+
+
 def test_an_asked_pass_reads_the_board_of_every_registry_project_of_the_product(product,
                                                                                 tmp_path):
     from beeverforge.product.model import members
