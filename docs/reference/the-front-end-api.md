@@ -381,7 +381,10 @@ every onboarding the project had, so each event carries its run's own mark in `d
 `data.run` of the answer names the run that was answered (`null` for a run on the worker, whose
 events carry it).
 `ok` is about the onboarding having run: the document's own `data.ok` says whether every
-repository finished. An unknown project is a 404 that names the registered ones. A source that is
+repository finished. A provider that refuses a repository, its preview or the context
+repository makes that step `failed`, saying the cause and the remedy, and the run goes on. A
+preview that did not open fails no repository, and the run's sentence still names it. Anything
+else stops the run, with an `error` line in the journal. An unknown project is a 404 that names the registered ones. A source that is
 not a repository reference this project's forge can name is a 400 with `data.unreadable`, and so
 is a project that names no repository, and a box the worker cannot prove in (unknown, remote, or
 one that bounds nothing), with `data.sandbox`. Nothing starts. An ask that names no `sandbox` is

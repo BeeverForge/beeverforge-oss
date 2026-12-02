@@ -481,9 +481,10 @@ say, never for a later timestamp alone. A box proof recorded for the first time 
 for a repository that already declares everything. A source that is not a repository reference
 this project's forge can name is refused before anything starts, and so, on the worker, is a box
 it cannot prove in: the box the ask names, or the deployment's own (`BEEVERFORGE_SANDBOX`) when it
-names none. A repository a provider refuses is that repository's failed step, with the remedy, and
-the others still run. A run where a repository failed and nothing else changed says so, and never
-that everything was already there.
+names none. A provider that refuses a repository, its preview or the context repository makes
+that the failed step, with the remedy, and the rest still run. Anything else stops the run, and
+the journal's last line says where. A run where a repository or a preview failed and nothing
+else changed says so, and never that everything was already there.
 
 ### The manual session — when the developers are in the room
 
