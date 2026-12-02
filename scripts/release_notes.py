@@ -37,7 +37,7 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
             the tree is well formed; and a package that declares a FINAL version has that
             version's notes in CHANGELOG.md, with no fragment left over in the pull request
             that declares it
-  preview   before the cut: the notes the fragments make now, as `assemble` would write them;
+  preview   before a release: the notes the fragments make now, as `assemble` would write them;
             nothing is written
   assemble  the final's version pull request: the version's section goes to the top of
             CHANGELOG.md, the fragments it used are removed, and the notes the release page will
@@ -72,7 +72,7 @@ from pathlib import Path
 #: The groups of a release's notes, in the order its page shows them: the groups the hand-written
 #: notes of 0.5.0 used, as somebody installing a release looks for them. A file's `<type>` is the
 #: first column, the page's heading the second. NOT SPLIT BY AREA as 0.5.0's were: with a release
-#: a week, a version carries a handful of pull requests, and six groups are enough to scan.
+#: a night, a version carries a handful of pull requests, and six groups are enough to scan.
 TYPES: tuple[tuple[str, str], ...] = (
     ("highlight", "Highlights"),
     ("behaviour", "New behaviour"),
@@ -83,8 +83,9 @@ TYPES: tuple[tuple[str, str], ...] = (
 )
 
 #: The label that exempts a pull request which changes nothing a reader of the notes would notice:
-#: documents only, tests only, and the release's own version and notes pull requests. A LABEL, not
-#: a rule about paths, so the exemption is a decision the reviewer sees and can question.
+#: documents only, tests only, process changes, and the release's own version and notes pull
+#: requests. A LABEL, not a rule about paths, so the exemption is a decision the reviewer sees and
+#: can question.
 LABEL = "no-release-note"
 
 FRAGMENTS = Path("changes")
@@ -211,8 +212,9 @@ def still_read(register: Path = REGISTER) -> tuple[list[tuple[str, str]], str | 
     runner's `python3`, and the register's own module is the package's. No register is no entry:
     a tree without one has nothing to announce. Nothing here compares `removed_in` with the
     version rendered: an entry whose release is reached never reaches its notes because
-    `tests/test_what_a_release_removes_is_registered.py` refuses to cut that release while the
-    entry is in the register, so a past-due entry is a failed cut, never a stale row."""
+    `tests/test_what_a_release_removes_is_registered.py` fails that release's version pull request
+    while the entry is in the register, so a past-due entry is a failed release, never a stale
+    row."""
     if not register.is_file():
         return [], None
     try:
