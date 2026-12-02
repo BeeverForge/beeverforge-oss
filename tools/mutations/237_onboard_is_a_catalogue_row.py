@@ -3,7 +3,7 @@ breaking it.
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/237_onboard_is_a_catalogue_row.py
 
-THIRTY-EIGHT CUTS, each required to go red:
+FORTY-FOUR CUTS, each required to go red:
 
   1. A pull request a second run finds open is said `already`: read as a change of this run, the
      second onboarding would report that it opened what it only found — the re-run safety, cut.
@@ -71,6 +71,16 @@ THIRTY-EIGHT CUTS, each required to go red:
      would carry the same one.
  37. The answer names its run.
  38. An onboarding the worker did not start names its run too, in its document and its line.
+ 39. A defect is journaled before it is raised again, wherever it strikes: without the line, a run
+     on the worker that raised in its preview or its context reads as one still going.
+ 40. A provider's refusal at the context step is the context's failed step: not caught there, it
+     raises into `perform`, which answers `raised` and drops the remedy.
+ 41. …and at a preview's proposal, that repository's failed preview.
+ 42. …and the verb prints the context's refusal with its remedy, not "could not onboard: <the
+     provider's words>".
+ 43. A repository's steps are journaled before its preview is asked for: journaled after, a
+     preview that stops the run takes the record of what ran before it along.
+ 44. A run whose preview did not open is not said already onboarded.
 
 The guards under test: `tests/test_onboard_is_a_catalogue_row.py`, for the context's re-run
 safety `tests/test_onboard_builds_the_context_too.py`, for the proof record
@@ -96,6 +106,20 @@ CONTRACT = "docs/reference/the-front-end-api.md"
 _ONBOARD_ROW = ("| `onboard` | `project`, [`sources`], [`with_preview`], [`sandbox`], "
                 "[`skip_context`] | onboards a project's repositories, the registry's own and "
                 "each of `sources`, then its context repository (`beeverforge onboard`) |\n")
+
+#: A repository's preview step as the loop asks for it, from `try:` to `steps.append(preview)`.
+_THE_PREVIEW = (
+    "            try:\n"
+    "                preview = _preview_step(project, repo, outcome, open_preview)\n"
+    "            except Exception as exc:\n"
+    "                # THE PREVIEW'S PROPOSAL ASKS THE FORGE TOO: refused there, it is this\n"
+    "                # repository's failed preview, as a proposal that did not open is\n"
+    "                said = _a_provider_s_refusal(exc, journal, repo,\n"
+    "                                             doing=f\"propose the preview of {repo}\")\n"
+    "                _tell(\"said\", f\"  ✗ preview: {said}\")\n"
+    "                preview = step(PREVIEW, STEP_FAILED, said)\n"
+    "            steps.append(preview)\n"
+)
 
 MUTATIONS = [
     ("a pull request found open is said as one this run opened", ONBOARD,
@@ -209,16 +233,19 @@ MUTATIONS = [
      "",
      TEST + "::test_a_run_where_every_repository_failed_is_not_said_already_onboarded"),
 
+    # RE-PINNED: the provider's sentence moved from the loop to `_a_provider_s_refusal`, which
+    # the loop, the preview and the context step all call
     ("a provider's sentence reaches the answer and the journal unscrubbed", ONBOARD,
-     "                                  detail=scrub(as_a_sentence(exc, "
-     "doing=f\"onboard {repo}\")))",
-     "                                  detail=as_a_sentence(exc, doing=f\"onboard {repo}\"))",
+     "    return scrub(as_a_sentence(exc, doing=doing))\n",
+     "    return as_a_sentence(exc, doing=doing)\n",
      TEST + "::test_a_credential_in_a_provider_s_refusal_reaches_neither_the_answer_nor_the_"
             "journal"),
 
+    # RE-PINNED: the defect's line moved to `_a_provider_s_refusal` with the sentence above
     ("a defect's words are journaled unscrubbed", ONBOARD,
-     "                                      f\"{type(exc).__name__}: {scrub(str(exc))[:300]}\",",
-     "                                      f\"{type(exc).__name__}: {str(exc)[:300]}\",",
+     "                              f\"{type(exc).__name__}: {scrub(str(exc))[:300]}\", "
+     "repo=subject)\n",
+     "                              f\"{type(exc).__name__}: {str(exc)[:300]}\", repo=subject)\n",
      TEST + "::test_a_credential_in_a_defect_s_words_never_reaches_the_journal"),
 
     ("the context step never reports a push as a change", ONBOARD,
@@ -312,4 +339,44 @@ MUTATIONS = [
      "    return {\"project\": project.name, \"run\": None, \"ok\": False, "
      "\"changed\": False,\n",
      TEST + "::test_the_worker_refuses_to_prove_in_its_own_unbounded_box"),
+
+    ("a defect is raised again with no word in the journal", ONBOARD,
+     "        journal.emit(\"error\", f\"{subject}: the onboarding stopped — \"\n"
+     "                              f\"{type(exc).__name__}: {scrub(str(exc))[:300]}\", "
+     "repo=subject)\n",
+     "",
+     TEST + "::test_a_defect_on_the_worker_after_the_repositories_ends_the_journal_with_an_"
+            "error"),
+
+    ("a provider's refusal at the context step raises into `perform`", ONBOARD,
+     "        except Exception as exc:\n            # THE CONTEXT ASKS THE FORGE TOO",
+     "        except NotImplementedError as exc:\n            # THE CONTEXT ASKS THE FORGE TOO",
+     TEST + "::test_a_provider_that_refuses_the_context_is_its_failed_step"),
+
+    ("a provider's refusal at a preview raises into `perform`", ONBOARD,
+     "            except Exception as exc:\n"
+     "                # THE PREVIEW'S PROPOSAL ASKS THE FORGE TOO",
+     "            except NotImplementedError as exc:\n"
+     "                # THE PREVIEW'S PROPOSAL ASKS THE FORGE TOO",
+     TEST + "::test_a_provider_that_refuses_a_preview_is_its_failed_step"),
+
+    ("the verb prints a refused context without its remedy", ONBOARD,
+     "        except Exception as exc:\n            # THE CONTEXT ASKS THE FORGE TOO",
+     "        except NotImplementedError as exc:\n            # THE CONTEXT ASKS THE FORGE TOO",
+     TEST + "::test_the_verb_names_a_provider_s_refusal_and_its_remedy_wherever_it_strikes"),
+
+    ("a repository's steps are journaled only after its preview", ONBOARD,
+     "        for done in steps:\n            journal.step(repo, done)\n"
+     "        if with_preview:\n" + _THE_PREVIEW + "            journal.step(repo, preview)\n",
+     "        if with_preview:\n" + _THE_PREVIEW
+     + "        for done in steps:\n            journal.step(repo, done)\n",
+     TEST + "::test_a_defect_on_the_worker_after_the_repositories_ends_the_journal_with_an_"
+            "error"),
+
+    ("a run whose preview did not open is said already onboarded", ONBOARD,
+     "    failed = [r[\"repo\"] for r in repos if not r[\"ok\"] or any(\n"
+     "        s[\"step\"] == PREVIEW and s[\"state\"] == STEP_FAILED for s in "
+     "r.get(\"steps\") or [])]\n",
+     "    failed = [r[\"repo\"] for r in repos if not r[\"ok\"]]\n",
+     TEST + "::test_a_run_whose_preview_did_not_open_is_not_said_already_onboarded"),
 ]
