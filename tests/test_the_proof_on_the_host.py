@@ -326,7 +326,12 @@ def test_the_question_is_asked_INSIDE_the_box_the_proof_prepared():
     source = inspect.getsource(box_prove.box_probes)
     asked = source[source.index("def _answers"):]
 
-    assert "sandbox=box" in asked and "workspace=workspace" in asked
+    # RE-PINNED 2026-12-02 (#740): the harness is handed the proof's box with the question's own
+    # wall on it (`_OneQuestionBox(box, …)`), so the line reads `sandbox=walled`. The same claim
+    # is held by running it: `tests/test_740_box_prove_asks_the_harness_in_an_image_box.py`,
+    # `test_the_question_is_run_in_the_box_the_proof_built_and_its_cost_is_recorded`.
+    assert "walled = _OneQuestionBox(box, " in asked
+    assert "sandbox=walled" in asked and "workspace=workspace" in asked
     assert "build_executor(project)" in asked, (
         "the proof asks some other harness than the one that will write this project's code")
 

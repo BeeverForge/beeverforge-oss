@@ -74,6 +74,68 @@ _SERVICE_PROOFS = Path("/var/lib/beeverforge/proofs")
 _ONE_WORD = ("Reply with the single word READY and nothing else. Do not read any file, "
              "run any command or use any tool.")
 
+#: HOW LONG THE ONE QUESTION GETS, on every box kind and through every harness (#740). One word
+#: with no tool call answers in seconds. Until this existed the question had the wall of a coding
+#: pass: every adapter runs its CLI under `AGENT_TIMEOUT`, four hours, whatever the phase, and
+#: `ask` takes no limit (measured 2026-12-02 on the four shipped adapters, `timeout=14400`). So a
+#: harness that hung held the proof, and the proof's lock, for four hours. A hang is the shape a
+#: trust-store fault takes: the harness does not exit on an empty extra-CA file, it sits there
+#: (#122; `agent_answer.SMOKE_SECONDS` is the same number for the same reason), and the station
+#: that reads that file runs after this one.
+ONE_WORD_SECONDS = 120
+
+#: How many of the harness's own lines a failed answer carries when its summary holds none.
+_OWN_LINES = 6
+
+
+class _OneQuestionBox:
+    """The proof's box as the harness sees it for the one question: the same box, with every
+    command it runs there stopped at `seconds`.
+
+    THE WALL IS PUT WHERE THE COMMAND MEETS THE BOX, because that is the one place every harness
+    passes through. An adapter hands `sandbox.run` its own `timeout=` and `ask` has no parameter
+    for one, so a limit set in the four shipped adapters would leave an add-on's harness on four
+    hours. Everything else is the box's own, by delegation: the workspace, the path it gives the
+    harness, the channel it stages a prompt through. `min`, so a command the adapter already gave
+    less keeps what it had (codex reads its last message back under 60s).
+
+    `stopped` says whether a command was stopped at the wall, read from the box's own marker
+    (`timeouts.timed_out`). The caller needs it to say how long the question waited: an adapter's
+    sentence for a wall names the coding pass's hours (`wall_result`), which this question was
+    never given."""
+
+    def __init__(self, box, seconds: int) -> None:
+        self._box, self._seconds, self.stopped = box, seconds, False
+
+    def __getattr__(self, name: str):
+        return getattr(self._box, name)
+
+    def run(self, *, workspace, command: str, timeout: int, **more) -> tuple[int, str]:
+        from beeverforge.adapters.sandbox.timeouts import timed_out
+
+        rc, out = self._box.run(workspace=workspace, command=command,
+                                timeout=min(timeout, self._seconds), **more)
+        self.stopped = self.stopped or timed_out(rc, out)
+        return rc, out
+
+
+def _with_its_own_words(detail: str, raw: str | None) -> str:
+    """`detail`, then what the harness printed outside its event stream when `detail` lacks it.
+
+    AN ADAPTER'S SUMMARY IS NOT ALWAYS WHAT THE HARNESS SAID (#740). When the CLI exits before it
+    writes a result event, the Claude adapter still reads the cause from the lines that are not
+    events (`_pause_from`), and its summary describes the stream: "no result event in agent
+    output. What the stream shows: no harness events were read". Measured 2026-12-02 through that
+    adapter, with the two lines of #740 as plain output and exit 1: the proof failed for `auth`
+    and quoted neither line. The lines that are not events are the CLI's own (`prose_only`), so
+    the last few are added, each once and cut at 300 characters."""
+    from beeverforge.adapters.agent.base import prose_only
+
+    said = [line.strip()[:300] for line in prose_only(raw or "").splitlines()]
+    said = [line for line in said if line and line not in detail][-_OWN_LINES:]
+    return "\n".join([detail, *said]).strip()
+
+
 def what_one_answer_means(got) -> tuple[bool, str, str]:
     """One `AgentRunResult` from the proof's question, as `(answered, detail, cause)`.
 
@@ -86,11 +148,15 @@ def what_one_answer_means(got) -> tuple[bool, str, str]:
     `cause` is "auth" only when the adapter says the credential is the problem: that is the one
     case where the next card really would die on the same line. "rate_limit" carries the window
     it lifts in when the harness reported one, because a remedy that says WHEN is a remedy
-    somebody can follow. Everything else is the vendor or the network, named as such."""
+    somebody can follow. Everything else is the vendor or the network, named as such.
+
+    A failed answer carries the harness's own words, also when the adapter's summary holds none of
+    them (`_with_its_own_words`)."""
     detail = (got.summary or got.raw_output or "").strip()
     if got.ok:
         first = detail.splitlines()[0].strip() if detail else ""
         return True, first[:120], ""
+    detail = _with_its_own_words(detail, got.raw_output)
     reason = got.pause_reason or ""
     if reason == "auth":
         return False, f"not signed in — {detail}", "auth"
@@ -360,13 +426,13 @@ class Probes:
     #: `(answered, detail, why)` — ONE REAL ANSWER from the harness, asked on every box (on a
     #: box that runs an image, only once its route's variables are present). The variable check
     #: above cannot see a login: it reads which variables exist, and `claude --version` answers
-    #: without a session. Nor can it see a credential the harness refuses: in #740 the token
-    #: arrived in the image's box and harness 2.1.309 rejected it under an organisation
-    #: requirement, while the proof said the route was complete. So
-    #: on that runtime the proof said `harness auth: ok` while the harness could not log in, and
-    #: the first card died at "Not logged in · Please run /login" with the pass already paid for —
-    #: measured end to end on 2026-09-11, which is the exact failure this whole command exists to
-    #: move earlier. None = an older Probes; the station is skipped rather than invented.
+    #: without a session. So on a box that runs no image the proof said `harness auth: ok` while
+    #: the harness could not log in, and the first card died at "Not logged in · Please run
+    #: /login" with the pass already paid for — measured end to end on 2026-09-11, which is the
+    #: exact failure this whole command exists to move earlier. Nor can it see a credential the
+    #: harness refuses: in #740 the token arrived in the image's box, harness 2.1.309 rejected it
+    #: under an organisation requirement, and the proof said the route was complete.
+    #: None = an older Probes; the station is skipped rather than invented.
     #: An inner None = the harness has no read-only primitive to ask with, which is a gap to
     #: report and not a failure to pin on the client.
     #:
@@ -616,7 +682,9 @@ def _box_did_not_start(p: Probes, out: str) -> Finding:
 
 def prove(project: str, image: str, p: Probes, *,
           on_stage: Callable[[str, str], None] | None = None) -> Proof:
-    """Prove this box can build and test this project. No agent is invoked.
+    """Prove this box can build and test this project. No agent is given work: the harness is
+    asked one read-only, one-word question (the `harness answer` station), and nothing else here
+    reaches a model.
 
     `on_stage(kind, text)` REPORTS WHILE IT HAPPENS, and it is not decoration. This command pulls
     an image, installs a client's dependencies and runs their whole test suite — up to 1800s per
@@ -1205,17 +1273,23 @@ def _answer_auth_remedy(p: Probes, route) -> str:
 
 
 def _image_auth_remedy(route: str) -> str:
-    """The remedy when the harness inside a box that runs an image refuses the credential (#740).
+    """The remedy when the harness inside a box that runs an image cannot authenticate (#740).
 
     There is no login on this machine to sign in with: the box carries the credential the worker
-    hands it, the variable arrived (the route station said so), and the harness itself refused it
-    — in #740 because the harness's own settings required an organisation the token was not valid
-    for. So the remedy is the credential, not a sign-in."""
-    return (f"the {route} route's credential reached the box and the harness itself refused it "
-            f"(for example, its own settings require an organisation the credential is not valid "
-            f"for) — replace it in the worker or the project's `box.env` with one the harness "
-            f"accepts, then re-run this. A card picked up now would spend a pass and die on the "
-            f"same line.")
+    hands it. TWO THINGS CAN BE WRONG, AND IN #740 IT WAS THE SECOND. The token was valid: harness
+    2.1.326 accepted it under the same organisation requirement, and 2.1.309, the version in the
+    worker image's toolbox, refused it. A remedy that named the credential alone would have sent
+    the reporter to replace a token that worked. So both are named.
+
+    It does not say the credential arrived. The route station above says what it saw, and it
+    passes without having seen a variable when the route names none or the box did not answer the
+    presence probe; the question is asked then too."""
+    return (f"the harness could not authenticate inside the box with the credential the {route} "
+            f"route gives it there. Either the credential is not one this harness accepts — "
+            f"replace it in the worker's environment, or name another variable in the project's "
+            f"`box.env` — or this version of the harness refuses one that a newer version "
+            f"accepts, and the box's harness comes with the worker image. Then re-run this. A "
+            f"card picked up now would spend a pass and die on the same line.")
 
 
 def _tail(out: str, lines: int = 20) -> str:
@@ -1783,8 +1857,10 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         On a box that runs an image it is asked too (#740): the token arrived and the harness
         inside refused it, which no presence check can see.
 
-        The cheapest call the platform makes: read-only tools, one word back. Returns None when
-        the harness has no `ask` at all — a gap the station reports rather than blames.
+        The cheapest call the platform makes: read-only tools, one word back, on the planner
+        tier (every shipped adapter's `ask` runs `planner_model`, the smaller of the two tiers a
+        deployment sets), and stopped after `ONE_WORD_SECONDS` on both box kinds. Returns None
+        when the harness has no `ask` at all — a gap the station reports rather than blames.
 
         THE THIRD VALUE IS THE CAUSE, and it is the difference between a finding about this
         deployment and one about a vendor's afternoon. `""` means the harness could not be reached
@@ -1801,8 +1877,9 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         ask = getattr(agent, "ask", None)
         if ask is None:
             return None
+        walled = _OneQuestionBox(box, ONE_WORD_SECONDS)
         try:
-            got = ask(sandbox=box, workspace=workspace, prompt=_ONE_WORD, phase="prove")
+            got = ask(sandbox=walled, workspace=workspace, prompt=_ONE_WORD, phase="prove")
         except Exception as exc:  # noqa: BLE001 — same: the failure is what we came to measure
             return False, str(exc)[:300], ""
         # WHAT IT COST, WHERE EVERY OTHER SPEND IS RECORDED. This is the one call in `box prove`
@@ -1811,6 +1888,12 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         # whether or not the answer was usable: a pass that failed was still paid for.
         record_one_pass(project=project.name, ticket=f"prove:{project.name}",
                         role=_PROVE_ROLE, result=got)
+        if walled.stopped and not got.ok:
+            # IN THE PROOF'S OWN WORDS, WITH THE SECONDS IT WAITED. The adapter's sentence for a
+            # stopped run is `wall_result`'s, which names the coding pass's four hours. No cause:
+            # not answering in time is not a refused credential, so it is advisory.
+            return False, (f"the harness did not answer within {ONE_WORD_SECONDS}s and was "
+                           f"stopped"), ""
         return what_one_answer_means(got)
 
     def _trust_files() -> dict[str, int | None] | None:

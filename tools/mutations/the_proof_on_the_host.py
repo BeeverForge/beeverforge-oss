@@ -166,7 +166,10 @@ MUTATIONS = [
      TEST),
 
     ("the question is asked outside the box, proving a login where the job does not run", PROVE,
-     "            got = ask(sandbox=box, workspace=workspace, prompt=_ONE_WORD, phase=\"prove\")",
+     # RE-PINNED 2026-12-02 (#740): the harness is handed the proof's box under the question's
+     # own wall, so the argument is `walled`.
+     "            got = ask(sandbox=walled, workspace=workspace, prompt=_ONE_WORD, "
+     "phase=\"prove\")",
      "            got = ask(sandbox=None, workspace=workspace, prompt=_ONE_WORD, phase=\"prove\")",
      TEST),
 ]
