@@ -1145,3 +1145,61 @@ def test_a_runner_leaves_the_entries_queued_for_another_repository_of_the_tracke
     now.tracker.flush()
     assert forge.applied == [] and now.tracker.pending == []
     assert [e["payload"]["state"] for e in was.tracker.pending] == ["validating"]
+
+
+# -- measured on this branch: the platform's own queued claim read as a person's change --
+
+def _a_claim_another_tracker_applied(tmp_path):
+    """A job reads its ticket's owner and claims the ticket, the claim meets the limit, and
+    ANOTHER tracker of the project applies it after the reset: a second lane's write or the
+    worker's hourly round, which drain every due entry of the file."""
+    forge, clock = _Forge(), _Clock()
+    path = tmp_path / "queue.json"
+    job = DeferringTracker(forge, clock=clock, path=path)
+    other = DeferringTracker(forge, clock=clock, path=path)
+    forge.current["#1"] = ["owner"]
+    assert job.assignees("#1") == ["owner"]  # the pickup reads the owner
+    job.set_assignees("#1", ["bot"])  # the claim meets the limit
+    forge.limited = False
+    clock.now = RESET
+    other.flush()
+    assert forge.current["#1"] == ["bot"]
+    return forge, job
+
+
+def test_a_hand_back_is_applied_after_another_tracker_applied_the_jobs_queued_claim(tmp_path):
+    forge, job = _a_claim_another_tracker_applied(tmp_path)
+    forge.limited = True
+    job.set_assignees("#1", ["owner"])  # the park's hand-back meets a second limit
+    forge.limited = False
+    job.flush()
+    assert forge.current["#1"] == ["owner"], "the bot stayed assigned to a parked card"
+    assert job.pending == []
+
+
+def test_a_hand_back_is_dropped_when_a_person_changed_the_assignees_after_that_claim(tmp_path):
+    forge, job = _a_claim_another_tracker_applied(tmp_path)
+    forge.limited = True
+    job.set_assignees("#1", ["owner"])
+    forge.current["#1"] = ["a-person"]  # somebody reassigned the ticket meanwhile
+    forge.limited = False
+    job.flush()
+    assert forge.current["#1"] == ["a-person"] and job.pending == []
+
+
+def test_a_queued_set_of_nobody_another_tracker_applied_is_the_platforms_own_too(tmp_path):
+    forge, clock = _Forge(), _Clock()
+    path = tmp_path / "queue.json"
+    job = DeferringTracker(forge, clock=clock, path=path)
+    other = DeferringTracker(forge, clock=clock, path=path)
+    forge.current["#1"] = ["bot"]
+    assert job.assignees("#1") == ["bot"]
+    job.set_assignees("#1", [])  # handed back to nobody, and the limit is met
+    forge.limited = False
+    clock.now = RESET
+    other.flush()
+    forge.limited = True
+    job.set_assignees("#1", ["bot"])  # claimed again, and a second limit is met
+    forge.limited = False
+    job.flush()
+    assert forge.current["#1"] == ["bot"] and job.pending == []
