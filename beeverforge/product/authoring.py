@@ -46,6 +46,7 @@ from beeverforge.product.corpus import (
     SUPERSEDED,
     UNRECORDED,
     Corpus,
+    _status_of,
     _without_comments,
     find_decisions_table,
 )
@@ -1655,10 +1656,22 @@ def _mark_superseded(root: Path, requirements_dir: str, numbers: list[int], *,
                         "inesperado", file.name)
             failed.append(n)
             continue
-        lines[idx] = f"- **Status:** superseded-by {by:04d}"
+        # AN AGREEMENT IS NOT ERASED BY THE TEXT THAT REPLACES IT (#488): a retired requirement a
+        # person had accepted keeps that fact on its status line, which the corpus reads back
+        # (`was_accepted`) so the head says it, beside the promise count, as an agreement waiting
+        # to be confirmed again on the revision.
+        lines[idx] = _superseded_line(text, file.name, by=by)
         file.write_text("\n".join(lines) + ("\n" if text.endswith("\n") else ""), encoding="utf-8")
         changed.append(f"{requirements_dir.strip('/')}/{file.name}")
     return changed, failed
+
+
+def _superseded_line(text: str, name: str, *, by: int) -> str:
+    """The status line `_mark_superseded` stamps: `superseded-by NNNN`, with `(was accepted)` when
+    the retired text was a promise a person had agreed (#488)."""
+    if _status_of(text, name)[0] == ACCEPTED:
+        return f"- **Status:** superseded-by {by:04d} (was accepted)"
+    return f"- **Status:** superseded-by {by:04d}"
 
 
 def _already_dead(root: Path, requirements_dir: str, numbers: list[int]) -> list[int]:
