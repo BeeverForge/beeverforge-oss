@@ -328,6 +328,16 @@ reload and the role all show the mark. When the role reads its conversation back
 reply is read whole, and the earlier turns its budget leaves out are named in its prompt by count
 and characters.
 
+**It keeps the plan it lays out (#485).** When the role sets out a plan of requirements to write
+in a conversation, it marks the plan, and the platform records it for that conversation in
+`plans.json` in the project's memory directory, read back by every process. Each item has a
+state: to write, written as REQ-n, agreed, or broken down. A state moves forward only when the
+write really happens, never because the role said so. Every turn in that conversation hands the
+role the plan, its next unwritten item and how many items remain, so "the next requirement"
+means the next item of the plan still to write, not the next requirement on record. The role is
+told never to call the plan complete while any item remains, and after each requirement of the
+plan is written the platform says which item is next and how many are left.
+
 **What a quiet conversation came to is kept (#269).** A requirement, a decision, a card or a fact
 is written the moment it is confirmed. What nobody confirmed — an option refused, a preference, a
 question left open — is distilled when the conversation has been quiet for six hours: a model

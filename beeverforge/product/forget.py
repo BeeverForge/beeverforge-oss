@@ -22,7 +22,8 @@ offer, and the next deployment writing it again. The layers are the core's; so i
                                                           `preview`, `channel_message`,
                                                           `card_transition`
     intake           "I already noted this"               `case.forget_project`,
-                                                          `events.forget_record`
+                     "the next item of the plan is..."    `events.forget_record`,
+                                                          `plans.forget_project`
     closed cards     "this was already reported as #N"    the row's own `remove_ticket`, each
     context          "requirement 66 covers this"         `authoring.forget_distillates`, only with
                                                           `--with-context`
@@ -423,10 +424,11 @@ def _records(t: Target, **_flags) -> Went:
 
 
 def _intake(t: Target, **_flags) -> Went:
-    from beeverforge.product import case, events
+    from beeverforge.product import case, events, plans
 
     return Went(INTAKE, FORGOTTEN, {"intake cases": case.forget_project(t.project),
-                                    "events told": events.forget_record(t.project)})
+                                    "events told": events.forget_record(t.project),
+                                    "plans": plans.forget_project(t.project)})
 
 
 class _Partly(RuntimeError):
@@ -568,7 +570,8 @@ def plan(t: Target, *, with_context: bool = False, keep_closed_cards: bool = Fal
         f"{RECORDS}: the card verdicts, the preview records (a preview still up runs to its own "
         f"expiry) and the panel's messages — the staged proposals' mirror, the tech-lead's "
         f"thread and the factory's notices",
-        f"{INTAKE}: the intake cases and the record of what the role told",
+        f"{INTAKE}: the intake cases, the record of what the role told and the plans it laid "
+        f"out in the conversations",
         f"{CLOSED_CARDS}: " + ("kept (--keep-closed-cards)" if keep_closed_cards else
                                "every closed card on the board, removed — refused by name where "
                                "the board has no removal of its own"),

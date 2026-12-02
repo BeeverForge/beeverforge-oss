@@ -420,6 +420,16 @@ def project_list() -> None:
         typer.echo(f"{p.name}\t{p.repo_path}\t[{axes}]{flag}")
 
 
+def _forget_the_plans(members) -> None:
+    """THE PLANS THE ROLE LAID OUT IN THE CONVERSATIONS (#485), deleted for every registry project
+    of the product: their requirement titles are the conversations' words. `project forget`
+    deletes them in its intake layer; `forget-conversations`, which has no intake layer, here."""
+    from beeverforge.product import plans
+
+    planned = sum(plans.forget_project(member) for member in members)
+    typer.echo(f"deleted {planned} plan(s) the role laid out in them")
+
+
 @project_app.command("forget-conversations")
 def project_forget_conversations(
     name: str,
@@ -472,6 +482,7 @@ def project_forget_conversations(
         named = counts["people who named them"]
         typer.echo(f"erased {counts['files sent in them']} file(s) sent in them, and the names "
                    f"{named} person(s) gave them")
+    _forget_the_plans(members)
     # AND THE RUNS THAT STILL HOLD THEM (#533): a conversation's run stays open until its next
     # turns roll it over, which a forgotten conversation never takes, so the engine's retention
     # never reached what was said in it. Closed here, the same way `project forget` closes them.
