@@ -39,8 +39,9 @@ THE RULES OF THE QUEUE
     reason it gives drops the entry, logged `BEEVERFORGE_QUEUED_EFFECT_SUPERSEDED`. The factory
     answers it from the card's record (`factory._a_newer_move`): a move recorded after the entry
     was queued decided where the card is now, and supersedes a state, the ADD of a label, an
-    assignee set that assigns the platform itself (a pickup's claim), and an assignee set that
-    does not know the assignees it replaces. A comment, the REMOVAL of a label and a hand-back
+    assignee set that assigns the platform itself (a pickup's claim, marked `claim` by the
+    tracker that queues it), and an assignee set that does not know the assignees it replaces.
+    A comment, the REMOVAL of a label and a hand-back
     that knows them are no move backwards, and no move supersedes them: a parked job's
     hand-back and the removal of its working label are queued before the park is recorded. An
     assignee set that knows the assignees it replaces is dropped when the ticket's
@@ -168,7 +169,7 @@ class DeferringTracker:
     def __init__(self, inner: Any, *, clock: Callable[[], float] = time.time,
                  path: Path | None = None, scope: str = "",
                  superseded: Callable[[dict], str] | None = None,
-                 card: str = "", home: str = "") -> None:
+                 card: str = "", home: str = "", platform: str = "") -> None:
         self._inner = inner
         self._clock = clock
         self._path = Path(path) if path else None
@@ -176,6 +177,8 @@ class DeferringTracker:
         self._superseded = superseded
         self._card = card or ""
         self._home = home or ""
+        #: the login the platform assigns itself as: a set that assigns it is a job's CLAIM
+        self._platform = platform or ""
         self._lock = threading.RLock()
         self._depth = 0
         #: the assignees this tracker last set or read, per ticket: what a queued set replaces
@@ -282,8 +285,12 @@ class DeferringTracker:
             self._wrote_assignees(ticket, logins)
             return got
 
+        # A CLAIM IS MARKED BY THE TRACKER THAT QUEUES IT: the file is drained by any runner of
+        # the project and by the worker's hourly round, which need not be told the same login,
+        # and one told none took a stopped job's claim for a hand-back and applied it
         got = self._write("assignees", ref, (),
                           {"logins": list(logins),
+                           "claim": bool(self._platform) and self._platform in logins,
                            "before": None if before is None else list(before),
                            "queued": None if queued is None else list(queued)},
                           call)

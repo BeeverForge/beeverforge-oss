@@ -573,15 +573,15 @@ def _home_repo(project) -> str:
     return str(getattr(getattr(project, "tracker", None), "repo", "") or "")
 
 
-def _a_newer_move(project, *, platform: str = ""):
+def _a_newer_move(project):
     """`superseded(entry)` for a queued tracker write (ADR-0055 D5, "never backwards"): the reason
     an entry must not be applied, read off the card's record — a move the door recorded after the
     entry was queued decided where the card is now (a delivery, a park, a person's stop).
 
     WHAT A MOVE SUPERSEDES is a write that would say the card is where it no longer is: a state,
     the ADD of a label (the working label, on a card nobody works any more), an assignee set
-    that assigns `platform` (a pickup's CLAIM, which says the same as that label), and an
-    assignee set that does not carry the assignees it replaces, which nothing else can judge.
+    that assigns the platform itself (a pickup's CLAIM, which says the same as that label), and
+    an assignee set that does not carry the assignees it replaces, which nothing else can judge.
     WHAT IT DOES NOT (reviews of #708 at 1b19c23):
       - a comment: it is what was said, not where the card is;
       - the REMOVAL of a label: taking a label off a card that has stopped is not a move
@@ -597,8 +597,10 @@ def _a_newer_move(project, *, platform: str = ""):
     A CLAIM IS TOLD FROM A HAND-BACK BY WHOM IT ASSIGNS (review of #708 at 75e069d). A pickup
     reads the owner first, so its claim carries `before` too; exempted with the hand-backs, a
     claim whose job a person stopped (a stop hands nothing back) assigned the platform to the
-    stopped card at the next drain. `platform` is the login the job assigns itself as
-    (`BotIdentity.login`); with none, a job writes no assignees at all.
+    stopped card at the next drain. The tracker that QUEUES the set marks it (`claim` in the
+    entry's payload), by the login the job assigns itself as (`BotIdentity.login`, handed to
+    the tracker by `deferring_tracker`); with none, a job writes no assignees at all. It is
+    not judged here, at the drain: the process that drains the file need not be told that login.
     WHAT THIS COSTS: any newer move drops the claim, also the move of a job that went on (its
     pull request opened, its question asked) before the queue was drained. The ticket then keeps
     the assignees it had. The claim is bookkeeping (the pickup's own words), and the owner a
@@ -617,16 +619,14 @@ def _a_newer_move(project, *, platform: str = ""):
     from beeverforge.contracts.refs import canonical_ref
     from beeverforge.lifecycle import record
 
-    def claims(payload: dict) -> bool:
-        return bool(platform) and platform in (payload.get("logins") or [])
-
     def superseded(entry: dict) -> str:
         kind, payload = entry.get("kind"), entry.get("payload") or {}
         if kind == "comment":
             return ""
         if kind == "label" and payload.get("op") == "remove":
             return ""
-        if kind == "assignees" and not claims(payload) and payload.get("before") is not None:
+        if (kind == "assignees" and not payload.get("claim")
+                and payload.get("before") is not None):
             return ""
         try:
             sink = record.keyed_sink()
@@ -659,10 +659,9 @@ def deferring_tracker(project, tracker, *, clock=None, card: str = ""):
         return tracker
     return DeferringTracker(tracker, clock=clock or time.time,
                             path=project_log_dir(project) / QUEUED_TRACKER_EFFECTS,
-                            scope=_tracker_scope(project),
-                            superseded=_a_newer_move(project,
-                                                     platform=bot_identity().login or ""),
-                            card=card, home=_home_repo(project))
+                            scope=_tracker_scope(project), superseded=_a_newer_move(project),
+                            card=card, home=_home_repo(project),
+                            platform=bot_identity().login or "")
 
 
 def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
