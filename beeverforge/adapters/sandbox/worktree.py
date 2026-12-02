@@ -870,6 +870,15 @@ _AGENT_CRED_VARS = ("BEEVERFORGE_AGENT_TOKENS",)
 # with "Could not load AWS credentials". A project that does use Bedrock or Vertex already names its
 # switch in `box.env`: the container box passes nothing else, and `routes.declared_route` reads the
 # route from there. A switch the routes do not read is left as it is.
+#
+# WHAT THIS LIST DOES NOT HOLD, so nobody reads more into it: the gateway's `ANTHROPIC_BASE_URL`,
+# which `declared_route` reads as a route too, and `CLAUDE_CODE_USE_FOUNDRY`, which the routes do
+# not read. Both still reach every project's worktree box from the worker's environment. #472 asks
+# for the two switches and for every other variable unchanged, and a deployment whose default
+# route is set there by one of those two would lose it for every project that does not name it.
+#
+# `box prove` reads this list (`box_prove._switches_not_in`): on a box that runs no image, a
+# switch the machine's route requires and the box does not hold is said there, by name.
 _PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
 
 # The key the panel signs a card preview's entry tokens with (ADR-0050). Only the panel needs it;

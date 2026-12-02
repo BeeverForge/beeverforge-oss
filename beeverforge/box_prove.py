@@ -981,9 +981,36 @@ def prove(project: str, image: str, p: Probes, *,
     route = p.auth_route()
     present = p.env_in_box(_route_names(route))
     missing = route.missing(present) if present is not None else []
+    # A PROVIDER SWITCH IS NOT A TOKEN VARIABLE (#472). The route is read from this machine's
+    # environment, and a box that runs no image hands the harness a switch only when the project's
+    # `box.env` names it (`worktree._scrubbed_env`). So the route can be one the box does not
+    # take, and the login sentence below is false of a switch: one IS set, and the harness in the
+    # box does not use it. Measured through the real worktree box on 2026-12-02, with
+    # `CLAUDE_CODE_USE_BEDROCK=1` on the machine and an empty `box.env`: the station passed with
+    # "no CLAUDE_CODE_USE_BEDROCK inside the box, and this box needs none".
+    withheld = ([] if p.honours_image or present is None
+                else _switches_not_in(route, present))
     if present is None:
         proof.findings.append(Finding(
             "harness auth", True, f"the {route.name} route was not checked inside this box"))
+    elif withheld:
+        # SAID, AND NOT A FAILURE, BECAUSE THE PROOF CANNOT TELL WHOSE SWITCH IT IS. On a person's
+        # own machine it is theirs, and their jobs leave the route they chose. On a machine that
+        # serves several projects it is another project's, this project is right not to name it,
+        # and a failure here would refuse its pickup: the case the scrub was changed for. So both
+        # readings are given, and the station below asks the harness itself.
+        names = " and ".join(withheld)
+        proof.findings.append(Finding(
+            "harness auth", False,
+            f"this machine's environment selects the {route.name} route with {names}, and this "
+            f"box does not hold {names}: it hands the harness a provider switch only when the "
+            f"project's `box.env` names it, so the harness in this box does not take the "
+            f"{route.name} route",
+            f"if this project reaches its model through {route.name}, name {names} in its "
+            f"`box.env` and run this again. If the switch is set for another project on this "
+            f"machine, change nothing: the harness in this box signs in with the login on this "
+            f"machine, or with a token variable that reaches it",
+            advisory=True))
     elif missing and not p.honours_image:
         # THE LOGIN IS THE CREDENTIAL WHERE THE BOX RUNS NO IMAGE (ADR-0049 D9, and the same
         # reading `doctor` was taught in slice 4d). A token variable exists because a CLI has to
@@ -1028,12 +1055,23 @@ def prove(project: str, image: str, p: Probes, *,
         elif asked[2] == "auth":
             # THE ONE CAUSE THAT IS ABOUT THIS DEPLOYMENT, and the only one where the next
             # sentence is true.
-            proof.findings.append(Finding(
-                "harness answer", False,
-                f"the harness did not answer: {_tail(asked[1])}",
+            sign_in = (
                 f"this box runs the harness as you, with the login on this machine — run "
                 f"`{p.harness_name()}` yourself and sign in, then re-run this. A card picked up "
-                f"now would spend a pass and die on the same line."))
+                f"now would spend a pass and die on the same line.")
+            if withheld:
+                # THE SWITCH BEFORE THE LOGIN (#472). Where this machine's own harness answers
+                # through the switch, "run it yourself and sign in" sends the person to a login
+                # that is not what is missing: run by hand it answers, and the box still does not.
+                names = " and ".join(withheld)
+                sign_in = (f"{names} is set on this machine and is not inside this box, so the "
+                           f"harness here does not take the {route.name} route. If "
+                           f"`{p.harness_name()}` answers you on this machine through it, name "
+                           f"{names} in the project's `box.env` and re-run this. Otherwise: "
+                           f"{sign_in}")
+            proof.findings.append(Finding(
+                "harness answer", False,
+                f"the harness did not answer: {_tail(asked[1])}", sign_in))
         else:
             # A VENDOR CONDITION IS NOT A VERDICT ON THIS BOX, and must not overwrite a proof that
             # was green (review of #109). ADVISORY is this module's own word for exactly that: the
@@ -1181,6 +1219,17 @@ def trust_script(names: tuple[str, ...] = TRUST_VARS) -> str:
 def _route_names(route) -> tuple[str, ...]:
     """Every variable name the route would accept — asked about by NAME, answered by presence."""
     return tuple(dict.fromkeys(name for group in route.requires for name in group))
+
+
+def _switches_not_in(route, present: dict[str, str]) -> list[str]:
+    """The provider switches the route requires that are not set inside the box.
+
+    The list is the worktree box's own (`worktree._PROVIDER_SWITCH_VARS`), so what this names is
+    what that box withholds and nothing else."""
+    from beeverforge.adapters.sandbox.worktree import _PROVIDER_SWITCH_VARS
+
+    return [name for name in _route_names(route)
+            if name in _PROVIDER_SWITCH_VARS and not (present.get(name) or "").strip()]
 
 
 def _tail(out: str, lines: int = 20) -> str:
