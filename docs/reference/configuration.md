@@ -289,8 +289,9 @@ strings without spaces is refused when the tracker is built, naming the option. 
 what it was. `beeverforge doctor` compares `scope_jql` with what a created ticket carries: its
 labels, its component, and a `project` clause against the tracker's `project_key` (compared without
 regard to case, as Jira compares keys), since the scope is ANDed after `project = "<project_key>"`.
-A scope that does not select it — declared without either option, a label copied from a sibling
-project, a `project` clause naming another project or the project's name instead of its key — fails
+A scope that does not select it — a `labels` or `component` clause with neither option declared, a
+label copied from a sibling project, a `project` clause naming another project or the project's
+name instead of its key — fails
 the check in one line, so the doctor does not say "OK — can run a ticket". A scope the doctor cannot
 read (anything but `labels`, `component` and `project` clauses with `=` or `in`, joined by `AND` and
 `OR`) is a note asking you to check one ticket. This is the Jira counterpart of the area path an
