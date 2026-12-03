@@ -1,8 +1,9 @@
 """`main` is released every night by a workflow, and a hotfix is one action (#879).
 
-WHAT WAS MISSING. `docs/RELEASING.md` releases `main` as the next minor every night and a hotfix
-as a patch, and every step was taken by hand, by a release manager giving a go to each one. A
-night nobody was at the keyboard released nothing.
+WHAT WAS MISSING. `docs/RELEASING.md` releases `main` every night and a hotfix when one is needed,
+and every step was taken by hand, by a release manager giving a go to each one. A night nobody
+was at the keyboard released nothing. (The night was the next minor then, and is the next patch
+since #917; a hotfix is the same number and carries fixes only.)
 
 Now `.github/workflows/nightly-release.yml` takes the steps, in order, and each decision it makes
 is a function of `scripts/nightly_release.py`. This file asks those functions offline, with fake
@@ -11,8 +12,9 @@ inputs, and runs `scripts/rehearse-upgrade.sh` against a `docker` and a `curl` t
   the hour       a night is released once, by the first run after 02:00 in Lisbon, summer and
                  winter; a run GitHub drops or starts late does not lose the night, and a
                  night no run went past is written down (#906)
-  the plan       a minor when `changes/` holds a fragment, nothing when it holds none, a patch
-                 only when `main` carries nothing but fixes; never over a release left half made
+  the plan       the next patch when `changes/` holds a fragment or anything merged, nothing when
+                 it holds neither; a hotfix, the same patch, only when `main` carries nothing but
+                 fixes; never over a release left half made
   the checks     a release's pull request merges on every check of its head, not on the review
                  alone; the note check that ran before the label is not read
   the pull       opened as the App, labelled, waited for, one rerun of a failed check, never
@@ -312,15 +314,28 @@ def test_a_run_started_again_counts_by_any_of_its_attempts():
 TAGS = ["v0.1.0", "v0.2.0-rc.3", "v0.2.0", "v0.1.9"]
 
 
-def test_a_night_with_fragments_releases_the_next_minor():
-    found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, ["70845.behaviour.md", "70876.fix.md"])
+def test_a_night_with_fragments_releases_the_next_patch():
+    found = NIGHT.plan("nightly", "0.2.1.dev0", TAGS, ["70845.behaviour.md", "70876.fix.md"])
     assert (found.release, found.version, found.tag, found.previous) == (
-        True, "0.3.0", "v0.3.0", "v0.2.0")
+        True, "0.2.1", "v0.2.1", "v0.2.0")
     assert "2 fragments" in found.reason
 
 
+def test_a_night_is_a_patch_whatever_main_carries():
+    """#917: a `highlight` or a `behaviour` once made a night a minor. The night is the counter of
+    the nights now, and a hotfix takes the same number, so what tells the two apart is only what
+    each refuses to carry."""
+    carrying = ["70845.highlight.md", "70846.behaviour.md", "70876.fix.md"]
+    night = NIGHT.plan("nightly", "0.2.1.dev0", TAGS, carrying)
+    assert (night.release, night.version, night.tag) == (True, "0.2.1", "v0.2.1")
+    fixes = NIGHT.plan("patch", "0.2.1.dev0", TAGS, ["70876.fix.md"])
+    assert fixes.version == night.version
+    with pytest.raises(NIGHT.Stop, match="more than fixes"):
+        NIGHT.plan("patch", "0.2.1.dev0", TAGS, carrying)
+
+
 def test_a_night_without_a_fragment_releases_nothing_and_says_so():
-    found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, [])
+    found = NIGHT.plan("nightly", "0.2.1.dev0", TAGS, [])
     assert not found.release and found.version == ""
     assert "holds no fragment" in found.reason and "nothing merged" in found.reason
 
@@ -332,28 +347,28 @@ MERGED = [
     ("c" * 40, "Roberto", "A typo in the runbook, pushed with no pull request"),
 ]
 #: The release's own pull requests, which a night does not release by themselves.
-OWN = [("d" * 40, "beeverforge-release[bot]", "The package declares 0.3.0.dev0 (#70896)")]
+OWN = [("d" * 40, "beeverforge-release[bot]", "The package declares 0.2.1.dev0 (#70896)")]
 
 
 def test_a_night_releases_what_merged_without_a_fragment_too():
     """#909: the maintainers follow every day what went into `main`. A night that merged only
     pull requests labelled `no-release-note` releases them, and its notes list them."""
-    found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, [], MERGED)
-    assert (found.release, found.version, found.previous) == (True, "0.3.0", "v0.2.0")
+    found = NIGHT.plan("nightly", "0.2.1.dev0", TAGS, [], MERGED)
+    assert (found.release, found.version, found.previous) == (True, "0.2.1", "v0.2.0")
     assert "3 merges" in found.reason
 
 
 def test_the_release_s_own_pull_requests_do_not_make_a_night_release():
     assert NIGHT.merges(OWN) == []
-    assert not NIGHT.plan("minor", "0.3.0.dev0", TAGS, [], NIGHT.merges(OWN)).release
+    assert not NIGHT.plan("nightly", "0.2.1.dev0", TAGS, [], NIGHT.merges(OWN)).release
     # a person's pull request with the same title is not the release's own
-    person = [("e" * 40, "Roberto", "The package declares 0.3.0.dev0 (#70897)")]
+    person = [("e" * 40, "Roberto", "The package declares 0.2.1.dev0 (#70897)")]
     assert NIGHT.merges(person) == person
 
 
 def test_a_hotfix_still_needs_a_fix_fragment_whatever_merged():
     with pytest.raises(NIGHT.Stop, match="no fix to release"):
-        NIGHT.plan("patch", "0.3.0.dev0", TAGS, [], MERGED)
+        NIGHT.plan("patch", "0.2.1.dev0", TAGS, [], MERGED)
 
 
 def _log(entries) -> str:
@@ -464,7 +479,7 @@ def test_the_list_s_file_is_removed_when_reading_what_merged_stops(forge):
 
 
 def test_the_night_waits_while_a_candidate_is_tried():
-    found = NIGHT.plan("minor", "0.3.0-rc.1", TAGS, ["70845.behaviour.md"])
+    found = NIGHT.plan("nightly", "0.2.1-rc.1", TAGS, ["70845.behaviour.md"])
     assert not found.release
     assert "candidate" in found.reason
 
@@ -472,14 +487,14 @@ def test_the_night_waits_while_a_candidate_is_tried():
 def test_the_last_release_is_the_highest_final_not_the_newest_or_a_candidate():
     tags = ["v0.2.0", "v0.10.0", "v0.9.4", "v0.11.0-rc.1", "not-a-version"]
     assert NIGHT.last_final(tags) == (0, 10, 0)
-    assert NIGHT.plan("minor", "0.11.0.dev0", tags, ["70001.fix.md"]).version == "0.11.0"
-    assert NIGHT.next_minor(tags) == ("v0.10.0", "v0.11.0")
+    assert NIGHT.plan("nightly", "0.10.1.dev0", tags, ["70001.fix.md"]).version == "0.10.1"
+    assert NIGHT.next_patch(tags) == ("v0.10.0", "v0.10.1")
 
 
 def test_a_hotfix_is_the_next_patch_when_main_carries_nothing_but_fixes():
     fragments = ["70876.fix.md", "GHSA-aaaa-bbbb-cccc.security.md", "70876.upgrade.md",
                  "70876.limitation.md"]
-    found = NIGHT.plan("patch", "0.3.0.dev0", TAGS, fragments)
+    found = NIGHT.plan("patch", "0.2.1.dev0", TAGS, fragments)
     assert (found.release, found.version, found.previous) == (True, "0.2.1", "v0.2.0")
 
 
@@ -491,7 +506,7 @@ def test_a_hotfix_is_the_next_patch_when_main_carries_nothing_but_fixes():
 ])
 def test_a_hotfix_stops_when_main_carries_more_than_fixes(beyond):
     with pytest.raises(NIGHT.Stop) as stop:
-        NIGHT.plan("patch", "0.3.0.dev0", TAGS, ["70876.fix.md", beyond])
+        NIGHT.plan("patch", "0.2.1.dev0", TAGS, ["70876.fix.md", beyond])
     assert beyond in str(stop.value)
     assert "release branch" in str(stop.value)
     assert NIGHT.more_than_fixes(["70876.fix.md", beyond]) == [beyond]
@@ -499,39 +514,47 @@ def test_a_hotfix_stops_when_main_carries_more_than_fixes(beyond):
 
 def test_a_hotfix_with_nothing_to_fix_stops():
     with pytest.raises(NIGHT.Stop, match="no fix to release"):
-        NIGHT.plan("patch", "0.3.0.dev0", TAGS, [])
+        NIGHT.plan("patch", "0.2.1.dev0", TAGS, [])
 
 
-@pytest.mark.parametrize("kind", ["minor", "patch"])
+@pytest.mark.parametrize("kind", ["nightly", "patch"])
 def test_a_release_left_half_made_stops_the_next_one(kind):
     """`main` declares a final version nothing tagged: a release stopped after its version pull
     request merged. Releasing over it would skip a version, or tag a commit nobody verified."""
-    with pytest.raises(NIGHT.Stop, match="no tag v0.3.0"):
-        NIGHT.plan(kind, "0.3.0", TAGS, ["70876.fix.md"])
+    with pytest.raises(NIGHT.Stop, match="no tag v0.2.1"):
+        NIGHT.plan(kind, "0.2.1", TAGS, ["70876.fix.md"])
 
 
 def test_a_final_that_is_tagged_does_not_stop_the_next_night():
     """The development-version pull request did not merge after last night's tag. Tonight's
     release does not wait for it."""
-    found = NIGHT.plan("minor", "0.3.0", [*TAGS, "v0.3.0"], ["70901.fix.md"])
-    assert found.version == "0.4.0" and found.previous == "v0.3.0"
+    found = NIGHT.plan("nightly", "0.2.1", [*TAGS, "v0.2.1"], ["70901.fix.md"])
+    assert found.version == "0.2.2" and found.previous == "v0.2.1"
 
 
 def test_a_repository_without_a_release_and_an_unknown_kind_stop():
     with pytest.raises(NIGHT.Stop, match="no final release tag"):
-        NIGHT.plan("minor", "0.1.0.dev0", ["v0.1.0-rc.1"], ["70001.fix.md"])
+        NIGHT.plan("nightly", "0.1.0.dev0", ["v0.1.0-rc.1"], ["70001.fix.md"])
     with pytest.raises(NIGHT.Stop, match="not a kind of release"):
-        NIGHT.plan("major", "0.3.0.dev0", TAGS, ["70001.fix.md"])
+        NIGHT.plan("major", "0.2.1.dev0", TAGS, ["70001.fix.md"])
 
 
-def test_after_a_release_main_declares_the_next_minor_as_a_development_version():
-    assert NIGHT.next_development("0.3.0") == "0.4.0.dev0"
-    assert NIGHT.next_development("0.3.1") == "0.4.0.dev0"
+def test_the_minor_is_no_longer_a_kind_of_night():
+    """#917: `minor` named what a night used to be. A night that asked for it now would be a patch
+    under a name that says otherwise, so it stops, saying what the kinds are."""
+    with pytest.raises(NIGHT.Stop, match="`nightly` or `patch`"):
+        NIGHT.plan("minor", "0.2.1.dev0", TAGS, ["70001.fix.md"])
+
+
+def test_after_a_release_main_declares_the_next_patch_as_a_development_version():
+    assert NIGHT.next_development("0.3.0") == "0.3.1.dev0"
+    assert NIGHT.next_development("0.3.1") == "0.3.2.dev0"
+    assert NIGHT.next_development("0.4.0") == "0.4.1.dev0"
     with pytest.raises(NIGHT.Stop):
         NIGHT.next_development("0.3.0-rc.1")
 
 
-def _a_package(root: Path, version: str = "0.3.0.dev0") -> Path:
+def _a_package(root: Path, version: str = "0.2.1.dev0") -> Path:
     (root / "beeverforge").mkdir(parents=True)
     (root / "pyproject.toml").write_text(
         f'[project]\nname = "beeverforge"\nversion = "{version}"\n\n[tool.x]\nversion = "9"\n')
@@ -591,28 +614,33 @@ def _script(root: Path, *arguments: str, outputs: Path | None = None,
 
 def test_the_plan_command_reads_the_repository_and_prints_the_workflow_s_outputs(tmp_path):
     root = _a_checkout(tmp_path / "busy", ["70845.behaviour.md", "70876.fix.md"])
-    done = _script(root, "plan", "--kind", "minor")
+    done = _script(root, "plan", "--kind", "nightly")
     assert done.returncode == 0, done.stderr
     printed = dict(line.split("=", 1) for line in done.stdout.splitlines())
     assert printed["release"] == "true"
     assert (printed["version"], printed["tag"], printed["previous"]) == (
-        "0.3.0", "v0.3.0", "v0.2.0")
+        "0.2.1", "v0.2.1", "v0.2.0")
     assert "2 fragments" in printed["reason"]          # the dot file is not a fragment
 
-    nothing = _script(_a_checkout(tmp_path / "quiet", []), "plan", "--kind", "minor",
+    nothing = _script(_a_checkout(tmp_path / "quiet", []), "plan", "--kind", "nightly",
                       log=_log(OWN))
     assert nothing.returncode == 0
     assert "release=false" in nothing.stdout.splitlines()
 
     # #909: what merged without a fragment is released too, read from `git log` since the tag
-    merged = _script(_a_checkout(tmp_path / "merged", []), "plan", "--kind", "minor",
+    merged = _script(_a_checkout(tmp_path / "merged", []), "plan", "--kind", "nightly",
                      log=_log([*OWN, *MERGED]))
     assert merged.returncode == 0, merged.stderr
     assert "release=true" in merged.stdout.splitlines() and "3 merges" in merged.stdout
 
-    # a rehearsal that is not a release asks only for the two names
+    # #917: `minor` is not a kind the command takes any more
+    refused = _script(root, "plan", "--kind", "minor")
+    assert refused.returncode != 0 and "invalid choice" in refused.stderr
+
+    # a rehearsal that is not a release asks only for the two names: the last release, and the
+    # patch that follows it
     named = _script(root, "versions", tags="v0.2.0 v0.10.0 v0.11.0-rc.1")
-    assert named.stdout.splitlines() == ["previous=v0.10.0", "next=v0.11.0"]
+    assert named.stdout.splitlines() == ["previous=v0.10.0", "next=v0.10.1"]
 
 
 def test_a_command_that_stops_says_why_in_the_log_and_in_the_step_s_output(tmp_path):
@@ -1142,8 +1170,9 @@ def test_the_description_names_its_scope_and_closes_nothing_else():
     assert "#12" not in acting and "closing word" in acting and "CHANGELOG.md" in acting
     assert closing.findall(acting) == [scope]
 
-    development = NIGHT.body_of("0.4.0.dev0", "", 0, "2026-12-02", "77", "")
+    development = NIGHT.body_of("0.3.1.dev0", "", 0, "2026-12-02", "77", "")
     assert "development version" in development and "#77" in development
+    assert "the next night's patch" in development
     assert closing.findall(development) == [scope]
 
 
@@ -1846,12 +1875,13 @@ def _text(thing) -> str:
     return yaml.safe_dump(thing, width=10000)
 
 
-def test_it_runs_every_night_and_by_hand_as_a_minor_or_a_patch():
+def test_it_runs_every_night_and_by_hand_as_the_night_or_a_hotfix():
+    """#917: both kinds are the next patch, so the name of the night's is no longer `minor`."""
     on = _on(_workflow())
     assert set(on) == {"schedule", "workflow_dispatch"}
     kind = on["workflow_dispatch"]["inputs"]["kind"]
-    assert kind["options"] == ["minor", "patch"] and kind["default"] == "minor"
-    assert _workflow()["env"]["KIND"] == "${{ inputs.kind || 'minor' }}"
+    assert kind["options"] == ["nightly", "patch"] and kind["default"] == "nightly"
+    assert _workflow()["env"]["KIND"] == "${{ inputs.kind || 'nightly' }}"
 
 
 def test_one_release_at_a_time_and_a_step_that_fails_stops_it():
@@ -2073,6 +2103,20 @@ def test_releasing_says_the_night_runs_by_itself_and_how():
     assert '**"Issues closed since vX.Y.Z" comes before that list** (#912)' in page
     assert "--merged" in page
     assert "A night when `changes/` holds no fragment releases nothing" not in page
+
+
+def test_releasing_numbers_the_night_as_the_next_patch_and_a_minor_by_hand():
+    """#917: the page, the agent and the workflow's own input say the same number."""
+    page = RELEASING.read_text()
+    assert "## A patch every night, a minor by hand" in page
+    assert "**Every night, `main` is released as the next patch**" in page
+    assert "A minor every night" not in page and "as the next minor**" not in page
+    assert "**A minor is a release made by hand.**" in page
+    assert "`nightly` is tonight's release now" in page
+    assert "**`main` declares the next night's patch as a development version**" in page
+    assert "x.y.(z+1).dev0" in page and "x.(y+1).0.dev0" not in page
+    agent = AGENT.read_text()
+    assert "next patch every night" in agent and "next minor every night" not in agent
 
 
 def test_the_agent_no_longer_makes_the_nightly_release_by_hand():
