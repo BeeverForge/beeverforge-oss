@@ -1,0 +1,80 @@
+"""What each priority label means is written down, and a reader is sent to it (#914), proven by
+breaking it.
+
+Run:  .venv/bin/python tools/mutate.py \
+        tools/mutations/914_what_each_priority_means_is_written_down.py
+
+The repository has no milestones: every open issue carries one priority label, and the order of
+work is read from it. `docs/PRIORITIES.md` says what each label means. The claims, each broken:
+
+  the page       a priority loses its row; a question loses its place; `p0` is no longer what
+                 blocks the BEP; anyone may set it; a closed issue there still blocks; a priority
+                 follows an issue's size; milestones come back; a factory is told half the order
+  the way in     CONTRIBUTING.md and the documentation's index no longer link the page, and
+                 CONTRIBUTING no longer says the rule
+  the release    RELEASING.md speaks of a milestone again
+"""
+
+TEST = "tests/test_what_each_priority_means_is_written_down.py"
+PAGE = "docs/PRIORITIES.md"
+CONTRIBUTING = "CONTRIBUTING.md"
+INDEX = "docs/README.md"
+RELEASING = "docs/RELEASING.md"
+
+MUTATIONS = [
+    # ── the page ────────────────────────────────────────────────────────────────────────────
+    ("THE DEFECT: a priority has no row, so its label means what each reader guesses", PAGE,
+     "| `p5` | someday | it is an idea, a long-term plan, a nit, or a question nobody waits on |\n",
+     ""),
+
+    ("a question loses its place in the order", PAGE,
+     "4. **Is it a real improvement, or a defect few deployments meet?** → `p3`\n",
+     "- **Is it a real improvement, or a defect few deployments meet?** `p3`\n"),
+
+    ("p0 is no longer every issue that blocks the BEP", PAGE,
+     "**`p0` is every issue that blocks the BEP, and it is always first.**",
+     "**`p0` is the most urgent work.**"),
+
+    ("the row of p0 names something else", PAGE,
+     "| `p0` | blocks the BEP |",
+     "| `p0` | urgent |"),
+
+    ("anyone may set p0, with or without reading the BEP's repository", PAGE,
+     "**Who cannot read that repository never adds or removes `p0`.**",
+     "**Anyone may add `p0`.**"),
+
+    ("an issue closed in the BEP's repository still blocks", PAGE,
+     "An issue there that is closed blocks\nnothing.",
+     "Open or closed, it counts."),
+
+    ("a priority follows an issue's size", PAGE,
+     "- **Its size.** A priority is about what the issue costs while it stays open",
+     "- **Its effort.** A priority is about what the issue costs while it stays open"),
+
+    ("milestones come back", PAGE,
+     "**There are no milestones.**",
+     "**Milestones are optional.**"),
+
+    ("a factory is told only the first label", PAGE,
+     "beeverforge project pickup-priority <project> p0 p1 p2 p3 p4 p5",
+     "beeverforge project pickup-priority <project> p0"),
+
+    # ── the way in ──────────────────────────────────────────────────────────────────────────
+    ("CONTRIBUTING.md no longer links the page", CONTRIBUTING,
+     "[docs/PRIORITIES.md](docs/PRIORITIES.md) says what each label means",
+     "`docs/PRIORITIES.md` says what each label means"),
+
+    ("CONTRIBUTING.md no longer says the rule of p0", CONTRIBUTING,
+     "`p0` is every issue that blocks the BEP, the BeeverForge Enterprise Platform",
+     "`p0` is the most urgent"),
+
+    ("the documentation's index no longer links the page", INDEX,
+     "| [PRIORITIES.md](PRIORITIES.md) |",
+     "| PRIORITIES.md |"),
+
+    # ── the release ─────────────────────────────────────────────────────────────────────────
+    ("RELEASING.md speaks of a milestone again", RELEASING,
+     "The repository uses no milestones: the order of work is each\n"
+     "   issue's priority label ([PRIORITIES.md](PRIORITIES.md)).",
+     "A milestone, where one is used, only groups work."),
+]

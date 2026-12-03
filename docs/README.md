@@ -28,6 +28,7 @@ page — and a reader had to guess which one was current. There is now exactly o
 | [project.yaml.example](project.yaml.example) | the annotated manifest |
 | the `beeverforge-aws` add-on package | putting this on a cloud: the reference deployment and its walkthrough ship with that package, outside this tree — [STATUS.md](STATUS.md) lists what it carries |
 | [RELEASING.md](RELEASING.md) | how `main` is released as a minor every night and a hotfix as a patch, verified and published: optional candidates, release branches, security releases, and the agent that runs it |
+| [PRIORITIES.md](PRIORITIES.md) | which issue is worked first: the labels `p0` to `p5`, what each one means, the six questions that choose one, and why `p0` is every issue that blocks the BEP |
 | [agents.md](agents.md) | the agent roles the platform runs — what each one can do, what it cannot, and where to change it |
 | [developer-guide.md](developer-guide.md) | why an agent was given an instruction, answered by `beeverforge explain`; where a developer or an AI engineer may change what it is given. Every command on it is run by the suite |
 | [adr/](adr/) | why it is built this way — 59 decision records |
