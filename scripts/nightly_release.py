@@ -186,6 +186,18 @@ def verdict(schedule: str, now: dt.datetime, taken: list[dt.datetime]) -> str:
     return f"due=true\nmissed={gap.isoformat() if gap else ''}\n"
 
 
+def _when(stamp: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def created_at(run_id: int, *, repo: str,
+               run: Callable[[list[str]], str] | None = None) -> dt.datetime:
+    """When GitHub created a run of this repository: a read `_command` tries again when dropped."""
+    run = run or _command
+    listed = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}"]))
+    return _when(listed["created_at"])
+
+
 def _went_past(step: dict) -> bool:
     if step.get("status") == "in_progress":
         return True
@@ -211,7 +223,7 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
                                             f"?filter=all&per_page=100"]))
         if any(_went_past(step) for job in jobs.get("jobs", []) if job.get("name") == PLAN_JOB
                for step in job.get("steps", []) if step.get("name") == PLAN_STEP):
-            found.append(dt.datetime.fromisoformat(other["created_at"].replace("Z", "+00:00")))
+            found.append(_when(other["created_at"]))
     return sorted(found)
 
 
@@ -810,9 +822,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.command in ("due", "go", "ci", "left", "published", "pull-request") and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "due":
-            now = dt.datetime.now(dt.UTC)
-            since = night_of(night_of(now) - dt.timedelta(seconds=1))
-            print(verdict(args.schedule, now, went_past(since, args.run, repo=repo)), end="")
+            # THIS RUN IS PLACED BY WHEN IT WAS CREATED, as `went_past` places every other one: a
+            # run created at 01:17 in Lisbon that waits past 02:00 for a runner is the night
+            # before's, or two runs could each take tonight (review of #907).
+            created = created_at(args.run, repo=repo)
+            since = night_of(night_of(created) - dt.timedelta(seconds=1))
+            print(verdict(args.schedule, created, went_past(since, args.run, repo=repo)), end="")
         elif args.command == "plan":
             listed = subprocess.run(
                 ["git", "tag", "--list", "v*"], check=True, capture_output=True, text=True

@@ -11,7 +11,8 @@ that takes a night names the night before when nothing went past then. The claim
 
   the night      every run releases; none does; the night starts at midnight, or in UTC
   the runs       a run that stopped at `due` is counted, a run going past now is not, this run
-                 counts itself, one attempt only is read, the runs are listed from no time
+                 counts itself, one attempt only is read, the runs are listed from no time or
+                 from tonight only, this run is placed by when it asks (review of #907)
   the gap        a missed night is never named, or every night is
   the schedule   the start of the hour again; two chances a night again
   the workflow   the run's id is not given, the gap is not written, or to another issue; the plan
@@ -64,6 +65,14 @@ MUTATIONS = [
     ("the runs are listed from no time", SCRIPT,
      '                                          f"?per_page=100&created=%3E%3D{since_utc}"]))\n',
      '                                          f"?per_page=100"]))\n'),
+
+    ("the night before is not read: every night is named as missed", SCRIPT,
+     "            since = night_of(night_of(created) - dt.timedelta(seconds=1))\n",
+     "            since = night_of(created)\n"),
+
+    ("this run is placed by when it asks, not by when it was created", SCRIPT,
+     "            created = created_at(args.run, repo=repo)\n",
+     "            created = dt.datetime.now(dt.UTC)\n"),
 
     # ── the gap ─────────────────────────────────────────────────────────────────────────────
     ("a night nothing started is never named", SCRIPT,

@@ -249,6 +249,55 @@ def test_a_run_whose_plan_step_ran_took_its_night_and_one_that_stopped_at_due_di
     assert "repos/o/r/actions/runs/11/jobs?filter=all&per_page=100" in jobs   # every attempt
 
 
+class DueRuns(Runs):
+    """`Runs`, and the run `due` is asked in: `gh api repos/o/r/actions/runs/<id>`."""
+
+    def __init__(self, runs, this: tuple[int, str]):
+        super().__init__(runs)
+        self.this = this
+
+    def __call__(self, command: list[str]) -> str:
+        if command[2] == f"repos/o/r/actions/runs/{self.this[0]}":
+            self.asked.append(command)
+            return json.dumps({"id": self.this[0], "created_at": self.this[1]})
+        return super().__call__(command)
+
+
+def _due(monkeypatch, capsys, runs: DueRuns, now: dt.datetime) -> str:
+    monkeypatch.setattr(NIGHT, "_command", runs)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+
+    class Clock(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+
+    monkeypatch.setattr(NIGHT.dt, "datetime", Clock)
+    assert NIGHT.main(["due", "--schedule", NIGHT.CRONS[0], "--run", str(runs.this[0])]) == 0
+    return capsys.readouterr().out
+
+
+def test_the_due_command_reads_the_runs_since_the_night_before(monkeypatch, capsys):
+    """Review of #907: `main` works out the night before by itself, and nothing held it."""
+    runs = DueRuns({31: ("2027-01-14T02:17:00Z", "completed", "success")},
+                   this=(32, "2027-01-15T02:17:00Z"))
+    out = _due(monkeypatch, capsys, runs, dt.datetime(2027, 1, 15, 2, 17, 30, tzinfo=UTC))
+    assert out == "due=true\nmissed=\n"
+    listing = next(c[2] for c in runs.asked if "/actions/workflows/" in c[2])
+    assert listing.endswith("created=%3E%3D2027-01-14T02:00:00Z"), listing
+
+
+def test_a_run_is_placed_in_its_night_by_when_it_was_created_not_when_it_asks(monkeypatch, capsys):
+    """Review of #907: a run created at 01:17 in Lisbon (winter) is the night before's, even when
+    it waits past 02:00 for a runner, as every other run is counted by when it was created. Here
+    that night was released, so it stops; the 02:17 run then takes tonight."""
+    runs = DueRuns({41: ("2027-01-14T02:17:00Z", "completed", "success")},
+                   this=(42, "2027-01-15T01:17:00Z"))
+    out = _due(monkeypatch, capsys, runs, dt.datetime(2027, 1, 15, 2, 5, tzinfo=UTC))
+    assert out == "due=false\nmissed=\n"
+
+
 def test_a_run_started_again_counts_by_any_of_its_attempts():
     runs = Runs({21: ("2027-01-15T02:17:00Z", "completed", "success")})
     assert NIGHT.went_past(dt.datetime(2027, 1, 14, 2, 0, tzinfo=UTC), 99, repo="o/r", run=runs)
