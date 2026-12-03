@@ -127,8 +127,8 @@ SCOPE = 881
 
 #: A squash merge's subject ends with its pull request's number.
 _PULL = re.compile(r"\(#(\d+)\)$")
-#: The issues a description closes, in this repository: the closing words GitHub reads.
-_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+#(\d+)", re.IGNORECASE)
+#: A closing word GitHub reads in a description, before the issue it closes.
+_CLOSING_WORD = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+"
 #: The release's own pull requests, which the release App opens and merges (`pull_request`).
 _OWN = re.compile(r"^The package declares \S+ \(#\d+\)$")
 
@@ -332,6 +332,15 @@ def merges(commits: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
             if not (author.endswith("[bot]") and _OWN.match(subject))]
 
 
+def closed_by(body: str, repo: str) -> list[int]:
+    """The issues of `repo` a description closes, in the three ways GitHub reads one: `#12`,
+    `owner/repo#12` and the issue's URL. Another repository's issue is not this release's."""
+    named = re.escape(repo)
+    closing = re.compile(rf"{_CLOSING_WORD}(?:#|{named}#|https://github\.com/{named}/issues/)"
+                         rf"(\d+)\b", re.IGNORECASE)
+    return sorted({int(issue) for issue in closing.findall(body or "")})
+
+
 def merged_since(previous: str, ref: str, *, repo: str,
                  run: Callable[[list[str]], str] | None = None) -> dict:
     """What a release's notes list under "Merged since" (#909): every pull request merged since
@@ -347,7 +356,7 @@ def merged_since(previous: str, ref: str, *, repo: str,
             continue
         number = int(found.group(1))
         pull = json.loads(run(["gh", "api", f"repos/{repo}/pulls/{number}"]))
-        issues = sorted({int(issue) for issue in _CLOSES.findall(pull.get("body") or "")})
+        issues = closed_by(pull.get("body") or "", repo)
         pulls.append({"number": number, "title": pull["title"], "issues": issues})
     return {"since": previous, "pulls": pulls}
 
@@ -733,15 +742,15 @@ def pull_request(
                     "--date", today]
         last = last_final(run(["git", "tag", "--list", "v*"]).split())
         listing = None
-        if last is not None:
-            # EVERY MERGE SINCE THE LAST RELEASE, READ HERE AND HANDED OVER IN A FILE (#909):
-            # `release_notes.py` stays offline.
-            handle, listing = tempfile.mkstemp(prefix="merged-", suffix=".json")
-            with os.fdopen(handle, "w", encoding="utf-8") as written:
-                json.dump(merged_since("v{}.{}.{}".format(*last), "origin/main", repo=repo,
-                                       run=run), written)
-            assemble += ["--merged", listing]
         try:
+            if last is not None:
+                # EVERY MERGE SINCE THE LAST RELEASE, READ HERE AND HANDED OVER IN A FILE (#909):
+                # `release_notes.py` stays offline.
+                handle, listing = tempfile.mkstemp(prefix="merged-", suffix=".json")
+                with os.fdopen(handle, "w", encoding="utf-8") as written:
+                    json.dump(merged_since("v{}.{}.{}".format(*last), "origin/main", repo=repo,
+                                           run=run), written)
+                assemble += ["--merged", listing]
             notes = run(assemble)
         finally:
             if listing:

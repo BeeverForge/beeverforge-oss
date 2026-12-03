@@ -54,13 +54,29 @@ MUTATIONS = [
      '    printed = run(["git", "log", "--first-parent", "--format=%H%x09%an%x09%s",\n'),
 
     ("the issues a pull request closes are not read", SCRIPT,
-     '        issues = sorted({int(issue) for issue in _CLOSES.findall(pull.get("body") or "")})\n',
+     '        issues = closed_by(pull.get("body") or "", repo)\n',
      "        issues = []\n"),
 
     ("a mention with no closing word is read as one", SCRIPT,
-     '_CLOSES = re.compile(r"\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)'
-     '\\b:?\\s+#(\\d+)", re.IGNORECASE)\n',
-     '_CLOSES = re.compile(r"#(\\d+)")\n'),
+     '_CLOSING_WORD = r"\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\\b:?\\s+"\n',
+     '_CLOSING_WORD = r""\n'),
+
+    ("an issue closed by its URL is not read", SCRIPT,
+     '    closing = re.compile(rf"{_CLOSING_WORD}(?:#|{named}#|https://github\\.com/{named}/issues/)"\n',
+     '    closing = re.compile(rf"{_CLOSING_WORD}(?:#|{named}#)"\n'),
+
+    ("another repository's issue is read as this one's", SCRIPT,
+     '    closing = re.compile(rf"{_CLOSING_WORD}(?:#|{named}#|https://github\\.com/{named}/issues/)"\n',
+     '    closing = re.compile(rf"{_CLOSING_WORD}(?:#|[\\w.-]+/[\\w.-]+#|https://github\\.com/[^/]+/[^/]+/issues/)"\n'),
+
+    ("a name in a title notifies its person", NOTES,
+     '    return title.replace("@", "@\\u200b")\n',
+     "    return title\n",
+     NOTES_TEST),
+
+    ("the list's file is left behind when reading what merged stops", SCRIPT,
+     "            if listing:\n                os.unlink(listing)\n",
+     "            pass\n"),
 
     ("a commit no pull request merged is dropped", SCRIPT,
      '            pulls.append({"sha": sha[:7], "title": subject})\n            continue\n',

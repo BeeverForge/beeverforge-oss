@@ -305,15 +305,21 @@ def read_merged(path: Path) -> tuple[dict | None, str]:
     return listed, ""
 
 
+def _quiet(title: str) -> str:
+    """A title as the list writes it: an `@name` in it would notify that person from the release
+    page, so a zero-width space follows every `@` (review of #910)."""
+    return title.replace("@", "@\u200b")
+
+
 def _merged_item(pull: dict) -> str:
     if "number" not in pull:
-        return f"- `{pull['sha']}` {pull['title']}"
+        return f"- `{pull['sha']}` {_quiet(pull['title'])}"
     issues = pull.get("issues") or []
     named = ", ".join(f"#{issue}" for issue in issues)
     # NO CLOSING WORD: these lines are in the version pull request's description, where "closes
     # #12" would act on an issue the release only tells about.
     tail = f", issue {named}" if len(issues) == 1 else f", issues {named}" if issues else ""
-    return f"- #{pull['number']} {pull['title']}{tail}"
+    return f"- #{pull['number']} {_quiet(pull['title'])}{tail}"
 
 
 def render_merged(listed: dict) -> str:

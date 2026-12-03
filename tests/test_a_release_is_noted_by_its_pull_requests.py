@@ -320,6 +320,17 @@ def test_the_notes_end_with_every_pull_request_merged_since_the_last_release(tre
     assert done.stdout == _run(tree, "page", "v0.7.0").stdout, "the page carries the list too"
 
 
+def test_a_name_in_a_title_notifies_nobody_from_the_release_page(tree):
+    """Review of #910: an `@name` in a title would notify that person from the release page."""
+    listed = {"since": "v0.6.0", "pulls": [
+        {"number": 9556, "title": "Thanks to @someone for the report", "issues": []},
+        {"sha": "89abcde", "title": "Reverted for @someone-else"}]}
+    done = _run(tree, "assemble", "0.7.0", "--merged", _merged(tree, listed))
+    assert done.returncode == 0, done.stderr
+    assert "@someone" not in done.stdout and "@\u200bsomeone for" in done.stdout
+    assert "@\u200bsomeone-else" in done.stdout
+
+
 def test_a_release_with_no_fragment_is_noted_by_what_merged(tree):
     done = _run(tree, "assemble", "0.7.0", "--date", "2026-10-21", "--merged",
                 _merged(tree, MERGED))

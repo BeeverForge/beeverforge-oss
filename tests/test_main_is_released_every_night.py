@@ -399,6 +399,34 @@ def test_the_list_names_every_pull_request_merged_and_the_issues_it_closes():
     assert ["gh", "api", "repos/o/r/pulls/70896"] not in pulls.asked     # the release's own
 
 
+def test_an_issue_closed_by_its_url_or_its_full_name_is_listed_and_another_repository_s_is_not():
+    """Review of #910: GitHub reads `#12`, `owner/repo#12` and the issue's URL after a closing
+    word; the list reads the three, for this repository only."""
+    body = ("Closes https://github.com/O/R/issues/70810, fixes o/r#70811 and resolves #70812. "
+            "Closes other/repo#5, closes https://github.com/other/repo/issues/6, part of #70813.")
+    assert NIGHT.closed_by(body, "o/r") == [70810, 70811, 70812]
+
+
+def test_the_list_s_file_is_removed_when_reading_what_merged_stops(forge):
+    """Review of #910: a read that stops the release leaves no file of the list behind."""
+    made = []
+    real = NIGHT.tempfile.mkstemp
+
+    def tracked(**named):
+        handle, path = real(**named)
+        made.append(path)
+        return handle, path
+
+    forge.log = _log(MERGED[:1])                      # #70895, which the fake does not know
+    NIGHT.tempfile.mkstemp, saved = tracked, NIGHT.tempfile.mkstemp
+    try:
+        with pytest.raises(AssertionError, match="a call this fake does not know"):
+            forge.open(author="release-bot")
+    finally:
+        NIGHT.tempfile.mkstemp = saved
+    assert made and not any(Path(path).exists() for path in made)
+
+
 
 
 def test_the_night_waits_while_a_candidate_is_tried():
