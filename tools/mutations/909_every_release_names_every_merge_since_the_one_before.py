@@ -96,9 +96,10 @@ MUTATIONS = [
      "        paths.append(str(FRAGMENTS))\n"),
 
     # ── the notes ───────────────────────────────────────────────────────────────────────────
+    # Re-pinned 2026-12-03 (#912): the issues' section is written beside it.
     ("the list is not written", NOTES,
-     '        notes += "\\n" + render_merged(listed)\n',
-     '        notes += ""\n',
+     '        notes += "\\n" + render_issues(listed) + "\\n" + render_merged(listed)\n',
+     '        notes += "\\n" + render_issues(listed)\n',
      NOTES_TEST),
 
     ("the list closes the issues it names", NOTES,

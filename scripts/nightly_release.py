@@ -341,14 +341,32 @@ def closed_by(body: str, repo: str) -> list[int]:
     return sorted({int(issue) for issue in closing.findall(body or "")})
 
 
+def issue_title(number: int, *, repo: str, run: Callable[[list[str]], str]) -> str:
+    """An issue's own title, on one line. One GitHub no longer answers for (deleted, or moved to
+    another repository) is listed by its number alone: the release goes on (#912)."""
+    try:
+        return " ".join(json.loads(run(["gh", "api", f"repos/{repo}/issues/{number}"]))["title"]
+                        .split())
+    except (Stop, KeyError, TypeError, ValueError) as exc:
+        print(f"issue #{number}: its title could not be read, so the notes list it by its "
+              f"number: {exc}", file=sys.stderr)
+        return ""
+
+
 def merged_since(previous: str, ref: str, *, repo: str,
                  run: Callable[[list[str]], str] | None = None) -> dict:
-    """What a release's notes list under "Merged since" (#909): every pull request merged since
-    `previous`, oldest first, by number, title and the issues its description closes, and a
-    commit no pull request merged by its short sha. Each pull request is one read `_command`
-    tries again when the network drops it."""
+    """What a release's notes list under "Issues closed since" (#912) and "Merged since" (#909).
+
+    `pulls`: every pull request merged since `previous`, oldest first, by number, title and the
+    issues its description closes, and a commit no pull request merged by its short sha.
+    `issues`: every issue those pull requests close, by its own title, in the order delivered,
+    once, with every pull request that closed it.
+
+    Each pull request and each issue is one read `_command` tries again when the network drops
+    it."""
     run = run or _command
     pulls: list[dict] = []
+    closed: dict[int, list[int]] = {}
     for sha, _author, subject in merges(merged_commits(previous, ref, run=run)):
         found = _PULL.search(subject)
         if not found:
@@ -358,7 +376,11 @@ def merged_since(previous: str, ref: str, *, repo: str,
         pull = json.loads(run(["gh", "api", f"repos/{repo}/pulls/{number}"]))
         issues = closed_by(pull.get("body") or "", repo)
         pulls.append({"number": number, "title": pull["title"], "issues": issues})
-    return {"since": previous, "pulls": pulls}
+        for issue in issues:
+            closed.setdefault(issue, []).append(number)
+    return {"since": previous, "pulls": pulls,
+            "issues": [{"number": issue, "title": issue_title(issue, repo=repo, run=run),
+                        "pulls": by} for issue, by in closed.items()]}
 
 
 def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
