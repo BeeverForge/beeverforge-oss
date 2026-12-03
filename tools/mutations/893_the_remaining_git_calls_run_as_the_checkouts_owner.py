@@ -8,8 +8,10 @@ The claims, each with its rows:
 
   1. each call site's clone and push is served by the repository's owner (`gitowner.serving`, or
      `upload_pack` where the call is its own);
-  2. a repository git refuses is said, cause and remedy, where each call site says its failures,
-     and a refusal is kept whole where a failure is cut for a person;
+  2. a repository git refuses is said, cause and remedy, where each call site says its failures:
+     in the sentence a person reads, read alone, and in the log only where a call answers no
+     sentence (a map's publication). A refusal is kept whole where a failure is cut for a person,
+     and a git call that never raises does not raise one;
   3. a history clone of a person's repository is not a partial one, whose blobs root would fetch;
   4. the HEAD probe of a repository with no commits yet runs as its owner (measured as root);
   5. `serving` leaves alone what is not its to change;
@@ -17,6 +19,8 @@ The claims, each with its rows:
 """
 
 TEST = NEW = "tests/test_the_remaining_git_calls_run_as_the_checkouts_owner.py"
+SEED = ("tests/test_a_refused_push_of_the_seed_is_said.py::"
+        "test_a_refused_push_of_the_seed_is_said_in_the_step_a_person_reads")
 ROOT = "tests/test_git_run_as_root_leaves_the_repository_to_its_owner.py"
 GITOWNER = "beeverforge/gitowner.py"
 
@@ -41,7 +45,8 @@ MUTATIONS = [
      '            p = subprocess.run(["git", *ident, *served], cwd=cwd, capture_output=True, '
      "text=True,\n",
      f"{NEW}::test_each_call_is_served_by_the_owner"),
-    ("the manifest proposal's and the context onboarding's clones and pushes name no served side",
+    ("the manifest proposal's, the context onboarding's and the reachability probe's clones, "
+     "pushes and ls-remotes name no served side",
      "beeverforge/onboarding/propose_manifest.py",
      "        with gitowner.serving(args) as served:\n",
      "        with gitowner.serving([]) as served:\n            served = args\n",
@@ -126,6 +131,50 @@ MUTATIONS = [
      '        raise RuntimeError(f"clone failed: {redact(str(exc))}") from exc\n',
      '        raise RuntimeError("clone failed") from exc\n',
      _said("boxed_job")),
+    ("a refused call of the map's publication raises out of a git that never raises",
+     "beeverforge/knowledge/pipeline.py",
+     "            )\n    except gitowner.Refused as exc:\n        return 128, _redact(str(exc))\n",
+     "            )\n",
+     _said("pipeline")),
+    ("a refused push of the seed says nothing of why", "beeverforge/product/onboard.py",
+     '                raise ValueError(f"the context repository {docs} could not be written: "\n'
+     '                                 f"{exc}") from exc\n',
+     '                raise ValueError(f"the context repository {docs} could not be written") '
+     "from exc\n",
+     SEED),
+    ("a refused push of the seed escapes as a bare refusal, never named as the seed's write",
+     "beeverforge/product/onboard.py",
+     "            except gitowner.Refused as exc:\n"
+     '                raise ValueError(f"the context repository {docs} could not be written: "\n',
+     "            except gitowner.Refused:\n"
+     "                raise\n"
+     "            if False:\n"
+     '                raise ValueError(f"the context repository {docs} could not be written: "\n',
+     SEED),
+    ("a refused confirmation of a capability tells the person nothing of why",
+     "beeverforge/product/capabilities.py",
+     "        if isinstance(out, _Refused):\n"
+     '            said = f"{said} ({why})"\n',
+     "",
+     _said("capabilities")),
+    ("a capability's refusal is cut for the person like any other failure",
+     "beeverforge/product/capabilities.py",
+     "        why = _tail(out)\n",
+     "        why = out[-200:]\n",
+     _said("capabilities")),
+    ("an import's refused clone is cut for the person", "beeverforge/product/importing.py",
+     'detail=f"could not clone {docs_repo}: {_tail(out)}")',
+     'detail=f"could not clone {docs_repo}: {out[-200:]}")',
+     _said("importing")),
+    ("the context onboarding's refused clone is cut for the person",
+     "beeverforge/onboarding/onboard.py",
+     'out.detail = f"could not clone {docs_repo}: {tail(log_out)}"',
+     'out.detail = f"could not clone {docs_repo}: {log_out[-200:]}"',
+     _said("onboarding")),
+    ("the reachability probe's refusal is cut for the person", "beeverforge/product/onboard.py",
+     'return False, f"{label} cannot read it — {tail(out, 240).strip()}"',
+     'return False, f"{label} cannot read it — {scrub(out).strip()[-240:]}"',
+     _said("reachability")),
     ("a refused clone of the context to publish is not logged", "beeverforge/knowledge/pipeline.py",
      '        _log.warning("knowledge: the context repository could not be cloned to publish '
      '(%s)",\n'
