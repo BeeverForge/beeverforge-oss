@@ -44,8 +44,10 @@ MUTATIONS = [
 
     # ── the runs ────────────────────────────────────────────────────────────────────────────
     ("a run that stopped at `due` took its night", SCRIPT,
-     '    return step.get("status") == "completed" and step.get("conclusion") not in (None, "skipped")\n',
-     '    return step.get("status") == "completed" and step.get("conclusion") not in (None,)\n'),
+     '    return step.get("status") == "completed"'
+     ' and step.get("conclusion") not in (None, "skipped")\n',
+     '    return step.get("status") == "completed"'
+     ' and step.get("conclusion") not in (None,)\n'),
 
     ("a run going past `due` right now is not counted", SCRIPT,
      '    if step.get("status") == "in_progress":\n        return True\n',
@@ -101,8 +103,10 @@ MUTATIONS = [
      "        if: false\n"),
 
     ("a missed night is written in an issue nobody watches", WORKFLOW,
-     "          MISSED: ${{ steps.due.outputs.missed }}\n          TITLE: The nightly release did not start\n",
-     "          MISSED: ${{ steps.due.outputs.missed }}\n          TITLE: A missed night\n"),
+     "          MISSED: ${{ steps.due.outputs.missed }}\n"
+     "          TITLE: The nightly release did not start\n",
+     "          MISSED: ${{ steps.due.outputs.missed }}\n"
+     "          TITLE: A missed night\n"),
 
     ("the plan step `due` looks for is renamed", WORKFLOW,
      "        name: is there a release, and which\n",
@@ -110,8 +114,9 @@ MUTATIONS = [
 
     # ── the docs ────────────────────────────────────────────────────────────────────────────
     ("RELEASING.md no longer says a dropped run does not lose the night", RELEASING,
-     "however late, and every later run of that night stops there: it counts the runs of the workflow\n"
-     "that went past it, not the clock's hour. A run GitHub dropped does not lose the night. The run\n",
-     "however late, and every later run of that night stops there: it counts the runs of the workflow\n"
-     "that went past it, not the clock's hour. The run\n"),
+     "however late, and every later run of that night stops there: it counts the runs of the"
+     " workflow\nthat went past it, not the clock's hour. A run GitHub dropped does not lose the"
+     " night. The run\n",
+     "however late, and every later run of that night stops there: it counts the runs of the"
+     " workflow\nthat went past it, not the clock's hour. The run\n"),
 ]

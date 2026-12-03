@@ -780,7 +780,8 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     asking = commands.add_parser("due", help="does this scheduled run take tonight's release")
     asking.add_argument("--schedule", required=True, help="the cron line that started the run")
-    asking.add_argument("--run", required=True, type=int, help="this run's id, which is not counted")
+    asking.add_argument("--run", required=True, type=int,
+                        help="this run's id, which `due` does not count")
     planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
     planning.add_argument("--kind", required=True, choices=("minor", "patch"))
     going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
