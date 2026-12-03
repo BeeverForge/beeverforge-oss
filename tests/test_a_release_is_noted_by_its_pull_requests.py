@@ -286,6 +286,74 @@ def test_the_assembly_writes_the_version_on_top_and_removes_what_it_used(tree):
     assert done.stdout.startswith("### Highlights"), done.stdout
 
 
+def _merged(tree: Path, listed: dict) -> str:
+    path = tree / "merged.json"
+    path.write_text(json.dumps(listed))
+    return str(path)
+
+
+MERGED = {"since": "v0.6.0", "pulls": [
+    {"number": 9550, "title": "A release run tries again what the network drops (#9549)",
+     "issues": [9549]},
+    {"number": 9552, "title": "Two issues at once", "issues": [9551, 9553]},
+    {"number": 9554, "title": "No issue", "issues": []},
+    {"sha": "1234567", "title": "A commit pushed with no pull request"},
+]}
+
+
+def test_the_notes_end_with_every_pull_request_merged_since_the_last_release(tree):
+    """#909: a release names everything that went into `main` since the release before it, so
+    the maintainers can follow it every day, pull requests labelled `no-release-note` too."""
+    _fragment(tree, "9540.fix.md", "A defect that no longer happens.")
+    done = _run(tree, "assemble", "0.7.0", "--date", "2026-10-21", "--merged",
+                _merged(tree, MERGED))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.index("### Fixes") < done.stdout.index("### Merged since v0.6.0")
+    assert done.stdout.endswith(
+        "### Merged since v0.6.0\n\n"
+        "- #9550 A release run tries again what the network drops (#9549), issue #9549\n"
+        "- #9552 Two issues at once, issues #9551, #9553\n"
+        "- #9554 No issue\n"
+        "- `1234567` A commit pushed with no pull request\n")
+    # no closing word: the version pull request's description carries these lines
+    assert not re.search(r"\b(close[sd]?|fix(e[sd])?|resolve[sd]?)\s+#", done.stdout, re.I)
+    assert done.stdout == _run(tree, "page", "v0.7.0").stdout, "the page carries the list too"
+
+
+def test_a_release_with_no_fragment_is_noted_by_what_merged(tree):
+    done = _run(tree, "assemble", "0.7.0", "--date", "2026-10-21", "--merged",
+                _merged(tree, MERGED))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith(NOTES.NO_FRAGMENT), done.stdout
+    assert "### Merged since v0.6.0" in done.stdout
+    assert "## 0.7.0 (2026-10-21)" in (tree / "CHANGELOG.md").read_text()
+
+
+def test_a_release_with_no_fragment_and_nothing_merged_is_refused(tree):
+    done = _run(tree, "assemble", "0.7.0", "--merged", _merged(tree, {"since": "v0.6.0",
+                                                                      "pulls": []}))
+    assert done.returncode == 1 and "no fragment" in done.stderr
+    assert (tree / "CHANGELOG.md").read_text() == PREAMBLE
+
+
+@pytest.mark.parametrize("listed", [
+    "not json", {"pulls": []}, {"since": "0.6.0", "pulls": []}, {"since": "v0.6.0"},
+    {"since": "v0.6.0", "pulls": [{"number": "9550", "title": "x", "issues": []}]},
+    {"since": "v0.6.0", "pulls": [{"number": 9550, "title": "x\ny", "issues": []}]},
+    {"since": "v0.6.0", "pulls": [{"number": 9550, "title": "x", "issues": ["#1"]}]},
+    {"since": "v0.6.0", "pulls": [{"title": "neither a number nor a sha"}]},
+], ids=["not json", "no since", "since not a tag", "no pulls", "number not a number",
+        "title of two lines", "issue not a number", "neither"])
+def test_a_list_the_assembly_cannot_read_is_refused_and_nothing_is_written(tree, listed):
+    _fragment(tree, "9540.fix.md", "A line.")
+    path = tree / "merged.json"
+    path.write_text(listed if isinstance(listed, str) else json.dumps(listed))
+    done = _run(tree, "assemble", "0.7.0", "--merged", str(path))
+    assert done.returncode == 1 and "merged.json" in done.stderr, done.stderr
+    assert (tree / "CHANGELOG.md").read_text() == PREAMBLE
+    assert (tree / "changes" / "9540.fix.md").exists()
+
+
 def test_the_notes_read_in_the_order_a_reader_looks(tree):
     for number, name in enumerate(reversed(TYPES), start=100):
         _fragment(tree, f"{number}.{name}.md", f"A {name} line.")

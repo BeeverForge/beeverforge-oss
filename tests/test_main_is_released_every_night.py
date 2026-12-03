@@ -322,7 +322,83 @@ def test_a_night_with_fragments_releases_the_next_minor():
 def test_a_night_without_a_fragment_releases_nothing_and_says_so():
     found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, [])
     assert not found.release and found.version == ""
-    assert "holds no fragment" in found.reason
+    assert "holds no fragment" in found.reason and "nothing merged" in found.reason
+
+
+#: What `git log --first-parent` prints between two releases: sha, author, subject.
+MERGED = [
+    ("a" * 40, "Roberto", "A release run tries again what the network drops (#70894) (#70895)"),
+    ("b" * 40, "Roberto", "A night GitHub drops a run of is released all the same (#70907)"),
+    ("c" * 40, "Roberto", "A typo in the runbook, pushed with no pull request"),
+]
+#: The release's own pull requests, which a night does not release by themselves.
+OWN = [("d" * 40, "beeverforge-release[bot]", "The package declares 0.3.0.dev0 (#70896)")]
+
+
+def test_a_night_releases_what_merged_without_a_fragment_too():
+    """#909: the maintainers follow every day what went into `main`. A night that merged only
+    pull requests labelled `no-release-note` releases them, and its notes list them."""
+    found = NIGHT.plan("minor", "0.3.0.dev0", TAGS, [], MERGED)
+    assert (found.release, found.version, found.previous) == (True, "0.3.0", "v0.2.0")
+    assert "3 merges" in found.reason
+
+
+def test_the_release_s_own_pull_requests_do_not_make_a_night_release():
+    assert NIGHT.merges(OWN) == []
+    assert not NIGHT.plan("minor", "0.3.0.dev0", TAGS, [], NIGHT.merges(OWN)).release
+    # a person's pull request with the same title is not the release's own
+    person = [("e" * 40, "Roberto", "The package declares 0.3.0.dev0 (#70897)")]
+    assert NIGHT.merges(person) == person
+
+
+def test_a_hotfix_still_needs_a_fix_fragment_whatever_merged():
+    with pytest.raises(NIGHT.Stop, match="no fix to release"):
+        NIGHT.plan("patch", "0.3.0.dev0", TAGS, [], MERGED)
+
+
+def _log(entries) -> str:
+    return "".join(f"{sha}\t{author}\t{subject}\n" for sha, author, subject in entries)
+
+
+class Pulls:
+    """`git log` and `gh api repos/o/r/pulls/<n>` as the list of what merged reads them."""
+
+    def __init__(self, entries, pulls: dict[int, dict]):
+        self.entries, self.pulls, self.asked = entries, pulls, []
+
+    def __call__(self, command: list[str]) -> str:
+        self.asked.append(command)
+        if command[:2] == ["git", "log"]:
+            return _log(self.entries)
+        number = int(command[2].rsplit("/", 1)[1])
+        return json.dumps(self.pulls[number])
+
+
+def test_the_list_names_every_pull_request_merged_and_the_issues_it_closes():
+    pulls = Pulls([*OWN, *MERGED], {
+        70895: {"title": "A release run tries again what the network drops (#70894)",
+                "body": "Closes #70894.\n\nIt also fixes #70800, and resolves: #70801. Part of #70700. "
+                        "Closes other/repo#5."},
+        70907: {"title": "A night GitHub drops a run of is released all the same (#70906)",
+                "body": "Closes #70906."},
+    })
+    listed = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
+    assert listed == {"since": "v0.3.0", "pulls": [
+        {"number": 70895, "title": "A release run tries again what the network drops (#70894)",
+         "issues": [70800, 70801, 70894]},
+        {"number": 70907, "title": "A night GitHub drops a run of is released all the same (#70906)",
+         "issues": [70906]},
+        {"sha": "ccccccc", "title": "A typo in the runbook, pushed with no pull request"},
+    ]}
+    log = pulls.asked[0]
+    assert log[:3] == ["git", "log", "--first-parent"] and "--reverse" in log
+    assert log[-1] == "v0.3.0..origin/main"
+    # every read of a pull request is one `_command` tries again when the network drops it
+    for asked in pulls.asked[1:]:
+        assert asked[:2] == ["gh", "api"] and len(asked) == 3 and NIGHT._again(asked)
+    assert ["gh", "api", "repos/o/r/pulls/70896"] not in pulls.asked     # the release's own
+
+
 
 
 def test_the_night_waits_while_a_candidate_is_tried():
@@ -420,9 +496,10 @@ def test_declaring_stops_when_a_file_has_no_version_line(tmp_path):
 
 
 FAKE_GIT = """#!/bin/sh
-# git, as far as `plan` and `versions` ask it: the tags of the repository.
-[ "$1 $2" = "tag --list" ] || exit 64
-printf '%s\\n' $FAKE_TAGS
+# git, as far as `plan` and `versions` ask it: the tags of the repository, and what merged.
+if [ "$1 $2" = "tag --list" ]; then printf '%s\\n' $FAKE_TAGS; exit 0; fi
+if [ "$1 $2" = "log --first-parent" ]; then printf '%s' "$FAKE_LOG"; exit 0; fi
+exit 64
 """
 
 
@@ -437,13 +514,13 @@ def _a_checkout(root: Path, fragments: list[str]) -> Path:
 
 
 def _script(root: Path, *arguments: str, outputs: Path | None = None,
-            tags: str = "v0.1.0 v0.2.0-rc.3 v0.2.0"):
+            tags: str = "v0.1.0 v0.2.0-rc.3 v0.2.0", log: str = ""):
     fakes = root / ".fakes"
     fakes.mkdir(exist_ok=True)
     (fakes / "git").write_text(FAKE_GIT)
     (fakes / "git").chmod(0o755)
     env = {key: value for key, value in os.environ.items() if not key.startswith("GITHUB_")}
-    env.update(PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}", FAKE_TAGS=tags)
+    env.update(PATH=f"{fakes}{os.pathsep}{os.environ['PATH']}", FAKE_TAGS=tags, FAKE_LOG=log)
     if outputs is not None:
         env["GITHUB_OUTPUT"] = str(outputs)
     return subprocess.run([sys.executable, str(SCRIPT), *arguments], cwd=root, env=env,
@@ -460,9 +537,16 @@ def test_the_plan_command_reads_the_repository_and_prints_the_workflow_s_outputs
         "0.3.0", "v0.3.0", "v0.2.0")
     assert "2 fragments" in printed["reason"]          # the dot file is not a fragment
 
-    nothing = _script(_a_checkout(tmp_path / "quiet", []), "plan", "--kind", "minor")
+    nothing = _script(_a_checkout(tmp_path / "quiet", []), "plan", "--kind", "minor",
+                      log=_log(OWN))
     assert nothing.returncode == 0
     assert "release=false" in nothing.stdout.splitlines()
+
+    # #909: what merged without a fragment is released too, read from `git log` since the tag
+    merged = _script(_a_checkout(tmp_path / "merged", []), "plan", "--kind", "minor",
+                     log=_log([*OWN, *MERGED]))
+    assert merged.returncode == 0, merged.stderr
+    assert "release=true" in merged.stdout.splitlines() and "3 merges" in merged.stdout
 
     # a rehearsal that is not a release asks only for the two names
     named = _script(root, "versions", tags="v0.2.0 v0.10.0 v0.11.0-rc.1")
@@ -814,15 +898,26 @@ class Forge:
     def add(self, *checks: dict) -> None:
         self.runs.extend(checks)
 
+    tags = "v0.1.0\nv0.2.0\n"
+    log = ""
+    merged_pulls: dict = {}
+    handed = None
+
     def __call__(self, command: list[str]) -> str:
         self.calls.append(command)
         if command[0] == "git":
             if command[1] == "rev-parse":
                 return (self.base if command[2] == "origin/main" else self.head) + "\n"
+            if command[1:3] == ["tag", "--list"]:
+                return self.tags
+            if command[1:3] == ["log", "--first-parent"]:
+                return self.log
             return ""
         if command[0] == sys.executable and "assemble" in command:
             for fragment in (self.root / "changes").glob("*.md"):
                 fragment.unlink()
+            if "--merged" in command:
+                self.handed = json.loads(Path(command[command.index("--merged") + 1]).read_text())
             return self.notes
         if command[0] == sys.executable:
             return ""
@@ -836,6 +931,8 @@ class Forge:
         repo = f"repos/{self.REPO}"
         if path.startswith("/users/"):
             return json.dumps({"id": 4242})
+        if path.startswith(f"{repo}/pulls/") and path.rsplit("/", 1)[1] in map(str, self.merged_pulls):
+            return json.dumps(self.merged_pulls[int(path.rsplit("/", 1)[1])])
         if path.startswith(f"{repo}/pulls?"):
             return json.dumps(self.open_pulls)
         if path == f"{repo}/pulls":
@@ -904,8 +1001,12 @@ def test_the_version_pull_request_is_built_opened_and_merged(forge):
     # the version line, the API's description, the notes: in one commit, the App's
     assert NIGHT.declared_in((forge.root / "pyproject.toml").read_text()) == "0.3.0"
     assert [sys.executable, "-m", "beeverforge.api.openapi"] in forge.calls
-    assert [sys.executable, "scripts/release_notes.py", "assemble", "0.3.0",
-            "--date", "2026-12-02"] in forge.calls
+    assembled = next(c for c in forge.calls if c[:3] == [sys.executable, "scripts/release_notes.py",
+                                                          "assemble"])
+    assert assembled[3:7] == ["0.3.0", "--date", "2026-12-02", "--merged"]
+    assert forge.handed == {"since": "v0.2.0", "pulls": []}     # #909: what merged, from the tag
+    assert ["git", "log", "--first-parent", "--reverse", "--format=%H%x09%an%x09%s",
+            "v0.2.0..origin/main"] in forge.calls
     added = forge.said("git", "add")[0]
     assert added[:4] == ["git", "add", "-A", "--"]
     assert set(added[4:]) == {"pyproject.toml", "beeverforge/__init__.py",
@@ -928,6 +1029,27 @@ def test_the_version_pull_request_is_built_opened_and_merged(forge):
     assert forge.merged == {"merge_method": "squash", "sha": "head111",
                             "commit_title": "The package declares 0.3.0 (#900)"}
     assert forge.reran == []
+
+
+def test_the_version_pull_request_hands_the_assembly_every_merge_since_the_last_release(forge):
+    """#909: the notes end with every pull request merged since the last release."""
+    forge.log = _log([*OWN, *MERGED])
+    forge.merged_pulls = {70895: {"title": "Retried", "body": "Closes #70894."},
+                          70907: {"title": "Not one cron", "body": "Fixes #70906."}}
+    assert forge.open(author="release-bot") == "merged222"
+    assert [p.get("number", p.get("sha")) for p in forge.handed["pulls"]] == [70895, 70907, "ccccccc"]
+    assert forge.handed["pulls"][0]["issues"] == [70894]
+
+
+def test_a_release_with_no_fragment_adds_no_fragment_directory(forge):
+    """`changes/` is not in the tree when it holds nothing, and `git add -- changes` would fail."""
+    for fragment in (forge.root / "changes").iterdir():
+        fragment.unlink()
+    (forge.root / "changes").rmdir()
+    forge.log = _log(MERGED[2:])
+    assert forge.open(author="release-bot") == "merged222"
+    added = forge.said("git", "add")[0]
+    assert "changes" not in added and "CHANGELOG.md" in added
 
 
 def test_the_description_names_its_scope_and_closes_nothing_else():
@@ -1878,6 +2000,10 @@ def test_releasing_says_the_night_runs_by_itself_and_how():
                  "#906"):
         assert said in night, said
     assert "01:00 and at 02:00 UTC" not in night
+    # #909: what a night releases, and what its notes end with
+    assert '**"Merged since vX.Y.Z" ends every release\'s notes** (#909)' in page
+    assert "--merged" in page
+    assert "A night when `changes/` holds no fragment releases nothing" not in page
 
 
 def test_the_agent_no_longer_makes_the_nightly_release_by_hand():
