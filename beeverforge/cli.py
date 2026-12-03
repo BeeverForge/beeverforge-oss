@@ -1645,17 +1645,14 @@ app.add_typer(knowledge_app, name="knowledge")
 def _git_head(repo: Path) -> str:
     """The repo's HEAD commit, stamped into the bundle's source links. Best-effort: a
     non-git checkout (or missing git) yields '' — the bundle still builds, just without a
-    commit to pin (checksums still detect drift)."""
-    import subprocess
+    commit to pin (checksums still detect drift). Read as the checkout's owner, and a repository
+    git would not read is said with the remedy, never an empty commit in silence (#733)."""
+    from beeverforge import gitowner
 
-    try:
-        out = subprocess.run(
-            ["git", "-C", str(repo), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=10, check=False,
-        )
-        return out.stdout.strip() if out.returncode == 0 else ""
-    except (OSError, subprocess.SubprocessError):
-        return ""
+    head, unread = gitowner.read_as_owner(repo, ["rev-parse", "HEAD"], timeout=10)
+    if unread:
+        log.warning("the bundle's source links of %s pin no commit — %s", repo, unread)
+    return head.strip()
 
 
 @knowledge_app.command("check-concepts")

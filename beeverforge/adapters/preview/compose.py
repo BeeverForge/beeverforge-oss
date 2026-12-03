@@ -50,6 +50,7 @@ receives is visible to the test that watches that one door.
 
 from __future__ import annotations
 
+import contextlib
 import http.server
 import json
 import logging
@@ -62,7 +63,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple
@@ -70,7 +71,7 @@ from typing import NamedTuple
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from beeverforge import gitcredential, gitpin, namespace, preview
+from beeverforge import gitcredential, gitowner, gitpin, namespace, preview
 from beeverforge.adapters.preview.base import PREFIX, refusals
 from beeverforge.preview.assemble import shape_edits, url_var
 from beeverforge.preview.plan import (
@@ -513,14 +514,43 @@ def _git(*args: str, timeout: float = 600) -> Ran:
 
 def _default_branch(source: str) -> str:
     """The branch a repository's base is, when nobody named one: its remote's HEAD, else `main` or
-    `master` when it has one — never whatever a person happens to have checked out."""
-    r = _git("-C", source, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
+    `master` when it has one — never whatever a person happens to have checked out.
+
+    READ AS THE REPOSITORY'S OWNER (#733): `source` is the person's repository on the local forge,
+    and git refuses root there. A refusal, or git failing in a repository, raises `_Refusal` with
+    its cause and remedy; it was `""`, and the clone then took whatever HEAD named."""
+    r = _owners_read(source, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD")
     if r.rc == 0 and r.out.strip():
         return r.out.strip().split("/", 1)[-1]
     for name in ("main", "master"):
-        if _git("-C", source, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").rc == 0:
+        if _owners_read(source, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}").rc == 0:
             return name
     return ""
+
+
+#: How long one read of the base branch may take, in seconds.
+_OWNERS_READ_TIMEOUT = 120
+
+
+def _owners_read(source: str, *args: str) -> Ran:
+    """One read of `source` as its owner. Exit 1 is git's "no such ref"; anything else that fails
+    in a repository, a git that does not answer there, and a refusal, is a `_Refusal` saying
+    why."""
+    try:
+        done = gitowner.run_git(source, args, timeout=_OWNERS_READ_TIMEOUT)
+    except gitowner.Refused as exc:
+        raise _Refusal(f"the base branch of `{source}` could not be read: {exc}") from exc
+    except subprocess.TimeoutExpired as exc:
+        hung = gitowner.timed_out(source, args, _OWNERS_READ_TIMEOUT)
+        if hung:
+            raise _Refusal(f"the base branch of `{source}` could not be read: {hung}") from exc
+        return Ran(127, "", str(exc))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return Ran(127, "", str(exc))
+    why = gitowner.failed_read(source, args, done) if done.returncode not in (0, 1) else ""
+    if why:
+        raise _Refusal(f"the base branch of `{source}` could not be read: {why}")
+    return Ran(done.returncode, done.stdout or "", done.stderr or "")
 
 
 def sources_of(project) -> list[TreeSource]:
@@ -625,9 +655,11 @@ def _checkout(sources: Sequence[TreeSource], out: dict[str, Tree], *, workdir: s
         # inode as the cache's, so a write through it would reach every later job's checkout.
         # `--no-local` gives that and reads through the pack protocol, never copying the objects
         # directory file by file while git's own maintenance repacks it (#594).
-        r = _git(*gitpin.pinned(["clone", "--no-local", "--quiet",
-                                 *(["--branch", branch] if branch else []), "--", s.source,
-                                 base]))
+        # THE SIDE THAT SERVES THE PERSON'S REPOSITORY RUNS AS ITS OWNER (#733)
+        with _served(s.source) as served:
+            r = _git(*gitpin.pinned(["clone", "--no-local", "--quiet", *served,
+                                     *(["--branch", branch] if branch else []), "--", s.source,
+                                     base]))
         if r.rc:
             raise _Refusal(f"`{s.repo}`'s base branch `{branch or 'HEAD'}` could not be "
                            f"checked out: {_redact(r.said)}")
@@ -646,11 +678,23 @@ class _Refusal(Exception):
     pass
 
 
+@contextlib.contextmanager
+def _served(source: str) -> Iterator[list[str]]:
+    """`gitowner.upload_pack` for a clone or a fetch that reads `source`, its refusal a `_Refusal`
+    with the cause and the remedy (#733)."""
+    try:
+        with gitowner.upload_pack(source) as served:
+            yield served
+    except gitowner.Refused as exc:
+        raise _Refusal(f"`{_redact(source)}` could not be read: {_redact(str(exc))}") from exc
+
+
 def _change(s: TreeSource, tree: Tree, *, base: str, workdir: str, url: str) -> Tree:
     """The pull request's head beside the base, as a worktree of the same clone — one object
     store, two working trees — and the change's OWN diff, merge base to head."""
-    r = _git(*gitpin.pinned(["-C", base, "fetch", "--quiet", "--no-tags", "--", url,
-                             f"+{s.branch}:refs/remotes/origin/{s.branch}"]))
+    with _served(url) as served:
+        r = _git(*gitpin.pinned(["-C", base, "fetch", "--quiet", "--no-tags", *served, "--", url,
+                                 f"+{s.branch}:refs/remotes/origin/{s.branch}"]))
     if r.rc:
         raise _Refusal(f"the pull request's branch `{s.branch}` could not be fetched from "
                        f"`{s.repo}`: {_redact(r.said)}")

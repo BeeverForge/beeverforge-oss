@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from beeverforge import gitowner
 from beeverforge.certify import controls as c
 from beeverforge.certify.redact import CATEGORIES, Redactor, holds_a_credential, what_a_name_carries
 from beeverforge.certify.schema import PACK_SCHEMA, validate
@@ -334,18 +335,38 @@ def _env_file(here: Path) -> c.EnvFileReading:
 
 
 def _tracked(path: Path) -> bool | None:
-    """Whether git tracks this file — None when git cannot be asked at all."""
-    try:
-        done = subprocess.run(["git", "-C", str(path.parent), "ls-files", "--error-unmatch",
-                               path.name], capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.SubprocessError):
+    """Whether git tracks this file — None when git cannot be asked at all.
+
+    Asked as the repository's owner where the file's directory is a repository's top (#733), and
+    a refusal, or git failing there, is said with the remedy before it is None."""
+    args = ["ls-files", "--error-unmatch", path.name]
+    done = _asked_whether_tracked(path, args)
+    if done is None:
         return None
     if done.returncode == 0:
         return True
     said = (done.stderr or "").lower()
     if "did not match" in said or "not a git repository" in said:
         return False
+    _unknown_whether_tracked(path, gitowner.failed_read(path.parent, args, done))
     return None
+
+
+def _asked_whether_tracked(path: Path, args: list[str]) -> subprocess.CompletedProcess | None:
+    """`_tracked`'s git, as the owner of the file's directory where that is a repository's top;
+    None, the refusal said with its remedy, where git could not be asked (#733)."""
+    try:
+        return gitowner.run_git(path.parent, args, timeout=20)
+    except gitowner.Refused as exc:
+        _unknown_whether_tracked(path, str(exc))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def _unknown_whether_tracked(path: Path, why: str) -> None:
+    if why:
+        log.warning("whether git tracks %s is unknown — %s", path, why)
 
 
 def _providers(rows, env: dict[str, str], sandbox: str) -> dict[str, list[str]]:

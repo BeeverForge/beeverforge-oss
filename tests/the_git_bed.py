@@ -351,6 +351,16 @@ def a_repository_with_a_submodule(bed: Bed, dest: Path) -> Path:
     return bed.copy("with-a-submodule", dest, _with_a_submodule) / "repo"
 
 
+def _unborn(where: Path, _env: pytest.MonkeyPatch) -> None:
+    subprocess.run(["git", "init", "-q", "-b", "main", str(where)], capture_output=True, check=True)
+    (where / "README.md").write_text("# app\n")
+
+
+def an_unborn_repository(bed: Bed, dest: Path) -> Path:
+    """A repository on `main` with no commit yet, its `README.md` untracked (#733)."""
+    return bed.copy("unborn", dest, _unborn)
+
+
 # ── the count ───────────────────────────────────────────────────────────────────────────────────
 
 _GIT_INIT = re.compile(r"\bgit\s+init\b")

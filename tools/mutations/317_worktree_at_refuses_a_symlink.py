@@ -41,17 +41,18 @@ MUTATIONS = [
     ("an emptied leftover's registration outlives its rmtree, so `add` fails with git's words",
      FACTORY,
      "        # Now the directory is gone, this path's own `remove` drops it (the `else` branch's "
-     "clear).\n"
-     '        _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])',
+     "clear).\n"  # RE-PINNED 2026-12-02 (#733): the worktree's git runs as the repository's owner
+     '        _in_the_repository(repo, ["worktree", "remove", "--force", str(dest)])',
      "        # Now the directory is gone, this path's own `remove` drops it (the `else` branch's "
      "clear).\n"
      "        pass"),
 
     ("the blanket prune comes back and drops other people's registrations", FACTORY,
+     # RE-PINNED 2026-12-02 (#733): the worktree's git runs as the repository's owner
      '        # momentarily missing, other people\'s included (see adapters/sandbox/worktree.py).\n'
-     '        _git(["-C", str(repo), "worktree", "remove", "--force", str(dest)])',
+     '        _in_the_repository(repo, ["worktree", "remove", "--force", str(dest)])',
      '        # momentarily missing, other people\'s included (see adapters/sandbox/worktree.py).\n'
-     '        _git(["-C", str(repo), "worktree", "prune"])'),
+     '        _in_the_repository(repo, ["worktree", "prune"])'),
     # THE WINDOW between the guard and the add (the shape #124 / PR #312 settled).
     ("the path is not made before the add, so a link planted after the check is written through",
      FACTORY,

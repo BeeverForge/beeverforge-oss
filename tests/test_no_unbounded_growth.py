@@ -73,7 +73,8 @@ _RELEASED_BY_CALLER = {
         "tests/test_a_scratch_directory_is_the_only_thing_we_delete.py — which exists because on "
         "2026-08-21 the bare version ran `rmtree(\"/tmp\")` three times per suite run, silently on "
         "macOS and fatally on Linux, where it deleted pytest's own temp root and failed 898 tests.",
-    ("beeverforge/onboarding/propose_manifest.py", "clone_for_proposal"):
+    # `clone_for_proposal`'s clone, moved into `_clone` by #733 to run under the served side
+    ("beeverforge/onboarding/propose_manifest.py", "_clone"):
         "catalog._env_apply()'s finally — the clone must outlive the function that makes it "
         "(the caller writes the manifest into it, then commits and pushes), and every exit "
         "between the clone and the push is a refusal that would otherwise leak it. Same shape, "

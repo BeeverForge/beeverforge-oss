@@ -319,9 +319,21 @@ class PromotionRunner:
         result, which the worker applies through the card's door: the merge it starts from, a
         park at the production gate or on a red stage, the delivery. This runs in the job's box,
         which has the forge credential and the manifest, and no ledger, conversation or record of
-        the card's life. The guard admits this `set_state` by rule, and only under this test."""
+        the card's life. The guard admits this `set_state` by rule, and only under this test.
+
+        A MARK THE TRACKER REFUSES NEVER STOPS THE PROMOTION (#699, review of #708 at 1b19c23),
+        as `JobRunner._set_state` already has it. `release_prod` marks `prod_releasing`, pushes
+        the tag, then marks `prod_verifying`: a board move that met the forge's rate limit
+        raised out of the second mark, and the tag was pushed with production neither verified
+        nor rolled back. The mark is said in the log and the promotion goes on; nothing queues
+        it, since this runner's tracker is the bare row."""
         if state in PROGRESS_MARKS:
-            self.tracker.set_state(ticket_ref, state)
+            try:
+                self.tracker.set_state(ticket_ref, state)
+            except Exception as exc:  # the promotion goes on; the board lags
+                log.error("BEEVERFORGE_TICKET_STATE_UNRECORDED ticket=%s -> %s (%s) — the "
+                          "promotion went on and the board still shows the old state",
+                          ticket_ref, state.value, str(exc)[:160])
         else:
             # `vars(...)`: a runner built without its constructor starts its list here
             vars(self).setdefault("_handed_back", []).append(

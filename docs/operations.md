@@ -529,7 +529,12 @@ docker compose --env-file .env.compose --profile build up -d --build
 The worker and the panel run as root there, so where a local-forge project's repository belongs to
 another user, the box's clone, the repository cache, the job's push and the local forge's git run
 as that owner inside it, and a repository that cannot be reached that way is refused with the
-cause and the remedy.
+cause and the remedy. So do the platform's reads of that repository: the tech lead's diagnosis and
+conversation checkouts, the sparse cache the product role reads, the preview's base branch, clone
+and fetch, the box proof's `--ref` worktree, the knowledge gate and the knowledge and product
+stamps, the history read and the copy for `env context --ask`. A read git refuses there, or
+fails in the repository, is reported with its cause and remedy (a failed step, a job note or a
+warning in the log) instead of an empty commit, date, branch or file list.
 
 `project init` reads the branch a checkout is on as the checkout's owner, leaves the manifest and
 any directory it makes for it to that owner, and reports a read that is refused as a failed

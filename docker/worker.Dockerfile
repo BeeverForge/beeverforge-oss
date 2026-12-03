@@ -52,7 +52,7 @@ ARG BUILDX_VERSION=v0.39.1
 # GLIBCXX_3.4.21, as v20.20.2 did, and CXXABI_1.3.11 (GCC 7's libstdc++) where v20 needed 1.3.9.
 FROM debian:bookworm-slim AS toolbox
 
-ARG HARNESS_CLAUDE=@anthropic-ai/claude-code@2.1.309
+ARG HARNESS_CLAUDE=@anthropic-ai/claude-code@2.1.328
 ARG HARNESS_CODEX=@openai/codex@0.146.0
 ARG HARNESS_KIMI=@moonshot-ai/kimi-code@0.31.1
 ARG HARNESS_OPENCODE=1.18.13
@@ -479,7 +479,7 @@ RUN set -eu; \
 # cached checkout — so the worker now carries the agent CLI. SAME pinned version as the
 # sandbox base image (docker/base-python.Dockerfile) — drift between the two would create
 # "works in preflight, breaks in execute" bugs.
-RUN npm install -g @anthropic-ai/claude-code@2.1.309
+RUN npm install -g @anthropic-ai/claude-code@2.1.328
 
 # THE PRODUCT'S SEARCH BY MEANING, OUT OF THE BOX (#337). The local embedding row loads a model from
 # a folder and never downloads one (`adapters/embed/local.py`), so the published image carries it:

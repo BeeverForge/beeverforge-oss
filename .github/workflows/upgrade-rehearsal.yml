@@ -1,0 +1,43 @@
+# The upgrade rehearsal, on a pull request that changes what an upgrade runs (#879).
+#
+# `docs/RELEASING.md` rehearses the upgrade before every tag (rule 2), and the nightly release runs
+# `scripts/rehearse-upgrade.sh` on the commit it is about to tag. A change that makes `init --force`
+# lose a value would be found there, at 02:00, with the release already stopped. This runs the same
+# rehearsal on the pull request that makes such a change, from the last release to the next minor.
+#
+# ONLY THE FILES AN UPGRADE RUNS START IT: the installer, the CLI's image, the Compose file, the
+# command line and the code behind `init`, and the rehearsal itself. Everything else is still
+# rehearsed before its tag.
+name: upgrade rehearsal
+
+on:
+  pull_request:
+    paths:
+      - install.sh
+      - docker-compose.yml
+      - docker/cli.Dockerfile
+      - beeverforge/cli.py
+      - beeverforge/onboarding/**
+      - scripts/rehearse-upgrade.sh
+      - scripts/rehearse_upgrade.py
+      - scripts/nightly_release.py
+      - .github/workflows/upgrade-rehearsal.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rehearse:
+    name: from the last release to this tree
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: the upgrade loses nothing
+        run: |
+          python3 scripts/nightly_release.py versions > "$RUNNER_TEMP/versions"
+          . "$RUNNER_TEMP/versions"
+          sh scripts/rehearse-upgrade.sh --from "$previous" --to "$next"

@@ -1,0 +1,496 @@
+# Release `main` every night, and a hotfix when somebody starts one (docs/RELEASING.md; #879).
+#
+# WHAT A RUN DOES, which is "Making a release" in RELEASING.md, step by step, with nobody at it:
+#   plan      is there a release tonight, which version, and is `main`'s CI green on its commit
+#   go        a release a person started waits here for a release manager's go
+#   version   the pull request that declares the version and assembles its notes, to its merge
+#   rehearse  the upgrade rehearsal (rule 2) on that merge commit, with the CLI built from it
+#   tag       the tag on that commit, then `release.yml` publishes it, as for a tag made by hand
+#   after     the pull request that declares the next development version, and the tracking issue
+#
+# Every decision is `scripts/nightly_release.py`'s, and the rehearsal is
+# `scripts/rehearse-upgrade.sh`: this file only orders them, and gives each the token it needs.
+#
+# A NIGHT WITH NOTHING TO RELEASE IS A GREEN RUN THAT SAYS SO. Nothing merged since the last
+# release but the release's own pull requests, or a candidate is being tried: `plan` ends there,
+# and no other job starts. A night that merged anything releases it, fragment or not (#909), and
+# its notes end with every pull request merged since the release before.
+#
+# A HOTFIX IS THE SAME RUN, STARTED BY HAND with `kind: patch`. It refuses when `main` carries
+# more than fixes since the last release: that patch goes on a release branch, by hand.
+#
+# A RELEASE A PERSON STARTED HAS A RELEASE MANAGER'S GO. Anybody who can write here can start
+# this workflow, and the App would tag for them. The night needs no go, and an admin's start is
+# one; anybody else's waits in the job `go`, whose environment `release-by-hand` asks the team
+# `release-managers` for a review. `scripts/nightly_release.py go` says which, and stops when
+# that environment would let anybody through.
+#
+# A NIGHT THAT CANNOT RELEASE WRITES WHY IN AN ISSUE: the release's tracking issue once it exists,
+# and before that the issue `The nightly release did not start`. A red run alone tells nobody why.
+#
+# WHY A GITHUB APP, AND NOT THE WORKFLOW'S OWN TOKEN. A pull request opened with `GITHUB_TOKEN`
+# starts no workflow, so its checks would never run and it could never merge; a tag pushed with
+# it would never start `release.yml`. The App's token does both. The App is also the one actor
+# besides the release managers and the admins that the ruleset `release tag creation` lets through.
+#
+# WHY THE APP'S KEY IS IN AN ENVIRONMENT. The environment `release` is deployed from `main` only,
+# so a workflow on any other branch cannot read the key, and so cannot tag. Only the three jobs
+# that write as the App name the environment; `plan` and `rehearse` never see the key.
+#
+# WHY A TOKEN IS ASKED FOR JUST BEFORE EACH USE. The App's token lasts one hour. Each one is made
+# after the slow steps (the install, a first try that `main` moved under), never at a job's start.
+#
+# WHY NINE RUNS A NIGHT (#906). GitHub's scheduler starts a run late when it is busy, or never: on
+# 2026-12-03 it started neither of the two runs a night then had, and the night released nothing,
+# in silence. So the workflow asks for a run at minute 17 of every hour from 01:00 to 09:00 UTC,
+# off the start of the hour, which GitHub names as its busiest; 02:00 in Lisbon is among them in
+# summer and in winter. `scripts/nightly_release.py due` lets through the first run to start after
+# 02:00 in Lisbon, however late, and stops every later run of a night that one already took. A
+# test holds this line to that script.
+name: nightly release
+
+on:
+  schedule:
+    - cron: "17 1-9 * * *"
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: "minor: tonight's release, now. patch: a hotfix from main."
+        type: choice
+        options: [minor, patch]
+        default: minor
+
+# NOTHING BY DEFAULT: each job asks for what it uses.
+permissions: {}
+
+# ONE RELEASE AT A TIME, and a run that started is never cancelled half way: a release stopped
+# between its version pull request and its tag is the state that needs a person.
+concurrency:
+  group: nightly-release
+  cancel-in-progress: false
+
+# `bash` BY NAME, which is `bash -eo pipefail`: without it a step that pipes a command into `tee`
+# passes when the command fails, and a release that had to stop would go on.
+defaults:
+  run:
+    shell: bash
+
+env:
+  KIND: ${{ inputs.kind || 'minor' }}
+  RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+
+jobs:
+  plan:
+    name: what tonight releases
+    # NOT IN A FORK: its schedule would open issues there every night, and it has no App.
+    if: github.repository == 'BeeverForge/beeverforge-oss'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      previous: ${{ steps.plan.outputs.previous }}
+      issue: ${{ steps.track.outputs.issue }}
+      go: ${{ steps.go.outputs.go }}
+      started: ${{ steps.go.outputs.started }}
+      stopped: ${{ steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      # `due` reads this workflow's runs since the night before (`actions: read`): one that ran the
+      # plan step took its night. A run started by hand is always due, and checks no night.
+      - id: due
+        name: is tonight's release still to make
+        env:
+          SCHEDULE: ${{ github.event.schedule }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            python3 scripts/nightly_release.py due --schedule "$SCHEDULE" --run "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "due=true" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+      # A NIGHT GITHUB DID NOT START WRITES NOTHING BY ITSELF (#906). The run that takes a night
+      # names the night before when no run went past `due` then, in the issue a night that started
+      # and could not release writes in. It does not hold the release up: a comment that fails is
+      # in this run's log, and the night is released all the same.
+      - id: missed
+        name: a night no run went past is written down
+        if: steps.due.outputs.missed != ''
+        continue-on-error: true
+        env:
+          MISSED: ${{ steps.due.outputs.missed }}
+          TITLE: The nightly release did not start
+        run: |
+          {
+            echo "**$MISSED: no run of the nightly release went past \`due\`, so that night released nothing.**"
+            echo
+            echo "GitHub started none of its scheduled runs that night, or each one it started stopped before it could ask (#906). This run takes the next night, and releases what \`main\` carries now."
+            echo
+            echo "$RUN"
+          } > "$RUNNER_TEMP/missed.md"
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
+                    --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/missed.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/missed.md"
+          fi
+
+      - id: plan
+        name: is there a release, and which
+        if: steps.due.outputs.due == 'true'
+        run: |
+          python3 scripts/nightly_release.py plan --kind "$KIND" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          echo "sha=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
+
+      - id: ci
+        name: main's CI is green on that commit
+        if: steps.plan.outputs.release == 'true'
+        env:
+          SHA: ${{ steps.plan.outputs.sha }}
+        run: python3 scripts/nightly_release.py ci "$SHA"
+
+      - id: go
+        name: whose go this release has
+        if: steps.plan.outputs.release == 'true'
+        run: |
+          python3 scripts/nightly_release.py go --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR" | tee -a "$GITHUB_OUTPUT"
+
+      - id: track
+        name: the release's tracking issue
+        if: steps.plan.outputs.release == 'true'
+        env:
+          VERSION: ${{ steps.plan.outputs.version }}
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+          REASON: ${{ steps.plan.outputs.reason }}
+          SHA: ${{ steps.plan.outputs.sha }}
+          STARTED: ${{ steps.go.outputs.started }}
+        run: |
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"Release $VERSION\" in:title" \
+                    --json number,title --jq "[.[] | select(.title == \"Release $VERSION\")][0].number // empty")
+          if [ -z "$issue" ]; then
+            {
+              echo "Made by the nightly release workflow: $RUN"
+              echo
+              echo "- kind: \`$KIND\`, planned on \`main\` at $SHA, whose CI is green, upgrading from \`$PREVIOUS\`"
+              echo "- the version pull request is built on \`main\` as it is when it opens, which may be a later commit, and merges only when the whole of CI passed on its own head"
+              echo "- started $STARTED"
+              echo "- $REASON"
+              echo
+              echo "Every step writes its result below (docs/RELEASING.md, \"Making a release\")."
+            } > "$RUNNER_TEMP/issue.md"
+            issue=$(gh issue create --repo "$GITHUB_REPOSITORY" --title "Release $VERSION" \
+                      --body-file "$RUNNER_TEMP/issue.md" | sed 's#.*/##')
+          fi
+          echo "issue=$issue" | tee -a "$GITHUB_OUTPUT"
+
+  # NOTHING IS WRITTEN BEFORE THIS JOB PASSES. It checks nothing out and runs nothing of the
+  # repository's: its environment is the go. Only the word `release`, the plan's answer for a
+  # night and an admin's start, goes straight through; any other answer, a missing one included,
+  # waits in `release-by-hand` for a release manager.
+  go:
+    name: a release manager's go, when a person started it
+    needs: plan
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ needs.plan.outputs.go == 'release' && 'release' || 'release-by-hand' }}
+    permissions: {}
+    steps:
+      - name: who let it through
+        env:
+          STARTED: ${{ needs.plan.outputs.started }}
+        run: |
+          echo "Started $STARTED. The run's page names who approved it, when a release manager had to (Actions → this run → approvals)."
+
+  version:
+    name: the version pull request
+    needs: [plan, go]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    environment: release
+    permissions:
+      contents: read
+      issues: write
+    outputs:
+      sha: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      ISSUE: ${{ needs.plan.outputs.issue }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make install
+
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - id: first
+        name: declare the version, assemble the notes, and merge when everything is green
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          AUTHOR: ${{ steps.app.outputs.app-slug }}
+        run: |
+          code=0
+          sha=$(python scripts/nightly_release.py pull-request "$VERSION" --issue "$ISSUE" --as "$AUTHOR") || code=$?
+          if [ "$code" -eq 3 ]; then echo "moved=true" | tee -a "$GITHUB_OUTPUT"; exit 0; fi
+          if [ "$code" -ne 0 ]; then exit "$code"; fi
+          echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+
+      # ONCE MORE WHEN `main` MOVED, from `main` as it is then: the pull request that merged
+      # meanwhile may carry a fragment, and the notes are assembled again with it.
+      - id: again
+        if: steps.first.outputs.moved == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - id: second
+        name: once more, because main moved while the first was checked
+        if: steps.first.outputs.moved == 'true'
+        env:
+          GH_TOKEN: ${{ steps.again.outputs.token }}
+          AUTHOR: ${{ steps.again.outputs.app-slug }}
+        run: |
+          code=0
+          sha=$(python scripts/nightly_release.py pull-request "$VERSION" --issue "$ISSUE" --as "$AUTHOR") || code=$?
+          if [ "$code" -eq 3 ]; then
+            echo "stopped=main moved twice while the version pull request was checked, so nothing merged and nothing is released tonight" | tee -a "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          if [ "$code" -ne 0 ]; then exit "$code"; fi
+          echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+
+      - id: left
+        name: no fragment is left at the commit to be tagged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}
+        run: python scripts/nightly_release.py left "$SHA"
+
+      - name: write it in the tracking issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}
+          STOPPED: ${{ steps.first.outputs.stopped || steps.second.outputs.stopped || steps.left.outputs.stopped }}
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            echo "**Version declared, notes assembled.** The version pull request merged as $SHA, the commit to be tagged, and \`changes/\` holds no fragment there." > "$RUNNER_TEMP/comment.md"
+          else
+            {
+              echo "**The release stopped at its version pull request, and nothing was tagged.**"
+              echo
+              echo "${STOPPED:-The log of the run says where.}"
+              echo
+              echo "$RUN"
+            } > "$RUNNER_TEMP/comment.md"
+          fi
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+
+  rehearse:
+    name: the upgrade rehearsal
+    needs: [plan, version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ needs.plan.outputs.issue }}
+      SHA: ${{ needs.version.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+      - name: from the last release to the commit to be tagged
+        env:
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: sh scripts/rehearse-upgrade.sh --from "$PREVIOUS" --to "$TAG" --report "$RUNNER_TEMP/rehearsal.md"
+      - name: write it in the tracking issue
+        if: always()
+        run: |
+          {
+            if [ -f "$RUNNER_TEMP/rehearsal.md" ]; then
+              cat "$RUNNER_TEMP/rehearsal.md"
+            else
+              echo "**Upgrade rehearsal: did not finish.**"
+            fi
+            echo
+            echo "On $SHA, with the CLI built from it."
+            if [ "${{ job.status }}" != "success" ]; then echo "**Nothing was tagged.** $RUN"; fi
+          } > "$RUNNER_TEMP/comment.md"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+
+  tag:
+    name: the tag, and its publication
+    needs: [plan, version, rehearse]
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    environment: release
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      SHA: ${{ needs.version.outputs.sha }}
+      ISSUE: ${{ needs.plan.outputs.issue }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version.outputs.sha }}
+          persist-credentials: false
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - name: tag the merge commit
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          AUTHOR: ${{ steps.app.outputs.app-slug }}
+        run: |
+          gh auth setup-git
+          git config user.name "${AUTHOR}[bot]"
+          git config user.email "$(gh api "/users/${AUTHOR}[bot]" --jq .id)+${AUTHOR}[bot]@users.noreply.github.com"
+          git tag -a "$TAG" "$SHA" -m "BeeverForge $VERSION"
+          python3 scripts/nightly_release.py push "$TAG"
+      # THE WORKFLOW'S OWN TOKEN FROM HERE: it only reads, and a release can outlast the App's hour.
+      - id: published
+        name: release.yml publishes it, and it is Latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/nightly_release.py published "$TAG"
+      - name: write it in the tracking issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STOPPED: ${{ steps.published.outputs.stopped }}
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            echo "**$TAG tagged on $SHA and published.** It is Latest: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG. The release workflow installed it fresh (\`verify_the_install\`)." > "$RUNNER_TEMP/comment.md"
+          else
+            {
+              echo "**$TAG was not published.**"
+              echo
+              echo "${STOPPED:-The tag could not be pushed: the log of the run says why.}"
+              echo
+              echo "$RUN"
+            } > "$RUNNER_TEMP/comment.md"
+          fi
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+
+  after:
+    name: main declares the next development version
+    needs: [plan, version, tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+      issues: write
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      ISSUE: ${{ needs.plan.outputs.issue }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: make install
+      - id: app
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+      - id: merge
+        name: declare the next night's minor as a development version, and merge when green
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          AUTHOR: ${{ steps.app.outputs.app-slug }}
+        run: |
+          next=$(python3 scripts/nightly_release.py next-dev "$VERSION")
+          echo "next=$next" | tee -a "$GITHUB_OUTPUT"
+          sha=$(python scripts/nightly_release.py pull-request "$next" --issue "$ISSUE" --as "$AUTHOR")
+          echo "sha=$sha" | tee -a "$GITHUB_OUTPUT"
+      - name: write it in the tracking issue, and close it
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEXT: ${{ steps.merge.outputs.next }}
+          SHA: ${{ steps.merge.outputs.sha }}
+          STOPPED: ${{ steps.merge.outputs.stopped }}
+        run: |
+          if [ "${{ job.status }}" = "success" ]; then
+            gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "**\`main\` declares $NEXT** ($SHA). Left to a person until BeeverForge/beeverforge-website#45 exists: the site's installer (docs/RELEASING.md, \"The tag\", step 4)."
+            gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY"
+          else
+            {
+              echo "**$TAG is published, and \`main\` still declares $VERSION.** The pull request that declares the next development version did not merge. Merge it by hand: until then \`:main\` and an install from source say they are $VERSION. The next night's release does not wait for it."
+              echo
+              echo "${STOPPED:-The log of the run says where.}"
+              echo
+              echo "$RUN"
+            } > "$RUNNER_TEMP/comment.md"
+            gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+          fi
+
+  not-started:
+    name: a night that could not start says why
+    needs: plan
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      STOPPED: ${{ needs.plan.outputs.stopped }}
+      TITLE: The nightly release did not start
+    steps:
+      # ONE ISSUE, NOT ONE A NIGHT: a reason that lasts a week is one issue with seven comments.
+      - name: the reason, in the issue that collects these
+        run: |
+          {
+            echo "**$(TZ=Europe/Lisbon date +%F), \`$KIND\`: nothing was released.**"
+            echo
+            echo "${STOPPED:-The plan job failed before it could say why: its log does.}"
+            echo
+            echo "$RUN"
+          } > "$RUNNER_TEMP/comment.md"
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
+                    --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/comment.md"
+          fi

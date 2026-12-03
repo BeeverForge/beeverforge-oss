@@ -49,8 +49,12 @@ MUTATIONS = [
 
     ("the order is applied AFTER the free-slot cut, so the cut keeps the board's first cards",
      ACTIVITIES,
+     # the lane's cut (#473) stands between the order and the free-slot cut; this row keeps it
+     # ahead of the free-slot cut and moves the order behind both
      "    if priority:\n        admitted = _in_pickup_order(open_refs, admitted, labels_of, read, "
-     "priority)\n    return await _no_more_than_the_floor_has_free(admitted)",
+     "priority)\n    admitted = await _within_the_projects_lane(inp.project, admitted)\n"
+     "    return await _no_more_than_the_floor_has_free(admitted)",
+     "    admitted = await _within_the_projects_lane(inp.project, admitted)\n"
      "    cut = await _no_more_than_the_floor_has_free(admitted)\n    if priority:\n        cut = "
      "_in_pickup_order(open_refs, cut, labels_of, read, priority)\n    return cut"),
 

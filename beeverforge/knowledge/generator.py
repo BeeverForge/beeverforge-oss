@@ -35,12 +35,11 @@ import ast
 import logging
 import os
 import re
-import subprocess
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import NamedTuple
 
-from beeverforge import gitpin
+from beeverforge import gitowner, gitpin
 from beeverforge.knowledge.contracts import (
     Module,
     ModuleMap,
@@ -576,17 +575,15 @@ def ignored_by_git(repo: Path) -> frozenset[str]:
     repository is visible there."""
     # HOOKS OFF (#182, #384's second review): the knowledge refresh builds this bundle in the
     # shared repo cache, whose hooks a pass can write, and `status` may write the index and so
-    # fire a planted `post-index-change` on the host.
-    try:
-        out = subprocess.run(
-            ["git", *gitpin.HOOKLESS, "-C", str(repo), "status", "--porcelain", "--ignored",
-             "--untracked-files=normal", "--no-renames"],
-            capture_output=True, text=True, timeout=60, check=False)
-    except (OSError, subprocess.SubprocessError):
-        return frozenset()
-    if out.returncode != 0:
-        return frozenset()
-    return frozenset(line[3:].strip().strip('"') for line in out.stdout.splitlines()
+    # fire a planted `post-index-change` on the host. AS THE REPOSITORY'S OWNER (#733), and a read
+    # git refuses in a repository is said with its remedy: the walk then reads ignored files too.
+    out, unread = gitowner.read_as_owner(
+        repo, ["status", "--porcelain", "--ignored", "--untracked-files=normal", "--no-renames"],
+        options=gitpin.HOOKLESS, timeout=60)
+    if unread:
+        _log.warning("knowledge: what %s ignores is unknown, so the walk prunes by name alone — "
+                     "%s", repo, unread)
+    return frozenset(line[3:].strip().strip('"') for line in out.splitlines()
                      if line.startswith("!! "))
 
 

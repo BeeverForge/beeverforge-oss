@@ -1,0 +1,991 @@
+#!/usr/bin/env python3
+"""What the nightly release decides, and the version lines it writes (#879).
+
+`.github/workflows/nightly-release.yml` releases `main` every night as `docs/RELEASING.md` says:
+the next minor when `changes/` holds a fragment, and a hotfix as the next patch when somebody
+starts it by hand. This file is every decision of that workflow that is not a call to GitHub or
+Docker, so each one is a function a test can ask:
+
+  due           does this scheduled run take tonight: the first to start after 02:00 in Lisbon
+  plan          is there a release to make, which version, and upgraded from which release:
+                a fragment in `changes/`, or anything merged since the last release (#909)
+  go            whose go the run has: the night's, an admin's, or a release manager's to wait for
+  declare       write a version in `pyproject.toml` and `beeverforge/__init__.py`
+  next-dev      the development version `main` declares after a release
+  versions      the last release and the next minor, for a rehearsal that is not a release
+  ci            `main`'s CI is green on the commit the release starts from
+  pull-request  one of the release's own pull requests, from its branch to its merge
+  left          no fragment is left at the commit to be tagged
+  published     the release workflow published the tag, and the release is Latest
+
+`go` and the last four do call GitHub, through `gh` and `git`, and every call goes through one
+function a test replaces. What `pull-request` decides between two calls is `checks`, which a test
+asks too.
+
+A COMMAND THAT STOPS SAYS WHY TWICE: as an error in the run's log, and as the step's output
+`stopped`, which the workflow writes in the release's tracking issue. A red run alone tells the
+maintainers that a night did not release, and not why.
+
+WHY NINE RUNS A NIGHT, AND `due` (#906). GitHub's scheduler gives no guarantee. It starts a run
+late when it is busy, or never: in this repository a weekly run started 10 and 11 hours late, and
+on 2026-12-03 neither of the two runs the night then asked for was started. That night nothing was
+released, and nothing said so. So one cron line asks for a run at minute 17 of every hour from
+01:00 to 09:00 UTC, off the start of the hour that GitHub names as its busiest. Its cron has no
+time zone and Lisbon is UTC or UTC+1, so 02:00 there is among those hours all year.
+
+`due` lets a run through when its NIGHT, the hours from one 02:00 in Lisbon to the next, has no
+run that went past `due` yet. It counts the runs of this workflow, not the clock's hour: the first
+run to start after 02:00 takes the night, however late GitHub started it, and every later one of
+that night stops there. The run that takes a night also looks at the night before. When no run
+went past `due` then, it names that night in the issue `The nightly release did not start`,
+because a run GitHub never started writes nothing.
+
+Standard library only, like `scripts/release_notes.py`: `plan` runs before anything is installed.
+`pull-request` is the one command that needs the package installed, to write the API's description.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+PYPROJECT = Path("pyproject.toml")
+PACKAGE = Path("beeverforge/__init__.py")
+OPENAPI = Path("docs/reference/openapi.json")
+CHANGELOG = Path("CHANGELOG.md")
+FRAGMENTS = Path("changes")
+
+#: The hour of the nightly release, where the maintainers live.
+ZONE = ZoneInfo("Europe/Lisbon")
+HOUR = 2
+
+#: The workflow's one cron line: minute 17 of every hour from 01:00 to 09:00 UTC (#906). A test
+#: holds this to the workflow's `schedule`.
+CRONS: tuple[str, ...] = ("17 1-9 * * *",)
+
+#: The file of the workflow, and the job and the step `due` looks for in its runs: a run whose
+#: plan step ran went past `due`, and took its night. A test holds both names to the workflow.
+WORKFLOW_FILE = "nightly-release.yml"
+PLAN_JOB = "what tonight releases"
+PLAN_STEP = "is there a release, and which"
+
+_FINAL_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
+_FINAL = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+_CANDIDATE = re.compile(r"^\d+\.\d+\.\d+-?rc\.?\d+")
+_FRAGMENT = re.compile(
+    r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\.(?P<type>[a-z]+)\.md$"
+)
+
+#: The fragment types a patch may carry by themselves, and the ones it may carry only beside one
+#: of those, under the same issue number (`docs/RELEASING.md`, "A hotfix").
+FIXES = ("fix", "security")
+WITH_A_FIX = ("upgrade", "limitation")
+
+
+#: The label a release's own pull requests carry: `scripts/release_notes.py`'s `LABEL`.
+LABEL = "no-release-note"
+
+#: The status `main`'s ruleset requires, which `.github/workflows/opus-semantic-review.yml` writes.
+REVIEW = "opus/semantic-review"
+
+#: The check that reads the label (`.github/workflows/release-note.yml`).
+NOTE_CHECK = "release-note"
+
+#: The checks a release's pull request waits for BY NAME, so that it is not called green before
+#: they exist: `ci.yml`'s `test`, which passes only when every job of CI did, and the note check.
+EXPECTED = ("test", NOTE_CHECK)
+
+#: The conclusions of a check that did not fail.
+PASSED = ("success", "skipped", "neutral")
+
+#: `pull-request` exits with this when `main` moved while the pull request was checked.
+MOVED = 3
+
+#: The environment that holds the release App's key, which a night and an admin's start go
+#: straight to, and the one where any other start waits for a release manager. The second asks
+#: the team below for a review, and nobody else (`docs/RELEASING.md`, "One-time setup").
+ENVIRONMENT = "release"
+BY_HAND = "release-by-hand"
+MANAGERS = "release-managers"
+
+#: The issue that says what a release's own pull requests may contain. Each of them names it with
+#: a closing word, because that is how the review finds the scope it reads a pull request against
+#: (`.github/workflows/opus-semantic-review.yml`), and nobody writes an issue at 02:00. The first
+#: merge closes it, and a closed issue is still the scope of the pull requests that name it.
+SCOPE = 881
+
+#: A squash merge's subject ends with its pull request's number.
+_PULL = re.compile(r"\(#(\d+)\)$")
+#: A closing word GitHub reads in a description, before the issue it closes.
+_CLOSING_WORD = r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+"
+#: The release's own pull requests, which the release App opens and merges (`pull_request`).
+_OWN = re.compile(r"^The package declares \S+ \(#\d+\)$")
+
+_CLOSING = re.compile(
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:[\w.-]+/[\w.-]+)?#\d+", re.IGNORECASE
+)
+
+
+class Stop(Exception):
+    """The release cannot be made, and somebody has to look: the run fails with this text."""
+
+
+class Moved(Exception):
+    """`main` moved while the version pull request was checked. Nothing merged: the branch is
+    built again from `main`, so the notes carry what merged meanwhile."""
+
+
+@dataclass(frozen=True)
+class Plan:
+    release: bool
+    reason: str
+    version: str = ""
+    previous: str = ""
+
+    @property
+    def tag(self) -> str:
+        return f"v{self.version}" if self.version else ""
+
+
+def night_of(now: dt.datetime) -> dt.datetime:
+    """The start of the night `now` is in: the last 02:00 in Lisbon at or before it, in UTC."""
+    local = now.astimezone(ZONE)
+    day = local.date() if local.hour >= HOUR else local.date() - dt.timedelta(days=1)
+    return dt.datetime(day.year, day.month, day.day, HOUR, tzinfo=ZONE).astimezone(dt.UTC)
+
+
+def due(schedule: str, now: dt.datetime, taken: list[dt.datetime]) -> bool:
+    """Whether the run this cron line started at `now` takes its night: no run in `taken`, the
+    times other runs of this workflow went past `due`, is in the same night. `now` is aware."""
+    if schedule not in CRONS:
+        raise Stop(
+            f"the cron line `{schedule}` is not one this script knows ({', '.join(CRONS)}): the "
+            f"workflow's schedule and `CRONS` in scripts/nightly_release.py changed apart"
+        )
+    night = night_of(now)
+    return not any(night <= when for when in taken)
+
+
+def missed(now: dt.datetime, taken: list[dt.datetime]) -> dt.date | None:
+    """The night before `now`'s, when no run in `taken` went past `due` in it: a night GitHub
+    started no run of, or none that could ask."""
+    tonight = night_of(now)
+    before = night_of(tonight - dt.timedelta(seconds=1))
+    if any(before <= when < tonight for when in taken):
+        return None
+    return before.astimezone(ZONE).date()
+
+
+def verdict(schedule: str, now: dt.datetime, taken: list[dt.datetime]) -> str:
+    """What `due` writes: whether this run releases, and the night before it missed, if any."""
+    if not due(schedule, now, taken):
+        return "due=false\nmissed=\n"
+    gap = missed(now, taken)
+    return f"due=true\nmissed={gap.isoformat() if gap else ''}\n"
+
+
+def _when(stamp: str) -> dt.datetime:
+    return dt.datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+
+
+def created_at(run_id: int, *, repo: str,
+               run: Callable[[list[str]], str] | None = None) -> dt.datetime:
+    """When GitHub created a run of this repository: a read `_command` tries again when dropped."""
+    run = run or _command
+    listed = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{run_id}"]))
+    return _when(listed["created_at"])
+
+
+def _went_past(step: dict) -> bool:
+    if step.get("status") == "in_progress":
+        return True
+    return step.get("status") == "completed" and step.get("conclusion") not in (None, "skipped")
+
+
+def went_past(since: dt.datetime, this_run: int, *, repo: str,
+              run: Callable[[list[str]], str] | None = None) -> list[dt.datetime]:
+    """When each run of this workflow created since `since`, other than this one, went past `due`:
+    its plan step ran, in any attempt. A run that stopped at `due` did not take its night.
+
+    Two reads, which `_command` tries again when the network drops them. A night has nine runs at
+    most, and `since` is one night back, so one page of a hundred holds them."""
+    run = run or _command
+    since_utc = since.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    listed = json.loads(run(["gh", "api", f"repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs"
+                                          f"?per_page=100&created=%3E%3D{since_utc}"]))
+    found = []
+    for other in listed.get("workflow_runs", []):
+        if other["id"] == this_run:
+            continue
+        jobs = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{other['id']}/jobs"
+                                            f"?filter=all&per_page=100"]))
+        if any(_went_past(step) for job in jobs.get("jobs", []) if job.get("name") == PLAN_JOB
+               for step in job.get("steps", []) if step.get("name") == PLAN_STEP):
+            found.append(_when(other["created_at"]))
+    return sorted(found)
+
+
+def go(event: str, attempt: int, actor: str, *, repo: str,
+       run: Callable[[list[str]], str] | None = None) -> tuple[str, str]:
+    """Whose go this run has: the environment the job `go` names, and how the run started.
+
+    THE NIGHT STARTS ITSELF. The first attempt of a scheduled run is nobody's start, and it is
+    asked nothing: a night does not depend on what GitHub says of whoever last touched the cron
+    line. A scheduled run that somebody starts AGAIN is that person's start, because `due` does not
+    count the run it is asked in, and the run would release in the middle of the afternoon.
+
+    AN ADMIN'S START IS A GO: the ruleset `release tag creation` lets the admin role create the
+    tag, so an admin who starts a release could have made it by hand.
+
+    ANYBODY ELSE'S START WAITS FOR A RELEASE MANAGER. Being able to write here is not being
+    allowed to tag, and the App would tag for whoever started the run. The workflow's token can
+    read a person's role in this repository and cannot read a team's members, so GitHub is the
+    one that asks the team: the job `go` names the environment `release-by-hand`, whose required
+    reviewers are the team. A role that cannot be read is not an admin's.
+
+    THAT ENVIRONMENT IS READ BEFORE ANY JOB NAMES IT. GitHub creates an environment a job names
+    and nobody made, with no rule at all, and the wait for a go would be no wait. It has to ask
+    the team for a review, and nobody else."""
+    run = run or _command
+    if event == "schedule" and attempt == 1:
+        return ENVIRONMENT, "by itself"
+    try:
+        role = json.loads(run(["gh", "api", f"repos/{repo}/collaborators/{actor}/permission"]))
+        admin = role.get("permission") == "admin"
+    except (Stop, ValueError, AttributeError):
+        admin = False
+    if admin:
+        return ENVIRONMENT, f"by hand, by {actor}, an admin of this repository"
+    cannot = (f"{actor} started this release by hand and is not an admin of this repository, so "
+              f"it waits for a release manager's go in the environment `{BY_HAND}`; but that "
+              f"environment ")
+    setup = ". Nothing is released (docs/RELEASING.md, \"One-time setup\")"
+    try:
+        rules = json.loads(run(["gh", "api", f"repos/{repo}/environments/{BY_HAND}"]))
+    except (Stop, ValueError) as error:
+        raise Stop(f"{cannot}could not be read ({error}){setup}") from None
+    asked = sorted(
+        _reviewer(reviewer)
+        for rule in rules.get("protection_rules") or []
+        if rule.get("type") == "required_reviewers"
+        for reviewer in rule.get("reviewers") or []
+    )
+    if not asked:
+        raise Stop(f"{cannot}asks nobody for a review, and would let anybody through{setup}")
+    if asked != [f"Team {MANAGERS}"]:
+        raise Stop(f"{cannot}asks {', '.join(asked)} for a review, and not the team "
+                   f"`{MANAGERS}` alone{setup}")
+    return BY_HAND, (f"by hand, by {actor}: a release manager lets it through, in the "
+                     f"environment `{BY_HAND}`")
+
+
+def _reviewer(reviewer: dict) -> str:
+    """A required reviewer of an environment, as `Team <slug>` or `User <login>`."""
+    who = reviewer.get("reviewer") or {}
+    return f"{reviewer.get('type')} {who.get('slug') or who.get('login')}"
+
+
+def last_final(tags: list[str]) -> tuple[int, int, int] | None:
+    """The highest final release among the tags, as numbers. Candidates are not releases."""
+    finals = [tuple(int(part) for part in found.groups())
+              for found in (_FINAL_TAG.match(tag.strip()) for tag in tags) if found]
+    return max(finals) if finals else None
+
+
+def more_than_fixes(fragments: list[str]) -> list[str]:
+    """The fragments a patch may not carry: anything but a `fix` or a `security`, or an `upgrade`
+    or `limitation` with the issue number of one of those. A name that is not a fragment's is
+    listed too: what it is cannot be said, so it cannot be called a fix."""
+    named = [(name, _FRAGMENT.match(name)) for name in fragments]
+    fixed = {found["ref"] for _, found in named if found and found["type"] in FIXES}
+    return sorted(
+        name for name, found in named
+        if not found
+        or not (found["type"] in FIXES or (found["type"] in WITH_A_FIX and found["ref"] in fixed))
+    )
+
+
+def merged_commits(previous: str, ref: str, *,
+                   run: Callable[[list[str]], str] | None = None) -> list[tuple[str, str, str]]:
+    """Every commit `main` took since `previous`, oldest first, as (sha, author, subject): its
+    first parents, which are the squash merges of its pull requests."""
+    run = run or _command
+    printed = run(["git", "log", "--first-parent", "--reverse", "--format=%H%x09%an%x09%s",
+                   f"{previous}..{ref}"])
+    return [tuple(line.split("\t", 2)) for line in printed.splitlines() if line.count("\t") >= 2]
+
+
+def merges(commits: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """The commits that are not the release's own: the App's "The package declares …"."""
+    return [(sha, author, subject) for sha, author, subject in commits
+            if not (author.endswith("[bot]") and _OWN.match(subject))]
+
+
+def closed_by(body: str, repo: str) -> list[int]:
+    """The issues of `repo` a description closes, in the three ways GitHub reads one: `#12`,
+    `owner/repo#12` and the issue's URL. Another repository's issue is not this release's."""
+    named = re.escape(repo)
+    closing = re.compile(rf"{_CLOSING_WORD}(?:#|{named}#|https://github\.com/{named}/issues/)"
+                         rf"(\d+)\b", re.IGNORECASE)
+    return sorted({int(issue) for issue in closing.findall(body or "")})
+
+
+def issue_title(number: int, *, repo: str, run: Callable[[list[str]], str]) -> str:
+    """An issue's own title, on one line. One GitHub no longer answers for (deleted, or moved to
+    another repository) is listed by its number alone: the release goes on (#912)."""
+    try:
+        return " ".join(json.loads(run(["gh", "api", f"repos/{repo}/issues/{number}"]))["title"]
+                        .split())
+    except (Stop, KeyError, TypeError, ValueError) as exc:
+        print(f"issue #{number}: its title could not be read, so the notes list it by its "
+              f"number: {exc}", file=sys.stderr)
+        return ""
+
+
+def merged_since(previous: str, ref: str, *, repo: str,
+                 run: Callable[[list[str]], str] | None = None) -> dict:
+    """What a release's notes list under "Issues closed since" (#912) and "Merged since" (#909).
+
+    `pulls`: every pull request merged since `previous`, oldest first, by number, title and the
+    issues its description closes, and a commit no pull request merged by its short sha.
+    `issues`: every issue those pull requests close, by its own title, in the order delivered,
+    once, with every pull request that closed it.
+
+    Each pull request and each issue is one read `_command` tries again when the network drops
+    it."""
+    run = run or _command
+    pulls: list[dict] = []
+    closed: dict[int, list[int]] = {}
+    for sha, _author, subject in merges(merged_commits(previous, ref, run=run)):
+        found = _PULL.search(subject)
+        if not found:
+            pulls.append({"sha": sha[:7], "title": subject})
+            continue
+        number = int(found.group(1))
+        pull = json.loads(run(["gh", "api", f"repos/{repo}/pulls/{number}"]))
+        issues = closed_by(pull.get("body") or "", repo)
+        pulls.append({"number": number, "title": pull["title"], "issues": issues})
+        for issue in issues:
+            closed.setdefault(issue, []).append(number)
+    return {"since": previous, "pulls": pulls,
+            "issues": [{"number": issue, "title": issue_title(issue, repo=repo, run=run),
+                        "pulls": by} for issue, by in closed.items()]}
+
+
+def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
+         merged: list[tuple[str, str, str]] | tuple = ()) -> Plan:
+    """What tonight's run, or a hotfix started by hand, releases.
+
+    `declared` is the version `main` declares, `tags` every tag of the repository, `fragments`
+    the names of the files in `changes/`, and `merged` what `main` took since the last release
+    that is not the release's own (`merges`). A night releases when either holds something
+    (#909): the maintainers follow every day what went in, labelled `no-release-note` or not."""
+    last = last_final(tags)
+    if last is None:
+        raise Stop(
+            "the repository has no final release tag (vX.Y.Z), so there is no release to follow"
+        )
+    previous = "v{}.{}.{}".format(*last)
+
+    if _FINAL.match(declared) and f"v{declared}" not in [tag.strip() for tag in tags]:
+        raise Stop(
+            f"`main` declares {declared}, a final version, and there is no tag v{declared}: a "
+            f"release stopped after its version pull request merged. Finish it by hand "
+            f"(docs/RELEASING.md, \"Verifying the commit to be tagged\" and \"The tag\"), or "
+            f"revert that pull request"
+        )
+
+    if kind == "minor":
+        if _CANDIDATE.match(declared):
+            return Plan(False, f"a candidate is being tried (`main` declares {declared}), so the "
+                               f"nightly release waits for its final")
+        if not fragments and not merged:
+            return Plan(False, f"`changes/` holds no fragment, and nothing merged since "
+                               f"{previous} but the release's own pull requests")
+        return Plan(True, f"{len(fragments)} fragments and {len(merged)} merges since "
+                          f"{previous}", f"{last[0]}.{last[1] + 1}.0", previous)
+
+    if kind == "patch":
+        if not fragments:
+            raise Stop(
+                f"`changes/` holds no fragment, so there is no fix to release since {previous}"
+            )
+        beyond = more_than_fixes(fragments)
+        if beyond:
+            raise Stop(
+                f"`main` carries more than fixes since {previous} ({', '.join(beyond)}), so a "
+                f"patch from `main` would ship them. The hotfix goes on a release branch cut from "
+                f"{previous} (docs/RELEASING.md, \"A fix on a release branch\")"
+            )
+        return Plan(True, f"{len(fragments)} fragments since {previous}, all of a fix",
+                    f"{last[0]}.{last[1]}.{last[2] + 1}", previous)
+
+    raise Stop(f"`{kind}` is not a kind of release: it is `minor` or `patch`")
+
+
+def next_minor(tags: list[str]) -> tuple[str, str]:
+    """The last final release and the minor that follows it, both as tags. It asks nothing about
+    `changes/` or what `main` declares: a pull request's rehearsal needs the two names, whether or
+    not tonight has a release."""
+    last = last_final(tags)
+    if last is None:
+        raise Stop(
+            "the repository has no final release tag (vX.Y.Z), so there is no release to follow"
+        )
+    return "v{}.{}.{}".format(*last), f"v{last[0]}.{last[1] + 1}.0"
+
+
+def next_development(version: str) -> str:
+    """The version `main` declares after `version` is tagged from it: the next night's minor."""
+    found = _FINAL.match(version)
+    if not found:
+        raise Stop(f"`{version}` is not a final version (x.y.z)")
+    return f"{found.group(1)}.{int(found.group(2)) + 1}.0.dev0"
+
+
+def declared_in(pyproject: str) -> str:
+    found = re.search(r'^version = "([^"]+)"$', pyproject, re.MULTILINE)
+    if not found:
+        raise Stop("pyproject.toml has no `version = \"…\"` line")
+    return found.group(1)
+
+
+def declare(root: Path, version: str) -> None:
+    """Write `version` where the package declares it, in both files, so they agree. The API's
+    description (`docs/reference/openapi.json`) is written again by its own command afterwards."""
+    for path, pattern, line in (
+        (root / PYPROJECT, r'^version = "[^"]+"$', f'version = "{version}"'),
+        (root / PACKAGE, r'^__version__ = "[^"]+"$', f'__version__ = "{version}"'),
+    ):
+        text, count = re.subn(
+            pattern, line, path.read_text(encoding="utf-8"), count=1, flags=re.MULTILINE
+        )
+        if count != 1:
+            raise Stop(f"{path} has no version line to rewrite")
+        path.write_text(text, encoding="utf-8")
+
+
+@dataclass(frozen=True)
+class Checks:
+    """What a head's checks say: `waiting`, `green`, `red` or `refused`, the names that say it,
+    and for `red` the ids of the check runs that failed."""
+
+    state: str
+    names: tuple[str, ...] = ()
+    failed: frozenset[int] = frozenset()
+
+
+def checks(check_runs: list[dict], statuses: list[dict],
+           ignore: frozenset[int] = frozenset()) -> Checks:
+    """Whether a release's pull request may merge, from its head's check runs and statuses as
+    GitHub's API lists them.
+
+    MORE THAN THE RULESET ASKS. `main` requires one status, the review. A release is not merged
+    on the review alone: every check of the head has to have passed, and `EXPECTED` has to be
+    among them.
+
+    THE LATEST RUN OF A NAME IS THE ONE READ, because a check that ran twice is listed twice.
+    `ignore` holds the check runs that are not read at all: the note check that started before
+    the pull request had its label, which fails, and fails again however often it is run.
+
+    `red` IS SAID ONLY WHEN NOTHING IS RUNNING, because a run that is still going cannot be run
+    again, and `refused` at once, because the review reads a head once."""
+    latest: dict[str, dict] = {}
+    for run in check_runs:
+        if run["id"] in ignore:
+            continue
+        held = latest.get(run["name"])
+        if held is None or (run.get("started_at") or "", run["id"]) > (
+            held.get("started_at") or "", held["id"]
+        ):
+            latest[run["name"]] = run
+    reviews = sorted(
+        (status for status in statuses if status.get("context") == REVIEW),
+        key=lambda status: (status.get("created_at") or "", status.get("id") or 0),
+    )
+    review = reviews[-1].get("state") if reviews else ""
+    if review in ("failure", "error"):
+        return Checks("refused", (REVIEW,))
+    unfinished = sorted(name for name, run in latest.items() if run.get("status") != "completed")
+    unfinished += [name for name in EXPECTED if name not in latest]
+    if unfinished:
+        return Checks("waiting", tuple(unfinished))
+    red = {name: run for name, run in latest.items() if run.get("conclusion") not in PASSED}
+    if red:
+        return Checks("red", tuple(sorted(red)), frozenset(run["id"] for run in red.values()))
+    if review != "success":
+        return Checks("waiting", (REVIEW,))
+    return Checks("green")
+
+
+def body_of(version: str, notes: str, fragments: int, date: str, issue: str, where: str) -> str:
+    """The description of a release's pull request. A description holds 65,536 characters, and
+    the notes of a night after a long gap are longer, so they are then left to `CHANGELOG.md`."""
+    tracked = f", tracked in #{issue}" if issue else ""
+    by = f" Opened by the nightly release workflow: {where}." if where else ""
+    # THE ONE CLOSING WORD OF THE DESCRIPTION, and never on the tracking issue, which the last
+    # job closes after the tag.
+    scope = (
+        f"Closes #{SCOPE}, the issue that says what a pull request of a release may contain: "
+        f"the review reads this one against it. It is closed already, and stays the scope of "
+        f"every such pull request.\n\n"
+    )
+    if not _FINAL.match(version):
+        return (
+            f"The package declares `{version}`, the development version of the next night's "
+            f"minor{tracked} (`docs/RELEASING.md`, \"Versions\").{by}\n\n{scope}"
+            f"- **Version line:** `{PYPROJECT}`, `{PACKAGE}`, and `{OPENAPI}` written again with "
+            f"`python -m beeverforge.api.openapi`.\n"
+            f"- **Nothing else changes.** It carries `{LABEL}`: there is nothing here a reader of "
+            f"the notes would notice.\n"
+        )
+    head = (
+        f"Release {version}{tracked}: the package declares `{version}`, and its notes are "
+        f"assembled (`docs/RELEASING.md`, \"The version pull request\").{by}\n\n{scope}"
+        f"- **Version line:** `{PYPROJECT}`, `{PACKAGE}`, and `{OPENAPI}` written again with "
+        f"`python -m beeverforge.api.openapi`.\n"
+        f"- **Notes:** `python3 scripts/release_notes.py assemble {version} --date {date}` wrote "
+        f"the `{version}` section at the top of `{CHANGELOG}` and removed the {fragments} "
+        f"fragments it used from `{FRAGMENTS}/`.\n"
+        f"- **Nothing else changes.** It carries `{LABEL}` because it assembles the notes and "
+        f"adds none.\n"
+    )
+    # A CLOSING WORD IN THE NOTES WOULD ACT: GitHub reads a description for them, links the issue
+    # to this pull request and closes it at the merge, and the review would read it as scope.
+    if _CLOSING.search(notes):
+        return (
+            f"{head}\nThe section names an issue after a closing word, which a description would "
+            f"act on: read it in this pull request's `{CHANGELOG}`.\n"
+        )
+    whole = f"{head}\n## The notes\n\n{notes.strip()}\n"
+    if len(whole) <= 60000:
+        return whole
+    return (
+        f"{head}\nThe section is too long for a description (GitHub holds one to 65,536 "
+        f"characters): read it in this pull request's `{CHANGELOG}`.\n"
+    )
+
+
+def fragments_in(root: Path) -> list[str]:
+    """The names of the fragments in `changes/`. A name that starts with a dot is not one."""
+    directory = root / FRAGMENTS
+    if not directory.is_dir():
+        return []
+    return sorted(path.name for path in directory.iterdir()
+                  if path.is_file() and not path.name.startswith("."))
+
+
+#: The waits between the tries of a command the network can drop (#894): four tries in all.
+WAITS = (15, 30, 60)
+#: How a wait is waited: the tests take it.
+_pause = time.sleep
+#: What makes a `gh api` call one that writes. With none of them it is a GET.
+_WRITES = ("-X", "--method", "-f", "--raw-field", "-F", "--field", "--input")
+
+
+def _again(command: list[str]) -> bool:
+    """Whether a command can run twice with no other effect, so a dropped connection is worth a
+    second try: it only reads, or it puts back what is there already. `git push` is one: the
+    version branch is pushed by force with the same head, and a tag pushed already is found up
+    to date. A command that writes is never run twice, as it could act twice."""
+    if command[:2] in (["git", "fetch"], ["git", "push"]):
+        return True
+    if command[:3] in (["gh", "run", "list"], ["gh", "run", "view"]):
+        return True
+    return command[:2] == ["gh", "api"] and not any(word in _WRITES for word in command[2:])
+
+
+def _command(command: list[str]) -> str:
+    """Run `gh`, `git` or Python and give what it printed. A command that fails stops the
+    release with what it said, which never holds the token: that travels in the environment.
+
+    WHAT THE NETWORK DROPS IS TRIED AGAIN (#894): a command `_again` allows runs up to four
+    times, 15, 30 and 60 seconds apart, and each failed try is said in the log. At 02:00 nobody
+    starts a run again, and one dropped connection would leave the night unreleased."""
+    tries = len(WAITS) + 1 if _again(command) else 1
+    for tried in range(1, tries + 1):
+        done = subprocess.run(command, capture_output=True, text=True)
+        if done.returncode == 0:
+            return done.stdout
+        said = (done.stderr or done.stdout).strip()[-800:]
+        if tried < tries:
+            wait = WAITS[tried - 1]
+            print(f"`{' '.join(command[:4])}` failed (try {tried} of {tries}), trying again in "
+                  f"{wait}s: {said[-300:]}", file=sys.stderr)
+            _pause(wait)
+    if tries > 1:
+        raise Stop(f"`{' '.join(command[:4])}` failed in {tries} tries: {said}")
+    raise Stop(f"`{' '.join(command[:4])}` failed: {said}")
+
+
+def _listed(run: Callable[[list[str]], str], workflow: str, *where: str, repo: str) -> dict | None:
+    """The newest run of a workflow that `where` selects, or none yet."""
+    found = json.loads(run(["gh", "run", "list", "--repo", repo, "--workflow", workflow, *where,
+                            "--json", "databaseId,status,conclusion,url"]) or "[]")
+    return max(found, key=lambda one: one["databaseId"]) if found else None
+
+
+def ci_green(
+    sha: str,
+    *,
+    repo: str,
+    run: Callable[[list[str]], str] = _command,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    timeout: float = 1800,
+    poll: float = 30,
+) -> str:
+    """The address of `main`'s CI run on `sha`, once it is green. A release starts from a commit
+    whose CI passed (rule 1), so anything else stops it, and the jobs that failed are named:
+    that text is what the maintainers read in the issue."""
+    deadline = clock() + timeout
+    while True:
+        found = _listed(run, "ci.yml", "--commit", sha, "--event", "push", repo=repo)
+        if found and found["status"] == "completed":
+            if found["conclusion"] == "success":
+                return found["url"]
+            jobs = json.loads(run(["gh", "run", "view", str(found["databaseId"]), "--repo", repo,
+                                   "--json", "jobs"]))["jobs"]
+            failed = sorted(job["name"] for job in jobs if job.get("conclusion") not in PASSED)
+            raise Stop(
+                f"`main`'s CI is not green on {sha}, so nothing is released from it. "
+                f"Not passed: {', '.join(failed) or found['conclusion']}. {found['url']}"
+            )
+        if clock() >= deadline:
+            raise Stop(
+                f"`main`'s CI on {sha} did not finish within {int(timeout)} seconds"
+                if found else f"no CI run was found for {sha} on `main`"
+            )
+        sleep(poll)
+
+
+def left_at(sha: str, *, run: Callable[[list[str]], str] = _command) -> list[str]:
+    """The fragments `changes/` holds at a commit of `main`."""
+    run(["git", "fetch", "--quiet", "origin", "main"])
+    listed = run(["git", "ls-tree", "--name-only", sha, f"{FRAGMENTS}/"])
+    names = (Path(line.strip()).name for line in listed.splitlines() if line.strip())
+    return sorted(name for name in names if not name.startswith("."))
+
+
+def published(
+    tag: str,
+    *,
+    repo: str,
+    run: Callable[[list[str]], str] = _command,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    timeout: float = 9600,
+    poll: float = 30,
+) -> str:
+    """The address of the release workflow's run for `tag`, once it passed and the release is
+    Latest. A release from `main` is always the highest version, so it is always Latest."""
+    deadline = clock() + timeout
+    while True:
+        found = _listed(run, "release.yml", "--branch", tag, "--event", "push", repo=repo)
+        if found and found["status"] == "completed":
+            if found["conclusion"] != "success":
+                raise Stop(
+                    f"the release workflow did not pass for {tag}. The tag exists, so that "
+                    f"version is burned: never push it again (docs/RELEASING.md, \"When a "
+                    f"release goes wrong\"). {found['url']}"
+                )
+            break
+        if clock() >= deadline:
+            raise Stop(f"the release workflow for {tag} did not finish within {int(timeout)} "
+                       f"seconds. The tag exists: watch the workflow, and do not tag again")
+        sleep(poll)
+    latest = json.loads(run(["gh", "api", f"repos/{repo}/releases/latest"]))["tag_name"]
+    if latest != tag:
+        raise Stop(f"the release workflow passed for {tag}, and Latest is {latest}: {found['url']}")
+    return found["url"]
+
+
+def pull_request(
+    version: str,
+    *,
+    repo: str,
+    today: str,
+    issue: str = "",
+    where: str = "",
+    author: str = "",
+    root: Path = Path("."),
+    run: Callable[[list[str]], str] = _command,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    timeout: float = 2400,
+    poll: float = 20,
+) -> str:
+    """One of a release's own pull requests, from its branch to its merge: the sha it merged as.
+
+    `version` final (x.y.z): the version line, the API's description and the assembled notes.
+    Anything else, which is the next development version: the version line and the description.
+
+    The branch is `version/<version>`, built on `origin/main` as it is fetched here, and pushed
+    over one a stopped run left. NOT `release/…`: those branches are release lines, and a
+    ruleset keeps them.
+
+    THE TOKEN IS THE RELEASE APP'S (`GH_TOKEN`). A pull request opened with a workflow's own
+    token starts no workflow, so its checks would never run. `author` is the App's slug: the
+    commit is then the App's, and `git` pushes with the token `gh` holds."""
+    final = bool(_FINAL.match(version))
+    branch = f"version/{version}"
+    title = f"The package declares {version}"
+
+    def api(path: str, *arguments: str):
+        return json.loads(run(["gh", "api", path, *arguments]) or "null")
+
+    if author:
+        bot = f"{author}[bot]"
+        run(["git", "config", "user.name", bot])
+        run(["git", "config", "user.email",
+             f"{api(f'/users/{bot}')['id']}+{bot}@users.noreply.github.com"])
+        run(["gh", "auth", "setup-git"])
+    run(["git", "fetch", "--quiet", "origin", "main"])
+    base = run(["git", "rev-parse", "origin/main"]).strip()
+    run(["git", "checkout", "--quiet", "-B", branch, "origin/main"])
+    declare(root, version)
+    run([sys.executable, "-m", "beeverforge.api.openapi"])
+    paths = [str(PYPROJECT), str(PACKAGE), str(OPENAPI)]
+    notes, used = "", 0
+    if final:
+        used = len(fragments_in(root))
+        assemble = [sys.executable, "scripts/release_notes.py", "assemble", version,
+                    "--date", today]
+        last = last_final(run(["git", "tag", "--list", "v*"]).split())
+        listing = None
+        try:
+            if last is not None:
+                # EVERY MERGE SINCE THE LAST RELEASE, READ HERE AND HANDED OVER IN A FILE (#909):
+                # `release_notes.py` stays offline.
+                handle, listing = tempfile.mkstemp(prefix="merged-", suffix=".json")
+                with os.fdopen(handle, "w", encoding="utf-8") as written:
+                    json.dump(merged_since("v{}.{}.{}".format(*last), "origin/main", repo=repo,
+                                           run=run), written)
+                assemble += ["--merged", listing]
+            notes = run(assemble)
+        finally:
+            if listing:
+                os.unlink(listing)
+        paths.append(str(CHANGELOG))
+        # `changes/` is not in the tree when it holds nothing, and `git add` refuses a path
+        # that matches nothing.
+        if (root / FRAGMENTS).is_dir():
+            paths.append(str(FRAGMENTS))
+    run(["git", "add", "-A", "--", *paths])
+    run(["git", "commit", "--quiet", "-m", title])
+    head = run(["git", "rev-parse", "HEAD"]).strip()
+    run(["git", "push", "--quiet", "--force", "origin", f"HEAD:refs/heads/{branch}"])
+
+    body = body_of(version, notes, used, today, issue, where)
+    owner = repo.split("/")[0]
+    found = api(f"repos/{repo}/pulls?head={owner}:{branch}&base=main&state=open")
+    if found:
+        pull = api(f"repos/{repo}/pulls/{found[0]['number']}", "-X", "PATCH",
+                   "-f", f"title={title}", "-f", f"body={body}")
+    else:
+        pull = api(f"repos/{repo}/pulls", "-f", f"title={title}", "-f", f"head={branch}",
+                   "-f", "base=main", "-f", f"body={body}")
+    number = pull["number"]
+    print(f"pull request #{number}, head {head}, on main at {base}", file=sys.stderr)
+
+    deadline = clock() + timeout
+
+    def runs() -> list[dict]:
+        return api(f"repos/{repo}/commits/{head}/check-runs?per_page=100")["check_runs"]
+
+    def wait(names: tuple[str, ...]) -> None:
+        if clock() >= deadline:
+            raise Stop(
+                f"#{number} did not have every check green within {int(timeout)} seconds; "
+                f"still waited for: {', '.join(names)}. https://github.com/{repo}/pull/{number}"
+            )
+        sleep(poll)
+
+    # THE LABEL CAN ONLY BE PUT ON A PULL REQUEST THAT EXISTS, so the note check starts once
+    # without it, and that run fails. It is waited for and set aside by its id BEFORE the label
+    # goes on: the run the label starts is then the only one read.
+    unlabelled: frozenset[int] = frozenset()
+    if LABEL not in [label["name"] for label in pull.get("labels") or []]:
+        while not unlabelled:
+            unlabelled = frozenset(r["id"] for r in runs() if r["name"] == NOTE_CHECK)
+            if not unlabelled:
+                wait((NOTE_CHECK,))
+        api(f"repos/{repo}/issues/{number}/labels", "-f", f"labels[]={LABEL}")
+
+    # ONE RERUN, because one test of the suite is known to fail now and then, and a night's
+    # release should not be lost to it. A check that fails again is a failure.
+    reran: frozenset[int] = frozenset()
+    while True:
+        seen = checks(
+            runs(), api(f"repos/{repo}/commits/{head}/statuses?per_page=100"), unlabelled
+        )
+        if seen.state == "green":
+            break
+        if seen.state == "refused":
+            raise Stop(
+                f"the review of #{number} asked for changes, so it is not merged: "
+                f"https://github.com/{repo}/pull/{number}"
+            )
+        if seen.state == "red" and not seen.failed <= reran:
+            if reran:
+                raise Stop(
+                    f"checks of #{number} failed again after one rerun: "
+                    f"{', '.join(seen.names)}. https://github.com/{repo}/pull/{number}"
+                )
+            failed = [r for r in runs() if r["id"] in seen.failed]
+            workflows = sorted({
+                address.group(1) for address in
+                (re.search(r"/actions/runs/(\d+)", r.get("details_url") or "") for r in failed)
+                if address
+            })
+            if not workflows:
+                raise Stop(
+                    f"checks of #{number} failed and are not runs this can start again: "
+                    f"{', '.join(seen.names)}. https://github.com/{repo}/pull/{number}"
+                )
+            print(f"failed, run again once: {', '.join(seen.names)}", file=sys.stderr)
+            for workflow in workflows:
+                run(["gh", "run", "rerun", workflow, "--repo", repo, "--failed"])
+            reran = seen.failed
+        wait(seen.names)
+
+    # A PULL REQUEST THAT MERGED MEANWHILE MAY CARRY A FRAGMENT the notes did not assemble: its
+    # change would ship in this release and be noted in the next one. A development version
+    # assembles no notes, so `main` may move under it.
+    if final:
+        now = api(f"repos/{repo}/git/ref/heads/main")["object"]["sha"]
+        if now != base:
+            raise Moved(
+                f"main moved from {base} to {now} while #{number} was checked: it is not merged"
+            )
+    merged = api(f"repos/{repo}/pulls/{number}/merge", "-X", "PUT", "-f", "merge_method=squash",
+                 "-f", f"sha={head}", "-f", f"commit_title={title} (#{number})")
+    print(f"merged #{number} as {merged['sha']}", file=sys.stderr)
+    return merged["sha"]
+
+
+def _outputs(found: Plan) -> str:
+    return "".join(f"{key}={value}\n" for key, value in (
+        ("release", "true" if found.release else "false"),
+        ("version", found.version),
+        ("tag", found.tag),
+        ("previous", found.previous),
+        ("reason", found.reason),
+    ))
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    asking = commands.add_parser("due", help="does this scheduled run take tonight's release")
+    asking.add_argument("--schedule", required=True, help="the cron line that started the run")
+    asking.add_argument("--run", required=True, type=int,
+                        help="this run's id, which `due` does not count")
+    planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
+    planning.add_argument("--kind", required=True, choices=("minor", "patch"))
+    going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
+    going.add_argument("--event", required=True, help="what started the run")
+    going.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
+    going.add_argument("--actor", required=True, help="who started this attempt")
+    declaring = commands.add_parser("declare", help="write a version in the package's two files")
+    declaring.add_argument("version")
+    following = commands.add_parser("next-dev", help="the development version after a release")
+    following.add_argument("version")
+    commands.add_parser("versions", help="the last release and the next minor, as `key=value`")
+    opening = commands.add_parser("pull-request", help="a release's pull request, to its merge")
+    opening.add_argument("version")
+    opening.add_argument("--issue", default="", help="the release's tracking issue")
+    opening.add_argument("--as", dest="author", default="", help="the release App's slug")
+    commands.add_parser("ci", help="main's CI is green on a commit").add_argument("sha")
+    commands.add_parser("left", help="no fragment is left at a commit").add_argument("sha")
+    commands.add_parser("published", help="the release workflow published a tag") \
+        .add_argument("tag")
+    commands.add_parser("push", help="push a ref, trying again what the network drops") \
+        .add_argument("ref")
+    args = parser.parse_args(argv)
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+
+    try:
+        if args.command in ("due", "go", "ci", "left", "published", "pull-request") and not repo:
+            raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
+        if args.command == "due":
+            # THIS RUN IS PLACED BY WHEN IT WAS CREATED, as `went_past` places every other one: a
+            # run created at 01:17 in Lisbon that waits past 02:00 for a runner is the night
+            # before's, or two runs could each take tonight (review of #907).
+            created = created_at(args.run, repo=repo)
+            since = night_of(night_of(created) - dt.timedelta(seconds=1))
+            print(verdict(args.schedule, created, went_past(since, args.run, repo=repo)), end="")
+        elif args.command == "plan":
+            listed = subprocess.run(
+                ["git", "tag", "--list", "v*"], check=True, capture_output=True, text=True
+            )
+            tags = listed.stdout.split()
+            declared = declared_in(PYPROJECT.read_text(encoding="utf-8"))
+            last = last_final(tags)
+            merged = merges(merged_commits("v{}.{}.{}".format(*last), "HEAD")) if last else []
+            found = plan(args.kind, declared, tags, fragments_in(Path(".")), merged)
+            print(_outputs(found), end="")
+        elif args.command == "go":
+            environment, started = go(args.event, args.attempt, args.actor, repo=repo)
+            print(f"go={environment}\nstarted={started}")
+        elif args.command == "declare":
+            declare(Path("."), args.version)
+        elif args.command == "versions":
+            listed = subprocess.run(
+                ["git", "tag", "--list", "v*"], check=True, capture_output=True, text=True
+            )
+            previous, following_minor = next_minor(listed.stdout.split())
+            print(f"previous={previous}\nnext={following_minor}")
+        elif args.command == "ci":
+            print(ci_green(args.sha, repo=repo))
+        elif args.command == "left":
+            left = left_at(args.sha)
+            if left:
+                raise Stop(
+                    f"{args.sha} still holds {', '.join(left)} in `{FRAGMENTS}/`: a pull request "
+                    f"merged beside the version pull request. It is not tagged. Revert the "
+                    f"version pull request, and run the release again (docs/RELEASING.md, "
+                    f"\"Verifying the commit to be tagged\")"
+                )
+        elif args.command == "published":
+            print(published(args.tag, repo=repo))
+        elif args.command == "push":
+            _command(["git", "push", "origin", args.ref])
+        elif args.command == "pull-request":
+            where = ""
+            if os.environ.get("GITHUB_RUN_ID"):
+                where = (f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{repo}"
+                         f"/actions/runs/{os.environ['GITHUB_RUN_ID']}")
+            print(pull_request(
+                args.version, repo=repo, issue=args.issue, where=where, author=args.author,
+                today=dt.datetime.now(ZONE).date().isoformat(),
+                timeout=float(os.environ.get("RELEASE_PR_TIMEOUT", "2400")),
+                poll=float(os.environ.get("RELEASE_PR_POLL", "20")),
+            ))
+        else:
+            print(next_development(args.version))
+    except Moved as moved:
+        print(f"::warning::{moved}", file=sys.stderr)
+        return MOVED
+    except Stop as stop:
+        print(f"::error::{stop}", file=sys.stderr)
+        if os.environ.get("GITHUB_OUTPUT"):
+            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+                outputs.write(f"stopped={' '.join(str(stop).split())}\n")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

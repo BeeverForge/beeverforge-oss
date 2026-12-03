@@ -12,11 +12,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+from pathlib import Path
 
 from dotenv import load_dotenv
 
 from beeverforge import former_names
 from beeverforge.factory import resolve_box_image
+from beeverforge.namespace import operator_path
 from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.connection import (
@@ -38,7 +40,11 @@ async def main() -> None:
     ap.add_argument("--promote", action="store_true")
     args = ap.parse_args()
 
-    load_dotenv()
+    # #863: only the working directory's own `.env`, never one found by searching upwards from
+    # the package (a bare `load_dotenv()`), nor from the working directory (`find_dotenv(usecwd=
+    # True)` still walks to the root); then the operator file, which only fills what is unset.
+    load_dotenv(Path.cwd() / ".env")
+    load_dotenv(operator_path("env"))
     former_names.warn(former_names.carry_over())  # an OpenFactory 0.7 `.env` too (#264)
     # Dialled as the worker is born (#73): the bare `connect()` ended an unreachable engine in a
     # traceback; this waits a bounded time for it to listen, then says so in one sentence. An

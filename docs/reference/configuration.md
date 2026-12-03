@@ -559,13 +559,12 @@ ask for a variable that is already set.
 
 Secrets and deployment coordinates. The ones you will actually set:
 
-**Two files, in precedence order.** The command line's own environment load and `serve` read the
-`.env` in the working directory, and then `~/.beeverforge/env`, which fills in only what is still
-unset. Those two loads read only the working directory's own `.env`: never one in a directory above
-it, and never one above the installed package, so a clone inside a larger workspace does not pick
-up another project's `.env` through them. Not yet the Temporal entry points: `beeverforge worker`,
-the starter and the schedule still search for a `.env` upwards from the package and fill in what is
-still unset, until a follow-up fixes them.
+**Two files, in precedence order.** The command line's own environment load, `serve`,
+`beeverforge worker`, the starter and the schedule read the `.env` in the working directory, and
+then `~/.beeverforge/env`, which fills in only what is still unset. Each reads only the working
+directory's own `.env`: never one in a directory above it, and never one above the installed
+package, so a clone inside a larger workspace does not pick up another project's `.env` through
+them.
 
 **An OpenFactory 0.7 deployment's `OPENFACTORY_*` variables are read until BeeverForge 1.1.** Each
 process reads an `OPENFACTORY_<NAME>` as `BEEVERFORGE_<NAME>` when that name is unset, after loading
@@ -620,7 +619,7 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `TEMPORAL_TLS_CERT` · `TEMPORAL_TLS_KEY` | the paths of the client certificate and its private key the engine connection presents (mutual TLS). `TEMPORAL_TLS_KEY` is read through the credential store. A file either names that cannot be read refuses the connection in one sentence naming the setting and the path, as an unreadable `TEMPORAL_TLS_SERVER_CA_CERT` does. With `TEMPORAL_API_KEY` set as well, the connection presents the certificate **and** sends the key — a self-hosted server with mutual TLS and a JWT authorizer asks for both. Either alone is used alone |
 | `TEMPORAL_TLS_SERVER_CA_CERT` | the path (a path only, not a credential-store reference: a CA is not a secret) of the CA the engine's server certificate is checked against, for the engine connection alone: the rest of the process keeps its own trust store. Set, it **replaces** the system's trust store for this connection rather than adding to it, so a server certificate any other CA signed is refused at the handshake, a public CA's included (temporalio's client core hands this CA to its TLS connector as the only root, and asks for the system's roots only when none is set). Unset → the system's trust store, as before. Used with any of the three settings above, or with none of them for a server that asks for no credential but speaks TLS |
 | `TEMPORAL_AUTH_REFRESH_SECONDS` | how often the worker and the panel read `TEMPORAL_API_KEY` again from where it is stored (a file rewritten in place, a store that answers a fresh token). A key that changed is handed to the client they already hold: no reconnect, no restart. Set it below a short-lived token's lifetime. A re-read the store refuses drops the key at once: the client presents no key from that read on, as a new connection would be refused. A re-read that answers nothing — the key gone from the store, or the store not answering (unreachable, a timeout) — keeps the key the client has for `BEEVERFORGE_STORED_TOKEN_TTL` after the store last answered one, then the client presents no key; either way the engine then refuses what needs one. Each change of state is said once in the log, a refusal apart from a store that did not answer and from a key nobody holds, by name and never by value. Read when the client is made: a changed interval applies to the next client, not to the one already held. Unset, or not a finite number of seconds above zero → `60` |
-| `BEEVERFORGE_MAX_CONCURRENT_JOBS` · `BEEVERFORGE_MAX_TURNS` · `BEEVERFORGE_AGENT_TIMEOUT` | the floor and the job's limits: [below](#the-floor-the-limits-and-the-state-directory), with their defaults |
+| `BEEVERFORGE_MAX_CONCURRENT_JOBS` · `BEEVERFORGE_JOBS_PER_PROJECT` · `BEEVERFORGE_MAX_TURNS` · `BEEVERFORGE_AGENT_TIMEOUT` | the floor, the lane per project and the job's limits: [below](#the-floor-the-limits-and-the-state-directory), with their defaults |
 | `BEEVERFORGE_PREVIEW_RUNTIME` | which runtime runs a preview: `compose` \| `none` \| the kind an installed add-on registers. Unset → `none`; the compose stack's file sets `compose`. The deployment's to name, never a repository's ([setup/previews.md](../setup/previews.md)) |
 | `BEEVERFORGE_PREVIEW_REACH` · `BEEVERFORGE_PANEL_CONTAINER` · `BEEVERFORGE_PREVIEW_PORTS` | how the panel reaches a preview: `network` (unset means this) — the worker joins the panel's container, `beeverforge-panel` on the compose stack, to each preview's own network — or `loopback`, one machine: exposed services on 127.0.0.1 at ports within `lo-hi` |
 | `BEEVERFORGE_PREVIEW_DOMAIN` | the domain previews are served under; the worker and the panel must agree. Unset → no preview is served; the compose stack's file sets `preview.localhost`. Sharing a plain-http panel's registrable domain fails `beeverforge doctor` |
@@ -655,6 +654,7 @@ environment](#the-environment)).
 | variable | what it sets | unset | a value it cannot read | `OPENFACTORY_*` spelling |
 |---|---|---|---|---|
 | `BEEVERFORGE_MAX_CONCURRENT_JOBS` | the floor: how many jobs may be in flight at once. The poller and a manual scan start at most this many minus those running. `0` pauses pickup | `1` | not a whole number → `1`; below `0` → `0` | `OPENFACTORY_MAX_CONCURRENT_JOBS`, until 1.1 |
+| `BEEVERFORGE_JOBS_PER_PROJECT` | the lane: how many jobs of one project the poller and a manual scan keep in flight at once, inside the floor. While that many of a project's jobs run, they start no other of its TO-DO cards, which wait their turn in the order the project picks cards up, and other projects' cards still start | `0` (no lane: the floor alone decides) | not a whole number → `0`, said in the log; below `0` → `0` | `OPENFACTORY_JOBS_PER_PROJECT`, until 1.1 |
 | `BEEVERFORGE_MAX_TURNS` | how many turns one pass of the `claude_code` harness may take (`--max-turns`) | `200` | must be a whole number: anything else raises when the harness is built | `OPENFACTORY_MAX_TURNS`, until 1.1 |
 | `BEEVERFORGE_AGENT_TIMEOUT` | how many seconds one pass may run, on every harness, before it is stopped | `14400` (four hours) | must be a whole number of seconds: read once, when the sandbox code loads, and anything else raises there | `OPENFACTORY_AGENT_TIMEOUT`, until 1.1 |
 | `BEEVERFORGE_PREVIEW_MAX` | how many previews run at once | `4` | not a positive whole number → `4`, said once in the log | `OPENFACTORY_PREVIEW_MAX`, until 1.1 |

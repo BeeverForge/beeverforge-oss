@@ -88,8 +88,9 @@ MUTATIONS = [
 
     ("the change set drops untracked files — the file it would have blocked is never seen",
      "beeverforge/knowledge/gate.py",
-     '        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"],',
-     '        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=no"],'),
+     # RE-PINNED 2026-12-02 (#733): `_status` runs it as the repository's owner
+     '    args = ["status", "--porcelain", "--untracked-files=all"]',
+     '    args = ["status", "--porcelain", "--untracked-files=no"]'),
 
     # ── rows 14-16: a gate that could not SEE the change is not a green gate (#250) ────────────
     ("a repository git could not read is answered as a change that touched nothing",
@@ -109,9 +110,10 @@ MUTATIONS = [
 
     ("git's own reason is dropped, so an operator cannot tell a missing `.git` from a refused "
      "ownership", "beeverforge/knowledge/gate.py",
-     "            f\"git could not say what changed in {repo}: {(out.stderr or '').strip()[:200] "
-     "or\n",
-     "            f\"git could not say what changed in {repo}: {'' or\n"),
+     # RE-PINNED 2026-12-02 (#733): git's words now come after the remedy a repository gets
+     "            (out.stderr or '').strip()[:200] or f'`git status` exited {out.returncode}'} — an "
+     "\"\n",
+     "            '' or f'`git status` exited {out.returncode}'} — an \"\n"),
 
     ("the CLI swallows it and exits 0 — the green light a CI job branches on", "beeverforge/cli.py",
      "        except GitCannotSay as exc:\n            typer.echo(f\"✗ {exc}\")\n"

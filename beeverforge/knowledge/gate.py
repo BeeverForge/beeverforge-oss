@@ -40,6 +40,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import NamedTuple
 
+from beeverforge import gitowner
 from beeverforge.knowledge import check as _check
 from beeverforge.knowledge.contracts import ANSWERED, Gap
 from beeverforge.knowledge.inventory import WHY_NOT, classify, read_inventory
@@ -290,18 +291,11 @@ def changed_paths(repo: Path) -> list[str]:
     shallow or detached checkout, `detected dubious ownership in repository`, a permission error,
     or this timeout.
 
-    An empty list still means an empty change, and that is the whole point of the distinction."""
-    try:
-        out = subprocess.run(["git", "status", "--porcelain", "--untracked-files=all"],
-                             cwd=str(repo), capture_output=True, text=True, check=False,
-                             timeout=60)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise GitCannotSay(f"could not run git in {repo} ({exc}) — so what this change touches "
-                           f"is unknown, and an unread change is not a judged one") from exc
-    if out.returncode != 0:
-        raise GitCannotSay(
-            f"git could not say what changed in {repo}: {(out.stderr or '').strip()[:200] or
-            f'`git status` exited {out.returncode}'} — an unread change is not a judged one")
+    An empty list still means an empty change, and that is the whole point of the distinction.
+
+    READ AS THE REPOSITORY'S OWNER (#733): root is refused a person's repository, and the refusal
+    raises with its cause and remedy, as git's own failure there does."""
+    out = _status(repo)
     paths: list[str] = []
     for line in out.stdout.splitlines():
         if len(line) < 4:
@@ -311,6 +305,26 @@ def changed_paths(repo: Path) -> list[str]:
             rest = rest.split(" -> ", 1)[1]
         paths.append(rest.strip().strip('"'))
     return sorted(set(paths))
+
+
+def _status(repo: Path) -> subprocess.CompletedProcess:
+    """`git status` of `repo`, as its owner (#733), or `GitCannotSay` with why it could not say:
+    a refusal's cause and remedy, git's own words in a repository with a remedy, or what ran."""
+    args = ["status", "--porcelain", "--untracked-files=all"]
+    try:
+        out = gitowner.run_git(repo, args, timeout=60)
+    except gitowner.Refused as exc:
+        raise GitCannotSay(f"git could not say what changed in {repo}: {exc} — an unread change "
+                           f"is not a judged one") from exc
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise GitCannotSay(f"could not run git in {repo} ({exc}) — so what this change touches "
+                           f"is unknown, and an unread change is not a judged one") from exc
+    if out.returncode != 0:
+        raise GitCannotSay(
+            f"git could not say what changed in {repo}: {gitowner.failed_read(repo, args, out) or
+            (out.stderr or '').strip()[:200] or f'`git status` exited {out.returncode}'} — an "
+            f"unread change is not a judged one")
+    return out
 
 
 def render_gate_lines(verdicts: Iterable[object], *, stance: str, mode: str,

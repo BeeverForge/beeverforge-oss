@@ -69,9 +69,12 @@ MUTATIONS = [
      "        self._handed_back = []\n",
      ""),
 
+    # re-pinned for #699: the mark is written under a `try`, as the job's is
     ("the promotion writes its outcomes on the card again", PROMOTION,
-     "        if state in PROGRESS_MARKS:\n            self.tracker.set_state(ticket_ref, state)\n",
-     "        if True:\n            self.tracker.set_state(ticket_ref, state)\n"),
+     "        if state in PROGRESS_MARKS:\n            try:\n"
+     "                self.tracker.set_state(ticket_ref, state)\n",
+     "        if True:\n            try:\n"
+     "                self.tracker.set_state(ticket_ref, state)\n"),
 
     ("the promotion's entries stamp nothing on their results", PROMOTION,
      "for _entry in (\"promote\", \"release_prod\"):\n",
