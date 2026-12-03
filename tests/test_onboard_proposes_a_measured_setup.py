@@ -20,9 +20,12 @@ from pathlib import Path
 
 import pytest
 
-from beeverforge import namespace
+from beeverforge import box_prove, namespace
 from beeverforge.contracts.project import Project, ProviderRef
 from beeverforge.onboarding import onboard as ob
+
+#: `box_prove.save` itself, kept before the fixture below stands in for it.
+_SAVE = box_prove.save
 
 
 def _origin(tmp_path: Path, name: str, *, with_manifest: bool = False,
@@ -195,6 +198,53 @@ def test_a_repo_that_already_declares_is_proven_and_not_reproposed(tmp_path, wir
     if forge.opened:  # the map may still be new — but never the manifest
         shown = forge.opened[0]["body"]
         assert "already declares its manifest" in shown
+
+
+def test_a_first_proof_and_one_that_says_otherwise_change_the_record_and_a_repeat_does_not(
+        tmp_path, wired, monkeypatch):
+    """`proof_changed` is what lets an onboarding run twice say that the second changed nothing
+    (#237), and it is read off the RECORD — the file the pickup gate and the doctor read — before
+    and after the proof: a first proof, then the same verdict again, then the other verdict, then
+    a fresh proof in place of one that had been marked stale."""
+    origins, _, proved = wired
+    origins["acme/api"] = _origin(tmp_path, "api", with_manifest=True)
+    monkeypatch.setenv("BEEVERFORGE_PROOFS", str(tmp_path / "proofs"))
+    monkeypatch.setattr("beeverforge.box_prove.save", _SAVE)
+    monkeypatch.setattr("beeverforge.box_prove.prove", lambda key, image, probes, on_stage=None: (
+        box_prove.Proof(project=key, image=image, ok=bool(proved["ok"]))))
+
+    def onboarded() -> tuple[str, object]:
+        out = ob.onboard_source_repo(_project(), "acme/api")
+        return out.proof, getattr(out, "proof_changed", None)
+
+    assert box_prove.load("dsk") is None
+    assert onboarded() == ("proven", True), "a first proof is a change"
+    assert box_prove.load("dsk").ok is True, "the record the gate reads was not written"
+    assert onboarded() == ("proven", False), "the same verdict again is not a change"
+    proved["ok"] = False
+    assert onboarded() == ("failed", True), "a proof that now says otherwise is a change"
+    assert onboarded() == ("failed", False)
+    aged = box_prove.load("dsk")
+    aged.stale = "the project's box image was set to another"
+    _SAVE(aged)
+    assert onboarded() == ("failed", True), "a fresh proof in place of a stale one is a change"
+    assert box_prove.load("dsk").stale == ""
+
+
+def test_a_proof_that_was_skipped_changes_no_record(tmp_path, wired, monkeypatch):
+    origins, _, _ = wired
+    origins["acme/api"] = _origin(tmp_path, "api", with_manifest=True)
+    monkeypatch.setenv("BEEVERFORGE_PROOFS", str(tmp_path / "proofs"))
+
+    def no_box(*_a, **_k):
+        raise RuntimeError("docker is not installed in this environment")
+
+    monkeypatch.setattr("beeverforge.box_prove.prove", no_box)
+
+    out = ob.onboard_source_repo(_project(), "acme/api")
+
+    assert out.proof.startswith("skipped"), out.proof
+    assert getattr(out, "proof_changed", None) is False and box_prove.load("dsk") is None
 
 
 def test_TWO_repos_get_two_prs_each_proven_on_its_own_key(tmp_path, wired):
