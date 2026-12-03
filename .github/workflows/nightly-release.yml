@@ -11,8 +11,10 @@
 # Every decision is `scripts/nightly_release.py`'s, and the rehearsal is
 # `scripts/rehearse-upgrade.sh`: this file only orders them, and gives each the token it needs.
 #
-# A NIGHT WITH NOTHING TO RELEASE IS A GREEN RUN THAT SAYS SO. `changes/` holds no fragment, or a
-# candidate is being tried: `plan` ends there, and no other job starts.
+# A NIGHT WITH NOTHING TO RELEASE IS A GREEN RUN THAT SAYS SO. Nothing merged since the last
+# release but the release's own pull requests, or a candidate is being tried: `plan` ends there,
+# and no other job starts. A night that merged anything releases it, fragment or not (#909), and
+# its notes end with every pull request merged since the release before.
 #
 # A HOTFIX IS THE SAME RUN, STARTED BY HAND with `kind: patch`. It refuses when `main` carries
 # more than fixes since the last release: that patch goes on a release branch, by hand.

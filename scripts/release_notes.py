@@ -3,7 +3,7 @@
 
     python3 scripts/release_notes.py check [--labels JSON] < <git diff --name-status>
     python3 scripts/release_notes.py preview <x.y.z>
-    python3 scripts/release_notes.py assemble <x.y.z> [--date YYYY-MM-DD]
+    python3 scripts/release_notes.py assemble <x.y.z> [--date YYYY-MM-DD] [--merged FILE]
     python3 scripts/release_notes.py page <tag>
 
 Run from the root of a checkout, like `scripts/collect-release-assets.sh`: it reads `changes/`,
@@ -42,6 +42,12 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
   assemble  the final's version pull request: the version's section goes to the top of
             CHANGELOG.md, the fragments it used are removed, and the notes the release page will
             carry are printed
+            `--merged FILE` ends them with "Merged since vX.Y.Z" (#909): every pull request
+            merged into `main` since the release before, labelled `no-release-note` or not, and
+            the issues each closes, so the maintainers follow everything that went in. The
+            nightly release reads them from GitHub (`scripts/nightly_release.py`) and hands them
+            over in that file, so this script stays offline. With it, a version with no fragment
+            has notes too: a sentence that says so, and the list
   page      the notes part of a release's page, for `scripts/release-page-body.sh`: a final's
             section of CHANGELOG.md, or a candidate's fragments as they stand. It never fails the
             run: by the time the page is written the images are published under the tag, and a
@@ -102,6 +108,12 @@ _NAME = re.compile(r"^(?P<ref>[0-9]+|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})"
 _FINAL = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 _DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 _EXAMPLE = "changes/<issue>.<type>.md"
+_TAG = re.compile(r"^v[0-9]+\.[0-9]+\.[0-9]+$")
+_SHA = re.compile(r"^[0-9a-f]{7,40}$")
+
+#: The notes of a version whose pull requests carried no fragment, above the list of what merged.
+NO_FRAGMENT = ("No change in this release was written for readers of the notes: every pull "
+               "request it carries is listed below.")
 
 
 def _types() -> str:
@@ -262,6 +274,60 @@ def render(fragments: list[Fragment], still: list[tuple[str, str]] | None = None
     return "\n\n".join(groups) + "\n"
 
 
+def read_merged(path: Path) -> tuple[dict | None, str]:
+    """The list `--merged` names, `{"since": "vX.Y.Z", "pulls": [...]}`, where each pull is
+    `{"number", "title", "issues"}` or, for a commit no pull request merged, `{"sha", "title"}`.
+    Anything else is refused by what is wrong in it, and nothing is written."""
+    try:
+        listed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, f"{path} is not a list of what merged that can be read: {exc}"
+
+    def wrong(why: str) -> tuple[None, str]:
+        return None, f"{path}: {why}, so the notes of what merged cannot be written from it"
+
+    if not isinstance(listed, dict) or not _TAG.match(str(listed.get("since", ""))):
+        return wrong('it needs "since", the tag of the release before (vX.Y.Z)')
+    pulls = listed.get("pulls")
+    if not isinstance(pulls, list):
+        return wrong('it needs "pulls", a list')
+    for at, pull in enumerate(pulls):
+        if not isinstance(pull, dict) or not isinstance(pull.get("title"), str) \
+                or not pull["title"].strip() or "\n" in pull["title"]:
+            return wrong(f"entry {at} has no title of one line")
+        if "number" in pull:
+            issues = pull.get("issues", [])
+            if type(pull["number"]) is not int or not isinstance(issues, list) \
+                    or any(type(issue) is not int for issue in issues):
+                return wrong(f"entry {at} needs a pull request number and its issues' numbers")
+        elif not _SHA.match(str(pull.get("sha", ""))):
+            return wrong(f"entry {at} is neither a pull request nor a commit")
+    return listed, ""
+
+
+def _quiet(title: str) -> str:
+    """A title as the list writes it: an `@name` in it would notify that person from the release
+    page, so a zero-width space follows every `@` (review of #910)."""
+    return title.replace("@", "@\u200b")
+
+
+def _merged_item(pull: dict) -> str:
+    if "number" not in pull:
+        return f"- `{pull['sha']}` {_quiet(pull['title'])}"
+    issues = pull.get("issues") or []
+    named = ", ".join(f"#{issue}" for issue in issues)
+    # NO CLOSING WORD: these lines are in the version pull request's description, where "closes
+    # #12" would act on an issue the release only tells about.
+    tail = f", issue {named}" if len(issues) == 1 else f", issues {named}" if issues else ""
+    return f"- #{pull['number']} {_quiet(pull['title'])}{tail}"
+
+
+def render_merged(listed: dict) -> str:
+    """"Merged since vX.Y.Z": one line per pull request or commit, oldest first (#909)."""
+    items = "\n".join(_merged_item(pull) for pull in listed["pulls"])
+    return f"### Merged since {listed['since']}\n\n{items}\n"
+
+
 def section_of(changelog: str, version: str) -> str | None:
     """The body of `## <version> (…)` in CHANGELOG.md, without its heading, or None."""
     lines = changelog.splitlines()
@@ -352,7 +418,7 @@ def preview(version: str) -> int:
     return 0
 
 
-def assemble(version: str, date: str) -> int:
+def assemble(version: str, date: str, merged: Path | None = None) -> int:
     if not _FINAL.match(version):
         print(f"`{version}` is not a final version (x.y.z): the notes are assembled for the final "
               f"release, and a candidate's page shows the fragments as they stand",
@@ -370,17 +436,28 @@ def assemble(version: str, date: str) -> int:
         print(f"CHANGELOG.md already has the notes of {version}: nothing was written",
               file=sys.stderr)
         return 1
+    listed = None
+    if merged is not None:
+        listed, why = read_merged(merged)
+        if listed is None:
+            print(why, file=sys.stderr)
+            return 1
     fragments = _usable_fragments()
     still = _readable_register()
     if fragments is None or still is None:
         return 1
-    if not fragments:
-        print(f"there is no fragment in {FRAGMENTS.as_posix()}/, so {version} would have no "
-              f"notes: a change a reader should hear about is added as a fragment first",
+    if not fragments and not (listed and listed["pulls"]):
+        print(f"there is no fragment in {FRAGMENTS.as_posix()}/, and nothing merged since the "
+              f"release before, so {version} would have no notes: a change a reader should hear "
+              f"about is added as a fragment first",
               file=sys.stderr)
         return 1
 
-    notes = render(fragments, still)
+    notes = render(fragments, still) if fragments else f"{NO_FRAGMENT}\n"
+    if not fragments and still:
+        notes += "\n" + render([], still)
+    if listed and listed["pulls"]:
+        notes += "\n" + render_merged(listed)
     section = f"## {version} ({date})\n\n{notes}\n"
     # NEWEST FIRST: above the first version already there, under the file's own introduction
     lines = written.splitlines(keepends=True)
@@ -442,6 +519,8 @@ def main(argv: list[str]) -> int:
     assembling = commands.add_parser("assemble", help="write a final version's notes")
     assembling.add_argument("version")
     assembling.add_argument("--date", default=datetime.date.today().isoformat())
+    assembling.add_argument("--merged", type=Path, default=None,
+                            help="a JSON file: every pull request merged since the last release")
     commands.add_parser("page", help="the notes part of a release's page").add_argument("tag")
     args = parser.parse_args(argv)
 
@@ -456,7 +535,7 @@ def main(argv: list[str]) -> int:
     if args.command == "preview":
         return preview(args.version)
     if args.command == "assemble":
-        return assemble(args.version, args.date)
+        return assemble(args.version, args.date, args.merged)
     return page(args.tag)
 
 
