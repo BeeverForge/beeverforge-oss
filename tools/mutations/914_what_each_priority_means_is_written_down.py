@@ -9,7 +9,9 @@ work is read from it. `docs/PRIORITIES.md` says what each label means. The claim
 
   the page       a priority loses its row; a question loses its place; `p0` is no longer what
                  blocks the BEP; anyone may set it; a closed issue there still blocks; a priority
-                 follows an issue's size; milestones come back; a factory is told half the order
+                 follows an issue's size; milestones come back; a factory is told half the order,
+                 or is said to take the older issue; a search is gone; a mention is a dependency;
+                 the label stays when the reason goes; a plan's labels or a hotfix set a priority
   the way in     CONTRIBUTING.md and the documentation's index no longer link the page, and
                  CONTRIBUTING no longer says the rule
   the release    RELEASING.md speaks of a milestone again
@@ -58,6 +60,31 @@ MUTATIONS = [
     ("a factory is told only the first label", PAGE,
      "beeverforge project pickup-priority <project> p0 p1 p2 p3 p4 p5",
      "beeverforge project pickup-priority <project> p0"),
+
+    ("inside one priority a factory is said to take the older issue (review of #915)", PAGE,
+     "- A factory takes the cards of one priority as the board ranks them: board order breaks"
+     " every tie.\n",
+     "- A factory takes its cards in the same order.\n"),
+
+    ("one of the two searches is gone", PAGE,
+     '  --match body,comments "CORE#<n>"\n',
+     '  --match body,comments "<n>"\n'),
+
+    ("a mention is read as a dependency", PAGE,
+     "Read what each result says: a mention is not a dependency.",
+     "Every result is a dependency."),
+
+    ("the label stays when the reason goes", PAGE,
+     "**The label goes when the reason goes.**",
+     "**The label stays.**"),
+
+    ("the labels of a plan set a priority", PAGE,
+     "**The labels `critical-path` and `epic`.** They record a plan.",
+     "**The labels `critical-path` and `epic`.** They raise a priority."),
+
+    ("a hotfix is a priority of its own", PAGE,
+     "**The label `hotfix`.** It says how a fix ships",
+     "**The label `hotfix`.** It comes before `p0`"),
 
     # ── the way in ──────────────────────────────────────────────────────────────────────────
     ("CONTRIBUTING.md no longer links the page", CONTRIBUTING,

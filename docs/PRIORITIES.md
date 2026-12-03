@@ -122,11 +122,14 @@ gh issue list --search "is:open -label:p0 -label:p1 -label:p2 -label:p3 -label:p
 
 ## The order of work
 
-`p0` first, then `p1`, and so on. Inside one priority, the older issue goes first, unless one
-issue says it depends on another.
+`p0` first, then `p1`, and so on.
 
-A factory deployment that works this repository takes its cards in the same order once it is told
-the labels ([configuration.md](configuration.md), "Which card goes first"):
+**Inside one priority, the labels decide nothing more.**
+- A person takes the older issue first, unless one issue says it depends on another.
+- A factory takes the cards of one priority as the board ranks them: board order breaks every tie.
+
+A factory deployment that works this repository takes its cards by priority once it is told the
+labels ([configuration.md](configuration.md), "Which card goes first"):
 
 ```bash
 beeverforge project pickup-priority <project> p0 p1 p2 p3 p4 p5
