@@ -65,7 +65,7 @@ def _a_fact(s) -> str:
 
     got = record_fact(docs_repo="ctx", clone_url=str(s.context), term="Churn", body="Leaving.",
                       said_by="ana", today="2026-01-01")
-    assert got.ok or "two owners" in got.detail, got
+    assert got.ok or s.refused, got
     return got.detail
 
 
@@ -91,7 +91,7 @@ def _a_confirmed_capability(s) -> str:
     got = confirm_in_repository(docs_repo="ctx", clone_url=str(s.context), slug="churn",
                                 flow=Flow(slug="churn", title="Churn"), confirmed_by="ana",
                                 today="2026-01-01")
-    assert got.ok or "two owners" not in got.detail
+    assert got.ok or s.refused, got
     return got.detail
 
 
@@ -102,7 +102,7 @@ def _an_import(s) -> str:
                       brought=Brought(name="old", digest="0123abcd" * 8, documents={"notes/a.md": b"# a\n"}),
                       forge=SimpleNamespace(list_branches=lambda repo, prefix="": []), by="ana",
                       today="2026-01-01")
-    assert got.ok or "two owners" in got.detail, got
+    assert got.ok or s.refused, got
     return got.detail
 
 
@@ -142,7 +142,7 @@ def _the_products_context(s) -> str:
     s.mp.setattr(onboarding, "_backfill", lambda *a, **k: (None, ["docs/a.md"]))
     project = SimpleNamespace(name="myapp", product=SimpleNamespace(docs_repo="ctx"))
     got = onboarding.onboard_product_context(project, sources=["acme/myapp"])
-    assert got.ok or "two owners" in got.detail, got
+    assert got.ok or s.refused, got
     return got.detail
 
 
@@ -184,27 +184,43 @@ def _a_proposal(s) -> str:
     (checkout / "beeverforge.yaml").write_text("project: myapp\n", encoding="utf-8")
     got = propose(checkout=checkout, manifest_path="beeverforge.yaml", repo="ctx",
                   clone_url=str(s.context), base="main", forge=_Forge(), project_name="myapp")
-    assert got.ok or "two owners" in got.detail, got
+    assert got.ok or s.refused, got
     return got.detail
 
 
 def _a_published_map(s) -> str:
-    from beeverforge.knowledge.pipeline import PUBLISHED, publish_dir
+    from beeverforge.knowledge.pipeline import FAILED, PUBLISHED, publish_dir
 
     src = s.root / "map"
     src.mkdir()
     (src / "index.md").write_text("# map\n", encoding="utf-8")
     got = publish_dir(src, str(s.context), project=SimpleNamespace(name="myapp"),
                       subpath=Path(".okf/repos/myapp"), message="chore(okf): a map", what="a map")
-    assert got == PUBLISHED or s.refused, (got, s.log())
+    # A REFUSAL IS A FAILED PUBLICATION, NEVER A RAISE: the outcome is a word, and the cause is
+    # in the log
+    assert got == (FAILED if s.refused else PUBLISHED), (got, s.log())
     return ""
+
+
+def _a_reachability_probe(s) -> str:
+    from beeverforge import credentials
+    from beeverforge.adapters.forge import registry
+    from beeverforge.product import onboard
+
+    s.mp.setattr(registry, "clone_url_for", lambda project, repo, token=None: str(s.context))
+    s.mp.setattr(onboard, "_context_token", lambda project: None)
+    s.mp.setattr(credentials, "forge_token_for", lambda project: None)
+    s.mp.setattr(credentials, "deployment_forge_token", lambda project: None)
+    ok, why = onboard.context_reachability(SimpleNamespace(name="myapp"), "ctx")
+    assert ok or s.refused, why
+    return why
 
 
 CALLS = {"authoring": _a_fact, "boxed_job": _the_boxs_clone,
          "capabilities": _a_confirmed_capability, "importing": _an_import,
          "before_code": _a_first_source, "onboarding": _the_products_context,
          "seeded": _a_seeded_context, "propose_manifest": _a_proposal,
-         "pipeline": _a_published_map}
+         "pipeline": _a_published_map, "reachability": _a_reachability_probe}
 
 
 #: What each call site does to the person's repository, as git subcommands.
@@ -212,7 +228,13 @@ REACHES = {"authoring": {"clone", "push"}, "boxed_job": {"clone"},
            "capabilities": {"clone", "push"}, "importing": {"clone", "push"},
            "before_code": {"clone", "push"}, "onboarding": {"clone", "push"},
            "seeded": {"clone", "push"}, "propose_manifest": {"clone", "push"},
-           "pipeline": {"clone", "push"}}
+           "pipeline": {"clone", "push"}, "reachability": {"ls-remote"}}
+
+#: The call sites that answer a person no sentence, whose refusal is said in the log alone: a map's
+#: publication answers an outcome word. Every other call site says the cause and the remedy in the
+#: sentence it answers, and that sentence alone is read: the product role's `_git` also logs every
+#: refusal whole, so a check of the log would pass over a sentence that says nothing.
+SAID_IN_THE_LOG = {"pipeline"}
 
 
 def _reaching(scene) -> list:
@@ -252,8 +274,8 @@ def test_each_call_says_why_when_git_refuses_the_owner(scene, monkeypatch, caplo
 
     said = CALLS[name](scene)
 
-    assert "two owners" in f"{said}{caplog.text}", f"{said}{caplog.text}"
-    assert "chown -R" in f"{said}{caplog.text}"
+    read = caplog.text if name in SAID_IN_THE_LOG else said
+    assert "two owners" in read and "chown -R" in read, read
     assert made._about_the_owned(scene) == []
 
 

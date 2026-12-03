@@ -362,7 +362,9 @@ def confirm_in_repository(*, docs_repo: str, clone_url: str, slug: str, flow: Fl
     not the name of a capability" beside the module's own English for the same refusal. A clone, a
     commit or a push that failed is the team's to read, not the person's: its output goes to the
     log, and the person reads that nothing changed — what `confirm_capability` already says when
-    the write raises."""
+    the write raises. A REPOSITORY GIT REFUSED ITS OWNER IS SAID TO THE PERSON (#893): that answer
+    is not git's output but `gitowner`'s sentence, the cause and the remedy, and the remedy (one
+    owner for the repository) is for whoever owns it, who may be the person asking."""
     import shutil
 
     from beeverforge.product.authoring import (
@@ -372,6 +374,7 @@ def confirm_in_repository(*, docs_repo: str, clone_url: str, slug: str, flow: Fl
         NOT_WAITING,
         WriteResult,
         _git,
+        _Refused,
         _tail,
     )
     from beeverforge.product.voice import record_said
@@ -384,11 +387,13 @@ def confirm_in_repository(*, docs_repo: str, clone_url: str, slug: str, flow: Fl
     rel = path_for(slug)
 
     def failed(step: str, out: str) -> WriteResult:
+        why = _tail(out)
         log.warning("BEEVERFORGE_PRODUCT_WRITE_FAILED act=confirm capability %s ref=%s — %s in "
-                    "%s: %s", slug, rel, step, docs_repo, _tail(out))
-        return WriteResult(ok=False, detail=record_said("capability_failed", term=slug,
-                                                        language=language),
-                           refusal=NOT_REFUSED)
+                    "%s: %s", slug, rel, step, docs_repo, why)
+        said = record_said("capability_failed", term=slug, language=language)
+        if isinstance(out, _Refused):
+            said = f"{said} ({why})"
+        return WriteResult(ok=False, detail=said, refusal=NOT_REFUSED)
 
     try:
         rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
