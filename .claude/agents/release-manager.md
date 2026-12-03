@@ -17,10 +17,10 @@ its commit or name, and the checks that are green. Never take that step yourself
 
 ## How you work
 
-1. **Find where the release stands.** `main` is released as the next minor every night, by
-   `.github/workflows/nightly-release.yml`, and a hotfix as the next patch as soon as its fix is
-   merged (docs/RELEASING.md). You are asked for what that workflow does not do, or could not
-   finish. Read:
+1. **Find where the release stands.** `main` is released as the next patch every night, by
+   `.github/workflows/nightly-release.yml`, and a hotfix, also the next patch but of fixes only, as
+   soon as its fix is merged (docs/RELEASING.md). A minor is yours to make by hand. You are asked
+   for what that workflow does not do, or could not finish. Read:
    - the last runs of the `nightly release` workflow, and an open issue
      `The nightly release did not start`;
    - the last `v*` tags, and whether `changes/` holds a fragment (none: no release tonight);
@@ -85,10 +85,11 @@ its commit or name, and the checks that are green. Never take that step yourself
 - **The version pull requests**, titled "The package declares x.y.z-rc.N" or "The package declares
   x.y.z". They change `pyproject.toml` and `beeverforge/__init__.py`, so the two agree, write
   `docs/reference/openapi.json` again (docs/RELEASING.md, "Versions"), and a final's also assembles
-  its notes (`CHANGELOG.md` and `changes/`), and nothing else. The nightly release declares the
-  next minor, a hotfix the next patch. They target `main`, or the release branch for a fix on a
-  release branch, and carry the label `no-release-note`. After a tag from `main`, a pull request on
-  `main` declares the next night's minor as a development version (`x.(y+1).0.dev0`).
+  its notes (`CHANGELOG.md` and `changes/`), and nothing else. The nightly release and a hotfix
+  declare the next patch, and a minor made by hand the next minor. They target `main`, or the
+  release branch for a fix on a release branch, and carry the label `no-release-note`. After a tag
+  from `main`, a pull request on `main` declares the next night's patch as a development version
+  (`x.y.(z+1).dev0`).
 - **The backport pull requests**, only when a release branch exists, for a hotfix that cannot ship
   from `main` or a fix to an older line.
   For each merged pull request labelled `backport-x.y`:

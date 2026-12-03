@@ -16,8 +16,12 @@
 # and no other job starts. A night that merged anything releases it, fragment or not (#909), and
 # its notes end with every pull request merged since the release before.
 #
-# A HOTFIX IS THE SAME RUN, STARTED BY HAND with `kind: patch`. It refuses when `main` carries
-# more than fixes since the last release: that patch goes on a release branch, by hand.
+# THE NIGHT IS NUMBERED AS THE NEXT PATCH of the last final tag, whatever `main` carries (#917):
+# `0.3.0`, then `0.3.1`. A minor is a release made by hand, which RELEASING.md describes.
+#
+# A HOTFIX IS THE SAME RUN, STARTED BY HAND with `kind: patch`, and takes the same next patch. It
+# refuses when `main` carries more than fixes since the last release: that patch goes on a release
+# branch, by hand.
 #
 # A RELEASE A PERSON STARTED HAS A RELEASE MANAGER'S GO. Anybody who can write here can start
 # this workflow, and the App would tag for them. The night needs no go, and an admin's start is
@@ -55,10 +59,10 @@ on:
   workflow_dispatch:
     inputs:
       kind:
-        description: "minor: tonight's release, now. patch: a hotfix from main."
+        description: "nightly: tonight's release, now, as the next patch. patch: a hotfix from main, as the next patch, of fixes only."
         type: choice
-        options: [minor, patch]
-        default: minor
+        options: [nightly, patch]
+        default: nightly
 
 # NOTHING BY DEFAULT: each job asks for what it uses.
 permissions: {}
@@ -76,7 +80,7 @@ defaults:
     shell: bash
 
 env:
-  KIND: ${{ inputs.kind || 'minor' }}
+  KIND: ${{ inputs.kind || 'nightly' }}
   RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
@@ -433,7 +437,7 @@ jobs:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
       - id: merge
-        name: declare the next night's minor as a development version, and merge when green
+        name: declare the next night's patch as a development version, and merge when green
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           AUTHOR: ${{ steps.app.outputs.app-slug }}

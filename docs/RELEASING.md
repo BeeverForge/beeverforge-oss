@@ -5,12 +5,12 @@ maintainer who tags a release, the **release manager** for that release. They fo
 hand or through the `release-manager` agent (`.claude/agents/release-manager.md`), which executes
 it step by step and stops before every step that cannot be undone.
 
-## A minor every night, a patch for a hotfix
+## A patch every night, a minor by hand
 
 BeeverForge is a beta (0.x). What `main` carries reaches the people who install it the same night.
 
-- **Every night, `main` is released as the next minor** (`0.3.0`, then `0.4.0`, …), with everything
-  it carries.
+- **Every night, `main` is released as the next patch** (`0.3.0`, then `0.3.1`, …), with everything
+  it carries (#917).
   - The release starts from `main`'s last commit and needs a green CI on that commit.
   - A pull request on `main` declares the version and assembles its notes, and its merge commit is
     tagged.
@@ -22,9 +22,12 @@ BeeverForge is a beta (0.x). What `main` carries reaches the people who install 
     merged, so the maintainers can follow every day what went into `main`
     ([The release notes](#the-release-notes)).
   - It is a final with no candidate, so it is **Latest** as soon as it is published.
-- **A hotfix is a patch**, released as soon as its fix is merged on `main`, for a fix that cannot
-  wait for the night. It is the next patch of the last release (`0.3.1` after `0.3.0`) and carries
-  fixes only ([A hotfix](#a-hotfix)). The next night's minor carries the fix as well.
+- **A hotfix is released as soon as its fix is merged on `main`**, for a fix that cannot wait for
+  the night. It takes the same number the night would, the next patch of the last release (`0.3.1`
+  after `0.3.0`), and what tells it from the night is that it carries fixes only
+  ([A hotfix](#a-hotfix)). The next night's patch carries the fix as well.
+- **A minor is a release made by hand.** No night produces one: the release manager decides it,
+  and takes the steps of [Making a release](#making-a-release) with `x.(y+1).0`.
 - **A published release is never changed.** What it lacks goes into the next release.
 - **A release branch is rare.** It is cut, from the last tag of its line, only when it is needed:
   - for a hotfix that cannot ship from `main`, because `main` already carries more than fixes;
@@ -49,8 +52,8 @@ can see where the release stands and pick it up from there.
 |---|---|
 | **candidate**, **rc** | `vx.y.z-rc.N`, a release published so it can be tried before the final. It is a **pre-release** on GitHub, `x.y.zrcN` on PyPI, and is installed only by naming it. |
 | **final** | `vx.y.z`, the release everybody installs. On GitHub it is **Latest**. Every nightly release and every hotfix is a final. |
-| **nightly release** | The minor `main` is released as every night. |
-| **hotfix** | A patch released as soon as its fix is merged, before the night's minor. |
+| **nightly release** | The patch `main` is released as every night. |
+| **hotfix** | A release of fixes only, the same next patch, as soon as its fix is merged, before the night's. |
 | **Latest** | The GitHub release that "the newest version" resolves to: the one-line install, `install.sh` without `--version`, and the site's installer. Never a candidate. |
 | **floating tag** | An image tag that moves to each new final release: `:x.y` (the line) and `:x`. A candidate moves neither. `:latest` is no longer published: it stays on v0.4.2's images for ever, so pin a version instead. |
 | **release branch** | `release/x.y`, cut only for a hotfix that cannot ship from `main`, or for a fix to a line `main` no longer carries. |
@@ -89,7 +92,7 @@ release-manager`. It reads this page first, every time, tells you where things s
 tag, what `main` carries since, an open tracking issue) and what comes next. It speaks to you in
 the language you write in, and writes everything on GitHub in English.
 
-**Ask in plain words**, for example "Release tonight's minor.", "Preview the notes of 0.6.0.",
+**Ask in plain words**, for example "Release tonight's patch.", "Preview the notes of 0.6.0.",
 "Hotfix 0.6.0 with #812." or "Prepare 0.6.0-rc.1." Before every step that cannot be undone, the
 agent stops, says what it will do, on which commit or name, and which checks are green, and waits.
 - **Answer "go" (or "pode seguir")** to approve that one step. Anything else is a no.
@@ -104,9 +107,11 @@ hand.
 
 ## Versions
 
-- **`x.y.z`, pre-1.0 semver.** The nightly release is the next minor (`0.6.0` after any `0.5.z`),
-  whatever `main` carries. A hotfix is the next patch of the last release (`0.6.1` after `0.6.0`)
-  and carries fixes only.
+- **`x.y.z`, pre-1.0 semver.** The nightly release is the next patch of the last release (`0.6.1`
+  after `0.6.0`), whatever `main` carries: below 1.0 semver lets anything change in any release,
+  so the patch is the counter of the nights and carries features too (#917). A hotfix takes the
+  same number and carries fixes only. A minor (`0.7.0`) is a release made by hand, when a
+  maintainer decides the line moves.
 - **The package declares exactly the tag without its `v`.** `pyproject.toml` and
   `beeverforge/__init__.py` say `0.6.0-rc.1` for the tag `v0.6.0-rc.1` (PyPI normalises it to
   `0.6.0rc1`). The release workflow refuses a tag whose version the package does not declare.
@@ -116,13 +121,14 @@ hand.
   `python -m beeverforge.api.openapi` after editing the version line, from an environment
   `make install` built: `constraints.txt` pins the fastapi and pydantic the document is generated
   with. Bumping either pin is a pull request of its own that writes the document again.
-- **Between releases, `main` declares the next night's minor as a development version**, so a build
-  of `main` never claims to be a release it is not: `x.(y+1).0.dev0` after `vx.y.z` tagged from
+- **Between releases, `main` declares the next night's patch as a development version**, so a build
+  of `main` never claims to be a release it is not: `x.y.(z+1).dev0` after `vx.y.z` tagged from
   `main`, and `x.y.z-rc.(N+1).dev0` after a candidate. A patch tagged on a release branch leaves
   `main`'s version as it is.
-- **A hotfix from `main` moves its version back, then forward again.** `main` declares
-  `x.(y+1).0.dev0`, and the hotfix's version pull request declares `x.y.(z+1)`, a lower version, on
-  purpose. The pull request after the tag declares `x.(y+1).0.dev0` again.
+- **A hotfix from `main` takes the version `main` already declares.** The night and the hotfix are
+  both the next patch, so the hotfix's version pull request declares `x.y.(z+1)` over
+  `x.y.(z+1).dev0`, and the pull request after the tag declares `x.y.(z+2).dev0`. Only a minor
+  made by hand moves the version further: after `vx.(y+1).0`, `main` declares `x.(y+1).1.dev0`.
 
 ## The release notes
 
@@ -220,8 +226,8 @@ however late, and every later run of that night stops there: it counts the runs 
 that went past it, not the clock's hour. A run GitHub dropped does not lose the night. The run
 that takes a night also looks at the night before, and when no run went past `due` then, it says
 so in the issue `The nightly release did not start`. A maintainer starts the same workflow by
-hand, from Actions → nightly release → Run workflow, on `main`: `minor` is tonight's release now,
-and `patch` is [a hotfix](#a-hotfix).
+hand, from Actions → nightly release → Run workflow, on `main`: `nightly` is tonight's release now,
+and `patch` is [a hotfix](#a-hotfix). Both are the next patch.
 
 **Whose go a run has.** The night needs none. A run a person starts, or a night a person starts
 again, has the go of whoever may tag:
@@ -237,7 +243,7 @@ What a run does, each step being the one [Making a release](#making-a-release) d
 1. **It plans.**
    - No fragment in `changes/`: the run ends green and says so. A candidate being tried: it waits
      for the final.
-   - Otherwise the version is the next minor of the last final tag, or its next patch for `patch`.
+   - Otherwise the version is the next patch of the last final tag, for `nightly` and for `patch`.
    - `main`'s CI has to be green on the commit the release starts from.
    - A run a person started waits for its go here.
 2. **The version pull request**, from `version/x.y.z` to `main`, as the release App: the version
@@ -319,7 +325,8 @@ candidate, and for a night or a hotfix the workflow could not finish.
 ### 2. The version pull request
 
 A pull request on `main`, titled "The package declares x.y.z", with the label `no-release-note`:
-- the version line (the next minor for the nightly release, the next patch for a hotfix), and
+- the version line (the next patch for the nightly release and for a hotfix, the next minor for a
+  minor made by hand), and
   `docs/reference/openapi.json` written again (see [Versions](#versions));
 - for a final, its notes, in the same commit:
   ```bash
@@ -419,7 +426,7 @@ tracking issue.
    `beeverforge-website` that replaces its `install.sh` with this release's asset, checked with
    `sha256sum -c` against `SHA256SUMS`, as BeeverForge/beeverforge-website#44 did for 0.2.0; its
    merge deploys the site, and the check above applies.
-5. **`main` declares the next night's minor as a development version** in a pull request (see
+5. **`main` declares the next night's patch as a development version** in a pull request (see
    [Versions](#versions)), merged right after the tag. Skip this step for a patch tagged on a
    release branch: `main`'s version does not change.
 6. **Close the tracking issue.** The repository uses no milestones: the order of work is each
@@ -427,9 +434,10 @@ tracking issue.
 
 ### A candidate
 
-A candidate is of the next night's minor, `x.y.0-rc.N`. **While it is being tried, the nightly
-release waits.** That minor's final is released when the release manager decides, by the same
-steps, and the next night releases as usual again. A hotfix does not wait.
+A candidate is of the next night's patch, `x.y.(z+1)-rc.N`, or of a minor the release manager means
+to make, `x.(y+1).0-rc.N`. **While it is being tried, the nightly release waits.** Its final is
+released when the release manager decides, by the same steps, and the next night releases as usual
+again. A hotfix does not wait.
 
 A candidate is the same steps with `x.y.z-rc.N`. Tell whoever will try it where the release page is,
 and to report what they find in the tracking issue. A defect found in it is fixed on `main`, and the
@@ -542,7 +550,7 @@ it is merged:
    since the last release: [A fix on a release branch](#a-fix-on-a-release-branch), from the last
    release's tag.
 
-The next night's minor carries the fix as well.
+The next night's patch carries the fix as well.
 
 ### A fix on a release branch
 
@@ -609,7 +617,7 @@ release manager decides so.
   version.
 - **A wheel published wrong:** yank it on PyPI (it stays installable by its exact version, and
   stops being chosen), and release the next patch. PyPI never replaces a published file.
-- **A release that ships a defect:** the next release fixes it, a hotfix or the night's minor
+- **A release that ships a defect:** the next release fixes it, a hotfix or the night's patch
   (rule 1).
 
 ## One-time setup (done once per repository, by an admin)

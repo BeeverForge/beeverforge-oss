@@ -3,7 +3,7 @@
 # `docs/RELEASING.md` rehearses the upgrade before every tag (rule 2), and the nightly release runs
 # `scripts/rehearse-upgrade.sh` on the commit it is about to tag. A change that makes `init --force`
 # lose a value would be found there, at 02:00, with the release already stopped. This runs the same
-# rehearsal on the pull request that makes such a change, from the last release to the next minor.
+# rehearsal on the pull request that makes such a change, from the last release to the next patch.
 #
 # ONLY THE FILES AN UPGRADE RUNS START IT: the installer, the CLI's image, the Compose file, the
 # command line and the code behind `init`, and the rehearsal itself. Everything else is still

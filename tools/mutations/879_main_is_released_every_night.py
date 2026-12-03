@@ -8,8 +8,9 @@ each decision being a function of `scripts/nightly_release.py`, and the upgrade 
 `scripts/rehearse-upgrade.sh`. The claims, each put back the way it could break:
 
   the hour       moved to 906_a_night_github_drops_a_run_of_is_released_all_the_same.py (#906)
-  the plan       nothing without a fragment or during a candidate; never over a release left half
-                 made; a patch only when `main` carries nothing but fixes
+  the plan       nothing without a fragment or a merge, or during a candidate; the night and the
+                 hotfix are the next patch (#917); never over a release left half made; a hotfix
+                 only when `main` carries nothing but fixes
   the checks     a release merges on all of CI and the review, on the latest run of each check,
                  and never on the note check that could not read the label
   the pull       the App's, on a branch that is not a release line; one rerun and no more; never
@@ -70,13 +71,31 @@ MUTATIONS = [
      '(found["type"] in WITH_A_FIX and found["ref"] in fixed)',
      '(found["type"] in WITH_A_FIX)'),
 
+    # Re-pinned (#917): the night is numbered as the next patch, as a hotfix is, and `minor` is
+    # no longer a kind. The night and the hotfix are cut one at a time, so each has its own row.
+    ("THE DEFECT: the night is numbered as a minor again", SCRIPT,
+     '                          f"{previous}", following, previous)\n',
+     '                          f"{previous}", f"{last[0]}.{last[1] + 1}.0", previous)\n'),
+
     ("a hotfix is numbered as a minor", SCRIPT,
-     '                    f"{last[0]}.{last[1]}.{last[2] + 1}", previous)\n',
+     '                    following, previous)\n',
      '                    f"{last[0]}.{last[1] + 1}.0", previous)\n'),
 
-    ("after a release main declares the next patch, not the next minor", SCRIPT,
-     '    return f"{found.group(1)}.{int(found.group(2)) + 1}.0.dev0"\n',
-     '    return f"{found.group(1)}.{found.group(2)}.{int(found.group(3)) + 1}.dev0"\n'),
+    ("`minor` is a kind of night again", SCRIPT,
+     '    if kind == "nightly":\n',
+     '    if kind in ("nightly", "minor"):\n'),
+
+    ("the command still takes `minor`", SCRIPT,
+     '    planning.add_argument("--kind", required=True, choices=("nightly", "patch"))\n',
+     '    planning.add_argument("--kind", required=True, choices=("nightly", "minor", "patch"))\n'),
+
+    ("after a release main declares the next minor, not the next patch", SCRIPT,
+     '    return f"{found.group(1)}.{found.group(2)}.{int(found.group(3)) + 1}.dev0"\n',
+     '    return f"{found.group(1)}.{int(found.group(2)) + 1}.0.dev0"\n'),
+
+    ("the rehearsal on a pull request goes to the next minor, not the next patch", SCRIPT,
+     '    return "v{}.{}.{}".format(*last), f"v{last[0]}.{last[1]}.{last[2] + 1}"\n',
+     '    return "v{}.{}.{}".format(*last), f"v{last[0]}.{last[1] + 1}.0"\n'),
 
     ("the version is written in one of the two files", SCRIPT,
      "        (root / PACKAGE, r'^__version__ = \"[^\"]+\"$', f'__version__ = \"{version}\"'),\n",
@@ -365,8 +384,8 @@ MUTATIONS = [
      '        f"See #{SCOPE}, the issue'),
 
     ("the development version's pull request names no scope", SCRIPT,
-     '            f"minor{tracked} (`docs/RELEASING.md`, \\"Versions\\").{by}\\n\\n{scope}"\n',
-     '            f"minor{tracked} (`docs/RELEASING.md`, \\"Versions\\").{by}\\n\\n"\n'),
+     '            f"patch{tracked} (`docs/RELEASING.md`, \\"Versions\\").{by}\\n\\n{scope}"\n',
+     '            f"patch{tracked} (`docs/RELEASING.md`, \\"Versions\\").{by}\\n\\n"\n'),
 
     ("a closing word in the notes reaches the description", SCRIPT,
      "    if _CLOSING.search(notes):\n",
@@ -389,4 +408,9 @@ MUTATIONS = [
     ("the page still says the night is made by hand", RELEASING,
      "**The nightly release runs by itself**",
      "**The nightly release is made by hand**"),
+
+    # Added (#917): the page says the night is the next patch.
+    ("the page says the night is the next minor again", RELEASING,
+     "- **Every night, `main` is released as the next patch**",
+     "- **Every night, `main` is released as the next minor**"),
 ]

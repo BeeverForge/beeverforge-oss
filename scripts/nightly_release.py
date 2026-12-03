@@ -2,9 +2,10 @@
 """What the nightly release decides, and the version lines it writes (#879).
 
 `.github/workflows/nightly-release.yml` releases `main` every night as `docs/RELEASING.md` says:
-the next minor when `changes/` holds a fragment, and a hotfix as the next patch when somebody
-starts it by hand. This file is every decision of that workflow that is not a call to GitHub or
-Docker, so each one is a function a test can ask:
+the next patch when `changes/` holds a fragment or anything merged (#917: the night is numbered
+as a patch, whatever `main` carries), and a hotfix, also the next patch but of fixes only, when
+somebody starts it by hand. This file is every decision of that workflow that is not a call to
+GitHub or Docker, so each one is a function a test can ask:
 
   due           does this scheduled run take tonight: the first to start after 02:00 in Lisbon
   plan          is there a release to make, which version, and upgraded from which release:
@@ -12,7 +13,7 @@ Docker, so each one is a function a test can ask:
   go            whose go the run has: the night's, an admin's, or a release manager's to wait for
   declare       write a version in `pyproject.toml` and `beeverforge/__init__.py`
   next-dev      the development version `main` declares after a release
-  versions      the last release and the next minor, for a rehearsal that is not a release
+  versions      the last release and the next patch, for a rehearsal that is not a release
   ci            `main`'s CI is green on the commit the release starts from
   pull-request  one of the release's own pull requests, from its branch to its merge
   left          no fragment is left at the commit to be tagged
@@ -406,7 +407,10 @@ def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
             f"revert that pull request"
         )
 
-    if kind == "minor":
+    # THE NIGHT IS NUMBERED AS A PATCH (#917), whatever `main` carries: it is the same number a
+    # hotfix would take, and what tells the two apart is what each refuses to carry.
+    following = f"{last[0]}.{last[1]}.{last[2] + 1}"
+    if kind == "nightly":
         if _CANDIDATE.match(declared):
             return Plan(False, f"a candidate is being tried (`main` declares {declared}), so the "
                                f"nightly release waits for its final")
@@ -414,7 +418,7 @@ def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
             return Plan(False, f"`changes/` holds no fragment, and nothing merged since "
                                f"{previous} but the release's own pull requests")
         return Plan(True, f"{len(fragments)} fragments and {len(merged)} merges since "
-                          f"{previous}", f"{last[0]}.{last[1] + 1}.0", previous)
+                          f"{previous}", following, previous)
 
     if kind == "patch":
         if not fragments:
@@ -429,13 +433,13 @@ def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
                 f"{previous} (docs/RELEASING.md, \"A fix on a release branch\")"
             )
         return Plan(True, f"{len(fragments)} fragments since {previous}, all of a fix",
-                    f"{last[0]}.{last[1]}.{last[2] + 1}", previous)
+                    following, previous)
 
-    raise Stop(f"`{kind}` is not a kind of release: it is `minor` or `patch`")
+    raise Stop(f"`{kind}` is not a kind of release: it is `nightly` or `patch`")
 
 
-def next_minor(tags: list[str]) -> tuple[str, str]:
-    """The last final release and the minor that follows it, both as tags. It asks nothing about
+def next_patch(tags: list[str]) -> tuple[str, str]:
+    """The last final release and the patch that follows it, both as tags. It asks nothing about
     `changes/` or what `main` declares: a pull request's rehearsal needs the two names, whether or
     not tonight has a release."""
     last = last_final(tags)
@@ -443,15 +447,16 @@ def next_minor(tags: list[str]) -> tuple[str, str]:
         raise Stop(
             "the repository has no final release tag (vX.Y.Z), so there is no release to follow"
         )
-    return "v{}.{}.{}".format(*last), f"v{last[0]}.{last[1] + 1}.0"
+    return "v{}.{}.{}".format(*last), f"v{last[0]}.{last[1]}.{last[2] + 1}"
 
 
 def next_development(version: str) -> str:
-    """The version `main` declares after `version` is tagged from it: the next night's minor."""
+    """The version `main` declares after `version` is tagged from it: the next night's patch, the
+    one it would be released as (#917)."""
     found = _FINAL.match(version)
     if not found:
         raise Stop(f"`{version}` is not a final version (x.y.z)")
-    return f"{found.group(1)}.{int(found.group(2)) + 1}.0.dev0"
+    return f"{found.group(1)}.{found.group(2)}.{int(found.group(3)) + 1}.dev0"
 
 
 def declared_in(pyproject: str) -> str:
@@ -544,7 +549,7 @@ def body_of(version: str, notes: str, fragments: int, date: str, issue: str, whe
     if not _FINAL.match(version):
         return (
             f"The package declares `{version}`, the development version of the next night's "
-            f"minor{tracked} (`docs/RELEASING.md`, \"Versions\").{by}\n\n{scope}"
+            f"patch{tracked} (`docs/RELEASING.md`, \"Versions\").{by}\n\n{scope}"
             f"- **Version line:** `{PYPROJECT}`, `{PACKAGE}`, and `{OPENAPI}` written again with "
             f"`python -m beeverforge.api.openapi`.\n"
             f"- **Nothing else changes.** It carries `{LABEL}`: there is nothing here a reader of "
@@ -893,7 +898,7 @@ def main(argv: list[str] | None = None) -> int:
     asking.add_argument("--run", required=True, type=int,
                         help="this run's id, which `due` does not count")
     planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
-    planning.add_argument("--kind", required=True, choices=("minor", "patch"))
+    planning.add_argument("--kind", required=True, choices=("nightly", "patch"))
     going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
     going.add_argument("--event", required=True, help="what started the run")
     going.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
@@ -902,7 +907,7 @@ def main(argv: list[str] | None = None) -> int:
     declaring.add_argument("version")
     following = commands.add_parser("next-dev", help="the development version after a release")
     following.add_argument("version")
-    commands.add_parser("versions", help="the last release and the next minor, as `key=value`")
+    commands.add_parser("versions", help="the last release and the next patch, as `key=value`")
     opening = commands.add_parser("pull-request", help="a release's pull request, to its merge")
     opening.add_argument("version")
     opening.add_argument("--issue", default="", help="the release's tracking issue")
@@ -945,8 +950,8 @@ def main(argv: list[str] | None = None) -> int:
             listed = subprocess.run(
                 ["git", "tag", "--list", "v*"], check=True, capture_output=True, text=True
             )
-            previous, following_minor = next_minor(listed.stdout.split())
-            print(f"previous={previous}\nnext={following_minor}")
+            previous, following_patch = next_patch(listed.stdout.split())
+            print(f"previous={previous}\nnext={following_patch}")
         elif args.command == "ci":
             print(ci_green(args.sha, repo=repo))
         elif args.command == "left":
