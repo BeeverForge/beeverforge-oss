@@ -7,7 +7,7 @@ Every step of a release was taken by hand. Now `.github/workflows/nightly-releas
 each decision being a function of `scripts/nightly_release.py`, and the upgrade rehearsal being
 `scripts/rehearse-upgrade.sh`. The claims, each put back the way it could break:
 
-  the hour       one run a night, the one that is 02:00 in Lisbon
+  the hour       moved to 906_a_night_github_drops_a_run_of_is_released_all_the_same.py (#906)
   the plan       nothing without a fragment or during a candidate; never over a release left half
                  made; a patch only when `main` carries nothing but fixes
   the checks     a release merges on all of CI and the review, on the latest run of each check,
@@ -36,17 +36,9 @@ GO_ENVIRONMENT = ("    environment: ${{ needs.plan.outputs.go == 'release' && 'r
 
 MUTATIONS = [
     # ── the hour ────────────────────────────────────────────────────────────────────────────
-    ("THE DEFECT: both runs of a night release", SCRIPT,
-     "    return offset == dt.timedelta(hours=CRONS[schedule])\n",
-     "    return True\n"),
-
-    ("the summer line is read as the winter one", SCRIPT,
-     '    "0 1 * * *": 1,\n',
-     '    "0 1 * * *": 0,\n'),
-
-    ("the workflow starts at an hour the script does not know", WORKFLOW,
-     '    - cron: "0 1 * * *"\n',
-     '    - cron: "0 3 * * *"\n'),
+    # RETIRED 2026-12-03: the two cron lines and the per-line `due` they broke are gone (#906).
+    # The hour's claims, a night released once and by its first run after 02:00 in Lisbon, are
+    # 906_a_night_github_drops_a_run_of_is_released_all_the_same.py's.
 
     # ── the plan ────────────────────────────────────────────────────────────────────────────
     ("a night with no fragment releases", SCRIPT,

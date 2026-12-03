@@ -38,15 +38,18 @@
 # WHY A TOKEN IS ASKED FOR JUST BEFORE EACH USE. The App's token lasts one hour. Each one is made
 # after the slow steps (the install, a first try that `main` moved under), never at a job's start.
 #
-# WHY TWO CRON LINES. GitHub's cron is UTC, and 02:00 in Lisbon is 01:00 UTC in summer and 02:00
-# UTC in winter. Both lines start a run every night, and `scripts/nightly_release.py due` lets
-# through the one that is 02:00 in Lisbon. A test holds these two lines to that script's table.
+# WHY NINE RUNS A NIGHT (#906). GitHub's scheduler starts a run late when it is busy, or never: on
+# 2026-12-03 it started neither of the two runs a night then had, and the night released nothing,
+# in silence. So the workflow asks for a run at minute 17 of every hour from 01:00 to 09:00 UTC,
+# off the start of the hour, which GitHub names as its busiest; 02:00 in Lisbon is among them in
+# summer and in winter. `scripts/nightly_release.py due` lets through the first run to start after
+# 02:00 in Lisbon, however late, and stops every later run of a night that one already took. A
+# test holds this line to that script.
 name: nightly release
 
 on:
   schedule:
-    - cron: "0 1 * * *"
-    - cron: "0 2 * * *"
+    - cron: "17 1-9 * * *"
   workflow_dispatch:
     inputs:
       kind:
@@ -102,15 +105,44 @@ jobs:
           ref: main
           fetch-depth: 0
 
+      # `due` reads this workflow's runs since the night before (`actions: read`): one that ran the
+      # plan step took its night. A run started by hand is always due, and checks no night.
       - id: due
-        name: is this run 02:00 in Lisbon
+        name: is tonight's release still to make
         env:
           SCHEDULE: ${{ github.event.schedule }}
         run: |
           if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            python3 scripts/nightly_release.py due --schedule "$SCHEDULE" | tee -a "$GITHUB_OUTPUT"
+            python3 scripts/nightly_release.py due --schedule "$SCHEDULE" --run "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"
           else
             echo "due=true" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+      # A NIGHT GITHUB DID NOT START WRITES NOTHING BY ITSELF (#906). The run that takes a night
+      # names the night before when no run went past `due` then, in the issue a night that started
+      # and could not release writes in. It does not hold the release up: a comment that fails is
+      # in this run's log, and the night is released all the same.
+      - id: missed
+        name: a night no run went past is written down
+        if: steps.due.outputs.missed != ''
+        continue-on-error: true
+        env:
+          MISSED: ${{ steps.due.outputs.missed }}
+          TITLE: The nightly release did not start
+        run: |
+          {
+            echo "**$MISSED: no run of the nightly release went past \`due\`, so that night released nothing.**"
+            echo
+            echo "GitHub started none of its scheduled runs that night, or each one it started stopped before it could ask (#906). This run takes the next night, and releases what \`main\` carries now."
+            echo
+            echo "$RUN"
+          } > "$RUNNER_TEMP/missed.md"
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
+                    --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/missed.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/missed.md"
           fi
 
       - id: plan
