@@ -185,9 +185,17 @@ standard library only:
 
 ## The night, by itself
 
-`.github/workflows/nightly-release.yml` starts every night at 02:00 in Lisbon. GitHub's cron runs
-in UTC, so the workflow starts at 01:00 and at 02:00 UTC, and `scripts/nightly_release.py due` lets
-through the one run that is 02:00 in Lisbon that night. A maintainer starts the same workflow by
+`.github/workflows/nightly-release.yml` releases every night at 02:00 in Lisbon, or as soon after
+as GitHub starts it. GitHub's scheduler gives no guarantee: it starts a run late when it is busy,
+and drops some, most of all at the start of an hour. On 2026-12-03 it started neither of the two
+runs a night then had, and that night released nothing, in silence (#906). So the workflow asks
+for a run nine times a night, at minute 17 of every hour from 01:00 to 09:00 UTC
+(`17 1-9 * * *`; its cron has no time zone, and 02:00 in Lisbon is among those hours all year).
+`scripts/nightly_release.py due` lets through the first run that starts after 02:00 in Lisbon,
+however late, and every later run of that night stops there: it counts the runs of the workflow
+that went past it, not the clock's hour. A run GitHub dropped does not lose the night. The run
+that takes a night also looks at the night before, and when no run went past `due` then, it says
+so in the issue `The nightly release did not start`. A maintainer starts the same workflow by
 hand, from Actions → nightly release → Run workflow, on `main`: `minor` is tonight's release now,
 and `patch` is [a hotfix](#a-hotfix).
 

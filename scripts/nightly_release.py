@@ -6,7 +6,7 @@ the next minor when `changes/` holds a fragment, and a hotfix as the next patch 
 starts it by hand. This file is every decision of that workflow that is not a call to GitHub or
 Docker, so each one is a function a test can ask:
 
-  due           is this scheduled run the one that is 02:00 in Lisbon
+  due           does this scheduled run take tonight: the first to start after 02:00 in Lisbon
   plan          is there a release to make, which version, and upgraded from which release
   go            whose go the run has: the night's, an admin's, or a release manager's to wait for
   declare       write a version in `pyproject.toml` and `beeverforge/__init__.py`
@@ -25,11 +25,19 @@ A COMMAND THAT STOPS SAYS WHY TWICE: as an error in the run's log, and as the st
 `stopped`, which the workflow writes in the release's tracking issue. A red run alone tells the
 maintainers that a night did not release, and not why.
 
-WHY TWO CRON LINES AND `due`. GitHub's cron runs in UTC and has no time zone. Lisbon is UTC in
-winter and UTC+1 in summer, so 02:00 there is 02:00 UTC half the year and 01:00 UTC the other
-half. The workflow starts at both hours every night, and `due` lets through the one run whose
-hour is 02:00 in Lisbon that night. It reads which cron line started the run, not the clock:
-GitHub starts scheduled runs late when it is busy, and a late run is still that line's run.
+WHY NINE RUNS A NIGHT, AND `due` (#906). GitHub's scheduler gives no guarantee. It starts a run
+late when it is busy, or never: in this repository a weekly run started 10 and 11 hours late, and
+on 2026-12-03 neither of the two runs the night then asked for was started. That night nothing was
+released, and nothing said so. So one cron line asks for a run at minute 17 of every hour from
+01:00 to 09:00 UTC, off the start of the hour that GitHub names as its busiest. Its cron has no
+time zone and Lisbon is UTC or UTC+1, so 02:00 there is among those hours all year.
+
+`due` lets a run through when its NIGHT, the hours from one 02:00 in Lisbon to the next, has no
+run that went past `due` yet. It counts the runs of this workflow, not the clock's hour: the first
+run to start after 02:00 takes the night, however late GitHub started it, and every later one of
+that night stops there. The run that takes a night also looks at the night before. When no run
+went past `due` then, it names that night in the issue `The nightly release did not start`,
+because a run GitHub never started writes nothing.
 
 Standard library only, like `scripts/release_notes.py`: `plan` runs before anything is installed.
 `pull-request` is the one command that needs the package installed, to write the API's description.
@@ -60,12 +68,15 @@ FRAGMENTS = Path("changes")
 ZONE = ZoneInfo("Europe/Lisbon")
 HOUR = 2
 
-#: The cron lines of the workflow, each with the UTC offset of Lisbon, in hours, at which that
-#: line is 02:00 there. A test holds this to the workflow's `schedule`.
-CRONS: dict[str, int] = {
-    "0 1 * * *": 1,
-    "0 2 * * *": 0,
-}
+#: The workflow's one cron line: minute 17 of every hour from 01:00 to 09:00 UTC (#906). A test
+#: holds this to the workflow's `schedule`.
+CRONS: tuple[str, ...] = ("17 1-9 * * *",)
+
+#: The file of the workflow, and the job and the step `due` looks for in its runs: a run whose
+#: plan step ran went past `due`, and took its night. A test holds both names to the workflow.
+WORKFLOW_FILE = "nightly-release.yml"
+PLAN_JOB = "what tonight releases"
+PLAN_STEP = "is there a release, and which"
 
 _FINAL_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 _FINAL = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -138,15 +149,70 @@ class Plan:
         return f"v{self.version}" if self.version else ""
 
 
-def due(schedule: str, now: dt.datetime) -> bool:
-    """Whether the run this cron line started is tonight's 02:00 in Lisbon. `now` is aware."""
+def night_of(now: dt.datetime) -> dt.datetime:
+    """The start of the night `now` is in: the last 02:00 in Lisbon at or before it, in UTC."""
+    local = now.astimezone(ZONE)
+    day = local.date() if local.hour >= HOUR else local.date() - dt.timedelta(days=1)
+    return dt.datetime(day.year, day.month, day.day, HOUR, tzinfo=ZONE).astimezone(dt.UTC)
+
+
+def due(schedule: str, now: dt.datetime, taken: list[dt.datetime]) -> bool:
+    """Whether the run this cron line started at `now` takes its night: no run in `taken`, the
+    times other runs of this workflow went past `due`, is in the same night. `now` is aware."""
     if schedule not in CRONS:
         raise Stop(
             f"the cron line `{schedule}` is not one this script knows ({', '.join(CRONS)}): the "
             f"workflow's schedule and `CRONS` in scripts/nightly_release.py changed apart"
         )
-    offset = now.astimezone(ZONE).utcoffset() or dt.timedelta(0)
-    return offset == dt.timedelta(hours=CRONS[schedule])
+    night = night_of(now)
+    return not any(night <= when for when in taken)
+
+
+def missed(now: dt.datetime, taken: list[dt.datetime]) -> dt.date | None:
+    """The night before `now`'s, when no run in `taken` went past `due` in it: a night GitHub
+    started no run of, or none that could ask."""
+    tonight = night_of(now)
+    before = night_of(tonight - dt.timedelta(seconds=1))
+    if any(before <= when < tonight for when in taken):
+        return None
+    return before.astimezone(ZONE).date()
+
+
+def verdict(schedule: str, now: dt.datetime, taken: list[dt.datetime]) -> str:
+    """What `due` writes: whether this run releases, and the night before it missed, if any."""
+    if not due(schedule, now, taken):
+        return "due=false\nmissed=\n"
+    gap = missed(now, taken)
+    return f"due=true\nmissed={gap.isoformat() if gap else ''}\n"
+
+
+def _went_past(step: dict) -> bool:
+    if step.get("status") == "in_progress":
+        return True
+    return step.get("status") == "completed" and step.get("conclusion") not in (None, "skipped")
+
+
+def went_past(since: dt.datetime, this_run: int, *, repo: str,
+              run: Callable[[list[str]], str] | None = None) -> list[dt.datetime]:
+    """When each run of this workflow created since `since`, other than this one, went past `due`:
+    its plan step ran, in any attempt. A run that stopped at `due` did not take its night.
+
+    Two reads, which `_command` tries again when the network drops them. A night has nine runs at
+    most, and `since` is one night back, so one page of a hundred holds them."""
+    run = run or _command
+    since_utc = since.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    listed = json.loads(run(["gh", "api", f"repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs"
+                                          f"?per_page=100&created=%3E%3D{since_utc}"]))
+    found = []
+    for other in listed.get("workflow_runs", []):
+        if other["id"] == this_run:
+            continue
+        jobs = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{other['id']}/jobs"
+                                            f"?filter=all&per_page=100"]))
+        if any(_went_past(step) for job in jobs.get("jobs", []) if job.get("name") == PLAN_JOB
+               for step in job.get("steps", []) if step.get("name") == PLAN_STEP):
+            found.append(dt.datetime.fromisoformat(other["created_at"].replace("Z", "+00:00")))
+    return sorted(found)
 
 
 def go(event: str, attempt: int, actor: str, *, repo: str,
@@ -155,8 +221,8 @@ def go(event: str, attempt: int, actor: str, *, repo: str,
 
     THE NIGHT STARTS ITSELF. The first attempt of a scheduled run is nobody's start, and it is
     asked nothing: a night does not depend on what GitHub says of whoever last touched the cron
-    line. A scheduled run that somebody starts AGAIN is that person's start, because `due` reads
-    the cron line and not the clock, and the run would release in the middle of the afternoon.
+    line. A scheduled run that somebody starts AGAIN is that person's start, because `due` does not
+    count the run it is asked in, and the run would release in the middle of the afternoon.
 
     AN ADMIN'S START IS A GO: the ruleset `release tag creation` lets the admin role create the
     tag, so an admin who starts a release could have made it by hand.
@@ -712,8 +778,9 @@ def _outputs(found: Plan) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    asking = commands.add_parser("due", help="is this scheduled run 02:00 in Lisbon")
+    asking = commands.add_parser("due", help="does this scheduled run take tonight's release")
     asking.add_argument("--schedule", required=True, help="the cron line that started the run")
+    asking.add_argument("--run", required=True, type=int, help="this run's id, which is not counted")
     planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
     planning.add_argument("--kind", required=True, choices=("minor", "patch"))
     going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
@@ -739,11 +806,12 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
 
     try:
-        if args.command in ("go", "ci", "left", "published", "pull-request") and not repo:
+        if args.command in ("due", "go", "ci", "left", "published", "pull-request") and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "due":
             now = dt.datetime.now(dt.UTC)
-            print("due=true" if due(args.schedule, now) else "due=false")
+            since = night_of(night_of(now) - dt.timedelta(seconds=1))
+            print(verdict(args.schedule, now, went_past(since, args.run, repo=repo)), end="")
         elif args.command == "plan":
             listed = subprocess.run(
                 ["git", "tag", "--list", "v*"], check=True, capture_output=True, text=True
