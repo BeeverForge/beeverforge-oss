@@ -14,8 +14,12 @@ BeeverForge is a beta (0.x). What `main` carries reaches the people who install 
   - The release starts from `main`'s last commit and needs a green CI on that commit.
   - A pull request on `main` declares the version and assembles its notes, and its merge commit is
     tagged.
-  - A night when `changes/` holds no fragment releases nothing: nothing merged that a reader of
-    the notes would notice.
+  - A night releases when anything merged into `main` since the last release (#909): a pull
+    request with a fragment, or one labelled `no-release-note`. Only a night where nothing merged
+    but the release's own pull requests releases nothing.
+  - **Every release's notes end with "Merged since vX.Y.Z"**: every pull request merged since the
+    release before, oldest first, with the issues it closes, so the maintainers can follow every
+    day what went into `main` ([The release notes](#the-release-notes)).
   - It is a final with no candidate, so it is **Latest** as soon as it is published.
 - **A hotfix is a patch**, released as soon as its fix is merged on `main`, for a fix that cannot
   wait for the night. It is the next patch of the last release (`0.3.1` after `0.3.0`) and carries
@@ -153,6 +157,16 @@ carry the label `no-release-note`, and it names every fragment that is malformed
 would notice: documents only, tests only, process changes, and the release's own pull requests (a
 version, the notes brought back to `main`). It is visible to the reviewer, who can question it.
 
+**"Merged since vX.Y.Z" ends every release's notes** (#909). It has one line per pull request
+merged into `main` since the release before, oldest first, labelled `no-release-note` or not: its
+number, its title, and the issues its description closes (`#895 … , issue #894`), and a commit no
+pull request merged, by its short sha. The release's own pull requests ("The package declares …")
+are left out. It names issues without a closing word, because the version pull request's
+description carries these lines. The nightly release reads the list from GitHub
+(`scripts/nightly_release.py`, `merged_since`) and hands it to `assemble --merged <file>`, so
+`release_notes.py` stays offline. A version whose pull requests carried no fragment has notes too:
+one sentence that says so, then the list.
+
 **`CHANGELOG.md`**, at the root of the repository, holds every version's notes, newest first, from
 0.1.0 on.
 
@@ -162,7 +176,7 @@ standard library only:
 | command | when | what it does |
 |---|---|---|
 | `python3 scripts/release_notes.py preview x.y.z` | before a release, or any time | prints the notes the fragments make now; changes nothing |
-| `python3 scripts/release_notes.py assemble x.y.z --date <the release date>` | in a final's version pull request | writes the version's section at the top of `CHANGELOG.md`, removes the fragments it used, and prints the notes the release page will carry |
+| `python3 scripts/release_notes.py assemble x.y.z --date <the release date> [--merged <file>]` | in a final's version pull request | writes the version's section at the top of `CHANGELOG.md`, ending with "Merged since" when it is given the list, removes the fragments it used, and prints the notes the release page will carry |
 | `sh scripts/release-page-body.sh vx.y.z` | to read a release's page before tagging it | prints how to install it, its images, and its notes (`python3 scripts/release_notes.py page vx.y.z`): a final's section of `CHANGELOG.md`, or a candidate's fragments so far |
 | `python3 scripts/release_notes.py check` | CI, on every pull request | the check above |
 
@@ -272,11 +286,11 @@ candidate, and for a night or a hotfix the workflow could not finish.
 
 ### 1. Before the version pull request
 
-- **There is something to release.** For the nightly release, `changes/` holds at least one
-  fragment (`ls changes/`). A night with none releases nothing, and `assemble` refuses a version
-  with no fragment. The commits since the last tag do not answer the question: the release's own
-  pull requests (the development version, notes brought back) are always among them, and so may be
-  pull requests labelled `no-release-note`.
+- **There is something to release.** For the nightly release, `changes/` holds a fragment, or a
+  pull request merged since the last tag that is not one of the release's own (the development
+  version, notes brought back): `git log --first-parent --oneline vX.Y.Z..main`. A night with
+  neither releases nothing, and `assemble` refuses a version with no fragment and nothing merged.
+  By hand, the list for `--merged` is what `scripts/nightly_release.py`'s `merged_since` returns.
 - **Open the tracking issue**, `Release x.y.z`, from the template at the end of this page.
 - **`main`'s CI is green** on the commit the release will start from.
 - **Read the notes as they stand** and put them in the tracking issue:

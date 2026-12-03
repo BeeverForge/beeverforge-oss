@@ -41,8 +41,9 @@ MUTATIONS = [
     # 906_a_night_github_drops_a_run_of_is_released_all_the_same.py's.
 
     # ── the plan ────────────────────────────────────────────────────────────────────────────
-    ("a night with no fragment releases", SCRIPT,
-     "        if not fragments:\n            return Plan(False,",
+    # Re-pinned 2026-12-03 (#909): a night releases nothing when neither a fragment nor a merge.
+    ("a night with no fragment and nothing merged releases", SCRIPT,
+     "        if not fragments and not merged:\n            return Plan(False,",
      "        if False:\n            return Plan(False,"),
 
     ("the night releases over a candidate being tried", SCRIPT,

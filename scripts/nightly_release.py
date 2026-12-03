@@ -7,7 +7,8 @@ starts it by hand. This file is every decision of that workflow that is not a ca
 Docker, so each one is a function a test can ask:
 
   due           does this scheduled run take tonight: the first to start after 02:00 in Lisbon
-  plan          is there a release to make, which version, and upgraded from which release
+  plan          is there a release to make, which version, and upgraded from which release:
+                a fragment in `changes/`, or anything merged since the last release (#909)
   go            whose go the run has: the night's, an admin's, or a release manager's to wait for
   declare       write a version in `pyproject.toml` and `beeverforge/__init__.py`
   next-dev      the development version `main` declares after a release
@@ -52,6 +53,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -122,6 +124,13 @@ MANAGERS = "release-managers"
 #: (`.github/workflows/opus-semantic-review.yml`), and nobody writes an issue at 02:00. The first
 #: merge closes it, and a closed issue is still the scope of the pull requests that name it.
 SCOPE = 881
+
+#: A squash merge's subject ends with its pull request's number.
+_PULL = re.compile(r"\(#(\d+)\)$")
+#: The issues a description closes, in this repository: the closing words GitHub reads.
+_CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+#(\d+)", re.IGNORECASE)
+#: The release's own pull requests, which the release App opens and merges (`pull_request`).
+_OWN = re.compile(r"^The package declares \S+ \(#\d+\)$")
 
 _CLOSING = re.compile(
     r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+(?:[\w.-]+/[\w.-]+)?#\d+", re.IGNORECASE
@@ -307,11 +316,50 @@ def more_than_fixes(fragments: list[str]) -> list[str]:
     )
 
 
-def plan(kind: str, declared: str, tags: list[str], fragments: list[str]) -> Plan:
+def merged_commits(previous: str, ref: str, *,
+                   run: Callable[[list[str]], str] | None = None) -> list[tuple[str, str, str]]:
+    """Every commit `main` took since `previous`, oldest first, as (sha, author, subject): its
+    first parents, which are the squash merges of its pull requests."""
+    run = run or _command
+    printed = run(["git", "log", "--first-parent", "--reverse", "--format=%H%x09%an%x09%s",
+                   f"{previous}..{ref}"])
+    return [tuple(line.split("\t", 2)) for line in printed.splitlines() if line.count("\t") >= 2]
+
+
+def merges(commits: list[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """The commits that are not the release's own: the App's "The package declares …"."""
+    return [(sha, author, subject) for sha, author, subject in commits
+            if not (author.endswith("[bot]") and _OWN.match(subject))]
+
+
+def merged_since(previous: str, ref: str, *, repo: str,
+                 run: Callable[[list[str]], str] | None = None) -> dict:
+    """What a release's notes list under "Merged since" (#909): every pull request merged since
+    `previous`, oldest first, by number, title and the issues its description closes, and a
+    commit no pull request merged by its short sha. Each pull request is one read `_command`
+    tries again when the network drops it."""
+    run = run or _command
+    pulls: list[dict] = []
+    for sha, _author, subject in merges(merged_commits(previous, ref, run=run)):
+        found = _PULL.search(subject)
+        if not found:
+            pulls.append({"sha": sha[:7], "title": subject})
+            continue
+        number = int(found.group(1))
+        pull = json.loads(run(["gh", "api", f"repos/{repo}/pulls/{number}"]))
+        issues = sorted({int(issue) for issue in _CLOSES.findall(pull.get("body") or "")})
+        pulls.append({"number": number, "title": pull["title"], "issues": issues})
+    return {"since": previous, "pulls": pulls}
+
+
+def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
+         merged: list[tuple[str, str, str]] | tuple = ()) -> Plan:
     """What tonight's run, or a hotfix started by hand, releases.
 
-    `declared` is the version `main` declares, `tags` every tag of the repository, and `fragments`
-    the names of the files in `changes/`."""
+    `declared` is the version `main` declares, `tags` every tag of the repository, `fragments`
+    the names of the files in `changes/`, and `merged` what `main` took since the last release
+    that is not the release's own (`merges`). A night releases when either holds something
+    (#909): the maintainers follow every day what went in, labelled `no-release-note` or not."""
     last = last_final(tags)
     if last is None:
         raise Stop(
@@ -331,11 +379,11 @@ def plan(kind: str, declared: str, tags: list[str], fragments: list[str]) -> Pla
         if _CANDIDATE.match(declared):
             return Plan(False, f"a candidate is being tried (`main` declares {declared}), so the "
                                f"nightly release waits for its final")
-        if not fragments:
-            return Plan(False, "`changes/` holds no fragment: nothing merged since "
-                               f"{previous} that a reader of the notes would notice")
-        return Plan(True, f"{len(fragments)} fragments since {previous}",
-                    f"{last[0]}.{last[1] + 1}.0", previous)
+        if not fragments and not merged:
+            return Plan(False, f"`changes/` holds no fragment, and nothing merged since "
+                               f"{previous} but the release's own pull requests")
+        return Plan(True, f"{len(fragments)} fragments and {len(merged)} merges since "
+                          f"{previous}", f"{last[0]}.{last[1] + 1}.0", previous)
 
     if kind == "patch":
         if not fragments:
@@ -681,9 +729,28 @@ def pull_request(
     notes, used = "", 0
     if final:
         used = len(fragments_in(root))
-        notes = run([sys.executable, "scripts/release_notes.py", "assemble", version,
-                     "--date", today])
-        paths += [str(CHANGELOG), str(FRAGMENTS)]
+        assemble = [sys.executable, "scripts/release_notes.py", "assemble", version,
+                    "--date", today]
+        last = last_final(run(["git", "tag", "--list", "v*"]).split())
+        listing = None
+        if last is not None:
+            # EVERY MERGE SINCE THE LAST RELEASE, READ HERE AND HANDED OVER IN A FILE (#909):
+            # `release_notes.py` stays offline.
+            handle, listing = tempfile.mkstemp(prefix="merged-", suffix=".json")
+            with os.fdopen(handle, "w", encoding="utf-8") as written:
+                json.dump(merged_since("v{}.{}.{}".format(*last), "origin/main", repo=repo,
+                                       run=run), written)
+            assemble += ["--merged", listing]
+        try:
+            notes = run(assemble)
+        finally:
+            if listing:
+                os.unlink(listing)
+        paths.append(str(CHANGELOG))
+        # `changes/` is not in the tree when it holds nothing, and `git add` refuses a path
+        # that matches nothing.
+        if (root / FRAGMENTS).is_dir():
+            paths.append(str(FRAGMENTS))
     run(["git", "add", "-A", "--", *paths])
     run(["git", "commit", "--quiet", "-m", title])
     head = run(["git", "rev-parse", "HEAD"]).strip()
@@ -832,8 +899,11 @@ def main(argv: list[str] | None = None) -> int:
             listed = subprocess.run(
                 ["git", "tag", "--list", "v*"], check=True, capture_output=True, text=True
             )
+            tags = listed.stdout.split()
             declared = declared_in(PYPROJECT.read_text(encoding="utf-8"))
-            found = plan(args.kind, declared, listed.stdout.split(), fragments_in(Path(".")))
+            last = last_final(tags)
+            merged = merges(merged_commits("v{}.{}.{}".format(*last), "HEAD")) if last else []
+            found = plan(args.kind, declared, tags, fragments_in(Path(".")), merged)
             print(_outputs(found), end="")
         elif args.command == "go":
             environment, started = go(args.event, args.attempt, args.actor, repo=repo)
