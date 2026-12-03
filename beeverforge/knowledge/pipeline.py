@@ -79,11 +79,16 @@ def _git(
         })
     env = gitcredential.cleared_for(gitcredential.reached((forge, *args)), env)
     try:
-        p = subprocess.run(
-            ["git", *gitpin.HOOKLESS, *args], cwd=str(cwd) if cwd else None, capture_output=True,
-            text=True,
-            timeout=_GIT_TIMEOUT, env=env, check=False,
-        )
+        # A REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893): the push to `origin` too,
+        # which `forge` names where `args` hold no URL
+        with gitowner.serving(args, forge) as served:
+            p = subprocess.run(
+                ["git", *gitpin.HOOKLESS, *served],
+                cwd=str(cwd) if cwd else None, capture_output=True, text=True,
+                timeout=_GIT_TIMEOUT, env=env, check=False,
+            )
+    except gitowner.Refused as exc:
+        return 128, _redact(str(exc))
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, _redact(gitpin.without_pin(str(exc)))
     return p.returncode, _redact((p.stdout or "") + (p.stderr or ""))
@@ -300,8 +305,11 @@ def _stage_bundle(pub: Path, bundle_dir: Path, subpath: Path, remote_url: str) -
                    subpath)
         return False, ""
     shutil.rmtree(pub, ignore_errors=True)
-    if _git(*gitpin.pinned(["clone", "--no-local", "--depth", "1", "--", remote_url,
-                            str(pub)]))[0] != 0:
+    rc, out = _git(*gitpin.pinned(["clone", "--no-local", "--depth", "1", "--", remote_url,
+                                   str(pub)]))
+    if rc != 0:
+        _log.warning("knowledge: the context repository could not be cloned to publish (%s)",
+                     " ".join(out.split())[-2000:])
         return False, ""
     branch = current_branch(pub)
     if not branch:

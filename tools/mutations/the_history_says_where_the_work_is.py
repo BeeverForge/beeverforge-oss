@@ -169,7 +169,8 @@ MUTATIONS = [
      "and the whole path is decoration",
      "beeverforge/onboarding/propose_manifest.py",
      # RE-PINNED 2026-12-02 (#733): the clone moved to `_clone`, and names the served side
-     ('    rc, out = (_git(gitpin.pinned(["clone", "--no-local", "--filter=blob:none", *served,\n'
+     # RE-PINNED 2026-12-02 (#893): a repository a person owns is cloned whole, so `*kind`
+     ('    rc, out = (_git(gitpin.pinned(["clone", "--no-local", *kind, *served,\n'
       '                                   *(["--branch", base] if base else []), "--", clone_url,\n'
       '                                   str(tmp)]))\n'
       '               if history else _git(shallow))'),
@@ -178,7 +179,7 @@ MUTATIONS = [
     ("a server without `uploadpack.allowFilter` gets no fallback, so asking for history makes the "
      "backfill WORSE than not asking — it returns nothing where it used to return a checkout",
      "beeverforge/onboarding/propose_manifest.py",
-     "    if history and rc != 0:",
+     "    if history and rc != 0 and not served:",
      "    if False:"),
 
     ("the shallow retry reuses the directory the failed clone left behind, and `git clone` refuses "

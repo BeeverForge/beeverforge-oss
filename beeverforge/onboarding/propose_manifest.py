@@ -84,9 +84,13 @@ def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
     bot = bot_identity()
     ident = ["-c", f"user.name={bot.name}", "-c", f"user.email={bot.email}"]
     try:
-        p = subprocess.run(["git", *ident, *args], cwd=cwd, capture_output=True, text=True,
-                           timeout=_GIT_TIMEOUT, check=False,
-                           env=gitcredential.forge_env(gitcredential.reached(args)))
+        # A REPOSITORY A PERSON OWNS IS SERVED BY ITS OWNER (#893), a push as a clone
+        with gitowner.serving(args) as served:
+            p = subprocess.run(["git", *ident, *served], cwd=cwd, capture_output=True, text=True,
+                               timeout=_GIT_TIMEOUT, check=False,
+                               env=gitcredential.forge_env(gitcredential.reached(args)))
+    except gitowner.Refused as exc:
+        return 128, _Refused(scrub(str(exc)))
     except subprocess.TimeoutExpired:
         return 124, (f"git {gitpin.subcommand(args) or '?'} timed out after {_GIT_TIMEOUT}s — the "
                      f"repository may be large or the network slow; nothing was changed")
@@ -96,6 +100,18 @@ def _git(args: list[str], cwd: Path | None = None) -> tuple[int, str]:
 def scrub(text: str) -> str:
     """A token inside an authenticated remote URL never reaches a log or a message."""
     return re.sub(r"(https://)[^@/\s]+@", r"\1***@", text or "")
+
+
+class _Refused(str):
+    """What `_git` answers for a repository git refused its owner (#893): the cause and the remedy
+    as `gitowner` words them, which `tail` keeps whole."""
+
+
+def tail(out: str, most: int = 200) -> str:
+    """What a person reads of a failed git call: its last `most` characters, scrubbed, and a
+    refusal's cause and remedy whole, because the cause is what a cut from the front takes
+    first."""
+    return scrub(out) if isinstance(out, _Refused) else scrub(out)[-most:]
 
 
 def leaves_the_repository(path: str) -> bool:
@@ -195,7 +211,7 @@ def clone_for_proposal(*, clone_url: str, base: str = "",
         # one back — so a failed clone left an empty directory in /tmp on every retry, and the
         # retries are exactly what a wrong branch name or a missing credential produces.
         shutil.rmtree(tmp, ignore_errors=True)
-        return None, scrub(out)[-300:]
+        return None, tail(out, 300)
     # The clone's origin still carries the tokened URL in .git/config — and this checkout goes
     # on to HOST AGENTS (the backfill's ask pass reads the tree) and into the BOX PROOF, which
     # mounts it where the client's own setup:/validate: commands run. Nothing downstream needs
@@ -213,11 +229,16 @@ def _clone(clone_url: str, base: str, history: bool,
     tmp = Path(tempfile.mkdtemp(prefix="beeverforge-manifest-"))
     shallow = gitpin.pinned(["clone", "--no-local", "--depth", "1", *served,
                              *(["--branch", base] if base else []), "--", clone_url, str(tmp)])
-    rc, out = (_git(gitpin.pinned(["clone", "--no-local", "--filter=blob:none", *served,
+    # A PARTIAL CLONE OF A PERSON'S REPOSITORY IS WHOLE (#893). Its blobs stay behind and git
+    # fetches them later, from `origin`, as whoever reads the clone: as root, which that
+    # repository refuses or is left files of. The served side cannot be carried there (it names
+    # a home gone with the call), and a repository on this machine costs nothing to copy.
+    kind = [] if served else ["--filter=blob:none"]
+    rc, out = (_git(gitpin.pinned(["clone", "--no-local", *kind, *served,
                                    *(["--branch", base] if base else []), "--", clone_url,
                                    str(tmp)]))
                if history else _git(shallow))
-    if history and rc != 0:
+    if history and rc != 0 and not served:
         # `git clone` refuses a target directory that is not empty, and a failed clone leaves one
         # behind — so the retry cannot reuse `tmp` without this. Same reason as the branch below.
         log.info("partial clone refused, falling back to a shallow checkout: %s",
@@ -403,7 +424,7 @@ def propose(*, checkout: Path, manifest_path: str, repo: str, clone_url: str, ba
     rc, out = _git(gitpin.pinned(["push", "--force", "-u", "--", clone_url, branch]), cwd=checkout)
     if rc != 0:
         return Proposal(ok=False, ref=branch,
-                        detail=f"could not push {branch}: {scrub(out)[-200:]}")
+                        detail=f"could not push {branch}: {tail(out)}")
 
     url = open_review_request(
         forge, repo=repo, head=branch, base=base,

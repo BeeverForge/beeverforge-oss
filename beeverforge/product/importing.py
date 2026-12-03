@@ -1423,8 +1423,8 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
     from beeverforge.product.authoring import (
         _git,
         _requirement_branches,
-        _scrub,
         _staged_outside,
+        _tail,
         _w,
     )
     from beeverforge.product.voice import import_said
@@ -1447,7 +1447,7 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
                                       "--", clone_url, str(tmp)]))
         if rc != 0:
             return Imported(ok=False, refusal=NOT_REFUSED,
-                            detail=f"could not clone {docs_repo}: {_scrub(out)[-200:]}")
+                            detail=f"could not clone {docs_repo}: {_tail(out)}")
         record = f"{import_record(ident, namespace.dir_in(tmp))}{RECORD_FILE}"
         found = record_of(tmp, ident)
         if found is not None:
@@ -1486,7 +1486,7 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
         rc, out = _git(["commit", "-m", message], cwd=tmp)
         if rc != 0:
             return Imported(ok=False, refusal=NOT_REFUSED, plan=the_plan,
-                            detail=f"nothing to commit: {_scrub(out)[-200:]}")
+                            detail=f"nothing to commit: {_tail(out)}")
         rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
         if rc != 0:
             # SAID, NEVER RETRIED BLINDLY. Under the semaphore nothing of this product moved the
@@ -1494,7 +1494,7 @@ def land_import(*, docs_repo: str, clone_url: str, brought: Brought, forge,
             # outside the factory), and pushing again would land a plan made against a base that
             # is no longer there
             log.error("BEEVERFORGE_PRODUCT_IMPORT_PUSH_REFUSED repo=%s base=%s import=%s — %s",
-                      docs_repo, base, ident, _scrub(out)[-200:])
+                      docs_repo, base, ident, _tail(out))
             return Imported(ok=False, refusal=NOT_REFUSED, plan=the_plan,
                             detail=import_said("push_refused", language=language))
         log.info("BEEVERFORGE_PRODUCT_IMPORTED repo=%s base=%s import=%s requirements=%s",

@@ -35,7 +35,7 @@ from pathlib import Path
 
 import yaml
 
-from beeverforge import gitcredential, gitpin, namespace
+from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.util import utf8, yaml_io
 
 #: What `authoring` writes: `requirements/0007-editar-conciliado.md`. A file that does not match
@@ -250,7 +250,7 @@ def context_reachability(project, docs_repo: str) -> tuple[bool, str]:
     the same read every later clone begins with."""
     from beeverforge.adapters.forge.registry import clone_url_for
     from beeverforge.credentials import deployment_forge_token, forge_token_for
-    from beeverforge.onboarding.propose_manifest import _git, scrub
+    from beeverforge.onboarding.propose_manifest import _git, scrub, tail
 
     routes: list[tuple[str, str]] = []
     for label, token in (("the onboarding credential", _context_token(project)),
@@ -266,7 +266,7 @@ def context_reachability(project, docs_repo: str) -> tuple[bool, str]:
     for label, url in routes:
         rc, out = _git(gitpin.pinned(["ls-remote", "--heads", "--", url]))
         if rc != 0:
-            return False, f"{label} cannot read it — {scrub(out).strip()[-240:]}"
+            return False, f"{label} cannot read it — {tail(out, 240).strip()}"
     return True, ""
 
 
@@ -328,8 +328,11 @@ def seed_context_repository(project, docs: str, *, sources: list[str]) -> tuple[
         return False, ""
     _, created = forge.create_repository(name=docs)
     where = forge.clone_url(docs)
-    has_a_commit = subprocess.run(["git", "-C", where, "rev-parse", "--verify", "main"],
-                                  capture_output=True, text=True, check=False)
+    # AS THE REPOSITORY'S OWNER where it is a person's (#893); a refusal is said, not "no commit"
+    try:
+        has_a_commit = gitowner.run_git(where, ["rev-parse", "--verify", "main"], timeout=60)
+    except gitowner.Refused as exc:
+        raise ValueError(f"the context repository {docs} could not be read: {exc}") from exc
     if has_a_commit.returncode == 0:
         return created, ""
     name = getattr(project, "name", "")
@@ -339,12 +342,21 @@ def seed_context_repository(project, docs: str, *, sources: list[str]) -> tuple[
     env = gitcredential.forge_env(where)
     with tempfile.TemporaryDirectory() as tmp:
         def git(*args: str, cwd: str = tmp) -> None:
-            subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True,
-                           check=True, timeout=60, env=env)
+            try:
+                with gitowner.serving(args, where) as served:
+                    subprocess.run(["git", "-C", cwd, *served], capture_output=True, text=True,
+                                   check=True, timeout=60, env=env)
+            except gitowner.Refused as exc:
+                raise ValueError(f"the context repository {docs} could not be written: "
+                                 f"{exc}") from exc
 
-        subprocess.run(gitpin.argv(["clone", "--no-local", "-q", "--", where, tmp]),
-                       capture_output=True,
-                       text=True, check=True, timeout=60, env=env)
+        try:
+            with gitowner.upload_pack(where) as served:
+                subprocess.run(gitpin.argv(["clone", "--no-local", "-q", *served, "--", where,
+                                            tmp]),
+                               capture_output=True, text=True, check=True, timeout=60, env=env)
+        except gitowner.Refused as exc:
+            raise ValueError(f"the context repository {docs} could not be read: {exc}") from exc
         seed = Path(tmp) / namespace.DIR / "product.yaml"
         seed.parent.mkdir(parents=True, exist_ok=True)
         seed.write_text(f"product: {name}\nsources:{listed}\n"

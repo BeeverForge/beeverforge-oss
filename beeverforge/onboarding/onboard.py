@@ -462,7 +462,7 @@ def onboard_product_context(project, *, sources: list[str],
         already_proposed,
         last_error_was_rate_limit,
         open_review_request,
-        scrub,
+        tail,
     )
     from beeverforge.product.onboard import (
         PRODUCT_YAML,
@@ -490,7 +490,7 @@ def onboard_product_context(project, *, sources: list[str],
     try:
         rc, log_out = _git(gitpin.pinned(["clone", "--no-local", "--", url, str(root / "docs")]))
         if rc != 0:
-            out.detail = f"could not clone {docs_repo}: {scrub(log_out)[-200:]}"
+            out.detail = f"could not clone {docs_repo}: {tail(log_out)}"
             return out
         docs_clone = root / "docs"
         head = subprocess.run(["git", "-C", str(docs_clone), "rev-parse", "--abbrev-ref",
@@ -573,7 +573,7 @@ def onboard_product_context(project, *, sources: list[str],
                          gitpin.pinned(["-C", str(docs_clone), "push", "-u", "--", url, base])):
                 rc, log_out = _git(args)
                 if rc != 0:
-                    out.detail = f"git {gitpin.subcommand(args)} failed: {scrub(log_out)[-200:]}"
+                    out.detail = f"git {gitpin.subcommand(args)} failed: {tail(log_out)}"
                     return out
             out.ok = out.changed = True
             out.detail = (f"{docs_repo} was born empty — the declaration and backfill are its "
@@ -591,7 +591,7 @@ def onboard_product_context(project, *, sources: list[str],
                                     branch])):
             rc, log_out = _git(args)
             if rc != 0:
-                out.detail = f"git {gitpin.subcommand(args)} failed: {scrub(log_out)[-200:]}"
+                out.detail = f"git {gitpin.subcommand(args)} failed: {tail(log_out)}"
                 return out
         out.changed = True  # pushed: the review request below is the ceremony, not the change
         out.pr = open_review_request(

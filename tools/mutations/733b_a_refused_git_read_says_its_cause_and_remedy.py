@@ -88,8 +88,9 @@ MUTATIONS = [
      _refused("head_commit")),
     ("a refused context repository is the unreadable without its cause",
      "beeverforge/knowledge/pipeline.py",
-     "        return 128, _redact(str(exc))",
-     '        return 128, ""',
+     # RE-PINNED 2026-12-02 (#893): `_git` answers a refusal in the same words
+     '        return 128, _redact(str(exc))\n    return rc, " ".join(out.split())[-300:]',
+     '        return 128, ""\n    return rc, " ".join(out.split())[-300:]',
      _refused("fetch_bundle")),
     ("what git ignores is refused in silence", "beeverforge/knowledge/generator.py",
      "    if unread:\n        _log.warning(\"knowledge: what %s ignores",

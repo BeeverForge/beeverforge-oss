@@ -43,9 +43,11 @@ already answers on fails the start by name. Docker forwards no port into an inte
 that edge is a bridge that masquerades nothing, and what a container on it can reach is MEASURED
 when the preview starts (`measure_reach`) and said on its card, whichever way it falls.
 
-EVERY DOCKER AND GIT CALL GOES THROUGH `_host`, one module-level seam, so a test fakes the daemon
-the way `adapters/sandbox/container.py::_host` is faked, and a mutation that widens what a call
-receives is visible to the test that watches that one door.
+EVERY DOCKER CALL AND EVERY GIT CALL BUT ONE GOES THROUGH `_host`, one module-level seam, so a test
+fakes the daemon the way `adapters/sandbox/container.py::_host` is faked, and a mutation that
+widens what a call receives is visible to the test that watches that one door. The exception is
+`_owners_read`, a read of the person's own repository: it goes through `gitowner.run_git`, which
+starts git as that repository's owner (#733), and a test fakes that door instead.
 """
 
 from __future__ import annotations
