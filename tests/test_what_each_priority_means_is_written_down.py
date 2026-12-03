@@ -58,6 +58,21 @@ def test_p0_is_every_issue_that_blocks_the_bep_and_it_is_always_first():
     assert "An issue there that is closed blocks nothing." in page
 
 
+def test_the_page_gives_the_two_searches_that_check_a_dependency_and_what_they_do_not_prove():
+    """Review of #915: only the repository's name was held. The BEP writes a core issue two ways,
+    `beeverforge-oss#<n>` and `CORE#<n>`, and a search that finds a mention has proven nothing."""
+    page = _page()
+    assert page.count("gh search issues --repo Open-Factory-Digital/openfactory-enterprise "
+                      "--state open") == 2
+    assert '"beeverforge-oss#<n>"' in page and '"CORE#<n>"' in page
+    assert "a mention is not a dependency" in _said()
+
+
+def test_the_label_goes_when_the_reason_goes():
+    """Review of #915. A `p0` nobody removes keeps an issue first after the BEP stopped waiting."""
+    assert "**The label goes when the reason goes.**" in _said()
+
+
 def test_who_cannot_read_the_bep_s_repository_never_sets_or_removes_p0():
     """The BEP's repository is private. An agent or a contributor that cannot read it would guess,
     and a guessed `p0` puts an issue before every other one."""
@@ -75,6 +90,23 @@ def test_the_page_says_what_does_not_change_a_priority():
     page = _said().lower()
     for said in ("its age", "its kind", "its size"):
         assert said in page, said
+
+
+def test_the_labels_of_a_plan_and_of_a_hotfix_do_not_set_a_priority():
+    """Review of #915."""
+    said = _said()
+    assert "**The labels `critical-path` and `epic`.** They record a plan." in said
+    assert "**The label `hotfix`.** It says how a fix ships" in said
+
+
+def test_inside_one_priority_a_factory_follows_the_board():
+    """Review of #915: the page said a factory takes cards "in the same order" as a person, the
+    older issue first. It does not: `beeverforge/runtime/pickup_order.py` breaks every tie by
+    board order."""
+    said = _said()
+    assert "board order breaks every tie" in said
+    assert "in the same order" not in said
+    assert "A person takes the older issue first" in said
 
 
 def test_there_are_no_milestones_and_the_release_process_no_longer_speaks_of_one():
