@@ -17,9 +17,10 @@ BeeverForge is a beta (0.x). What `main` carries reaches the people who install 
   - A night releases when anything merged into `main` since the last release (#909): a pull
     request with a fragment, or one labelled `no-release-note`. Only a night where nothing merged
     but the release's own pull requests releases nothing.
-  - **Every release's notes end with "Merged since vX.Y.Z"**: every pull request merged since the
-    release before, oldest first, with the issues it closes, so the maintainers can follow every
-    day what went into `main` ([The release notes](#the-release-notes)).
+  - **Every release's notes end with "Issues closed since vX.Y.Z" and "Merged since vX.Y.Z"**:
+    every issue delivered since the release before, by its own title, then every pull request
+    merged, so the maintainers can follow every day what went into `main`
+    ([The release notes](#the-release-notes)).
   - It is a final with no candidate, so it is **Latest** as soon as it is published.
 - **A hotfix is a patch**, released as soon as its fix is merged on `main`, for a fix that cannot
   wait for the night. It is the next patch of the last release (`0.3.1` after `0.3.0`) and carries
@@ -166,6 +167,15 @@ description carries these lines. The nightly release reads the list from GitHub
 (`scripts/nightly_release.py`, `merged_since`) and hands it to `assemble --merged <file>`, so
 `release_notes.py` stays offline. A version whose pull requests carried no fragment has notes too:
 one sentence that says so, then the list.
+
+**"Issues closed since vX.Y.Z" comes before that list** (#912). The issues are what was asked, so
+they are listed first, by their own titles. There is one line per issue of this repository that a
+merged pull request closes, in the order the issues were delivered, followed by the pull requests
+that closed it (`- #894 <the issue's title> (pull request #895)`). An issue closed by two pull
+requests appears once and names both. An issue whose title cannot be read is listed by its number,
+and the release goes on. When no merged pull request closes an issue, the section says so. The
+nightly reads each title with `gh api repos/…/issues/<n>` and hands the issues to `assemble` in
+the same `--merged` file.
 
 **`CHANGELOG.md`**, at the root of the repository, holds every version's notes, newest first, from
 0.1.0 on.

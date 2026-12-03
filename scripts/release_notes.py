@@ -42,7 +42,9 @@ WHAT EACH COMMAND IS FOR (docs/RELEASING.md, "The release notes"):
   assemble  the final's version pull request: the version's section goes to the top of
             CHANGELOG.md, the fragments it used are removed, and the notes the release page will
             carry are printed
-            `--merged FILE` ends them with "Merged since vX.Y.Z" (#909): every pull request
+            `--merged FILE` ends them with "Issues closed since vX.Y.Z" (#912), every issue
+            the merged pull requests close by its own title, and "Merged since vX.Y.Z" (#909):
+            every pull request
             merged into `main` since the release before, labelled `no-release-note` or not, and
             the issues each closes, so the maintainers follow everything that went in. The
             nightly release reads them from GitHub (`scripts/nightly_release.py`) and hands them
@@ -275,9 +277,11 @@ def render(fragments: list[Fragment], still: list[tuple[str, str]] | None = None
 
 
 def read_merged(path: Path) -> tuple[dict | None, str]:
-    """The list `--merged` names, `{"since": "vX.Y.Z", "pulls": [...]}`, where each pull is
-    `{"number", "title", "issues"}` or, for a commit no pull request merged, `{"sha", "title"}`.
-    Anything else is refused by what is wrong in it, and nothing is written."""
+    """The list `--merged` names, `{"since": "vX.Y.Z", "pulls": [...], "issues": [...]}`, where
+    each pull is `{"number", "title", "issues"}` or, for a commit no pull request merged,
+    `{"sha", "title"}`, and each issue `{"number", "title", "pulls"}` (#912): its own title, empty
+    when it could not be read, and the pull requests that closed it. Anything else is refused by
+    what is wrong in it, and nothing is written."""
     try:
         listed = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -302,6 +306,16 @@ def read_merged(path: Path) -> tuple[dict | None, str]:
                 return wrong(f"entry {at} needs a pull request number and its issues' numbers")
         elif not _SHA.match(str(pull.get("sha", ""))):
             return wrong(f"entry {at} is neither a pull request nor a commit")
+    issues = listed.get("issues")
+    if not isinstance(issues, list):
+        return wrong('it needs "issues", a list')
+    for at, issue in enumerate(issues):
+        by = issue.get("pulls") if isinstance(issue, dict) else None
+        if not isinstance(issue, dict) or type(issue.get("number")) is not int \
+                or not isinstance(issue.get("title"), str) or "\n" in issue["title"] \
+                or not isinstance(by, list) or not by or any(type(n) is not int for n in by):
+            return wrong(f"issue {at} needs a number, a title of one line, and the pull "
+                         f"requests that closed it")
     return listed, ""
 
 
@@ -320,6 +334,21 @@ def _merged_item(pull: dict) -> str:
     # #12" would act on an issue the release only tells about.
     tail = f", issue {named}" if len(issues) == 1 else f", issues {named}" if issues else ""
     return f"- #{pull['number']} {_quiet(pull['title'])}{tail}"
+
+
+def _issue_item(issue: dict) -> str:
+    by = ", ".join(f"#{number}" for number in issue["pulls"])
+    by = f"pull request {by}" if len(issue["pulls"]) == 1 else f"pull requests {by}"
+    title = f" {_quiet(issue['title'])}" if issue["title"].strip() else ""
+    return f"- #{issue['number']}{title} ({by})"
+
+
+def render_issues(listed: dict) -> str:
+    """"Issues closed since vX.Y.Z" (#912): what was asked, by the issue's own title, in the
+    order delivered, before the pull requests that delivered it. No closing word, as above."""
+    items = "\n".join(_issue_item(issue) for issue in listed["issues"]) or (
+        f"No pull request merged since {listed['since']} closes an issue of this repository.")
+    return f"### Issues closed since {listed['since']}\n\n{items}\n"
 
 
 def render_merged(listed: dict) -> str:
@@ -457,7 +486,7 @@ def assemble(version: str, date: str, merged: Path | None = None) -> int:
     if not fragments and still:
         notes += "\n" + render([], still)
     if listed and listed["pulls"]:
-        notes += "\n" + render_merged(listed)
+        notes += "\n" + render_issues(listed) + "\n" + render_merged(listed)
     section = f"## {version} ({date})\n\n{notes}\n"
     # NEWEST FIRST: above the first version already there, under the file's own introduction
     lines = written.splitlines(keepends=True)
