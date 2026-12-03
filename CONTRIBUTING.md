@@ -252,6 +252,14 @@ multiply the cost of every cross-cutting change. The add-on packages are separat
 code belongs to one provider and the entry-point group already carries them, not because a
 second URL reads as more modular.
 
+## Issues and their priority
+
+**Every open issue carries one priority label, `p0` to `p5`, and work is taken in that order.**
+`p0` is every issue that blocks the BEP, the BeeverForge Enterprise Platform, and it is always
+first. [docs/PRIORITIES.md](docs/PRIORITIES.md) says what each label means, the six questions that
+choose one, and who may set `p0`. Label an issue when you open it, and give it no milestone: the
+repository has none, because `main` is released every night.
+
 ## Pull requests
 
 Small and focused beats large and mixed. State what you measured, not just what you changed.

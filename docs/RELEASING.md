@@ -422,8 +422,8 @@ tracking issue.
 5. **`main` declares the next night's minor as a development version** in a pull request (see
    [Versions](#versions)), merged right after the tag. Skip this step for a patch tagged on a
    release branch: `main`'s version does not change.
-6. **Close the tracking issue.** A milestone, where one is used, only groups work: neither its name
-   nor its due date is a release.
+6. **Close the tracking issue.** The repository uses no milestones: the order of work is each
+   issue's priority label ([PRIORITIES.md](PRIORITIES.md)).
 
 ### A candidate
 
