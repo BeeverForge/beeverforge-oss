@@ -361,16 +361,22 @@ def _log(entries) -> str:
 
 
 class Pulls:
-    """`git log` and `gh api repos/o/r/pulls/<n>` as the list of what merged reads them."""
+    """`git log`, `gh api repos/o/r/pulls/<n>` and `gh api repos/o/r/issues/<n>` as the list of
+    what merged reads them. An issue it does not hold is one GitHub no longer answers for."""
 
-    def __init__(self, entries, pulls: dict[int, dict]):
+    def __init__(self, entries, pulls: dict[int, dict], issues: dict[int, str] | None = None):
         self.entries, self.pulls, self.asked = entries, pulls, []
+        self.issues = issues or {}
 
     def __call__(self, command: list[str]) -> str:
         self.asked.append(command)
         if command[:2] == ["git", "log"]:
             return _log(self.entries)
-        number = int(command[2].rsplit("/", 1)[1])
+        kind, number = command[2].split("/")[-2], int(command[2].rsplit("/", 1)[1])
+        if kind == "issues":
+            if number not in self.issues:
+                raise NIGHT.Stop(f"`gh api {command[2]}` failed in 4 tries: HTTP 404: Not Found")
+            return json.dumps({"number": number, "title": self.issues[number]})
         return json.dumps(self.pulls[number])
 
 
@@ -381,7 +387,8 @@ def test_the_list_names_every_pull_request_merged_and_the_issues_it_closes():
                         "Closes other/repo#5."},
         70907: {"title": "A night GitHub drops a run of is released all the same (#70906)",
                 "body": "Closes #70906."},
-    })
+    }, issues={70800: "Eight", 70801: "Eight and one", 70894: "A dropped connection stops a run",
+               70906: "GitHub drops the night's only run"})
     listed = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
     assert listed == {"since": "v0.3.0", "pulls": [
         {"number": 70895, "title": "A release run tries again what the network drops (#70894)",
@@ -389,14 +396,41 @@ def test_the_list_names_every_pull_request_merged_and_the_issues_it_closes():
         {"number": 70907, "title": "A night GitHub drops a run of is released all the same (#70906)",
          "issues": [70906]},
         {"sha": "ccccccc", "title": "A typo in the runbook, pushed with no pull request"},
+    ], "issues": [     # #912: each issue by its own title, in the order it was delivered
+        {"number": 70800, "title": "Eight", "pulls": [70895]},
+        {"number": 70801, "title": "Eight and one", "pulls": [70895]},
+        {"number": 70894, "title": "A dropped connection stops a run", "pulls": [70895]},
+        {"number": 70906, "title": "GitHub drops the night's only run", "pulls": [70907]},
     ]}
     log = pulls.asked[0]
     assert log[:3] == ["git", "log", "--first-parent"] and "--reverse" in log
     assert log[-1] == "v0.3.0..origin/main"
-    # every read of a pull request is one `_command` tries again when the network drops it
+    # every read of a pull request or an issue is one `_command` tries again when dropped
     for asked in pulls.asked[1:]:
         assert asked[:2] == ["gh", "api"] and len(asked) == 3 and NIGHT._again(asked)
+    assert ["gh", "api", "repos/o/r/issues/70906"] in pulls.asked
     assert ["gh", "api", "repos/o/r/pulls/70896"] not in pulls.asked     # the release's own
+
+
+def test_an_issue_two_pull_requests_close_is_listed_once_naming_both():
+    """#912: an issue is listed once, at the first pull request that closes it."""
+    pulls = Pulls(MERGED[:2], {70895: {"title": "First", "body": "Fixes #70906."},
+                               70907: {"title": "Second", "body": "Closes #70906, closes #70905."}},
+                  issues={70905: "Five", 70906: "Six"})
+    listed = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
+    assert listed["issues"] == [{"number": 70906, "title": "Six", "pulls": [70895, 70907]},
+                                {"number": 70905, "title": "Five", "pulls": [70907]}]
+    assert [c[2] for c in pulls.asked].count("repos/o/r/issues/70906") == 1
+
+
+def test_an_issue_whose_title_cannot_be_read_is_listed_by_its_number_and_the_night_goes_on(capsys):
+    """#912: a deleted or moved issue does not stop the release; its line has no title."""
+    pulls = Pulls(MERGED[:1], {70895: {"title": "First", "body": "Closes #70899.\n\nFixes #70898."}},
+                  issues={70898: "A title\nof two lines"})
+    listed = NIGHT.merged_since("v0.3.0", "origin/main", repo="o/r", run=pulls)
+    assert listed["issues"] == [{"number": 70898, "title": "A title of two lines", "pulls": [70895]},
+                                {"number": 70899, "title": "", "pulls": [70895]}]
+    assert "#70899" in capsys.readouterr().err
 
 
 def test_an_issue_closed_by_its_url_or_its_full_name_is_listed_and_another_repository_s_is_not():
@@ -929,6 +963,7 @@ class Forge:
     tags = "v0.1.0\nv0.2.0\n"
     log = ""
     merged_pulls: dict = {}
+    merged_issues: dict = {}
     handed = None
 
     def __call__(self, command: list[str]) -> str:
@@ -961,6 +996,8 @@ class Forge:
             return json.dumps({"id": 4242})
         if path.startswith(f"{repo}/pulls/") and path.rsplit("/", 1)[1] in map(str, self.merged_pulls):
             return json.dumps(self.merged_pulls[int(path.rsplit("/", 1)[1])])
+        if path.startswith(f"{repo}/issues/") and path.rsplit("/", 1)[1] in map(str, self.merged_issues):
+            return json.dumps({"title": self.merged_issues[int(path.rsplit("/", 1)[1])]})
         if path.startswith(f"{repo}/pulls?"):
             return json.dumps(self.open_pulls)
         if path == f"{repo}/pulls":
@@ -1032,7 +1069,7 @@ def test_the_version_pull_request_is_built_opened_and_merged(forge):
     assembled = next(c for c in forge.calls if c[:3] == [sys.executable, "scripts/release_notes.py",
                                                           "assemble"])
     assert assembled[3:7] == ["0.3.0", "--date", "2026-12-02", "--merged"]
-    assert forge.handed == {"since": "v0.2.0", "pulls": []}     # #909: what merged, from the tag
+    assert forge.handed == {"since": "v0.2.0", "pulls": [], "issues": []}     # #909, #912
     assert ["git", "log", "--first-parent", "--reverse", "--format=%H%x09%an%x09%s",
             "v0.2.0..origin/main"] in forge.calls
     added = forge.said("git", "add")[0]
@@ -1064,9 +1101,12 @@ def test_the_version_pull_request_hands_the_assembly_every_merge_since_the_last_
     forge.log = _log([*OWN, *MERGED])
     forge.merged_pulls = {70895: {"title": "Retried", "body": "Closes #70894."},
                           70907: {"title": "Not one cron", "body": "Fixes #70906."}}
+    forge.merged_issues = {70894: "Dropped", 70906: "One cron"}
     assert forge.open(author="release-bot") == "merged222"
     assert [p.get("number", p.get("sha")) for p in forge.handed["pulls"]] == [70895, 70907, "ccccccc"]
     assert forge.handed["pulls"][0]["issues"] == [70894]
+    assert forge.handed["issues"] == [{"number": 70894, "title": "Dropped", "pulls": [70895]},
+                                      {"number": 70906, "title": "One cron", "pulls": [70907]}]
 
 
 def test_a_release_with_no_fragment_adds_no_fragment_directory(forge):
@@ -2030,6 +2070,7 @@ def test_releasing_says_the_night_runs_by_itself_and_how():
     assert "01:00 and at 02:00 UTC" not in night
     # #909: what a night releases, and what its notes end with
     assert '**"Merged since vX.Y.Z" ends every release\'s notes** (#909)' in page
+    assert '**"Issues closed since vX.Y.Z" comes before that list** (#912)' in page
     assert "--merged" in page
     assert "A night when `changes/` holds no fragment releases nothing" not in page
 

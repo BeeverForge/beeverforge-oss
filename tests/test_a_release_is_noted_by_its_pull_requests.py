@@ -298,6 +298,11 @@ MERGED = {"since": "v0.6.0", "pulls": [
     {"number": 9552, "title": "Two issues at once", "issues": [9551, 9553]},
     {"number": 9554, "title": "No issue", "issues": []},
     {"sha": "1234567", "title": "A commit pushed with no pull request"},
+], "issues": [
+    {"number": 9549, "title": "A dropped connection stops a run", "pulls": [9550]},
+    {"number": 9551, "title": "The first of two", "pulls": [9552]},
+    {"number": 9553, "title": "Closed twice", "pulls": [9552, 9555]},
+    {"number": 9557, "title": "", "pulls": [9552]},
 ]}
 
 
@@ -308,7 +313,15 @@ def test_the_notes_end_with_every_pull_request_merged_since_the_last_release(tre
     done = _run(tree, "assemble", "0.7.0", "--date", "2026-10-21", "--merged",
                 _merged(tree, MERGED))
     assert done.returncode == 0, done.stderr
-    assert done.stdout.index("### Fixes") < done.stdout.index("### Merged since v0.6.0")
+    assert done.stdout.index("### Fixes") < done.stdout.index("### Issues closed since v0.6.0") \
+        < done.stdout.index("### Merged since v0.6.0")
+    # #912: the issues by their own titles, before the pull requests
+    assert ("### Issues closed since v0.6.0\n\n"
+            "- #9549 A dropped connection stops a run (pull request #9550)\n"
+            "- #9551 The first of two (pull request #9552)\n"
+            "- #9553 Closed twice (pull requests #9552, #9555)\n"
+            "- #9557 (pull request #9552)\n\n"
+            "### Merged since v0.6.0\n\n") in done.stdout, done.stdout
     assert done.stdout.endswith(
         "### Merged since v0.6.0\n\n"
         "- #9550 A release run tries again what the network drops (#9549), issue #9549\n"
@@ -323,12 +336,25 @@ def test_the_notes_end_with_every_pull_request_merged_since_the_last_release(tre
 def test_a_name_in_a_title_notifies_nobody_from_the_release_page(tree):
     """Review of #910: an `@name` in a title would notify that person from the release page."""
     listed = {"since": "v0.6.0", "pulls": [
-        {"number": 9556, "title": "Thanks to @someone for the report", "issues": []},
-        {"sha": "89abcde", "title": "Reverted for @someone-else"}]}
+        {"number": 9556, "title": "Thanks to @someone for the report", "issues": [9559]},
+        {"sha": "89abcde", "title": "Reverted for @someone-else"}],
+        "issues": [{"number": 9559, "title": "Reported by @a-third", "pulls": [9556]}]}
     done = _run(tree, "assemble", "0.7.0", "--merged", _merged(tree, listed))
     assert done.returncode == 0, done.stderr
     assert "@someone" not in done.stdout and "@\u200bsomeone for" in done.stdout
     assert "@\u200bsomeone-else" in done.stdout
+    assert "@a-third" not in done.stdout and "@\u200ba-third" in done.stdout
+
+
+def test_a_release_whose_pull_requests_close_no_issue_says_so(tree):
+    """#912: the section is there whenever something merged, and says when no issue was closed."""
+    listed = {"since": "v0.6.0", "pulls": [{"number": 9556, "title": "Internal", "issues": []}],
+              "issues": []}
+    done = _run(tree, "assemble", "0.7.0", "--merged", _merged(tree, listed))
+    assert done.returncode == 0, done.stderr
+    assert ("### Issues closed since v0.6.0\n\n"
+            "No pull request merged since v0.6.0 closes an issue of this repository.\n") \
+        in done.stdout, done.stdout
 
 
 def test_a_release_with_no_fragment_is_noted_by_what_merged(tree):
@@ -342,19 +368,30 @@ def test_a_release_with_no_fragment_is_noted_by_what_merged(tree):
 
 def test_a_release_with_no_fragment_and_nothing_merged_is_refused(tree):
     done = _run(tree, "assemble", "0.7.0", "--merged", _merged(tree, {"since": "v0.6.0",
-                                                                      "pulls": []}))
+                                                                      "pulls": [], "issues": []}))
     assert done.returncode == 1 and "no fragment" in done.stderr
     assert (tree / "CHANGELOG.md").read_text() == PREAMBLE
 
 
+_NONE: dict = {"issues": []}
+
+
 @pytest.mark.parametrize("listed", [
-    "not json", {"pulls": []}, {"since": "0.6.0", "pulls": []}, {"since": "v0.6.0"},
-    {"since": "v0.6.0", "pulls": [{"number": "9550", "title": "x", "issues": []}]},
-    {"since": "v0.6.0", "pulls": [{"number": 9550, "title": "x\ny", "issues": []}]},
-    {"since": "v0.6.0", "pulls": [{"number": 9550, "title": "x", "issues": ["#1"]}]},
-    {"since": "v0.6.0", "pulls": [{"title": "neither a number nor a sha"}]},
+    "not json", {"pulls": [], **_NONE}, {"since": "0.6.0", "pulls": [], **_NONE},
+    {"since": "v0.6.0", **_NONE},
+    {"since": "v0.6.0", "pulls": [{"number": "9550", "title": "x", "issues": []}], **_NONE},
+    {"since": "v0.6.0", "pulls": [{"number": 9550, "title": "x\ny", "issues": []}], **_NONE},
+    {"since": "v0.6.0", "pulls": [{"number": 9550, "title": "x", "issues": ["#1"]}], **_NONE},
+    {"since": "v0.6.0", "pulls": [{"title": "neither a number nor a sha"}], **_NONE},
+    {"since": "v0.6.0", "pulls": []},
+    {"since": "v0.6.0", "pulls": [], "issues": [{"number": "1", "title": "x", "pulls": [2]}]},
+    {"since": "v0.6.0", "pulls": [], "issues": [{"number": 1, "title": "x\ny", "pulls": [2]}]},
+    {"since": "v0.6.0", "pulls": [], "issues": [{"number": 1, "title": "x", "pulls": []}]},
+    {"since": "v0.6.0", "pulls": [], "issues": [{"number": 1, "title": "x", "pulls": ["#2"]}]},
 ], ids=["not json", "no since", "since not a tag", "no pulls", "number not a number",
-        "title of two lines", "issue not a number", "neither"])
+        "title of two lines", "issue not a number", "neither", "no issues",
+        "issue's number not a number", "issue's title of two lines", "issue closed by nothing",
+        "issue's pull request not a number"])
 def test_a_list_the_assembly_cannot_read_is_refused_and_nothing_is_written(tree, listed):
     _fragment(tree, "9540.fix.md", "A line.")
     path = tree / "merged.json"
