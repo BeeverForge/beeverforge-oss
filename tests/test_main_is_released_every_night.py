@@ -8,7 +8,9 @@ Now `.github/workflows/nightly-release.yml` takes the steps, in order, and each 
 is a function of `scripts/nightly_release.py`. This file asks those functions offline, with fake
 inputs, and runs `scripts/rehearse-upgrade.sh` against a `docker` and a `curl` that are fakes:
 
-  the hour       one of the two cron lines is 02:00 in Lisbon each night, summer and winter
+  the hour       a night is released once, by the first run after 02:00 in Lisbon, summer and
+                 winter; a run GitHub drops or starts late does not lose the night, and a
+                 night no run went past is written down (#906)
   the plan       a minor when `changes/` holds a fragment, nothing when it holds none, a patch
                  only when `main` carries nothing but fixes; never over a release left half made
   the checks     a release's pull request merges on every check of its head, not on the review
@@ -73,6 +75,25 @@ def _on(workflow: dict) -> dict:
 # ── the hour ─────────────────────────────────────────────────────────────────────────────────
 
 
+def _chances(night: dt.date, late: dt.timedelta = dt.timedelta(0)) -> list[dt.datetime]:
+    """When GitHub starts the workflow on one UTC date: every hour of the cron line, `late`."""
+    (line,) = NIGHT.CRONS
+    minute, hours = line.split()[:2]
+    first, last = (int(hour) for hour in hours.split("-"))
+    return [dt.datetime(night.year, night.month, night.day, hour, int(minute), tzinfo=UTC) + late
+            for hour in range(first, last + 1)]
+
+
+def _released(starts, taken=()) -> list[dt.datetime]:
+    """Ask `due` at each start, in order, as the runs would: a run it lets through takes its night."""
+    taken, released = list(taken), []
+    for start in sorted(starts):
+        if NIGHT.due(NIGHT.CRONS[0], start, taken):
+            taken.append(start)
+            released.append(start)
+    return released
+
+
 def _nights(year: int):
     night = dt.date(year, 1, 1)
     while night.year == year:
@@ -80,37 +101,158 @@ def _nights(year: int):
         night += dt.timedelta(days=1)
 
 
-@pytest.mark.parametrize("late", [0, 50], ids=["on time", "50 minutes late"])
-def test_one_run_a_night_is_two_o_clock_in_lisbon_summer_and_winter(late):
-    """GitHub's cron has no time zone. Both lines start a run every night, and exactly one is let
-    through: the one whose hour is 02:00 in Lisbon. GitHub starts scheduled runs late when it is
-    busy, and a late run is still that line's run."""
-    for night in _nights(2027):
-        let_through = []
-        for line in NIGHT.CRONS:
-            hour = int(line.split()[1])
-            started = dt.datetime(night.year, night.month, night.day, hour, late, tzinfo=UTC)
-            if NIGHT.due(line, started):
-                let_through.append(dt.datetime(night.year, night.month, night.day, hour, tzinfo=UTC))
-        assert len(let_through) == 1, f"{night}: {len(let_through)} runs would release"
-        assert let_through[0].astimezone(NIGHT.ZONE).hour == NIGHT.HOUR == 2, night
+#: The run that released the night before the first night a test walks.
+_BEFORE = dt.datetime(2026, 12, 31, 2, 17, tzinfo=UTC)
 
 
-def test_the_summer_line_and_the_winter_line_are_not_the_same_one():
-    winter = dt.datetime(2027, 1, 15, 2, 0, tzinfo=UTC)
-    summer = dt.datetime(2027, 7, 15, 1, 0, tzinfo=UTC)
-    assert NIGHT.due("0 2 * * *", winter) and not NIGHT.due("0 1 * * *", winter)
-    assert NIGHT.due("0 1 * * *", summer) and not NIGHT.due("0 2 * * *", summer)
+@pytest.mark.parametrize("late", [dt.timedelta(0), dt.timedelta(minutes=50), dt.timedelta(hours=11)],
+                         ids=["on time", "50 minutes late", "11 hours late"])
+def test_every_night_is_released_once_by_its_first_run_after_two_in_lisbon(late):
+    """GitHub's cron has no time zone, and starts runs late when it is busy: 10 and 11 hours late
+    in this repository (#906). Every night of a year, summer and winter, exactly one run releases,
+    and it is the first one to start after 02:00 in Lisbon."""
+    starts = [start for night in _nights(2027) for start in _chances(night, late)]
+    released = _released(starts, [_BEFORE])
+    nights = [start.astimezone(NIGHT.ZONE) - dt.timedelta(hours=2) for start in released]
+    assert [n.date() for n in nights] == list(_nights(2027)), "a night released twice, or not at all"
+    for start in released:
+        first = min(s for s in starts if s.astimezone(NIGHT.ZONE).date() == start.astimezone(NIGHT.ZONE).date()
+                    and s.astimezone(NIGHT.ZONE).hour >= NIGHT.HOUR)
+        assert start == first, f"{start}: not the first run after 02:00 in Lisbon"
+    if not late:
+        assert {(s.astimezone(NIGHT.ZONE).hour, s.minute) for s in released} == {(2, 17)}
+
+
+def test_a_night_whose_first_runs_github_drops_is_released_by_the_next_one_it_starts():
+    """GitHub drops runs at its busiest minutes (#906). Tonight's first five are dropped: the sixth
+    releases."""
+    night = dt.date(2027, 1, 15)
+    kept = _chances(night)[5:]
+    assert _released(kept, [dt.datetime(2027, 1, 14, 2, 17, tzinfo=UTC)]) == [kept[0]]
+
+
+def test_a_run_that_starts_after_its_night_was_released_releases_nothing():
+    tonight = dt.datetime(2027, 1, 15, 2, 17, tzinfo=UTC)
+    assert not NIGHT.due(NIGHT.CRONS[0], dt.datetime(2027, 1, 15, 5, 17, tzinfo=UTC), [tonight])
+    assert not NIGHT.due(NIGHT.CRONS[0], dt.datetime(2027, 1, 15, 23, 59, tzinfo=UTC), [tonight])
+
+
+def test_a_run_before_two_in_lisbon_belongs_to_the_night_before():
+    """01:17 UTC in winter is 01:17 in Lisbon: the night before's run, late. It releases only when
+    that night was released by nothing."""
+    early = dt.datetime(2027, 1, 15, 1, 17, tzinfo=UTC)
+    assert not NIGHT.due(NIGHT.CRONS[0], early, [dt.datetime(2027, 1, 14, 2, 17, tzinfo=UTC)])
+    assert NIGHT.due(NIGHT.CRONS[0], early, [dt.datetime(2027, 1, 13, 2, 17, tzinfo=UTC)])
+
+
+def test_the_night_starts_at_two_in_lisbon_across_both_changes_of_hour():
+    for when, start in (
+        (dt.datetime(2027, 3, 28, 1, 30, tzinfo=UTC), dt.datetime(2027, 3, 28, 1, 0, tzinfo=UTC)),
+        (dt.datetime(2027, 3, 28, 0, 30, tzinfo=UTC), dt.datetime(2027, 3, 27, 2, 0, tzinfo=UTC)),
+        (dt.datetime(2027, 10, 31, 1, 30, tzinfo=UTC), dt.datetime(2027, 10, 30, 1, 0, tzinfo=UTC)),
+        (dt.datetime(2027, 10, 31, 2, 30, tzinfo=UTC), dt.datetime(2027, 10, 31, 2, 0, tzinfo=UTC)),
+    ):
+        assert NIGHT.night_of(when) == start, when
+        assert NIGHT.night_of(when).astimezone(NIGHT.ZONE).hour == NIGHT.HOUR
+
+
+def test_a_night_no_run_went_past_is_named_by_the_run_that_takes_the_next():
+    """A run GitHub never started writes nothing. The run that takes a night looks at the night
+    before, and names it when no run went past `due` then (#906)."""
+    now = dt.datetime(2027, 1, 15, 2, 17, tzinfo=UTC)
+    assert NIGHT.missed(now, [dt.datetime(2027, 1, 13, 2, 17, tzinfo=UTC)]) == dt.date(2027, 1, 14)
+    assert NIGHT.missed(now, [dt.datetime(2027, 1, 14, 9, 17, tzinfo=UTC)]) is None
+    assert NIGHT.missed(now, [dt.datetime(2027, 1, 15, 1, 59, tzinfo=UTC)]) is None   # late, its night
+
+
+def test_due_writes_whether_the_run_releases_and_the_night_it_missed():
+    now = dt.datetime(2027, 1, 15, 2, 17, tzinfo=UTC)
+    line = NIGHT.CRONS[0]
+    assert NIGHT.verdict(line, now, [dt.datetime(2027, 1, 13, 2, 17, tzinfo=UTC)]) == \
+        "due=true\nmissed=2027-01-14\n"
+    assert NIGHT.verdict(line, now, [dt.datetime(2027, 1, 14, 2, 17, tzinfo=UTC)]) == \
+        "due=true\nmissed=\n"
+    assert NIGHT.verdict(line, now, [dt.datetime(2027, 1, 15, 2, 17, tzinfo=UTC)]) == \
+        "due=false\nmissed=\n"
 
 
 def test_a_cron_line_the_script_does_not_know_stops_the_run():
     with pytest.raises(NIGHT.Stop, match="changed apart"):
-        NIGHT.due("30 3 * * *", dt.datetime(2027, 1, 1, 3, 30, tzinfo=UTC))
+        NIGHT.due("30 3 * * *", dt.datetime(2027, 1, 1, 3, 30, tzinfo=UTC), [])
 
 
 def test_the_workflow_starts_at_the_hours_the_script_knows():
     lines = [entry["cron"] for entry in _on(_workflow())["schedule"]]
     assert sorted(lines) == sorted(NIGHT.CRONS)
+
+
+def test_no_run_is_asked_for_at_the_start_of_an_hour():
+    """GitHub names the start of every hour as when a scheduled run is most often late or dropped."""
+    for line in NIGHT.CRONS:
+        assert line.split()[0] not in ("0", "*"), line
+
+
+def test_a_night_has_chances_after_two_in_lisbon_summer_and_winter():
+    for night in (dt.date(2027, 1, 15), dt.date(2027, 7, 15)):
+        after = [s for s in _chances(night) if s.astimezone(NIGHT.ZONE).hour >= NIGHT.HOUR]
+        assert len(after) >= 6, night
+        assert after[0].astimezone(NIGHT.ZONE).hour == NIGHT.HOUR, night
+
+
+# ── which runs went past `due` (#906) ────────────────────────────────────────────────────────
+
+
+class Runs:
+    """`gh api` for the workflow's runs and their jobs. Every call is kept."""
+
+    def __init__(self, runs: dict[int, tuple[str, str | None, str | None]]):
+        # id -> (created_at, the plan step's status, its conclusion); None: no plan step
+        self.runs = runs
+        self.asked: list[list[str]] = []
+
+    def __call__(self, command: list[str]) -> str:
+        self.asked.append(command)
+        path = command[2]
+        if "/actions/workflows/" in path:
+            return json.dumps({"total_count": len(self.runs), "workflow_runs": [
+                {"id": rid, "created_at": created, "run_attempt": 1}
+                for rid, (created, _, _) in self.runs.items()]})
+        rid = int(re.search(r"/actions/runs/(\d+)/jobs", path).group(1))
+        _, status, conclusion = self.runs[rid]
+        steps = [{"name": "is tonight's release still to make", "status": "completed",
+                  "conclusion": "success"}]
+        if status:
+            steps.append({"name": NIGHT.PLAN_STEP, "status": status, "conclusion": conclusion})
+        return json.dumps({"total_count": 1, "jobs": [{"name": NIGHT.PLAN_JOB, "steps": steps}]})
+
+
+def test_a_run_whose_plan_step_ran_took_its_night_and_one_that_stopped_at_due_did_not():
+    runs = Runs({
+        11: ("2027-01-15T02:17:40Z", "completed", "success"),      # released, or said nothing to
+        12: ("2027-01-15T03:17:20Z", "completed", "skipped"),      # its night was taken
+        13: ("2027-01-15T04:17:10Z", "completed", "failure"),      # went past, and stopped
+        14: ("2027-01-15T05:17:00Z", "in_progress", None),         # going past now
+        15: ("2027-01-15T06:17:00Z", None, None),                  # failed before its plan step
+        16: ("2027-01-15T07:17:00Z", "completed", "success"),      # this run
+    })
+    since = dt.datetime(2027, 1, 14, 2, 0, tzinfo=UTC)
+    got = NIGHT.went_past(since, 16, repo="o/r", run=runs)
+    assert got == [dt.datetime(2027, 1, 15, 2, 17, 40, tzinfo=UTC),
+                   dt.datetime(2027, 1, 15, 4, 17, 10, tzinfo=UTC),
+                   dt.datetime(2027, 1, 15, 5, 17, tzinfo=UTC)]
+    listing = runs.asked[0]
+    assert listing[:2] == ["gh", "api"] and len(listing) == 3, "a read, which a dropped call retries"
+    assert listing[2] == ("repos/o/r/actions/workflows/nightly-release.yml/runs"
+                          "?per_page=100&created=%3E%3D2027-01-14T02:00:00Z")
+    jobs = [c[2] for c in runs.asked[1:]]
+    assert "repos/o/r/actions/runs/16/jobs?filter=all&per_page=100" not in jobs, "this run"
+    assert "repos/o/r/actions/runs/11/jobs?filter=all&per_page=100" in jobs   # every attempt
+
+
+def test_a_run_started_again_counts_by_any_of_its_attempts():
+    runs = Runs({21: ("2027-01-15T02:17:00Z", "completed", "success")})
+    assert NIGHT.went_past(dt.datetime(2027, 1, 14, 2, 0, tzinfo=UTC), 99, repo="o/r", run=runs)
+    assert runs.asked[1][2].endswith("?filter=all&per_page=100")
 
 
 # ── the plan ─────────────────────────────────────────────────────────────────────────────────
@@ -465,7 +607,7 @@ def test_anybody_else_s_start_waits_for_a_release_manager(role):
 
 
 def test_a_night_started_again_by_a_person_is_a_start_by_hand():
-    """`due` reads the cron line and not the clock, so a scheduled run started again in the
+    """`due` does not count the run it is asked in, so a scheduled run started again in the
     afternoon would release: it is then somebody's start, and needs a go like any other."""
     assert _go(Asked(), "schedule", attempt=2)[0] == "release-by-hand"
     assert _go(Asked(role="admin"), "schedule", attempt=2)[0] == "release"
@@ -1626,9 +1768,13 @@ def test_every_command_the_workflows_give_the_script_is_one_it_has():
 
 def test_the_plan_reads_main_and_stops_before_any_other_job_on_a_red_ci():
     job = _workflow()["jobs"]["plan"]
-    checkout, due, plan, ci, _go_step, track = _steps(job)
+    checkout, due, missed, plan, ci, _go_step, track = _steps(job)
     assert checkout["with"] == {"ref": "main", "fetch-depth": 0}       # the tags are read
-    assert 'due --schedule "$SCHEDULE"' in due["run"]
+    assert 'due --schedule "$SCHEDULE" --run "$GITHUB_RUN_ID"' in due["run"]
+    assert missed["if"] == "steps.due.outputs.missed != ''"
+    # `due` reads the runs of this workflow, and finds the plan step by these names (#906)
+    assert job["name"] == NIGHT.PLAN_JOB and plan["name"] == NIGHT.PLAN_STEP
+    assert job["permissions"]["actions"] == "read"
     assert plan["if"] == "steps.due.outputs.due == 'true'"
     assert 'plan --kind "$KIND"' in plan["run"]
     assert ci["run"] == 'python3 scripts/nightly_release.py ci "$SHA"'
@@ -1652,6 +1798,17 @@ def test_a_pull_request_that_changes_what_an_upgrade_runs_is_rehearsed():
 # ── the docs ─────────────────────────────────────────────────────────────────────────────────
 
 
+def test_a_night_github_did_not_start_is_written_where_a_night_that_stopped_is():
+    """#906: the run that takes a night names the night before when no run went past `due` then,
+    in the same issue as a night that started and could not release."""
+    workflow = _workflow()
+    missed = _steps(workflow["jobs"]["plan"])[2]
+    assert missed["env"]["TITLE"] == workflow["jobs"]["not-started"]["env"]["TITLE"]
+    assert missed["env"]["MISSED"] == "${{ steps.due.outputs.missed }}"
+    assert "gh issue comment" in missed["run"] and "gh issue create" in missed["run"]
+    assert workflow["jobs"]["plan"]["permissions"]["issues"] == "write"
+
+
 def test_releasing_says_the_night_runs_by_itself_and_how():
     page = RELEASING.read_text()
     assert "is meant to run by itself" not in page and "until its workflow exists" not in page
@@ -1667,6 +1824,11 @@ def test_releasing_says_the_night_runs_by_itself_and_how():
     assert "`release-by-hand`" in setup and "`release-managers`" in setup
     night = page.split("## The night, by itself")[1].split("\n## ")[0]
     assert "`release-by-hand`" in night and "admin" in night
+    # #906: a run GitHub drops does not lose the night, and a night nothing started is written down
+    for said in (NIGHT.CRONS[0], "the first run", "A run GitHub dropped does not lose the night",
+                 "#906"):
+        assert said in night, said
+    assert "01:00 and at 02:00 UTC" not in night
 
 
 def test_the_agent_no_longer_makes_the_nightly_release_by_hand():
