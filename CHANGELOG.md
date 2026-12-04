@@ -7,6 +7,56 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.1 (2026-12-04)
+
+### New behaviour
+
+- **`onboard` is now a catalogue action, reachable through both transports with the catalogue's authorization and audit.** Through the API it starts the onboarding on the worker and answers the run's handle, and each repository's steps (read, manifest, proof, map, pull request) are journaled as they end. An unknown project, a source that is not a repository reference the project's forge can name, or a box the worker cannot prove in answers a reason and starts nothing; an ask that names no box is asked about the deployment's own (`BEEVERFORGE_SANDBOX`). A provider that refuses a repository, its preview or the context repository makes that the failed step, with the remedy, and the rest still run. A second run finds what the first left and says that nothing changed, also after the context's review has merged: the backfill is proposed again only when it has something new to say, and a box proof recorded for the first time counts as a change. Each journal event carries its run's own mark (`data.run`). The front-end API reference lists `box_prove` and `onboard` with what each takes. The CLI verb `beeverforge onboard` now calls the action, and two of its answers change on purpose: a malformed `--source` is refused before anything is cloned, with exit 2, and a product that has no code yet is refused, as every other action that needs code refuses it (#237).
+- **The nightly release is numbered as the next patch.** Each night's release is the next patch of the last release (`0.3.0`, then `0.3.1`) instead of the next minor, whatever `main` carries, and `main` declares `x.y.(z+1).dev0` between releases. A minor is now a release made by hand (#917).
+
+### Fixes
+
+- **Where the platform runs as root and a local project's repository belongs to a person, the git calls it still made there as root run as the repository's owner, or say why git refused them and the remedy.** They are the product role's writes to its context repository (a fact, a requirement, a capability's confirmation, an import), the first source added to a product started before its code, the seed of a new context repository and its reachability check, the context onboarding, the manifest proposal, the box's clone and the publication of the knowledge map. As root, git refused these or left files of root's in the person's repository, and the person read that the write failed, or nothing. A manifest proposal that reads such a repository's history now clones it whole, so no blob is fetched from it later as root (#893).
+- **A new image installs `claude` 2.1.328, which accepts the token 2.1.309 refused.** Every image pinned `claude` 2.1.309, and in #740 that version refused a valid token ("Unable to verify organization for the current authentication token") that 2.1.326 accepted under the same organisation requirement, so a box's first job died before any work. The box, the toolbox and the worker now pin 2.1.328, published 2026-11-18. Its output was measured again for the parsers' fixtures, and a read-only role still gets only `Read`, `Grep` and `Glob` on it and cannot write a file. An existing deployment gets it with the images of the release that carries this change; its toolbox is refreshed on the next boot (#246) (#897).
+- **`beeverforge box prove` asks a Claude Code project with the model its tickets run when the deployment set no planner tier, instead of leaving the CLI to ask for its own default.** On a deployment that serves the project's model under a name of its own, the `harness answer` station got a 404 for a default name the endpoint does not carry, reported it as "not signed in", and the project was refused at the next pickup although the tickets themselves run with the right `--model`. The question still runs on the planner tier when `BEEVERFORGE_PLANNER_MODEL` is set; codex, kimi and opencode already fell back to the project's model; the judging roles' `ask` is unchanged (#919).
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.0
+
+- #894 A release run tries again what the network drops, and stops only on what it checks (pull request #895)
+- #906 A night whose scheduled run GitHub drops releases nothing, and says nothing (pull request #907)
+- #909 Every release names every pull request merged since the one before, and a night with merges always releases (pull request #910)
+- #897 The images pin claude 2.1.309, which refuses a token later versions accept (#740) (pull request #898)
+- #912 Every release lists the issues it closes, by their own titles, before the pull requests (pull request #913)
+- #237 onboard and box prove are not actions: a front end can register a project but cannot make it runnable, and the CLI is not a mapping over the catalogue for them (pull request #579)
+- #678 #669: A card the sizer splits ends as done, so throughput counts it as a merge (pull request #579)
+- #893 The remaining git calls on a person's checkout run as its owner or say why git refused them (pull request #899)
+- #914 What each priority label means, p0 to p5, is written down for maintainers and agents (pull request #915)
+- #917 The nightly release is numbered as the next patch, not the next minor (pull request #918)
+- #919 `box prove` asks a Claude Code project with no model when no planner tier is set, so a deployment that serves the project's model under its own name refuses the proof (pull request #920)
+
+### Merged since v0.3.0
+
+- #895 A release run tries again what the network drops, and stops only on what it checks (#894), issue #894
+- #907 A night GitHub drops a run of is released all the same, and a missed night is written down (#906), issue #906
+- #910 Every release names every pull request merged since the one before, and a night with merges releases (#909), issue #909
+- #898 Every image installs claude 2.1.328, which accepts the token 2.1.309 refused (#897), issue #897
+- #913 Every release lists the issues it closes, by their own titles, before the pull requests (#912), issue #912
+- #579 onboard and box prove are catalogue actions (card 237) (b) [auto-split of card 33], issues #237, #678
+- #899 #893: The remaining git calls on a person's checkout run as its owner or say why git refused them, issue #893
+- #915 What each priority label means, p0 to p5, is written down for maintainers and agents (#914), issue #914
+- #918 The nightly release is numbered as the next patch, not the next minor (#917), issue #917
+- #920 `box prove` asks a Claude Code project with the model its tickets run when no planner tier is set (#919), issue #919
+
 ## 0.3.0 (2026-12-02)
 
 ### New behaviour
