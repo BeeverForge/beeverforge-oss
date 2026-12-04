@@ -234,21 +234,27 @@ def _a_container_box(ContainerSandbox):
 
 @pytest.fixture(autouse=True)
 def docker(monkeypatch):
-    """The container box's docker, without a daemon: `docker pause` and `docker unpause` of
-    `BOX_NAME` are answered here (exit codes settable per test), every other command goes to the
-    host as before. `said` records, in order, the docker calls, the walk and the git subcommands
-    the push runs."""
+    """The container box's docker, without a daemon: `docker pause`, `unpause`, `stop --time 0`,
+    `start` and `inspect -f {{.State.Running}}` of `BOX_NAME` are answered here (exit codes, and
+    what `inspect` says, settable per test), every other command goes to the host as before.
+    `said` records, in order, the docker calls, the walk and the git subcommands the push runs.
+    Nothing here waits: a stop the fake answers is over when it returns."""
     from beeverforge.adapters.sandbox import container, host_push
 
     real_host, real_walk = container._host, host_push._borrows_nothing
-    fake = {"said": [], "pause": 0, "unpause": 0}
+    fake = {"said": [], "pause": 0, "unpause": 0, "stop": 0, "start": 0, "inspect": 0,
+            "running": "false"}
+    shapes = {"pause": [BOX_NAME], "unpause": [BOX_NAME], "stop": ["--time", "0", BOX_NAME],
+              "start": [BOX_NAME], "inspect": ["-f", "{{.State.Running}}", BOX_NAME]}
 
     def host(cmd, timeout=120, env=None):
-        if cmd[:1] == ["docker"] and cmd[1:2] in (["pause"], ["unpause"]):
-            assert cmd[2:] == [BOX_NAME], cmd
+        if cmd[:1] == ["docker"] and cmd[1:2] and cmd[1] in shapes:
+            assert cmd[2:] == shapes[cmd[1]], cmd
             fake["said"].append(cmd[1])
             rc = fake[cmd[1]]
-            return rc, "" if rc == 0 else f"Error response from daemon: {cmd[1]} refused"
+            if rc != 0:
+                return rc, f"Error response from daemon: {cmd[1]} refused"
+            return 0, f"{fake['running']}\n" if cmd[1] == "inspect" else ""
         if cmd[:1] == ["git"]:
             fake["said"].append(gitpin.subcommand(cmd))
         return real_host(cmd, timeout=timeout, env=env)
@@ -301,9 +307,11 @@ def test_the_container_box_is_frozen_from_before_the_walk_until_the_push_is_done
 
 def test_a_box_that_cannot_be_frozen_pushes_nothing_and_says_what_to_do(scene, docker,
                                                                         container_box):
+    """Neither paused nor stopped (#928): the push is refused in one sentence naming both
+    causes, and the remedy."""
     box, host_clone, ws = container_box
     _commit(host_clone, "print('three')\n")
-    docker["pause"] = 1
+    docker["pause"] = docker["stop"] = 1
     docker["said"].clear()
 
     with pytest.raises(RuntimeError) as refused:
@@ -311,10 +319,105 @@ def test_a_box_that_cannot_be_frozen_pushes_nothing_and_says_what_to_do(scene, d
 
     said = str(refused.value)
     assert said.startswith("push failed:") and "could not freeze the box" in said
+    assert "docker pause exited 1" in said and "docker stop exited 1" in said
     assert "nothing was pushed" in said and "run the job again" in said
+    assert "\n" not in said
     assert "push" not in docker["said"] and "walk" not in docker["said"]
     assert _git(scene["forge"], "rev-parse", "--verify", "--quiet", "refs/heads/sdlc/2",
                 check=False).returncode != 0
+
+
+# ── a box daemon with no freezer (#928) ─────────────────────────────────────────────────────────
+#
+# A rootless daemon running without systemd has no cgroup manager (`docker info`:
+# CgroupDriver=none), so `docker pause` always fails ("freezer not supported"). The box is then
+# stopped instead: it runs with `--init`, so stopping it ends its PID namespace and the kernel
+# kills every process the job left behind, cgroups or not. Nothing runs while the host reads, and
+# nothing the job left resumes when it is started again.
+
+def test_a_box_that_cannot_be_paused_is_stopped_pushed_from_and_started_again(
+        scene, docker, container_box):
+    box, host_clone, ws = container_box
+    head = _commit(host_clone, "print('three')\n")
+    docker["pause"] = 1
+    docker["said"].clear()
+
+    box.publish_branch(workspace=ws, remote_url=str(scene["forge"]))
+
+    assert _from_the_freeze(docker["said"]) == ["pause", "stop", "inspect", "walk", "init",
+                                                "update-ref", "push", "start"], docker["said"]
+    _the_push_reached_the_forge_and_nothing_else(scene, "sdlc/2", head)
+
+
+def test_a_stopped_box_is_started_again_when_the_walk_refuses(scene, docker, container_box):
+    box, host_clone, ws = container_box
+    _commit(host_clone, "print('three')\n")
+    (host_clone / ".git" / "objects" / "info" / "alternates").write_text("/nowhere/objects\n")
+    docker["pause"] = 1
+    docker["said"].clear()
+
+    with pytest.raises(RuntimeError, match="borrows objects from elsewhere"):
+        box.publish_branch(workspace=ws, remote_url=str(scene["forge"]))
+
+    assert _from_the_freeze(docker["said"]) == ["pause", "stop", "inspect", "walk", "start"], \
+        docker["said"]
+
+
+@pytest.mark.parametrize("how, cause", [
+    ("still running", "still runs after docker stop"),
+    ("unreadable", "docker inspect exited 1"),
+], ids=["it-still-runs", "its-state-cannot-be-read"])
+def test_a_stop_that_is_not_confirmed_pushes_nothing_and_says_what_to_do(
+        scene, docker, container_box, how, cause):
+    """`docker stop` answered, but the box is not seen stopped: still running, or its state
+    unreadable. Nothing is pushed, and the one sentence names the cause and the remedy."""
+    box, host_clone, ws = container_box
+    _commit(host_clone, "print('three')\n")
+    docker["pause"] = 1
+    if how == "still running":
+        docker["running"] = "true"
+    else:
+        docker["inspect"] = 1
+    docker["said"].clear()
+
+    with pytest.raises(RuntimeError) as refused:
+        box.publish_branch(workspace=ws, remote_url=str(scene["forge"]))
+
+    said = str(refused.value)
+    assert said.startswith("push failed:") and "could not freeze the box" in said
+    assert "docker pause exited 1" in said and cause in said
+    assert "nothing was pushed" in said and "run the job again" in said
+    assert "\n" not in said
+    assert "push" not in docker["said"] and "walk" not in docker["said"]
+    assert _git(scene["forge"], "rev-parse", "--verify", "--quiet", "refs/heads/sdlc/2",
+                check=False).returncode != 0
+
+
+def test_a_box_that_was_paused_is_unpaused_not_started(scene, docker, container_box):
+    box, host_clone, ws = container_box
+    _commit(host_clone, "print('three')\n")
+    docker["said"].clear()
+
+    box.publish_branch(workspace=ws, remote_url=str(scene["forge"]))
+
+    assert "unpause" in docker["said"]
+    assert "stop" not in docker["said"] and "start" not in docker["said"], docker["said"]
+
+
+def test_a_stopped_box_that_cannot_be_started_again_keeps_its_pushed_branch_and_says_so(
+        scene, docker, container_box, caplog):
+    box, host_clone, ws = container_box
+    head = _commit(host_clone, "print('three')\n")
+    docker["pause"] = docker["start"] = 1
+
+    with caplog.at_level("WARNING", logger="beeverforge.sandbox.container"):
+        box.publish_branch(workspace=ws, remote_url=str(scene["forge"]))
+
+    _the_push_reached_the_forge_and_nothing_else(scene, "sdlc/2", head)
+    said = caplog.text
+    assert "could not start the box" in said and "until cleanup removes it" in said
+    assert f"docker start {BOX_NAME}" in said
+    assert "unpause" not in docker["said"], docker["said"]
 
 
 def test_the_box_is_unfrozen_when_the_walk_refuses(scene, docker, container_box):
