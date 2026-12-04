@@ -128,14 +128,16 @@ def test_a_card_the_factory_finished_is_in_Done(deployment, tracker):
 
 
 def test_it_is_drawn_like_every_other_card(deployment, tracker):
-    """The page groups cards by `column` and draws each from the same five fields; a delivered card
-    carrying a field the others do not would be a card the page treats differently."""
+    """The page groups cards by `column` and draws each from the same fields; a delivered card
+    carrying a field the others do not would be a card the page treats differently. Who asked for
+    the card is among them (#904)."""
     _queued(deployment, tracker, "Still to do")
     _finished(deployment, tracker, "Shipped")
 
     shapes = {frozenset(c) for c in _board()["cards"]}
 
-    assert shapes == {frozenset({"ref", "column", "title", "labels", "updated_at"})}
+    assert shapes == {frozenset({"ref", "column", "title", "labels", "updated_at",
+                                 "requester", "requester_forge", "requester_read"})}
 
 
 def test_opened_it_offers_what_a_closed_card_offers(deployment, tracker):

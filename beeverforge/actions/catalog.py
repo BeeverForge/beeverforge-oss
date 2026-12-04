@@ -4969,16 +4969,20 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     def _read() -> dict:
         from beeverforge.adapters.board.base import stage_key
         from beeverforge.adapters.board.columns import has_started
+        from beeverforge.adapters.tracker.parse import requester_fields
         from beeverforge.product.authoring import filed_by_the_product_role
 
         placed = board.columns() if board is not None else {}
         summaries = tracker.list_tickets(state="open")
         cards = None
         if placed is not None and summaries is not None:
+            # WHO ASKED FOR EACH CARD (#904) is read from the body this list returned, as the
+            # floor's board reads it (`app.board_view`), with no read of its own per card.
             cards = [{"ref": s.ref, "title": s.title, "column": placed.get(s.ref, ""),
                       "started": has_started(stage_key(board, placed.get(s.ref, "")))
                       if board is not None and placed.get(s.ref) else False,
-                      "opened_by_product": filed_by_the_product_role(s.body or "")}
+                      "opened_by_product": filed_by_the_product_role(s.body or ""),
+                      **requester_fields(s.body)}
                      for s in summaries]
         detail = None
         if (wanted := (card or "").strip()):

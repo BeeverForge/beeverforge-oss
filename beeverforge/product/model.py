@@ -209,6 +209,14 @@ EXCLUDED: tuple[Exclusion, ...] = (
             "the role reads from its index, and never a conversation line the search already "
             "leaves out.",
         paths=("/api/product/{project}/search:*",)),
+    Exclusion(
+        what="whether a card's text was there to read who asked for it (`requester_read`)",
+        why="#904: a client's cue for telling \"nobody is named\" from \"there was no text to "
+            "read\", not a fact about the product. The role reads who asked from each card's own "
+            "body (`_card`, `_requester_of`) and its files say `asked by` where the text names "
+            "somebody, so a card with no text is one it already sees naming nobody. A line per "
+            "card saying so would cost every turn's pack and tell the role nothing it lacks.",
+        paths=("/api/board/{project}:cards[].requester_read",)),
 )
 
 

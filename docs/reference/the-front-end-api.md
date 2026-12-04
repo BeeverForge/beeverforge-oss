@@ -214,6 +214,16 @@ person may open a card in, or move one to, a column keyed `backlog` or `todo`
 picked up from, which may be none of `columns` on a project that is not set up, and
 `backlog_column` is `null` on a board that has no backlog.
 
+**Who asked for each card.** Each card of `GET /api/v1/board/{project}`, the cards in Done that
+were closed as delivered included, and each card `product_board` lists carries `requester`, who
+asked for it as the platform names people, and `requester_forge`, the same person as the tracker
+names them. Both come from the card's text, the way the factory reads a card it works: its front
+matter, else the labelled line (`Pedido por:`, `Requested by:`) an older card carries. `null` means
+the text names nobody. `requester_read` is `false` when the tracker returned no text for the card,
+or the card has none: then who asked cannot be told, which is not the same as nobody. The read makes
+no request per card for them. They are the card's own text, and anybody who can write the card can
+change them: hold them no higher than you hold the card's body.
+
 **The words the server owns.** Read `GET /api/v1/vocabulary` instead of keeping a list of your
 own: `brand`; the `stations` of the line in order, `two_stage_only` for the one a single-agent
 project does not have; every one of the `states` a job is reported in, with its `station` (`null`
