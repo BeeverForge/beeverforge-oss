@@ -48,6 +48,19 @@ dependencies = [
     "python-dotenv>=1.0",
     # service layer (foundation now; wired incrementally)
     "fastapi>=0.111",
+    # BELOW 1.46, OR EVERY REQUEST ANSWERS 500 (#925). fastapi requires opentelemetry-api for its
+    # built-in telemetry and sets no upper bound. opentelemetry-api 1.46.0 (2026-12-04,
+    # open-telemetry/opentelemetry-python#5934) made `get_logger`'s arguments after the name
+    # keyword-only and moved `ProxyLoggerProvider` out of `opentelemetry._logs._internal`. fastapi
+    # (0.143.3, the version constraints.txt pins, and 0.165.1, the newest that day) still looks for
+    # the old path, so it takes the unconfigured provider for a configured one, turns its log
+    # telemetry on and calls `_logs.get_logger("fastapi", version, provider, schema_url=...)` by
+    # position: `TypeError: get_logger() takes 1 positional argument but 3 positional arguments
+    # (and 1 keyword-only argument) were given`, on every route of a fresh install or image.
+    # Lift this once a fastapi release passes those arguments by keyword, and raise fastapi's floor
+    # to it in the same change: `tests/test_the_panel_answers_with_fastapis_log_telemetry_on.py`
+    # serves a request with that call running, so it says whether the pair works.
+    "opentelemetry-api<1.46",
     "uvicorn>=0.30",
     # THE PANEL'S LIVE SOCKET, WHICH WAS DEAD ON EVERY CONTAINERISED DEPLOYMENT (#145). uvicorn
     # resolves `ws="auto"` to `unsupported` when no protocol implementation is importable, and
