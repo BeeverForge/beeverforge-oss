@@ -656,3 +656,31 @@ def _requester_forge(fm: dict, md: str) -> str | None:
                 return inner if inner and inner.lower() not in NOBODY else None
             return None
     return None
+
+
+def requester_fields(body: str) -> dict:
+    """Who asked for a card, from its text alone, for a read that lists cards (#904).
+
+    `requester` and `requester_forge` are read by the two readers `parse_ticket_body` uses, so a
+    listing and the pipeline cannot disagree about a card: the front matter first, then the
+    labelled line an older card carries. `requester_read` says whether there was text to read them
+    from.
+
+    ONLY THE FENCE AND THE LINES ARE READ. A board read already holds every card's body
+    (`TicketSummary.body`), and `parse_ticket_body` would also split each card's sections and
+    criteria, which a listing never shows.
+
+    THREE ANSWERS, NOT TWO. `None` is "the text names nobody", the factory's own word for nobody
+    included (`contracts.ticket.NOBODY`), and never `""`, which a reader takes for a person.
+    `requester_read: False` is "there was no text": the tracker returned none, or the card has
+    none, which the port does not tell apart. Then who asked cannot be told, and a reader may fall
+    back on the card's creator, as `contracts.ticket.requester_of` does.
+
+    THE CARD'S OWN TEXT, AND NOTHING MORE. Anybody who can write the card can change what these
+    say, so a decision about who may do what holds them no higher than the body they came from."""
+    text = body or ""
+    if not text.strip():
+        return {"requester": None, "requester_forge": None, "requester_read": False}
+    fm, md = _split_front_matter(text)
+    return {"requester": _requester(fm, md), "requester_forge": _requester_forge(fm, md),
+            "requester_read": True}

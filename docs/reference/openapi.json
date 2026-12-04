@@ -4941,11 +4941,45 @@
               }
             ],
             "title": "Updated At"
+          },
+          "requester": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requester"
+          },
+          "requester_forge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requester Forge"
+          },
+          "requester_read": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requester Read"
           }
         },
         "additionalProperties": true,
         "type": "object",
-        "title": "BoardCard"
+        "title": "BoardCard",
+        "description": "One card of a board read.\n\n`requester` is who asked for the card, as the platform names people, and `requester_forge` the\nsame person as the tracker names them. Both are read from the card's text: its front matter,\nelse the labelled line an older card carries. `null` means the text names nobody, never an\nempty string. `requester_read` is `false` when there was no text to read them from, so who asked\ncannot be told, which is not the same as nobody.\n\nTHESE ARE THE CARD'S OWN TEXT: anybody who can write the card can change them. A rule about who\nmay do what holds them no higher than the card's body."
       },
       "BoardRead": {
         "properties": {

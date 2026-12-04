@@ -2229,6 +2229,7 @@ def _delivered_cards(project, board, tracker, *, placed: dict, names: list[str] 
     from datetime import UTC, datetime, timedelta
 
     from beeverforge.adapters.board.base import stage_column
+    from beeverforge.adapters.tracker.parse import requester_fields
     from beeverforge.product.triage import Ticket
 
     name = getattr(project, "name", "") or ""
@@ -2258,7 +2259,8 @@ def _delivered_cards(project, board, tracker, *, placed: dict, names: list[str] 
             column = done
         if column:
             out.append({"ref": s.ref, "column": column, "title": s.title,
-                        "labels": list(s.labels or []), "updated_at": s.updated_at or ""})
+                        "labels": list(s.labels or []), "updated_at": s.updated_at or "",
+                        **requester_fields(s.body)})
     return out
 
 
@@ -2302,6 +2304,7 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
     """
     from beeverforge.adapters.board import build_board
     from beeverforge.adapters.board.base import Watchable, column_view
+    from beeverforge.adapters.tracker.parse import requester_fields
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
 
@@ -2330,8 +2333,12 @@ def board_view(project: str, card: str = "", pr: str = "") -> dict:
         # THE BOARD SAYS WHERE, THE TRACKER SAYS WHAT. Two ports, one row on the page, and the seam
         # stays visible: a card the board does not place is still listed, with no column, because
         # dropping it would hide work from the person looking for it.
+        #
+        # AND WHO ASKED FOR IT (#904), from the body this same read returned: a consumer whose rule
+        # depends on the requester read every card again, one at a time, to learn it.
         cards = [{"ref": s.ref, "column": placed.get(s.ref, ""), "title": s.title,
-                  "labels": list(s.labels or []), "updated_at": s.updated_at or ""}
+                  "labels": list(s.labels or []), "updated_at": s.updated_at or "",
+                  **requester_fields(s.body)}
                  for s in summaries]
         # IN THE BOARD'S OWN ORDER (#512), which the page draws each column in. The tracker lists
         # the most recently updated card first, so on the local board a queue confirmed as #3, #1
