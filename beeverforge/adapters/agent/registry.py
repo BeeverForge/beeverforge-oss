@@ -473,6 +473,28 @@ def build_executor(project=None, *, log_dir: Path | None = None):
                   model=model_for(project, "executor"))
 
 
+def build_prover(project=None, *, log_dir: Path | None = None):
+    """The harness `box prove` asks its one question through: the one that writes the code, asked
+    on the planner tier when the deployment set one, and on the model the tickets run when it
+    did not (#919).
+
+    THE CLAUDE ROW HAS NO SUCH FALLBACK OF ITS OWN. Its adapter keeps two slots and `_claude`
+    fills only `executor_model` on an executor build, on purpose (the executor's model must not
+    move the planner's), while `ask` reads `planner_model`. With no `BEEVERFORGE_PLANNER_MODEL`
+    the question went out with no `--model`, and the CLI asked the endpoint for its built-in
+    default name: a 404 on a deployment that carries another one. codex, kimi and opencode fill
+    that slot with `BEEVERFORGE_PLANNER_MODEL or self.model` and need nothing.
+
+    It is filled on THIS instance, which lives for one question, and not in `_claude`: the
+    judging roles' `ask` keeps reading what it read, so a reviewer that chose no model still runs
+    the CLI's default and does not start running `BEEVERFORGE_EXECUTOR_MODEL`. A new `role=` was
+    not the way either: kimi names the entry to change in its refusal from it (#173)."""
+    agent = build_executor(project, log_dir=log_dir)
+    if not getattr(agent, "planner_model", None) and getattr(agent, "executor_model", None):
+        agent.planner_model = agent.executor_model
+    return agent
+
+
 #: A harness may ship its OWN implementation of a role. When it does, that one wins — see
 #: `_native_first` for why. Only `claude_code` has one today, because only it has production miles.
 #: A builder here takes `model=` (may be None), like every other builder on this axis.

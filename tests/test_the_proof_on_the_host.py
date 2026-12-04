@@ -332,8 +332,16 @@ def test_the_question_is_asked_INSIDE_the_box_the_proof_prepared():
     # `test_the_question_is_run_in_the_box_the_proof_built_and_its_cost_is_recorded`.
     assert "walled = _OneQuestionBox(box, " in asked
     assert "sandbox=walled" in asked and "workspace=workspace" in asked
-    assert "build_executor(project)" in asked, (
+    # RE-PINNED (#919): the question is asked through `build_prover`, which is the project's
+    # executor with the planner tier's gap filled; the model it names is held by running it, in
+    # `tests/test_740_box_prove_asks_the_harness_in_an_image_box.py`. What is pinned here is that
+    # it is still built FROM `build_executor`: no other harness than the one that writes the code.
+    from beeverforge.adapters.agent import registry
+
+    assert "build_prover(project)" in asked, (
         "the proof asks some other harness than the one that will write this project's code")
+    assert "build_executor(project" in inspect.getsource(registry.build_prover), (
+        "the proof's harness is no longer built from the one that will write this project's code")
 
 
 # ── the gate ────────────────────────────────────────────────────────────────────────────────────

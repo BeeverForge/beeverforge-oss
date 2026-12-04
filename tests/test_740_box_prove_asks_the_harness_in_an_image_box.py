@@ -311,6 +311,100 @@ def test_the_question_runs_on_the_planner_tier_never_on_the_tickets_model(
     assert tickets not in command, f"the {harness} question ran the model the tickets run"
 
 
+def _models_in(command: str) -> list[str]:
+    """The `--model` the box was told to start the harness with, READ THE WAY THE HARNESS READS
+    IT: the command is split as a shell splits it and the flag's value is taken, so a model's name
+    turning up somewhere else in the command (the question, a path) cannot satisfy a test."""
+    import shlex
+
+    return [w.split("=", 1)[1] for w in shlex.split(command) if w.startswith("--model=")]
+
+
+@pytest.mark.parametrize("harness,_planner,tickets", _HARNESSES)
+def test_with_no_planner_tier_the_question_runs_the_model_the_tickets_run(
+        harness, _planner, tickets, tmp_path, monkeypatch):
+    """THE QUESTION MUST NAME A MODEL THE ROUTE SERVES, or it proves nothing about the route.
+
+    The planner tier is `BEEVERFORGE_PLANNER_MODEL`, one value for the whole worker, and most
+    deployments set none. The claude adapter keeps two model slots and the registry fills only
+    `executor_model` on the executor build the proof asks through, while its `ask` reads the other
+    slot (#919). So the question went out with no `--model`, and Claude Code asked the endpoint for
+    its built-in default name: a 404 on a resource whose deployment carries another name, reported
+    as "the harness did not answer: not signed in", with the project refused at the next pickup.
+    codex, kimi and opencode already fall back to the model the project chose in that slot."""
+    monkeypatch.delenv("BEEVERFORGE_PLANNER_MODEL", raising=False)
+
+    with _real_probes(tmp_path, monkeypatch, lambda command, timeout: (1, ""),
+                      harness=harness, model=tickets) as (probes, box, _built):
+        probes.harness_answers()
+
+    ((_workspace, command, _wall),) = box.asked()
+    assert _models_in(command) == [tickets], harness
+
+
+@pytest.mark.parametrize("harness,_planner,tickets", _HARNESSES)
+def test_the_model_the_executor_environment_sets_is_asked_when_the_project_chose_none(
+        harness, _planner, tickets, tmp_path, monkeypatch):
+    """`BEEVERFORGE_EXECUTOR_MODEL` is the model the tickets run for a project that chose none
+    (configuration §10), so it is the one the question has to name."""
+    monkeypatch.setenv("BEEVERFORGE_EXECUTOR_MODEL", tickets)
+
+    with _real_probes(tmp_path, monkeypatch, lambda command, timeout: (1, ""),
+                      harness=harness) as (probes, box, _built):
+        probes.harness_answers()
+
+    ((_workspace, command, _wall),) = box.asked()
+    assert _models_in(command) == [tickets], harness
+
+
+@pytest.mark.parametrize("harness,_planner,_tickets", _HARNESSES)
+def test_a_project_that_chose_no_model_is_asked_with_none(
+        harness, _planner, _tickets, tmp_path, monkeypatch):
+    """The regression side: a deployment that has not chosen a model must not get one invented.
+    A `--model` out of nowhere would pin the question to whatever string this code made up."""
+    with _real_probes(tmp_path, monkeypatch, lambda command, timeout: (1, ""),
+                      harness=harness) as (probes, box, _built):
+        probes.harness_answers()
+
+    ((_workspace, command, _wall),) = box.asked()
+    assert _models_in(command) == [], harness
+
+
+@pytest.mark.parametrize("harness,_planner,tickets", _HARNESSES)
+def test_a_project_with_a_model_per_role_is_asked_with_the_one_its_tickets_run(
+        harness, _planner, tickets, tmp_path, monkeypatch):
+    """`model` may be one value or one per role. The proof asks through the harness that writes
+    the code, so the model is the executor's and not a judging role's."""
+    with _real_probes(tmp_path, monkeypatch, lambda command, timeout: (1, ""), harness=harness,
+                      model={"executor": tickets, "reviewer": "someone-elses-model"}
+                      ) as (probes, box, _built):
+        probes.harness_answers()
+
+    ((_workspace, command, _wall),) = box.asked()
+    assert _models_in(command) == [tickets], harness
+
+
+def test_a_judging_role_that_chose_no_model_does_not_start_running_the_executors(
+        tmp_path, monkeypatch):
+    """The gap is filled on the proof's own instance and nowhere else. The claude adapter's `ask`
+    is the primitive every judging role is built on, and a reviewer or tech lead that chose no
+    model runs the CLI's default; filling `ask`'s fallback from the executor's slot would move
+    them all onto `BEEVERFORGE_EXECUTOR_MODEL`, the tickets' model, in every deployment that sets
+    it, and nobody asked for that."""
+    from beeverforge.adapters.agent.registry import build_asker
+    from beeverforge.contracts.project import Project
+
+    monkeypatch.setenv("BEEVERFORGE_EXECUTOR_MODEL", "the-tickets-model")
+    project = Project(name="myapp", repo_path=str(tmp_path), harness="claude_code")
+    box = _Box(SimpleNamespace(path=str(tmp_path)), lambda command, timeout: (1, ""))
+
+    build_asker(project, role="reviewer").ask(
+        sandbox=box, workspace=box.workspace, prompt="a question", phase="review")
+
+    ((_workspace, command, _wall),) = box.ran
+    assert _models_in(command) == []
+
+
 @pytest.mark.parametrize("honours_image", [True, False],
                          ids=["a box that runs an image", "a box that runs none"])
 @pytest.mark.parametrize("harness,_planner,tickets", _HARNESSES)
