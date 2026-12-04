@@ -1924,10 +1924,10 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
         "a card picked up now would die on the same line" is true."""
         if workspace is None:
             return False, f"the box could not be started: {start_error or 'unknown reason'}", ""
-        from beeverforge.adapters.agent.registry import build_executor
+        from beeverforge.adapters.agent.registry import build_prover
 
         try:
-            agent = build_executor(project)
+            agent = build_prover(project)
         except Exception as exc:  # noqa: BLE001 — a harness that will not build IS the finding
             return False, f"the harness could not be built: {str(exc)[:160]}", ""
         ask = getattr(agent, "ask", None)

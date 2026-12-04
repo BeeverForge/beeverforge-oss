@@ -162,7 +162,7 @@ MUTATIONS = [
      'f"something. A card picked up "', TEST),
 
     ("the question is asked of some other harness than the one that writes this code", PROVE,
-     "            agent = build_executor(project)", "            agent = build_executor(None)",
+     "            agent = build_prover(project)", "            agent = build_prover(None)",
      TEST),
 
     ("the question is asked outside the box, proving a login where the job does not run", PROVE,
