@@ -59,8 +59,11 @@ def test_the_board_is_one_read_through_the_two_ports(deployment, tracker):
     # the board `project init` makes, seven columns since #753
     assert got["columns"] == ["Backlog", "TO-DO", "In progress", "In review", "Needs Review",
                               "Needs Action", "Done"]
+    # a hand-written card: its text was read, and names nobody (#904)
     assert got["cards"] == [{"ref": "1", "column": "TO-DO", "title": "Render the board",
-                             "labels": [], "updated_at": got["cards"][0]["updated_at"]}]
+                             "labels": [], "updated_at": got["cards"][0]["updated_at"],
+                             "requester": None, "requester_forge": None,
+                             "requester_read": True}]
 
 
 def test_a_card_the_board_does_not_place_is_still_listed(deployment, tracker):
@@ -69,9 +72,11 @@ def test_a_card_the_board_does_not_place_is_still_listed(deployment, tracker):
     from beeverforge.api.app import board_view
 
     tracker.create_ticket(title="filed, unplaced", body="", column="nowhere")
+    # no text to read who asked from (#904)
     assert board_view("acme")["cards"] == [
         {"ref": "1", "column": "", "title": "filed, unplaced", "labels": [],
-         "updated_at": board_view("acme")["cards"][0]["updated_at"]}]
+         "updated_at": board_view("acme")["cards"][0]["updated_at"],
+         "requester": None, "requester_forge": None, "requester_read": False}]
 
 
 def test_an_empty_board_and_an_unreadable_one_are_different_answers(deployment, monkeypatch):
