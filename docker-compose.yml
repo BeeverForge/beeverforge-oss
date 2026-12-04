@@ -131,7 +131,15 @@ services:
       retries: 40
 
   temporal-ui:
-    image: temporalio/ui:2.31.2
+    image: temporalio/ui:2.59.0
+    # 2.58.1 IS THE FLOOR, AND `tests/test_the_engines_ui_opens_in_current_browsers.py` HOLDS IT.
+    # 2.31.2, which this file pinned before #929, answers every request and still shows a BLANK page
+    # in Chrome 158 and later (stable 2026-11-17) and the browsers built on it: its page's policy is
+    # `script-src 'strict-dynamic'`, which those browsers refuse for the app's own `import()` of its
+    # entry scripts. The server is healthy and nothing in a log says so — the browser asks for the
+    # page and its preloads and then for nothing. Fixed upstream in 2.58.1, which asks for
+    # `script-src 'self'` (temporalio/ui#4125, #4126). 2.59.0 was run against the server above
+    # (`temporalio/auto-setup`), in a Brave 158 with a clean profile: every `/api/v1` read answered.
     depends_on: [temporal]
     environment:
       TEMPORAL_ADDRESS: temporal:7233
