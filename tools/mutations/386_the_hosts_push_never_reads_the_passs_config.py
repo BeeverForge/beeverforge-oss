@@ -21,6 +21,10 @@ THE CLAIMS, each held by a row:
      remedy when there is none.
   6. **The host's repository goes when the push is done**, and a failed step says which step
      failed and what to do.
+  7. **The container box is frozen while the host reads it** (review of #403): paused, or where
+     the daemon has no freezer (#928) stopped with `docker stop --time 0` and confirmed not
+     running; refused in one sentence naming the cause and the remedy when neither holds; and
+     afterwards unpaused if it was paused, started if it was stopped.
 
 The guard is real git: scratch bare repositories, a pass-written `insteadOf`, `pushInsteadOf`,
 `core.sshCommand`, `core.fsmonitor` and `core.hooksPath` whose stand-ins only create a sentinel
@@ -142,26 +146,61 @@ MUTATIONS = [
      "            if False:\n"),
 
     # ── the container box's freeze (review of #403) ────────────────────────────────────────────
+    # RE-PINNED 2026-12-04 (#928): docker is called through `_docker`, and a failed pause stops
+    # the box instead
     ("the container box is never frozen, so a process the job left running can plant a link "
      "after the walk", CONTAINER,
-     '            rc, out = _host(["docker", "pause", self._container])\n',
-     "            rc, out = 0, \"\"\n"),
+     '        rc, out = self._docker("pause", self._container)\n',
+     "        rc, out = 0, \"\"\n"),
 
     ("a box that could not be frozen is pushed from anyway", CONTAINER,
-     "        if rc != 0:\n            raise RuntimeError(\n"
-     "                f\"push failed: could not freeze the box",
-     "        if False:\n            raise RuntimeError(\n"
-     "                f\"push failed: could not freeze the box"),
+     "            if stopped:\n                raise RuntimeError(\n",
+     "            if False:\n                raise RuntimeError(\n"),
 
     ("the box is unfrozen only when the push succeeds, so a refusal or a failed push leaves it "
      "frozen", CONTAINER,
-     "        finally:\n            self._thaw()\n",
-     "        except BaseException:\n            raise\n        else:\n            self._thaw()\n"),
+     "        finally:\n            self._thaw(how)\n",
+     "        except BaseException:\n            raise\n        else:\n            self._thaw(how)\n"),
 
     ("a box that cannot be unfrozen turns a pushed branch into a failure", CONTAINER,
-     "        if rc != 0:\n            log.warning(\"could not unfreeze the box",
-     "        if rc != 0:\n            raise RuntimeError(\"push failed: unpause\")\n"
-     "            log.warning(\"could not unfreeze the box"),
+     "        if rc != 0:\n            log.warning(\"could not %s the box",
+     "        if rc != 0:\n            raise RuntimeError(\"push failed: thaw\")\n"
+     "            log.warning(\"could not %s the box"),
+
+    # ── the stop, where the daemon cannot pause (#928) ─────────────────────────────────────────
+    ("a box that cannot be paused is refused as before, never stopped", CONTAINER,
+     "            stopped = self._stopped()\n",
+     "            stopped = cause\n"),
+
+    ("the box is stopped with a grace period, so the job's processes run on while the host reads",
+     CONTAINER,
+     '        rc, out = self._docker("stop", "--time", "0", self._container)\n',
+     '        rc, out = self._docker("stop", self._container)\n'),
+
+    ("a stop that failed is taken as a stop", CONTAINER,
+     "        if rc != 0:\n            return f\"docker stop exited",
+     "        if False:\n            return f\"docker stop exited"),
+
+    ("the stop is never confirmed: a box that still runs is pushed from", CONTAINER,
+     "        if out.strip() != \"false\":\n",
+     "        if False:\n"),
+
+    ("a state that could not be read is taken as stopped", CONTAINER,
+     "        if rc != 0:\n            return f\"docker inspect exited",
+     "        if False:\n            return f\"docker inspect exited"),
+
+    ("a refusal after a failed stop names only the pause, not why the stop did not hold",
+     CONTAINER,
+     "f\"the job's commits ({cause}; {stopped}) — a process",
+     "f\"the job's commits ({cause}) — a process"),
+
+    ("a stopped box is unpaused afterwards, not started, so it stays down", CONTAINER,
+     '            how = "stopped"\n',
+     '            how = "paused"\n'),
+
+    ("a paused box is started afterwards, not unpaused, so it stays frozen", CONTAINER,
+     '            how = "paused"\n',
+     '            how = "stopped"\n'),
 
     # ── 3. the forge door reads no configuration the pass can write ────────────────────────────
     ("the forge door runs in the host's whole environment, reading every config again", PUSH,

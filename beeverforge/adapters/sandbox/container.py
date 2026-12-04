@@ -1112,8 +1112,9 @@ class ContainerSandbox(SandboxAdapter):
         # AND THE BOX IS FROZEN WHILE THE HOST READS IT (review of #403): the container, and
         # anything the job left running in it, lives until `cleanup()`, which comes after this,
         # so a process the job started could plant a link under `objects` after the walk. From
-        # `docker pause` until the push's git calls are done, nothing in the box runs. The host
-        # reads the clone through its own filesystem, which a paused container does not hold, and
+        # `docker pause` (or, where the daemon has no freezer, `docker stop`: `_frozen` says why)
+        # until the push's git calls are done, nothing in the box runs. The host reads the clone
+        # through its own filesystem, which a paused or stopped container does not hold, and
         # nothing here needs the box running (no `docker exec`). No freeze, no push.
         with self._frozen(workspace.branch) as git_dir:
             pushed = push_from_the_hosts_own_repository(
@@ -1144,24 +1145,37 @@ class ContainerSandbox(SandboxAdapter):
 
     @contextmanager
     def _frozen(self, branch: str) -> Iterator[Path]:
-        """The clone's git directory, with the box paused (`docker pause`) until the caller's git
-        calls are done, and refused when it is no longer the directory the materialiser made. The
-        publish comment says why; `keep_remote_tip` reads the same objects, so it is frozen too."""
+        """The clone's git directory, with the box frozen until the caller's git calls are done,
+        and refused when it is no longer the directory the materialiser made. The publish comment
+        says why; `keep_remote_tip` reads the same objects, so it is frozen too.
+
+        FROZEN MEANS PAUSED, OR ELSE STOPPED (#928). A rootless daemon running without systemd has
+        no cgroup manager (`docker info`: CgroupDriver=none), so `docker pause` always fails there
+        ("OCI runtime pause failed: freezer not supported"), and every job failed at its push once
+        its work was done. The box is then stopped with `docker stop --time 0` and `docker inspect`
+        must say it is not running. The guarantee is the same: the box runs with `--init`, so
+        stopping it ends its PID namespace and the kernel kills every process the job left behind,
+        cgroups or not; nothing runs while the host reads, and `docker start` resumes none of
+        them (checked by hand on a rootless daemon: a background loop, `stop -t 0`, no process
+        left; `start` then `exec` worked)."""
         if not self._container:
             raise RuntimeError(
                 f"push failed: the box for {branch!r} has no container to freeze while "
                 "the host reads the job's commits — prepare the box again (run the job again)")
-        try:
-            rc, out = _host(["docker", "pause", self._container])
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            rc, out = -1, str(exc)
-        if rc != 0:
-            raise RuntimeError(
-                f"push failed: could not freeze the box {self._container} before reading the "
-                f"job's commits (docker pause exited {rc}): {out.strip()[:300]} — a process the "
-                "job left running could change the repository while the host reads it, so "
-                "nothing was pushed; check that the container is still running (`docker ps`), "
-                "then run the job again")
+        rc, out = self._docker("pause", self._container)
+        if rc == 0:
+            how = "paused"
+        else:
+            cause = f"docker pause exited {rc}: {out.strip()[:300]}"
+            stopped = self._stopped()
+            if stopped:
+                raise RuntimeError(
+                    f"push failed: could not freeze the box {self._container} before reading "
+                    f"the job's commits ({cause}; {stopped}) — a process the job left running "
+                    "could change the repository while the host reads it, so nothing was "
+                    "pushed; check that the container is still there and the daemon answers "
+                    "(`docker ps -a`), then run the job again")
+            how = "stopped"
         try:
             git_dir = self._host_clone / ".git"
             if git_dir.is_symlink() or not git_dir.is_dir():
@@ -1171,22 +1185,40 @@ class ContainerSandbox(SandboxAdapter):
                     "read from it; run the job again")
             yield git_dir
         finally:
-            self._thaw()
+            self._thaw(how)
 
-    def _thaw(self) -> None:
-        """`docker unpause`, after the push. A failure is said and not raised: the branch is
-        pushed, or the push's own failure is already on its way out. `cleanup()`'s `docker rm -f`
-        removes the container paused or not; a box left paused is frozen until then, and a later
-        `docker exec` in it fails saying it is paused (`docker unpause <name>` frees it)."""
+    def _docker(self, *args: str) -> tuple[int, str]:
         try:
-            rc, out = _host(["docker", "unpause", self._container])
+            return _host(["docker", *args])
         except (OSError, subprocess.TimeoutExpired) as exc:
-            rc, out = -1, str(exc)
+            return -1, str(exc)
+
+    def _stopped(self) -> str:
+        """Stop the box (`docker stop --time 0`) and confirm it is not running: "" when it is
+        stopped, else what went wrong, said as a clause of the refusal."""
+        rc, out = self._docker("stop", "--time", "0", self._container)
         if rc != 0:
-            log.warning("could not unfreeze the box %s after the push (docker unpause exited %s):"
-                        " %s — it stays frozen until cleanup removes it; until then a command run "
-                        "in it fails, and `docker unpause %s` frees it", self._container, rc,
-                        (out or "").strip()[:200], self._container)
+            return f"docker stop exited {rc}: {out.strip()[:300]}"
+        rc, out = self._docker("inspect", "-f", "{{.State.Running}}", self._container)
+        if rc != 0:
+            return f"docker inspect exited {rc}: {out.strip()[:300]}"
+        if out.strip() != "false":
+            return f"the box still runs after docker stop (its state reads {out.strip()[:40]!r})"
+        return ""
+
+    def _thaw(self, how: str) -> None:
+        """`docker unpause` for a box that was paused, `docker start` for one that was stopped,
+        after the push. A failure is said and not raised: the branch is pushed, or the push's own
+        failure is already on its way out. `cleanup()`'s `docker rm -f` removes the container
+        paused, stopped or not; until then a later `docker exec` in it fails, and the command
+        logged here frees it."""
+        verb, word = ("unpause", "unfreeze") if how == "paused" else ("start", "start")
+        rc, out = self._docker(verb, self._container)
+        if rc != 0:
+            log.warning("could not %s the box %s after the push (docker %s exited %s): %s — it "
+                        "stays %s until cleanup removes it; until then a command run in it fails, "
+                        "and `docker %s %s` frees it", word, self._container, verb, rc,
+                        (out or "").strip()[:200], how, verb, self._container)
 
     def kept_after_cleanup(self, *, workspace: Workspace) -> Path | None:
         """Nothing (#11): the commits live in the host clone `prepare` made for this job, and
