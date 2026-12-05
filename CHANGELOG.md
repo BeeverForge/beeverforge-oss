@@ -7,6 +7,42 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.2 (2026-12-05)
+
+### New behaviour
+
+- **A board read says who asked for each card.** Each card of `GET /api/v1/board/{project}`, the delivered ones in Done included, and each card the product view lists now carries `requester` and `requester_forge`, read from the card's own text as the factory reads it, with no request per card. `null` means the card names nobody, and `requester_read: false` means the tracker returned no text to read them from. They are the card's text, which anybody who can write the card can change (#904).
+
+### Fixes
+
+- **A fresh install answers requests again.** opentelemetry-api 1.46.0, released on 2026-12-04, refuses the call fastapi makes for its log telemetry, so every install and image built since answered every request with a 500. The package now requires opentelemetry-api below 1.46; an installation made in that window recovers by installing this release (#925).
+- **A job's push works again on a rootless box daemon without systemd.** Such a daemon has no cgroup freezer, so `docker pause` always failed and every job was refused at its push ("could not freeze the box … freezer not supported") after all its work was done. When the box cannot be paused it is now stopped (`docker stop --time 0`), confirmed not running, pushed from and started again; the box runs with an init, so stopping it ends every process the job left behind, cgroups or not. When neither the pause nor the stop holds, the push is still refused, naming both causes (#928).
+- **The engine's web UI opens in current browsers.** The compose file started Temporal UI 2.31.2, whose page Chrome 158 and later, and the browsers built on it, refuse to start under its script policy: the UI answered and showed a blank page, and so did every "engine" link of the panel. It now starts 2.59.0. An existing installation picks it up when it is upgraded to this release; until then, a browser that is not on Chromium 158 opens it (#929).
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.1
+
+- #925 A fresh install answers every HTTP request with a 500: FastAPI passes opentelemetry-api 1.46's keyword-only get_logger arguments by position (pull request #926)
+- #904 A board read cannot say who asked for each card: a consumer has to read every card's body to find its requester (pull request #927)
+- #928 Every push fails on a rootless box daemon without systemd: the box cannot be paused, so freeze it by stopping it (pull request #930)
+- #929 The engine's web UI loads as a blank page in Chrome 158 and later (measured on Brave 158), because the pinned temporalio/ui 2.31.2 sends a script policy those browsers refuse (pull request #931)
+
+### Merged since v0.3.1
+
+- #926 The package bounds opentelemetry-api below 1.46, so a fresh install answers again (#925), issue #925
+- #927 A board read says who asked for each card (#904), issue #904
+- #930 A box that cannot be paused is stopped for the push, and started again after it, issue #928
+- #931 The engine's web UI opens in Chrome 158 and later, because the compose file pins temporalio/ui 2.59.0 (#929), issue #929
+
 ## 0.3.1 (2026-12-04)
 
 ### New behaviour
