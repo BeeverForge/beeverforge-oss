@@ -960,7 +960,9 @@ class JiraTracker:
         this module does not guess what a name means. Open versus closed is `statusCategory`, as
         everywhere here. Within `scope_jql`, as `list_tickets` is (#752); an empty first page of a
         project that cannot be seen is unreadable, never empty (`_project_exists`)."""
-        clauses = [within_scope(f'project = "{self.project_key}"', self.scope_jql)]
+        # within this project's slice of a shared Jira project, as `list_tickets` reads (#752)
+        where = within_scope(f'project = "{self.project_key}"', self.scope_jql)
+        clauses = [where]
         since = _jql_since(updated_since)
         if since:
             clauses.append(f'updated >= "{since}"')
@@ -981,10 +983,10 @@ class JiraTracker:
             return None
         token = page.get("nextPageToken")
         more = bool(token) and not page.get("isLast")
-        return WorkItemPage(items=[self._work_item(i) for i in issues],
+        return WorkItemPage(items=[self._history_item(i) for i in issues],
                             cursor=str(token) if more else "")
 
-    def _work_item(self, issue: dict) -> WorkItem:
+    def _history_item(self, issue: dict) -> WorkItem:
         fields = issue.get("fields") or {}
         status = fields.get("status") or {}
         closed = str(((status.get("statusCategory") or {}).get("key")) or "").lower() == "done"

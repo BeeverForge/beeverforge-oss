@@ -508,10 +508,10 @@ class GitHubIssuesTracker(TrackerAdapter):
             return None
         info = issues.get("pageInfo") or {}
         more = bool(info.get("hasNextPage")) and bool(info.get("endCursor"))
-        return WorkItemPage(items=[self._work_item(n) for n in issues["nodes"] if n.get("number")],
-                            cursor=str(info.get("endCursor")) if more else "")
+        items = [self._history_item(n) for n in issues["nodes"] if n.get("number")]
+        return WorkItemPage(items=items, cursor=str(info.get("endCursor")) if more else "")
 
-    def _work_item(self, node: dict) -> WorkItem:
+    def _history_item(self, node: dict) -> WorkItem:
         from beeverforge.contracts.refs import qualify_ref
 
         closed = str(node.get("state") or "").upper() == "CLOSED"

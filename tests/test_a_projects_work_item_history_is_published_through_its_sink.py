@@ -42,6 +42,7 @@ from beeverforge.adapters.tracker.base import (
 )
 from beeverforge.observability import publication, work_history
 from beeverforge.observability.publication import Publication
+from tests.the_tree_read_once import parsed
 
 ROOT = Path(__file__).resolve().parents[1]
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=UTC)
@@ -507,7 +508,7 @@ def test_the_state_between_rounds_is_a_file_another_process_can_resume(state):
 
 
 def _names_in(path: str) -> set[str]:
-    tree = ast.parse((ROOT / path).read_text())
+    tree = parsed(ROOT / path)
     return {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)} | {
         a.name for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) for a in n.names}
 
@@ -537,7 +538,7 @@ def test_the_worker_registers_the_history_and_reconciles_its_schedule_at_boot():
     from beeverforge.runtime.temporal.activities import publish_work_histories
     from beeverforge.runtime.temporal.worker import WORKER_ACTIVITIES
 
-    tree = ast.parse((ROOT / "beeverforge/runtime/temporal/worker.py").read_text())
+    tree = parsed(ROOT / "beeverforge/runtime/temporal/worker.py")
     workflows = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "Worker":

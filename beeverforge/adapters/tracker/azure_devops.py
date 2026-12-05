@@ -641,7 +641,7 @@ class AzureBoardsTracker:
                 below = self._below()
                 if not below:
                     return WorkItemPage()
-                clauses.append(within_epic(below))
+                clauses += [within_epic(below)]
             query = ("SELECT [System.Id] FROM WorkItems WHERE " + " AND ".join(clauses)
                      + " ORDER BY [System.ChangedDate] DESC")
             found = self.ado.call("POST", "wit/wiql", body={"query": query}, params=params)
@@ -650,7 +650,7 @@ class AzureBoardsTracker:
             rows = self.ado.values("wit/workitems", params={
                 "ids": ",".join(chunk), "fields": _HISTORY_FIELDS}) if chunk else []
             by_id = {str(r.get("id")): r for r in rows}
-            items = [self._work_item(by_id[n]) for n in chunk if n in by_id]
+            items = [self._history_item(by_id[n]) for n in chunk if n in by_id]
         except Exception as exc:  # noqa: BLE001 — an unread page is None, never []
             log.warning("could not read the work items of %s (%s) — the caller is being told "
                         "UNREADABLE, not empty", self.project, str(exc)[:200])
@@ -658,7 +658,7 @@ class AzureBoardsTracker:
         more = len(ids) >= start + size
         return WorkItemPage(items=items, cursor=str(start + size) if more else "")
 
-    def _work_item(self, row: dict) -> WorkItem:
+    def _history_item(self, row: dict) -> WorkItem:
         fields = row.get("fields") or {}
         type_name = str(fields.get("System.WorkItemType") or self.work_item_type)
         state_name = str(fields.get("System.State") or "")
