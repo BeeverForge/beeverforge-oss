@@ -234,6 +234,31 @@ def _jql_since(stamp: str) -> str:
     return f"-{int(elapsed // 60) + 1}m"
 
 
+def _history_cursor_of(jql: str, token: str) -> str:
+    """A history cursor: the pass's JQL and Jira's token for its next page, as one opaque string
+    (`JiraTracker.work_items` says why the query travels with the token)."""
+    import base64
+
+    raw = json.dumps({"jql": jql, "token": token}, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode()
+
+
+def _history_cursor(cursor: str) -> tuple[str, str]:
+    """`(jql, token)` out of a history cursor; `("", cursor)` for a bare token, whose page is then
+    asked with the query built now — the shape a cursor had before it carried its query."""
+    import base64
+
+    if not cursor:
+        return "", ""
+    try:
+        held = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        if isinstance(held, dict) and isinstance(held.get("jql"), str) and held.get("token"):
+            return held["jql"], str(held["token"])
+    except (ValueError, TypeError):
+        pass
+    return "", cursor
+
+
 def within_scope(where: str, scope: str) -> str:
     """`where` narrowed to the project's `scope_jql` — `where AND (<scope>)` — or `where` unchanged
     when no scope is declared.
@@ -951,26 +976,35 @@ class JiraTracker:
     def work_items(self, *, updated_since: str = "", cursor: str = "",
                    page_size: int = 50) -> WorkItemPage | None:
         """One `search/jql` page of the project's issues, newest-updated first, in the fields a
-        `WorkItem` carries (`HistoryReadable`, #934). The cursor is Jira's own `nextPageToken`.
+        `WorkItem` carries (`HistoryReadable`, #934).
+
+        THE CURSOR CARRIES ITS QUERY. A `nextPageToken` belongs to the JQL that produced it, and
+        the watermark reaches JQL as a RELATIVE window (`_jql_since`, `-90m`) that drifts as the
+        clock moves — rebuilt on every page, one pass would send its token beside a query it was
+        not issued for. So the query is fixed on a pass's first page and travels inside the cursor
+        with the token (`_history_cursor`); every later page sends that query back, unchanged.
 
         THE COLUMN IS THE STATUS: a Jira board's columns are the site's workflow statuses, the
-        same fact `status_map` is written in. THE CLOSING REASON IS ONLY ONE A DEPLOYMENT DECLARED
-        (`_closed_reason`): `wont_do` for its not-delivered resolution or status, and for any
-        other resolution none — `Done` and `Duplicate` are names a site administrator chose, and
-        this module does not guess what a name means. Open versus closed is `statusCategory`, as
-        everywhere here. Within `scope_jql`, as `list_tickets` is (#752); an empty first page of a
-        project that cannot be seen is unreadable, never empty (`_project_exists`)."""
-        # within this project's slice of a shared Jira project, as `list_tickets` reads (#752)
-        where = within_scope(f'project = "{self.project_key}"', self.scope_jql)
-        clauses = [where]
-        since = _jql_since(updated_since)
-        if since:
-            clauses.append(f'updated >= "{since}"')
-        payload: dict = {"jql": " AND ".join(clauses) + " ORDER BY updated DESC",
-                         "fields": self._HISTORY_FIELDS,
+        same fact `status_map` is written in. THE CLOSING REASON: `wont_do` for the resolution or
+        status this deployment declared as not delivered (`_closed_reason`), and `done` for every
+        other issue in Jira's own Done category — the reading `triage.Ticket.delivered` gives a
+        closed card with no word against it, so a delivered issue counts as delivered here too.
+        Open versus closed is `statusCategory`, as everywhere here. Within `scope_jql`, as
+        `list_tickets` is (#752); an empty first page of a project that cannot be seen is
+        unreadable, never empty (`_project_exists`)."""
+        jql, token = _history_cursor(cursor)
+        if not jql:
+            # within this project's slice of a shared Jira project, as `list_tickets` reads (#752)
+            where = within_scope(f'project = "{self.project_key}"', self.scope_jql)
+            clauses = [where]
+            since = _jql_since(updated_since)
+            if since:
+                clauses.append(f'updated >= "{since}"')
+            jql = " AND ".join(clauses) + " ORDER BY updated DESC"
+        payload: dict = {"jql": jql, "fields": self._HISTORY_FIELDS,
                          "maxResults": max(1, min(int(page_size), _PAGE))}
-        if cursor:
-            payload["nextPageToken"] = cursor
+        if token:
+            payload["nextPageToken"] = token
         try:
             page = self._call("POST", "search/jql", payload)
         except Exception as exc:  # noqa: BLE001 — an unread page is None, never []
@@ -979,12 +1013,12 @@ class JiraTracker:
                         str(exc)[:200])
             return None
         issues = [i for i in (page.get("issues") or []) if i.get("key")]
-        if not issues and not cursor and not updated_since and not self._project_exists():
+        if not issues and not token and not updated_since and not self._project_exists():
             return None
-        token = page.get("nextPageToken")
-        more = bool(token) and not page.get("isLast")
+        nxt = page.get("nextPageToken")
+        more = bool(nxt) and not page.get("isLast")
         return WorkItemPage(items=[self._history_item(i) for i in issues],
-                            cursor=str(token) if more else "")
+                            cursor=_history_cursor_of(jql, str(nxt)) if more else "")
 
     def _history_item(self, issue: dict) -> WorkItem:
         fields = issue.get("fields") or {}
@@ -999,8 +1033,8 @@ class JiraTracker:
             column=status.get("name") or None,
             opened_at=fields.get("created") or None,
             closed_at=(fields.get("resolutiondate") or None) if closed else None,
-            closing_reason=("wont_do" if closed and self._closed_reason(fields) == "not_planned"
-                            else None),
+            closing_reason=(("wont_do" if self._closed_reason(fields) == "not_planned"
+                             else "done") if closed else None),
             updated_at=str(fields.get("updated") or ""),
         )
 

@@ -102,7 +102,7 @@ with workflow.unsafe.imports_passed_through():
         product_sweep,
         promote_staging,
         prove_box,
-        publish_work_histories,
+        publish_work_history,
         purge_expired_records,
         read_ci_checks,
         reap_previews,
@@ -123,6 +123,7 @@ with workflow.unsafe.imports_passed_through():
         tell_the_requester_it_merged,
         update_pr_branch,
         verify_gate_seal,
+        work_history_projects,
     )
     from beeverforge.runtime.temporal.io import (
         REVIEW_THREAD,
@@ -979,15 +980,31 @@ class MetricsPurgeWorkflow:
 class WorkHistoryWorkflow:
     """Each enabled project's work-item history, published through the metrics/event sink (#934).
     Its own small workflow on its own schedule, like the purge: the read is not the poller's
-    pickup read and must never slow it, so it is not a step in `PollWorkflow`'s tick."""
+    pickup read and must never slow it, so it is not a step in `PollWorkflow`'s tick.
+
+    ONE ACTIVITY PER PROJECT, each with its own limit and heartbeat: a tracker that hangs or fails
+    costs its own project's round, said in the answer, and the projects after it still run."""
 
     @workflow.run
     async def run(self) -> list[str]:
-        return await workflow.execute_activity(
-            publish_work_histories,
-            start_to_close_timeout=timedelta(minutes=10),
+        names = await workflow.execute_activity(
+            work_history_projects,
+            start_to_close_timeout=timedelta(minutes=1),
             retry_policy=_ONCE,
         )
+        said: list[str] = []
+        for name in names:
+            try:
+                said.append(await workflow.execute_activity(
+                    publish_work_history, name,
+                    start_to_close_timeout=timedelta(minutes=4),
+                    heartbeat_timeout=timedelta(minutes=1),
+                    retry_policy=_ONCE,
+                ))
+            except ActivityError as exc:
+                cause = getattr(exc, "cause", None) or exc
+                said.append(f"{name}: not published — {cause}")
+        return said
 
 
 @workflow.defn

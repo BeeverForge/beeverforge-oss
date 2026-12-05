@@ -17,6 +17,7 @@ blocking launcher call to a thread so the event loop stays free to heartbeat.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re as _re_module
 import shutil
@@ -2466,41 +2467,51 @@ async def purge_expired_records() -> str:
 
 
 @activity.defn
-async def publish_work_histories() -> list[str]:
-    """Each enabled project's work-item history, read within its tracker's budget and published
-    through the deployment's sink — only what changed (#934, `observability/work_history.py`).
+async def work_history_projects() -> list[str]:
+    """The enabled projects whose work-item history this round reads (#934) — none at all when the
+    deployment's sink does not take work history, which is said once and costs no tracker a read.
 
-    ITS OWN READ: the poller's `scan_todo` is not touched, and this runs on a schedule of its own.
-    A sink that does not take work history costs every tracker nothing — the question is asked
-    before anything is read. One project's failure is its own log line; the others still run.
-    One line per project in the answer, so the schedule's history says what each round did."""
+    THE ROUND IS ONE ACTIVITY PER PROJECT (`WorkHistoryWorkflow`), and this is its first step. It
+    was one activity walking every project under one limit: a tracker that hung took the round of
+    every project after it. Now a project is its own activity with its own limit."""
+    from beeverforge.observability import publication, work_history
+    from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
+
+    if not publication.takes(deployment_metrics_sink(), work_history.MODEL):
+        activity.logger.info("BEEVERFORGE_WORK_HISTORY the %s sink does not take work history — "
+                             "nothing is read and nothing is published", metrics_sink_kind())
+        return []
+    try:
+        return [p.name for p in ProjectRegistry().list() if p.enabled]
+    except Exception as exc:  # noqa: BLE001 — an unreadable registry is said, never a crash
+        activity.logger.warning("BEEVERFORGE_WORK_HISTORY could not read the registry (%s)", exc)
+        return []
+
+
+@activity.defn
+async def publish_work_history(project_name: str) -> str:
+    """One project's work-item history, read within its tracker's budget and published through
+    the deployment's sink — only what changed (#934, `observability/work_history.py`).
+
+    ITS OWN READ: the poller's `scan_todo` is not touched. The tracker is read off the event loop,
+    and the activity heartbeats while it waits, so a worker that died mid-read is noticed by the
+    engine within the heartbeat timeout rather than at the end of the activity's limit."""
     from datetime import UTC, datetime
 
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import tracker_token_for
     from beeverforge.factory import bot_token_provider_for
-    from beeverforge.observability import publication, work_history
-    from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
+    from beeverforge.observability import work_history
+    from beeverforge.observability.registry import deployment_metrics_sink
     from beeverforge.paths import project_memory_dir
 
-    sink = deployment_metrics_sink()
-    if not publication.takes(sink, work_history.MODEL):
-        said = (f"the {metrics_sink_kind()} sink does not take work history — nothing is read "
-                "and nothing is published")
-        activity.logger.info("BEEVERFORGE_WORK_HISTORY %s", said)
-        return [said]
-    try:
-        projects = [p for p in ProjectRegistry().list() if p.enabled]
-    except Exception as exc:  # noqa: BLE001 — an unreadable registry is said, never a crash
-        activity.logger.warning("BEEVERFORGE_WORK_HISTORY could not read the registry (%s)", exc)
-        return [f"could not read the registry: {str(exc)[:160]}"]
-
-    def _one(project) -> str:
+    def _one() -> str:
+        project = ProjectRegistry().get(project_name)
         tok = tracker_token_for(project)
         provider = None if tok else bot_token_provider_for(project, "tracker")
         tracker = build_tracker(project, token=tok, token_provider=provider)
         done = work_history.publish_round(
-            project.name, tracker=tracker, sink=sink,
+            project.name, tracker=tracker, sink=deployment_metrics_sink(),
             state_path=project_memory_dir(project) / "work-history.json",
             clock=lambda: datetime.now(UTC),
             # the schedule is the cadence; this only stops a second trigger inside the same
@@ -2508,17 +2519,20 @@ async def publish_work_histories() -> list[str]:
             every_seconds=WORK_HISTORY_MIN_SECONDS)
         return f"{project.name}: {done.said} ({done.pages} page(s) read)"
 
-    out: list[str] = []
-    for project in projects:
-        try:
-            line = await asyncio.to_thread(_one, project)
-        except Exception as exc:  # noqa: BLE001 — one project must not stop the others
-            line = f"{project.name}: not published — {type(exc).__name__}: {str(exc)[:160]}"
-            activity.logger.warning("BEEVERFORGE_WORK_HISTORY %s", line)
-        else:
-            activity.logger.info("BEEVERFORGE_WORK_HISTORY %s", line)
-        out.append(line)
-    return out
+    task = asyncio.ensure_future(asyncio.to_thread(_one))
+    while True:
+        done, _ = await asyncio.wait({task}, timeout=WORK_HISTORY_HEARTBEAT_SECONDS)
+        if done:
+            break
+        with contextlib.suppress(RuntimeError):  # outside an activity context, as a test runs it
+            activity.heartbeat(project_name)
+    line = task.result()
+    activity.logger.info("BEEVERFORGE_WORK_HISTORY %s", line)
+    return line
+
+
+#: How often a project's history read says it is alive while its tracker answers, in seconds.
+WORK_HISTORY_HEARTBEAT_SECONDS = 20
 
 
 #: The shortest time between two rounds of one project's history, in seconds: half the schedule's

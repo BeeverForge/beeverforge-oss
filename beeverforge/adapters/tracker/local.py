@@ -203,18 +203,21 @@ class LocalTracker:
     def work_items(self, *, updated_since: str = "", cursor: str = "",
                    page_size: int = 50) -> WorkItemPage | None:
         """One page of this board's cards, newest-updated first, in the fields a `WorkItem`
-        carries (`HistoryReadable`, #934). The cursor is an offset into that order.
+        carries (`HistoryReadable`, #934). The cursor is a KEY — the update stamp and number of
+        the last card read — and the next page is the cards older than it: a card removed
+        mid-walk hides nothing behind it, as an offset would.
 
         WHAT THIS BOARD DOES NOT KEEP IS ABSENT: it has no item types, and it does not record the
         moment a card was closed — `updated_at` moves on every later comment, so reading it as the
         closing moment would chart closes that never happened. The closing reason is the word the
         board keeps (`completed` is done, `not_planned` won't do); the column is the board's own
         name for the card's column key, absent when no column of this board carries that key."""
-        try:
-            start = max(0, int(cursor or 0))
-        except ValueError:
-            log.warning("a work-history cursor %r is not one this board wrote", cursor)
-            return None
+        stamp, _, last = (cursor or "").rpartition("|")
+        if cursor and not (stamp and last.isdigit()):
+            log.warning("a work-history cursor %r is not one this board wrote — reading the pass "
+                        "from its newest card again", cursor)
+            stamp, last = "", ""
+        after = int(last) if stamp else 0
         size = max(1, int(page_size))
         since = (updated_since or "").strip()
         try:
@@ -227,8 +230,10 @@ class LocalTracker:
                     "FROM cards c LEFT JOIN columns col "
                     "ON col.project = c.project AND col.key = c.column_key "
                     "WHERE c.project = ? AND (? = '' OR c.updated_at >= ?) "
-                    "ORDER BY c.updated_at DESC, c.ref DESC LIMIT ? OFFSET ?",
-                    (self.project, since, since, size + 1, start)).fetchall()
+                    "AND (? = '' OR c.updated_at < ? OR (c.updated_at = ? AND c.ref < ?)) "
+                    "ORDER BY c.updated_at DESC, c.ref DESC LIMIT ?",
+                    (self.project, since, since, stamp, stamp, stamp, after,
+                     size + 1)).fetchall()
                 refs = [r["ref"] for r in rows[:size]]
                 held: dict[int, list[str]] = {ref: [] for ref in refs}
                 if refs:
@@ -251,8 +256,9 @@ class LocalTracker:
                                           if r["state"] == "closed" else None),
                           updated_at=r["updated_at"] or "")
                  for r in rows[:size]]
+        tail = rows[size - 1] if len(rows) > size else None
         return WorkItemPage(items=items,
-                            cursor=str(start + size) if len(rows) > size else "")
+                            cursor=f"{tail['updated_at']}|{tail['ref']}" if tail else "")
 
     def find_ticket(self, *, title: str) -> str | None:
         """The newest card with exactly this title, or `None`. Used for split idempotency, where

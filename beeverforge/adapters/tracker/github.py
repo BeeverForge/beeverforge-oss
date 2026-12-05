@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import subprocess
 import time
@@ -95,6 +96,9 @@ _HISTORY_QUERY = (
     " project { number owner { ... on Organization { login } ... on User { login } } }"
     " fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } }"
     " } } } } } }")
+
+#: The most issues one history page asks for; `history_page_cost` is priced at it.
+HISTORY_PAGE_MAX = 50
 
 #: GitHub's closing reasons, in the port's words. `REOPENED` is the reason an OPEN issue carries.
 _CLOSING_REASONS = {"COMPLETED": "done", "NOT_PLANNED": "wont_do", "DUPLICATE": "duplicate"}
@@ -467,6 +471,14 @@ class GitHubIssuesTracker(TrackerAdapter):
         found.sort(key=lambda t: t.updated_at, reverse=True)
         return found
 
+    #: GraphQL points one history page costs (#934). GitHub prices a query before running it by
+    #: the requests its connections may need: the `issues` page is one, and each of its issues'
+    #: `labels` and `projectItems` connections one more each — `1 + 2 × HISTORY_PAGE_MAX` = 101
+    #: requests, a point per hundred. Rounded UP, because this number is what keeps the read off
+    #: the jobs' share of the budget (`work_history.pages_allowed`), and a page is bounded to
+    #: `HISTORY_PAGE_MAX` issues so the cost declared is the cost a page has.
+    history_page_cost = math.ceil((1 + 2 * HISTORY_PAGE_MAX) / 100)
+
     def work_items(self, *, updated_since: str = "", cursor: str = "",
                    page_size: int = 50) -> WorkItemPage | None:
         """One page of this repository's issues, newest-updated first, with each one's type,
@@ -482,7 +494,8 @@ class GitHubIssuesTracker(TrackerAdapter):
         do, `DUPLICATE` a duplicate. A closed issue GitHub gives no reason for has none here."""
         owner, _, name = self.repo.partition("/")
         args = ["api", "graphql", "-f", f"query={_HISTORY_QUERY}", "-f", f"owner={owner}",
-                "-f", f"name={name}", "-F", f"first={max(1, min(int(page_size), 100))}"]
+                "-f", f"name={name}",
+                "-F", f"first={max(1, min(int(page_size), HISTORY_PAGE_MAX))}"]
         if cursor:
             args += ["-f", f"after={cursor}"]
         if updated_since:
