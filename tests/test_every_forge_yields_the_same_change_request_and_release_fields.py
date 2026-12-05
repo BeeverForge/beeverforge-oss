@@ -19,6 +19,7 @@ vendor: `gh` for GitHub, the REST client for Azure Repos.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 
 import pytest
@@ -208,7 +209,8 @@ def test_github_declares_what_a_page_costs_in_graphql_points():
 
     assert github.GitHubForge.delivery_page_cost == 1
     for query in (github._MERGED_QUERY, github._RELEASES_QUERY):
-        assert query.count("first:") == 1, "a nested connection costs more than a point a page"
+        assert len(re.findall(r"(?<![$\w])first:", query)) == 1, (
+            "a nested connection costs more than a point a page")
 
 
 def test_github_spends_the_budget_its_credential_reports(github, monkeypatch):

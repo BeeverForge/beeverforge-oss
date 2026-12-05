@@ -19,9 +19,11 @@ not be read" is the marker (`readable: false`), and an available part with none 
 text in the tracker's own spelling (`forge/base.py::closed_work_item`), so the publication is the
 same on GitHub Issues, Jira, Azure Boards and a file board over a hosted forge.
 
-ONE BUDGET FOR BOTH. The change requests are read first and the releases from what is left: each
-part asks the forge's budget afresh (`publication.pages_allowed`), so a round never spends more
-than the forge can spare however its pages fall between the parts.
+ONE BUDGET FOR BOTH, AT WHAT A PAGE COSTS. A forge row declares `delivery_page_cost`, the
+requests (or GraphQL points) one page spends, 1 when absent. The change requests are read first
+and the releases from what is left: each part asks the forge's budget afresh
+(`publication.pages_allowed`), so a round never spends more than the forge can spare however its
+pages fall between the parts.
 """
 
 from __future__ import annotations
@@ -64,7 +66,7 @@ def publish_round(project: str, *, forge: object, sink: object, state_dir: Path,
         fetch = getattr(forge, method, None)
         read = None if not callable(fetch) else PagedRead(
             fetch=fetch, page_type=page_type, row=_row, stamp=lambda i: i.updated_at,
-            budgeted=forge)
+            budgeted=forge, page_cost=getattr(forge, "delivery_page_cost", 1))
         done.append(publication.publish_round(
             project, model, read=read, sink=sink, state_path=Path(state_dir) / file, clock=clock,
             page_size=page_size, max_pages=max_pages, every_seconds=every_seconds,

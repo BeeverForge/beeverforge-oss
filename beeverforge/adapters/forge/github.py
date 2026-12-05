@@ -259,6 +259,12 @@ class GitHubForge(ForgeAdapter):
     #: What this forge is called in a sentence a person or an agent reads (`base.display_name`).
     display_name = "GitHub"
 
+    #: GRAPHQL POINTS ONE DELIVERY PAGE COSTS (#935). GitHub charges a query by the nodes it may
+    #: return — each connection's `first` over 100, rounded up, summed — and `_MERGED_QUERY` and
+    #: `_RELEASES_QUERY` each ask ONE connection of at most 100 nodes with nothing nested in it:
+    #: one point. A query that nests a connection must raise this, or the read overspends.
+    delivery_page_cost = 1
+
     def __init__(self, repo: str, *, token: str | None = None, token_provider=None,
                  refused: str = "") -> None:
         self.repo = repo  # "owner/name"

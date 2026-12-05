@@ -6,9 +6,10 @@ Run:  .venv/bin/python tools/mutate.py \\
           tools/mutations/935_a_projects_change_requests_and_releases_are_published_through_its_sink.py
 
 The hash guard (rows 1-4): every row offered again, a landed hash forgotten, a comment-only update
-republished, a hash that does not cover the work item. The paging bound (rows 5-8): the budget
+republished, a hash that does not cover the work item. The paging bound (rows 5-10): the budget
 ignored, the forge's budget never asked, a round that reads past its allowance, GitHub reading
-past the watermark. Not available versus zero (rows 9-13): a part the forge does not keep read as
+past the watermark, a page's declared cost ignored, Azure's keyset cursor reading its own row
+again. Not available versus zero (rows 11-15): a part the forge does not keep read as
 an unreadable one, published as an empty complete history, an available part that does not say
 so, Azure Repos answering an empty release list, a GitHub page that failed read as empty. The
 rest: an unreadable page published as a readable list, the factory's lead line not read for the
@@ -62,6 +63,15 @@ MUTATIONS = [
      "                return ChangeRequestPage(items=items, cursor=\"\")\n",
      "            if False:\n"
      "                return ChangeRequestPage(items=items, cursor=\"\")\n",
+     FORGES),
+
+    ("a page is spent as one request whatever the forge declares it costs", DELIVERY,
+     '            budgeted=forge, page_cost=getattr(forge, "delivery_page_cost", 1))\n',
+     "            budgeted=forge, page_cost=1)\n"),
+
+    ("Azure Repos pages past its cursor's row by moment alone, reading it again", AZURE,
+     "            keyed = [(key, r) for key, r in keyed if key < after]\n",
+     "            keyed = [(key, r) for key, r in keyed if key <= after]\n",
      FORGES),
 
     # ── not available versus zero ───────────────────────────────────────────────────────────────

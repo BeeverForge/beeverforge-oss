@@ -1910,21 +1910,39 @@ class AzureReposForge(ForgeAdapter):
                                page_size: int = 50) -> ChangeRequestPage | None:
         """One page of this repository's COMPLETED pull requests, newest-closed first
         (`ChangeRequestsReadable`, #935). Completed is merged here (abandoned is its own status);
-        the merge moment is `closedDate`, and the pass pages by it — `searchCriteria.minTime`
-        with `queryTimeRangeType=closed` is the watermark, `$skip` the cursor. The work item is
-        read off the description (`base.closed_work_item`) — the factory names it `#1234` in the
-        lead — and never through the per-pull-request work-item route, one request each."""
-        try:
-            start = max(0, int(cursor or 0))
-        except ValueError:
-            log.warning("a change-request cursor %r is not one this adapter wrote", cursor)
-            return None
+        the merge moment is `closedDate`, and the pass pages by it: `searchCriteria.minTime` with
+        `queryTimeRangeType=closed` is the watermark.
+
+        KEYSET PAGING, NEVER AN OFFSET. The cursor is the last row read, `<closedDate>|<id>`, and
+        the next page asks `maxTime` at that moment and keeps only the rows strictly older than it
+        (by moment, then id). An offset (`$skip`) moves under a pass: a pull request removed from
+        the list between two pages shifts every later one up, and the row that took its place is
+        skipped for ever. Here a row removed or added mid-pass moves nothing the cursor stands on.
+        A page full of rows that all share the cursor's moment cannot move the pass on; it ends,
+        said, and the next pass reads that moment again from its watermark.
+
+        The work item is read off the description (`base.closed_work_item`) — the factory names it
+        `#1234` in the lead — never through the per-pull-request work-item route, one request
+        each."""
+        after: tuple[str, int] | None = None
+        if cursor:
+            stamp, _, number = cursor.rpartition("|")
+            try:
+                after = (stamp, int(number))
+            except ValueError:
+                after = None
+            if after is None or not stamp:
+                log.warning("a change-request cursor %r is not one this adapter wrote", cursor)
+                return None
         size = max(1, min(int(page_size), 100))
         params: dict[str, str | int] = {"searchCriteria.status": "completed",
                                         "searchCriteria.queryTimeRangeType": "closed",
-                                        "$top": size, "$skip": start}
+                                        # the row the cursor stands on comes back again too
+                                        "$top": size + (1 if after else 0)}
         if updated_since:
             params["searchCriteria.minTime"] = updated_since
+        if after:
+            params["searchCriteria.maxTime"] = after[0]
         try:
             answer = self._client().call(
                 "GET", f"git/repositories/{urllib.parse.quote(self.repo)}/pullrequests",
@@ -1938,12 +1956,25 @@ class AzureReposForge(ForgeAdapter):
             log.warning("the merged pull requests of %s came back without a `value` collection",
                         self.repo)
             return None
-        items = [ChangeRequest(ref=str(r["pullRequestId"]), merged_at=str(r["closedDate"]),
+        kept = [r for r in rows if isinstance(r, dict) and r.get("pullRequestId")
+                and r.get("closedDate") and r.get("status", "completed") == "completed"]
+        keyed = [((str(r["closedDate"]), int(r["pullRequestId"])), r) for r in kept]
+        if after:
+            keyed = [(key, r) for key, r in keyed if key < after]
+        keyed.sort(key=lambda kr: kr[0], reverse=True)
+        items = [ChangeRequest(ref=str(key[1]), merged_at=key[0],
                                work_item=closed_work_item(str(r.get("description") or "")),
-                               updated_at=str(r["closedDate"]))
-                 for r in rows if isinstance(r, dict) and r.get("pullRequestId")
-                 and r.get("closedDate") and r.get("status", "completed") == "completed"]
-        return ChangeRequestPage(items=items, cursor=str(start + size) if len(rows) >= size else "")
+                               updated_at=key[0])
+                 for key, r in keyed]
+        full = len(rows) >= int(params["$top"])
+        more = full and bool(keyed)
+        if full and not keyed:
+            log.warning("a page of %s's merged pull requests all closed at %s — the pass ends "
+                        "there and the next one reads that moment again", self.repo, after[0]
+                        if after else "?")
+        last = keyed[-1][0] if keyed else None
+        return ChangeRequestPage(items=items,
+                                 cursor=f"{last[0]}|{last[1]}" if more and last else "")
 
     # ---- tags ---------------------------------------------------------------------------------
 
