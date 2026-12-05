@@ -619,22 +619,35 @@ class AzureBoardsTracker:
         carries (`HistoryReadable`, #934) — WIQL for the ids, then one batched field read, the
         shape `list_tickets` uses.
 
-        THE CURSOR IS AN OFFSET INTO THE WIQL ANSWER. WIQL has no continuation: the query is asked
-        again with `$top` reaching the end of the page wanted, and the page is the tail. The
-        column is `System.BoardColumn`, absent on an item that is on no board; open versus closed,
-        and done versus won't do, are the STATE'S CATEGORY (`_closed_reason`), never its name.
-        Within `scope_epic`, as `list_tickets` is (#235)."""
-        try:
-            start = max(0, int(cursor or 0))
-        except ValueError:
-            log.warning("a work-history cursor %r is not one this adapter wrote", cursor)
-            return None
+        THE CURSOR IS A KEY, NOT AN OFFSET: the change stamp and id of the last item read, and the
+        next page is the items older than it, newest first, ties by id. WIQL has no continuation
+        and answers at most 20,000 ids; an offset read every id up to its page again (`$top`
+        growing with the offset, a backfill's cost growing with its square), could not pass that
+        ceiling, and then ended the backfill there and called it complete. Keyed, every query asks
+        for one page, a project of any size is walked to its oldest item, and an item deleted
+        mid-walk hides nothing behind it. An item changed mid-walk moves above the key; the next
+        pass, from the newest stamp this one saw, reads it.
+
+        The column is `System.BoardColumn`, absent on an item that is on no board; open versus
+        closed, and done versus won't do, are the STATE'S CATEGORY (`_closed_reason`), never its
+        name. Within `scope_epic`, as `list_tickets` is (#235)."""
+        stamp, _, last = (cursor or "").rpartition("|")
+        if cursor and not (stamp and last.isdigit()):
+            log.warning("a work-history cursor %r is not one this adapter wrote — reading the "
+                        "pass from its newest item again", cursor)
+            stamp, last = "", ""
         size = max(1, min(int(page_size), _BATCH_LIMIT))
+        quoted = chr(39) * 2
         clauses = ["[System.TeamProject] = @project"]
-        params: dict[str, str | int] = {"$top": start + size}
+        params: dict[str, str | int] = {"$top": size}
         if updated_since:
             clauses.append(
-                f"[System.ChangedDate] >= '{str(updated_since).replace(chr(39), chr(39) * 2)}'")
+                f"[System.ChangedDate] >= '{str(updated_since).replace(chr(39), quoted)}'")
+        if stamp:
+            at = stamp.replace(chr(39), quoted)
+            clauses.append(f"([System.ChangedDate] < '{at}' OR ([System.ChangedDate] = '{at}' "
+                           f"AND [System.Id] < {int(last)}))")
+        if updated_since or stamp:
             params["timePrecision"] = "true"
         try:
             if self._scope_epic:
@@ -643,10 +656,10 @@ class AzureBoardsTracker:
                     return WorkItemPage()
                 clauses += [within_epic(below)]
             query = ("SELECT [System.Id] FROM WorkItems WHERE " + " AND ".join(clauses)
-                     + " ORDER BY [System.ChangedDate] DESC")
+                     + " ORDER BY [System.ChangedDate] DESC, [System.Id] DESC")
             found = self.ado.call("POST", "wit/wiql", body={"query": query}, params=params)
-            ids = [str(row.get("id")) for row in (found.get("workItems") or []) if row.get("id")]
-            chunk = ids[start:start + size]
+            chunk = [str(row.get("id")) for row in (found.get("workItems") or [])
+                     if row.get("id")][:size]
             rows = self.ado.values("wit/workitems", params={
                 "ids": ",".join(chunk), "fields": _HISTORY_FIELDS}) if chunk else []
             by_id = {str(r.get("id")): r for r in rows}
@@ -655,8 +668,15 @@ class AzureBoardsTracker:
             log.warning("could not read the work items of %s (%s) — the caller is being told "
                         "UNREADABLE, not empty", self.project, str(exc)[:200])
             return None
-        more = len(ids) >= start + size
-        return WorkItemPage(items=items, cursor=str(start + size) if more else "")
+        if chunk and not items:
+            # the query named items whose fields could not be read: there is no key to go on from
+            log.warning("work items %s were listed and none could be read — the page is "
+                        "UNREADABLE", ",".join(chunk[:5]))
+            return None
+        more = len(chunk) >= size
+        tail = items[-1] if items else None
+        return WorkItemPage(items=items,
+                            cursor=f"{tail.updated_at}|{tail.ref}" if more and tail else "")
 
     def _history_item(self, row: dict) -> WorkItem:
         fields = row.get("fields") or {}

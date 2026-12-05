@@ -130,6 +130,24 @@ def test_github_a_parent_in_another_repository_is_qualified(github):
     assert page.items[0].parent == "acme/api#2"
 
 
+def test_github_declares_what_a_page_costs_in_graphql_points(github):
+    """GitHub prices a query by the nodes it may return: the issues connection, then each issue's
+    labels and board items — `1 + first × 2` requests, a point per hundred, rounded up. The row
+    bounds its page so the cost it declares is the cost a page has."""
+    import math
+
+    from beeverforge.adapters.tracker import github as module
+
+    fake = _Gh([_gh_page([])])
+    tracker = github(fake)
+    tracker.work_items(page_size=100)
+
+    first = int(fake.var(0, "first"))
+    assert first == module.HISTORY_PAGE_MAX
+    assert tracker.history_page_cost == math.ceil((1 + first * 2) / 100)
+    assert tracker.history_page_cost >= 2
+
+
 def test_github_without_a_board_has_no_column(monkeypatch):
     from beeverforge.adapters.tracker.github import GitHubIssuesTracker
 
@@ -210,7 +228,7 @@ def test_jira_yields_each_field_and_its_status_is_the_column(jira):
     page = tracker.work_items(page_size=3)
 
     assert isinstance(tracker, HistoryReadable)
-    assert page.cursor == "tok-2"
+    assert page.cursor
     first, second, third = page.items
     assert first == WorkItem(ref="DAR-3", state="open", type="Story", labels=["web"],
                              parent="DAR-1", column="Em andamento",
@@ -218,8 +236,9 @@ def test_jira_yields_each_field_and_its_status_is_the_column(jira):
                              updated_at="2026-03-01T00:00:00.000+0000")
     assert (second.state, second.closing_reason, second.closed_at) == (
         "closed", "wont_do", "2026-02-01T12:00:00.000+0000")
-    # a resolution this deployment never declared the meaning of is not guessed at
-    assert third.state == "closed" and third.closing_reason is None
+    # closed in Jira's own Done category and not in what the deployment declared as not
+    # delivered: delivered work, as the rest of the platform reads it
+    assert third.state == "closed" and third.closing_reason == "done"
     assert third.type is None and third.labels == []
     payload = fake.calls[0][2]
     assert payload["maxResults"] == 3 and "ORDER BY updated DESC" in payload["jql"]
@@ -234,6 +253,28 @@ def test_jira_follows_the_cursor_and_the_watermark(jira):
     assert payload["nextPageToken"] == "tok-2"
     assert "updated >=" in payload["jql"]
     assert page.cursor == ""
+
+
+def test_jira_sends_one_pass_the_same_jql_on_every_page(jira, monkeypatch):
+    """A relative window (`-90m`) drifts as the clock moves, and a `nextPageToken` belongs to the
+    query that produced it: the query of a pass is fixed on its first page and carried with the
+    cursor, so the token is never sent beside another query."""
+    from beeverforge.adapters.tracker import jira as module
+
+    windows = iter(["-90m", "-150m"])
+    monkeypatch.setattr(module, "_jql_since", lambda _stamp: next(windows))
+    fake = _Jira([{"issues": [_jira_issue("DAR-9")], "nextPageToken": "tok-2", "isLast": False},
+                  {"issues": [_jira_issue("DAR-8")], "isLast": True}])
+    tracker = jira(fake)
+
+    first = tracker.work_items(updated_since="2026-02-01T00:00:00.000+0000", page_size=1)
+    last = tracker.work_items(updated_since="2026-02-01T00:00:00.000+0000", cursor=first.cursor,
+                              page_size=1)
+
+    sent = [payload for _m, path, payload in fake.calls if path == "search/jql"]
+    assert sent[0]["jql"] == sent[1]["jql"] and '"-90m"' in sent[0]["jql"]
+    assert sent[1]["nextPageToken"] == "tok-2"
+    assert [i.ref for i in last.items] == ["DAR-8"] and last.cursor == ""
 
 
 def test_jira_a_page_that_could_not_be_read_is_none_never_empty(jira):
@@ -252,20 +293,39 @@ def test_jira_an_empty_project_is_an_empty_page(jira):
 
 
 class _Ado:
+    """An Azure Boards project as WIQL answers it: newest-changed first, ties by id, at most
+    `CAP` ids per query whatever `$top` asks — the service's documented limit."""
+
     STATES = [{"name": "New", "category": "Proposed"}, {"name": "Doing", "category": "InProgress"},
               {"name": "Done", "category": "Completed"}, {"name": "Removed", "category": "Removed"}]
+    CAP = 20_000
 
     def __init__(self, rows: list[dict], *, fails=False):
         self.rows, self.fails = rows, fails
         self.wiql: list[tuple[str, dict]] = []
 
     def call(self, method, path, *, body=None, params=None, **_kw):
+        import re
+
         if self.fails:
             raise RuntimeError("azure answered 503")
         assert path == "wit/wiql", path
-        self.wiql.append((body["query"], dict(params or {})))
-        top = int((params or {}).get("$top") or len(self.rows))
-        return {"workItems": [{"id": r["id"]} for r in self.rows[:top]]}
+        query, params = body["query"], dict(params or {})
+        self.wiql.append((query, params))
+        assert "ORDER BY [System.ChangedDate] DESC, [System.Id] DESC" in query, query
+        found = sorted(self.rows, key=lambda r: (r["fields"]["System.ChangedDate"], r["id"]),
+                       reverse=True)
+        if since := re.search(r"\[System.ChangedDate\] >= '([^']*)'", query):
+            found = [r for r in found if r["fields"]["System.ChangedDate"] >= since.group(1)]
+        if key := re.search(r"\[System.ChangedDate\] < '([^']*)' OR \(\[System.ChangedDate\] = "
+                            r"'([^']*)' AND \[System.Id\] < (\d+)\)", query):
+            stamp, last = key.group(1), int(key.group(3))
+            found = [r for r in found if r["fields"]["System.ChangedDate"] < stamp
+                     or (r["fields"]["System.ChangedDate"] == stamp and r["id"] < last)]
+        top = int(params.get("$top") or 0)
+        if not top and len(found) > self.CAP:
+            raise RuntimeError("VS402337: the number of work items returned exceeds the size limit")
+        return {"workItems": [{"id": r["id"]} for r in found[:min(top or self.CAP, self.CAP)]]}
 
     def values(self, path, params=None, **_kw):
         if path.startswith("wit/workitemtypes/"):
@@ -275,9 +335,9 @@ class _Ado:
 
 
 def _ado_row(number, *, state="Doing", kind="Bug", tags="Web; Urgent", parent=None,
-             column="Doing", closed=None):
+             column="Doing", closed=None, changed="2026-03-01T00:00:00Z"):
     fields = {"System.Id": number, "System.WorkItemType": kind, "System.State": state,
-              "System.CreatedDate": CREATED, "System.ChangedDate": "2026-03-01T00:00:00Z"}
+              "System.CreatedDate": CREATED, "System.ChangedDate": changed}
     if tags:
         fields["System.Tags"] = tags
     if parent:
@@ -302,14 +362,12 @@ def test_azure_yields_each_field_from_its_batch_read_a_page_at_a_time():
     page = tracker.work_items(page_size=2)
 
     assert isinstance(tracker, HistoryReadable)
-    assert page.cursor == "2"
+    assert page.cursor
     first, second = page.items
     assert first == WorkItem(ref="30", state="open", type="Bug", labels=["web", "urgent"],
                              parent="7", column="Doing", opened_at=CREATED,
                              updated_at="2026-03-01T00:00:00Z")
     assert (second.state, second.closing_reason, second.closed_at) == ("closed", "wont_do", CLOSED)
-    query = tracker.ado.wiql[0][0]
-    assert "ORDER BY [System.ChangedDate] DESC" in query
 
     last = tracker.work_items(page_size=2, cursor=page.cursor)
 
@@ -325,6 +383,61 @@ def test_azure_follows_the_watermark():
     query, params = tracker.ado.wiql[0]
     assert "[System.ChangedDate] >= '2026-02-01T00:00:00Z'" in query
     assert params.get("timePrecision") == "true"
+
+
+def test_azure_reads_a_backfill_past_the_wiql_ceiling_a_bounded_page_at_a_time():
+    """WIQL answers at most 20,000 ids. Paged by an offset (`$top = offset + size`, keep the
+    tail), a project larger than that ended its backfill early and called it complete, and every
+    page re-read every id before it. Paged by a key — older than the last item read — each query
+    asks for one page and the walk reaches the oldest item."""
+    rows = [_ado_row(n, changed=f"2026-03-01T00:00:{n % 60:02d}.{n:06d}Z")
+            for n in range(1, 20_251)]
+    tracker = _azure(rows)
+
+    seen, cursor, pages = [], "", 0
+    for _ in range(200):
+        page = tracker.work_items(cursor=cursor, page_size=200)
+        assert page is not None
+        seen += [i.ref for i in page.items]
+        pages, cursor = pages + 1, page.cursor
+        if not cursor:
+            break
+
+    assert len(seen) == 20_250 and len(set(seen)) == 20_250
+    assert pages == 102
+    assert {int(params["$top"]) for _q, params in tracker.ado.wiql} == {200}
+
+
+def test_azure_an_item_deleted_mid_backfill_does_not_hide_another():
+    tracker = _azure([_ado_row(n, changed=f"2026-03-0{n}T00:00:00Z") for n in range(1, 7)])
+
+    first = tracker.work_items(page_size=2)
+    tracker.ado.rows = [r for r in tracker.ado.rows if r["id"] != 6]   # read, then deleted
+    rest = []
+    cursor = first.cursor
+    for _ in range(50):
+        if not cursor:
+            break
+        page = tracker.work_items(page_size=2, cursor=cursor)
+        rest += [i.ref for i in page.items]
+        cursor = page.cursor
+
+    assert [i.ref for i in first.items] == ["6", "5"]
+    assert rest == ["4", "3", "2", "1"]
+
+
+def test_azure_items_changed_in_the_same_instant_are_each_read_once():
+    tracker = _azure([_ado_row(n) for n in range(1, 6)])        # one stamp for all five
+
+    refs, cursor = [], ""
+    for _ in range(50):
+        page = tracker.work_items(page_size=2, cursor=cursor)
+        refs += [i.ref for i in page.items]
+        cursor = page.cursor
+        if not cursor:
+            break
+
+    assert refs == ["5", "4", "3", "2", "1"]
 
 
 def test_azure_a_page_that_could_not_be_read_is_none_never_empty():
@@ -392,6 +505,24 @@ def test_the_file_board_pages_newest_updated_first(board):
     assert third.cursor == ""
     seen = [i.ref for p in (first, second, third) for i in p.items]
     assert sorted(seen) == ["1", "2", "3", "4", "5"]
+
+
+def test_the_file_board_an_item_deleted_mid_backfill_does_not_hide_another(board):
+    for n in range(6):
+        board.create_ticket(title=f"c{n}", body="b")
+
+    first = board.work_items(page_size=2)
+    board.remove_ticket(first.items[0].ref, "gone", by="someone")
+    rest, cursor = [], first.cursor
+    for _ in range(50):
+        if not cursor:
+            break
+        page = board.work_items(page_size=2, cursor=cursor)
+        rest += [i.ref for i in page.items]
+        cursor = page.cursor
+
+    assert [i.ref for i in first.items] == ["6", "5"]
+    assert rest == ["4", "3", "2", "1"]
 
 
 def test_the_file_board_follows_the_watermark(board):

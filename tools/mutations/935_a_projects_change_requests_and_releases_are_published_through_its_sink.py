@@ -9,7 +9,7 @@ The hash guard (rows 1-4): every row offered again, a landed hash forgotten, a c
 republished, a hash that does not cover the work item. The paging bound (rows 5-12): the budget
 ignored, the forge's budget never asked, a round that reads past its allowance, GitHub reading
 past the watermark, a page's declared cost ignored, Azure's keyset cursor reading its own row
-again, a round or a pass that reads on past its time. Not available versus zero (rows 13-17): a part the forge does not keep read as
+again, a round or a project's activity that reads on past its time. Not available versus zero (rows 13-17): a part the forge does not keep read as
 an unreadable one, published as an empty complete history, an available part that does not say
 so, Azure Repos answering an empty release list, a GitHub page that failed read as empty. The
 rest: an unreadable page published as a readable list, the factory's lead line not read for the
@@ -78,10 +78,10 @@ MUTATIONS = [
      "    while done < pages and time_left():\n",
      "    while done < pages:\n"),
 
-    ("the scheduled pass starts every project whatever time it has left",
+    ("a project's activity gives its rounds no time to stop by",
      "beeverforge/runtime/temporal/activities.py",
-     "        if clock() >= until:\n",
-     "        if False:\n"),
+     "    until = clock() + timedelta(seconds=WORK_HISTORY_READ_SECONDS)\n",
+     "    until = None\n"),
 
     # ── not available versus zero ───────────────────────────────────────────────────────────────
     ("a part the forge does not keep is published as one that could not be read", DELIVERY,

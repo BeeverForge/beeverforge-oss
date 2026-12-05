@@ -9,8 +9,10 @@ The hash guard (rows 1-4): every item offered again, a landed hash forgotten, a 
 republished, a publication the sink refused remembered as landed. The paging bound (rows 5-9): the
 budget ignored, the jobs' cushion spent, a budget that could not be read spent blind, a round that
 reads past its allowance, a backfill that says the wrong moment it is complete from. Absent versus
-zero (rows 10-13): a missing field published as `null`, a blank one published as `""`, Jira's
-undeclared resolution guessed as delivered, Azure's page cost understated. The rest: an unreadable
+zero (rows 10-13): a missing field published as `null`, a blank one published as `""`, Jira never
+saying done, Azure's page cost understated. The review of the first head (rows 14-19): Azure and the
+file board paged by offset again, GitHub's page cost and page bound, Jira's query rebuilt per page,
+one failing project ending the round. The rest: an unreadable
 page published as a readable history, a sink that declined it given it anyway, a sink without the
 capability read for, the SQLite store's marker never written, the schedule never reconciled and its
 workflow never registered.
@@ -74,12 +76,10 @@ MUTATIONS = [
      "        if isinstance(value, str) and not value.strip():\n            return None\n",
      "        if False:\n            return None\n"),
 
-    ("Jira guesses that a resolution nobody declared means delivered",
+    ("Jira never says done, so its delivered-per-week reads zero",
      "beeverforge/adapters/tracker/jira.py",
-     '            closing_reason=("wont_do" if closed and self._closed_reason(fields) == "not_planned"\n'
-     "                            else None),\n",
-     '            closing_reason=("wont_do" if closed and self._closed_reason(fields) == "not_planned"\n'
-     '                            else "done"),\n',
+     '                             else "done") if closed else None),\n',
+     "                             else None) if closed else None),\n",
      ADAPTERS),
 
     ("Azure Boards says a page costs one request, not two",
@@ -87,6 +87,41 @@ MUTATIONS = [
      "    history_page_cost = 2\n",
      "    history_page_cost = 1\n",
      ADAPTERS),
+
+    # ── the review of the first head: keyset paging, page cost, one query per pass, one activity
+    # per project ────────────────────────────────────────────────────────────────────────────────
+    ("Azure pages without its key, so a backfill re-reads its first page for ever and never "
+     "passes the WIQL ceiling", "beeverforge/adapters/tracker/azure_devops.py",
+     "            clauses.append(f\"([System.ChangedDate] < '{at}' OR ([System.ChangedDate] = '{at}' \"\n",
+     "            clauses.append(f\"(1 = 1 OR ([System.ChangedDate] = '{at}' \"\n",
+     ADAPTERS),
+
+    ("the file board pages by an offset again, so a card removed mid-backfill hides another",
+     "beeverforge/adapters/tracker/local.py",
+     "                    \"AND (? = '' OR c.updated_at < ? OR (c.updated_at = ? AND c.ref < ?)) \"\n",
+     "                    \"AND (? = '' OR ? = ? OR (? = '' AND 1 = ?)) \"\n",
+     ADAPTERS),
+
+    ("GitHub charges a history page as one request", "beeverforge/adapters/tracker/github.py",
+     "    history_page_cost = math.ceil((1 + 2 * HISTORY_PAGE_MAX) / 100)\n",
+     "    history_page_cost = 1\n",
+     ADAPTERS),
+
+    ("GitHub asks for pages larger than the one its cost is priced at",
+     "beeverforge/adapters/tracker/github.py",
+     '                "-F", f"first={max(1, min(int(page_size), HISTORY_PAGE_MAX))}"]\n',
+     '                "-F", f"first={max(1, min(int(page_size), 100))}"]\n',
+     ADAPTERS),
+
+    ("Jira rebuilds its query on every page of a pass", "beeverforge/adapters/tracker/jira.py",
+     "        jql, token = _history_cursor(cursor)\n",
+     "        jql, token = \"\", _history_cursor(cursor)[1]\n",
+     ADAPTERS),
+
+    ("one project that fails ends the round of every project after it",
+     "beeverforge/runtime/temporal/workflow.py",
+     "            except ActivityError as exc:\n                cause = getattr(exc, \"cause\", None) or exc\n",
+     "            except ZeroDivisionError as exc:\n                cause = getattr(exc, \"cause\", None) or exc\n"),
 
     # ── the marker, the capability, the store, the schedule ─────────────────────────────────────
     ("a page that could not be read is published as a readable history", PUB,

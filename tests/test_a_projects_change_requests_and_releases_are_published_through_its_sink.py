@@ -547,22 +547,28 @@ def test_the_sqlite_store_takes_both_parts_and_gives_them_back(state, tmp_path):
     assert store.scan() == [], "the metrics table every other reader scans holds no new row kind"
 
 
-def test_the_scheduled_activity_publishes_every_enabled_projects_delivery(tmp_path, monkeypatch):
-    """End to end on a plain deployment: the shipped SQLite store, a file board, the activity the
-    history's schedule runs. Nothing in it depends on a particular consumer."""
+def _plain_deployment(tmp_path, monkeypatch, *names: str) -> None:
     from beeverforge.contracts.project import Project, ProviderRef
-    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
     from beeverforge.registry import ProjectRegistry
-    from beeverforge.runtime.temporal.activities import publish_work_histories
 
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
     monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
-    ProjectRegistry().add(Project(name="acme", repo_path=str(tmp_path / "acme"), language="en",
-                                  tracker=ProviderRef(kind="local", repo="acme", options={})))
+    for name in names:
+        ProjectRegistry().add(Project(name=name, repo_path=str(tmp_path / name), language="en",
+                                      tracker=ProviderRef(kind="local", repo=name, options={})))
 
-    said = asyncio.run(publish_work_histories())
+
+def test_the_scheduled_activity_publishes_every_enabled_projects_delivery(tmp_path, monkeypatch):
+    """End to end on a plain deployment: the shipped SQLite store, a file board, the activities the
+    history's schedule runs, one per project. Nothing in it depends on a particular consumer."""
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+    from beeverforge.runtime.temporal.activities import publish_work_history, work_history_projects
+
+    _plain_deployment(tmp_path, monkeypatch, "acme")
+
+    said = [asyncio.run(publish_work_history(n)) for n in asyncio.run(work_history_projects())]
 
     store = SqliteMetricsSink(tmp_path / "metrics.db")
     for model in delivery.MODELS:
@@ -571,24 +577,33 @@ def test_the_scheduled_activity_publishes_every_enabled_projects_delivery(tmp_pa
     assert any("acme" in line and "change requests" in line for line in said), said
 
 
-def test_the_scheduled_pass_leaves_projects_for_the_next_round_once_its_time_is_spent(
-        tmp_path, monkeypatch):
-    """The activity has one timeout for every project; once the time it gives itself is spent it
-    starts no further project and says which it left, and the next tick starts with another one so
-    the same project is never always last."""
-    from beeverforge.contracts.project import Project, ProviderRef
-    from beeverforge.registry import ProjectRegistry
+def test_a_sink_that_takes_only_delivery_still_has_its_projects_read(tmp_path, monkeypatch):
+    from beeverforge.observability import work_history
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+    from beeverforge.runtime.temporal.activities import work_history_projects
+
+    _plain_deployment(tmp_path, monkeypatch, "acme")
+    monkeypatch.setattr(SqliteMetricsSink, "takes",
+                        lambda self, model: model != work_history.MODEL)
+
+    assert asyncio.run(work_history_projects()) == ["acme"]
+
+
+def test_a_projects_activity_starts_no_page_once_its_read_time_is_spent(tmp_path, monkeypatch):
+    """One activity per project, each under its own limit: its rounds stop starting pages after
+    `WORK_HISTORY_READ_SECONDS`, so a slow vendor leaves the rest of its pass for the next tick
+    instead of running into the limit and losing the rounds the activity had finished."""
+    from beeverforge.adapters.tracker.local import LocalTracker
+    from beeverforge.observability import work_history
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
     from beeverforge.runtime.temporal import activities
 
-    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
-    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
-    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
-    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
-    for name in ("acme", "beta"):
-        ProjectRegistry().add(Project(name=name, repo_path=str(tmp_path / name), language="en",
-                                      tracker=ProviderRef(kind="local", repo=name, options={})))
-    monkeypatch.setattr(activities, "WORK_HISTORY_PASS_SECONDS", 0)
+    _plain_deployment(tmp_path, monkeypatch, "acme")
+    LocalTracker("acme", db_path=tmp_path / "board.db").create_ticket(title="one", body="b")
+    monkeypatch.setattr(activities, "WORK_HISTORY_READ_SECONDS", 0)
 
-    said = asyncio.run(activities.publish_work_histories())
+    said = asyncio.run(activities.publish_work_history("acme"))
 
-    assert len(said) == 2 and all("left for the next round" in line for line in said), said
+    assert "no time left" in said, said
+    assert SqliteMetricsSink(tmp_path / "metrics.db").publications(
+        "acme", work_history.MODEL) == []

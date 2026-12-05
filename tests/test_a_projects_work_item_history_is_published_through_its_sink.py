@@ -516,7 +516,8 @@ def _names_in(path: str) -> set[str]:
 def test_the_pollers_pickup_read_is_unchanged_and_never_reads_history():
     from beeverforge.runtime.temporal import activities
 
-    assert "publish_work_histories" not in _names_in("beeverforge/runtime/temporal/poller.py")
+    names = _names_in("beeverforge/runtime/temporal/poller.py")
+    assert not names & {"publish_work_history", "work_history_projects", "WorkHistoryWorkflow"}
     source = inspect.getsource(activities.scan_todo)
     assert "work_items" not in source and "work_history" not in source
 
@@ -535,7 +536,10 @@ def test_the_history_runs_on_a_schedule_of_its_own():
 
 def test_the_worker_registers_the_history_and_reconciles_its_schedule_at_boot():
     from beeverforge.runtime.temporal import schedule
-    from beeverforge.runtime.temporal.activities import publish_work_histories
+    from beeverforge.runtime.temporal.activities import (
+        publish_work_history,
+        work_history_projects,
+    )
     from beeverforge.runtime.temporal.worker import WORKER_ACTIVITIES
 
     tree = parsed(ROOT / "beeverforge/runtime/temporal/worker.py")
@@ -546,7 +550,8 @@ def test_the_worker_registers_the_history_and_reconciles_its_schedule_at_boot():
                 if kw.arg == "workflows" and isinstance(kw.value, ast.List):
                     workflows = {e.id for e in kw.value.elts if isinstance(e, ast.Name)}
     assert "WorkHistoryWorkflow" in workflows
-    assert publish_work_histories in WORKER_ACTIVITIES
+    assert publish_work_history in WORKER_ACTIVITIES
+    assert work_history_projects in WORKER_ACTIVITIES
     called = {n.func.id for n in ast.walk(ast.parse(inspect.getsource(schedule.ensure_all)))
               if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)}
     assert "ensure_work_history" in called
@@ -559,7 +564,10 @@ def test_the_scheduled_activity_publishes_every_enabled_projects_history(tmp_pat
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
     from beeverforge.registry import ProjectRegistry
-    from beeverforge.runtime.temporal.activities import publish_work_histories
+    from beeverforge.runtime.temporal.activities import (
+        publish_work_history,
+        work_history_projects,
+    )
 
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
@@ -571,8 +579,76 @@ def test_the_scheduled_activity_publishes_every_enabled_projects_history(tmp_pat
     board.create_ticket(title="one", body="b")
     board.create_ticket(title="two", body="b")
 
-    said = asyncio.run(publish_work_histories())
+    names = asyncio.run(work_history_projects())
+    said = [asyncio.run(publish_work_history(name)) for name in names]
 
+    assert names == ["acme"]
     rows = SqliteMetricsSink(tmp_path / "metrics.db").publications("acme", work_history.MODEL)
     assert sorted(r["key"] for r in rows) == ["", "1", "2"], (said, rows)
-    assert any("acme" in line for line in said), said
+    assert "acme" in said[0], said
+
+
+def test_a_sink_that_does_not_take_the_history_lists_no_project_to_read(tmp_path, monkeypatch):
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal.activities import work_history_projects
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "null")
+    ProjectRegistry().add(Project(name="acme", repo_path=str(tmp_path / "acme"), language="en",
+                                  tracker=ProviderRef(kind="local", repo="acme", options={})))
+
+    assert asyncio.run(work_history_projects()) == []
+
+
+# ── one slow tracker cannot take the round of every other project ───────────────────────────────
+
+
+@pytest.mark.owns_its_engine
+def test_each_project_is_its_own_activity_and_one_that_fails_leaves_the_others_published():
+    """The round was one activity walking every project under one ten-minute limit: a tracker that
+    hung took the whole round, and the projects after it never ran. Each project is now its own
+    activity with its own limit, and one that fails or times out is a line in the answer."""
+    import uuid
+
+    from temporalio import activity
+    from temporalio.api.enums.v1 import EventType
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    from beeverforge.runtime.temporal.workflow import WorkHistoryWorkflow
+
+    @activity.defn(name="work_history_projects")
+    async def _projects() -> list[str]:
+        return ["slow", "quick"]
+
+    @activity.defn(name="publish_work_history")
+    async def _publish(project: str) -> str:
+        if project == "slow":
+            raise RuntimeError("the tracker did not answer")
+        return f"{project}: 1 changed item(s) published"
+
+    async def _run():
+        env = await WorkflowEnvironment.start_time_skipping(
+            data_converter=pydantic_data_converter)
+        try:
+            async with Worker(env.client, task_queue="wh", workflows=[WorkHistoryWorkflow],
+                              activities=[_projects, _publish]):
+                handle = await env.client.start_workflow(
+                    WorkHistoryWorkflow.run, id=f"wh-{uuid.uuid4()}", task_queue="wh")
+                said = await handle.result()
+                history = await handle.fetch_history()
+        finally:
+            await env.shutdown()
+        return said, history
+
+    said, history = asyncio.run(_run())
+
+    assert said[1] == "quick: 1 changed item(s) published", said
+    assert said[0].startswith("slow: not published"), said
+    scheduled = [e.activity_task_scheduled_event_attributes for e in history.events
+                 if e.event_type == EventType.EVENT_TYPE_ACTIVITY_TASK_SCHEDULED]
+    per_project = [a for a in scheduled if a.activity_type.name == "publish_work_history"]
+    assert len(per_project) == 2
+    assert all(a.start_to_close_timeout.ToTimedelta() <= timedelta(minutes=5)
+               for a in per_project)
