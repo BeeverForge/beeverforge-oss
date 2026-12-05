@@ -282,13 +282,15 @@ def _too_soon(state: PublishedState, now: datetime, every_seconds: int) -> bool:
     return (now - last).total_seconds() < every_seconds
 
 
-def read_pass(read: PagedRead, data: dict, pages: int, page_size: int) -> tuple[list, int, bool]:
-    """Up to `pages` pages from where `data` (the state) says the pass stands. Returns `(items,
-    pages read, whether a page could not be read)` and moves the pass on by what was read — the
-    caller saves it only once the publication landed."""
+def read_pass(read: PagedRead, data: dict, pages: int, page_size: int, *,
+              time_left: Callable[[], bool] = lambda: True) -> tuple[list, int, bool]:
+    """Up to `pages` pages from where `data` (the state) says the pass stands, and none started
+    once `time_left()` says the round's time is up. Returns `(items, pages read, whether a page
+    could not be read)` and moves the pass on by what was read — the caller saves it only once
+    the publication landed, and the next round picks the pass up where this one stopped."""
     items: list = []
     done = 0
-    while done < pages:
+    while done < pages and time_left():
         since, cursor = str(data.get("since") or ""), str(data.get("cursor") or "")
         try:
             page = read.fetch(updated_since=since, cursor=cursor, page_size=page_size)
@@ -340,13 +342,18 @@ def pass_header(data: dict) -> dict:
 def publish_round(project: str, model: str, *, read: PagedRead | None, sink: object,
                   state_path: Path, clock: Callable[[], datetime], page_size: int,
                   max_pages: int, every_seconds: int = 0,
-                  missing: Literal["unreadable", "not_available"] = "unreadable") -> RoundResult:
+                  missing: Literal["unreadable", "not_available"] = "unreadable",
+                  until: datetime | None = None) -> RoundResult:
     """One round of `project`'s `model`: read what the budget allows, publish what changed.
 
     `read` IS NONE when the vendor does not offer this read, and `missing` says what that is: a
     vendor that should and cannot (`unreadable`, the marker), or one that keeps no such thing
     (`not_available`). A model that can be not available says `available` in every header, so a
     consumer never has to infer it from an empty set of rows — an absence that is not zero.
+
+    `until` IS WHEN THE ROUND STOPS READING, by `clock`: no page is started after it, so one slow
+    vendor cannot hold a scheduled pass over every project past its timeout. What was read is
+    published, and the rest of the pass waits for the next round.
 
     NEVER RAISES for a vendor or a sink: a row that raises is a page that was not read, a sink that
     raises is a publication that did not land, and both are offered again next round."""
@@ -367,10 +374,16 @@ def publish_round(project: str, model: str, *, read: PagedRead | None, sink: obj
                     "read it a page at a time; publishing that it could not be read",
                     project, model)
     else:
+        def time_left() -> bool:
+            return until is None or _now(clock) < until
+
+        if not time_left():
+            return RoundResult(project, said="no time left for a page this round")
         allowed = pages_allowed(read.budgeted, max_pages, cost=read.page_cost)
         if allowed <= 0:
             return RoundResult(project, said="no budget to spare for a page this round")
-        items, pages, unreadable = read_pass(read, state.data, allowed, page_size)
+        items, pages, unreadable = read_pass(read, state.data, allowed, page_size,
+                                             time_left=time_left)
         if not unreadable:
             meta = {**({"available": True} if missing == "not_available" else {}),
                     **pass_header(state.data)}

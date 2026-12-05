@@ -2473,11 +2473,15 @@ async def publish_work_histories() -> list[str]:
     deployment's sink, only what changed.
 
     ITS OWN READ: the poller's `scan_todo` is not touched, and this runs on a schedule of its own.
+    ONE TIMEOUT FOR EVERY PROJECT, so the pass gives itself `WORK_HISTORY_PASS_SECONDS`: each round
+    stops reading by then (`publication.publish_round`'s `until`), a project not started by then
+    is left for the next tick and said so, and each tick starts one project further along the
+    list, so a slow project is never the one that always leaves the same others last.
     A sink that takes none of these models costs every tracker and forge nothing — the question is
     asked before anything is read, and again per model, so a sink that takes one part is given
     that part alone. One project's failure is its own log line; the others still run. One line per
     project in the answer, so the schedule's history says what each round did."""
-    from datetime import UTC, datetime
+    from datetime import UTC, datetime, timedelta
 
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import tracker_token_for
@@ -2501,13 +2505,18 @@ async def publish_work_histories() -> list[str]:
     def clock() -> datetime:
         return datetime.now(UTC)
 
+    until = clock() + timedelta(seconds=WORK_HISTORY_PASS_SECONDS)
+    if projects:
+        turn = int(clock().timestamp() // 60) % len(projects)
+        projects = projects[turn:] + projects[:turn]
+
     def _one(project) -> str:
         tok = tracker_token_for(project)
         provider = None if tok else bot_token_provider_for(project, "tracker")
         tracker = build_tracker(project, token=tok, token_provider=provider)
         done = work_history.publish_round(
             project.name, tracker=tracker, sink=sink,
-            state_path=project_memory_dir(project) / "work-history.json", clock=clock,
+            state_path=project_memory_dir(project) / "work-history.json", clock=clock, until=until,
             # the schedule is the cadence; this only stops a second trigger inside the same
             # period from spending the budget twice
             every_seconds=WORK_HISTORY_MIN_SECONDS)
@@ -2515,7 +2524,7 @@ async def publish_work_histories() -> list[str]:
         try:
             for model, part in zip(delivery.MODELS, delivery.publish_round(
                     project.name, forge=_forge_for(project), sink=sink,
-                    state_dir=project_memory_dir(project) / "delivery", clock=clock,
+                    state_dir=project_memory_dir(project) / "delivery", clock=clock, until=until,
                     every_seconds=WORK_HISTORY_MIN_SECONDS), strict=True):
                 parts.append(f"{model.replace('_', ' ')}: {part.said} ({part.pages} page(s) read)")
         except Exception as exc:  # noqa: BLE001 — a forge that cannot be built is its own line
@@ -2524,6 +2533,12 @@ async def publish_work_histories() -> list[str]:
 
     out: list[str] = []
     for project in projects:
+        if clock() >= until:
+            line = (f"{project.name}: left for the next round — this pass's "
+                    f"{WORK_HISTORY_PASS_SECONDS}s are spent")
+            activity.logger.info("BEEVERFORGE_WORK_HISTORY %s", line)
+            out.append(line)
+            continue
         try:
             line = await asyncio.to_thread(_one, project)
         except Exception as exc:  # noqa: BLE001 — one project must not stop the others
@@ -2539,6 +2554,11 @@ async def publish_work_histories() -> list[str]:
 #: period, so a trigger by hand right after a scheduled one reads nothing, and a scheduled tick
 #: that fires a little early still reads.
 WORK_HISTORY_MIN_SECONDS = 7 * 60
+
+#: How long one pass reads, in seconds, before it starts no more pages and no more projects: the
+#: workflow gives the activity ten minutes, and a page already in flight may take two more (`gh`'s
+#: own timeout) — so a pass ends inside its timeout and never loses the rounds it finished.
+WORK_HISTORY_PASS_SECONDS = 7 * 60
 
 
 @activity.defn

@@ -6,10 +6,10 @@ Run:  .venv/bin/python tools/mutate.py \\
           tools/mutations/935_a_projects_change_requests_and_releases_are_published_through_its_sink.py
 
 The hash guard (rows 1-4): every row offered again, a landed hash forgotten, a comment-only update
-republished, a hash that does not cover the work item. The paging bound (rows 5-10): the budget
+republished, a hash that does not cover the work item. The paging bound (rows 5-12): the budget
 ignored, the forge's budget never asked, a round that reads past its allowance, GitHub reading
 past the watermark, a page's declared cost ignored, Azure's keyset cursor reading its own row
-again. Not available versus zero (rows 11-15): a part the forge does not keep read as
+again, a round or a pass that reads on past its time. Not available versus zero (rows 13-17): a part the forge does not keep read as
 an unreadable one, published as an empty complete history, an available part that does not say
 so, Azure Repos answering an empty release list, a GitHub page that failed read as empty. The
 rest: an unreadable page published as a readable list, the factory's lead line not read for the
@@ -73,6 +73,15 @@ MUTATIONS = [
      "            keyed = [(key, r) for key, r in keyed if key < after]\n",
      "            keyed = [(key, r) for key, r in keyed if key <= after]\n",
      FORGES),
+
+    ("a round keeps reading after its time is up", PUB,
+     "    while done < pages and time_left():\n",
+     "    while done < pages:\n"),
+
+    ("the scheduled pass starts every project whatever time it has left",
+     "beeverforge/runtime/temporal/activities.py",
+     "        if clock() >= until:\n",
+     "        if False:\n"),
 
     # ── not available versus zero ───────────────────────────────────────────────────────────────
     ("a part the forge does not keep is published as one that could not be read", DELIVERY,

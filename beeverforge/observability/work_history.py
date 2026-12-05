@@ -52,7 +52,8 @@ def _row(item: WorkItem) -> PublishedRow:
 
 def publish_round(project: str, *, tracker: object, sink: object, state_path: Path,
                   clock: Callable[[], datetime], page_size: int = PAGE_SIZE,
-                  max_pages: int = MAX_PAGES, every_seconds: int = 0) -> RoundResult:
+                  max_pages: int = MAX_PAGES, every_seconds: int = 0,
+                  until: datetime | None = None) -> RoundResult:
     """One round of `project`'s history: read what the budget allows, publish what changed.
 
     NEVER RAISES for a tracker or a sink (`publication.publish_round`)."""
@@ -62,4 +63,5 @@ def publish_round(project: str, *, tracker: object, sink: object, state_path: Pa
         budgeted=tracker, page_cost=getattr(tracker, "history_page_cost", 1))
     return publication.publish_round(project, MODEL, read=read, sink=sink, state_path=state_path,
                                      clock=clock, page_size=page_size, max_pages=max_pages,
-                                     every_seconds=every_seconds, missing="unreadable")
+                                     every_seconds=every_seconds, missing="unreadable",
+                                     until=until)

@@ -57,7 +57,8 @@ def _row(item) -> PublishedRow:
 
 def publish_round(project: str, *, forge: object, sink: object, state_dir: Path,
                   clock: Callable[[], datetime], page_size: int = PAGE_SIZE,
-                  max_pages: int = MAX_PAGES, every_seconds: int = 0) -> list[RoundResult]:
+                  max_pages: int = MAX_PAGES, every_seconds: int = 0,
+                  until: datetime | None = None) -> list[RoundResult]:
     """One round of `project`'s change requests and releases, one `RoundResult` per part.
 
     NEVER RAISES for a forge or a sink (`publication.publish_round`)."""
@@ -70,5 +71,5 @@ def publish_round(project: str, *, forge: object, sink: object, state_dir: Path,
         done.append(publication.publish_round(
             project, model, read=read, sink=sink, state_path=Path(state_dir) / file, clock=clock,
             page_size=page_size, max_pages=max_pages, every_seconds=every_seconds,
-            missing="not_available"))
+            missing="not_available", until=until))
     return done
