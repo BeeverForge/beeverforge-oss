@@ -996,11 +996,10 @@ class WorkHistoryWorkflow:
     under twelve minutes, three trackers that each used their four took the round of every
     project after them, on every tick. Here a project that hangs costs its own activity's limit
     and nothing else; the round ends when its last project has, and the schedule skips a tick
-    that would overlap it. `heartbeat_seconds` is the activity's heartbeat limit; the schedule
-    starts the round with none, and the default holds."""
+    that would overlap it."""
 
     @workflow.run
-    async def run(self, heartbeat_seconds: int = WORK_HISTORY_HEARTBEAT_SECONDS) -> list[str]:
+    async def run(self) -> list[str]:
         names = await workflow.execute_activity(
             work_history_projects,
             start_to_close_timeout=timedelta(minutes=1),
@@ -1014,7 +1013,7 @@ class WorkHistoryWorkflow:
                     return await workflow.execute_activity(
                         publish_work_history, name,
                         start_to_close_timeout=WORK_HISTORY_PROJECT_LIMIT,
-                        heartbeat_timeout=timedelta(seconds=max(1, heartbeat_seconds)),
+                        heartbeat_timeout=timedelta(seconds=WORK_HISTORY_HEARTBEAT_SECONDS),
                         retry_policy=_ONCE,
                     )
                 except ActivityError as exc:

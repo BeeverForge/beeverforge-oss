@@ -234,6 +234,24 @@ def _jql_since(stamp: str) -> str:
     return f"-{int(elapsed // 60) + 1}m"
 
 
+def _declared_names(value: object) -> tuple[str, ...]:
+    """The names a deployment declared for one word of a close: one name, a list of them, or the
+    JSON list a registry option (a string) holds — each stripped, blanks dropped, order kept."""
+    if isinstance(value, (list, tuple)):
+        raw = list(value)
+    else:
+        text = str(value or "").strip()
+        raw = [text]
+        if text.startswith("["):
+            try:
+                loaded = json.loads(text)
+            except ValueError:
+                loaded = None
+            if isinstance(loaded, list):
+                raw = loaded
+    return tuple(dict.fromkeys(str(v).strip() for v in raw if str(v or "").strip()))
+
+
 def _history_since(stamp: str) -> str:
     """A watermark Jira produced (`2026-08-05T15:07:22.794+0100`) as an ABSOLUTE JQL moment, a day
     before it: `"2026-08-04 14:07"` (#934).
@@ -363,7 +381,8 @@ class JiraTracker:
 
     def __init__(self, *, site: str, project_key: str, email: str, token: str | None = None,
                  status_map: dict[str, str] | None = None, issue_type: str = "Task",
-                 not_delivered_resolution: str = "", not_delivered_status: str = "",
+                 not_delivered_resolution: str | list[str] = "",
+                 not_delivered_status: str | list[str] = "",
                  duplicate_resolution: str = "",
                  intake_status: str = "", language: str | None = None,
                  scope_jql: str = "", scope_labels: list[str] | str | None = None,
@@ -383,11 +402,16 @@ class JiraTracker:
         #: `Won't Do`, `Não será feito`, whatever its administrator called it. `""` is the honest
         #: default and it is not a gap: a literal here would be a name most sites do not have, sent
         #: on every withdrawn close and refused on every one.
-        self.not_delivered_resolution = str(not_delivered_resolution or "").strip()
+        #: SEVERAL MAY BE DECLARED (the decision on #934: a site can withdraw work under more
+        #: than one name) — a list, or the JSON list a registry option holds; every one of them
+        #: reads as not delivered, and a withdrawn close writes the first.
+        self.not_delivered_resolutions = _declared_names(not_delivered_resolution)
+        self.not_delivered_resolution = next(iter(self.not_delivered_resolutions), "")
         #: …and its name for the STATUS that means the same, on a site that says it with a column
         #: of its own rather than with a field (a team-managed project has no screen to carry a
         #: resolution). `""` for the same reason: `Cancelled` is a name most sites do not have.
-        self.not_delivered_status = str(not_delivered_status or "").strip()
+        self.not_delivered_statuses = _declared_names(not_delivered_status)
+        self.not_delivered_status = next(iter(self.not_delivered_statuses), "")
         #: THIS SITE's name for the resolution that means "the same work as another issue" — what
         #: the work-item history publishes as `duplicate` (#934). Unset is Jira's own `Duplicate`,
         #: the name its default resolution scheme ships with; matched without case either way.
@@ -1031,7 +1055,12 @@ class JiraTracker:
             since = _history_since(updated_since)
             if since:
                 clauses.append(f'updated >= "{since}"')
-            jql = " AND ".join(clauses) + " ORDER BY updated DESC"
+            # NEWEST FIRST, TIES BY KEY: a total order, so the token resumes where it stopped. An
+            # issue updated mid-pass moves to the top, behind the token: it pushes one issue
+            # already read back across it (read twice, published once) and hides none, and the
+            # next pass, from the newest stamp this one saw, reads it. Ascending, the same update
+            # would pull an unread issue back behind the token and skip it.
+            jql = " AND ".join(clauses) + " ORDER BY updated DESC, key DESC"
         payload: dict = {"jql": jql, "fields": self._HISTORY_FIELDS,
                          "maxResults": max(1, min(int(page_size), _PAGE))}
         if token:
@@ -1158,11 +1187,11 @@ class JiraTracker:
         both words is answered by whichever the card carries, because a person closing by hand
         picks either. This is asked only of a CLOSED card (`_summary`): a status of that name which
         the site files outside its Done category is open work, whatever it is called."""
-        wanted = self.not_delivered_resolution.lower()
-        got = str((fields.get("resolution") or {}).get("name") or "").strip().lower()
-        withdrawn = self.not_delivered_status.lower()
-        sits_in = str((fields.get("status") or {}).get("name") or "").strip().lower()
-        said = (wanted and got == wanted) or (withdrawn and sits_in == withdrawn)
+        wanted = {name.casefold() for name in self.not_delivered_resolutions}
+        got = str((fields.get("resolution") or {}).get("name") or "").strip().casefold()
+        withdrawn = {name.casefold() for name in self.not_delivered_statuses}
+        sits_in = str((fields.get("status") or {}).get("name") or "").strip().casefold()
+        said = (got and got in wanted) or (sits_in and sits_in in withdrawn)
         return "not_planned" if said else ""
 
     def update_body(self, ref: str, body: str) -> None:

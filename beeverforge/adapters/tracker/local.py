@@ -241,7 +241,7 @@ class LocalTracker:
                     for lab in conn.execute(
                             f"SELECT ref, label FROM labels WHERE project = ? AND ref IN ({marks}) "
                             "ORDER BY label", (self.project, *refs)):
-                        held[lab["ref"]].append(lab["label"].lower())
+                        held[lab["ref"]].append(lab["label"])   # as written (#934)
         except Exception:  # noqa: BLE001 — see `comments`: unreadable is not empty
             log.warning("could not read %s's work items", self.project, exc_info=True)
             return None

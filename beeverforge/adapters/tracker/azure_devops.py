@@ -689,7 +689,8 @@ class AzureBoardsTracker:
             ref=str(row.get("id") or fields.get("System.Id") or ""),
             state="closed" if closed else "open",
             type=fields.get("System.WorkItemType") or None,
-            labels=[t.lower() for t in split_tags(fields.get("System.Tags"))],
+            # as the tracker writes them — a consumer reads a project's own labels (#934)
+            labels=split_tags(fields.get("System.Tags")),
             parent=str(parent) if parent else None,
             column=fields.get("System.BoardColumn") or None,
             opened_at=fields.get("System.CreatedDate") or None,
