@@ -12,7 +12,8 @@ past the watermark, a page's declared cost ignored, Azure's keyset cursor readin
 again, a round or a project's activity that reads on past its time. Not available versus zero (rows 13-17): a part the forge does not keep read as
 an unreadable one, published as an empty complete history, an available part that does not say
 so, Azure Repos answering an empty release list, a GitHub page that failed read as empty. The
-rest: an unreadable page published as a readable list, the factory's lead line not read for the
+rest: an unreadable page published as a readable list, a failed round's partial rows or its
+forgotten completeness published beside the marker, the factory's lead line not read for the
 work item, a sink that does not take the models read for.
 """
 
@@ -111,6 +112,14 @@ MUTATIONS = [
      '                            self.repo, _redact(p.stderr or "")[-200:])\n'
      '            return [], ""\n',
      FORGES),
+
+    ("a round whose page failed publishes what it had read beside the marker", PUB,
+     "            items = []\n            for k in _PASS_KEYS:\n",
+     "            for k in _PASS_KEYS:\n"),
+
+    ("an unreadable round's header forgets how complete the history is", PUB,
+     "                **pass_header(state.data)}\n",
+     "                **({} if unreadable else pass_header(state.data))}\n"),
 
     # ── the marker, the work item, the capability ───────────────────────────────────────────────
     ("a page that could not be read is published as a readable list", PUB,

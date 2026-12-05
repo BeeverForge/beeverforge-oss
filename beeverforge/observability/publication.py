@@ -331,6 +331,10 @@ def _rows(read: PagedRead, items: list) -> list[PublishedRow]:
     return list(seen.values())
 
 
+#: What a pass keeps in the state between rounds — put back whole when a round could not read.
+_PASS_KEYS = ("since", "cursor", "newest", "complete", "complete_from")
+
+
 def pass_header(data: dict) -> dict:
     """Whether the history is complete, and from which moment while the backfill is under way."""
     if data.get("complete"):
@@ -382,11 +386,20 @@ def publish_round(project: str, model: str, *, read: PagedRead | None, sink: obj
         allowed = pages_allowed(read.budgeted, max_pages, cost=read.page_cost)
         if allowed <= 0:
             return RoundResult(project, said="no budget to spare for a page this round")
+        stood = {k: state.data[k] for k in _PASS_KEYS if k in state.data}
         items, pages, unreadable = read_pass(read, state.data, allowed, page_size,
                                              time_left=time_left)
-        if not unreadable:
-            meta = {**({"available": True} if missing == "not_available" else {}),
-                    **pass_header(state.data)}
+        if unreadable:
+            # NOTHING THIS ROUND READ IS PUBLISHED beside the marker: rows next to `readable:
+            # false` are a partial list a consumer cannot tell from the whole. The pass goes back
+            # to where the last landed round left it, and is read again next round.
+            items = []
+            for k in _PASS_KEYS:
+                state.data.pop(k, None)
+            state.data.update(stood)
+        # the header keeps saying how complete the history is, readable or not
+        meta = {**({"available": True} if missing == "not_available" else {}),
+                **pass_header(state.data)}
 
     pub = Publication(project=project, model=model, ts=now.isoformat(),
                       rows=state.changed(_rows(read, items)) if read else [],
