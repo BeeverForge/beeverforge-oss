@@ -85,6 +85,7 @@ from beeverforge.runtime.temporal.activities import (
     product_sweep,
     promote_staging,
     prove_box,
+    publish_work_histories,
     purge_expired_records,
     read_ci_checks,
     reap_previews,
@@ -145,6 +146,7 @@ from beeverforge.runtime.temporal.workflow import (
     ProductSayWorkflow,
     ProductSweepWorkflow,
     TechLeadWatchWorkflow,
+    WorkHistoryWorkflow,
 )
 
 log = logging.getLogger("beeverforge.worker")
@@ -231,6 +233,9 @@ WORKER_ACTIVITIES = [
     # #201 — the metrics store's expired rows, deleted from the file on the same rule: a schedule
     # fires it every six hours.
     purge_expired_records,
+    # #934 — each project's work-item history, published through the sink on the same rule: a
+    # schedule of its own fires it.
+    publish_work_histories,
     # …and a preview on demand: a person presses start on a card hours after the job moved on,
     # and an unregistered step fails at exactly that moment.
     preview_materialise, preview_plan, preview_up, preview_watch, preview_logs, preview_down,
@@ -470,6 +475,8 @@ async def main() -> None:
                    ProductSayWorkflow, ProductNeedsActionWorkflow,
                    ProductBaselineWorkflow, ProductAnswerWorkflow,
                    PreviewReapWorkflow, PreviewWorkflow, MetricsPurgeWorkflow,
+                   # each project's work-item history, through the sink (#934)
+                   WorkHistoryWorkflow,
                    KnowledgeRefreshWorkflow,
                    # an asked refresh of a product's knowledge, one flight per product (#1004)
                    ProductKnowledgeRefreshWorkflow,

@@ -101,6 +101,8 @@ from beeverforge.adapters.tracker.base import (
     BudgetAnswer,
     TicketComment,
     TicketSummary,
+    WorkItem,
+    WorkItemPage,
     list_state,
 )
 from beeverforge.adapters.tracker.base import column_keys as _column_keys
@@ -119,6 +121,11 @@ COMMENTS_API_VERSION = "7.1-preview.4"
 #: process field (and every custom one a client added) across the wire for three hundred cards.
 _LIST_FIELDS = ("System.Id,System.Title,System.Description,System.State,System.WorkItemType,"
                 "System.Tags,System.AssignedTo,System.ChangedDate")
+
+#: The fields one work item's HISTORY is built from (#934) — what a `WorkItem` carries, no text.
+_HISTORY_FIELDS = ("System.Id,System.WorkItemType,System.State,System.Tags,System.Parent,"
+                   "System.BoardColumn,System.CreatedDate,Microsoft.VSTS.Common.ClosedDate,"
+                   "System.ChangedDate")
 
 #: What `limit=0` costs at most, in work items. WIQL will happily return a whole project; this
 #: bounds one read, and reaching it is logged rather than silently trimmed.
@@ -601,6 +608,76 @@ class AzureBoardsTracker:
                         "ceiling of %d scanned cards — the answer is short because the read was "
                         "bounded, not because the board is", len(out), limit, wanted, ceiling)
         return out
+
+    #: Requests one history page costs (#934): the WIQL that lists the ids, and the batch read of
+    #: their fields. The history read spends the tracker's budget by it.
+    history_page_cost = 2
+
+    def work_items(self, *, updated_since: str = "", cursor: str = "",
+                   page_size: int = 50) -> WorkItemPage | None:
+        """One page of the project's work items, newest-changed first, in the fields a `WorkItem`
+        carries (`HistoryReadable`, #934) — WIQL for the ids, then one batched field read, the
+        shape `list_tickets` uses.
+
+        THE CURSOR IS AN OFFSET INTO THE WIQL ANSWER. WIQL has no continuation: the query is asked
+        again with `$top` reaching the end of the page wanted, and the page is the tail. The
+        column is `System.BoardColumn`, absent on an item that is on no board; open versus closed,
+        and done versus won't do, are the STATE'S CATEGORY (`_closed_reason`), never its name.
+        Within `scope_epic`, as `list_tickets` is (#235)."""
+        try:
+            start = max(0, int(cursor or 0))
+        except ValueError:
+            log.warning("a work-history cursor %r is not one this adapter wrote", cursor)
+            return None
+        size = max(1, min(int(page_size), _BATCH_LIMIT))
+        clauses = ["[System.TeamProject] = @project"]
+        params: dict[str, str | int] = {"$top": start + size}
+        if updated_since:
+            clauses.append(
+                f"[System.ChangedDate] >= '{str(updated_since).replace(chr(39), chr(39) * 2)}'")
+            params["timePrecision"] = "true"
+        try:
+            if self._scope_epic:
+                below = self._below()
+                if not below:
+                    return WorkItemPage()
+                clauses.append(within_epic(below))
+            query = ("SELECT [System.Id] FROM WorkItems WHERE " + " AND ".join(clauses)
+                     + " ORDER BY [System.ChangedDate] DESC")
+            found = self.ado.call("POST", "wit/wiql", body={"query": query}, params=params)
+            ids = [str(row.get("id")) for row in (found.get("workItems") or []) if row.get("id")]
+            chunk = ids[start:start + size]
+            rows = self.ado.values("wit/workitems", params={
+                "ids": ",".join(chunk), "fields": _HISTORY_FIELDS}) if chunk else []
+            by_id = {str(r.get("id")): r for r in rows}
+            items = [self._work_item(by_id[n]) for n in chunk if n in by_id]
+        except Exception as exc:  # noqa: BLE001 — an unread page is None, never []
+            log.warning("could not read the work items of %s (%s) — the caller is being told "
+                        "UNREADABLE, not empty", self.project, str(exc)[:200])
+            return None
+        more = len(ids) >= start + size
+        return WorkItemPage(items=items, cursor=str(start + size) if more else "")
+
+    def _work_item(self, row: dict) -> WorkItem:
+        fields = row.get("fields") or {}
+        type_name = str(fields.get("System.WorkItemType") or self.work_item_type)
+        state_name = str(fields.get("System.State") or "")
+        closed = self._is_closed(type_name, state_name)
+        reason = self._closed_reason(type_name, state_name) if closed else ""
+        parent = fields.get("System.Parent")
+        return WorkItem(
+            ref=str(row.get("id") or fields.get("System.Id") or ""),
+            state="closed" if closed else "open",
+            type=fields.get("System.WorkItemType") or None,
+            labels=[t.lower() for t in split_tags(fields.get("System.Tags"))],
+            parent=str(parent) if parent else None,
+            column=fields.get("System.BoardColumn") or None,
+            opened_at=fields.get("System.CreatedDate") or None,
+            closed_at=(fields.get("Microsoft.VSTS.Common.ClosedDate") or None) if closed else None,
+            closing_reason=({"not_planned": "wont_do", "completed": "done"}.get(reason)
+                            if closed else None),
+            updated_at=str(fields.get("System.ChangedDate") or ""),
+        )
 
     def _summaries(self, ids: list[str], *, wanted: str, limit: int) -> list[TicketSummary]:
         """The board rows for `ids`, in the QUERY's order, keeping only the wanted lifecycle state.

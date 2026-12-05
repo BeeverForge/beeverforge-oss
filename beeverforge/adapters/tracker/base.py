@@ -47,7 +47,7 @@ from __future__ import annotations
 
 from typing import Final, Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from beeverforge.contracts import JobState, Ticket
 
@@ -301,6 +301,102 @@ class TicketSummary(BaseModel):
     #: watermark and hands back as `updated_since`. Round-tripping the provider's OWN spelling is
     #: what keeps the incremental read honest across three vendors that agree on nothing else.
     updated_at: str = ""
+
+
+#: Why a closed work item was closed, in the port's own words (#934): delivered (`done`), or
+#: dropped — as not to be done (`wont_do`) or as the same work as another item (`duplicate`). A
+#: tracker that does not say has no word here: the item's reason is ABSENT, never a guess.
+ClosingReason = Literal["done", "wont_do", "duplicate"]
+
+
+class WorkItem(BaseModel):
+    """One work item as its HISTORY needs it — what a consumer charts a project's progress from:
+    how many items were opened and closed when, which type, labels and parent they carry, and
+    where on the board each one sits (#934).
+
+    EVERY FIELD A TRACKER CANNOT GIVE IS `None`, AND `None` IS ABSENT. A file board records no
+    type and not the moment a card was closed; Jira says no closing reason a deployment did not
+    declare the meaning of. Each of those is left out of what is published, never written as `""`
+    or `0`: a consumer that counted a `""` type as a type, or a `0` closing moment as 1970, would
+    chart something that never happened. The validator below folds a blank string to `None`, so an
+    adapter that hands one over cannot publish it as a value.
+
+    `labels` IS DIFFERENT, ON PURPOSE: `[]` is a tracker that keeps labels saying this item has
+    none, which is a fact; `None` is a tracker that keeps no labels at all.
+
+    NOT `TicketSummary`. That is the board's bulk view for triage — title, body, assignees — and
+    carries neither the type, the parent, the column nor when the item opened and closed; this
+    carries no text at all, because what it is for is counting and charting, and a body would be
+    the most expensive and least needed field to publish."""
+
+    #: The provider's own ref, canonical — the same spelling `TicketSummary.ref` uses.
+    ref: str
+    #: `"open"` | `"closed"`, the port's neutral vocabulary — every tracker can say this one.
+    state: Literal["open", "closed"] = "open"
+    #: The tracker's own name for the kind of item (`Bug`, `Story`, `User Story`).
+    type: str | None = None
+    labels: list[str] | None = None
+    #: The parent item's ref, qualified as C-18 spells it when it lives in another repository.
+    parent: str | None = None
+    #: The board column the item sits in, in the board's own name for it.
+    column: str | None = None
+    #: The provider's own timestamps, verbatim — three vendors spell them three ways, and the only
+    #: consumer reads them back as moments; parsing here would be a lossy step taken for nobody.
+    opened_at: str | None = None
+    #: Absent while the item is open — and absent too on a tracker that does not record it.
+    closed_at: str | None = None
+    closing_reason: ClosingReason | None = None
+    #: The provider's own last-modified stamp: the reader's watermark, handed back as
+    #: `updated_since` and never published — an update that changed nothing above (a comment) is
+    #: not a change in the item's history.
+    updated_at: str = ""
+
+    @field_validator("type", "parent", "column", "opened_at", "closed_at", "closing_reason",
+                     mode="before")
+    @classmethod
+    def _blank_is_absent(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    def published(self) -> dict:
+        """What a consumer is given: every field the tracker gave, and nothing it did not."""
+        return self.model_dump(exclude_none=True, exclude={"updated_at"})
+
+
+class WorkItemPage(BaseModel):
+    """One page of a tracker's work items, NEWEST-UPDATED FIRST, and where the next one starts.
+
+    `cursor` is the provider's own (`""` when this was the last page): a GraphQL `endCursor`, a
+    Jira `nextPageToken`, an offset into a WIQL answer. The caller never reads it, only hands it
+    back, so each tracker pages the way its API pages."""
+
+    items: list[WorkItem] = Field(default_factory=list)
+    cursor: str = ""
+
+
+@runtime_checkable
+class HistoryReadable(Protocol):
+    """A tracker that can read its work items' HISTORY a page at a time (#934).
+
+    A SEPARATE PROTOCOL, like `board.base.Rankable`: a tracker an add-on ships without it still
+    satisfies `TrackerAdapter`, and the history read says, for that project, that its items could
+    not be read — it never fails the deployment. The four shipped rows implement it.
+
+    A PAGE AT A TIME, because the caller spends the tracker's rate budget, which the running jobs
+    share: it reads a page only when the budget allows it and leaves the rest for its next round
+    (`observability/work_history.py`). A row may declare `history_page_cost` (requests per page,
+    1 when absent) so the budget is spent by what a page really costs."""
+
+    def work_items(self, *, updated_since: str = "", cursor: str = "",
+                   page_size: int = 50) -> WorkItemPage | None:
+        """One page of work items updated at or after `updated_since` (a stamp this provider
+        produced, `""` for all), newest-updated first, starting at `cursor` (`""` for the first).
+
+        `None` = COULD NOT READ. An empty page = read, and there are no items. The same rule as
+        every read on this port, and here it decides between publishing "could not be read" and
+        publishing a project with no history."""
+        ...
 
 
 @runtime_checkable

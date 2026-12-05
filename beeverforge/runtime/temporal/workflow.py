@@ -102,6 +102,7 @@ with workflow.unsafe.imports_passed_through():
         product_sweep,
         promote_staging,
         prove_box,
+        publish_work_histories,
         purge_expired_records,
         read_ci_checks,
         reap_previews,
@@ -969,6 +970,21 @@ class MetricsPurgeWorkflow:
     async def run(self) -> str:
         return await workflow.execute_activity(
             purge_expired_records,
+            start_to_close_timeout=timedelta(minutes=10),
+            retry_policy=_ONCE,
+        )
+
+
+@workflow.defn
+class WorkHistoryWorkflow:
+    """Each enabled project's work-item history, published through the metrics/event sink (#934).
+    Its own small workflow on its own schedule, like the purge: the read is not the poller's
+    pickup read and must never slow it, so it is not a step in `PollWorkflow`'s tick."""
+
+    @workflow.run
+    async def run(self) -> list[str]:
+        return await workflow.execute_activity(
+            publish_work_histories,
             start_to_close_timeout=timedelta(minutes=10),
             retry_policy=_ONCE,
         )
