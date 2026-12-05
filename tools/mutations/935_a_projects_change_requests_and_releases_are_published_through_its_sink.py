@@ -55,8 +55,8 @@ MUTATIONS = [
      '            budgeted=None, page_cost=getattr(forge, "delivery_page_cost", 1))\n'),
 
     ("a round reads past the pages it was allowed", PUB,
-     "    while done < pages:\n",
-     "    while True:\n"),
+     "    while done < pages and time_left():\n",
+     "    while time_left():\n"),
 
     ("GitHub reads change requests past the watermark", GITHUB,
      "            if updated_since and stamp < updated_since:\n"
@@ -85,8 +85,8 @@ MUTATIONS = [
 
     # ── not available versus zero ───────────────────────────────────────────────────────────────
     ("a part the forge does not keep is published as one that could not be read", DELIVERY,
-     '            missing="not_available"))\n',
-     '            missing="unreadable"))\n'),
+     '            missing="not_available", until=until))\n',
+     '            missing="unreadable", until=until))\n'),
 
     ("a part the forge does not keep is published as an empty, complete history", PUB,
      '        meta = {"available": False}\n',

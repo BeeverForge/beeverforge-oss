@@ -60,8 +60,8 @@ MUTATIONS = [
      "                    str(exc)[:160])\n        return most\n"),
 
     ("a round reads past the pages it was allowed", PUB,
-     "    while done < pages:\n",
-     "    while True:\n"),
+     "    while done < pages and time_left():\n",
+     "    while time_left():\n"),
 
     ("a backfill says it is complete from the newest item it read, not the oldest", PUB,
      '                data["complete_from"] = min([*stamps,',
