@@ -308,6 +308,38 @@ def test_a_page_is_spent_at_what_the_forge_declares_it_costs(state):
     assert forge.pages_read == 2, "five requests buy two pages at two requests a page"
 
 
+def test_a_round_stops_reading_when_its_time_is_up_and_resumes_next_round(state):
+    """One slow forge must not hold the scheduled pass past its timeout: a round is given a moment
+    to stop by, checks it before every page, and leaves the rest of the pass for the next round."""
+    clock = Clock()
+
+    class Slow(Forge):
+        def merged_change_requests(self, **kw):
+            clock.tick(minutes=2)                      # every page takes two minutes
+            return super().merged_change_requests(**kw)
+
+    forge, sink = Slow([_cr(n) for n in range(1, 30)]), Sink(models={delivery.CHANGE_REQUESTS})
+
+    _round(forge, sink, clock, state, until=T0 + timedelta(minutes=3))
+
+    assert forge.pages_read == 2, "a page is not started once the round's time is up"
+    assert [p.meta.get("complete") for p in sink.given] == [False]
+
+    _round(forge, sink, clock, state, until=clock() + timedelta(hours=1))
+
+    assert sorted({r.key for r in sink.rows(delivery.CHANGE_REQUESTS)}, key=int) == [
+        str(n) for n in range(1, 30)], "the next round picks the pass up where it stopped"
+
+
+def test_a_round_with_no_time_left_reads_nothing(state):
+    forge, sink = Forge([_cr(1)], [_rel(1)]), Sink()
+
+    said = _round(forge, sink, Clock(), state, until=T0)
+
+    assert forge.pages_read == 0 and sink.given == []
+    assert all("time" in r.said for r in said), said
+
+
 # ── could not be read, not available, none ───────────────────────────────────────────────────────
 
 
@@ -537,3 +569,26 @@ def test_the_scheduled_activity_publishes_every_enabled_projects_delivery(tmp_pa
         rows = store.publications("acme", model)
         assert [r["body"] for r in rows] == [{"readable": True, "available": False}], (said, rows)
     assert any("acme" in line and "change requests" in line for line in said), said
+
+
+def test_the_scheduled_pass_leaves_projects_for_the_next_round_once_its_time_is_spent(
+        tmp_path, monkeypatch):
+    """The activity has one timeout for every project; once the time it gives itself is spent it
+    starts no further project and says which it left, and the next tick starts with another one so
+    the same project is never always last."""
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import activities
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    for name in ("acme", "beta"):
+        ProjectRegistry().add(Project(name=name, repo_path=str(tmp_path / name), language="en",
+                                      tracker=ProviderRef(kind="local", repo=name, options={})))
+    monkeypatch.setattr(activities, "WORK_HISTORY_PASS_SECONDS", 0)
+
+    said = asyncio.run(activities.publish_work_histories())
+
+    assert len(said) == 2 and all("left for the next round" in line for line in said), said
