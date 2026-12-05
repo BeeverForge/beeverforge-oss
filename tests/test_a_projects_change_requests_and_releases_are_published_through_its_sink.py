@@ -296,6 +296,18 @@ def test_the_floor_the_vendor_keeps_for_the_jobs_is_never_spent(state):
     assert forge.pages_read == 2, "only what is above twice the floor is spent"
 
 
+def test_a_page_is_spent_at_what_the_forge_declares_it_costs(state):
+    class Dear(Forge):
+        delivery_page_cost = 2
+
+    forge = Dear([_cr(n) for n in range(1, 30)], budget=5)
+    forge.budget = lambda: Budget(remaining=5, limit=100, floor=0, vendor="fake")
+
+    _round(forge, Sink(models={delivery.CHANGE_REQUESTS}), Clock(), state)
+
+    assert forge.pages_read == 2, "five requests buy two pages at two requests a page"
+
+
 # ── could not be read, not available, none ───────────────────────────────────────────────────────
 
 

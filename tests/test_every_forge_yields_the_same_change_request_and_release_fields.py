@@ -200,6 +200,17 @@ def test_github_a_release_page_that_could_not_be_read_is_none_never_empty(github
     assert github(_Gh([], fails=True)).cut_releases() is None
 
 
+def test_github_declares_what_a_page_costs_in_graphql_points():
+    """GitHub charges a GraphQL request by the nodes it may return: `first` over 100, rounded up,
+    for each connection. Both reads ask one connection of at most 100 nodes with no connection
+    nested inside it, so a page costs ONE point — declared, and held to the queries."""
+    from beeverforge.adapters.forge import github
+
+    assert github.GitHubForge.delivery_page_cost == 1
+    for query in (github._MERGED_QUERY, github._RELEASES_QUERY):
+        assert query.count("first:") == 1, "a nested connection costs more than a point a page"
+
+
 def test_github_spends_the_budget_its_credential_reports(github, monkeypatch):
     from beeverforge.adapters.tracker import github_project
 
@@ -215,6 +226,10 @@ def test_github_spends_the_budget_its_credential_reports(github, monkeypatch):
 
 
 class _Ado:
+    """Azure Repos' completed pull requests, newest-closed first, `$top` a page, filtered by
+    `minTime`/`maxTime` on the closing moment (both inclusive) — and refusing `$skip`, which
+    would page by an offset that skips a pull request when one is removed mid-pass."""
+
     def __init__(self, rows: list[dict], *, fails: bool = False) -> None:
         self.rows, self.fails = rows, fails
         self.asked: list[tuple[str, dict]] = []
@@ -222,14 +237,19 @@ class _Ado:
     def call(self, method, path, *, body=None, params=None, **_kw):
         if self.fails:
             raise RuntimeError("azure answered 503")
-        self.asked.append((path, dict(params or {})))
-        skip, top = int(params.get("$skip") or 0), int(params["$top"])
-        return {"value": self.rows[skip:skip + top], "count": len(self.rows[skip:skip + top])}
+        params = dict(params or {})
+        self.asked.append((path, params))
+        assert "$skip" not in params, "an offset cursor skips a row removed mid-pass"
+        lo, hi = params.get("searchCriteria.minTime"), params.get("searchCriteria.maxTime")
+        rows = sorted((r for r in self.rows if (not lo or r["closedDate"] >= lo)
+                       and (not hi or r["closedDate"] <= hi)),
+                      key=lambda r: (r["closedDate"], r["pullRequestId"]), reverse=True)
+        return {"value": rows[:int(params["$top"])]}
 
 
-def _ado_pr(number, *, closed=MERGED, description=""):
-    return {"pullRequestId": number, "status": "completed", "closedDate": closed,
-            "description": description}
+def _ado_pr(number, *, closed=None, description=""):
+    return {"pullRequestId": number, "status": "completed",
+            "closedDate": closed or f"2026-03-01T00:00:{number:02d}Z", "description": description}
 
 
 def _azure(rows, **kw):
@@ -243,18 +263,18 @@ def _azure(rows, **kw):
 
 def test_azure_yields_each_completed_pull_request_a_page_at_a_time():
     forge, fake = _azure([_ado_pr(30, description="Automated by BeeverForge for #1234."),
-                          _ado_pr(29, closed="2026-03-01T00:00:00Z"),
-                          _ado_pr(28)])
+                          _ado_pr(29), _ado_pr(28)])
 
     page = forge.merged_change_requests(page_size=2)
 
     assert isinstance(forge, ChangeRequestsReadable)
     assert page.items == [
-        ChangeRequest(ref="30", merged_at=MERGED, work_item="1234", updated_at=MERGED),
-        ChangeRequest(ref="29", merged_at="2026-03-01T00:00:00Z",
-                      updated_at="2026-03-01T00:00:00Z"),
+        ChangeRequest(ref="30", merged_at="2026-03-01T00:00:30Z", work_item="1234",
+                      updated_at="2026-03-01T00:00:30Z"),
+        ChangeRequest(ref="29", merged_at="2026-03-01T00:00:29Z",
+                      updated_at="2026-03-01T00:00:29Z"),
     ]
-    assert page.cursor == "2"
+    assert page.cursor
     path, params = fake.asked[0]
     assert path == "git/repositories/web/pullrequests"
     assert params["searchCriteria.status"] == "completed"
@@ -263,6 +283,23 @@ def test_azure_yields_each_completed_pull_request_a_page_at_a_time():
     rest = forge.merged_change_requests(cursor=page.cursor, page_size=2)
 
     assert [c.ref for c in rest.items] == ["28"] and rest.cursor == ""
+
+
+def test_azure_pages_by_the_last_row_read_so_a_row_removed_mid_pass_skips_nothing():
+    forge, fake = _azure([_ado_pr(n) for n in (30, 29, 28, 27)])
+    first = forge.merged_change_requests(page_size=2)
+
+    del fake.rows[0]                                       # 30 leaves while the pass is paging
+    fake.rows.append(_ado_pr(31))                          # and 31 merges
+    rest = forge.merged_change_requests(cursor=first.cursor, page_size=2)
+
+    assert [c.ref for c in first.items + rest.items] == ["30", "29", "28", "27"]
+
+
+def test_azure_a_cursor_it_did_not_write_is_unreadable():
+    forge, _ = _azure([_ado_pr(1)])
+
+    assert forge.merged_change_requests(cursor="not-a-cursor") is None
 
 
 def test_azure_follows_the_watermark():
