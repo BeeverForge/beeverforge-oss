@@ -78,24 +78,34 @@ def _summary(row: dict, *, ref: str) -> TicketSummary:
     )
 
 
-#: One page of a repository's issues for the history read (#934): newest-updated first, with what
-#: a `WorkItem` carries. `projectItems(first: 20)` is the boards an issue is on — this row's board
-#: is picked out of them by owner and number; an issue on more than twenty boards is one this
-#: reader may not find its column for, and then it has none.
-_HISTORY_QUERY = (
-    "query($owner: String!, $name: String!, $first: Int!, $after: String, $since: DateTime) {"
-    " repository(owner: $owner, name: $name) {"
-    " issues(first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC},"
-    " filterBy: {since: $since}) {"
-    " pageInfo { hasNextPage endCursor }"
-    " nodes { number state stateReason createdAt closedAt updatedAt"
-    " issueType { name }"
-    " labels(first: 50) { nodes { name } }"
-    " parent { number repository { nameWithOwner } }"
-    " projectItems(first: 20) { nodes {"
-    " project { number owner { ... on Organization { login } ... on User { login } } }"
-    " fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } }"
-    " } } } } } }")
+# One page of a repository's issues for the history read (#934): newest-updated first, with what
+# a `WorkItem` carries. `projectItems(first: 20)` is the boards an issue is on — this row's board
+# is picked out of them by owner and number; an issue on more than twenty boards is one this
+# reader may not find its column for, and then it has none.
+def _history_query(*, boards: bool) -> str:
+    """The history page's query — with each issue's board items only when the row has a board to
+    find its column on: a token without the project scope fails a query that names them."""
+    items = (" projectItems(first: 20) { nodes {"
+             " project { number owner { ... on Organization { login } ... on User { login } } }"
+             " fieldValueByName(name: \"Status\") {"
+             " ... on ProjectV2ItemFieldSingleSelectValue { name } }"
+             " } }") if boards else ""
+    return ("query($owner: String!, $name: String!, $first: Int!, $after: String,"
+            " $since: DateTime) {"
+            " repository(owner: $owner, name: $name) {"
+            " issues(first: $first, after: $after, orderBy: {field: UPDATED_AT, direction: DESC},"
+            " filterBy: {since: $since}) {"
+            " pageInfo { hasNextPage endCursor }"
+            " nodes { number state stateReason createdAt closedAt updatedAt"
+            " issueType { name }"
+            " labels(first: 50) { nodes { name } }"
+            " parent { number repository { nameWithOwner } }"
+            + items + " } } } }")
+
+
+#: What GitHub answers a query that names a field the token's scopes do not reach.
+_SCOPE_REFUSED = ("INSUFFICIENT_SCOPES", "read:project")
+
 
 #: The most issues one history page asks for; `history_page_cost` is priced at it.
 HISTORY_PAGE_MAX = 50
@@ -492,9 +502,38 @@ class GitHubIssuesTracker(TrackerAdapter):
 
         THE CLOSING REASON IS GITHUB'S OWN WORD, folded: `COMPLETED` is done, `NOT_PLANNED` won't
         do, `DUPLICATE` a duplicate. A closed issue GitHub gives no reason for has none here."""
+        boards = self.board is not None
+        answer = self._history_answer(boards=boards, updated_since=updated_since, cursor=cursor,
+                                      page_size=page_size)
+        read_boards = boards
+        if answer == "scope":
+            # THE TOKEN CANNOT READ THE BOARD: the history is read without it, every column
+            # absent, rather than the whole page reading as unreadable on every round
+            log.warning("the credential of %s cannot read its Projects board (no project scope) — "
+                        "reading the work-item history without columns", self.repo)
+            read_boards = False
+            answer = self._history_answer(boards=False, updated_since=updated_since,
+                                          cursor=cursor, page_size=page_size)
+        if not isinstance(answer, dict):
+            return None
+        issues = (((answer or {}).get("data") or {}).get("repository") or {}).get("issues")
+        if not isinstance(issues, dict) or not isinstance(issues.get("nodes"), list):
+            log.warning("GitHub answered no issue list for %s (%s) — UNREADABLE, not empty",
+                        self.repo, str((answer or {}).get("errors") or "")[:200])
+            return None
+        info = issues.get("pageInfo") or {}
+        more = bool(info.get("hasNextPage")) and bool(info.get("endCursor"))
+        items = [self._history_item(n, boards=read_boards) for n in issues["nodes"]
+                 if n.get("number")]
+        return WorkItemPage(items=items, cursor=str(info.get("endCursor")) if more else "")
+
+    def _history_answer(self, *, boards: bool, updated_since: str, cursor: str,
+                        page_size: int) -> dict | str | None:
+        """One history query's parsed answer; `"scope"` when the token's scopes refused the
+        board items it named; `None` when it could not be read."""
         owner, _, name = self.repo.partition("/")
-        args = ["api", "graphql", "-f", f"query={_HISTORY_QUERY}", "-f", f"owner={owner}",
-                "-f", f"name={name}",
+        args = ["api", "graphql", "-f", f"query={_history_query(boards=boards)}",
+                "-f", f"owner={owner}", "-f", f"name={name}",
                 "-F", f"first={max(1, min(int(page_size), HISTORY_PAGE_MAX))}"]
         if cursor:
             args += ["-f", f"after={cursor}"]
@@ -505,6 +544,9 @@ class GitHubIssuesTracker(TrackerAdapter):
         except Exception as exc:  # noqa: BLE001 — an unread page is None, never []
             log.warning("could not read the work items of %s (%s)", self.repo, str(exc)[:200])
             return None
+        said = f"{p.stdout or ''}{p.stderr or ''}"
+        if boards and any(word in said for word in _SCOPE_REFUSED):
+            return "scope"
         if p.returncode != 0:
             log.warning("could not read the work items of %s (%s) — the caller is being told "
                         "UNREADABLE, not empty", self.repo, (p.stderr or "")[-200:])
@@ -514,24 +556,16 @@ class GitHubIssuesTracker(TrackerAdapter):
         except ValueError:
             log.warning("gh answered unparseable JSON reading the work items of %s", self.repo)
             return None
-        issues = (((answer or {}).get("data") or {}).get("repository") or {}).get("issues")
-        if not isinstance(issues, dict) or not isinstance(issues.get("nodes"), list):
-            log.warning("GitHub answered no issue list for %s (%s) — UNREADABLE, not empty",
-                        self.repo, str((answer or {}).get("errors") or "")[:200])
-            return None
-        info = issues.get("pageInfo") or {}
-        more = bool(info.get("hasNextPage")) and bool(info.get("endCursor"))
-        items = [self._history_item(n) for n in issues["nodes"] if n.get("number")]
-        return WorkItemPage(items=items, cursor=str(info.get("endCursor")) if more else "")
+        return answer if isinstance(answer, dict) else None
 
-    def _history_item(self, node: dict) -> WorkItem:
+    def _history_item(self, node: dict, *, boards: bool = True) -> WorkItem:
         from beeverforge.contracts.refs import qualify_ref
 
         closed = str(node.get("state") or "").upper() == "CLOSED"
         parent = node.get("parent") or {}
         parent_repo = str(((parent.get("repository") or {}).get("nameWithOwner")) or "")
         column = None
-        if self.board is not None:
+        if boards and self.board is not None:
             for item in ((node.get("projectItems") or {}).get("nodes") or []):
                 project = item.get("project") or {}
                 login = str(((project.get("owner") or {}).get("login")) or "")

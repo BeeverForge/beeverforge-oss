@@ -10,12 +10,15 @@ republished, a publication the sink refused remembered as landed. The paging bou
 budget ignored, the jobs' cushion spent, a budget that could not be read spent blind, a round that
 reads past its allowance, a backfill that says the wrong moment it is complete from. Absent versus
 zero (rows 10-13): a missing field published as `null`, a blank one published as `""`, Jira never
-saying done, Azure's page cost understated. The review of the first head (rows 14-19): Azure and the
-file board paged by offset again, GitHub's page cost and page bound, Jira's query rebuilt per page,
-one failing project ending the round. The rest: an unreadable
-page published as a readable history, a sink that declined it given it anyway, a sink without the
-capability read for, the SQLite store's marker never written, the schedule never reconciled and its
-workflow never registered.
+saying done, Azure's page cost understated. The first review (rows 14-18): Azure and the file
+board paged by offset again, GitHub's page cost and page bound, one failing project ending the
+round. The second review (rows 19-29): projects run one at a time, a round limit again, a
+timed-out read running beside the next round, Jira's duplicate and its case, Jira's sliding
+window, a failed round publishing part of itself, a header that forgets the backfill, the first
+read of an item winning, GitHub's project scope and board items. The rest (rows 30-35): an
+unreadable page published as a readable history, a sink that declined it given it anyway, a sink
+without the capability read for, the SQLite store's marker never written, the schedule never
+reconciled and its workflow never registered.
 """
 
 TEST = "tests/test_a_projects_work_item_history_is_published_through_its_sink.py"
@@ -76,8 +79,8 @@ MUTATIONS = [
 
     ("Jira never says done, so its delivered-per-week reads zero",
      "beeverforge/adapters/tracker/jira.py",
-     '                             else "done") if closed else None),\n',
-     "                             else None) if closed else None),\n",
+     '            return "duplicate"\n        return "done"\n',
+     '            return "duplicate"\n        return None\n',
      ADAPTERS),
 
     ("Azure Boards says a page costs one request, not two",
@@ -111,20 +114,71 @@ MUTATIONS = [
      '                "-F", f"first={max(1, min(int(page_size), 100))}"]\n',
      ADAPTERS),
 
-    ("Jira rebuilds its query on every page of a pass", "beeverforge/adapters/tracker/jira.py",
-     "        jql, token = _history_cursor(cursor)\n",
-     "        jql, token = \"\", _history_cursor(cursor)[1]\n",
-     ADAPTERS),
+    # RETIRED 2026-12-06: "Jira rebuilds its query on every page of a pass". Since the window is
+    # an absolute moment (row "Jira's window slides…" below), a query rebuilt from the same
+    # watermark is the same query, so carrying it in the cursor guards nothing a test can see.
 
     ("one project that fails ends the round of every project after it",
      "beeverforge/runtime/temporal/workflow.py",
-     "            except ActivityError as exc:\n                cause = getattr(exc, \"cause\", None) or exc\n",
-     "            except ZeroDivisionError as exc:\n                cause = getattr(exc, \"cause\", None) or exc\n"),
+     "                except ActivityError as exc:\n                    cause = getattr(exc, \"cause\", None) or exc\n",
+     "                except ZeroDivisionError as exc:\n                    cause = getattr(exc, \"cause\", None) or exc\n"),
+
+    # ── the second review: concurrent rounds, Jira's reasons and window, all-or-nothing rounds ──
+    ("the round's projects run one at a time", "beeverforge/runtime/temporal/workflow.py",
+     "        gate = asyncio.Semaphore(WORK_HISTORY_AT_ONCE)\n",
+     "        gate = asyncio.Semaphore(1)\n"),
+
+    ("the round has a limit of its own again", "beeverforge/runtime/temporal/schedule.py",
+     "            # NO ROUND LIMIT, on purpose: one activity per project, each under its own limit and\n",
+     "            execution_timeout=timedelta(minutes=12),\n"),
+
+    ("a round that times out leaves its read running beside the next", HIST,
+     "            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)\n",
+     "            pass\n"),
+
+    ("Jira never says duplicate", "beeverforge/adapters/tracker/jira.py",
+     "        if resolution and resolution.casefold() == self.duplicate_resolution.casefold():\n",
+     "        if False:\n",
+     ADAPTERS),
+
+    ("Jira's Duplicate is matched with its case", "beeverforge/adapters/tracker/jira.py",
+     "        if resolution and resolution.casefold() == self.duplicate_resolution.casefold():\n",
+     "        if resolution and resolution == self.duplicate_resolution:\n",
+     ADAPTERS),
+
+    ("Jira's window slides with the clock, page after page", "beeverforge/adapters/tracker/jira.py",
+     "            since = _history_since(updated_since)\n",
+     "            since = _jql_since(updated_since)\n",
+     ADAPTERS),
+
+    ("a round that failed a page publishes what it read before", HIST,
+     "            data.clear()\n            data.update(before)\n            return [], read, True\n",
+     "            return items, read, True\n"),
+
+    ("an unreadable round's header forgets the backfill", HIST,
+     "                      meta=_header(state))\n",
+     "                      meta={} if unreadable else _header(state))\n"),
+
+    ("the first read of an item in a round wins over its newest", HIST,
+     "    for item in items:\n        body = item.published()\n",
+     "    for item in items:\n        if item.ref in seen:\n            continue\n        body = item.published()\n"),
+
+    ("a token without the project scope makes every GitHub page unreadable",
+     "beeverforge/adapters/tracker/github.py",
+     '        if answer == "scope":\n',
+     "        if False:\n",
+     ADAPTERS),
+
+    ("GitHub asks for board items with no board to find them on",
+     "beeverforge/adapters/tracker/github.py",
+     "        boards = self.board is not None\n",
+     "        boards = True\n",
+     ADAPTERS),
 
     # ── the marker, the capability, the store, the schedule ─────────────────────────────────────
     ("a page that could not be read is published as a readable history", HIST,
-     "        if not isinstance(page, WorkItemPage):\n            return items, read, True\n",
-     "        if not isinstance(page, WorkItemPage):\n            return items, read, False\n"),
+     "            return [], read, True\n",
+     "            return [], read, False\n"),
 
     ("a sink that declined the model is given it anyway", PUB,
      "        return sink.takes(model) is True  # type: ignore[union-attr]\n",

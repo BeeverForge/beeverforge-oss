@@ -32,6 +32,8 @@ nothing, so a second trigger cannot spend the budget twice.
 
 from __future__ import annotations
 
+import copy
+import fcntl
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -126,6 +128,11 @@ def _read(tracker: object, state: PublishedState, pages: int,
     whether a page could not be read)` and moves the state's pass on by what was read — the caller
     saves it only once the publication landed."""
     data = state.data
+    # A ROUND IS ALL OR NOTHING: the pass as it stood before this round, put back if a page
+    # fails, so a round that could not finish publishes none of what it read and the next round
+    # reads it again from the same place, rather than publishing the head of a read beside a
+    # header that says the project could not be read.
+    before = copy.deepcopy(data)
     items: list[WorkItem] = []
     read = 0
     while read < pages:
@@ -138,7 +145,9 @@ def _read(tracker: object, state: PublishedState, pages: int,
             page = None
         read += 1
         if not isinstance(page, WorkItemPage):
-            return items, read, True
+            data.clear()
+            data.update(before)
+            return [], read, True
         items += page.items
         stamps = [i.updated_at for i in page.items if i.updated_at]
         if stamps:
@@ -161,12 +170,11 @@ def _read(tracker: object, state: PublishedState, pages: int,
 
 
 def _rows(items: list[WorkItem]) -> list[PublishedRow]:
-    """One row per item, the newest read of it winning — a pass can meet an item twice when it
-    changed between two of its pages."""
+    """One row per item, its LAST read in the round winning — the most recent thing this round
+    learned of it. A round can meet an item twice when its tracker's cursor is positional and the
+    item changed between two pages; the earlier read is the older state of it."""
     seen: dict[str, PublishedRow] = {}
     for item in items:
-        if item.ref in seen:
-            continue
         body = item.published()
         seen[item.ref] = PublishedRow(key=item.ref, hash=publication.content_hash(body), body=body)
     return list(seen.values())
@@ -179,15 +187,43 @@ def _header(state: PublishedState) -> dict:
     return {"complete": False, **({"complete_from": since} if since else {})}
 
 
+def lock_path(state_path: Path) -> Path:
+    """The file a round holds while it reads and writes one project's state."""
+    return Path(state_path).with_name(Path(state_path).name + ".lock")
+
+
 def publish_round(project: str, *, tracker: object, sink: object, state_path: Path,
                   clock: Callable[[], datetime], page_size: int = PAGE_SIZE,
                   max_pages: int = MAX_PAGES, every_seconds: int = 0) -> RoundResult:
     """One round of `project`'s history: read what the budget allows, publish what changed.
 
     NEVER RAISES for a tracker or a sink: a row that raises is a page that was not read, a sink
-    that raises is a publication that did not land, and both are offered again next round."""
+    that raises is a publication that did not land, and both are offered again next round.
+
+    ONE ROUND OF A PROJECT AT A TIME, held by a lock file beside its state. An activity the engine
+    timed out leaves its read running in a thread nothing can cancel; the next round must not read
+    the same pages and write the same state beside it, so it finds the lock held and reads nothing
+    this time."""
     if not publication.takes(sink, MODEL):
         return RoundResult(project, said="the sink does not take work history")
+    lock = lock_path(state_path)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return RoundResult(project, said="a previous read of this project is still running")
+        try:
+            return _round(project, tracker=tracker, sink=sink, state_path=state_path,
+                          clock=clock, page_size=page_size, max_pages=max_pages,
+                          every_seconds=every_seconds)
+        finally:
+            fcntl.flock(held, fcntl.LOCK_UN)
+
+
+def _round(project: str, *, tracker: object, sink: object, state_path: Path,
+           clock: Callable[[], datetime], page_size: int, max_pages: int,
+           every_seconds: int) -> RoundResult:
     state = PublishedState(state_path)
     now = _now(clock)
     if _too_soon(state, now, every_seconds):
@@ -206,7 +242,8 @@ def publish_round(project: str, *, tracker: object, sink: object, state_path: Pa
 
     pub = Publication(project=project, model=MODEL, ts=now.isoformat(),
                       rows=state.changed(_rows(items)), unreadable=unreadable,
-                      meta={} if unreadable else _header(state))
+                      # what the history knew of its backfill stands while it cannot be read
+                      meta=_header(state))
     something = bool(pub.rows) or state.header_changed(pub)
     if something and not publication.publish(sink, pub, state):
         # NOT SAVED: the pages this round read are read again next round, and offered again

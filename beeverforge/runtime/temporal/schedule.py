@@ -754,8 +754,10 @@ def _work_history_schedule(every_minutes: int) -> Schedule:
             "WorkHistoryWorkflow",
             id=WORK_HISTORY_SCHEDULE_ID,
             task_queue=TASK_QUEUE,
-            # one 10m activity, no retry — the next tick is the retry, from where this one stopped
-            execution_timeout=timedelta(minutes=12),
+            # NO ROUND LIMIT, on purpose: one activity per project, each under its own limit and
+            # heartbeat (`WorkHistoryWorkflow`), so the round ends when its slowest project has.
+            # A round limit fixed here would take the later projects' rounds from them whenever
+            # a few early trackers are slow. The schedule skips a tick that would overlap it.
         ),
         spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(minutes=every_minutes))]),
         policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),

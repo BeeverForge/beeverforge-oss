@@ -122,6 +122,10 @@ def _jira(project, **kw):
         # resolution most sites do not have.
         #   not_delivered_resolution: "Won't Do"
         not_delivered_resolution=options.get("not_delivered_resolution", ""),
+        # THE SITE'S OWN NAME for its Duplicate resolution, for the work-item history (#934);
+        # unset is Jira's own `Duplicate`, matched without case.
+        #   duplicate_resolution: "Duplicado"
+        duplicate_resolution=options.get("duplicate_resolution", ""),
         # …or its STATUS for the same thing, where the site says it with a column of its own — the
         # only way a team-managed project has. Beside the resolution and not inside `status_map`:
         # that map is keyed by the states a job can be in, and this is a word of the close.

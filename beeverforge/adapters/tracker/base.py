@@ -315,10 +315,10 @@ class WorkItem(BaseModel):
     where on the board each one sits (#934).
 
     EVERY FIELD A TRACKER CANNOT GIVE IS `None`, AND `None` IS ABSENT. A file board records no
-    type and not the moment a card was closed; Jira says no closing reason a deployment did not
-    declare the meaning of. Each of those is left out of what is published, never written as `""`
-    or `0`: a consumer that counted a `""` type as a type, or a `0` closing moment as 1970, would
-    chart something that never happened. The validator below folds a blank string to `None`, so an
+    type and not the moment a card was closed, and a closed card whose reason its tracker does not
+    say has none. Each of those is left out of what is published, never written as `""` or `0`:
+    a consumer that counted a `""` type as a type, or a `0` closing moment as 1970, would chart
+    something that never happened. The validator below folds a blank string to `None`, so an
     adapter that hands one over cannot publish it as a value.
 
     `labels` IS DIFFERENT, ON PURPOSE: `[]` is a tracker that keeps labels saying this item has

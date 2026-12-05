@@ -976,35 +976,52 @@ class MetricsPurgeWorkflow:
         )
 
 
+#: How many projects' history reads run at once (#934): enough that a few slow trackers do not
+#: hold the rest back, few enough that a round is not a burst on the worker's threads.
+WORK_HISTORY_AT_ONCE = 4
+#: One project's read, at most — a round of pages within the budget, each a request or two.
+WORK_HISTORY_PROJECT_LIMIT = timedelta(minutes=4)
+#: How long a project's read may go without saying it is alive (it heartbeats every 20 s).
+WORK_HISTORY_HEARTBEAT_SECONDS = 60
+
+
 @workflow.defn
 class WorkHistoryWorkflow:
     """Each enabled project's work-item history, published through the metrics/event sink (#934).
     Its own small workflow on its own schedule, like the purge: the read is not the poller's
     pickup read and must never slow it, so it is not a step in `PollWorkflow`'s tick.
 
-    ONE ACTIVITY PER PROJECT, each with its own limit and heartbeat: a tracker that hangs or fails
-    costs its own project's round, said in the answer, and the projects after it still run."""
+    ONE ACTIVITY PER PROJECT, a few at a time, each under its own limit and heartbeat — and NO
+    LIMIT ON THE ROUND. A round limit cannot be right for every registry: run one after another
+    under twelve minutes, three trackers that each used their four took the round of every
+    project after them, on every tick. Here a project that hangs costs its own activity's limit
+    and nothing else; the round ends when its last project has, and the schedule skips a tick
+    that would overlap it. `heartbeat_seconds` is the activity's heartbeat limit; the schedule
+    starts the round with none, and the default holds."""
 
     @workflow.run
-    async def run(self) -> list[str]:
+    async def run(self, heartbeat_seconds: int = WORK_HISTORY_HEARTBEAT_SECONDS) -> list[str]:
         names = await workflow.execute_activity(
             work_history_projects,
             start_to_close_timeout=timedelta(minutes=1),
             retry_policy=_ONCE,
         )
-        said: list[str] = []
-        for name in names:
-            try:
-                said.append(await workflow.execute_activity(
-                    publish_work_history, name,
-                    start_to_close_timeout=timedelta(minutes=4),
-                    heartbeat_timeout=timedelta(minutes=1),
-                    retry_policy=_ONCE,
-                ))
-            except ActivityError as exc:
-                cause = getattr(exc, "cause", None) or exc
-                said.append(f"{name}: not published — {cause}")
-        return said
+        gate = asyncio.Semaphore(WORK_HISTORY_AT_ONCE)
+
+        async def _one(name: str) -> str:
+            async with gate:
+                try:
+                    return await workflow.execute_activity(
+                        publish_work_history, name,
+                        start_to_close_timeout=WORK_HISTORY_PROJECT_LIMIT,
+                        heartbeat_timeout=timedelta(seconds=max(1, heartbeat_seconds)),
+                        retry_policy=_ONCE,
+                    )
+                except ActivityError as exc:
+                    cause = getattr(exc, "cause", None) or exc
+                    return f"{name}: not published — {cause}"
+
+        return list(await asyncio.gather(*(_one(name) for name in names)))
 
 
 @workflow.defn
