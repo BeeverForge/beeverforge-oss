@@ -343,6 +343,37 @@ def test_a_round_with_no_time_left_reads_nothing(state):
 # ── could not be read, not available, none ───────────────────────────────────────────────────────
 
 
+def test_a_page_failing_mid_round_publishes_nothing_that_round_read(state):
+    """Rows beside `readable: false` would be a partial list a consumer cannot tell from the whole:
+    a round whose later page fails publishes the marker alone, keeps the pass where the last
+    landed round left it, and the header still says from which moment the history is complete."""
+    forge = Forge([_cr(n) for n in range(1, 30)], budget=2)   # six pages of 5
+    sink, clock = Sink(models={delivery.CHANGE_REQUESTS}), Clock()
+    _round(forge, sink, clock, state)                          # pages 1-2 land
+    landed = sink.given[-1].meta["complete_from"]
+
+    class FailsOnSecondPage(Forge):
+        def merged_change_requests(self, **kw):
+            self.calls = getattr(self, "calls", 0) + 1
+            self.unreadable = self.calls == 2
+            return super().merged_change_requests(**kw)
+
+    failing = FailsOnSecondPage(list(forge.crs.values()), budget=2)
+    clock.tick()
+    _round(failing, sink, clock, state)
+
+    marker = sink.given[-1]
+    assert marker.unreadable is True and marker.rows == []
+    assert marker.header() == {"readable": False, "available": True, "complete": False,
+                               "complete_from": landed}
+
+    clock.tick()
+    forge.budget_left = 10
+    _round(forge, sink, clock, state)
+    assert sorted({r.key for r in sink.rows(delivery.CHANGE_REQUESTS)}, key=int) == [
+        str(n) for n in range(1, 30)], "the next round reads again what the failed one had read"
+
+
 def test_an_unreadable_project_publishes_the_marker_never_an_empty_list(state):
     forge, sink, clock = Forge([_cr(1)]), Sink(), Clock()
     _round(forge, sink, clock, state)
