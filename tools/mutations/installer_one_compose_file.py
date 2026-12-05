@@ -65,8 +65,8 @@ MUTATIONS = [
     # hardest failure to diagnose. `temporal-ui` is the cheapest subject: it is pulled, not built.
     ("the engine's UI is profiled away — a profile hiding a component rather than deferring a build",
      COMPOSE,
-     "  temporal-ui:\n    image: temporalio/ui:2.31.2",
-     "  temporal-ui:\n    profiles: [\"build\"]\n    image: temporalio/ui:2.31.2"),
+     "  temporal-ui:\n    image: temporalio/ui:2.59.0",
+     "  temporal-ui:\n    profiles: [\"build\"]\n    image: temporalio/ui:2.59.0"),
 
     # ── the refusal that is a total outage rather than a slow install ───────────────────────────
     ("the worker depends on a profiled service again — `docker compose up -d` refuses the project",
