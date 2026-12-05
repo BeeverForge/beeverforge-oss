@@ -4,8 +4,9 @@ GitHub (with its Projects board), Jira, Azure Boards and the file board each ans
 `work_items(updated_since=, cursor=, page_size=)` with `WorkItem`s, newest-updated first: the
 reference, the type, the labels, the parent, the board column, when it was opened, when it was
 closed and why. A field a tracker cannot give is ABSENT (`None`), never zero and never an empty
-string — the file board records no closing moment and no type, Jira says no closing reason a
-deployment did not declare. `None` for the page is "could not read"; an empty page is "no items".
+string — the file board records no closing moment and no type. Jira's closing reason is
+`duplicate` for its Duplicate resolution (or the one a deployment declares), `wont_do` for the
+declared not-delivered resolution or status, and `done` for any other issue in its Done category. `None` for the page is "could not read"; an empty page is "no items".
 
 Each adapter is driven through its real code, against a fake at the one place it touches its
 vendor: `gh` for GitHub, `_call` for Jira, the REST client for Azure Boards, a real `board.db` in
@@ -148,6 +149,32 @@ def test_github_declares_what_a_page_costs_in_graphql_points(github):
     assert tracker.history_page_cost >= 2
 
 
+def test_github_without_a_board_asks_for_no_board_items(monkeypatch):
+    from beeverforge.adapters.tracker.github import GitHubIssuesTracker
+
+    tracker = GitHubIssuesTracker("acme/web", token="t")
+    fake = _Gh([_gh_page([_gh_node(5)])])
+    monkeypatch.setattr(tracker, "_gh", fake)
+
+    assert tracker.work_items().items[0].ref == "5"
+    assert "projectItems" not in fake.var(0, "query")
+
+
+def test_github_a_token_that_cannot_read_the_board_reads_the_history_without_columns(github):
+    """A token without the project scope fails a query that names `projectItems`; the history is
+    read again without them, and every column is absent — never the whole page unreadable."""
+    refused = {"data": None, "errors": [{"type": "INSUFFICIENT_SCOPES", "message":
+               "Your token has not been granted the required scopes to execute this query. The "
+               "'projectItems' field requires one of the following scopes: ['read:project']"}]}
+    fake = _Gh([refused, _gh_page([_gh_node(5, status="Doing")])])
+    tracker = github(fake)
+
+    page = tracker.work_items()
+
+    assert page is not None and page.items[0].column is None
+    assert "projectItems" in fake.var(0, "query") and "projectItems" not in fake.var(1, "query")
+
+
 def test_github_without_a_board_has_no_column(monkeypatch):
     from beeverforge.adapters.tracker.github import GitHubIssuesTracker
 
@@ -255,26 +282,48 @@ def test_jira_follows_the_cursor_and_the_watermark(jira):
     assert page.cursor == ""
 
 
-def test_jira_sends_one_pass_the_same_jql_on_every_page(jira, monkeypatch):
-    """A relative window (`-90m`) drifts as the clock moves, and a `nextPageToken` belongs to the
-    query that produced it: the query of a pass is fixed on its first page and carried with the
-    cursor, so the token is never sent beside another query."""
-    from beeverforge.adapters.tracker import jira as module
-
-    windows = iter(["-90m", "-150m"])
-    monkeypatch.setattr(module, "_jql_since", lambda _stamp: next(windows))
+def test_jira_sends_one_pass_the_same_absolute_window_on_every_page(jira):
+    """The window is written as an absolute moment, computed once from the watermark at the
+    pass's first page and carried with the cursor: every page of the pass means the same issues,
+    whenever it is read. It starts a day before the watermark, because JQL reads a bare moment in
+    the API user's own time zone, which nothing here can see — a day covers every zone, and what
+    it reads twice the hash guard publishes once."""
     fake = _Jira([{"issues": [_jira_issue("DAR-9")], "nextPageToken": "tok-2", "isLast": False},
                   {"issues": [_jira_issue("DAR-8")], "isLast": True}])
     tracker = jira(fake)
 
-    first = tracker.work_items(updated_since="2026-02-01T00:00:00.000+0000", page_size=1)
-    last = tracker.work_items(updated_since="2026-02-01T00:00:00.000+0000", cursor=first.cursor,
+    first = tracker.work_items(updated_since="2026-02-01T10:30:00.000+0100", page_size=1)
+    last = tracker.work_items(updated_since="2026-02-01T10:30:00.000+0100", cursor=first.cursor,
                               page_size=1)
 
     sent = [payload for _m, path, payload in fake.calls if path == "search/jql"]
-    assert sent[0]["jql"] == sent[1]["jql"] and '"-90m"' in sent[0]["jql"]
+    assert 'updated >= "2026-01-31 09:30"' in sent[0]["jql"], sent[0]["jql"]
+    assert sent[0]["jql"] == sent[1]["jql"]
     assert sent[1]["nextPageToken"] == "tok-2"
     assert [i.ref for i in last.items] == ["DAR-8"] and last.cursor == ""
+
+
+@pytest.mark.parametrize(("resolution", "status", "declared", "reason"), [
+    ("Duplicate", "Concluído", {}, "duplicate"),
+    ("DUPLICATE", "Concluído", {}, "duplicate"),
+    ("Duplicado", "Concluído", {"duplicate_resolution": "duplicado"}, "duplicate"),
+    ("Won't Do", "Concluído", {}, "wont_do"),
+    (None, "Cancelado", {"not_delivered_status": "Cancelado"}, "wont_do"),
+    ("Done", "Concluído", {}, "done"),
+    ("Cannot Reproduce", "Concluído", {}, "done"),
+])
+def test_jira_says_why_a_closed_issue_closed(monkeypatch, resolution, status, declared, reason):
+    from beeverforge.adapters.tracker.jira import JiraTracker
+
+    tracker = JiraTracker(site="https://x.atlassian.net", project_key="DAR", email="e@x",
+                          token="t", not_delivered_resolution="Won't Do", **declared)
+    issue = _jira_issue("DAR-4", status=status, category="done", resolution=resolution,
+                        resolved="2026-02-01T12:00:00.000+0000")
+    monkeypatch.setattr(tracker, "_call", _Jira([{"issues": [issue], "isLast": True}]))
+
+    (item,) = tracker.work_items().items
+
+    assert item.closing_reason == reason
 
 
 def test_jira_a_page_that_could_not_be_read_is_none_never_empty(jira):
