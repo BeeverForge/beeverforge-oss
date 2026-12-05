@@ -268,7 +268,8 @@ def test_jira_yields_each_field_and_its_status_is_the_column(jira):
     assert third.state == "closed" and third.closing_reason == "done"
     assert third.type is None and third.labels == []
     payload = fake.calls[0][2]
-    assert payload["maxResults"] == 3 and "ORDER BY updated DESC" in payload["jql"]
+    # newest first, ties by the issue key: a stable order a token can resume
+    assert payload["maxResults"] == 3 and payload["jql"].endswith("ORDER BY updated DESC, key DESC")
     assert "nextPageToken" not in payload
 
 
@@ -311,12 +312,20 @@ def test_jira_sends_one_pass_the_same_absolute_window_on_every_page(jira):
     (None, "Cancelado", {"not_delivered_status": "Cancelado"}, "wont_do"),
     ("Done", "Concluído", {}, "done"),
     ("Cannot Reproduce", "Concluído", {}, "done"),
+    # several not-delivered names, as a list or as the JSON list a registry option holds
+    ("Obsolete", "Concluído", {"not_delivered_resolution": ["Won't Do", "Obsolete"]}, "wont_do"),
+    ("obsolete", "Concluído", {"not_delivered_resolution": '["Won\'t Do", "Obsolete"]'},
+     "wont_do"),
+    ("Cannot Reproduce", "Concluído",
+     {"not_delivered_resolution": ["Won't Do", "Cannot Reproduce"]}, "wont_do"),
+    (None, "Descartado", {"not_delivered_status": '["Cancelado", "Descartado"]'}, "wont_do"),
 ])
 def test_jira_says_why_a_closed_issue_closed(monkeypatch, resolution, status, declared, reason):
     from beeverforge.adapters.tracker.jira import JiraTracker
 
+    declared = {"not_delivered_resolution": "Won't Do", **declared}
     tracker = JiraTracker(site="https://x.atlassian.net", project_key="DAR", email="e@x",
-                          token="t", not_delivered_resolution="Won't Do", **declared)
+                          token="t", **declared)
     issue = _jira_issue("DAR-4", status=status, category="done", resolution=resolution,
                         resolved="2026-02-01T12:00:00.000+0000")
     monkeypatch.setattr(tracker, "_call", _Jira([{"issues": [issue], "isLast": True}]))
@@ -324,6 +333,18 @@ def test_jira_says_why_a_closed_issue_closed(monkeypatch, resolution, status, de
     (item,) = tracker.work_items().items
 
     assert item.closing_reason == reason
+
+
+def test_jira_a_list_of_not_delivered_names_still_closes_with_the_first():
+    """Several names are read as not delivered; a withdrawn close still writes one — the first."""
+    from beeverforge.adapters.tracker.jira import JiraTracker
+
+    tracker = JiraTracker(site="https://x.atlassian.net", project_key="DAR", email="e@x",
+                          token="t", not_delivered_resolution='["Não será feito", "Obsoleto"]',
+                          not_delivered_status=["Cancelado", "Descartado"])
+
+    assert tracker.not_delivered_resolution == "Não será feito"
+    assert tracker.not_delivered_status == "Cancelado"
 
 
 def test_jira_a_page_that_could_not_be_read_is_none_never_empty(jira):
@@ -413,7 +434,7 @@ def test_azure_yields_each_field_from_its_batch_read_a_page_at_a_time():
     assert isinstance(tracker, HistoryReadable)
     assert page.cursor
     first, second = page.items
-    assert first == WorkItem(ref="30", state="open", type="Bug", labels=["web", "urgent"],
+    assert first == WorkItem(ref="30", state="open", type="Bug", labels=["Web", "Urgent"],
                              parent="7", column="Doing", opened_at=CREATED,
                              updated_at="2026-03-01T00:00:00Z")
     assert (second.state, second.closing_reason, second.closed_at) == ("closed", "wont_do", CLOSED)
@@ -532,7 +553,7 @@ def test_the_file_board_yields_each_field_it_keeps_and_no_field_it_does_not(boar
     assert isinstance(board, HistoryReadable)
     by = {i.ref: i for i in page.items}
     assert set(by) == {"1", "2", "3"}
-    assert by["2"].parent == "1" and by["2"].column == "TO-DO" and by["2"].labels == ["web"]
+    assert by["2"].parent == "1" and by["2"].column == "TO-DO" and by["2"].labels == ["Web"]
     assert by["3"].state == "closed" and by["3"].closing_reason == "wont_do"
     # the file board records neither a type nor the moment a card was closed
     assert by["3"].type is None and by["3"].closed_at is None
