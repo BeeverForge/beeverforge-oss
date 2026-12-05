@@ -51,8 +51,8 @@ MUTATIONS = [
      "    return most\n"),
 
     ("the forge's budget is never asked", DELIVERY,
-     "            budgeted=forge)\n",
-     "            budgeted=None)\n"),
+     '            budgeted=forge, page_cost=getattr(forge, "delivery_page_cost", 1))\n',
+     '            budgeted=None, page_cost=getattr(forge, "delivery_page_cost", 1))\n'),
 
     ("a round reads past the pages it was allowed", PUB,
      "    while done < pages:\n",
