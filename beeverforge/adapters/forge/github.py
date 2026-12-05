@@ -16,11 +16,16 @@ from collections.abc import Callable
 
 from beeverforge.adapters.forge.base import (
     BranchProtection,
+    ChangeRequest,
+    ChangeRequestPage,
     CommentsNotListed,
     ForgeAdapter,
+    Release,
+    ReleasePage,
     Reran,
     ReviewComment,
     ReviewEvent,
+    closed_work_item,
     error_anchored_excerpt,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
@@ -211,6 +216,26 @@ def _classic_gates(protection: dict) -> list[dict]:
 def _named_once(rows: list[dict]) -> list[dict]:
     seen: set[str] = set()
     return [r for r in rows if not (r["name"] in seen or seen.add(r["name"]))]
+
+
+#: One page of a repository's merged pull requests (#935): newest-updated first, with what a
+#: `ChangeRequest` is built from. The body is read only to find the work item it closes.
+_MERGED_QUERY = (
+    "query($owner: String!, $name: String!, $first: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) {"
+    " pullRequests(states: MERGED, first: $first, after: $after,"
+    " orderBy: {field: UPDATED_AT, direction: DESC}) {"
+    " pageInfo { hasNextPage endCursor }"
+    " nodes { number mergedAt updatedAt body } } } }")
+
+#: One page of a repository's releases (#935), newest-created first — the only order GitHub
+#: offers besides the name.
+_RELEASES_QUERY = (
+    "query($owner: String!, $name: String!, $first: Int!, $after: String) {"
+    " repository(owner: $owner, name: $name) {"
+    " releases(first: $first, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {"
+    " pageInfo { hasNextPage endCursor }"
+    " nodes { tagName isDraft publishedAt createdAt } } } }")
 
 
 class GitHubForge(ForgeAdapter):
@@ -972,6 +997,95 @@ class GitHubForge(ForgeAdapter):
         return [str(r["tag_name"]) for r in rows
                 if isinstance(r, dict) and r.get("tag_name")
                 and r.get("draft") is not True and r.get("prerelease") is not True]
+
+    # ---- what the project delivered (#935) ------------------------------------------------------
+
+    def budget(self):
+        """The rate limit of the credential this forge holds — the tracker port's `Budget`, read
+        the way the GitHub tracker row reads its own (`github_rate`); `BudgetUnreadable`
+        propagates. The delivery read spends only what this can spare (`publication.
+        pages_allowed`)."""
+        from beeverforge.adapters.tracker import github_project
+
+        return github_project.github_rate(self.token)
+
+    def _graphql_page(self, query: str, connection: str, *, cursor: str, page_size: int,
+                      what: str) -> tuple[list[dict], str] | None:
+        """One GraphQL page of `repository.<connection>`: its nodes and the next cursor (`""` on
+        the last page), or None when it could not be read — never an empty list for a failure."""
+        import json as _json
+
+        owner, _, name = self.repo.partition("/")
+        args = ["api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}",
+                "-f", f"name={name}", "-F", f"first={max(1, min(int(page_size), 100))}"]
+        if cursor:
+            args += ["-f", f"after={cursor}"]
+        p = self._gh_read(args, f"read the {what} of {self.repo}")
+        if p is None or p.returncode != 0:
+            if p is not None:
+                log.warning("could not read the %s of %s (%s) — UNREADABLE, not empty", what,
+                            self.repo, _redact(p.stderr or "")[-200:])
+            return None
+        try:
+            answer = _json.loads(p.stdout or "{}")
+        except ValueError:
+            return None
+        found = (((answer or {}).get("data") or {}).get("repository") or {}).get(connection)
+        if not isinstance(found, dict) or not isinstance(found.get("nodes"), list):
+            log.warning("GitHub answered no %s for %s (%s) — UNREADABLE, not empty", what,
+                        self.repo, str((answer or {}).get("errors") or "")[:200])
+            return None
+        info = found.get("pageInfo") or {}
+        more = bool(info.get("hasNextPage")) and bool(info.get("endCursor"))
+        return ([n for n in found["nodes"] if isinstance(n, dict)],
+                str(info.get("endCursor")) if more else "")
+
+    def merged_change_requests(self, *, updated_since: str = "", cursor: str = "",
+                               page_size: int = 50) -> ChangeRequestPage | None:
+        """One page of this repository's MERGED pull requests, newest-updated first
+        (`ChangeRequestsReadable`, #935): ONE GRAPHQL REQUEST, never the search API, whose quota
+        is narrower and shared with every job. `pullRequests` takes no `since`, so the page is cut
+        at the first one updated before `updated_since` and the pass ends there — everything after
+        it in this order is older still. The work item is read off the description
+        (`base.closed_work_item`); the description itself is never kept."""
+        read = self._graphql_page(_MERGED_QUERY, "pullRequests", cursor=cursor,
+                                  page_size=page_size, what="merged pull requests")
+        if read is None:
+            return None
+        nodes, after = read
+        items: list[ChangeRequest] = []
+        for node in nodes:
+            stamp = str(node.get("updatedAt") or "")
+            if updated_since and stamp < updated_since:
+                return ChangeRequestPage(items=items, cursor="")
+            if node.get("number") and node.get("mergedAt"):
+                items.append(ChangeRequest(ref=str(node["number"]), merged_at=str(node["mergedAt"]),
+                                           work_item=closed_work_item(str(node.get("body") or "")),
+                                           updated_at=stamp))
+        return ChangeRequestPage(items=items, cursor=after)
+
+    def cut_releases(self, *, updated_since: str = "", cursor: str = "",
+                     page_size: int = 50) -> ReleasePage | None:
+        """One page of this repository's releases, newest-created first (`ReleasesReadable`,
+        #935). A DRAFT WAS NEVER CUT and is left out; a pre-release was, and its version says so.
+        The version is the tag without a leading `v` before a digit (`v1.2.0` → `1.2.0`); the
+        moment it was cut is `publishedAt`. Releases are ordered by creation, so the pass's
+        watermark is the creation stamp."""
+        read = self._graphql_page(_RELEASES_QUERY, "releases", cursor=cursor,
+                                  page_size=page_size, what="releases")
+        if read is None:
+            return None
+        nodes, after = read
+        items: list[Release] = []
+        for node in nodes:
+            stamp = str(node.get("createdAt") or "")
+            if updated_since and stamp < updated_since:
+                return ReleasePage(items=items, cursor="")
+            tag = str(node.get("tagName") or "")
+            if tag and node.get("isDraft") is not True and node.get("publishedAt"):
+                items.append(Release(ref=tag, cut_at=str(node["publishedAt"]),
+                                     version=re.sub(r"^[vV](?=\d)", "", tag), updated_at=stamp))
+        return ReleasePage(items=items, cursor=after)
 
     def _repo_of_pr(self, pr: str) -> str:
         """The repository a pull request lives in: the one its URL names, else the configured one

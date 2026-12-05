@@ -9,11 +9,12 @@ deploy with its own secrets (ADR-0001 D-12). Merge rights are governed by the fl
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Literal, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 log = logging.getLogger("beeverforge.forge")
 
@@ -1068,3 +1069,127 @@ def published_releases_of(forge: object, url: str) -> list[str] | None:
     if not isinstance(said, list) or not all(isinstance(t, str) for t in said):
         return None
     return said
+
+
+# ---- what a project delivered: its merged change requests and its releases (#935) --------------
+#
+# Read a page at a time by `observability/delivery.py` and published through the sink, so a
+# consumer relates a project's delivery to its work without paging through the forge itself. TWO
+# OPTIONAL CAPABILITIES, for `RepositoryCreatingForge`'s reason: a forge that keeps no change
+# requests or no releases (the local forge keeps neither; Azure Repos keeps no release object)
+# does not offer the read, and the publication says that part is NOT AVAILABLE — which is not
+# "none" and is not "could not be read".
+
+
+class ChangeRequest(BaseModel):
+    """One merged change request, as a consumer relates it to the work: which one, when it merged,
+    and the work item it closed when its text names one. NO TEXT: no title, no description, no
+    review — what this is for is counting and relating, never reading.
+
+    `work_item` IS ABSENT, NEVER `""`, when the change request names none: a consumer that grouped
+    by an empty reference would chart a work item that does not exist."""
+
+    #: The forge's own number for it, canonical (`#40` → `40`).
+    ref: str
+    #: When it merged, the provider's own stamp, verbatim.
+    merged_at: str
+    #: The work item it closed, in the tracker's own spelling (`12`, `PROJ-12`, `acme/api#4`).
+    work_item: str | None = None
+    #: The provider's own stamp the reader pages by: handed back as `updated_since`, never
+    #: published — an update that changed nothing above (a comment) is not a change in delivery.
+    updated_at: str = ""
+
+    @field_validator("work_item", mode="before")
+    @classmethod
+    def _blank_is_absent(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
+
+    def published(self) -> dict:
+        """What a consumer is given: every field the forge gave, and nothing it did not."""
+        return self.model_dump(exclude_none=True, exclude={"updated_at"})
+
+
+class Release(BaseModel):
+    """One release that was CUT — published, not a draft: its reference (the tag), the moment it
+    was cut, and its version."""
+
+    ref: str
+    cut_at: str
+    version: str
+    #: See `ChangeRequest.updated_at`.
+    updated_at: str = ""
+
+    def published(self) -> dict:
+        return self.model_dump(exclude_none=True, exclude={"updated_at"})
+
+
+class ChangeRequestPage(BaseModel):
+    """One page of merged change requests, newest first, and where the next one starts — the
+    provider's own cursor (`""` on the last page), which the caller only hands back."""
+
+    items: list[ChangeRequest] = Field(default_factory=list)
+    cursor: str = ""
+
+
+class ReleasePage(BaseModel):
+    """One page of cut releases, newest first; see `ChangeRequestPage`."""
+
+    items: list[Release] = Field(default_factory=list)
+    cursor: str = ""
+
+
+@runtime_checkable
+class ChangeRequestsReadable(Protocol):
+    """A forge that can read its merged change requests a page at a time.
+
+    A PAGE AT A TIME because the caller spends the forge's rate budget, which the running jobs
+    share: a row that reports one has `budget()` (the tracker port's three answers). `None` = COULD
+    NOT READ; an empty page = read, and there are none."""
+
+    def merged_change_requests(self, *, updated_since: str = "", cursor: str = "",
+                               page_size: int = 50) -> ChangeRequestPage | None:
+        """Merged change requests updated at or after `updated_since` (a stamp this provider
+        produced, `""` for all), newest-updated first, from `cursor` (`""` for the first page)."""
+        ...
+
+
+@runtime_checkable
+class ReleasesReadable(Protocol):
+    """A forge that can read its cut releases a page at a time; see `ChangeRequestsReadable`."""
+
+    def cut_releases(self, *, updated_since: str = "", cursor: str = "",
+                     page_size: int = 50) -> ReleasePage | None:
+        """Releases created at or after `updated_since`, newest first, from `cursor`."""
+        ...
+
+
+#: The factory's own lead line in a change request it opened (`orchestrator/machine.py::
+#: card_reference`): `for #12.` where the forge owns the card, `for card PROJ-12 on …` where it does
+#: not — and `for card owner/web 3` for a qualified ref, whose `#` the lead writes as a space.
+_A_LEAD = re.compile(r"Automated by BeeverForge for (?:#(\d+)\b|card ([^\s#]+?)(?: (\d+))?"
+                     r"(?=[\s.,;]|$))")
+#: A closing keyword and the item it names, as the forges read one: `Closes #12`, `fixes:
+#: owner/repo#12`, `resolves GH-12`.
+_A_CLOSING = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+"
+                        r"(?:([\w.-]+/[\w.-]+)?#|GH-)(\d+)\b", re.IGNORECASE)
+#: The commit trailer the factory writes where the forge does not own the card (`Card: PROJ-12`).
+_A_TRAILER = re.compile(r"^Card:\s*(\S+)\s*$", re.MULTILINE)
+
+
+def closed_work_item(text: str) -> str | None:
+    """The work item a change request's description says it closes, or `None` when it names none.
+
+    TRACKER-NEUTRAL: the reference is returned in the tracker's own spelling, whichever names it —
+    the factory's lead line first (it names the card on every pairing), then a closing keyword a
+    person wrote, then a `Card:` trailer. A bare mention (`see #12`) closes nothing."""
+    text = text or ""
+    lead = _A_LEAD.search(text)
+    if lead:
+        if lead.group(1):
+            return lead.group(1)
+        return f"{lead.group(2)}#{lead.group(3)}" if lead.group(3) else lead.group(2)
+    closing = _A_CLOSING.search(text)
+    if closing:
+        return f"{closing.group(1)}#{closing.group(2)}" if closing.group(1) else closing.group(2)
+    trailer = _A_TRAILER.search(text)
+    return trailer.group(1) if trailer else None

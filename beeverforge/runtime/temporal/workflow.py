@@ -977,9 +977,10 @@ class MetricsPurgeWorkflow:
 
 @workflow.defn
 class WorkHistoryWorkflow:
-    """Each enabled project's work-item history, published through the metrics/event sink (#934).
-    Its own small workflow on its own schedule, like the purge: the read is not the poller's
-    pickup read and must never slow it, so it is not a step in `PollWorkflow`'s tick."""
+    """Each enabled project's work-item history (#934), and its merged change requests and
+    releases (#935), published through the metrics/event sink. Its own small workflow on its own
+    schedule, like the purge: the read is not the poller's pickup read and must never slow it, so
+    it is not a step in `PollWorkflow`'s tick."""
 
     @workflow.run
     async def run(self) -> list[str]:

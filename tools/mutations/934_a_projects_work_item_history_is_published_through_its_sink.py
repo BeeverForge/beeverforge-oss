@@ -38,28 +38,30 @@ MUTATIONS = [
      '        return self.model_dump(exclude_none=True, exclude={"updated_at"})\n',
      "        return self.model_dump(exclude_none=True)\n"),
 
-    ("a publication the sink did not take is remembered as published", HIST,
-     "    if something and not publication.publish(sink, pub, state):\n",
-     "    if something and not (publication.publish(sink, pub, state) or True):\n"),
+    # re-pinned (#935): the paged round moved into `publication.publish_round`
+    ("a publication the sink did not take is remembered as published", PUB,
+     "    if something and not publish(sink, pub, state):\n",
+     "    if something and not (publish(sink, pub, state) or True):\n"),
 
     # ── the paging bound ────────────────────────────────────────────────────────────────────────
-    ("the round reads its own bound whatever the budget says", HIST,
+    # re-pinned (#935): the budget and the pass moved into `publication.py`
+    ("the round reads its own bound whatever the budget says", PUB,
      "    return max(0, min(most, spare // cost))\n",
      "    return most\n"),
 
-    ("the cushion above the vendor's floor is spent", HIST,
+    ("the cushion above the vendor's floor is spent", PUB,
      "    spare = answer.remaining - 2 * max(0, answer.floor)\n",
      "    spare = answer.remaining\n"),
 
-    ("a budget that could not be read is spent blind", HIST,
+    ("a budget that could not be read is spent blind", PUB,
      "                    str(exc)[:160])\n        return 0\n",
      "                    str(exc)[:160])\n        return most\n"),
 
-    ("a round reads past the pages it was allowed", HIST,
-     "    while read < pages:\n",
+    ("a round reads past the pages it was allowed", PUB,
+     "    while done < pages:\n",
      "    while True:\n"),
 
-    ("a backfill says it is complete from the newest item it read, not the oldest", HIST,
+    ("a backfill says it is complete from the newest item it read, not the oldest", PUB,
      '                data["complete_from"] = min([*stamps,',
      '                data["complete_from"] = max([*stamps,'),
 
@@ -87,16 +89,16 @@ MUTATIONS = [
      ADAPTERS),
 
     # ── the marker, the capability, the store, the schedule ─────────────────────────────────────
-    ("a page that could not be read is published as a readable history", HIST,
-     "        if not isinstance(page, WorkItemPage):\n            return items, read, True\n",
-     "        if not isinstance(page, WorkItemPage):\n            return items, read, False\n"),
+    ("a page that could not be read is published as a readable history", PUB,
+     "        if not isinstance(page, read.page_type):\n            return items, done, True\n",
+     "        if not isinstance(page, read.page_type):\n            return items, done, False\n"),
 
     ("a sink that declined the model is given it anyway", PUB,
      "        return sink.takes(model) is True  # type: ignore[union-attr]\n",
      "        return True\n"),
 
-    ("the tracker is read for a sink that does not take the history", HIST,
-     "    if not publication.takes(sink, MODEL):\n",
+    ("the tracker is read for a sink that does not take the history", PUB,
+     "    if not takes(sink, model):\n",
      "    if False:\n"),
 
     ("the SQLite store never writes the header that carries the marker", STORE,

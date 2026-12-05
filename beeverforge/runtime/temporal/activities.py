@@ -2467,26 +2467,29 @@ async def purge_expired_records() -> str:
 
 @activity.defn
 async def publish_work_histories() -> list[str]:
-    """Each enabled project's work-item history, read within its tracker's budget and published
-    through the deployment's sink — only what changed (#934, `observability/work_history.py`).
+    """Each enabled project's work-item history (#934, `observability/work_history.py`), read
+    within its tracker's budget, and its merged change requests and releases (#935,
+    `observability/delivery.py`), read within its forge's — each published through the
+    deployment's sink, only what changed.
 
     ITS OWN READ: the poller's `scan_todo` is not touched, and this runs on a schedule of its own.
-    A sink that does not take work history costs every tracker nothing — the question is asked
-    before anything is read. One project's failure is its own log line; the others still run.
-    One line per project in the answer, so the schedule's history says what each round did."""
+    A sink that takes none of these models costs every tracker and forge nothing — the question is
+    asked before anything is read, and again per model, so a sink that takes one part is given
+    that part alone. One project's failure is its own log line; the others still run. One line per
+    project in the answer, so the schedule's history says what each round did."""
     from datetime import UTC, datetime
 
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import tracker_token_for
     from beeverforge.factory import bot_token_provider_for
-    from beeverforge.observability import publication, work_history
+    from beeverforge.observability import delivery, publication, work_history
     from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
     from beeverforge.paths import project_memory_dir
 
     sink = deployment_metrics_sink()
-    if not publication.takes(sink, work_history.MODEL):
-        said = (f"the {metrics_sink_kind()} sink does not take work history — nothing is read "
-                "and nothing is published")
+    if not any(publication.takes(sink, m) for m in (work_history.MODEL, *delivery.MODELS)):
+        said = (f"the {metrics_sink_kind()} sink takes neither work history nor delivery — "
+                "nothing is read and nothing is published")
         activity.logger.info("BEEVERFORGE_WORK_HISTORY %s", said)
         return [said]
     try:
@@ -2495,18 +2498,29 @@ async def publish_work_histories() -> list[str]:
         activity.logger.warning("BEEVERFORGE_WORK_HISTORY could not read the registry (%s)", exc)
         return [f"could not read the registry: {str(exc)[:160]}"]
 
+    def clock() -> datetime:
+        return datetime.now(UTC)
+
     def _one(project) -> str:
         tok = tracker_token_for(project)
         provider = None if tok else bot_token_provider_for(project, "tracker")
         tracker = build_tracker(project, token=tok, token_provider=provider)
         done = work_history.publish_round(
             project.name, tracker=tracker, sink=sink,
-            state_path=project_memory_dir(project) / "work-history.json",
-            clock=lambda: datetime.now(UTC),
+            state_path=project_memory_dir(project) / "work-history.json", clock=clock,
             # the schedule is the cadence; this only stops a second trigger inside the same
             # period from spending the budget twice
             every_seconds=WORK_HISTORY_MIN_SECONDS)
-        return f"{project.name}: {done.said} ({done.pages} page(s) read)"
+        parts = [f"work history: {done.said} ({done.pages} page(s) read)"]
+        try:
+            for model, part in zip(delivery.MODELS, delivery.publish_round(
+                    project.name, forge=_forge_for(project), sink=sink,
+                    state_dir=project_memory_dir(project) / "delivery", clock=clock,
+                    every_seconds=WORK_HISTORY_MIN_SECONDS), strict=True):
+                parts.append(f"{model.replace('_', ' ')}: {part.said} ({part.pages} page(s) read)")
+        except Exception as exc:  # noqa: BLE001 — a forge that cannot be built is its own line
+            parts.append(f"delivery not published — {type(exc).__name__}: {str(exc)[:160]}")
+        return f"{project.name}: " + "; ".join(parts)
 
     out: list[str] = []
     for project in projects:
