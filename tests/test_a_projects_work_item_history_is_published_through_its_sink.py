@@ -738,6 +738,7 @@ def test_many_slow_projects_cost_no_other_project_its_round():
     """Thirteen projects whose trackers never answer, then one that does. Run one after another
     under one round limit, the last never ran; run a few at a time, each under its own limit and
     with no limit on the round, it is published."""
+    import time
     import uuid
 
     from temporalio import activity
@@ -746,8 +747,6 @@ def test_many_slow_projects_cost_no_other_project_its_round():
     from temporalio.worker import Worker
 
     from beeverforge.runtime.temporal.workflow import WorkHistoryWorkflow
-
-    import time
 
     names = [f"slow-{n}" for n in range(13)] + ["quick"]
     started: list[float] = []
