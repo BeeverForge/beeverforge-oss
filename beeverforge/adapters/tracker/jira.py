@@ -234,6 +234,30 @@ def _jql_since(stamp: str) -> str:
     return f"-{int(elapsed // 60) + 1}m"
 
 
+def _history_since(stamp: str) -> str:
+    """A watermark Jira produced (`2026-08-05T15:07:22.794+0100`) as an ABSOLUTE JQL moment, a day
+    before it: `"2026-08-04 14:07"` (#934).
+
+    ABSOLUTE, because the history's pass fixes its query once and reads it page after page, over
+    rounds — a relative `-90m` would slide under it. A DAY EARLY, because JQL reads a bare moment
+    in the API user's own time zone, which nothing here can see (`_jql_since` measured it): no zone
+    is a day away from UTC, so the window always starts at or before the watermark, and what it
+    reads twice the history's hash guard publishes once. A stamp that does not parse falls back
+    to `_jql_since`'s relative form, which is right for the one page it is evaluated on."""
+    from datetime import UTC, datetime, timedelta
+
+    text = (stamp or "").strip()
+    if not text:
+        return ""
+    for shape in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            moment = datetime.strptime(text.replace("Z", "+0000"), shape)
+        except ValueError:
+            continue
+        return (moment.astimezone(UTC) - timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
+    return _jql_since(text)
+
+
 def _history_cursor_of(jql: str, token: str) -> str:
     """A history cursor: the pass's JQL and Jira's token for its next page, as one opaque string
     (`JiraTracker.work_items` says why the query travels with the token)."""
@@ -340,6 +364,7 @@ class JiraTracker:
     def __init__(self, *, site: str, project_key: str, email: str, token: str | None = None,
                  status_map: dict[str, str] | None = None, issue_type: str = "Task",
                  not_delivered_resolution: str = "", not_delivered_status: str = "",
+                 duplicate_resolution: str = "",
                  intake_status: str = "", language: str | None = None,
                  scope_jql: str = "", scope_labels: list[str] | str | None = None,
                  scope_component: str = "", refused: str = "") -> None:
@@ -363,6 +388,10 @@ class JiraTracker:
         #: of its own rather than with a field (a team-managed project has no screen to carry a
         #: resolution). `""` for the same reason: `Cancelled` is a name most sites do not have.
         self.not_delivered_status = str(not_delivered_status or "").strip()
+        #: THIS SITE's name for the resolution that means "the same work as another issue" — what
+        #: the work-item history publishes as `duplicate` (#934). Unset is Jira's own `Duplicate`,
+        #: the name its default resolution scheme ships with; matched without case either way.
+        self.duplicate_resolution = str(duplicate_resolution or "").strip() or "Duplicate"
         #: THIS SITE's name for the status a new issue of `issue_type` is created in — its
         #: workflow's initial status, which Jira publishes only to an administrator of the workflow
         #: (#543). `""` = not declared, and the board reads it off the workflow where it can.
@@ -978,17 +1007,19 @@ class JiraTracker:
         """One `search/jql` page of the project's issues, newest-updated first, in the fields a
         `WorkItem` carries (`HistoryReadable`, #934).
 
-        THE CURSOR CARRIES ITS QUERY. A `nextPageToken` belongs to the JQL that produced it, and
-        the watermark reaches JQL as a RELATIVE window (`_jql_since`, `-90m`) that drifts as the
-        clock moves — rebuilt on every page, one pass would send its token beside a query it was
-        not issued for. So the query is fixed on a pass's first page and travels inside the cursor
-        with the token (`_history_cursor`); every later page sends that query back, unchanged.
+        THE CURSOR CARRIES ITS QUERY, AND THE QUERY AN ABSOLUTE WINDOW. A `nextPageToken`
+        belongs to the JQL that produced it, so the query is fixed on a pass's first page and
+        travels inside the cursor with the token (`_history_cursor`). The window in it is an
+        absolute moment (`_history_since`), never `list_tickets`' relative `-90m`: a relative
+        window means a different set of issues on every page it is evaluated for, and a pass
+        spread over rounds would lose its oldest issues while its watermark moved past them.
 
         THE COLUMN IS THE STATUS: a Jira board's columns are the site's workflow statuses, the
-        same fact `status_map` is written in. THE CLOSING REASON: `wont_do` for the resolution or
-        status this deployment declared as not delivered (`_closed_reason`), and `done` for every
-        other issue in Jira's own Done category — the reading `triage.Ticket.delivered` gives a
-        closed card with no word against it, so a delivered issue counts as delivered here too.
+        same fact `status_map` is written in. THE CLOSING REASON, of an issue in Jira's own Done
+        category: `wont_do` for the resolution or status this deployment declared as not
+        delivered (`_closed_reason`); `duplicate` for the Duplicate resolution
+        (`duplicate_resolution`, Jira's own `Duplicate` when unset); and `done` for every other —
+        the reading `triage.Ticket.delivered` gives a closed card with no word against it.
         Open versus closed is `statusCategory`, as everywhere here. Within `scope_jql`, as
         `list_tickets` is (#752); an empty first page of a project that cannot be seen is
         unreadable, never empty (`_project_exists`)."""
@@ -997,7 +1028,7 @@ class JiraTracker:
             # within this project's slice of a shared Jira project, as `list_tickets` reads (#752)
             where = within_scope(f'project = "{self.project_key}"', self.scope_jql)
             clauses = [where]
-            since = _jql_since(updated_since)
+            since = _history_since(updated_since)
             if since:
                 clauses.append(f'updated >= "{since}"')
             jql = " AND ".join(clauses) + " ORDER BY updated DESC"
@@ -1033,10 +1064,18 @@ class JiraTracker:
             column=status.get("name") or None,
             opened_at=fields.get("created") or None,
             closed_at=(fields.get("resolutiondate") or None) if closed else None,
-            closing_reason=(("wont_do" if self._closed_reason(fields) == "not_planned"
-                             else "done") if closed else None),
+            closing_reason=self._history_reason(fields) if closed else None,
             updated_at=str(fields.get("updated") or ""),
         )
+
+    def _history_reason(self, fields: dict) -> str:
+        """Why a closed issue closed, in the port's words — see `work_items`."""
+        if self._closed_reason(fields) == "not_planned":
+            return "wont_do"
+        resolution = str(((fields.get("resolution") or {}).get("name")) or "").strip()
+        if resolution and resolution.casefold() == self.duplicate_resolution.casefold():
+            return "duplicate"
+        return "done"
 
     def _project_exists(self) -> bool:
         """Whether this deployment's `project_key` names a real, visible Jira project.

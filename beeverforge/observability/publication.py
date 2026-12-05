@@ -30,6 +30,7 @@ capability a sink declares is one it can decline, which is the house rule `Forge
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import logging
@@ -322,12 +323,13 @@ def read_pass(read: PagedRead, data: dict, pages: int, page_size: int, *,
 
 
 def _rows(read: PagedRead, items: list) -> list[PublishedRow]:
-    """One row per key, the newest read of it winning — a pass can meet a row twice when it
-    changed between two of its pages."""
+    """One row per key, its LAST read in the round winning — the most recent thing this round
+    learned of it. A round can meet a row twice when its vendor's cursor is positional and the row
+    changed between two pages; the earlier read is the older state of it."""
     seen: dict[str, PublishedRow] = {}
     for item in items:
         row = read.row(item)
-        seen.setdefault(row.key, row)
+        seen[row.key] = row
     return list(seen.values())
 
 
@@ -360,9 +362,37 @@ def publish_round(project: str, model: str, *, read: PagedRead | None, sink: obj
     published, and the rest of the pass waits for the next round.
 
     NEVER RAISES for a vendor or a sink: a row that raises is a page that was not read, a sink that
-    raises is a publication that did not land, and both are offered again next round."""
+    raises is a publication that did not land, and both are offered again next round.
+
+    ONE ROUND OF A PROJECT'S MODEL AT A TIME, held by a lock file beside its state. An activity the
+    engine timed out leaves its read running in a thread nothing can cancel; the next round must
+    not read the same pages and write the same state beside it, so it finds the lock held and
+    reads nothing this time."""
     if not takes(sink, model):
         return RoundResult(project, said=f"the sink does not take {model}")
+    lock = lock_path(state_path)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return RoundResult(project, said="a previous read of this project is still running")
+        try:
+            return _round(project, model, read=read, sink=sink, state_path=state_path,
+                          clock=clock, page_size=page_size, max_pages=max_pages,
+                          every_seconds=every_seconds, missing=missing, until=until)
+        finally:
+            fcntl.flock(held, fcntl.LOCK_UN)
+
+
+def lock_path(state_path: Path) -> Path:
+    """The file a round holds while it reads and writes one project's state for one model."""
+    return Path(state_path).with_name(Path(state_path).name + ".lock")
+
+
+def _round(project: str, model: str, *, read: PagedRead | None, sink: object, state_path: Path,
+           clock: Callable[[], datetime], page_size: int, max_pages: int, every_seconds: int,
+           missing: str, until: datetime | None) -> RoundResult:
     state = PublishedState(state_path)
     now = _now(clock)
     if _too_soon(state, now, every_seconds):

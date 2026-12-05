@@ -99,6 +99,8 @@ class Tracker:
         self.budget_left = budget
         self.pages_read = 0
         self.unreadable = False
+        #: the page number (1-based, counted over the tracker's life) from which reads fail
+        self.fails_from: int | None = None
         self.asked: list[dict] = []
 
     def budget(self):
@@ -113,7 +115,7 @@ class Tracker:
             assert self.budget_left > 0, "a page was read with no budget left for it"
             self.budget_left -= 1
         self.pages_read += 1
-        if self.unreadable:
+        if self.unreadable or (self.fails_from is not None and self.pages_read >= self.fails_from):
             return None
         ordered = sorted((i for i in self.items.values()
                           if not updated_since or i.updated_at >= updated_since),
@@ -652,3 +654,131 @@ def test_each_project_is_its_own_activity_and_one_that_fails_leaves_the_others_p
     assert len(per_project) == 2
     assert all(a.start_to_close_timeout.ToTimedelta() <= timedelta(minutes=5)
                for a in per_project)
+
+
+# ── the review of c8e76e6: a round is all or nothing, its header keeps what it knew ──────────────
+
+
+def test_a_page_failing_mid_round_publishes_nothing_of_that_round_and_the_next_reads_it_again(
+        state):
+    tracker = Tracker([_item(n) for n in range(1, 13)])     # three pages of five
+    sink, clock = Sink(), Clock()
+    tracker.fails_from = 2                                   # the first page reads, the second not
+
+    _round(tracker, sink, clock, state)
+
+    assert [p.unreadable for p in sink.given] == [True]
+    assert sink.given[0].rows == [], "a round that could not finish publishes none of its rows"
+    tracker.fails_from = None
+    clock.tick()
+    _round(tracker, sink, clock, state)
+
+    assert sorted((r.key for r in sink.rows()), key=int) == [str(n) for n in range(1, 13)]
+    assert tracker.asked[2]["cursor"] == "", "the next round starts where the failed one started"
+
+
+def test_an_unreadable_round_keeps_what_the_header_knew_of_the_backfill(state):
+    tracker = Tracker([_item(n) for n in range(1, 13)], budget=1)
+    sink, clock = Sink(), Clock()
+    _round(tracker, sink, clock, state)
+    known = dict(sink.given[-1].meta)
+    assert known["complete"] is False and known["complete_from"]
+
+    tracker.unreadable, tracker.budget_left = True, 1
+    clock.tick()
+    _round(tracker, sink, clock, state)
+
+    assert sink.given[-1].unreadable is True
+    assert sink.given[-1].meta == known
+
+
+def test_an_item_read_twice_in_one_round_is_published_as_its_newest_read(state):
+    class Twice(Tracker):
+        def work_items(self, **kw):
+            page = super().work_items(**kw)
+            if page and page.items and kw.get("cursor"):
+                # the same item again on a later page of the round, as it is now
+                page.items.append(self.items["9"].model_copy(update={"labels": ["moved"]}))
+            return page
+
+    tracker, sink = Twice([_item(n) for n in range(1, 10)]), Sink()
+    _round(tracker, sink, Clock(), state)
+
+    nine = [r for r in sink.rows() if r.key == "9"]
+    assert len(nine) == 1 and nine[0].body["labels"] == ["moved"]
+
+
+def test_a_round_while_another_still_reads_the_project_reads_nothing(state):
+    """A timed-out activity's read runs on in its thread and cannot be cancelled: the next round
+    must not read and write the same project's state beside it."""
+    import fcntl
+
+    tracker, sink = Tracker([_item(1)]), Sink()
+    state.parent.mkdir(parents=True, exist_ok=True)
+    with open(work_history.lock_path(state), "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        done = _round(tracker, sink, Clock(), state)
+
+    assert tracker.pages_read == 0 and sink.given == []
+    assert "still" in done.said
+    _round(tracker, sink, Clock(), state)
+    assert tracker.pages_read == 1
+
+
+def test_the_schedule_sets_no_limit_of_its_own_on_a_round_of_many_projects():
+    from beeverforge.runtime.temporal import schedule
+
+    built = schedule._work_history_schedule(schedule.WORK_HISTORY_EVERY_MINUTES)
+
+    assert built.action.execution_timeout is None
+
+
+@pytest.mark.owns_its_engine
+def test_many_slow_projects_cost_no_other_project_its_round():
+    """Thirteen projects whose trackers never answer, then one that does. Run one after another
+    under one round limit, the last never ran; run a few at a time, each under its own limit and
+    with no limit on the round, it is published."""
+    import time
+    import uuid
+
+    from temporalio import activity
+    from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+
+    from beeverforge.runtime.temporal.workflow import WorkHistoryWorkflow
+
+    names = [f"slow-{n}" for n in range(13)] + ["quick"]
+    started: list[float] = []
+
+    @activity.defn(name="work_history_projects")
+    async def _projects() -> list[str]:
+        return names
+
+    @activity.defn(name="publish_work_history")
+    async def _publish(project: str) -> str:
+        started.append(time.monotonic())
+        if project.startswith("slow"):
+            await asyncio.sleep(3600)                # never heartbeats: the engine times it out
+        return f"{project}: 1 changed item(s) published"
+
+    async def _run():
+        env = await WorkflowEnvironment.start_time_skipping(
+            data_converter=pydantic_data_converter)
+        try:
+            async with Worker(env.client, task_queue="wh2", workflows=[WorkHistoryWorkflow],
+                              activities=[_projects, _publish]):
+                # the engine does not skip time while activities run, so the round is started
+                # with a two-second heartbeat limit in place of its minute
+                return await env.client.execute_workflow(
+                    WorkHistoryWorkflow.run, 2, id=f"wh-{uuid.uuid4()}", task_queue="wh2")
+        finally:
+            await env.shutdown()
+
+    said = asyncio.run(asyncio.wait_for(_run(), timeout=90))
+
+    assert "quick: 1 changed item(s) published" in said, said
+    assert sum(line.startswith("slow-") for line in said) == 13
+    # a few at a time: the first wave starts together, and no more than the bound of it
+    first_wave = [t for t in started if t - started[0] < 1.0]
+    assert 1 < len(first_wave) <= 4, [round(t - started[0], 1) for t in started]

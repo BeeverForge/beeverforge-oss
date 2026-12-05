@@ -31,6 +31,7 @@ from pathlib import Path
 from beeverforge.adapters.tracker.base import WorkItem, WorkItemPage
 from beeverforge.observability import publication
 from beeverforge.observability.publication import PagedRead, PublishedRow, RoundResult
+from beeverforge.observability.publication import lock_path as lock_path  # the round's own lock
 
 #: The model's name on the sink — what a sink says it `takes`.
 MODEL = "work_history"
