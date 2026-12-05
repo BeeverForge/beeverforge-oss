@@ -110,6 +110,8 @@ from beeverforge.adapters.tracker.base import (  # noqa: E402
     BudgetAnswer,
     TicketComment,
     TicketSummary,
+    WorkItem,
+    WorkItemPage,
     list_state,
 )
 from beeverforge.adapters.tracker.base import column_keys as _column_keys  # noqa: E402
@@ -942,6 +944,65 @@ class JiraTracker:
         # depend on a clause a future edit could drop
         found.sort(key=lambda t: t.updated_at, reverse=True)
         return found[:limit] if limit > 0 else found
+
+    _HISTORY_FIELDS = ["issuetype", "labels", "parent", "status", "created", "resolutiondate",
+                       "resolution", "updated"]
+
+    def work_items(self, *, updated_since: str = "", cursor: str = "",
+                   page_size: int = 50) -> WorkItemPage | None:
+        """One `search/jql` page of the project's issues, newest-updated first, in the fields a
+        `WorkItem` carries (`HistoryReadable`, #934). The cursor is Jira's own `nextPageToken`.
+
+        THE COLUMN IS THE STATUS: a Jira board's columns are the site's workflow statuses, the
+        same fact `status_map` is written in. THE CLOSING REASON IS ONLY ONE A DEPLOYMENT DECLARED
+        (`_closed_reason`): `wont_do` for its not-delivered resolution or status, and for any
+        other resolution none — `Done` and `Duplicate` are names a site administrator chose, and
+        this module does not guess what a name means. Open versus closed is `statusCategory`, as
+        everywhere here. Within `scope_jql`, as `list_tickets` is (#752); an empty first page of a
+        project that cannot be seen is unreadable, never empty (`_project_exists`)."""
+        # within this project's slice of a shared Jira project, as `list_tickets` reads (#752)
+        where = within_scope(f'project = "{self.project_key}"', self.scope_jql)
+        clauses = [where]
+        since = _jql_since(updated_since)
+        if since:
+            clauses.append(f'updated >= "{since}"')
+        payload: dict = {"jql": " AND ".join(clauses) + " ORDER BY updated DESC",
+                         "fields": self._HISTORY_FIELDS,
+                         "maxResults": max(1, min(int(page_size), _PAGE))}
+        if cursor:
+            payload["nextPageToken"] = cursor
+        try:
+            page = self._call("POST", "search/jql", payload)
+        except Exception as exc:  # noqa: BLE001 — an unread page is None, never []
+            log.warning("could not read the work items of %s%s (%s) — the caller is being told "
+                        "UNREADABLE, not empty", self.project_key, scope_named(self.scope_jql),
+                        str(exc)[:200])
+            return None
+        issues = [i for i in (page.get("issues") or []) if i.get("key")]
+        if not issues and not cursor and not updated_since and not self._project_exists():
+            return None
+        token = page.get("nextPageToken")
+        more = bool(token) and not page.get("isLast")
+        return WorkItemPage(items=[self._history_item(i) for i in issues],
+                            cursor=str(token) if more else "")
+
+    def _history_item(self, issue: dict) -> WorkItem:
+        fields = issue.get("fields") or {}
+        status = fields.get("status") or {}
+        closed = str(((status.get("statusCategory") or {}).get("key")) or "").lower() == "done"
+        return WorkItem(
+            ref=str(issue.get("key") or ""),
+            state="closed" if closed else "open",
+            type=((fields.get("issuetype") or {}).get("name")) or None,
+            labels=[str(x) for x in (fields.get("labels") or [])],
+            parent=((fields.get("parent") or {}).get("key")) or None,
+            column=status.get("name") or None,
+            opened_at=fields.get("created") or None,
+            closed_at=(fields.get("resolutiondate") or None) if closed else None,
+            closing_reason=("wont_do" if closed and self._closed_reason(fields) == "not_planned"
+                            else None),
+            updated_at=str(fields.get("updated") or ""),
+        )
 
     def _project_exists(self) -> bool:
         """Whether this deployment's `project_key` names a real, visible Jira project.

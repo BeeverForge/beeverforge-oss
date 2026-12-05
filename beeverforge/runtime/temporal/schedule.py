@@ -101,6 +101,13 @@ PREVIEW_REAP_EVERY_MINUTES = 10
 METRICS_PURGE_SCHEDULE_ID = "beeverforge-metrics-purge"
 METRICS_PURGE_EVERY_HOURS = 6
 
+#: Each project's work-item history, published through the sink (#934). One deployment-wide
+#: schedule, not one per project, and NOT the poller's: the pickup read stays what it was. FIFTEEN
+#: MINUTES is how stale a consumer's chart may be — history is counted by the day and the week —
+#: and each round reads only what the tracker's budget can spare (`work_history.pages_allowed`).
+WORK_HISTORY_SCHEDULE_ID = "beeverforge-work-history"
+WORK_HISTORY_EVERY_MINUTES = 15
+
 #: OPENFACTORY 0.7'S SCHEDULES, RETIRED AT BOOT UNTIL 1.0 (#264). A 0.7 deployment upgraded in
 #: place against the same engine still has them, each firing onto 0.7's task queue — which the
 #: worker polls until 1.0 (`FORMER_TASK_QUEUE`) — beside the `beeverforge-*` schedules above: every
@@ -204,6 +211,7 @@ async def ensure_all(former: FormerInstall | None = None) -> list[str]:
     out += await ensure_okf_refresh()
     out += await ensure_card_question_sweeps()
     out.append(await ensure_preview_reaper())
+    out.append(await ensure_work_history())
     out.append(await ensure_metrics_purge())
     # After every `ensure_*` above and never before: a boot that could not create BeeverForge's
     # schedules raised out of this function, and 0.7's poller is then the only one there is.
@@ -738,6 +746,34 @@ async def ensure_metrics_purge(every_hours: int = METRICS_PURGE_EVERY_HOURS) -> 
         handle = client.get_schedule_handle(METRICS_PURGE_SCHEDULE_ID)
         await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
         return f"updated {METRICS_PURGE_SCHEDULE_ID}"
+
+
+def _work_history_schedule(every_minutes: int) -> Schedule:
+    return Schedule(
+        action=ScheduleActionStartWorkflow(
+            "WorkHistoryWorkflow",
+            id=WORK_HISTORY_SCHEDULE_ID,
+            task_queue=TASK_QUEUE,
+            # one 10m activity, no retry — the next tick is the retry, from where this one stopped
+            execution_timeout=timedelta(minutes=12),
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(minutes=every_minutes))]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+
+
+async def ensure_work_history(every_minutes: int = WORK_HISTORY_EVERY_MINUTES) -> str:
+    """The work-item history's publication (#934), created or brought to this build's definition.
+    Idempotent."""
+    client = await connect()
+    schedule = _work_history_schedule(every_minutes)
+    try:
+        await client.create_schedule(WORK_HISTORY_SCHEDULE_ID, schedule)
+        return f"created {WORK_HISTORY_SCHEDULE_ID}"
+    except ScheduleAlreadyRunningError:
+        handle = client.get_schedule_handle(WORK_HISTORY_SCHEDULE_ID)
+        await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
+        return f"updated {WORK_HISTORY_SCHEDULE_ID}"
 
 
 async def ensure_preview_reaper(every_minutes: int = PREVIEW_REAP_EVERY_MINUTES) -> str:

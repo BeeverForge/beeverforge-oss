@@ -26,6 +26,8 @@ from beeverforge.adapters.tracker.base import (
     STATE_KEYS,
     TicketComment,
     TicketSummary,
+    WorkItem,
+    WorkItemPage,
     column_keys,
     list_state,
 )
@@ -197,6 +199,60 @@ class LocalTracker:
                               labels=[lbl.lower() for lbl in held.get(r["ref"], [])],
                               updated_at=r["updated_at"] or "")
                 for r in kept]
+
+    def work_items(self, *, updated_since: str = "", cursor: str = "",
+                   page_size: int = 50) -> WorkItemPage | None:
+        """One page of this board's cards, newest-updated first, in the fields a `WorkItem`
+        carries (`HistoryReadable`, #934). The cursor is an offset into that order.
+
+        WHAT THIS BOARD DOES NOT KEEP IS ABSENT: it has no item types, and it does not record the
+        moment a card was closed — `updated_at` moves on every later comment, so reading it as the
+        closing moment would chart closes that never happened. The closing reason is the word the
+        board keeps (`completed` is done, `not_planned` won't do); the column is the board's own
+        name for the card's column key, absent when no column of this board carries that key."""
+        try:
+            start = max(0, int(cursor or 0))
+        except ValueError:
+            log.warning("a work-history cursor %r is not one this board wrote", cursor)
+            return None
+        size = max(1, int(page_size))
+        since = (updated_since or "").strip()
+        try:
+            with connect(self._db) as conn:
+                rows = conn.execute(
+                    "SELECT c.ref AS ref, c.state AS state, c.closed_reason AS closed_reason, "
+                    "c.created_at AS created_at, c.updated_at AS updated_at, col.name AS name, "
+                    "(SELECT MIN(l.parent_ref) FROM links l WHERE l.project = c.project "
+                    " AND l.child_ref = c.ref) AS parent "
+                    "FROM cards c LEFT JOIN columns col "
+                    "ON col.project = c.project AND col.key = c.column_key "
+                    "WHERE c.project = ? AND (? = '' OR c.updated_at >= ?) "
+                    "ORDER BY c.updated_at DESC, c.ref DESC LIMIT ? OFFSET ?",
+                    (self.project, since, since, size + 1, start)).fetchall()
+                refs = [r["ref"] for r in rows[:size]]
+                held: dict[int, list[str]] = {ref: [] for ref in refs}
+                if refs:
+                    marks = ",".join("?" * len(refs))
+                    for lab in conn.execute(
+                            f"SELECT ref, label FROM labels WHERE project = ? AND ref IN ({marks}) "
+                            "ORDER BY label", (self.project, *refs)):
+                        held[lab["ref"]].append(lab["label"].lower())
+        except Exception:  # noqa: BLE001 — see `comments`: unreadable is not empty
+            log.warning("could not read %s's work items", self.project, exc_info=True)
+            return None
+        reasons = {"completed": "done", "not_planned": "wont_do"}
+        items = [WorkItem(ref=str(r["ref"]),
+                          state="closed" if r["state"] == "closed" else "open",
+                          labels=held.get(r["ref"], []),
+                          parent=str(r["parent"]) if r["parent"] else None,
+                          column=r["name"] or None,
+                          opened_at=r["created_at"] or None,
+                          closing_reason=(reasons.get(r["closed_reason"] or "")
+                                          if r["state"] == "closed" else None),
+                          updated_at=r["updated_at"] or "")
+                 for r in rows[:size]]
+        return WorkItemPage(items=items,
+                            cursor=str(start + size) if len(rows) > size else "")
 
     def find_ticket(self, *, title: str) -> str | None:
         """The newest card with exactly this title, or `None`. Used for split idempotency, where
