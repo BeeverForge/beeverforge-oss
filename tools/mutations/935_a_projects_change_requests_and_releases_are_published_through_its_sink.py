@@ -94,8 +94,8 @@ MUTATIONS = [
      '        meta = {"complete": True}\n'),
 
     ("an available part does not say it is available", PUB,
-     '            meta = {**({"available": True} if missing == "not_available" else {}),\n',
-     "            meta = {**({}),\n"),
+     '        meta = {**({"available": True} if missing == "not_available" else {}),\n',
+     "        meta = {**({}),\n"),
 
     ("Azure Repos answers an empty release list instead of not offering the read", AZURE,
      "    def budget(self) -> str:\n"
