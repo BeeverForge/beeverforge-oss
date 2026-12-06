@@ -306,3 +306,18 @@ def test_rounds_on_for_a_disabled_project_creates_only_its_product_sweep(
     _register(tmp_path, monkeypatch, product=True, enabled=False, rounds="off")
     assert _set_rounds("on").ok
     assert engine.existing == _product()
+
+
+def test_the_rest_route_reports_the_value_that_was_stored_not_the_spelling_sent(
+        tmp_path, monkeypatch, engine):
+    _register(tmp_path, monkeypatch)
+    from fastapi.testclient import TestClient
+
+    from beeverforge.api import app as app_module
+    from beeverforge.registry import ProjectRegistry
+
+    reply = TestClient(app_module.app).post(f"/api/projects/{PROJECT}/rounds",
+                                            json={"rounds": " OFF "})
+    assert reply.status_code == 200, reply.text
+    assert reply.json()["rounds"] == "off"
+    assert ProjectRegistry().get(PROJECT).rounds == "off"

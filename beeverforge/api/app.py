@@ -1583,7 +1583,8 @@ async def set_rounds(name: str, body: RoundsToggle, request: Request) -> dict:
     outcome = await actions.perform("project_set_rounds", by=_actor(request), project=name,
                                     rounds=body.rounds)
     _raise_unless_ok(outcome)
-    return {"ok": True, "rounds": body.rounds, "message": outcome.message}
+    return {"ok": True, "rounds": outcome.data.get("rounds", body.rounds),
+            "message": outcome.message}
 
 
 class NewProject(BaseModel):
