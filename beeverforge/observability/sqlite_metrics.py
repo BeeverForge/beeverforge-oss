@@ -35,6 +35,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from beeverforge.observability.metrics import MetricRecord
+from beeverforge.observability.publication import Publication, content_hash
 from beeverforge.util.private_file import LinkedPath as LinkedPath  # re-exported (#228's name)
 from beeverforge.util.private_file import create_private
 
@@ -61,6 +62,17 @@ CREATE TABLE IF NOT EXISTS metrics (
 CREATE INDEX IF NOT EXISTS metrics_by_kind ON metrics (pk, kind, ts);
 CREATE INDEX IF NOT EXISTS metrics_by_ticket_key ON metrics (pk, kind, ticket, sk);
 CREATE INDEX IF NOT EXISTS metrics_expiry  ON metrics (expires_at);
+-- Published read models (#934, `observability/publication.py`): the newest body of each row of a
+-- project's model, by key. A TABLE OF ITS OWN, so no reader of `metrics` meets a new row kind.
+CREATE TABLE IF NOT EXISTS publications (
+    pk         TEXT    NOT NULL,          -- project
+    model      TEXT    NOT NULL,          -- e.g. work_history
+    key        TEXT    NOT NULL,          -- the row's key; '' is the model's header and marker
+    ts         TEXT    NOT NULL,          -- when it was published
+    hash       TEXT    NOT NULL,
+    data       TEXT    NOT NULL,          -- {key, hash, ts, body}
+    PRIMARY KEY (pk, model, key)          -- a newer publication of a key replaces the older
+);
 """
 
 
@@ -312,6 +324,41 @@ class SqliteMetricsSink:
         except Exception as exc:  # noqa: BLE001
             log.warning("metrics purge failed: %s", exc)
             return 0
+
+    # ── published read models (#934) ────────────────────────────────────────────────────────────
+
+    def takes(self, model: str) -> bool:
+        """Every read model (`publication.PublishingSink`): this store keeps each by key, in a
+        table of its own, so taking one adds nothing to what the `metrics` table's readers see."""
+        return bool((model or "").strip())
+
+    def publish(self, pub: Publication) -> bool:
+        """Keep the newest body of each published row, and the publication's header under the key
+        `''`, in ONE transaction — a consumer never reads rows of one publication beside the header
+        of another. True only when it landed; **never raises**, like `record`."""
+        header = pub.header()
+        rows = [(row.key, row.hash, row.body) for row in pub.rows]
+        rows.append(("", content_hash(header), header))
+        try:
+            with self._connect(write=True) as conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO publications (pk, model, key, ts, hash, data)"
+                    " VALUES (?,?,?,?,?,?)",
+                    [(pub.project, pub.model, key, pub.ts, digest,
+                      json.dumps({"key": key, "hash": digest, "ts": pub.ts, "body": body},
+                                 default=str))
+                     for key, digest, body in rows])
+            return True
+        except Exception as exc:  # noqa: BLE001 — a publication never fails the work it describes
+            log.warning("publication of %s for %s failed: %s", pub.model, pub.project, exc)
+            return False
+
+    def publications(self, project: str, model: str) -> list[dict]:
+        """Every row of one project's published model, the header (`key == ""`) first, as
+        `{key, hash, ts, body}`. RAISES `StoreUnreadable` when the store will not answer."""
+        return self._query(
+            "SELECT data FROM publications WHERE pk = ? AND model = ? ORDER BY key",
+            (project, model))
 
     # ── read ────────────────────────────────────────────────────────────────────────────────────
 
