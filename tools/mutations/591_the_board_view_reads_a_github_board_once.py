@@ -20,8 +20,8 @@ TEST = "tests/test_the_board_view_reads_a_github_board_once.py"
 APP = "beeverforge/api/app.py"
 BOARD = "beeverforge/adapters/tracker/github_project.py"
 
-# The items read's Status options line, told apart from `_meta_via_graphql`'s by its indent.
-_PAD = " " * 50
+# The items read's Status options line, told apart from `_fetch_meta`'s by its indent.
+_PAD = " " * 28
 
 MUTATIONS = [
     ("the view asks for the column names before the placement", APP,
@@ -35,7 +35,7 @@ MUTATIONS = [
      TEST),
 
     ("the items read learns the project but drops the Status options", BOARD,
-     _PAD + "\"options\": status.get(\"options\") or []}]\n",
-     _PAD + "\"options\": []}]\n",
+     _PAD + "\"options\": status.get(\"options\") or []}] if status.get(\"id\") else [])\n",
+     _PAD + "\"options\": []}] if status.get(\"id\") else [])\n",
      TEST),
 ]

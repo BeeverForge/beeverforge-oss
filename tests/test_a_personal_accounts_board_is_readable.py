@@ -13,13 +13,14 @@ retry's own error was swallowed, so the field could not tell "the fix did not ru
 fix ran and did not help".
 
 Board CREATION never had this problem: it asks our own GraphQL, organisation first and user
-second, treating a failed org probe as "not an org". The read path now does the same.
+second, treating a failed org probe as "not an org". The read path now does the same — and since #728 it is the ONLY path: one query of ours, one
+point, where `gh project view` and `field-list` cost a hundred and typed the owner themselves.
 
   1. a personal-account board resolves through the user root, columns and all;
   2. an organisation board still resolves through the organisation root;
   3. when NEITHER answers, every attempt's own error is in the message — a swallowed retry is a
      fix nobody can confirm;
-  4. a failure that is NOT the owner-typing one is never retried into a confusing second story.
+  4. a board that is neither's says so.
 """
 
 from __future__ import annotations
@@ -36,116 +37,71 @@ class _Run:
         self.stdout, self.stderr, self.returncode = stdout, stderr, returncode
 
 
-def _board(monkeypatch, *, gh_project: _Run, graphql):
-    """A board whose `gh project ...` answers `gh_project` and whose GraphQL answers `graphql`
-    (a callable of the query string, returning data or raising BoardSetupError)."""
+def _board(monkeypatch, *, answer):
+    """A board whose `gh api graphql` is answered by `answer(root)` — a `_Run` for the query that
+    asks `organization` or `user` (#728: the metadata is one query of ours, never `gh project`,
+    which types the owner itself and demands `read:org`)."""
     calls: list[list[str]] = []
 
     def fake_run(args, capture_output=True, text=True, timeout=60, env=None, check=False):
         calls.append(list(args))
-        return _Run(returncode=1, stderr="unknown owner type")
+        assert args[1:3] == ["api", "graphql"], f"a call that is not our own GraphQL: {args[:3]}"
+        query = next(a for a in args if a.startswith("query="))
+        return answer("organization" if "organization(login:" in query else "user")
 
     monkeypatch.setattr(gp.subprocess, "run", fake_run)
-
-    def fake_graphql(query, token, **variables):
-        calls.append(["graphql", query])
-        return graphql(query)
-
-    monkeypatch.setattr(
-        "beeverforge.adapters.tracker.github_board_setup._gh_graphql", fake_graphql)
-    board = gp.GitHubProjectBoard(owner="solo-dev", number="1", token="ghp_pat")
-    return board, calls
+    return gp.GitHubProjectBoard(owner="solo-dev", number="1", token="ghp_pat"), calls
 
 
-def _project_payload(root: str) -> dict:
-    return {root: {"projectV2": {
+def _project_payload(root: str) -> _Run:
+    return _Run(json.dumps({"data": {root: {"projectV2": {
         "id": "PVT_kw", "field": {"id": "PVTSSF_x", "options": [
             {"id": "o1", "name": "Backlog"}, {"id": "o2", "name": "TO-DO"},
-            {"id": "o3", "name": "Done"}]}}}}
+            {"id": "o3", "name": "Done"}]}}}}}))
 
 
 def test_a_personal_accounts_board_resolves_through_the_user_root(monkeypatch):
-    from beeverforge.adapters.tracker.github_board_setup import BoardSetupError
-
-    def graphql(query):
-        if "organization(login:" in query:
-            raise BoardSetupError("the tracker token is missing `read:org`")
+    def answer(root):
+        if root == "organization":
+            return _Run(returncode=1, stderr="the tracker token is missing `read:org`")
         return _project_payload("user")
 
-    board, _ = _board(monkeypatch, gh_project=_Run(returncode=1, stderr="unknown owner type"),
-                      graphql=graphql)
+    board, _ = _board(monkeypatch, answer=answer)
 
     assert board.column_names() == ["Backlog", "TO-DO", "Done"], (
         "the board this platform created is still unreadable by it")
 
 
 def test_an_organisation_board_still_resolves_through_the_organisation_root(monkeypatch):
-    def graphql(query):
-        assert "organization(login:" in query, "the org root was not tried first"
+    def answer(root):
+        assert root == "organization", "the org root was not tried first"
         return _project_payload("organization")
 
-    board, _ = _board(monkeypatch, gh_project=_Run(returncode=1, stderr="unknown owner type"),
-                      graphql=graphql)
+    board, calls = _board(monkeypatch, answer=answer)
 
     assert board.column_names() == ["Backlog", "TO-DO", "Done"]
+    assert len(calls) == 1
 
 
 def test_when_nothing_answers_every_attempt_is_in_the_message(monkeypatch):
-    from beeverforge.adapters.tracker.github_board_setup import BoardSetupError
-
-    def graphql(query):
-        root = "organization" if "organization(login:" in query else "user"
-        raise BoardSetupError(f"HTTP 403 refusing the {root} query")
-
-    board, _ = _board(monkeypatch, gh_project=_Run(returncode=1, stderr="unknown owner type"),
-                      graphql=graphql)
+    board, _ = _board(monkeypatch, answer=lambda root: _Run(
+        returncode=1, stderr=f"HTTP 403 refusing the {root} query"))
 
     with pytest.raises(RuntimeError) as err:
         board._ensure_meta()
 
     text = str(err.value)
-    assert "--owner solo-dev" in text, "gh's own failure is missing"
-    assert "as a organization" in text and "as a user" in text, (
+    assert "as a organization: HTTP 403 refusing the organization query" in text, text
+    assert "as a user: HTTP 403 refusing the user query" in text, (
         f"a swallowed attempt is a fix nobody can confirm: {text}")
 
 
-def test_a_failure_that_is_not_owner_typing_is_never_retried_into_another_story(monkeypatch):
-    """A real permission failure must surface as itself."""
-    def fake_run(args, capture_output=True, text=True, timeout=60, env=None, check=False):
-        return _Run(returncode=1, stderr="HTTP 401: Bad credentials")
+def test_a_board_that_is_nobodys_says_so(monkeypatch):
+    board, _ = _board(monkeypatch, answer=lambda root: _Run(json.dumps(
+        {"data": {root: None}})))
 
-    monkeypatch.setattr(gp.subprocess, "run", fake_run)
-
-    def _boom(*a, **kw):
-        raise AssertionError("the GraphQL fallback ran for a credential failure")
-
-    monkeypatch.setattr(
-        "beeverforge.adapters.tracker.github_board_setup._gh_graphql", _boom)
-    board = gp.GitHubProjectBoard(owner="acme", number="1", token="ghp_pat")
-
-    with pytest.raises(RuntimeError, match="Bad credentials"):
+    with pytest.raises(RuntimeError, match="no project 1 is visible"):
         board._ensure_meta()
-
-
-def test_the_columns_a_working_gh_returns_are_untouched(monkeypatch):
-    """The path every healthy deployment takes must not have moved."""
-    def fake_run(args, capture_output=True, text=True, timeout=60, env=None, check=False):
-        if "field-list" in args:
-            return _Run(stdout=json.dumps({"fields": [
-                {"name": "Status", "id": "F1",
-                 "options": [{"id": "o1", "name": "Backlog"}, {"id": "o2", "name": "TO-DO"}]}]}))
-        return _Run(stdout=json.dumps({"id": "PVT_kw"}))
-
-    monkeypatch.setattr(gp.subprocess, "run", fake_run)
-
-    def _boom(*a, **kw):
-        raise AssertionError("the fallback ran when gh answered perfectly well")
-
-    monkeypatch.setattr(
-        "beeverforge.adapters.tracker.github_board_setup._gh_graphql", _boom)
-    board = gp.GitHubProjectBoard(owner="acme", number="1", token="t")
-
-    assert board.column_names() == ["Backlog", "TO-DO"]
 
 
 # ── the property is the PRODUCT's, not GitHub's ────────────────────────────────────────────────

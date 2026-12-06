@@ -1,0 +1,263 @@
+"""The board's metadata spends the installation's GraphQL budget honestly (#728).
+
+`gh project field-list` costs about 101 points a call, and every activity built a board that read
+it again. The metadata is one hand-written query of one point, kept per process for a while, and a
+GraphQL budget that ran out holds the board's calls until its reset instead of failing a job.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import time
+
+import pytest
+
+from beeverforge.adapters.rate_limit import RateLimited
+from beeverforge.adapters.tracker import github_project as gp
+
+_STATUS = {"id": "F1", "options": [{"id": "o1", "name": "Backlog"}, {"id": "o2", "name": "Done"}]}
+
+
+def _meta_answer(options=None) -> str:
+    status = {**_STATUS, "options": options or _STATUS["options"]}
+    return json.dumps({"data": {
+        "rateLimit": {"cost": 1, "remaining": 4000, "resetAt": "2030-01-01T00:00:00Z"},
+        "organization": {"projectV2": {"id": "PVT_1", "field": status}}}})
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = time.time()  # near the real wall: a reset in the past is not trusted
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class _Gh:
+    """A stubbed `gh`: records every call and answers GraphQL with `answer`."""
+
+    def __init__(self, answer: str) -> None:
+        self.answer = answer
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv, **kw):
+        self.calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout=self.answer, stderr="")
+
+
+@pytest.fixture
+def clock(monkeypatch) -> _Clock:
+    fake = _Clock()
+    monkeypatch.setattr(gp, "_META_CACHE", gp._MetaCache(ttl=300.0, clock=fake))
+    monkeypatch.setattr(gp, "_HOLD", gp._GraphqlHold(clock=fake))
+    return fake
+
+
+def _install(monkeypatch, answer: str) -> _Gh:
+    gh = _Gh(answer)
+    monkeypatch.setattr(subprocess, "run", gh)
+    return gh
+
+
+# ── the query ────────────────────────────────────────────────────────────────────────────────
+
+
+def test_the_metadata_query_is_one_point_and_names_no_connection():
+    """A GraphQL call is billed by the connections it may fetch: `fields(first:N)` and `items`
+    are what made `gh project field-list` cost 101. The Status field is asked by name."""
+    for root in ("organization", "user"):
+        query = gp._meta_query(root, 7)
+        assert re.search(r'\b(first|last)\s*:', query) is None, "a connection is more than 1 point"
+        assert "items" not in query and "fields" not in query
+        assert f"{root}(login: $login)" in query and "projectV2(number: 7)" in query
+        assert 'field(name: "Status")' in query and "ProjectV2SingleSelectField" in query
+        assert "rateLimit { cost remaining resetAt }" in query
+        assert "mutation" not in query
+
+
+def test_the_metadata_is_one_graphql_call_and_never_gh_project(monkeypatch, clock):
+    gh = _install(monkeypatch, _meta_answer())
+
+    board = gp.GitHubProjectBoard("acme", "7", token="t")
+    board._ensure_meta()
+
+    assert len(gh.calls) == 1
+    assert gh.calls[0][1:3] == ["api", "graphql"], gh.calls
+    assert "project" not in gh.calls[0][1:2]
+    assert board._project_id == "PVT_1" and board._option_ids == {"Backlog": "o1", "Done": "o2"}
+
+
+# ── the cache ────────────────────────────────────────────────────────────────────────────────
+
+
+def test_n_boards_across_n_activities_fetch_the_metadata_once(monkeypatch, clock):
+    gh = _install(monkeypatch, _meta_answer())
+
+    for _ in range(12):  # one board per activity, as `_tracker_for` builds them
+        gp.GitHubProjectBoard("acme", "7", token="t")._ensure_meta()
+
+    assert len(gh.calls) == 1, f"{len(gh.calls)} metadata fetches for one board"
+
+
+def test_the_cache_is_keyed_by_owner_and_project(monkeypatch, clock):
+    gh = _install(monkeypatch, _meta_answer())
+
+    gp.GitHubProjectBoard("acme", "7", token="t")._ensure_meta()
+    gp.GitHubProjectBoard("acme", "8", token="t")._ensure_meta()
+    gp.GitHubProjectBoard("other", "7", token="t")._ensure_meta()
+
+    assert len(gh.calls) == 3
+
+
+def test_a_renamed_column_is_picked_up_after_the_ttl_and_not_before(monkeypatch, clock):
+    gh = _install(monkeypatch, _meta_answer())
+    gp.GitHubProjectBoard("acme", "7", token="t")._ensure_meta()
+
+    gh.answer = _meta_answer([{"id": "o1", "name": "Ideas"}, {"id": "o2", "name": "Done"}])
+    clock.now += 299
+    early = gp.GitHubProjectBoard("acme", "7", token="t")
+    early._ensure_meta()
+    assert "Backlog" in early._option_ids and len(gh.calls) == 1
+
+    clock.now += 2
+    late = gp.GitHubProjectBoard("acme", "7", token="t")
+    late._ensure_meta()
+    assert "Ideas" in late._option_ids and "Backlog" not in late._option_ids
+    assert len(gh.calls) == 2
+
+
+def test_a_failed_fetch_is_not_cached(monkeypatch, clock):
+    def failing(argv, **kw):
+        return subprocess.CompletedProcess(argv, 1, stdout="", stderr="HTTP 502")
+
+    monkeypatch.setattr(subprocess, "run", failing)
+    with pytest.raises(RuntimeError):
+        gp.GitHubProjectBoard("acme", "7", token="t")._ensure_meta()
+
+    gh = _install(monkeypatch, _meta_answer())
+    gp.GitHubProjectBoard("acme", "7", token="t")._ensure_meta()
+    assert len(gh.calls) == 1
+
+
+# ── the guard ────────────────────────────────────────────────────────────────────────────────
+
+_SPENT = {"errors": [{"type": "RATE_LIMIT", "code": "graphql_rate_limit",
+                      "message": "API rate limit already exceeded for installation ID 1."}]}
+
+
+def _spent_gh(monkeypatch) -> _Gh:
+    """A `gh` whose GraphQL is spent: exit 1, the error on stdout, as gh prints it."""
+    gh = _Gh(json.dumps(_SPENT))
+
+    def run(argv, **kw):
+        gh.calls.append(list(argv))
+        return subprocess.CompletedProcess(argv, 1, stdout=gh.answer, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return gh
+
+
+def test_a_spent_graphql_budget_holds_every_board_call_until_the_reset(monkeypatch, clock, caplog):
+    gh = _spent_gh(monkeypatch)
+    board = gp.GitHubProjectBoard("acme", "7", token="t")
+
+    with pytest.raises(RateLimited) as first:
+        board._ensure_meta()
+    assert len(gh.calls) == 1
+    reset = first.value.reset_at
+    assert reset > clock.now
+
+    # held: a read and a write are answered without spending a call, and say why by name
+    with pytest.raises(RateLimited) as held:
+        gp.GitHubProjectBoard("acme", "7", token="t")._ensure_meta()
+    with pytest.raises(RateLimited):
+        board.add_item(issue_url="https://github.com/acme/web/issues/1")
+    assert len(gh.calls) == 1, "a held board still spent calls"
+    assert "BEEVERFORGE_GITHUB_GRAPHQL_HELD" in str(held.value)
+    assert held.value.reset_at == pytest.approx(reset)
+
+    # the reset passes: the board asks again
+    clock.now = reset + 1
+    with pytest.raises(RateLimited):
+        board._ensure_meta()
+    assert len(gh.calls) == 2
+
+
+def test_the_hold_does_not_stop_the_free_rest_budget_read(monkeypatch, clock):
+    _spent_gh(monkeypatch)
+    with pytest.raises(RateLimited):
+        gp.GitHubProjectBoard("acme", "7", token="t")._ensure_meta()
+
+    rest = json.dumps({"resources": {"core": {"remaining": 4000, "limit": 5000, "reset": 1},
+                                     "graphql": {"remaining": 1947, "limit": 5000, "reset": 1}}})
+
+    def run(argv, **kw):
+        assert "graphql" not in argv, "the budget read went through the held GraphQL"
+        return subprocess.CompletedProcess(argv, 0, stdout=rest, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    got = gp.github_rate("t")
+
+    assert got.resource == "graphql" and got.remaining == 0, (
+        "REST said 1947 left while GraphQL was spent: the guard must say 0")
+    assert got.reset_epoch > clock.now
+
+
+def test_the_guard_reads_the_graphql_rate_limit_not_only_rest(monkeypatch, clock):
+    rest = json.dumps({"resources": {"core": {"remaining": 4000, "limit": 5000, "reset": 1},
+                                     "graphql": {"remaining": 1947, "limit": 5000, "reset": 1}}})
+    graphql = json.dumps({"data": {"rateLimit": {
+        "cost": 1, "limit": 5000, "remaining": 12, "resetAt": "2030-01-01T00:00:00Z"}}})
+
+    def run(argv, **kw):
+        out = graphql if "graphql" in argv else rest
+        return subprocess.CompletedProcess(argv, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    got = gp.github_rate("t")
+
+    assert got.resource == "graphql" and got.remaining == 12
+    assert got.reset_epoch == 1893456000  # 2030-01-01T00:00:00Z
+
+
+def test_a_graphql_answer_that_is_spent_makes_the_guard_say_so_not_fail(monkeypatch, clock):
+    rest = json.dumps({"resources": {"core": {"remaining": 4000, "limit": 5000, "reset": 1},
+                                     "graphql": {"remaining": 1947, "limit": 5000, "reset": 1}}})
+
+    def run(argv, **kw):
+        if "graphql" in argv:
+            return subprocess.CompletedProcess(argv, 1, stdout=json.dumps(_SPENT), stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout=rest, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    got = gp.github_rate("t")
+
+    assert got.remaining == 0 and got.reset_epoch > clock.now
+
+
+def test_an_answer_that_says_nothing_is_left_holds_the_next_call_until_its_reset(
+        monkeypatch, clock):
+    reset = clock.now + 600
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset))
+    answer = json.loads(_meta_answer())
+    answer["data"]["rateLimit"] = {"cost": 1, "remaining": 0, "resetAt": stamp}
+    gh = _install(monkeypatch, json.dumps(answer))
+
+    gp.GitHubProjectBoard("acme", "7", token="t")._ensure_meta()  # this one still answered
+    with pytest.raises(RateLimited) as held:
+        gp.GitHubProjectBoard("acme", "8", token="t")._ensure_meta()
+
+    assert len(gh.calls) == 1 and "BEEVERFORGE_GITHUB_GRAPHQL_HELD" in str(held.value)
+    assert abs(held.value.reset_at - reset) <= 2
+
+
+def test_the_graphql_rate_limit_code_alone_is_a_refusal():
+    """The error body GitHub prints names the code; its free text is not what is trusted."""
+    from beeverforge.adapters.rate_limit import rate_limited
+
+    body = json.dumps({"errors": [{"type": "RATE_LIMIT", "code": "graphql_rate_limit"}]})
+    spent = rate_limited(subprocess.CompletedProcess(["gh"], 1, stdout=body, stderr=""))
+
+    assert isinstance(spent, RateLimited)

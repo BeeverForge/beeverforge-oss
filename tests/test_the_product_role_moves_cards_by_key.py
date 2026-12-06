@@ -254,11 +254,10 @@ class _Gh:
         self.moved: list[tuple[str, str]] = []
 
     def __call__(self, args, token):  # noqa: ARG002 — `_run_gh`'s own signature
-        if args[:2] == ["project", "view"]:
-            return _Ran(json.dumps({"id": "PVT_1"}))
-        if args[:2] == ["project", "field-list"]:
-            return _Ran(json.dumps({"fields": [{"name": "Status", "id": "FLD_1", "options": [
-                {"name": name, "id": oid} for name, oid in self.options.items()]}]}))
+        if any("projectV2(number: " in a for a in args):  # the one metadata query (#728)
+            return _Ran(json.dumps({"data": {"organization": {"projectV2": {
+                "id": "PVT_1", "field": {"id": "FLD_1", "options": [
+                    {"name": name, "id": oid} for name, oid in self.options.items()]}}}}}))
         query = next((a for a in args if a.startswith("query=")), "")
         said = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("query="))
         if "repository(owner" in query:
