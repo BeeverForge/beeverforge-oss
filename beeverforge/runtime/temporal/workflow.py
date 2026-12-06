@@ -3142,7 +3142,7 @@ class JobWorkflow:
                         retry_policy=RetryPolicy(maximum_attempts=2),  # idempotent (search-first)
                     )
                     return RunResult(ticket_id=params.issue, state=JobState.SPLIT, note=note)
-                except Exception as exc:  # noqa: BLE001
+                except ActivityError as exc:
                     reset_at = _rate_limit_reset(exc) if workflow.patched(
                         "split-waits-for-rate-limit") else None
                     if reset_at is not None and rate_waits < _MAX_SPLIT_RATE_WAITS:
