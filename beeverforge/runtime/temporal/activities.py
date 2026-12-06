@@ -2485,13 +2485,14 @@ async def work_history_projects() -> list[str]:
     THE ROUND IS ONE ACTIVITY PER PROJECT (`WorkHistoryWorkflow`), and this is its first step. It
     was one activity walking every project under one limit: a tracker that hung took the round of
     every project after it. Now a project is its own activity with its own limit."""
-    from beeverforge.observability import delivery, publication, work_history
+    from beeverforge.observability import board_publication, delivery, publication, work_history
     from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
 
     sink = deployment_metrics_sink()
-    if not any(publication.takes(sink, m) for m in (work_history.MODEL, *delivery.MODELS)):
-        activity.logger.info("BEEVERFORGE_WORK_HISTORY the %s sink takes neither work history nor "
-                             "delivery — nothing is read and nothing is published",
+    if not any(publication.takes(sink, m)
+               for m in (work_history.MODEL, board_publication.MODEL, *delivery.MODELS)):
+        activity.logger.info("BEEVERFORGE_WORK_HISTORY the %s sink takes none of work history, "
+                             "the board nor delivery — nothing is read and nothing is published",
                              metrics_sink_kind())
         return []
     try:
@@ -2521,7 +2522,7 @@ async def publish_work_history(project_name: str) -> str:
     from beeverforge.adapters.tracker.registry import build_tracker
     from beeverforge.credentials import tracker_token_for
     from beeverforge.factory import bot_token_provider_for
-    from beeverforge.observability import delivery, work_history
+    from beeverforge.observability import board_publication, delivery, work_history
     from beeverforge.observability.registry import deployment_metrics_sink
     from beeverforge.paths import project_memory_dir
 
@@ -2561,6 +2562,9 @@ async def publish_work_history(project_name: str) -> str:
                 state_dir=project_memory_dir(project) / "delivery", clock=clock,
                 until=until, every_seconds=WORK_HISTORY_MIN_SECONDS), strict=True):
             parts.append(f"{model.replace('_', ' ')}: {part.said} ({part.pages} page(s) read)")
+        # THE BOARD (#640), on the board row's own cadence (`poll_seconds`): its own read, never
+        # the poller's pickup read
+        parts.append(f"board: {board_publication.publish_project(project, sink=sink).said}")
         return f"{project.name}: " + "; ".join(parts + notes)
 
     task = asyncio.ensure_future(asyncio.to_thread(_one))

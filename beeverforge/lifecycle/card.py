@@ -253,10 +253,25 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                           "applied unrecorded", ports.name, card, event.value, exc)
                 sink = None
         done = executor.apply(ports, row, effects, sink=sink if recorded else None)
+        _publish_the_board(ports)
         return Transition(card=card, event=event, event_id=this_id, seq=row.seq,
                           before=seen.state, after=lands, effects=tuple(done),
                           recorded=recorded, facts=known)
     return Transition(card=card, event=event, refused=card_raced(ref=card, language=language))
+
+
+def _publish_the_board(ports) -> None:
+    """THE BOARD AFTER AN ACTION (#640): the card moved, so the board is read once and published
+    through the sink if its hash changed — whatever the cadence. The ports that own a project's
+    board say how (`Ports.publish_board`); a fake without it publishes nothing. Never raises."""
+    publish = getattr(ports, "publish_board", None)
+    if not callable(publish):
+        return
+    try:
+        publish()
+    except Exception as exc:  # noqa: BLE001 — telemetry never fails the action it describes
+        log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", ports.name,
+                    type(exc).__name__, str(exc)[:160])
 
 
 def _here(project) -> str:
