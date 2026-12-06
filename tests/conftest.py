@@ -343,6 +343,7 @@ def _git_asks_this_suite_who_it_is() -> object:
         "[maintenance]\n\tauto = false\n"
         "[gc]\n\tauto = 0\n"
         "[receive]\n\tautogc = false\n"
+        + the_runners_trust_in_the_checkout(CHECKOUT_ROOT)
     )
     patch = pytest.MonkeyPatch()
     patch.setenv("GIT_CONFIG_GLOBAL", str(config))
@@ -351,6 +352,22 @@ def _git_asks_this_suite_who_it_is() -> object:
     yield
     patch.undo()
     shutil.rmtree(config.parent, ignore_errors=True)
+
+
+#: The checkout the suite runs from — the one directory the runner marks safe for git.
+CHECKOUT_ROOT = Path(__file__).resolve().parents[1]
+
+
+def the_runners_trust_in_the_checkout(root: Path) -> str:
+    """The `safe.directory` entry for `root` ALONE, as git-config text (#958).
+
+    The suite points `GIT_CONFIG_GLOBAL` at a file of its own and hides `~/.gitconfig`, so the
+    `safe.directory` a box sets for `/workspace` is gone and git refuses a checkout owned by
+    another uid ("dubious ownership"). The runner's trust is kept for the checkout and nothing
+    else — never `*`, so the tests that check a repository owned by someone else is refused still
+    measure that."""
+    value = str(root).replace("\\", "\\\\").replace('"', '\\"')
+    return f'[safe]\n\tdirectory = "{value}"\n'
 
 
 def forget_the_runners_git_config(patch) -> None:
