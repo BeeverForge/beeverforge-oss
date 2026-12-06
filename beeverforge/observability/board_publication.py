@@ -67,7 +67,7 @@ def cadence_of(board: object) -> int | None:
         return None
     try:
         every = probe()
-    except Exception as exc:  # noqa: BLE001 — a row that cannot say has no cadence
+    except Exception as exc:  # a row that cannot say has no cadence
         log.warning("a board could not say how often it may be read (%s)", str(exc)[:160])
         return None
     return every if isinstance(every, int) and not isinstance(every, bool) and every > 0 else None
@@ -82,7 +82,7 @@ def _publication(project: str, now: datetime, view: object) -> Publication:
         return unreadable
     try:
         body = BoardRead.model_validate(view).model_dump(mode="json")
-    except Exception as exc:  # noqa: BLE001 — a shape nobody can read is a board not read
+    except Exception as exc:  # a shape nobody can read is a board not read
         log.warning("the board of %s is not the read model's shape (%s)", project, str(exc)[:160])
         return unreadable
     if body.get("board") is False:
@@ -129,7 +129,7 @@ def publish_round(project: str, *, read: Callable[[], object], cadence_seconds: 
                               after_action)
             finally:
                 fcntl.flock(held, fcntl.LOCK_UN)
-    except Exception as exc:  # noqa: BLE001 — telemetry never fails the work it describes
+    except Exception as exc:  # telemetry never fails the work it describes
         log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", project,
                     type(exc).__name__, str(exc)[:160])
         return RoundResult(project, said="the round failed")
@@ -147,7 +147,7 @@ def _round(project: str, read: Callable[[], object], cadence_seconds: int | None
             return RoundResult(project, said="read inside this cadence already")
     try:
         view = read()
-    except Exception as exc:  # noqa: BLE001 — a read that raised has not read: say so
+    except Exception as exc:  # a read that raised has not read: say so
         log.warning("BEEVERFORGE_BOARD_UNREAD project=%s — %s: %s", project, type(exc).__name__,
                     str(exc)[:160])
         view = None
@@ -192,7 +192,7 @@ def publish_project(project: Project, *, after_action: bool = False, sink: objec
             name, read=lambda: board_view(name), cadence_seconds=cadence_of(board), sink=sink,
             state_path=project_memory_dir(project) / "board.json",
             clock=clock or (lambda: datetime.now(UTC)), after_action=after_action)
-    except Exception as exc:  # noqa: BLE001 — telemetry never fails the work it describes
+    except Exception as exc:  # telemetry never fails the work it describes
         log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", name, type(exc).__name__,
                     str(exc)[:160])
         return RoundResult(name, said="the round failed")

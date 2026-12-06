@@ -269,7 +269,7 @@ def _publish_the_board(ports) -> None:
         return
     try:
         publish()
-    except Exception as exc:  # noqa: BLE001 — telemetry never fails the action it describes
+    except Exception as exc:  # telemetry never fails the action it describes
         log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", ports.name,
                     type(exc).__name__, str(exc)[:160])
 
