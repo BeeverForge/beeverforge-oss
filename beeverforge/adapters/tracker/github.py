@@ -130,6 +130,10 @@ class GitHubIssuesTracker(TrackerAdapter):
     #: `github_cli.BODY_LIMIT`, which the forge checks a pull-request text against too.
     body_limit = BODY_LIMIT
 
+    #: A BARE REF IS READ AGAINST `self.repo` (`_locate`): a job writing its card's bare id on a
+    #: card of another repository needs it qualified (`tracker/card_scoped.py`, #725).
+    bare_ref_resolves_to_repo = True
+
     def __init__(
         self,
         repo: str,

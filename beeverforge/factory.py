@@ -670,12 +670,17 @@ def deferring_tracker(project, tracker, *, clock=None, card: str = ""):
     by the card's own repository."""
     import time
 
+    from beeverforge.adapters.tracker.card_scoped import scoped_to_card
     from beeverforge.adapters.tracker.deferred import DeferringTracker
     from beeverforge.credentials import bot_identity
     from beeverforge.paths import project_log_dir
 
     if isinstance(tracker, DeferringTracker):
         return tracker
+    # #725: the job writes its card's bare id, and a card of another repository is written in its
+    # own, never in the default repository's card of the same number
+    if card:
+        tracker = scoped_to_card(tracker, card)
     return DeferringTracker(tracker, clock=clock or time.time,
                             path=project_log_dir(project) / QUEUED_TRACKER_EFFECTS,
                             scope=_tracker_scope(project), superseded=_a_newer_move(project),
