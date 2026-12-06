@@ -569,11 +569,12 @@ def causes(inputs: FloorInputs, project: str = "") -> list[Cause]:
         # no vendor anywhere else.
         vendor = str(budget.get("vendor") or budget.get("kind") or "API")
         out.append(Cause(6, "budget",
-                         f"the {vendor} budget is spent ({budget.get('remaining')} left) — the "
-                         f"poller skips its projects" + (f" until {until}" if until else ""),
+                         f"{vendor} API limit reached"
+                         + (f" until {until}" if until else "") + " — new work waits",
                          kind="clock",
-                         detail="work already running continues; the quota resets by itself and "
-                                "nothing here needs a person"))
+                         detail=f"{budget.get('remaining')} left; work already running continues, "
+                                "pickups resume after the reset by themselves and nothing "
+                                "here needs a person"))
     for j in jobs:
         act = j.get("action") or {}
         who = f"{j.get('project')} #{j.get('issue')}"
