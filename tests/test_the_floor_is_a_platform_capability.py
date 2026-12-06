@@ -283,8 +283,8 @@ def test_the_floor_NAMES_THE_CAUSE_rather_than_saying_something_is_wrong():
 
     broke = floor.state(world(budget={"state": "low", "remaining": 12, "vendor": "Acme Tracker",
                                       "reset_at": "14:20"}), "acme")
-    assert "budget" in broke.clause and "12" in broke.clause and "14:20" in broke.clause
-    assert "Acme Tracker" in broke.clause and "GitHub" not in broke.clause, (
+    assert "Acme Tracker API limit reached until 14:20 — new work waits" in broke.clause
+    assert "GitHub" not in broke.clause, (
         "the sentence names the vendor the ADAPTER put on the budget, never one of its own")
     assert broke.word == "Waiting on a clock", (
         "a quota that resets by itself is not a problem a human must solve")
@@ -723,3 +723,19 @@ def test_the_standing_wait_does_not_hand_write_its_own_sentence():
     assert not hard_coded, (
         "a standing merge wait names a blocker in its own words instead of asking "
         "`merge_wait_note`, so the two paths can drift again:\n  " + "\n  ".join(hard_coded))
+
+
+def test_an_exhausted_budget_says_the_limit_until_the_reset_and_that_new_work_waits():
+    """#701: the sentence names the forge, the reset time, and that pickups hold; without a reset
+    time it still says new work waits, and a budget with room says nothing of it."""
+    got = floor.state(world(budget={"state": "low", "remaining": 0, "vendor": "GitHub",
+                                    "reset_at": "09:05"}), "acme")
+    assert "GitHub API limit reached until 09:05 — new work waits" in got.clause
+    assert got.as_dict()["clause"] == got.clause
+
+    undated = floor.state(world(budget={"state": "low", "remaining": 0, "vendor": "GitHub"}),
+                          "acme")
+    assert "GitHub API limit reached — new work waits" in undated.clause
+
+    fine = floor.state(world(budget={"state": "ok", "vendor": "GitHub"}), "acme")
+    assert "API limit" not in fine.clause
