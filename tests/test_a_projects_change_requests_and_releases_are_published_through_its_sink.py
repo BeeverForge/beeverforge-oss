@@ -126,7 +126,11 @@ class Forge:
         self._spend()
         if self.unreadable:
             return None
-        return _paged(self.rels.values(), updated_since, cursor, page_size, ReleasePage)
+        page = _paged(self.rels.values(), updated_since, cursor, page_size, ReleasePage)
+        # a draft is not a release yet; the page says how far back the pass must read again
+        drafts = [d for d in getattr(self, "drafts", {}).values()
+                  if not updated_since or d >= updated_since]
+        return page.model_copy(update={"hold": min(drafts)}) if drafts else page
 
 
 class ChangeRequestsOnly(Forge):
@@ -241,6 +245,24 @@ def test_an_update_that_changes_nothing_published_publishes_nothing(state):
     _round(forge, sink, clock, state)
 
     assert len(sink.given) == published
+
+
+def test_a_draft_published_after_the_watermark_moved_past_it_is_published(state):
+    """A draft created at T1 is skipped; a release created at T2 moves the pass on; the draft is
+    published at T3 and keeps its creation moment T1. It must still be read and published."""
+    forge, sink, clock = Forge([], [_rel(2)]), Sink(models={delivery.RELEASES}), Clock()
+    forge.drafts = {"v1.1.0": _stamp(1)}
+    _round(forge, sink, clock, state)
+    assert [r.key for r in sink.rows(delivery.RELEASES)] == ["v1.2.0"]
+
+    clock.tick()
+    del forge.drafts["v1.1.0"]
+    forge.rels["v1.1.0"] = Release(ref="v1.1.0", cut_at=clock().isoformat(), version="1.1.0",
+                                   updated_at=_stamp(1))
+    _round(forge, sink, clock, state)
+
+    assert [r.key for r in sink.rows(delivery.RELEASES)] == ["v1.2.0", "v1.1.0"]
+    assert sink.rows(delivery.RELEASES)[-1].body["cut_at"] == clock().isoformat()
 
 
 # ── paging within the forge's budget, and the backfill across rounds ─────────────────────────────
@@ -638,3 +660,50 @@ def test_a_projects_activity_starts_no_page_once_its_read_time_is_spent(tmp_path
     assert "no time left" in said, said
     assert SqliteMetricsSink(tmp_path / "metrics.db").publications(
         "acme", work_history.MODEL) == []
+
+
+def test_a_forge_that_cannot_be_built_publishes_that_its_delivery_could_not_be_read(
+        tmp_path, monkeypatch):
+    """A refused credential or a misconfigured forge is not a quiet project: each delivery model
+    is published as `readable: false`, never left at the last header, which said readable."""
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+    from beeverforge.runtime.temporal import activities
+
+    _plain_deployment(tmp_path, monkeypatch, "acme")
+
+    def refused(project):
+        raise RuntimeError("the credential store refused the forge's credential")
+
+    monkeypatch.setattr(activities, "_forge_for", refused)
+
+    said = asyncio.run(activities.publish_work_history("acme"))
+
+    store = SqliteMetricsSink(tmp_path / "metrics.db")
+    for model in delivery.MODELS:
+        header = {r["key"]: r for r in store.publications("acme", model)}[""]["body"]
+        assert header["readable"] is False, (said, header)
+    assert "could not be read" in said, said
+
+
+def test_a_tracker_that_cannot_be_built_marks_its_history_and_still_publishes_delivery(
+        tmp_path, monkeypatch):
+    from beeverforge.adapters.tracker import registry
+    from beeverforge.observability import work_history
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+    from beeverforge.runtime.temporal import activities
+
+    _plain_deployment(tmp_path, monkeypatch, "acme")
+
+    def refused(*_a, **_kw):
+        raise RuntimeError("the tracker's credential was refused")
+
+    monkeypatch.setattr(registry, "build_tracker", refused)
+
+    said = asyncio.run(activities.publish_work_history("acme"))
+
+    store = SqliteMetricsSink(tmp_path / "metrics.db")
+    history = {r["key"]: r for r in store.publications("acme", work_history.MODEL)}
+    assert history[""]["body"]["readable"] is False, said
+    for model in delivery.MODELS:
+        assert [r["body"] for r in store.publications("acme", model)] == [
+            {"readable": True, "available": False}], said

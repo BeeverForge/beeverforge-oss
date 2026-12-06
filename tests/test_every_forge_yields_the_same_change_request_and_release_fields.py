@@ -197,6 +197,24 @@ def test_github_yields_each_cut_release_with_its_version(github):
     assert "releases" in query and "CREATED_AT" in query and "DESC" in query
 
 
+def test_github_holds_the_pass_at_the_oldest_draft_it_met(github):
+    """A draft is not cut yet, and it keeps its creation moment when it is published later: the
+    page says to hold the pass's watermark at the oldest draft it met, so the next pass reads that
+    far back again and finds it once it is published."""
+    fake = _Gh([_rels([_rel("v2.0.0", created="2026-03-05T00:00:00Z"),
+                       _rel("v2.1.0-draft", draft=True, created="2026-03-03T00:00:00Z"),
+                       _rel("v1.9.0-draft", draft=True, created="2026-03-02T00:00:00Z")])])
+
+    page = github(fake).cut_releases()
+
+    assert [r.ref for r in page.items] == ["v2.0.0"]
+    assert page.hold == "2026-03-02T00:00:00Z"
+
+
+def test_github_a_page_without_a_draft_holds_nothing(github):
+    assert github(_Gh([_rels([_rel("v1.0.0")])])).cut_releases().hold == ""
+
+
 def test_github_a_release_page_that_could_not_be_read_is_none_never_empty(github):
     assert github(_Gh([], fails=True)).cut_releases() is None
 
@@ -228,12 +246,13 @@ def test_github_spends_the_budget_its_credential_reports(github, monkeypatch):
 
 
 class _Ado:
-    """Azure Repos' completed pull requests, newest-closed first, `$top` a page, filtered by
-    `minTime`/`maxTime` on the closing moment (both inclusive) — and refusing `$skip`, which
-    would page by an offset that skips a pull request when one is removed mid-pass."""
+    """Azure Repos' completed pull requests, filtered by `minTime`/`maxTime` on the closing moment
+    (both inclusive), `$top` and `$skip` a page — IN THE SERVER'S OWN ORDER, which the API does not
+    document: newest-closed first by default, newest-CREATED first (by id) with `by_id`, so the
+    adapter is held to read every pull request whichever order the service answers in."""
 
-    def __init__(self, rows: list[dict], *, fails: bool = False) -> None:
-        self.rows, self.fails = rows, fails
+    def __init__(self, rows: list[dict], *, fails: bool = False, by_id: bool = False) -> None:
+        self.rows, self.fails, self.by_id = rows, fails, by_id
         self.asked: list[tuple[str, dict]] = []
 
     def call(self, method, path, *, body=None, params=None, **_kw):
@@ -241,12 +260,13 @@ class _Ado:
             raise RuntimeError("azure answered 503")
         params = dict(params or {})
         self.asked.append((path, params))
-        assert "$skip" not in params, "an offset cursor skips a row removed mid-pass"
         lo, hi = params.get("searchCriteria.minTime"), params.get("searchCriteria.maxTime")
+        key = ((lambda r: r["pullRequestId"]) if self.by_id
+               else (lambda r: (r["closedDate"], r["pullRequestId"])))
         rows = sorted((r for r in self.rows if (not lo or r["closedDate"] >= lo)
-                       and (not hi or r["closedDate"] <= hi)),
-                      key=lambda r: (r["closedDate"], r["pullRequestId"]), reverse=True)
-        return {"value": rows[:int(params["$top"])]}
+                       and (not hi or r["closedDate"] <= hi)), key=key, reverse=True)
+        skip = int(params.get("$skip") or 0)
+        return {"value": rows[skip:skip + int(params["$top"])]}
 
 
 def _ado_pr(number, *, closed=None, description=""):
@@ -254,13 +274,31 @@ def _ado_pr(number, *, closed=None, description=""):
             "closedDate": closed or f"2026-03-01T00:00:{number:02d}Z", "description": description}
 
 
+#: The moment a pass's window closes at: every pull request in these tests closed before it.
+NOW = "2026-03-10T00:00:00Z"
+
+
 def _azure(rows, **kw):
+    from datetime import datetime
+
     from beeverforge.adapters.forge.azure_devops import AzureReposForge
 
     forge = AzureReposForge("web", organization="o", project="p", token="t")
     fake = _Ado(rows, **kw)
     forge._client = lambda: fake
+    forge.clock = lambda: datetime.fromisoformat(NOW)
     return forge, fake
+
+
+def _whole_pass(forge, *, page_size=2, since=""):
+    out, cursor = [], ""
+    while True:
+        page = forge.merged_change_requests(updated_since=since, cursor=cursor,
+                                            page_size=page_size)
+        out += [c.ref for c in page.items]
+        cursor = page.cursor
+        if not cursor:
+            return out
 
 
 def test_azure_yields_each_completed_pull_request_a_page_at_a_time():
@@ -287,15 +325,41 @@ def test_azure_yields_each_completed_pull_request_a_page_at_a_time():
     assert [c.ref for c in rest.items] == ["28"] and rest.cursor == ""
 
 
-def test_azure_pages_by_the_last_row_read_so_a_row_removed_mid_pass_skips_nothing():
-    forge, fake = _azure([_ado_pr(n) for n in (30, 29, 28, 27)])
+@pytest.mark.parametrize("by_id", [False, True], ids=["newest closed first", "newest id first"])
+def test_azure_reads_every_pull_request_once_whatever_order_the_service_answers_in(by_id):
+    """The API does not document the order it lists completed pull requests in. The pass pages
+    through ONE FIXED SET, every pull request closed in [watermark, the pass's start], in the
+    server's own order — so no order the service may answer in can leave one out."""
+    rows = [_ado_pr(n, closed=f"2026-03-0{1 + (n * 7) % 8}T00:00:{n:02d}Z") for n in range(1, 9)]
+    forge, _ = _azure(rows, by_id=by_id)
+
+    read = _whole_pass(forge, page_size=3)
+
+    assert sorted(read, key=int) == [str(n) for n in range(1, 9)]
+    assert len(read) == 8, "each pull request is read exactly once"
+
+
+def test_azure_a_pull_request_completed_mid_pass_shifts_no_page_and_is_read_next_pass():
+    from datetime import datetime
+
+    forge, fake = _azure([_ado_pr(n) for n in (30, 29, 28, 27)], by_id=True)
     first = forge.merged_change_requests(page_size=2)
 
-    del fake.rows[0]                                       # 30 leaves while the pass is paging
-    fake.rows.append(_ado_pr(31))                          # and 31 merges
-    rest = forge.merged_change_requests(cursor=first.cursor, page_size=2)
+    fake.rows.append(_ado_pr(31, closed="2026-03-10T00:00:05Z"))   # after the pass's window
+    rest = _whole_pass_from(forge, first.cursor)
 
-    assert [c.ref for c in first.items + rest.items] == ["30", "29", "28", "27"]
+    assert [c.ref for c in first.items] + rest == ["30", "29", "28", "27"]
+    forge.clock = lambda: datetime.fromisoformat("2026-03-11T00:00:00Z")
+    assert _whole_pass(forge, since=NOW) == ["31"], "the next pass's window holds it"
+
+
+def _whole_pass_from(forge, cursor):
+    out = []
+    while cursor:
+        page = forge.merged_change_requests(cursor=cursor, page_size=2)
+        out += [c.ref for c in page.items]
+        cursor = page.cursor
+    return out
 
 
 def test_azure_a_cursor_it_did_not_write_is_unreadable():
