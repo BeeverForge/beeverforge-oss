@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -351,6 +352,13 @@ class Project(BaseModel):
     manifest_path: str = namespace.MANIFEST
     enabled: bool = True
 
+    #: Whether this deployment runs the project's SCHEDULED rounds — the tech-lead's watch, the
+    #: knowledge refresh, the card-question sweep and the product sweep — whatever `enabled` says
+    #: about pickup. A deployment that only adds capacity to a project another deployment also runs
+    #: turns it `off`, so the board is swept, questioned and published by one of them only.
+    #: Pickup never reads this. A bare `on`/`off` in YAML 1.1 is a boolean; both spellings read.
+    rounds: Literal["on", "off"] = "on"
+
     #: Whether this project's board may receive work that exists to TEST THE FACTORY (ADR-0027).
     #:
     #: FALSE BY DEFAULT, and the default is the whole point. Proving the pipeline works needs a
@@ -517,6 +525,13 @@ class Project(BaseModel):
     #: Every deployment that shares one board should carry the same list, or each takes the queue
     #: in its own order.
     pickup_priority: list[str] = Field(default_factory=list)
+
+    @field_validator("rounds", mode="before")
+    @classmethod
+    def _rounds_in_yaml_spelling(cls, value):
+        if isinstance(value, bool):
+            return "on" if value else "off"
+        return value.strip().lower() if isinstance(value, str) else value
 
     @field_validator("pickup_priority", mode="before")
     @classmethod

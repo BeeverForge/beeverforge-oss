@@ -1540,6 +1540,7 @@ def list_projects() -> list[dict]:
             "ci": p.ci.kind if p.ci else p.tracker.kind,
             "board": p.tracker.options.get("board_number"),
             "enabled": p.enabled,
+            "rounds": getattr(p, "rounds", "on"),
             # WHY IT TRAVELS WITH THE PROJECT ROW rather than on its own endpoint: `enabled` is
             # already here and the two are read together — "the poller includes this project" and
             # "the poller will refuse every card anyway" is one answer, and splitting it across two
@@ -1568,6 +1569,21 @@ async def set_enabled(name: str, body: Toggle, request: Request) -> dict:
     _forget_box(name)
     _raise_unless_ok(outcome)
     return {"ok": True, "enabled": body.enabled, "message": outcome.message}
+
+
+class RoundsToggle(BaseModel):
+    rounds: str
+
+
+@app.post("/api/projects/{name}/rounds", dependencies=_AUTH)
+async def set_rounds(name: str, body: RoundsToggle, request: Request) -> dict:
+    """Turn a project's scheduled rounds on or off, leaving its pickup as it is.
+
+    A mapping onto the `project_set_rounds` action (C-23)."""
+    outcome = await actions.perform("project_set_rounds", by=_actor(request), project=name,
+                                    rounds=body.rounds)
+    _raise_unless_ok(outcome)
+    return {"ok": True, "rounds": body.rounds, "message": outcome.message}
 
 
 class NewProject(BaseModel):

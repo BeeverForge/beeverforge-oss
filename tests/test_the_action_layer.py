@@ -237,6 +237,7 @@ OWNED = {
     # marker that forbids the wrong thing; one identifier per row is what the table is for.
     "close_by_observation": "ack",           # closing a review finding's open loop
     "set_enabled": "enable",                 # flipping a project's pickup
+    "set_rounds": "project_set_rounds",      # flipping a project's scheduled rounds
     "list_workflows": "scan",                # the floor-counting query scan_now owned
     "start_workflow": "start",               # launching the durable path (temporal_start)
     "Popen": "start",                        # launching the local subprocess path (trigger_job)

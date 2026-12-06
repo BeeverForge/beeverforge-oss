@@ -588,6 +588,9 @@ class Probes:
     #: The labels the project picks up first, in order (`Project.pickup_priority`) — `[]` for board
     #: order. None = an older Probes; the line is not printed.
     pickup_priority: Callable[[], list[str]] | None = None
+    #: `on` or `off` — whether this deployment runs the project's scheduled rounds
+    #: (`Project.rounds`). None = an older Probes; the line is not printed.
+    rounds: Callable[[], str] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -708,6 +711,7 @@ def diagnose(probes: Probes) -> Report:
         _guarded("board_columns", lambda: _board(probes)),
         *([_guarded("pickup_priority", lambda: _pickup_priority(probes))]
           if probes.pickup_priority else []),
+        *([_guarded("rounds", lambda: _rounds(probes))] if probes.rounds else []),
         *_intake_findings(probes),
         *_board_stages(probes),
         *_pid_findings(probes),
@@ -2076,6 +2080,18 @@ def _pickup_priority(p: Probes) -> Finding:
     return Finding("pickup_priority", True,
                    "picks up " + _pickup_said(labels)
                    + ("" if labels else " — no pickup_priority set"))
+
+
+def _rounds(p: Probes) -> Finding:
+    """Whether this deployment runs the project's scheduled rounds — always a pass, and always
+    said: a project nobody sweeps or questions is explained by this line, and two deployments that
+    share a project are compared by it (one of them should have it on)."""
+    probe = p.rounds
+    state = (probe() if probe else None) or "on"
+    return Finding("rounds", True,
+                   f"rounds are {state}" + (" — this deployment works cards only; the tech-lead "
+                                            "watch, knowledge refresh, card-question and product "
+                                            "sweeps do not run here" if state == "off" else ""))
 
 
 def _board(p: Probes) -> Finding:
@@ -3671,6 +3687,7 @@ def probes_for(project) -> Probes:
         former_names=lambda checkout: _former_names_probe(project, checkout),
         jira_scope_create=lambda: jira_scope_create_line(project),
         pickup_priority=lambda: list(getattr(project, "pickup_priority", None) or []),
+        rounds=lambda: str(getattr(project, "rounds", "on") or "on"),
     )
 
 

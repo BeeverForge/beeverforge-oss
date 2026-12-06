@@ -417,6 +417,68 @@
         }
       }
     },
+    "/api/projects/{name}/rounds": {
+      "post": {
+        "summary": "Set Rounds",
+        "description": "Turn a project's scheduled rounds on or off, leaving its pickup as it is.\n\nA mapping onto the `project_set_rounds` action (C-23).",
+        "operationId": "set_rounds_api_projects__name__rounds_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoundsToggle"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Set Rounds Api Projects  Name  Rounds Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/address": {
       "get": {
         "summary": "Read Address",
@@ -8312,6 +8374,17 @@
             ],
             "title": "Enabled"
           },
+          "rounds": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rounds"
+          },
           "box": {
             "anyOf": [
               {
@@ -8561,6 +8634,19 @@
         "type": "object",
         "title": "Refusal",
         "description": "What a read answers when it refuses: ONE SENTENCE in `detail` — the shape every refusal of\nthis API has (`docs/reference/the-front-end-api.md`, *Refusals*), declared for the statuses a\nread names (`app._read`'s `refusals`) so its description says them beside the body."
+      },
+      "RoundsToggle": {
+        "properties": {
+          "rounds": {
+            "type": "string",
+            "title": "Rounds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "rounds"
+        ],
+        "title": "RoundsToggle"
       },
       "ScanResult": {
         "properties": {

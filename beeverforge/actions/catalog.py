@@ -1038,6 +1038,48 @@ async def _enable(*, project: str, by: Actor, enabled: bool = True) -> Outcome:
                 project=found.name, enabled=bool(enabled))
 
 
+# ── project_set_rounds — are this project's scheduled rounds run HERE ────────────────────────────
+
+async def _project_set_rounds(*, project: str, by: Actor, rounds: str = "") -> Outcome:
+    """Turn one project's scheduled rounds `on` or `off`, whatever its pickup is — the tech-lead's
+    watch, the knowledge refresh, the card-question sweep and the product sweep.
+
+    FOR A DEPLOYMENT THAT ONLY ADDS CAPACITY to a project another deployment also runs: it works
+    cards and nothing else, so the board is swept, questioned and published by one deployment.
+    Pickup (`enable`) never reads this, and this never reads it.
+
+    The registry write is the decision and it stands; the schedules follow at once, and an engine
+    that cannot be reached is said — the boot reconcile converges."""
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    word = str(rounds).strip().lower() if isinstance(rounds, (str, bool)) else ""
+    word = {"true": "on", "false": "off"}.get(word, word)
+    if word not in ("on", "off"):
+        return refused(INVALID, f"{found.name}'s rounds were not changed — `rounds` is `on` or "
+                                f"`off`, not {rounds!r}", project=found.name)
+    ProjectRegistry().set_rounds(found.name, word)
+    from beeverforge.runtime.temporal import schedule
+
+    tail = ("its tech-lead, knowledge, card-question and product rounds are scheduled again "
+            "where they apply." if word == "on"
+            else "none of its scheduled rounds run on this deployment; pickup is unchanged.")
+    try:
+        if word == "on":
+            await schedule.schedule_project_rounds(found.name, enabled=found.enabled)
+        else:
+            await schedule.retire_project_rounds(found.name, product=True)
+    except Exception as exc:  # the write stands; the boot reconciles
+        log.warning("could not %s %s's rounds (%s)", "schedule" if word == "on" else "retire",
+                    found.name, exc)
+        tail += (f" Its schedules could not be changed now (the engine said: {exc}); the next "
+                 f"worker boot does it.")
+    return done(f"{found.name}'s rounds are {word} — {tail} ({by})", project=found.name,
+                rounds=word)
+
+
 # ── prod release — shared plumbing for approve_prod and promote ────────────────────────────────
 #
 # `_forge_and_manifest` and `_env_prod_approvers` MOVED HERE FROM `api/app.py`, where
@@ -10166,6 +10208,20 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(NOT_FOUND,),
             required=("project",),
             optional=("enabled",),
+        ),
+        ActionSpec(
+            name="project_set_rounds",
+            summary="turn a project's scheduled rounds (tech-lead watch, knowledge refresh, "
+                    "card-question sweep, product sweep) on or off, whatever its pickup is",
+            run=_project_set_rounds,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "rounds"),
+            installation=True,
+            needs_code=False,
+            choose_when="for a deployment that only adds capacity to a project another "
+                        "deployment also runs: it works cards and nothing else",
+            params={"rounds": "`on` or `off`; off retires every scheduled round of the project "
+                              "on this deployment and leaves pickup alone"},
         ),
         ActionSpec(
             name="card_create",

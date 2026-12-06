@@ -128,6 +128,8 @@ class ProjectRow(ReadModel):
     ci: str | None = None
     board: str | int | None = None
     enabled: bool | None = None
+    #: `on` or `off`: whether this deployment runs the project's scheduled rounds.
+    rounds: str | None = None
     box: dict[str, Any] | None = None
     #: The labels this project picks up first, in order; empty is board order.
     pickup_priority: list[str] | None = None

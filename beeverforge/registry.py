@@ -971,6 +971,18 @@ class ProjectRegistry:
             raw[name]["enabled"] = enabled
             self._save_raw(raw)
 
+    def set_rounds(self, name: str, rounds: str) -> None:
+        """Turn the project's scheduled rounds `on` or `off`, whatever its pickup is. Raises
+        `KeyError` for a project not registered and `ValueError` for any other word."""
+        if rounds not in ("on", "off"):
+            raise ValueError(f"rounds is `on` or `off`, not {rounds!r}")
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            raw[name]["rounds"] = rounds
+            self._save_raw(raw)
+
 
 def token_envs(project) -> set[str]:
     """Every variable NAME a project's registry entry says holds one of its credentials."""
