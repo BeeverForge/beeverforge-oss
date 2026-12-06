@@ -110,6 +110,8 @@ from beeverforge.adapters.tracker.base import (  # noqa: E402
     BudgetAnswer,
     TicketComment,
     TicketSummary,
+    WorkItem,
+    WorkItemPage,
     list_state,
 )
 from beeverforge.adapters.tracker.base import column_keys as _column_keys  # noqa: E402
@@ -232,6 +234,73 @@ def _jql_since(stamp: str) -> str:
     return f"-{int(elapsed // 60) + 1}m"
 
 
+def _declared_names(value: object) -> tuple[str, ...]:
+    """The names a deployment declared for one word of a close: one name, a list of them, or the
+    JSON list a registry option (a string) holds — each stripped, blanks dropped, order kept."""
+    if isinstance(value, (list, tuple)):
+        raw = list(value)
+    else:
+        text = str(value or "").strip()
+        raw = [text]
+        if text.startswith("["):
+            try:
+                loaded = json.loads(text)
+            except ValueError:
+                loaded = None
+            if isinstance(loaded, list):
+                raw = loaded
+    return tuple(dict.fromkeys(str(v).strip() for v in raw if str(v or "").strip()))
+
+
+def _history_since(stamp: str) -> str:
+    """A watermark Jira produced (`2026-08-05T15:07:22.794+0100`) as an ABSOLUTE JQL moment, a day
+    before it: `"2026-08-04 14:07"` (#934).
+
+    ABSOLUTE, because the history's pass fixes its query once and reads it page after page, over
+    rounds — a relative `-90m` would slide under it. A DAY EARLY, because JQL reads a bare moment
+    in the API user's own time zone, which nothing here can see (`_jql_since` measured it): no zone
+    is a day away from UTC, so the window always starts at or before the watermark, and what it
+    reads twice the history's hash guard publishes once. A stamp that does not parse falls back
+    to `_jql_since`'s relative form, which is right for the one page it is evaluated on."""
+    from datetime import UTC, datetime, timedelta
+
+    text = (stamp or "").strip()
+    if not text:
+        return ""
+    for shape in ("%Y-%m-%dT%H:%M:%S.%f%z", "%Y-%m-%dT%H:%M:%S%z"):
+        try:
+            moment = datetime.strptime(text.replace("Z", "+0000"), shape)
+        except ValueError:
+            continue
+        return (moment.astimezone(UTC) - timedelta(days=1)).strftime("%Y-%m-%d %H:%M")
+    return _jql_since(text)
+
+
+def _history_cursor_of(jql: str, token: str) -> str:
+    """A history cursor: the pass's JQL and Jira's token for its next page, as one opaque string
+    (`JiraTracker.work_items` says why the query travels with the token)."""
+    import base64
+
+    raw = json.dumps({"jql": jql, "token": token}, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).decode()
+
+
+def _history_cursor(cursor: str) -> tuple[str, str]:
+    """`(jql, token)` out of a history cursor; `("", cursor)` for a bare token, whose page is then
+    asked with the query built now — the shape a cursor had before it carried its query."""
+    import base64
+
+    if not cursor:
+        return "", ""
+    try:
+        held = json.loads(base64.urlsafe_b64decode(cursor.encode()))
+        if isinstance(held, dict) and isinstance(held.get("jql"), str) and held.get("token"):
+            return held["jql"], str(held["token"])
+    except (ValueError, TypeError):
+        pass
+    return "", cursor
+
+
 def within_scope(where: str, scope: str) -> str:
     """`where` narrowed to the project's `scope_jql` — `where AND (<scope>)` — or `where` unchanged
     when no scope is declared.
@@ -312,7 +381,9 @@ class JiraTracker:
 
     def __init__(self, *, site: str, project_key: str, email: str, token: str | None = None,
                  status_map: dict[str, str] | None = None, issue_type: str = "Task",
-                 not_delivered_resolution: str = "", not_delivered_status: str = "",
+                 not_delivered_resolution: str | list[str] = "",
+                 not_delivered_status: str | list[str] = "",
+                 duplicate_resolution: str = "",
                  intake_status: str = "", language: str | None = None,
                  scope_jql: str = "", scope_labels: list[str] | str | None = None,
                  scope_component: str = "", refused: str = "") -> None:
@@ -331,11 +402,20 @@ class JiraTracker:
         #: `Won't Do`, `Não será feito`, whatever its administrator called it. `""` is the honest
         #: default and it is not a gap: a literal here would be a name most sites do not have, sent
         #: on every withdrawn close and refused on every one.
-        self.not_delivered_resolution = str(not_delivered_resolution or "").strip()
+        #: SEVERAL MAY BE DECLARED (the decision on #934: a site can withdraw work under more
+        #: than one name) — a list, or the JSON list a registry option holds; every one of them
+        #: reads as not delivered, and a withdrawn close writes the first.
+        self.not_delivered_resolutions = _declared_names(not_delivered_resolution)
+        self.not_delivered_resolution = next(iter(self.not_delivered_resolutions), "")
         #: …and its name for the STATUS that means the same, on a site that says it with a column
         #: of its own rather than with a field (a team-managed project has no screen to carry a
         #: resolution). `""` for the same reason: `Cancelled` is a name most sites do not have.
-        self.not_delivered_status = str(not_delivered_status or "").strip()
+        self.not_delivered_statuses = _declared_names(not_delivered_status)
+        self.not_delivered_status = next(iter(self.not_delivered_statuses), "")
+        #: THIS SITE's name for the resolution that means "the same work as another issue" — what
+        #: the work-item history publishes as `duplicate` (#934). Unset is Jira's own `Duplicate`,
+        #: the name its default resolution scheme ships with; matched without case either way.
+        self.duplicate_resolution = str(duplicate_resolution or "").strip() or "Duplicate"
         #: THIS SITE's name for the status a new issue of `issue_type` is created in — its
         #: workflow's initial status, which Jira publishes only to an administrator of the workflow
         #: (#543). `""` = not declared, and the board reads it off the workflow where it can.
@@ -943,6 +1023,91 @@ class JiraTracker:
         found.sort(key=lambda t: t.updated_at, reverse=True)
         return found[:limit] if limit > 0 else found
 
+    _HISTORY_FIELDS = ["issuetype", "labels", "parent", "status", "created", "resolutiondate",
+                       "resolution", "updated"]
+
+    def work_items(self, *, updated_since: str = "", cursor: str = "",
+                   page_size: int = 50) -> WorkItemPage | None:
+        """One `search/jql` page of the project's issues, newest-updated first, in the fields a
+        `WorkItem` carries (`HistoryReadable`, #934).
+
+        THE CURSOR CARRIES ITS QUERY, AND THE QUERY AN ABSOLUTE WINDOW. A `nextPageToken`
+        belongs to the JQL that produced it, so the query is fixed on a pass's first page and
+        travels inside the cursor with the token (`_history_cursor`). The window in it is an
+        absolute moment (`_history_since`), never `list_tickets`' relative `-90m`: a relative
+        window means a different set of issues on every page it is evaluated for, and a pass
+        spread over rounds would lose its oldest issues while its watermark moved past them.
+
+        THE COLUMN IS THE STATUS: a Jira board's columns are the site's workflow statuses, the
+        same fact `status_map` is written in. THE CLOSING REASON, of an issue in Jira's own Done
+        category: `wont_do` for the resolution or status this deployment declared as not
+        delivered (`_closed_reason`); `duplicate` for the Duplicate resolution
+        (`duplicate_resolution`, Jira's own `Duplicate` when unset); and `done` for every other —
+        the reading `triage.Ticket.delivered` gives a closed card with no word against it.
+        Open versus closed is `statusCategory`, as everywhere here. Within `scope_jql`, as
+        `list_tickets` is (#752); an empty first page of a project that cannot be seen is
+        unreadable, never empty (`_project_exists`)."""
+        jql, token = _history_cursor(cursor)
+        if not jql:
+            # within this project's slice of a shared Jira project, as `list_tickets` reads (#752)
+            where = within_scope(f'project = "{self.project_key}"', self.scope_jql)
+            clauses = [where]
+            since = _history_since(updated_since)
+            if since:
+                clauses.append(f'updated >= "{since}"')
+            # NEWEST FIRST, TIES BY KEY: a total order, so the token resumes where it stopped. An
+            # issue updated mid-pass moves to the top, behind the token: it pushes one issue
+            # already read back across it (read twice, published once) and hides none, and the
+            # next pass, from the newest stamp this one saw, reads it. Ascending, the same update
+            # would pull an unread issue back behind the token and skip it.
+            jql = " AND ".join(clauses) + " ORDER BY updated DESC, key DESC"
+        payload: dict = {"jql": jql, "fields": self._HISTORY_FIELDS,
+                         "maxResults": max(1, min(int(page_size), _PAGE))}
+        if token:
+            payload["nextPageToken"] = token
+        try:
+            page = self._call("POST", "search/jql", payload)
+        except Exception as exc:  # noqa: BLE001 — an unread page is None, never []
+            log.warning("could not read the work items of %s%s (%s) — the caller is being told "
+                        "UNREADABLE, not empty", self.project_key, scope_named(self.scope_jql),
+                        str(exc)[:200])
+            return None
+        issues = [i for i in (page.get("issues") or []) if i.get("key")]
+        # ASKED ON AN INCREMENTAL READ TOO: after the backfill every read carries a watermark,
+        # and a refused token answers an anonymous 200 with no issues — "nothing changed" for ever
+        if not issues and not token and not self._project_exists():
+            return None
+        nxt = page.get("nextPageToken")
+        more = bool(nxt) and not page.get("isLast")
+        return WorkItemPage(items=[self._history_item(i) for i in issues],
+                            cursor=_history_cursor_of(jql, str(nxt)) if more else "")
+
+    def _history_item(self, issue: dict) -> WorkItem:
+        fields = issue.get("fields") or {}
+        status = fields.get("status") or {}
+        closed = str(((status.get("statusCategory") or {}).get("key")) or "").lower() == "done"
+        return WorkItem(
+            ref=str(issue.get("key") or ""),
+            state="closed" if closed else "open",
+            type=((fields.get("issuetype") or {}).get("name")) or None,
+            labels=[str(x) for x in (fields.get("labels") or [])],
+            parent=((fields.get("parent") or {}).get("key")) or None,
+            column=status.get("name") or None,
+            opened_at=fields.get("created") or None,
+            closed_at=(fields.get("resolutiondate") or None) if closed else None,
+            closing_reason=self._history_reason(fields) if closed else None,
+            updated_at=str(fields.get("updated") or ""),
+        )
+
+    def _history_reason(self, fields: dict) -> str:
+        """Why a closed issue closed, in the port's words — see `work_items`."""
+        if self._closed_reason(fields) == "not_planned":
+            return "wont_do"
+        resolution = str(((fields.get("resolution") or {}).get("name")) or "").strip()
+        if resolution and resolution.casefold() == self.duplicate_resolution.casefold():
+            return "duplicate"
+        return "done"
+
     def _project_exists(self) -> bool:
         """Whether this deployment's `project_key` names a real, visible Jira project.
 
@@ -1024,11 +1189,11 @@ class JiraTracker:
         both words is answered by whichever the card carries, because a person closing by hand
         picks either. This is asked only of a CLOSED card (`_summary`): a status of that name which
         the site files outside its Done category is open work, whatever it is called."""
-        wanted = self.not_delivered_resolution.lower()
-        got = str((fields.get("resolution") or {}).get("name") or "").strip().lower()
-        withdrawn = self.not_delivered_status.lower()
-        sits_in = str((fields.get("status") or {}).get("name") or "").strip().lower()
-        said = (wanted and got == wanted) or (withdrawn and sits_in == withdrawn)
+        wanted = {name.casefold() for name in self.not_delivered_resolutions}
+        got = str((fields.get("resolution") or {}).get("name") or "").strip().casefold()
+        withdrawn = {name.casefold() for name in self.not_delivered_statuses}
+        sits_in = str((fields.get("status") or {}).get("name") or "").strip().casefold()
+        said = (got and got in wanted) or (sits_in and sits_in in withdrawn)
         return "not_planned" if said else ""
 
     def update_body(self, ref: str, body: str) -> None:

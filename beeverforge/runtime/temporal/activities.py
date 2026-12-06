@@ -17,6 +17,7 @@ blocking launcher call to a thread so the event loop stays free to heartbeat.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re as _re_module
 import shutil
@@ -2463,6 +2464,120 @@ async def purge_expired_records() -> str:
     purged = await asyncio.to_thread(purge)
     activity.logger.info("BEEVERFORGE_METRICS_PURGED kind=%s rows=%d", kind, purged)
     return f"purged {purged} expired row(s) from the {kind} store"
+
+
+@activity.defn
+async def work_history_projects() -> list[str]:
+    """The enabled projects whose work-item history (#934) and delivery (#935) this round reads —
+    none at all when the deployment's sink takes none of those models, which is said once and
+    costs no tracker and no forge a read.
+
+    THE ROUND IS ONE ACTIVITY PER PROJECT (`WorkHistoryWorkflow`), and this is its first step. It
+    was one activity walking every project under one limit: a tracker that hung took the round of
+    every project after it. Now a project is its own activity with its own limit."""
+    from beeverforge.observability import delivery, publication, work_history
+    from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
+
+    sink = deployment_metrics_sink()
+    if not any(publication.takes(sink, m) for m in (work_history.MODEL, *delivery.MODELS)):
+        activity.logger.info("BEEVERFORGE_WORK_HISTORY the %s sink takes neither work history nor "
+                             "delivery — nothing is read and nothing is published",
+                             metrics_sink_kind())
+        return []
+    try:
+        return [p.name for p in ProjectRegistry().list() if p.enabled]
+    except Exception as exc:  # noqa: BLE001 — an unreadable registry is said, never a crash
+        activity.logger.warning("BEEVERFORGE_WORK_HISTORY could not read the registry (%s)", exc)
+        return []
+
+
+@activity.defn
+async def publish_work_history(project_name: str) -> str:
+    """One project's work-item history, read within its tracker's budget (#934,
+    `observability/work_history.py`), and its merged change requests and releases, read within its
+    forge's (#935, `observability/delivery.py`) — each published through the deployment's sink,
+    only what changed.
+
+    WITHIN ITS OWN LIMIT: every round stops starting pages `WORK_HISTORY_READ_SECONDS` after the
+    activity began (`publication.publish_round`'s `until`), so a slow tracker or forge leaves the
+    rest of its pass for the next tick instead of running into the activity's limit and losing
+    the rounds it had finished. A page already in flight ends within `gh`'s own timeout.
+
+    ITS OWN READ: the poller's `scan_todo` is not touched. The tracker is read off the event loop,
+    and the activity heartbeats while it waits, so a worker that died mid-read is noticed by the
+    engine within the heartbeat timeout rather than at the end of the activity's limit."""
+    from datetime import UTC, datetime, timedelta
+
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.credentials import tracker_token_for
+    from beeverforge.factory import bot_token_provider_for
+    from beeverforge.observability import delivery, work_history
+    from beeverforge.observability.registry import deployment_metrics_sink
+    from beeverforge.paths import project_memory_dir
+
+    def clock() -> datetime:
+        return datetime.now(UTC)
+
+    until = clock() + timedelta(seconds=WORK_HISTORY_READ_SECONDS)
+
+    def _one() -> str:
+        project = ProjectRegistry().get(project_name)
+        tok = tracker_token_for(project)
+        provider = None if tok else bot_token_provider_for(project, "tracker")
+        sink = deployment_metrics_sink()
+        notes: list[str] = []
+        # A ROW THAT CANNOT BE BUILT IS A PROJECT THAT COULD NOT BE READ (`None` below): a refused
+        # credential or a misconfigured kind publishes `readable: false` for what that row reads,
+        # never the last header, which said readable — and the other axis is still read.
+        try:
+            tracker = build_tracker(project, token=tok, token_provider=provider)
+        except Exception as exc:  # noqa: BLE001 — said, and published as unreadable
+            tracker = None
+            notes.append(f"tracker not built — {type(exc).__name__}: {str(exc)[:160]}")
+        try:
+            forge = _forge_for(project)
+        except Exception as exc:  # noqa: BLE001 — said, and published as unreadable
+            forge = None
+            notes.append(f"forge not built — {type(exc).__name__}: {str(exc)[:160]}")
+        done = work_history.publish_round(
+            project.name, tracker=tracker, sink=sink,
+            state_path=project_memory_dir(project) / "work-history.json", clock=clock, until=until,
+            # the schedule is the cadence; this only stops a second trigger inside the same
+            # period from spending the budget twice
+            every_seconds=WORK_HISTORY_MIN_SECONDS)
+        parts = [f"work history: {done.said} ({done.pages} page(s) read)"]
+        for model, part in zip(delivery.MODELS, delivery.publish_round(
+                project.name, forge=forge, sink=sink,
+                state_dir=project_memory_dir(project) / "delivery", clock=clock,
+                until=until, every_seconds=WORK_HISTORY_MIN_SECONDS), strict=True):
+            parts.append(f"{model.replace('_', ' ')}: {part.said} ({part.pages} page(s) read)")
+        return f"{project.name}: " + "; ".join(parts + notes)
+
+    task = asyncio.ensure_future(asyncio.to_thread(_one))
+    while True:
+        done, _ = await asyncio.wait({task}, timeout=WORK_HISTORY_HEARTBEAT_SECONDS)
+        if done:
+            break
+        with contextlib.suppress(RuntimeError):  # outside an activity context, as a test runs it
+            activity.heartbeat(project_name)
+    line = task.result()
+    activity.logger.info("BEEVERFORGE_WORK_HISTORY %s", line)
+    return line
+
+
+#: How often a project's history read says it is alive while its tracker answers, in seconds.
+WORK_HISTORY_HEARTBEAT_SECONDS = 20
+
+#: How long one project's rounds start pages, in seconds (#935): the workflow gives the activity
+#: four minutes, and a page already in flight may take two more (`gh`'s own timeout), so the
+#: activity ends inside its limit with every round it finished published.
+WORK_HISTORY_READ_SECONDS = 2 * 60
+
+
+#: The shortest time between two rounds of one project's history, in seconds: half the schedule's
+#: period, so a trigger by hand right after a scheduled one reads nothing, and a scheduled tick
+#: that fires a little early still reads.
+WORK_HISTORY_MIN_SECONDS = 7 * 60
 
 
 @activity.defn

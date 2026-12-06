@@ -43,15 +43,19 @@ from __future__ import annotations
 import logging
 import re
 import urllib.parse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 
 from beeverforge.adapters.azure_devops import AzureDevOpsClient, AzureDevOpsError
 from beeverforge.adapters.forge.base import (
     BranchProtection,
+    ChangeRequest,
+    ChangeRequestPage,
     CommentsNotListed,
     ForgeAdapter,
     ReviewComment,
     ReviewEvent,
+    closed_work_item,
     error_anchored_excerpt,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
@@ -1888,6 +1892,81 @@ class AzureReposForge(ForgeAdapter):
                     str(line) for line in lines))
         return error_anchored_excerpt(_redact("\n".join(chunks)), max_chars,
                                       heading=lambda line: line.startswith("### "))
+
+    # ---- what the project delivered (#935) ------------------------------------------------------
+    #
+    # Its merged change requests, and NO RELEASE READ: Azure Repos keeps tags, not releases, and a
+    # tag says when it was cut only through one more request per tag (the annotated tag object),
+    # which a paged read on a shared budget cannot spend. This row does not offer `cut_releases`,
+    # so the publication says releases are NOT AVAILABLE here — never that there are none.
+
+    def budget(self) -> str:
+        """Azure DevOps reports what is left only in the headers of the calls that spent it — the
+        declared `NOT_REPORTED`, as the Boards row answers (`tracker/azure_devops.py::budget`)."""
+        from beeverforge.adapters.tracker.base import NOT_REPORTED
+
+        return NOT_REPORTED
+
+    #: The clock a pass's window is closed by (#935); a test injects its own.
+    clock: Callable[[], datetime] = staticmethod(lambda: datetime.now(UTC))
+
+    def merged_change_requests(self, *, updated_since: str = "", cursor: str = "",
+                               page_size: int = 50) -> ChangeRequestPage | None:
+        """One page of this repository's COMPLETED pull requests (`ChangeRequestsReadable`, #935).
+        Completed is merged here (abandoned is its own status) and is final: a completed pull
+        request is never reopened or removed. The merge moment is `closedDate`.
+
+        ONE FIXED SET PER PASS, PAGED IN THE SERVER'S OWN ORDER. The list route does not document
+        the order it answers in, so nothing here depends on one: the pass's first page closes a
+        window at the moment it starts (`clock`), and every page asks for the pull requests closed
+        in `[updated_since, that moment]` (`queryTimeRangeType=closed`, `minTime`, `maxTime`) at an
+        offset into that one set. A pull request completed during the pass closes after the
+        window and cannot shift a page; it is the next pass's, whose window starts at the newest
+        merge this one read. The cursor is `<offset>|<window end>`.
+
+        The work item is read off the description (`base.closed_work_item`) — the factory names it
+        `#1234` in the lead — never through the per-pull-request work-item route, one request
+        each. A description edited after the merge is not read again: the pass pages by the merge
+        moment, which an edit does not move."""
+        try:
+            if cursor:
+                offset, _, until = cursor.partition("|")
+                start = int(offset)
+                if not until or start < 0:
+                    raise ValueError(cursor)
+            else:
+                start = 0
+                until = self.clock().astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        except ValueError:
+            log.warning("a change-request cursor %r is not one this adapter wrote", cursor)
+            return None
+        size = max(1, min(int(page_size), 100))
+        params: dict[str, str | int] = {"searchCriteria.status": "completed",
+                                        "searchCriteria.queryTimeRangeType": "closed",
+                                        "searchCriteria.maxTime": until,
+                                        "$top": size, "$skip": start}
+        if updated_since:
+            params["searchCriteria.minTime"] = updated_since
+        try:
+            answer = self._client().call(
+                "GET", f"git/repositories/{urllib.parse.quote(self.repo)}/pullrequests",
+                params=params)
+        except Exception as exc:  # noqa: BLE001 — an unread page is None, never []
+            log.warning("could not read the merged pull requests of %s (%s) — UNREADABLE, not "
+                        "empty", self.repo, _redact(str(exc))[:200])
+            return None
+        rows = answer.get("value") if isinstance(answer, dict) else None
+        if not isinstance(rows, list):
+            log.warning("the merged pull requests of %s came back without a `value` collection",
+                        self.repo)
+            return None
+        items = [ChangeRequest(ref=str(r["pullRequestId"]), merged_at=str(r["closedDate"]),
+                               work_item=closed_work_item(str(r.get("description") or "")),
+                               updated_at=str(r["closedDate"]))
+                 for r in rows if isinstance(r, dict) and r.get("pullRequestId")
+                 and r.get("closedDate") and r.get("status", "completed") == "completed"]
+        more = len(rows) >= size
+        return ChangeRequestPage(items=items, cursor=f"{start + size}|{until}" if more else "")
 
     # ---- tags ---------------------------------------------------------------------------------
 

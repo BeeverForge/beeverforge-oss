@@ -27,8 +27,9 @@ MUTATIONS = [
      "        if True:\n            self.set_state(ref, JobState.DONE)"),
 
     ("a literal default pretends every site has a `Won't Do`", JIRA,
-     "str(not_delivered_resolution or \"\").strip()",
-     "str(not_delivered_resolution or \"Won't Do\").strip()"),
+     # re-pinned 2026-12-06 (#934): the option became one or several names
+     "self.not_delivered_resolutions = _declared_names(not_delivered_resolution)",
+     "self.not_delivered_resolutions = _declared_names(not_delivered_resolution or \"Won't Do\")"),
 
     ("`resolution` is not asked of `search/jql`, so it is never answered", JIRA,
      "    _LIST_FIELDS = [\"summary\", \"description\", \"status\", \"resolution\", \"labels\", "
@@ -42,11 +43,11 @@ MUTATIONS = [
 
     ("delivery is decided from a resolution name nobody configured", JIRA,
      # re-pinned 2026-09-19: the resolution is one half of `said` now
-     "        said = (wanted and got == wanted) or",
+     "        said = (got and got in wanted) or",
      "        said = (got and got != \"done\") or"),
 
     ("the configured name is compared by case, and a person's `WON'T DO` reads as delivered", JIRA,
-     "        got = str((fields.get(\"resolution\") or {}).get(\"name\") or \"\").strip().lower()",
+     "        got = str((fields.get(\"resolution\") or {}).get(\"name\") or \"\").strip().casefold()",
      "        got = str((fields.get(\"resolution\") or {}).get(\"name\") or \"\").strip()"),
 
     ("a site that refuses the field leaves the card open: the 400 is not degraded", JIRA,

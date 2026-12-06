@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.the_runners_trust import CHECKOUT_ROOT, the_runners_trust_in_the_checkout
 from tests.the_tree_read_once import forget as forget_the_trees
 
 #: Everything that would let a test ACT on real infrastructure. Deliberately not "every secret" —
@@ -343,6 +344,7 @@ def _git_asks_this_suite_who_it_is() -> object:
         "[maintenance]\n\tauto = false\n"
         "[gc]\n\tauto = 0\n"
         "[receive]\n\tautogc = false\n"
+        + the_runners_trust_in_the_checkout(CHECKOUT_ROOT)
     )
     patch = pytest.MonkeyPatch()
     patch.setenv("GIT_CONFIG_GLOBAL", str(config))
