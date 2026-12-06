@@ -1818,9 +1818,19 @@ def _do_split(inp: SplitInput) -> str:
 async def split_ticket(inp: SplitInput) -> str:
     """ADR-0013 D3 — the autonomous splitter: children created with the .a/.b naming, parent
     linked + closed. The children land in Backlog; sequencing stays a human decision."""
-    return await _heartbeat_while(
-        lambda: _do_split(inp), f"split {inp.project}#{inp.issue}"
-    )
+    from beeverforge.adapters.rate_limit import RateLimited
+
+    try:
+        return await _heartbeat_while(
+            lambda: _do_split(inp), f"split {inp.project}#{inp.issue}"
+        )
+    except RateLimited as exc:
+        # The forge's budget is out. Re-asking now cannot succeed, so the engine's own retry is
+        # refused (non_retryable) and the WORKFLOW waits for `reset_at` on a durable timer (#700).
+        # The reset rides in the error's details: the type of an exception does not cross the
+        # activity boundary, an `ApplicationError`'s `type` and details do.
+        raise ApplicationError(str(exc), exc.reset_at, type="RateLimited",
+                               non_retryable=True) from exc
 
 
 @activity.defn

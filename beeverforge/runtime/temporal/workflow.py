@@ -17,12 +17,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 from collections.abc import Mapping
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy
-from temporalio.exceptions import ActivityError, TimeoutType, WorkflowAlreadyStartedError
+from temporalio.exceptions import (
+    ActivityError,
+    ApplicationError,
+    TimeoutType,
+    WorkflowAlreadyStartedError,
+)
 from temporalio.exceptions import TimeoutError as TimedOut
 from temporalio.workflow import ParentClosePolicy
 
@@ -182,6 +187,7 @@ with workflow.unsafe.imports_passed_through():
         release_passes_spent_note,
     )
     from beeverforge.techlead import CODE as CAUSE_CODE
+    from beeverforge.techlead import REQUIREMENT as CAUSE_REQUIREMENT
     from beeverforge.techlead import TREE as CAUSE_TREE
     from beeverforge.techlead import classify, remedy_for
 
@@ -319,6 +325,33 @@ _A_CLOSE_ENDS_THE_WATCH = "a-pr-closed-outside-ends-the-watch"
 # Post-merge deploy watch (ADR-0005): a project's own CI deploys on push to main; we observe
 # that run on the merge commit and notify its outcome. Poll gently — a deploy is minutes.
 _DEPLOY_POLL = timedelta(minutes=1)
+
+
+#: A split that hit the forge's rate limit waits for the reset and tries again this many times
+#: before it parks (#700); each wait is capped, so the whole is bounded.
+_MAX_SPLIT_RATE_WAITS = 3
+_MAX_SPLIT_RATE_WAIT_S = 2 * 3600.0
+
+
+def _rate_limit_reset(exc: BaseException) -> float | None:
+    """When the forge's rate limit resets (epoch seconds), if `exc` is the split activity's
+    `RateLimited` as it arrives here — an `ApplicationError` typed `RateLimited` under the
+    `ActivityError`, its first detail the reset. None when the failure is anything else."""
+    seen: set[int] = set()
+    cur: BaseException | None = exc
+    while cur is not None and id(cur) not in seen:
+        seen.add(id(cur))
+        if isinstance(cur, ApplicationError) and cur.type == "RateLimited":
+            for d in cur.details:
+                if isinstance(d, (int, float)) and not isinstance(d, bool):
+                    return float(d)
+            return workflow.now().timestamp() + 60.0  # names no reset: the platform's default
+        cur = cur.__cause__
+    return None
+
+
+def _utc(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, tz=UTC).strftime("%Y-%m-%d %H:%M:%SZ")
 
 
 @workflow.defn
@@ -3098,24 +3131,52 @@ class JobWorkflow:
             return RunResult(ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
                              note=f"pre-flight: can't size this ticket — {qs}")
         if v.verdict == "split" and v.children:
-            try:
-                note = await workflow.execute_activity(
-                    split_ticket,
-                    SplitInput(project=params.project, issue=params.issue,
-                               children=v.children, reasons=v.reasons),
-                    start_to_close_timeout=timedelta(minutes=5),
-                    retry_policy=RetryPolicy(maximum_attempts=2),  # idempotent (search-first)
-                )
-                return RunResult(ticket_id=params.issue, state=JobState.SPLIT, note=note)
-            except Exception as exc:  # noqa: BLE001
-                workflow.logger.warning("#%s: the automatic split failed (%s) — parking with the "
-                                        "proposal for a person to split by hand", params.issue, exc)
-                # splitting failed → park with the proposal so a human can split by hand
-                return RunResult(
-                    ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
-                    note=f"pre-flight judged this too large ({v.reasons[:200]}) but the "
-                         "auto-split failed — split it manually",
-                )
+            rate_waits = 0
+            while True:
+                try:
+                    note = await workflow.execute_activity(
+                        split_ticket,
+                        SplitInput(project=params.project, issue=params.issue,
+                                   children=v.children, reasons=v.reasons),
+                        start_to_close_timeout=timedelta(minutes=5),
+                        retry_policy=RetryPolicy(maximum_attempts=2),  # idempotent (search-first)
+                    )
+                    return RunResult(ticket_id=params.issue, state=JobState.SPLIT, note=note)
+                except Exception as exc:  # noqa: BLE001
+                    reset_at = _rate_limit_reset(exc) if workflow.patched(
+                        "split-waits-for-rate-limit") else None
+                    if reset_at is not None and rate_waits < _MAX_SPLIT_RATE_WAITS:
+                        # THE FORGE'S BUDGET IS OUT, NOT THE SPLIT BROKEN (#700): wait for the
+                        # reset on a durable timer (it survives a worker restart; no external
+                        # scheduler) and ask again. Bounded: the wait is capped and so is the
+                        # number of waits.
+                        rate_waits += 1
+                        wait = min(max(reset_at - workflow.now().timestamp(), 1.0),
+                                   _MAX_SPLIT_RATE_WAIT_S)
+                        workflow.logger.warning(
+                            "#%s: the forge's rate limit is spent — waiting %ds for its reset "
+                            "and splitting again (wait %d of %d)", params.issue, int(wait),
+                            rate_waits, _MAX_SPLIT_RATE_WAITS)
+                        await workflow.sleep(wait)
+                        continue
+                    workflow.logger.warning("#%s: the automatic split failed (%s) — parking with "
+                                            "the proposal for a person to split by hand",
+                                            params.issue, exc)
+                    # splitting failed → park with the proposal so a human can split by hand
+                    if reset_at is not None:
+                        why = (f"the forge's rate limit was still spent after {rate_waits} "
+                               f"waits (resets at {_utc(reset_at)})")
+                    else:
+                        why = "the auto-split failed"
+                    return RunResult(
+                        ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
+                        note=f"pre-flight judged this too large ({v.reasons[:200]}) but "
+                             f"{why} — split it manually",
+                        # DECLARED, NOT RE-READ: the note names a rate limit, which the tech-lead
+                        # would read as throttling and auto-resume — into a run of the ticket the
+                        # sizer said is too large. The ticket needs a person.
+                        hold_cause=CAUSE_REQUIREMENT if reset_at is not None else "",
+                    )
         return await self._gather(params, v)  # fit / degraded
 
     async def _gather(self, params: JobParams, v) -> RunResult | None:

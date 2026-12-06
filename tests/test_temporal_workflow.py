@@ -582,6 +582,58 @@ async def test_preflight_split_creates_children_and_frees_the_floor(env: Workflo
     assert ran == []  # the expensive path never launched
 
 
+def _rate_limited_split(calls: list[float], *, fail_times: int, reset_in: float):
+    """A `split_ticket` that fails with the forge's rate limit `fail_times` times, as the real
+    activity does: an `ApplicationError` typed `RateLimited` carrying `reset_at` in its details."""
+    from temporalio.exceptions import ApplicationError
+
+    @activity.defn(name="split_ticket")
+    async def flaky(inp: SplitInput) -> str:
+        import time
+        calls.append(time.time())
+        if len(calls) <= fail_times:
+            raise ApplicationError("API rate limit exceeded", time.time() + reset_in,
+                                   type="RateLimited", non_retryable=True)
+        return "split into #100, #101"
+
+    return flaky
+
+
+async def test_a_rate_limited_split_waits_for_the_reset_and_retries(env: WorkflowEnvironment):
+    calls: list[float] = []
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[mock_preflight_split, _rate_limited_split(calls, fail_times=1, reset_in=3600),
+                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
+                    mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        result = await h.result()  # the durable timer is time-skipped: no busy wait
+    assert result.state == JobState.SPLIT
+    assert len(calls) == 2
+
+
+async def test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and_reset(
+        env: WorkflowEnvironment):
+    calls: list[float] = []
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[mock_preflight_split, _rate_limited_split(calls, fail_times=99, reset_in=60),
+                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
+                    mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await env.sleep(timedelta(hours=1))  # skips the workflow's reset timers
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+    assert act and "rate limit" in act["note"] and "resets at" in act["note"]
+    assert len(calls) == 4  # the first try and three retries — then it parks
+
+
 async def test_preflight_unclear_parks_for_refinement(env: WorkflowEnvironment):
     # unclear → needs_refinement PARK (single-line: floor held until Resume/Skip), and a
     # Resume re-runs — preflight judges the improved ticket again.
