@@ -32,6 +32,7 @@ from temporalio.exceptions import ApplicationError
 from beeverforge import gitpin
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.channel.registry import channel_destination
+from beeverforge.adapters.rate_limit import RateLimited
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import JobState, RunResult
@@ -96,6 +97,7 @@ from beeverforge.runtime.temporal.io import (
     TurnInput,
     TurnProgress,
 )
+from beeverforge.runtime.temporal.rate_wait import as_application_error
 from beeverforge.util import yaml_io
 
 if TYPE_CHECKING:
@@ -1817,9 +1819,13 @@ def _do_split(inp: SplitInput) -> str:
 async def split_ticket(inp: SplitInput) -> str:
     """ADR-0013 D3 — the autonomous splitter: children created with the .a/.b naming, parent
     linked + closed. The children land in Backlog; sequencing stays a human decision."""
-    return await _heartbeat_while(
-        lambda: _do_split(inp), f"split {inp.project}#{inp.issue}"
-    )
+    try:
+        return await _heartbeat_while(
+            lambda: _do_split(inp), f"split {inp.project}#{inp.issue}"
+        )
+    except RateLimited as exc:
+        # typed + non-retryable: the workflow waits for `reset_at` on a timer and asks again (#700)
+        raise as_application_error(exc) from exc
 
 
 @activity.defn

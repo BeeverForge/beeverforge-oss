@@ -168,6 +168,7 @@ with workflow.unsafe.imports_passed_through():
         SplitInput,
         TicketRef,
     )
+    from beeverforge.runtime.temporal.rate_wait import RateLimitBoundSpent, retry_through_rate_limit
 
     # WHAT THE STANDING PR WAIT IS ON, in one definition the page can read (#148, #178). It was
     # defined in this file until #178, and this file imports `temporalio` — so the panel's page,
@@ -3048,18 +3049,33 @@ class JobWorkflow:
             return RunResult(ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
                              note=f"pre-flight: can't size this ticket — {qs}")
         if v.verdict == "split" and v.children:
-            try:
-                note = await workflow.execute_activity(
-                    split_ticket,
-                    SplitInput(project=params.project, issue=params.issue,
-                               children=v.children, reasons=v.reasons),
-                    start_to_close_timeout=timedelta(minutes=5),
+            split = SplitInput(project=params.project, issue=params.issue,
+                               children=v.children, reasons=v.reasons)
+
+            async def _split() -> str:
+                return await workflow.execute_activity(
+                    split_ticket, split, start_to_close_timeout=timedelta(minutes=5),
                     retry_policy=RetryPolicy(maximum_attempts=2),  # idempotent (search-first)
                 )
+            try:
+                # PATCHED: a history from before this has no timer here (TMPRL1100). A rate limit
+                # waits for its reset on a durable timer and retries, up to a bound (#700).
+                if workflow.patched("split-waits-for-the-rate-limit"):
+                    note = await retry_through_rate_limit(
+                        _split, now=lambda: workflow.now().timestamp(), sleep=workflow.sleep)
+                else:
+                    note = await _split()
                 return RunResult(ticket_id=params.issue, state=JobState.SPLIT, note=note)
             except Exception as exc:  # noqa: BLE001
                 workflow.logger.warning("#%s: the automatic split failed (%s) — parking with the "
                                         "proposal for a person to split by hand", params.issue, exc)
+                if isinstance(exc, RateLimitBoundSpent):
+                    return RunResult(
+                        ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
+                        note=f"pre-flight judged this too large ({v.reasons[:200]}) but the "
+                             f"auto-split met the forge's rate limit and it did not clear: {exc} "
+                             "— split it manually or resume after the reset",
+                    )
                 # splitting failed → park with the proposal so a human can split by hand
                 return RunResult(
                     ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
