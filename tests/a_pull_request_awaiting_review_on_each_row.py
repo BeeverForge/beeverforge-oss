@@ -107,9 +107,9 @@ def github_projects(maps_review: bool, tmp_path, monkeypatch) -> Landing:
     if maps_review:
         options.append({"name": AWAITING_REVIEW, "id": "OPT_AWAITING_REVIEW"})
     script = [
-        ("field-list", json.dumps({"fields": [{"name": "Status", "id": "FID",
-                                               "options": options}]})),
-        ("project view", json.dumps({"id": "PID"})),
+        # the board's metadata is ONE query of our own (#728), not `project view` + `field-list`
+        ("rateLimit", json.dumps({"data": {"organization": {"projectV2": {
+            "id": "PID", "field": {"id": "FID", "options": options}}}}})),
         ("repository(owner:", json.dumps({"data": {"repository": {"issue": {"id": "NODE7"}}}})),
         ("addProjectV2ItemById",
          json.dumps({"data": {"addProjectV2ItemById": {"item": {"id": "ITEM7"}}}})),
@@ -149,8 +149,9 @@ def github_person_gated_move(monkeypatch, options, *, columns=None):
     from beeverforge.adapters.tracker.github_project import GitHubProjectBoard
 
     script = [
-        ("field-list", json.dumps({"fields": [{"name": "Status", "id": "FID", "options": options}]})),
-        ("project view", json.dumps({"id": "PID"})),
+        # the board's metadata is ONE query of our own (#728), not `project view` + `field-list`
+        ("rateLimit", json.dumps({"data": {"organization": {"projectV2": {
+            "id": "PID", "field": {"id": "FID", "options": options}}}}})),
         ("repository(owner:", json.dumps({"data": {"repository": {"issue": {"id": "NODE7"}}}})),
         ("addProjectV2ItemById",
          json.dumps({"data": {"addProjectV2ItemById": {"item": {"id": "ITEM7"}}}})),

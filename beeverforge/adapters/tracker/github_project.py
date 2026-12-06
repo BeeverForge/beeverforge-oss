@@ -11,7 +11,10 @@ import json
 import logging
 import os
 import subprocess
+import threading
+import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from beeverforge.adapters.board.columns import CANONICAL_COLUMNS
 from beeverforge.adapters.github_cli import LoginRefused, credential_of, nothing_named, refused
@@ -19,6 +22,7 @@ from beeverforge.adapters.rate_limit import RateLimited, rate_limited
 from beeverforge.adapters.tracker.base import Budget, BudgetUnreadable
 from beeverforge.contracts import JobState
 from beeverforge.contracts.refs import qualify_ref, ref_number, split_repo_ref
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.tracker.github_project")
 
@@ -99,6 +103,50 @@ def _as_me(args: list[str]) -> list[str] | None:
     return retry
 
 
+#: The clock the metadata cache and the rate-limit hold read. A parameter of the module, so a test
+#: moves it and nothing waits.
+_clock: Callable[[], float] = time.time
+
+#: When GitHub's spent budget refills (epoch seconds), once a call has been refused for it; 0 when
+#: nothing is held. Process-wide: the budget belongs to the installation, not to a board.
+_HELD_UNTIL = 0.0
+_HELD_LOCK = threading.Lock()
+
+
+def _held_until(now: float) -> float:
+    """The reset a held guard waits for, or 0 once it has passed."""
+    return _HELD_UNTIL if _HELD_UNTIL > now else 0.0
+
+
+def _hold(reset_at: float) -> None:
+    global _HELD_UNTIL
+    with _HELD_LOCK:
+        _HELD_UNTIL = max(_HELD_UNTIL, reset_at)
+
+
+def _stamp(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _held_error(reset_at: float) -> RateLimited:
+    """The refusal a held guard answers with — named, and carrying the reset, so the caller's
+    queue (`adapters/tracker/deferred.py`) applies the write after it instead of failing the job."""
+    return RateLimited(
+        f"GitHub's GraphQL budget is spent — every GitHub board call is held until its reset at "
+        f"{_stamp(reset_at)} (BEEVERFORGE_GITHUB_RATE_LIMIT_HELD)", reset_at=reset_at)
+
+
+def _note_refusal(p):
+    """`p`, after holding the guard when it is GitHub refusing for its rate limit (#728): the
+    reset the answer names (its header, or GraphQL's `resetAt`) is when the next call is let go."""
+    limited = rate_limited(p, clock=_clock) if p.returncode != 0 else None
+    if limited is not None:
+        _hold(limited.reset_at)
+        log.warning("BEEVERFORGE_GITHUB_RATE_LIMIT_HELD GitHub refused a call for its rate limit — "
+                    "every board call is held until %s", _stamp(limited.reset_at))
+    return p
+
+
 def _run_gh(args: list[str], token: str | None):
     """One `gh` call, retried once as `@me` when gh cannot type the owner.
 
@@ -112,6 +160,10 @@ def _run_gh(args: list[str], token: str | None):
     if why:
         log.warning("BEEVERFORGE_GH_NOTHING_NAMED %s", why)
         return refused(args, why)
+    held = _held_until(_clock())
+    if held:
+        # THE BUDGET IS SPENT AND THE RESET IS KNOWN: asking again buys nothing but a longer wait
+        raise _held_error(held)
     try:
         p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60,
                            env=_env(token))
@@ -131,7 +183,7 @@ def _run_gh(args: list[str], token: str | None):
                 return p
             if second.returncode == 0:
                 return second
-    return p
+    return _note_refusal(p)
 
 
 def _gh_json(args: list[str], token: str | None = None) -> dict:
@@ -179,6 +231,32 @@ def _is_wrong_root(message: str) -> bool:
 BUDGET_FLOOR = 200
 
 
+def _graphql_budget(token: str | None) -> Budget | None:
+    """What GraphQL ITSELF says is left — `rateLimit { remaining resetAt }` — or None when it said
+    nothing. REST `/rate_limit` shows one of the installation's GraphQL counters, and measured
+    (#728) it read 1,947 of 5,000 while GraphQL answered `graphql_rate_limit` with none left. A
+    budget GraphQL refuses to answer for is spent: zero remaining, and the reset it named."""
+    try:
+        d = _gh_json(["api", "graphql", "-f",
+                      "query=query { rateLimit { cost limit remaining resetAt } }"], token)
+    except RateLimited as exc:
+        return Budget(resource="graphql", remaining=0, limit=0, reset_epoch=int(exc.reset_at),
+                      floor=BUDGET_FLOOR, vendor="GitHub")
+    except Exception as exc:  # noqa: BLE001 — REST still answers; this half is simply unread
+        log.info("could not read the GraphQL rateLimit (%s)", str(exc)[:160])
+        return None
+    r = ((d or {}).get("data") or {}).get("rateLimit")
+    if not isinstance(r, dict) or "remaining" not in r:
+        return None
+    try:
+        stamp = str(r.get("resetAt")).replace("Z", "+00:00")
+        reset = int(datetime.fromisoformat(stamp).timestamp())
+    except ValueError:
+        reset = 0
+    return Budget(resource="graphql", remaining=int(r["remaining"]), limit=int(r.get("limit") or 0),
+                  reset_epoch=reset, floor=BUDGET_FLOOR, vendor="GitHub")
+
+
 def github_rate(token: str | None = None) -> Budget:
     """The GitHub API budget for the MOST-constrained of graphql/core (the board scan spends
     graphql, issue ops spend core), as the port's `Budget`. Reached through
@@ -195,7 +273,7 @@ def github_rate(token: str | None = None) -> Budget:
     except Exception as exc:  # noqa: BLE001 — every failure shape is the same answer: unreadable
         raise BudgetUnreadable(
             f"could not read the GitHub rate limit ({str(exc)[:200]})") from exc
-    worst: Budget | None = None
+    worst: Budget | None = _graphql_budget(token)
     for res in ("graphql", "core"):
         r = d.get(res)
         if not r:
@@ -208,6 +286,86 @@ def github_rate(token: str | None = None) -> Budget:
     if worst is None:
         raise BudgetUnreadable("the GitHub rate-limit answer named neither graphql nor core")
     return worst
+
+
+#: How long a board's metadata is trusted, seconds. A column renamed on GitHub is picked up after
+#: this; between, every board in the process reuses the one read (#728).
+META_TTL = 600.0
+
+#: (owner, project number) -> (read at, project id, fields). Per process, not per board: each
+#: activity builds a new tracker and a new board, and each used to buy the metadata again.
+_META: BoundedDict[tuple[str, str], tuple[float, str, list[dict]]] = BoundedDict(256)
+_META_LOCK = threading.Lock()
+
+
+def _meta_query(root: str, number: int) -> str:
+    """The board's metadata in ONE document costing at most a point: a single project node, the
+    Status field looked up by name, its options — nothing paged, no `fields(first:)` listing.
+    `rateLimit` rides along, so the cost and what is left are read from the answer itself."""
+    return (
+        "query($login: String!) { rateLimit { cost remaining resetAt } "
+        f"{root}(login: $login) {{ projectV2(number: {number}) {{ id "
+        'field(name: "Status") { ... on ProjectV2SingleSelectField { id options { id name } } } '
+        "} } }"
+    )
+
+
+def _read_board_meta(owner: str, number: str, token: str | None) -> tuple[str, list[dict]]:
+    """`(project id, fields)` read from GitHub — organisation first, user second.
+
+    Both roots are tried because only the owner knows which it is, and the ORG probe may not
+    decide the outcome: without `read:org` GitHub FAILS that query rather than answering null,
+    which is how a personal account's board became unreadable under `gh project`. A spent
+    budget is raised as itself (`RateLimited`) and never read as a wrong root; every other
+    failure travels into the message if neither root answers."""
+    if not (owner or "").strip():
+        raise RuntimeError("cannot read the board: no owner is named, and `gh` would guess one")
+    try:
+        project_number = int(str(number).strip())
+    except ValueError:
+        raise RuntimeError(f"cannot read the board: {number!r} is not a project number") from None
+    why: list[str] = []
+    for root in ("organization", "user"):
+        p = _run_gh(["api", "graphql", "-f", f"query={_meta_query(root, project_number)}",
+                     "-f", f"login={owner}"], token)
+        if p.returncode != 0:
+            limited = rate_limited(p, clock=_clock)
+            if limited is not None:
+                raise _held_error(limited.reset_at)
+            why.append(f"as a {root}: {(p.stderr or '').strip()[:160]}")
+            continue
+        try:
+            data = json.loads(p.stdout)["data"]
+        except (ValueError, KeyError, TypeError):
+            why.append(f"as a {root}: an unreadable GraphQL answer")
+            continue
+        cost = data.get("rateLimit") or {}
+        log.info("board %s/%s metadata read: cost=%s remaining=%s resetAt=%s", owner, number,
+                 cost.get("cost"), cost.get("remaining"), cost.get("resetAt"))
+        project = (data.get(root) or {}).get("projectV2")
+        if not project:
+            why.append(f"as a {root}: no project {project_number} is visible there")
+            continue
+        status = project.get("field") or {}
+        fields = ([{"name": "Status", "id": status["id"],
+                    "options": status.get("options") or []}] if status.get("id") else [])
+        return project["id"], fields
+    raise RuntimeError(f"the board {owner}/{number} could not be read — " + "; ".join(why))
+
+
+def _board_meta(owner: str, number: str, token: str | None) -> tuple[str, list[dict]]:
+    """The board's metadata, from the process's cache while it is younger than `META_TTL`. The
+    lock is held across the read, so N activities starting together make ONE read, not N. A
+    failed read caches nothing: the next call asks again."""
+    key = (owner.strip().lower(), str(number).strip())
+    with _META_LOCK:
+        now = _clock()
+        hit = _META.get(key)
+        if hit and now - hit[0] < META_TTL:
+            return hit[1], hit[2]
+        project_id, fields = _read_board_meta(owner, number, token)
+        _META[key] = (now, project_id, fields)
+        return project_id, fields
 
 
 #: login → `"orgs"` or `"users"`, for the process. The answer cannot change for a login and the
@@ -281,32 +439,15 @@ class GitHubProjectBoard:
         return credential_of(self)
 
     def _ensure_meta(self) -> None:
+        """The project id, the Status field and its options — from this process's cache when it
+        holds them (#728). Every activity builds a new board, and the fetch used to be
+        `gh project view` plus `gh project field-list`, about 101 GraphQL points a call; now it is
+        one query of at most a point, made at most once per `META_TTL` per board, so a renamed
+        column is still picked up."""
         if self._project_id:
             return
-        try:
-            proj = _gh_json(
-                ["project", "view", self.number, "--owner", self.owner, "--format", "json"],
-                self.token)
-            fields = _gh_json(
-                ["project", "field-list", self.number, "--owner", self.owner, "--format", "json"],
-                self.token,
-            )["fields"]
-        except RuntimeError as exc:
-            if _UNKNOWN_OWNER not in str(exc).lower():
-                raise
-            # THE OWNER IS RESOLVED THE WAY CREATION ALREADY RESOLVES IT. `gh project` types the
-            # `--owner` login itself, in one document that asks the organisation and the user at
-            # once — so a token without `read:org` (which a PERSONAL account has no reason to
-            # carry, and our own guide does not ask for) fails the whole answer, and the `@me`
-            # retry above cannot save every gh build either. Board CREATION never had this
-            # problem: it asks our own GraphQL, organisation first and user second, treating a
-            # failed org probe as "not an org" (`github_board_setup._owner_id`). The board this
-            # platform had just created was unreadable by the same platform — measured in the
-            # pilot, twice (2026-08-13, and again after the first fix, 2026-08-14).
-            log.info("gh could not type the owner of %s/%s — resolving the project through "
-                     "GraphQL, organisation first and user second", self.owner, self.number)
-            proj, fields = self._meta_via_graphql(exc)
-        self._learn_meta(proj["id"], fields)
+        project_id, fields = _board_meta(self.owner, self.number, self.token)
+        self._learn_meta(project_id, fields)
 
     def _learn_meta(self, project_id: str, fields: list[dict]) -> None:
         """Remember the project id and the Status options, from whichever read carried them."""
@@ -318,41 +459,6 @@ class GitHubProjectBoard:
         # instance untouched so the next call retries, not half-initialised forever (a one-blip
         # rate limit used to poison every subsequent set_column on this instance).
         self._project_id = project_id
-
-    def _meta_via_graphql(self, first: Exception) -> tuple[dict, list[dict]]:
-        """`(project, fields)` for a board `gh` could not address — one query, no owner typing.
-
-        Both roots are tried because only the owner knows which it is, and the ORG probe may not
-        decide the outcome: without `read:org` GitHub FAILS that query rather than answering
-        null, which is exactly how a personal account's board became unreadable. Both failures
-        travel into the message if neither answers — a retry whose own error is swallowed is a
-        fix nobody can confirm from the field."""
-        from beeverforge.adapters.tracker.github_board_setup import BoardSetupError, _gh_graphql
-
-        number = int(str(self.number).strip())
-        why: list[str] = [f"as `--owner {self.owner}`: {first}"]
-        for root in ("organization", "user"):
-            query = (
-                f"query($login: String!) {{ {root}(login: $login) "
-                f"{{ projectV2(number: {number}) {{ id "
-                'field(name: "Status") { ... on ProjectV2SingleSelectField '
-                "{ id options { id name } } } } } }"
-            )
-            try:
-                data = _gh_graphql(query, self.token, login=self.owner)
-            except BoardSetupError as exc:
-                why.append(f"as a {root}: {str(exc)[:160]}")
-                continue
-            project = (data.get(root) or {}).get("projectV2")
-            if not project:
-                why.append(f"as a {root}: no project {number} is visible there")
-                continue
-            status = project.get("field") or {}
-            fields = ([{"name": "Status", "id": status.get("id"),
-                        "options": status.get("options") or []}] if status.get("id") else [])
-            return {"id": project["id"]}, fields
-        raise RuntimeError(
-            f"the board {self.owner}/{self.number} could not be read — " + "; ".join(why))
 
     def add_item(self, *, issue_url: str) -> None:
         """Add an issue to the board (idempotent — re-adding is a no-op on GitHub's side).

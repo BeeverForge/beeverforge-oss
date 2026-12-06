@@ -98,11 +98,10 @@ class _Gh:
     def __call__(self, args: list[str], token):  # noqa: ARG002 — `_run_gh`'s own signature
         query = next((a[len("query="):] for a in args if a.startswith("query=")), "")
         fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("query="))
-        if args[:2] == ["project", "view"]:
-            return self._answer({"id": "P1"}, fails=self.down)
-        if args[:2] == ["project", "field-list"]:
-            return self._answer({"fields": [{"name": "Status", "id": "F1",
-                                             "options": [{"name": "Backlog", "id": "o1"}]}]})
+        if "rateLimit" in query and "projectV2" in query:  # the board's metadata, one query (#728)
+            return self._answer({"data": {"organization": {"projectV2": {
+                "id": "P1", "field": {"id": "F1", "options": [{"name": "Backlog", "id": "o1"}]}}}}},
+                fails=self.down)
         if "updateProjectV2ItemPosition" in query:
             self.positions.append((fields["item"], fields.get("after")))
             return self._answer({}, fails=fields["item"] in self.refuses)

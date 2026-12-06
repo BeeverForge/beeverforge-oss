@@ -1248,3 +1248,13 @@ def _the_bench_is_not_the_case(monkeypatch) -> None:
     monkeypatch.setattr(_md, "entry_points", _filtered)
     from beeverforge import plugins as _plugins
     monkeypatch.setattr(_plugins, "_cache", None)
+
+
+@pytest.fixture(autouse=True)
+def _the_github_boards_process_state_starts_empty(monkeypatch) -> None:
+    """The board metadata cache and the rate-limit hold live for the PROCESS (#728), so one test's
+    board, or its spent budget, would be the next test's. Each test starts with neither."""
+    from beeverforge.adapters.tracker import github_project
+
+    github_project._META.clear()
+    monkeypatch.setattr(github_project, "_HELD_UNTIL", 0.0)

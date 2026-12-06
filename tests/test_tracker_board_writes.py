@@ -49,14 +49,16 @@ _FIELDS = json.dumps({"fields": [
     ]},
 ]})
 
-#: most specific marker first — "field-list" must win over any looser match, and every GraphQL
+#: most specific marker first — the metadata query ("rateLimit") must win over any looser match, and every GraphQL
 #: DOCUMENT must win over the bare "api graphql" that reads the board. The writes stopped being
 #: `gh project item-edit` / `item-add` when a personal-account board proved unable to use them
 #: (they type the `--owner` login and demand `read:org`), so the markers are the mutations' own
 #: names — which is also what the assertions below match on.
 _SCRIPT = [
-    ("field-list", _FIELDS),
-    ("project view", json.dumps({"id": "PID"})),
+    # the board's metadata is ONE query of our own (#728), not `gh project view` + `field-list`
+    ("rateLimit", json.dumps({"data": {"organization": {"projectV2": {
+        "id": "PID", "field": {"id": "FID", "options": json.loads(_FIELDS)["fields"][-1]["options"]}
+    }}}})),
     ("repository(owner:",
      json.dumps({"data": {"repository": {"issue": {"id": "ISSUE_NODE_7"}}}})),
     ("addProjectV2ItemById",
@@ -175,13 +177,13 @@ def test_a_successful_move_stays_quiet_and_needs_no_label(gh, caplog):
 
 
 def test_a_failed_meta_fetch_does_not_poison_the_board_for_later_calls(gh, caplog):
-    """`_project_id` assigned before the field-list fetch meant one rate-limit blip left the
+    """`_project_id` assigned before the metadata fetch meant one rate-limit blip left the
     instance permanently half-initialised: every later set_column returned False with no
     re-fetch. The split loop and promote share ONE instance across a batch — children 2..N
     must recover the moment GitHub does."""
     board = GitHubProjectBoard("org", "6", token="t")
 
-    gh.fail.add("field-list")
+    gh.fail.add("rateLimit")
     with pytest.raises(RuntimeError):
         board.set_column(issue="7", issue_url="https://github.com/o/r/issues/7",
                          name="TO-DO")

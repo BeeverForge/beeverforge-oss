@@ -46,11 +46,10 @@ class _Gh:
     def __call__(self, args: list[str], _token):
         query = next((a[len("query="):] for a in args if a.startswith("query=")), "")
         fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("query="))
-        if args[:2] == ["project", "view"]:
-            return self._answer({"id": "P1"})
-        if args[:2] == ["project", "field-list"]:
-            return self._answer({"fields": [{"name": "Status", "id": "F1", "options": [
-                {"name": "Backlog", "id": "o1"}, {"name": "In progress", "id": "o2"}]}]})
+        if "rateLimit" in query and "projectV2" in query:  # the board's metadata, one query (#728)
+            return self._answer({"data": {"organization": {"projectV2": {
+                "id": "P1", "field": {"id": "F1", "options": [
+                    {"name": "Backlog", "id": "o1"}, {"name": "In progress", "id": "o2"}]}}}}})
         if "updateProjectV2ItemFieldValue" in query:
             self.moves.append((fields["item"], fields["option"]))
             return self._answer({})

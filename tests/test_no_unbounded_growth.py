@@ -304,6 +304,8 @@ _CACHES = {
     # MOVED WITH THE PROBE (#162). The panel spelled a GitHub board URL by hand, so it carried
     # GitHub's org-vs-user asymmetry and this cache; both now live in the adapter that knows which
     # vendor has one.
+    # a board's metadata, read once per `META_TTL` per (owner, project number) (#728)
+    ("beeverforge/adapters/tracker/github_project.py", "_META"): "BoundedDict(256)",
     ("beeverforge/adapters/tracker/github_project.py", "_OWNER_KIND"):
         "one per board owner in the registry — the key is a project's board_owner, not traffic",
     # THE SETS THIS NET WAS BLIND TO UNTIL #158's REVIEW. All three are "say it once" or "do it

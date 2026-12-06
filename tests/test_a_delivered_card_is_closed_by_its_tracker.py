@@ -41,8 +41,10 @@ _ITEMS = json.dumps({"data": {"organization": {"projectV2": {"items": {
                "fieldValueByName": {"name": "In review"}}],
 }}}}})
 _SCRIPT = [
-    ("field-list", _FIELDS),
-    ("project view", json.dumps({"id": "PID"})),
+    # the board's metadata is ONE query of our own (#728), not `gh project view` + `field-list`
+    ("rateLimit", json.dumps({"data": {"organization": {"projectV2": {
+        "id": "PID", "field": {"id": "FID", "options": json.loads(_FIELDS)["fields"][-1]["options"]}
+    }}}})),
     ("repository(owner:", json.dumps({"data": {"repository": {"issue": {"id": "NODE7"}}}})),
     ("addProjectV2ItemById",
      json.dumps({"data": {"addProjectV2ItemById": {"item": {"id": "ITEM7"}}}})),

@@ -36,23 +36,23 @@ class _Run:
         self.stdout, self.stderr, self.returncode = stdout, stderr, returncode
 
 
-def _board(monkeypatch, *, gh_project: _Run, graphql):
-    """A board whose `gh project ...` answers `gh_project` and whose GraphQL answers `graphql`
-    (a callable of the query string, returning data or raising BoardSetupError)."""
+def _board(monkeypatch, *, gh_project: _Run | None = None, graphql):
+    """A board whose `gh api graphql` answers `graphql` (a callable of the query string, returning
+    the data or raising BoardSetupError, which `gh` reports as a failed call). Since #728 the
+    metadata is read by ONE query of our own — there is no `gh project …` call to answer."""
+    from beeverforge.adapters.tracker.github_board_setup import BoardSetupError
+
     calls: list[list[str]] = []
 
     def fake_run(args, capture_output=True, text=True, timeout=60, env=None, check=False):
         calls.append(list(args))
-        return _Run(returncode=1, stderr="unknown owner type")
+        query = next((a[len("query="):] for a in args if a.startswith("query=")), "")
+        try:
+            return _Run(stdout=json.dumps({"data": graphql(query)}))
+        except BoardSetupError as exc:
+            return _Run(returncode=1, stderr=str(exc))
 
     monkeypatch.setattr(gp.subprocess, "run", fake_run)
-
-    def fake_graphql(query, token, **variables):
-        calls.append(["graphql", query])
-        return graphql(query)
-
-    monkeypatch.setattr(
-        "beeverforge.adapters.tracker.github_board_setup._gh_graphql", fake_graphql)
     board = gp.GitHubProjectBoard(owner="solo-dev", number="1", token="ghp_pat")
     return board, calls
 
@@ -104,23 +104,17 @@ def test_when_nothing_answers_every_attempt_is_in_the_message(monkeypatch):
         board._ensure_meta()
 
     text = str(err.value)
-    assert "--owner solo-dev" in text, "gh's own failure is missing"
+    assert "HTTP 403 refusing the organization query" in text, "an attempt's own failure is missing"
     assert "as a organization" in text and "as a user" in text, (
         f"a swallowed attempt is a fix nobody can confirm: {text}")
 
 
-def test_a_failure_that_is_not_owner_typing_is_never_retried_into_another_story(monkeypatch):
-    """A real permission failure must surface as itself."""
+def test_a_failure_that_is_not_owner_typing_surfaces_as_itself(monkeypatch):
+    """A real permission failure must surface as itself, in the message."""
     def fake_run(args, capture_output=True, text=True, timeout=60, env=None, check=False):
         return _Run(returncode=1, stderr="HTTP 401: Bad credentials")
 
     monkeypatch.setattr(gp.subprocess, "run", fake_run)
-
-    def _boom(*a, **kw):
-        raise AssertionError("the GraphQL fallback ran for a credential failure")
-
-    monkeypatch.setattr(
-        "beeverforge.adapters.tracker.github_board_setup._gh_graphql", _boom)
     board = gp.GitHubProjectBoard(owner="acme", number="1", token="ghp_pat")
 
     with pytest.raises(RuntimeError, match="Bad credentials"):
@@ -128,24 +122,12 @@ def test_a_failure_that_is_not_owner_typing_is_never_retried_into_another_story(
 
 
 def test_the_columns_a_working_gh_returns_are_untouched(monkeypatch):
-    """The path every healthy deployment takes must not have moved."""
-    def fake_run(args, capture_output=True, text=True, timeout=60, env=None, check=False):
-        if "field-list" in args:
-            return _Run(stdout=json.dumps({"fields": [
-                {"name": "Status", "id": "F1",
-                 "options": [{"id": "o1", "name": "Backlog"}, {"id": "o2", "name": "TO-DO"}]}]}))
-        return _Run(stdout=json.dumps({"id": "PVT_kw"}))
+    """The path every healthy deployment takes: one answer from the organisation root."""
+    board, calls = _board(monkeypatch, graphql=lambda q: {
+        **_project_payload("organization"), "rateLimit": {"cost": 1, "remaining": 4999}})
 
-    monkeypatch.setattr(gp.subprocess, "run", fake_run)
-
-    def _boom(*a, **kw):
-        raise AssertionError("the fallback ran when gh answered perfectly well")
-
-    monkeypatch.setattr(
-        "beeverforge.adapters.tracker.github_board_setup._gh_graphql", _boom)
-    board = gp.GitHubProjectBoard(owner="acme", number="1", token="t")
-
-    assert board.column_names() == ["Backlog", "TO-DO"]
+    assert board.column_names() == ["Backlog", "TO-DO", "Done"]
+    assert len(calls) == 1
 
 
 # ── the property is the PRODUCT's, not GitHub's ────────────────────────────────────────────────

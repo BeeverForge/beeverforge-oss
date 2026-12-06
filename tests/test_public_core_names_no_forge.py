@@ -355,7 +355,9 @@ def _more(name: str, **options) -> Project:
 
 
 def _probe_count(spy: _Spy) -> int:
-    return sum(1 for a in spy.argv if a[:2] == ["gh", "api"])
+    """Budget reads: one per credential. A read is two calls since #728 — REST `rate_limit` and
+    GraphQL's own `rateLimit` — so the REST call is what counts a read once."""
+    return sum(1 for a in spy.argv if a[:3] == ["gh", "api", "rate_limit"])
 
 
 def test_a_SHARED_static_credential_is_asked_ONCE(monkeypatch, tmp_path):
