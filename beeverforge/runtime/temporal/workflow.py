@@ -987,9 +987,10 @@ WORK_HISTORY_HEARTBEAT_SECONDS = 60
 
 @workflow.defn
 class WorkHistoryWorkflow:
-    """Each enabled project's work-item history, published through the metrics/event sink (#934).
-    Its own small workflow on its own schedule, like the purge: the read is not the poller's
-    pickup read and must never slow it, so it is not a step in `PollWorkflow`'s tick.
+    """Each enabled project's work-item history (#934), and its merged change requests and
+    releases (#935), published through the metrics/event sink. Its own small workflow on its own
+    schedule, like the purge: the read is not the poller's pickup read and must never slow it, so
+    it is not a step in `PollWorkflow`'s tick.
 
     ONE ACTIVITY PER PROJECT, a few at a time, each under its own limit and heartbeat — and NO
     LIMIT ON THE ROUND. A round limit cannot be right for every registry: run one after another

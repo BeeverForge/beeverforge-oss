@@ -30,13 +30,17 @@ capability a sink declares is one it can decline, which is the house rule `Forge
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import logging
 import os
 import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import Literal, Protocol, runtime_checkable
 
 from pydantic import BaseModel, Field
 
@@ -182,3 +186,275 @@ def publish(sink: object, publication: Publication, state: PublishedState) -> bo
     if landed:
         state.landed(publication)
     return landed
+
+
+# ── one round of a PAGED model: read what the budget allows, publish what changed ───────────────
+#
+# Every model read from a vendor a page at a time (the work-item history, #934; the change requests
+# and releases, #935) runs the same round, so the rules above hold for each by construction, not by
+# a copy kept in step:
+#
+#   1. ask the sink whether it takes the model — one that does not costs the vendor nothing;
+#   2. ask the vendor's budget how many pages it can spare (`pages_allowed`), and read at most
+#      that many, newest first, from where the last round stopped (`read_pass`);
+#   3. publish the rows whose hash changed, with a header saying whether the history is complete
+#      and, while the first read (the backfill) is under way, from which moment it is.
+#
+# THE BACKFILL AND EVERY LATER READ ARE ONE KIND OF PASS. A pass reads every row stamped since a
+# watermark (`""` for the backfill), newest first, a page per budget unit, across as many rounds as
+# the budget makes it take. Newest first is what lets a half-finished backfill say something true:
+# every row stamped at or after the oldest one read so far has been published, so the history is
+# complete FROM that moment. When a pass reaches its last page, the newest stamp it saw becomes the
+# next pass's watermark, and a row that changed while the pass was running is read by the next.
+
+
+@dataclass(frozen=True)
+class RoundResult:
+    """What one round did, for the activity's log line."""
+
+    project: str
+    pages: int = 0
+    published: int = 0
+    said: str = ""
+
+
+@dataclass(frozen=True)
+class PagedRead:
+    """How one model is read from its vendor, a page at a time.
+
+    `fetch(updated_since=, cursor=, page_size=)` answers a `page_type` (`.items`, `.cursor`) or
+    anything else for COULD NOT READ; `row` turns an item into its published row; `stamp` is the
+    item's own stamp the pass pages by; `budgeted` is whose `budget()` the read spends, at
+    `page_cost` requests a page."""
+
+    fetch: Callable[..., object]
+    page_type: type
+    row: Callable[[object], PublishedRow]
+    stamp: Callable[[object], str]
+    budgeted: object
+    page_cost: int = 1
+
+
+def pages_allowed(budgeted: object, most: int, *, cost: int = 1) -> int:
+    """How many pages this round may read: `most`, bounded by what `budgeted`'s budget can spare.
+
+    THE BUDGET IS THE JOBS' FIRST. A vendor's `Budget.floor` is where the poller stops taking
+    cards (`tracker/base.py::Budget`); a published read spends only what is above TWICE that floor,
+    so it leaves the jobs a cushion as large as the poller's own and can never be the read that
+    pauses the factory. A page costs `cost` requests.
+
+    A VENDOR THAT REPORTS NO BUDGET (`NOT_REPORTED`) is bounded by `most` alone — there is nothing
+    else to read. A budget that COULD NOT BE READ reads nothing: the poller fails open there
+    because a stalled queue is a factory standing still, but nothing is waiting on this read, and
+    spending blind a budget the jobs share is the one thing it must not do."""
+    from beeverforge.adapters.tracker.base import NOT_REPORTED, Budget
+
+    probe = getattr(budgeted, "budget", None)
+    if not callable(probe):
+        return most
+    try:
+        answer = probe()
+    except Exception as exc:  # noqa: BLE001 — BudgetUnreadable and anything a row lets out
+        log.warning("BEEVERFORGE_PUBLICATION_BUDGET_UNREAD %s — reading no page this round, "
+                    "rather than spending a budget the jobs share without knowing what is left",
+                    str(exc)[:160])
+        return 0
+    if answer == NOT_REPORTED:
+        return most
+    if not isinstance(answer, Budget):
+        return 0
+    cost = cost if isinstance(cost, int) and cost >= 1 else 1
+    spare = answer.remaining - 2 * max(0, answer.floor)
+    return max(0, min(most, spare // cost))
+
+
+def _now(clock: Callable[[], datetime]) -> datetime:
+    now = clock()
+    return now if now.tzinfo else now.replace(tzinfo=UTC)
+
+
+def _too_soon(state: PublishedState, now: datetime, every_seconds: int) -> bool:
+    if every_seconds <= 0:
+        return False
+    try:
+        last = datetime.fromisoformat(str(state.data.get("last_round") or ""))
+    except ValueError:
+        return False
+    return (now - last).total_seconds() < every_seconds
+
+
+def read_pass(read: PagedRead, data: dict, pages: int, page_size: int, *,
+              time_left: Callable[[], bool] = lambda: True) -> tuple[list, int, bool]:
+    """Up to `pages` pages from where `data` (the state) says the pass stands, and none started
+    once `time_left()` says the round's time is up. Returns `(items, pages read, whether a page
+    could not be read)` and moves the pass on by what was read — the caller saves it only once
+    the publication landed, and the next round picks the pass up where this one stopped."""
+    items: list = []
+    done = 0
+    while done < pages and time_left():
+        since, cursor = str(data.get("since") or ""), str(data.get("cursor") or "")
+        try:
+            page = read.fetch(updated_since=since, cursor=cursor, page_size=page_size)
+        except Exception as exc:  # noqa: BLE001 — a row that raises has not read: say so
+            log.warning("a paged read raised (%s) — the page is unread", str(exc)[:160])
+            page = None
+        done += 1
+        if not isinstance(page, read.page_type):
+            return items, done, True
+        items += page.items
+        # A ROW NOT YET PUBLISHABLE (a release still a draft) that keeps its stamp when it becomes
+        # one: the page names the oldest such stamp, and the pass's watermark never moves past it,
+        # so the next pass reads that far back again and finds the row once it is there.
+        held = str(getattr(page, "hold", "") or "")
+        if held:
+            data["hold"] = min([held, *([data["hold"]] if data.get("hold") else [])])
+        stamps = [s for s in map(read.stamp, page.items) if s]
+        if stamps:
+            data["newest"] = max([str(data.get("newest") or ""), *stamps])
+            if not data.get("complete"):
+                # the backfill: everything stamped at or after the oldest row read so far is in
+                data["complete_from"] = min([*stamps, *([data["complete_from"]]
+                                                       if data.get("complete_from") else [])])
+        data["cursor"] = page.cursor
+        if not page.cursor:
+            # the pass reached its last page: the newest stamp it saw is the next one's watermark
+            if data.get("newest"):
+                data["since"] = data["newest"]
+            if data.get("hold"):
+                data["since"] = min(data["hold"], data.get("since") or data["hold"])
+            data.pop("newest", None)
+            data.pop("hold", None)
+            if not data.get("complete"):
+                data["complete"] = True
+                data.pop("complete_from", None)
+            break
+    return items, done, False
+
+
+def _rows(read: PagedRead, items: list) -> list[PublishedRow]:
+    """One row per key, its LAST read in the round winning — the most recent thing this round
+    learned of it. A round can meet a row twice when its vendor's cursor is positional and the row
+    changed between two pages; the earlier read is the older state of it."""
+    seen: dict[str, PublishedRow] = {}
+    for item in items:
+        row = read.row(item)
+        seen[row.key] = row
+    return list(seen.values())
+
+
+#: What a pass keeps in the state between rounds — put back whole when a round could not read.
+_PASS_KEYS = ("since", "cursor", "newest", "hold", "complete", "complete_from")
+
+
+def pass_header(data: dict) -> dict:
+    """Whether the history is complete, and from which moment while the backfill is under way."""
+    if data.get("complete"):
+        return {"complete": True}
+    since = data.get("complete_from")
+    return {"complete": False, **({"complete_from": since} if since else {})}
+
+
+def publish_round(project: str, model: str, *, read: PagedRead | None, sink: object,
+                  state_path: Path, clock: Callable[[], datetime], page_size: int,
+                  max_pages: int, every_seconds: int = 0,
+                  missing: Literal["unreadable", "not_available"] = "unreadable",
+                  until: datetime | None = None) -> RoundResult:
+    """One round of `project`'s `model`: read what the budget allows, publish what changed.
+
+    `read` IS NONE when the vendor does not offer this read, and `missing` says what that is: a
+    vendor that should and cannot (`unreadable`, the marker), or one that keeps no such thing
+    (`not_available`). A model that can be not available says `available` in every header, so a
+    consumer never has to infer it from an empty set of rows — an absence that is not zero.
+
+    `until` IS WHEN THE ROUND STOPS READING, by `clock`: no page is started after it, so one slow
+    vendor cannot hold a scheduled pass over every project past its timeout. What was read is
+    published, and the rest of the pass waits for the next round.
+
+    NEVER RAISES for a vendor or a sink: a row that raises is a page that was not read, a sink that
+    raises is a publication that did not land, and both are offered again next round.
+
+    ONE ROUND OF A PROJECT'S MODEL AT A TIME, held by a lock file beside its state. An activity the
+    engine timed out leaves its read running in a thread nothing can cancel; the next round must
+    not read the same pages and write the same state beside it, so it finds the lock held and
+    reads nothing this time."""
+    if not takes(sink, model):
+        return RoundResult(project, said=f"the sink does not take {model}")
+    lock = lock_path(state_path)
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return RoundResult(project, said="a previous read of this project is still running")
+        try:
+            return _round(project, model, read=read, sink=sink, state_path=state_path,
+                          clock=clock, page_size=page_size, max_pages=max_pages,
+                          every_seconds=every_seconds, missing=missing, until=until)
+        finally:
+            fcntl.flock(held, fcntl.LOCK_UN)
+
+
+def lock_path(state_path: Path) -> Path:
+    """The file a round holds while it reads and writes one project's state for one model."""
+    return Path(state_path).with_name(Path(state_path).name + ".lock")
+
+
+def _round(project: str, model: str, *, read: PagedRead | None, sink: object, state_path: Path,
+           clock: Callable[[], datetime], page_size: int, max_pages: int, every_seconds: int,
+           missing: str, until: datetime | None) -> RoundResult:
+    state = PublishedState(state_path)
+    now = _now(clock)
+    if _too_soon(state, now, every_seconds):
+        return RoundResult(project, said="read inside this cadence already")
+
+    items: list = []
+    pages, unreadable, meta = 0, False, {}
+    if read is None and missing == "not_available":
+        meta = {"available": False}
+    elif read is None:
+        unreadable = True
+        log.warning("BEEVERFORGE_PUBLICATION_UNREADABLE project=%s model=%s — its vendor cannot "
+                    "read it a page at a time; publishing that it could not be read",
+                    project, model)
+    else:
+        def time_left() -> bool:
+            return until is None or _now(clock) < until
+
+        if not time_left():
+            return RoundResult(project, said="no time left for a page this round")
+        allowed = pages_allowed(read.budgeted, max_pages, cost=read.page_cost)
+        if allowed <= 0:
+            return RoundResult(project, said="no budget to spare for a page this round")
+        stood = {k: state.data[k] for k in _PASS_KEYS if k in state.data}
+        items, pages, unreadable = read_pass(read, state.data, allowed, page_size,
+                                             time_left=time_left)
+        if unreadable:
+            # NOTHING THIS ROUND READ IS PUBLISHED beside the marker: rows next to `readable:
+            # false` are a partial list a consumer cannot tell from the whole. The pass goes back
+            # to where the last landed round left it, and is read again next round.
+            items = []
+            for k in _PASS_KEYS:
+                state.data.pop(k, None)
+            state.data.update(stood)
+        # the header keeps saying how complete the history is, readable or not
+        meta = {**({"available": True} if missing == "not_available" else {}),
+                **pass_header(state.data)}
+
+    pub = Publication(project=project, model=model, ts=now.isoformat(),
+                      rows=state.changed(_rows(read, items)) if read else [],
+                      unreadable=unreadable, meta=meta)
+    something = bool(pub.rows) or state.header_changed(pub)
+    if something and not publish(sink, pub, state):
+        # NOT SAVED: the pages this round read are read again next round, and offered again
+        return RoundResult(project, pages=pages, said="the sink did not take the publication")
+    state.data["last_round"] = now.isoformat()
+    state.save()
+    if unreadable:
+        said = "could not be read; published that it could not" if something else \
+            "still could not be read"
+    elif read is None:
+        said = "not available; published that it is not" if something else "not available"
+    else:
+        said = f"{len(pub.rows)} changed row(s) published" if something else "nothing changed"
+    return RoundResult(project, pages=pages, published=len(pub.rows) if something else 0,
+                       said=said)

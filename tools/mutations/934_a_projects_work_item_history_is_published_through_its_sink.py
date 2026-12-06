@@ -46,28 +46,30 @@ MUTATIONS = [
      '        return self.model_dump(exclude_none=True, exclude={"updated_at"})\n',
      "        return self.model_dump(exclude_none=True)\n"),
 
-    ("a publication the sink did not take is remembered as published", HIST,
-     "    if something and not publication.publish(sink, pub, state):\n",
-     "    if something and not (publication.publish(sink, pub, state) or True):\n"),
+    # re-pinned (#935): the paged round moved into `publication.publish_round`
+    ("a publication the sink did not take is remembered as published", PUB,
+     "    if something and not publish(sink, pub, state):\n",
+     "    if something and not (publish(sink, pub, state) or True):\n"),
 
     # ── the paging bound ────────────────────────────────────────────────────────────────────────
-    ("the round reads its own bound whatever the budget says", HIST,
+    # re-pinned (#935): the budget and the pass moved into `publication.py`
+    ("the round reads its own bound whatever the budget says", PUB,
      "    return max(0, min(most, spare // cost))\n",
      "    return most\n"),
 
-    ("the cushion above the vendor's floor is spent", HIST,
+    ("the cushion above the vendor's floor is spent", PUB,
      "    spare = answer.remaining - 2 * max(0, answer.floor)\n",
      "    spare = answer.remaining\n"),
 
-    ("a budget that could not be read is spent blind", HIST,
+    ("a budget that could not be read is spent blind", PUB,
      "                    str(exc)[:160])\n        return 0\n",
      "                    str(exc)[:160])\n        return most\n"),
 
-    ("a round reads past the pages it was allowed", HIST,
-     "    while read < pages:\n",
-     "    while True:\n"),
+    ("a round reads past the pages it was allowed", PUB,
+     "    while done < pages and time_left():\n",
+     "    while time_left():\n"),
 
-    ("a backfill says it is complete from the newest item it read, not the oldest", HIST,
+    ("a backfill says it is complete from the newest item it read, not the oldest", PUB,
      '                data["complete_from"] = min([*stamps,',
      '                data["complete_from"] = max([*stamps,'),
 
@@ -135,7 +137,8 @@ MUTATIONS = [
      "            # NO ROUND LIMIT, on purpose: one activity per project, each under its own limit and\n",
      "            execution_timeout=timedelta(minutes=12),\n"),
 
-    ("a round that times out leaves its read running beside the next", HIST,
+    # re-pinned (#935): the lock and the all-or-nothing round live in the shared round
+    ("a round that times out leaves its read running beside the next", PUB,
      "            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)\n",
      "            pass\n"),
 
@@ -154,17 +157,17 @@ MUTATIONS = [
      "            since = _jql_since(updated_since)\n",
      ADAPTERS),
 
-    ("a round that failed a page publishes what it read before", HIST,
-     "            data.clear()\n            data.update(before)\n            return [], read, True\n",
-     "            return items, read, True\n"),
+    ("a round that failed a page publishes what it read before", PUB,
+     "            items = []\n            for k in _PASS_KEYS:\n",
+     "            for k in _PASS_KEYS:\n"),
 
-    ("an unreadable round's header forgets the backfill", HIST,
-     "                      meta=_header(state))\n",
-     "                      meta={} if unreadable else _header(state))\n"),
+    ("an unreadable round's header forgets the backfill", PUB,
+     "                **pass_header(state.data)}\n",
+     "                **({} if unreadable else pass_header(state.data))}\n"),
 
-    ("the first read of an item in a round wins over its newest", HIST,
-     "    for item in items:\n        body = item.published()\n",
-     "    for item in items:\n        if item.ref in seen:\n            continue\n        body = item.published()\n"),
+    ("the first read of an item in a round wins over its newest", PUB,
+     "        seen[row.key] = row\n",
+     "        seen.setdefault(row.key, row)\n"),
 
     ("a token without the project scope makes every GitHub page unreadable",
      "beeverforge/adapters/tracker/github.py",
@@ -212,16 +215,16 @@ MUTATIONS = [
      ADAPTERS),
 
     # ── the marker, the capability, the store, the schedule ─────────────────────────────────────
-    ("a page that could not be read is published as a readable history", HIST,
-     "            return [], read, True\n",
-     "            return [], read, False\n"),
+    ("a page that could not be read is published as a readable history", PUB,
+     "            return items, done, True\n",
+     "            return items, done, False\n"),
 
     ("a sink that declined the model is given it anyway", PUB,
      "        return sink.takes(model) is True  # type: ignore[union-attr]\n",
      "        return True\n"),
 
-    ("the tracker is read for a sink that does not take the history", HIST,
-     "    if not publication.takes(sink, MODEL):\n",
+    ("the tracker is read for a sink that does not take the history", PUB,
+     "    if not takes(sink, model):\n",
      "    if False:\n"),
 
     ("the SQLite store never writes the header that carries the marker", STORE,

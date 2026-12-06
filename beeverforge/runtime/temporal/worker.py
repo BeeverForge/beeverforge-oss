@@ -234,8 +234,9 @@ WORKER_ACTIVITIES = [
     # #201 — the metrics store's expired rows, deleted from the file on the same rule: a schedule
     # fires it every six hours.
     purge_expired_records,
-    # #934 — each project's work-item history, published through the sink on the same rule: a
-    # schedule of its own fires it, one activity per project.
+    # #934 — each project's work-item history, and (#935) its change requests and releases,
+    # published through the sink on the same rule: a schedule of its own fires it, one activity
+    # per project.
     work_history_projects, publish_work_history,
     # …and a preview on demand: a person presses start on a card hours after the job moved on,
     # and an unregistered step fails at exactly that moment.

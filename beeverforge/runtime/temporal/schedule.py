@@ -101,10 +101,11 @@ PREVIEW_REAP_EVERY_MINUTES = 10
 METRICS_PURGE_SCHEDULE_ID = "beeverforge-metrics-purge"
 METRICS_PURGE_EVERY_HOURS = 6
 
-#: Each project's work-item history, published through the sink (#934). One deployment-wide
-#: schedule, not one per project, and NOT the poller's: the pickup read stays what it was. FIFTEEN
-#: MINUTES is how stale a consumer's chart may be — history is counted by the day and the week —
-#: and each round reads only what the tracker's budget can spare (`work_history.pages_allowed`).
+#: Each project's work-item history (#934), and its merged change requests and releases (#935),
+#: published through the sink. One deployment-wide schedule, not one per project, and NOT the
+#: poller's: the pickup read stays what it was. FIFTEEN MINUTES is how stale a consumer's chart may
+#: be — history and delivery are counted by the day and the week — and each round reads only what
+#: the tracker's and the forge's budgets can spare (`publication.pages_allowed`).
 WORK_HISTORY_SCHEDULE_ID = "beeverforge-work-history"
 WORK_HISTORY_EVERY_MINUTES = 15
 
