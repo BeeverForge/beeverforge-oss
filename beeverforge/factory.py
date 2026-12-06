@@ -670,17 +670,23 @@ def deferring_tracker(project, tracker, *, clock=None, card: str = ""):
     by the card's own repository."""
     import time
 
+    from beeverforge.adapters.tracker.card_scoped import scoped_to_card
     from beeverforge.adapters.tracker.deferred import DeferringTracker
     from beeverforge.credentials import bot_identity
     from beeverforge.paths import project_log_dir
 
     if isinstance(tracker, DeferringTracker):
         return tracker
-    return DeferringTracker(tracker, clock=clock or time.time,
-                            path=project_log_dir(project) / QUEUED_TRACKER_EFFECTS,
-                            scope=_tracker_scope(project), superseded=_a_newer_move(project),
-                            card=card, home=_home_repo(project),
-                            platform=bot_identity().login or "")
+    queue = DeferringTracker(tracker, clock=clock or time.time,
+                             path=project_log_dir(project) / QUEUED_TRACKER_EFFECTS,
+                             scope=_tracker_scope(project), superseded=_a_newer_move(project),
+                             card=card, home=_home_repo(project),
+                             platform=bot_identity().login or "")
+    # #725: the job writes its card's bare id, and a card of another repository is written in its
+    # own, never in the default repository's card of the same number. The scope sits OUTSIDE the
+    # queue: an entry records the qualified ref, so whoever drains it (the next job, the hourly
+    # round, which has no card) writes the card's own repository
+    return scoped_to_card(queue, card) if card else queue
 
 
 def drain_queued_effects(project, *, tracker_for, clock=None) -> int:
