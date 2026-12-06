@@ -582,6 +582,141 @@ async def test_preflight_split_creates_children_and_frees_the_floor(env: Workflo
     assert ran == []  # the expensive path never launched
 
 
+def _rate_limited_split(calls: list[float], env: WorkflowEnvironment, *, fail_times: int,
+                        reset_at: float):
+    """A `split_ticket` that fails with the forge's rate limit `fail_times` times, as the real
+    activity does: an `ApplicationError` typed `RateLimited` carrying `reset_at` in its details.
+    Each call records the WORKFLOW-side time (the time-skipping server's clock, the one the
+    workflow's own timer moves) — never the wall clock, which a skipped timer does not touch."""
+    from temporalio.exceptions import ApplicationError
+
+    @activity.defn(name="split_ticket")
+    async def flaky(inp: SplitInput) -> str:
+        calls.append((await env.get_current_time()).timestamp())
+        if len(calls) <= fail_times:
+            raise ApplicationError("API rate limit exceeded", reset_at,
+                                   type="RateLimited", non_retryable=True)
+        return "split into #100, #101"
+
+    return flaky
+
+
+async def test_a_rate_limited_split_waits_for_the_reset_and_retries(env: WorkflowEnvironment):
+    calls: list[float] = []
+    reset_at = (await env.get_current_time()).timestamp() + 3600
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[mock_preflight_split,
+                    _rate_limited_split(calls, env, fail_times=1, reset_at=reset_at),
+                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
+                    mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        result = await h.result()  # the durable timer is time-skipped: no busy wait
+    assert result.state == JobState.SPLIT
+    assert len(calls) == 2
+    assert calls[0] < reset_at  # the first try was inside the limit
+    assert calls[1] >= reset_at  # and the retry came only once the forge's budget was back
+
+
+async def test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and_reset(
+        env: WorkflowEnvironment):
+    from beeverforge.runtime.temporal.workflow import _utc
+
+    calls: list[float] = []
+    reset_at = (await env.get_current_time()).timestamp() + 60
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[mock_preflight_split,
+                    _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
+                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
+                    mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await env.sleep(timedelta(hours=1))  # skips the workflow's reset timers
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+    assert act and "rate limit" in act["note"]
+    assert f"resets at {_utc(reset_at)}" in act["note"]  # the exact reset, not only the words
+    assert len(calls) == 4  # the first try and three retries — then it parks
+
+
+async def test_the_park_after_the_bound_declares_the_ticket_as_its_cause(
+        env: WorkflowEnvironment):
+    """The park names a rate limit in its note, and the tech-lead reads notes: left to the words
+    it would call this throttling and auto-resume a ticket the sizer said is too large. The park
+    DECLARES the ticket's own cause, and the classifier believes the declaration over the prose."""
+    from beeverforge.techlead import REQUIREMENT, TRANSIENT, classify, remedy_for
+
+    calls: list[float] = []
+    reset_at = (await env.get_current_time()).timestamp() + 60
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[mock_preflight_split,
+                    _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
+                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
+                    mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await env.sleep(timedelta(hours=1))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+    assert act["cause"] == REQUIREMENT
+    assert classify(act["note"], cause="").cause == TRANSIENT, (
+        "the note alone reads as throttling — which is why the park has to declare its cause")
+    verdict = classify(act["note"], cause=act["cause"])
+    assert verdict.cause == REQUIREMENT
+    assert remedy_for(verdict).action != "retry"  # not auto-resumed as throttling
+
+
+async def test_a_history_recorded_before_the_marker_replays_on_the_park_path(
+        env: WorkflowEnvironment, monkeypatch):
+    """A job whose split failed with the rate limit BEFORE `split-waits-for-rate-limit` shipped
+    parked at once (no timer, no cause). Recorded here by the real workflow with that one patch
+    answering False — what a worker without the patch would have written — then replayed on the
+    real code: `patched()` finds no marker, takes the old branch, and the park is the same."""
+    from temporalio.worker import Replayer, UnsandboxedWorkflowRunner
+
+    real_patched = workflow.patched
+    monkeypatch.setattr(
+        workflow, "patched",
+        lambda pid: False if pid == "split-waits-for-rate-limit" else real_patched(pid))
+    calls: list[float] = []
+    reset_at = (await env.get_current_time()).timestamp() + 3600
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        activities=[mock_preflight_split,
+                    _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
+                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
+                    mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+        history = await h.fetch_history()
+    monkeypatch.undo()
+
+    assert len(calls) == 1  # asked once: non-retryable, and no wait to ask again after
+    assert act["cause"] == ""  # the old park declared nothing
+    assert "auto-split failed" in act["note"] and "rate limit" not in act["note"]
+    from temporalio.api.enums.v1 import EventType
+    assert "split-waits-for-rate-limit" not in str([
+        e.marker_recorded_event_attributes for e in history.events
+        if e.event_type == EventType.EVENT_TYPE_MARKER_RECORDED])
+
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+
+
 async def test_preflight_unclear_parks_for_refinement(env: WorkflowEnvironment):
     # unclear → needs_refinement PARK (single-line: floor held until Resume/Skip), and a
     # Resume re-runs — preflight judges the improved ticket again.
