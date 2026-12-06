@@ -62,21 +62,22 @@ MUTATIONS = [
 
     # ── the read ────────────────────────────────────────────────────────────────────────────────
     ("the read side never reads the status: what the close wrote does not come back", JIRA,
-     "or (withdrawn and sits_in == withdrawn)",
+     "or (sits_in and sits_in in withdrawn)",
      "or False"),
 
     ("the named status is compared by case, and a person's `CANCELADO` reads as delivered", JIRA,
-     "        sits_in = str((fields.get(\"status\") or {}).get(\"name\") or \"\").strip().lower()",
+     "        sits_in = str((fields.get(\"status\") or {}).get(\"name\") or \"\").strip().casefold()",
      "        sits_in = str((fields.get(\"status\") or {}).get(\"name\") or \"\").strip()"),
 
     ("delivery is decided from a status name nobody configured", JIRA,
-     "or (withdrawn and sits_in == withdrawn)",
-     "or (sits_in == (withdrawn or \"cancelado\"))"),
+     "or (sits_in and sits_in in withdrawn)",
+     "or (sits_in in (withdrawn or {\"cancelado\"}))"),
 
     # ── the option ──────────────────────────────────────────────────────────────────────────────
     ("a literal default pretends every site has a `Cancelado`", JIRA,
-     "str(not_delivered_status or \"\").strip()",
-     "str(not_delivered_status or \"Cancelado\").strip()"),
+     # re-pinned 2026-12-06 (#934): the option became one or several names
+     "self.not_delivered_statuses = _declared_names(not_delivered_status)",
+     "self.not_delivered_statuses = _declared_names(not_delivered_status or \"Cancelado\")"),
 
     ("the registry row never hands the option to the tracker", REGISTRY,
      "        not_delivered_status=options.get(\"not_delivered_status\", \"\"),",
