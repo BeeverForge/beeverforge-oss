@@ -645,6 +645,78 @@ async def test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and
     assert len(calls) == 4  # the first try and three retries — then it parks
 
 
+async def test_the_park_after_the_bound_declares_the_ticket_as_its_cause(
+        env: WorkflowEnvironment):
+    """The park names a rate limit in its note, and the tech-lead reads notes: left to the words
+    it would call this throttling and auto-resume a ticket the sizer said is too large. The park
+    DECLARES the ticket's own cause, and the classifier believes the declaration over the prose."""
+    from beeverforge.techlead import REQUIREMENT, TRANSIENT, classify, remedy_for
+
+    calls: list[float] = []
+    reset_at = (await env.get_current_time()).timestamp() + 60
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[mock_preflight_split,
+                    _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
+                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
+                    mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await env.sleep(timedelta(hours=1))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+    assert act["cause"] == REQUIREMENT
+    assert classify(act["note"], cause="").cause == TRANSIENT, (
+        "the note alone reads as throttling — which is why the park has to declare its cause")
+    verdict = classify(act["note"], cause=act["cause"])
+    assert verdict.cause == REQUIREMENT
+    assert remedy_for(verdict).action != "retry"  # not auto-resumed as throttling
+
+
+async def test_a_history_recorded_before_the_marker_replays_on_the_park_path(
+        env: WorkflowEnvironment, monkeypatch):
+    """A job whose split failed with the rate limit BEFORE `split-waits-for-rate-limit` shipped
+    parked at once (no timer, no cause). Recorded here by the real workflow with that one patch
+    answering False — what a worker without the patch would have written — then replayed on the
+    real code: `patched()` finds no marker, takes the old branch, and the park is the same."""
+    from temporalio.worker import Replayer, UnsandboxedWorkflowRunner
+
+    real_patched = workflow.patched
+    monkeypatch.setattr(
+        workflow, "patched",
+        lambda pid: False if pid == "split-waits-for-rate-limit" else real_patched(pid))
+    calls: list[float] = []
+    reset_at = (await env.get_current_time()).timestamp() + 3600
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+        activities=[mock_preflight_split,
+                    _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
+                    mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
+                    mock_ci_success],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="37", promote=False))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+        history = await h.fetch_history()
+    monkeypatch.undo()
+
+    assert len(calls) == 1  # asked once: non-retryable, and no wait to ask again after
+    assert act["cause"] == ""  # the old park declared nothing
+    assert "auto-split failed" in act["note"] and "rate limit" not in act["note"]
+    from temporalio.api.enums.v1 import EventType
+    assert "split-waits-for-rate-limit" not in str([
+        e.marker_recorded_event_attributes for e in history.events
+        if e.event_type == EventType.EVENT_TYPE_MARKER_RECORDED])
+
+    await Replayer(workflows=[JobWorkflow],
+                   data_converter=pydantic_data_converter).replay_workflow(history)
+
+
 async def test_preflight_unclear_parks_for_refinement(env: WorkflowEnvironment):
     # unclear → needs_refinement PARK (single-line: floor held until Resume/Skip), and a
     # Resume re-runs — preflight judges the improved ticket again.

@@ -8,6 +8,12 @@ TEST = "tests/test_temporal_workflow.py::test_a_rate_limited_split_waits_for_the
 PARK_TEST = ("tests/test_temporal_workflow.py::"
              "test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and_reset")
 WORKFLOW = "beeverforge/runtime/temporal/workflow.py"
+ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+CONVERSION_TEST = "tests/test_a_rate_limited_split_raises_its_reset_to_the_workflow.py"
+CAUSE_TEST = ("tests/test_temporal_workflow.py::"
+              "test_the_park_after_the_bound_declares_the_ticket_as_its_cause")
+REPLAY_TEST = ("tests/test_temporal_workflow.py::"
+               "test_a_history_recorded_before_the_marker_replays_on_the_park_path")
 
 MUTATIONS = [
     ("the wait is cut to one second, whatever the reset says "
@@ -26,4 +32,31 @@ MUTATIONS = [
      "waits (resets at {_utc(reset_at)})\")",
      "waits (resets at {_utc(reset_at + 1)})\")",
      PARK_TEST),
+
+    ("the engine may retry a rate limit (the conversion test)", ACTIVITIES,
+     "type=\"RateLimited\",\n                               non_retryable=True)",
+     "type=\"RateLimited\",\n                               non_retryable=False)",
+     CONVERSION_TEST),
+
+    ("the error drops the reset from its details (the conversion test)", ACTIVITIES,
+     "raise ApplicationError(str(exc), exc.reset_at, type=",
+     "raise ApplicationError(str(exc), type=",
+     CONVERSION_TEST),
+
+    ("the error is typed as something else (the conversion test)", ACTIVITIES,
+     "type=\"RateLimited\",\n                               non_retryable=True)",
+     "type=\"Throttled\",\n                               non_retryable=True)",
+     CONVERSION_TEST),
+
+    ("the park no longer declares its cause (the cause test)", WORKFLOW,
+     "hold_cause=CAUSE_REQUIREMENT if reset_at is not None else \"\",",
+     "hold_cause=\"\",",
+     CAUSE_TEST),
+
+    ("the wait is not behind its patch marker: a pre-marker history diverges (the replay test)",
+     WORKFLOW,
+     "reset_at = _rate_limit_reset(exc) if workflow.patched(\n"
+     "                        \"split-waits-for-rate-limit\") else None",
+     "reset_at = _rate_limit_reset(exc)",
+     REPLAY_TEST),
 ]
