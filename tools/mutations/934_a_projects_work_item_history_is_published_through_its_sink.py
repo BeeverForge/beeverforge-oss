@@ -15,7 +15,10 @@ board paged by offset again, GitHub's page cost and page bound, one failing proj
 round. The second review (rows 19-29): projects run one at a time, a round limit again, a
 timed-out read running beside the next round, Jira's duplicate and its case, Jira's sliding
 window, a failed round publishing part of itself, a header that forgets the backfill, the first
-read of an item winning, GitHub's project scope and board items. The rest (rows 30-35): an
+read of an item winning, GitHub's project scope and board items. The third review (rows 30-34):
+labels lower-cased on Azure and the file board, Jira's several not-delivered names and their JSON
+form, Jira's stable order. Row 35: an empty incremental Jira page from a project it cannot see.
+The rest (rows 36-41): an
 unreadable page published as a readable history, a sink that declined it given it anyway, a sink
 without the capability read for, the SQLite store's marker never written, the schedule never
 reconciled and its workflow never registered.
@@ -176,6 +179,39 @@ MUTATIONS = [
      "beeverforge/adapters/tracker/github.py",
      "        boards = self.board is not None\n",
      "        boards = True\n",
+     ADAPTERS),
+
+    # ── the third review: labels as written, several not-delivered names, a stable Jira order ──
+    ("Azure Boards lower-cases the labels it publishes", "beeverforge/adapters/tracker/azure_devops.py",
+     '            labels=split_tags(fields.get("System.Tags")),\n',
+     '            labels=[t.lower() for t in split_tags(fields.get("System.Tags"))],\n',
+     ADAPTERS),
+
+    ("the file board lower-cases the labels it publishes", "beeverforge/adapters/tracker/local.py",
+     '                        held[lab["ref"]].append(lab["label"])   # as written (#934)\n',
+     '                        held[lab["ref"]].append(lab["label"].lower())\n',
+     ADAPTERS),
+
+    ("Jira reads only the first not-delivered resolution", "beeverforge/adapters/tracker/jira.py",
+     "        wanted = {name.casefold() for name in self.not_delivered_resolutions}\n",
+     "        wanted = {self.not_delivered_resolution.casefold()}\n",
+     ADAPTERS),
+
+    ("Jira reads a declared JSON list as one name", "beeverforge/adapters/tracker/jira.py",
+     "            if isinstance(loaded, list):\n                raw = loaded\n",
+     "            if False:\n                raw = loaded\n",
+     ADAPTERS),
+
+    ("Jira's history has no stable order for its token to resume", "beeverforge/adapters/tracker/jira.py",
+     '            jql = " AND ".join(clauses) + " ORDER BY updated DESC, key DESC"\n',
+     '            jql = " AND ".join(clauses) + " ORDER BY updated DESC"\n',
+     ADAPTERS),
+
+    # ── the review of 86f01d7 ───────────────────────────────────────────────────────────────────
+    ("an empty incremental Jira page from a project it cannot see reads as no change",
+     "beeverforge/adapters/tracker/jira.py",
+     "        if not issues and not token and not self._project_exists():\n",
+     "        if not issues and not token and not updated_since and not self._project_exists():\n",
      ADAPTERS),
 
     # ── the marker, the capability, the store, the schedule ─────────────────────────────────────

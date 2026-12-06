@@ -121,6 +121,8 @@ def _jira(project, **kw):
         # a state the row handles by name (`JiraTracker.close_ticket`), and a literal would be a
         # resolution most sites do not have.
         #   not_delivered_resolution: "Won't Do"
+        # SEVERAL may be named, as a JSON list; each reads as not delivered, the first is written:
+        #   not_delivered_resolution: '["Won't Do", "Obsolete"]'
         not_delivered_resolution=options.get("not_delivered_resolution", ""),
         # THE SITE'S OWN NAME for its Duplicate resolution, for the work-item history (#934);
         # unset is Jira's own `Duplicate`, matched without case.

@@ -735,21 +735,26 @@ def test_the_schedule_sets_no_limit_of_its_own_on_a_round_of_many_projects():
 
 @pytest.mark.owns_its_engine
 def test_many_slow_projects_cost_no_other_project_its_round():
-    """Thirteen projects whose trackers never answer, then one that does. Run one after another
-    under one round limit, the last never ran; run a few at a time, each under its own limit and
-    with no limit on the round, it is published."""
-    import time
+    """Thirteen projects whose trackers do not answer, then one that does. Run one after another
+    under one round limit, the last never ran; run a few at a time, each under its own limit, it
+    is published.
+
+    NO REAL WAIT: a slow project's activity holds until the round has as many running at once as
+    its bound allows, then fails as a timed-out read would. A round that ran them one at a time
+    never reaches that number and the test fails on its own bound, which is the only wait in it."""
     import uuid
 
     from temporalio import activity
     from temporalio.contrib.pydantic import pydantic_data_converter
+    from temporalio.exceptions import ApplicationError
     from temporalio.testing import WorkflowEnvironment
     from temporalio.worker import Worker
 
-    from beeverforge.runtime.temporal.workflow import WorkHistoryWorkflow
+    from beeverforge.runtime.temporal.workflow import WORK_HISTORY_AT_ONCE, WorkHistoryWorkflow
 
     names = [f"slow-{n}" for n in range(13)] + ["quick"]
-    started: list[float] = []
+    running = {"now": 0, "most": 0}
+    full = asyncio.Event()
 
     @activity.defn(name="work_history_projects")
     async def _projects() -> list[str]:
@@ -757,10 +762,17 @@ def test_many_slow_projects_cost_no_other_project_its_round():
 
     @activity.defn(name="publish_work_history")
     async def _publish(project: str) -> str:
-        started.append(time.monotonic())
-        if project.startswith("slow"):
-            await asyncio.sleep(3600)                # never heartbeats: the engine times it out
-        return f"{project}: 1 changed item(s) published"
+        running["now"] += 1
+        running["most"] = max(running["most"], running["now"])
+        if running["now"] >= WORK_HISTORY_AT_ONCE:
+            full.set()
+        try:
+            if project.startswith("slow"):
+                await full.wait()
+                raise ApplicationError("the tracker did not answer in time", non_retryable=True)
+            return f"{project}: 1 changed item(s) published"
+        finally:
+            running["now"] -= 1
 
     async def _run():
         env = await WorkflowEnvironment.start_time_skipping(
@@ -768,17 +780,13 @@ def test_many_slow_projects_cost_no_other_project_its_round():
         try:
             async with Worker(env.client, task_queue="wh2", workflows=[WorkHistoryWorkflow],
                               activities=[_projects, _publish]):
-                # the engine does not skip time while activities run, so the round is started
-                # with a two-second heartbeat limit in place of its minute
                 return await env.client.execute_workflow(
-                    WorkHistoryWorkflow.run, 2, id=f"wh-{uuid.uuid4()}", task_queue="wh2")
+                    WorkHistoryWorkflow.run, id=f"wh-{uuid.uuid4()}", task_queue="wh2")
         finally:
             await env.shutdown()
 
-    said = asyncio.run(asyncio.wait_for(_run(), timeout=90))
+    said = asyncio.run(asyncio.wait_for(_run(), timeout=60))
 
     assert "quick: 1 changed item(s) published" in said, said
-    assert sum(line.startswith("slow-") for line in said) == 13
-    # a few at a time: the first wave starts together, and no more than the bound of it
-    first_wave = [t for t in started if t - started[0] < 1.0]
-    assert 1 < len(first_wave) <= 4, [round(t - started[0], 1) for t in started]
+    assert sum(line.startswith("slow-") and "not published" in line for line in said) == 13
+    assert running["most"] == WORK_HISTORY_AT_ONCE == 4, running
