@@ -19,8 +19,10 @@ from beeverforge.contracts.refs import canonical_ref, split_repo_ref
 _REF_METHODS = frozenset({
     "get_ticket", "set_state", "comment", "comments", "assignees", "set_assignees", "add_label",
     "remove_label", "update_body", "update_title", "close_ticket", "reopen_ticket", "ticket_url",
-    "ticket_summary",
+    "ticket_summary", "link_child", "children_of",
 })
+#: the keyword names a ref goes by (`link_child` takes two): qualified however it is passed
+_REF_PARAMS = ("ref", "parent_ref", "child_ref")
 
 
 class CardScopedTracker:
@@ -40,8 +42,12 @@ class CardScopedTracker:
             raise AttributeError(name)
         attr = getattr(self._inner, name)
         if name in _REF_METHODS and callable(attr):
-            def call(ref, *args, **kwargs):
-                return attr(self.qualify(ref), *args, **kwargs)
+            def call(*args, **kwargs):
+                refs = 2 if name == "link_child" else 1
+                args = tuple(self.qualify(a) if i < refs else a for i, a in enumerate(args))
+                kwargs = {k: self.qualify(v) if k in _REF_PARAMS else v
+                          for k, v in kwargs.items()}
+                return attr(*args, **kwargs)
             return call
         return attr
 
