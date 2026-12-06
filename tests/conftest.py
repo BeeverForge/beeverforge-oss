@@ -256,6 +256,16 @@ def ambient_digest(value: str) -> str:
 
 
 @pytest.fixture(autouse=True)
+def _the_boards_process_state_starts_empty() -> None:
+    """The board metadata cache and the GraphQL hold live for the process (#728): a test that
+    filled one must not hand the next its columns, or its spent budget."""
+    from beeverforge.adapters.tracker import github_project
+
+    github_project._META_CACHE.clear()
+    github_project._HOLD.clear()
+
+
+@pytest.fixture(autouse=True)
 def _a_home_of_its_own(monkeypatch, tmp_path_factory, request) -> None:
     """`HOME` is a directory of THIS test's own, so `Path.home()` — and every `~/.beeverforge/…`
     a default resolves to (`namespace.operator_path`, `board_db.db_path`, `gate_seal`) — lands

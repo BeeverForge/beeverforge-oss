@@ -28,21 +28,19 @@ import pytest
 from beeverforge.adapters.tracker.github import GitHubIssuesTracker
 from beeverforge.contracts import JobState
 
-_FIELDS = json.dumps({"fields": [
-    {"name": "Status", "id": "FID", "options": [
+_META = json.dumps({"data": {"organization": {"projectV2": {"id": "PID", "field": {
+    "id": "FID", "options": [
         {"name": "Backlog", "id": "OPT_BACKLOG"}, {"name": "TO-DO", "id": "OPT_TODO"},
         {"name": "In progress", "id": "OPT_PROG"}, {"name": "In review", "id": "OPT_REVIEW"},
         {"name": "Needs Action", "id": "OPT_NEEDS"}, {"name": "Done", "id": "OPT_DONE"},
-    ]},
-]})
+    ]}}}}})  # the one metadata query's answer (#728)
 _ITEMS = json.dumps({"data": {"organization": {"projectV2": {"items": {
     "pageInfo": {"hasNextPage": False, "endCursor": None},
     "nodes": [{"id": "ITEM7", "content": {"number": 7},
                "fieldValueByName": {"name": "In review"}}],
 }}}}})
 _SCRIPT = [
-    ("field-list", _FIELDS),
-    ("project view", json.dumps({"id": "PID"})),
+    ("projectV2(number: ", _META),
     ("repository(owner:", json.dumps({"data": {"repository": {"issue": {"id": "NODE7"}}}})),
     ("addProjectV2ItemById",
      json.dumps({"data": {"addProjectV2ItemById": {"item": {"id": "ITEM7"}}}})),

@@ -51,11 +51,13 @@ MUTATIONS = [
      '            )\n'
      '        except OSError as exc:\n'
      '            return argv_too_long(args, exc, log)\n'
+     '        note_refusal(args, p, token)\n'
      '        return p\n',
      '            env=self._env(),\n'
      '            )\n'
      '        except ValueError as exc:\n'
      '            return argv_too_long(args, exc, log)\n'
+     '        note_refusal(args, p, token)\n'
      '        return p\n'),
 
     ("an E2BIG is re-raised instead of answered as a failed call", CLI,

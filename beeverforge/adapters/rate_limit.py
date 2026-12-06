@@ -25,12 +25,13 @@ DEFAULT_WAIT = 60
 
 #: GitHub's own words for it, over REST (`API rate limit exceeded`), GraphQL (`RATE_LIMITED`) and
 #: the secondary limits (`abuse detection`, `submitted too quickly`).
-_MARKERS = ("rate limit", "rate_limited", "abuse detection", "submitted too quickly")
+_MARKERS = ("rate limit", "rate_limited", "graphql_rate_limit", "abuse detection",
+            "submitted too quickly")
 
 #: What may be trusted on stdout, where a response body (or an `--include`d header block) lands:
 #: only the forge's own error codes, never free text — a check or a pull request titled
 #: "rate limit" is not a refusal.
-_BODY_MARKERS = ("api rate limit", "rate_limited", "abuse detection")
+_BODY_MARKERS = ("api rate limit", "rate_limited", "graphql_rate_limit", "abuse detection")
 
 _RESET_HEADER = re.compile(r"^\s*x-ratelimit-reset:\s*(\d+)\s*$", re.I | re.M)
 _RETRY_AFTER = re.compile(r"^\s*retry-after:\s*(\d+)\s*$", re.I | re.M)

@@ -38,25 +38,25 @@ _GRAPHQL_ITEMS = json.dumps({
     }}}}
 })
 
-_FIELDS = json.dumps({"fields": [
-    {"name": "Title", "id": "F0"},
-    {"name": "Status", "id": "FID", "options": [
-        {"name": "Backlog", "id": "OPT_BACKLOG"},
-        {"name": "TO-DO", "id": "OPT_TODO"},
-        {"name": "In progress", "id": "OPT_PROG"},
-        {"name": "In review", "id": "OPT_REVIEW"},
-        {"name": "Done", "id": "OPT_DONE"},
-    ]},
-]})
+_STATUS_FIELD = {"id": "FID", "options": [
+    {"name": "Backlog", "id": "OPT_BACKLOG"},
+    {"name": "TO-DO", "id": "OPT_TODO"},
+    {"name": "In progress", "id": "OPT_PROG"},
+    {"name": "In review", "id": "OPT_REVIEW"},
+    {"name": "Done", "id": "OPT_DONE"},
+]}
 
-#: most specific marker first — "field-list" must win over any looser match, and every GraphQL
+#: the ONE metadata query (#728): the project id and the Status field, as GraphQL answers them
+_META = json.dumps({"data": {"organization": {"projectV2": {"id": "PID",
+                                                            "field": _STATUS_FIELD}}}})
+
+#: most specific marker first — the metadata query must win over any looser match, and every GraphQL
 #: DOCUMENT must win over the bare "api graphql" that reads the board. The writes stopped being
 #: `gh project item-edit` / `item-add` when a personal-account board proved unable to use them
 #: (they type the `--owner` login and demand `read:org`), so the markers are the mutations' own
 #: names — which is also what the assertions below match on.
 _SCRIPT = [
-    ("field-list", _FIELDS),
-    ("project view", json.dumps({"id": "PID"})),
+    ("projectV2(number: ", _META),
     ("repository(owner:",
      json.dumps({"data": {"repository": {"issue": {"id": "ISSUE_NODE_7"}}}})),
     ("addProjectV2ItemById",
@@ -181,7 +181,7 @@ def test_a_failed_meta_fetch_does_not_poison_the_board_for_later_calls(gh, caplo
     must recover the moment GitHub does."""
     board = GitHubProjectBoard("org", "6", token="t")
 
-    gh.fail.add("field-list")
+    gh.fail.add("projectV2(number: ")
     with pytest.raises(RuntimeError):
         board.set_column(issue="7", issue_url="https://github.com/o/r/issues/7",
                          name="TO-DO")
