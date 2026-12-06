@@ -2524,23 +2524,34 @@ async def publish_work_history(project_name: str) -> str:
         project = ProjectRegistry().get(project_name)
         tok = tracker_token_for(project)
         provider = None if tok else bot_token_provider_for(project, "tracker")
-        tracker = build_tracker(project, token=tok, token_provider=provider)
+        sink = deployment_metrics_sink()
+        notes: list[str] = []
+        # A ROW THAT CANNOT BE BUILT IS A PROJECT THAT COULD NOT BE READ (`None` below): a refused
+        # credential or a misconfigured kind publishes `readable: false` for what that row reads,
+        # never the last header, which said readable — and the other axis is still read.
+        try:
+            tracker = build_tracker(project, token=tok, token_provider=provider)
+        except Exception as exc:  # noqa: BLE001 — said, and published as unreadable
+            tracker = None
+            notes.append(f"tracker not built — {type(exc).__name__}: {str(exc)[:160]}")
+        try:
+            forge = _forge_for(project)
+        except Exception as exc:  # noqa: BLE001 — said, and published as unreadable
+            forge = None
+            notes.append(f"forge not built — {type(exc).__name__}: {str(exc)[:160]}")
         done = work_history.publish_round(
-            project.name, tracker=tracker, sink=deployment_metrics_sink(),
+            project.name, tracker=tracker, sink=sink,
             state_path=project_memory_dir(project) / "work-history.json", clock=clock, until=until,
             # the schedule is the cadence; this only stops a second trigger inside the same
             # period from spending the budget twice
             every_seconds=WORK_HISTORY_MIN_SECONDS)
         parts = [f"work history: {done.said} ({done.pages} page(s) read)"]
-        try:
-            for model, part in zip(delivery.MODELS, delivery.publish_round(
-                    project.name, forge=_forge_for(project), sink=deployment_metrics_sink(),
-                    state_dir=project_memory_dir(project) / "delivery", clock=clock,
-                    until=until, every_seconds=WORK_HISTORY_MIN_SECONDS), strict=True):
-                parts.append(f"{model.replace('_', ' ')}: {part.said} ({part.pages} page(s) read)")
-        except Exception as exc:  # noqa: BLE001 — a forge that cannot be built is its own line
-            parts.append(f"delivery not published — {type(exc).__name__}: {str(exc)[:160]}")
-        return f"{project.name}: " + "; ".join(parts)
+        for model, part in zip(delivery.MODELS, delivery.publish_round(
+                project.name, forge=forge, sink=sink,
+                state_dir=project_memory_dir(project) / "delivery", clock=clock,
+                until=until, every_seconds=WORK_HISTORY_MIN_SECONDS), strict=True):
+            parts.append(f"{model.replace('_', ' ')}: {part.said} ({part.pages} page(s) read)")
+        return f"{project.name}: " + "; ".join(parts + notes)
 
     task = asyncio.ensure_future(asyncio.to_thread(_one))
     while True:

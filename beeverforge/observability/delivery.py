@@ -55,21 +55,25 @@ def _row(item) -> PublishedRow:
     return PublishedRow(key=item.ref, hash=publication.content_hash(body), body=body)
 
 
-def publish_round(project: str, *, forge: object, sink: object, state_dir: Path,
+def publish_round(project: str, *, forge: object | None, sink: object, state_dir: Path,
                   clock: Callable[[], datetime], page_size: int = PAGE_SIZE,
                   max_pages: int = MAX_PAGES, every_seconds: int = 0,
                   until: datetime | None = None) -> list[RoundResult]:
     """One round of `project`'s change requests and releases, one `RoundResult` per part.
 
+    `forge` IS NONE when the project's forge could not be built (a refused credential, a kind
+    misconfigured): both parts are published as COULD NOT BE READ. A forge that was built and does
+    not offer a read is the other answer, NOT AVAILABLE.
+
     NEVER RAISES for a forge or a sink (`publication.publish_round`)."""
     done = []
     for model, (method, page_type, file) in _PARTS.items():
         fetch = getattr(forge, method, None)
-        read = None if not callable(fetch) else PagedRead(
+        read = None if forge is None or not callable(fetch) else PagedRead(
             fetch=fetch, page_type=page_type, row=_row, stamp=lambda i: i.updated_at,
             budgeted=forge, page_cost=getattr(forge, "delivery_page_cost", 1))
         done.append(publication.publish_round(
             project, model, read=read, sink=sink, state_path=Path(state_dir) / file, clock=clock,
             page_size=page_size, max_pages=max_pages, every_seconds=every_seconds,
-            missing="not_available", until=until))
+            missing="unreadable" if forge is None else "not_available", until=until))
     return done

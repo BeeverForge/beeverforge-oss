@@ -70,9 +70,10 @@ MUTATIONS = [
      '            budgeted=forge, page_cost=getattr(forge, "delivery_page_cost", 1))\n',
      "            budgeted=forge, page_cost=1)\n"),
 
-    ("Azure Repos pages past its cursor's row by moment alone, reading it again", AZURE,
-     "            keyed = [(key, r) for key, r in keyed if key < after]\n",
-     "            keyed = [(key, r) for key, r in keyed if key <= after]\n",
+    # re-pinned (#935 review): Azure pages one fixed window in the server's own order
+    ("Azure Repos pages without closing its window, so a merge mid-pass shifts a page", AZURE,
+     '                                        "searchCriteria.maxTime": until,\n',
+     "",
      FORGES),
 
     ("a round keeps reading after its time is up", PUB,
@@ -86,7 +87,7 @@ MUTATIONS = [
 
     # ── not available versus zero ───────────────────────────────────────────────────────────────
     ("a part the forge does not keep is published as one that could not be read", DELIVERY,
-     '            missing="not_available", until=until))\n',
+     '            missing="unreadable" if forge is None else "not_available", until=until))\n',
      '            missing="unreadable", until=until))\n'),
 
     ("a part the forge does not keep is published as an empty, complete history", PUB,
@@ -120,6 +121,26 @@ MUTATIONS = [
     ("an unreadable round's header forgets how complete the history is", PUB,
      "                **pass_header(state.data)}\n",
      "                **({} if unreadable else pass_header(state.data))}\n"),
+
+    # ── the review of the first head: a draft published late, a row that cannot be built ──────
+    ("the pass's watermark moves past a draft that is published later", PUB,
+     "        if held:\n",
+     "        if False:\n"),
+
+    ("GitHub does not say which draft the pass must read back to", GITHUB,
+     '        return ReleasePage(items=items, cursor=after, hold=min(drafts) if drafts else "")\n',
+     '        return ReleasePage(items=items, cursor=after, hold="")\n',
+     FORGES),
+
+    ("a forge that cannot be built fails the project's activity, publishing no marker",
+     "beeverforge/runtime/temporal/activities.py",
+     "            forge = None\n            notes.append(",
+     "            raise\n            notes.append("),
+
+    ("a tracker that cannot be built fails the project's activity, delivery and all",
+     "beeverforge/runtime/temporal/activities.py",
+     "            tracker = None\n            notes.append(",
+     "            raise\n            notes.append("),
 
     # ── the marker, the work item, the capability ───────────────────────────────────────────────
     ("a page that could not be read is published as a readable list", PUB,

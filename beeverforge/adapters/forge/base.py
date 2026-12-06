@@ -1132,10 +1132,15 @@ class ChangeRequestPage(BaseModel):
 
 
 class ReleasePage(BaseModel):
-    """One page of cut releases, newest first; see `ChangeRequestPage`."""
+    """One page of cut releases, newest first; see `ChangeRequestPage`.
+
+    `hold` is the stamp of the oldest DRAFT the page met (`""` for none): a draft is not cut yet
+    and keeps its creation moment when it is published, so the reader's watermark is held there
+    and the next pass reads back to it (`publication.read_pass`)."""
 
     items: list[Release] = Field(default_factory=list)
     cursor: str = ""
+    hold: str = ""
 
 
 @runtime_checkable

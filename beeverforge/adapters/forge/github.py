@@ -1076,22 +1076,29 @@ class GitHubForge(ForgeAdapter):
         #935). A DRAFT WAS NEVER CUT and is left out; a pre-release was, and its version says so.
         The version is the tag without a leading `v` before a digit (`v1.2.0` → `1.2.0`); the
         moment it was cut is `publishedAt`. Releases are ordered by creation, so the pass's
-        watermark is the creation stamp."""
+        watermark is the creation stamp — and a DRAFT KEEPS ITS CREATION STAMP WHEN IT IS
+        PUBLISHED, so the page names the oldest draft it met (`hold`) and the watermark is held
+        there until it is published. A release edited after it was cut (a retag) is not read
+        again: GitHub orders releases by creation or name only."""
         read = self._graphql_page(_RELEASES_QUERY, "releases", cursor=cursor,
                                   page_size=page_size, what="releases")
         if read is None:
             return None
         nodes, after = read
         items: list[Release] = []
+        drafts: list[str] = []
         for node in nodes:
             stamp = str(node.get("createdAt") or "")
             if updated_since and stamp < updated_since:
-                return ReleasePage(items=items, cursor="")
+                after = ""
+                break
             tag = str(node.get("tagName") or "")
             if tag and node.get("isDraft") is not True and node.get("publishedAt"):
                 items.append(Release(ref=tag, cut_at=str(node["publishedAt"]),
                                      version=re.sub(r"^[vV](?=\d)", "", tag), updated_at=stamp))
-        return ReleasePage(items=items, cursor=after)
+            elif node.get("isDraft") is True and stamp:
+                drafts.append(stamp)
+        return ReleasePage(items=items, cursor=after, hold=min(drafts) if drafts else "")
 
     def _repo_of_pr(self, pr: str) -> str:
         """The repository a pull request lives in: the one its URL names, else the configured one

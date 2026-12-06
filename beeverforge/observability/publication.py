@@ -302,6 +302,12 @@ def read_pass(read: PagedRead, data: dict, pages: int, page_size: int, *,
         if not isinstance(page, read.page_type):
             return items, done, True
         items += page.items
+        # A ROW NOT YET PUBLISHABLE (a release still a draft) that keeps its stamp when it becomes
+        # one: the page names the oldest such stamp, and the pass's watermark never moves past it,
+        # so the next pass reads that far back again and finds the row once it is there.
+        held = str(getattr(page, "hold", "") or "")
+        if held:
+            data["hold"] = min([held, *([data["hold"]] if data.get("hold") else [])])
         stamps = [s for s in map(read.stamp, page.items) if s]
         if stamps:
             data["newest"] = max([str(data.get("newest") or ""), *stamps])
@@ -314,7 +320,10 @@ def read_pass(read: PagedRead, data: dict, pages: int, page_size: int, *,
             # the pass reached its last page: the newest stamp it saw is the next one's watermark
             if data.get("newest"):
                 data["since"] = data["newest"]
+            if data.get("hold"):
+                data["since"] = min(data["hold"], data.get("since") or data["hold"])
             data.pop("newest", None)
+            data.pop("hold", None)
             if not data.get("complete"):
                 data["complete"] = True
                 data.pop("complete_from", None)
@@ -334,7 +343,7 @@ def _rows(read: PagedRead, items: list) -> list[PublishedRow]:
 
 
 #: What a pass keeps in the state between rounds — put back whole when a round could not read.
-_PASS_KEYS = ("since", "cursor", "newest", "complete", "complete_from")
+_PASS_KEYS = ("since", "cursor", "newest", "hold", "complete", "complete_from")
 
 
 def pass_header(data: dict) -> dict:
