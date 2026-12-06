@@ -582,17 +582,19 @@ async def test_preflight_split_creates_children_and_frees_the_floor(env: Workflo
     assert ran == []  # the expensive path never launched
 
 
-def _rate_limited_split(calls: list[float], *, fail_times: int, reset_in: float):
+def _rate_limited_split(calls: list[float], env: WorkflowEnvironment, *, fail_times: int,
+                        reset_at: float):
     """A `split_ticket` that fails with the forge's rate limit `fail_times` times, as the real
-    activity does: an `ApplicationError` typed `RateLimited` carrying `reset_at` in its details."""
+    activity does: an `ApplicationError` typed `RateLimited` carrying `reset_at` in its details.
+    Each call records the WORKFLOW-side time (the time-skipping server's clock, the one the
+    workflow's own timer moves) — never the wall clock, which a skipped timer does not touch."""
     from temporalio.exceptions import ApplicationError
 
     @activity.defn(name="split_ticket")
     async def flaky(inp: SplitInput) -> str:
-        import time
-        calls.append(time.time())
+        calls.append((await env.get_current_time()).timestamp())
         if len(calls) <= fail_times:
-            raise ApplicationError("API rate limit exceeded", time.time() + reset_in,
+            raise ApplicationError("API rate limit exceeded", reset_at,
                                    type="RateLimited", non_retryable=True)
         return "split into #100, #101"
 
@@ -601,9 +603,11 @@ def _rate_limited_split(calls: list[float], *, fail_times: int, reset_in: float)
 
 async def test_a_rate_limited_split_waits_for_the_reset_and_retries(env: WorkflowEnvironment):
     calls: list[float] = []
+    reset_at = (await env.get_current_time()).timestamp() + 3600
     worker = Worker(
         env.client, task_queue=TQ, workflows=[JobWorkflow],
-        activities=[mock_preflight_split, _rate_limited_split(calls, fail_times=1, reset_in=3600),
+        activities=[mock_preflight_split,
+                    _rate_limited_split(calls, env, fail_times=1, reset_at=reset_at),
                     mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
                     mock_ci_success],
@@ -613,14 +617,20 @@ async def test_a_rate_limited_split_waits_for_the_reset_and_retries(env: Workflo
         result = await h.result()  # the durable timer is time-skipped: no busy wait
     assert result.state == JobState.SPLIT
     assert len(calls) == 2
+    assert calls[0] < reset_at  # the first try was inside the limit
+    assert calls[1] >= reset_at  # and the retry came only once the forge's budget was back
 
 
 async def test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and_reset(
         env: WorkflowEnvironment):
+    from beeverforge.runtime.temporal.workflow import _utc
+
     calls: list[float] = []
+    reset_at = (await env.get_current_time()).timestamp() + 60
     worker = Worker(
         env.client, task_queue=TQ, workflows=[JobWorkflow],
-        activities=[mock_preflight_split, _rate_limited_split(calls, fail_times=99, reset_in=60),
+        activities=[mock_preflight_split,
+                    _rate_limited_split(calls, env, fail_times=99, reset_at=reset_at),
                     mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod, mock_fetch_ticket_title,
                     mock_ci_success],
@@ -630,7 +640,8 @@ async def test_a_split_still_rate_limited_after_the_bound_parks_naming_limit_and
         await env.sleep(timedelta(hours=1))  # skips the workflow's reset timers
         await _wait_parked(h)
         act = await h.query(JobWorkflow.awaiting_action)
-    assert act and "rate limit" in act["note"] and "resets at" in act["note"]
+    assert act and "rate limit" in act["note"]
+    assert f"resets at {_utc(reset_at)}" in act["note"]  # the exact reset, not only the words
     assert len(calls) == 4  # the first try and three retries — then it parks
 
 
