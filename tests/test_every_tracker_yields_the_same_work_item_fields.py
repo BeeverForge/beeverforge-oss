@@ -355,6 +355,18 @@ def test_jira_an_empty_answer_from_a_missing_project_is_unreadable(jira):
     assert jira(_Jira([{"issues": [], "isLast": True}], exists=False)).work_items() is None
 
 
+def test_jira_an_empty_incremental_page_from_a_project_it_cannot_see_is_unreadable(jira):
+    """After the backfill every read carries a watermark, and Jira answers a revoked or foreign
+    token with an anonymous 200 and no issues. Read as "nothing changed", the history would stay
+    readable and silent for ever; the project is asked for, as on the first read."""
+    since = "2026-02-01T10:30:00.000+0000"
+    # one tracker, its transport swapped between the two reads
+    assert jira(_Jira([{"issues": [], "isLast": True}], exists=False)).work_items(
+        updated_since=since) is None
+    assert jira(_Jira([{"issues": [], "isLast": True}], exists=True)).work_items(
+        updated_since=since) == WorkItemPage()
+
+
 def test_jira_an_empty_project_is_an_empty_page(jira):
     assert jira(_Jira([{"issues": [], "isLast": True}])).work_items() == WorkItemPage()
 
