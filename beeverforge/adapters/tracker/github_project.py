@@ -287,7 +287,8 @@ def _graphql_budget(token: str | None) -> Budget | None:
     except RateLimited as spent:
         return Budget(resource="graphql", remaining=0, reset_epoch=int(spent.reset_at),
                       floor=BUDGET_FLOOR, vendor="GitHub")
-    except Exception as exc:  # noqa: BLE001 — REST still answers; this read is the extra witness
+    except (RuntimeError, ValueError, OSError, subprocess.SubprocessError) as exc:
+        # REST still answers; this read is only the extra witness
         log.info("could not read the GraphQL rate limit (%s)", str(exc)[:200])
         return None
     rate = data.get("rateLimit") or {}

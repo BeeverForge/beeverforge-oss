@@ -261,3 +261,13 @@ def test_the_graphql_rate_limit_code_alone_is_a_refusal():
     spent = rate_limited(subprocess.CompletedProcess(["gh"], 1, stdout=body, stderr=""))
 
     assert isinstance(spent, RateLimited)
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("502"), subprocess.TimeoutExpired("gh", 60),
+                                     json.JSONDecodeError("bad", "x", 0)])
+def test_an_unreadable_graphql_budget_is_unknown_not_an_error(monkeypatch, failure):
+    def boom(args, token=None):
+        raise failure
+
+    monkeypatch.setattr(gp, "_gh_json", boom)
+    assert gp._graphql_budget("t") is None
