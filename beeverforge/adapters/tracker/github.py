@@ -35,7 +35,11 @@ from beeverforge.adapters.tracker.base import (
     WorkItemPage,
     list_state,
 )
-from beeverforge.adapters.tracker.github_project import GitHubProjectBoard
+from beeverforge.adapters.tracker.github_project import (
+    GitHubProjectBoard,
+    held_call,
+    note_refusal,
+)
 from beeverforge.adapters.tracker.parse import parse_ticket_body
 from beeverforge.contracts import JobState, Ticket
 from beeverforge.contracts.refs import canonical_ref, split_repo_ref
@@ -181,6 +185,12 @@ class GitHubIssuesTracker(TrackerAdapter):
         if why:
             log.warning("BEEVERFORGE_GH_NOTHING_NAMED %s", why)
             return refused(args, why)
+        # THE SAME HOLD THE BOARD'S CALLS MEET (#728): a spent GraphQL budget is the credential's,
+        # and `gh issue` / `gh pr` spend it too, so a held credential makes no call here either.
+        token = self.token
+        held = held_call(args, token)
+        if held is not None:
+            return held
         try:
             p = subprocess.run(
                 ["gh", *args], input=stdin, capture_output=True, text=True, timeout=timeout,
@@ -200,7 +210,10 @@ class GitHubIssuesTracker(TrackerAdapter):
         # minutes away, still fails here and the caller degrades; the poller's own budget check
         # keeps us from spending into it in the first place.)
         if p.returncode == 0 or not any(m in (p.stderr or "").lower() for m in self._RATE_MARKERS):
+            note_refusal(args, p, token)
             return p
+        if note_refusal(args, p, token) and "graphql_rate_limit" in f"{p.stderr}{p.stdout}".lower():
+            return p  # a primary limit minutes away: waiting eight seconds would not clear it
         try:
             time.sleep(8)
             p = subprocess.run(
@@ -209,6 +222,7 @@ class GitHubIssuesTracker(TrackerAdapter):
             )
         except OSError as exc:
             return argv_too_long(args, exc, log)
+        note_refusal(args, p, token)
         return p
 
     #: The clock a rate limit's reset is read against (#698); a test injects its own.

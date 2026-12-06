@@ -271,3 +271,109 @@ def test_an_unreadable_graphql_budget_is_unknown_not_an_error(monkeypatch, failu
 
     monkeypatch.setattr(gp, "_gh_json", boom)
     assert gp._graphql_budget("t") is None
+
+
+# ── the hold is per credential, and the tracker goes through it ───────────────────────────────
+
+
+def _two_credentials_gh(monkeypatch, spent_token: str) -> list[tuple[str, list[str]]]:
+    """A `gh` where the credential `spent_token` has no GraphQL budget left and every other works."""
+    calls: list[tuple[str, list[str]]] = []
+
+    def run(argv, **kw):
+        token = (kw.get("env") or {}).get("GH_TOKEN", "")
+        calls.append((token, list(argv)))
+        if token == spent_token:
+            return subprocess.CompletedProcess(argv, 1, stdout=json.dumps(_SPENT), stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout=_meta_answer(), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+def test_one_spent_credential_does_not_hold_another_credentials_calls(monkeypatch, clock):
+    calls = _two_credentials_gh(monkeypatch, spent_token="spent")
+
+    with pytest.raises(RateLimited):
+        gp.GitHubProjectBoard("acme", "7", token="spent")._ensure_meta()
+    with pytest.raises(RateLimited) as held:  # the same credential is held, without a call
+        gp.GitHubProjectBoard("acme", "8", token="spent")._ensure_meta()
+    assert "BEEVERFORGE_GITHUB_GRAPHQL_HELD" in str(held.value)
+    assert len(calls) == 1
+
+    other = gp.GitHubProjectBoard("acme", "9", token="fine")
+    other._ensure_meta()  # another installation's budget is not spent: it is not held
+    assert other._project_id == "PVT_1"
+    assert [t for t, _ in calls] == ["spent", "fine"]
+
+
+def test_the_hold_never_holds_the_secret_in_the_clear(monkeypatch, clock):
+    _two_credentials_gh(monkeypatch, spent_token="ghs_SECRET")
+    with pytest.raises(RateLimited):
+        gp.GitHubProjectBoard("acme", "7", token="ghs_SECRET")._ensure_meta()
+    assert "ghs_SECRET" not in repr(vars(gp._HOLD))
+
+
+def _tracker(token: str):
+    from beeverforge.adapters.tracker.github import GitHubIssuesTracker
+
+    return GitHubIssuesTracker("acme/web", token=token)
+
+
+def test_tracker_calls_are_held_while_their_credential_is_spent(monkeypatch, clock):
+    calls = _two_credentials_gh(monkeypatch, spent_token="spent")
+    monkeypatch.setattr("time.sleep", lambda s: None)
+
+    spent = _tracker("spent")
+    with pytest.raises(RateLimited):
+        spent.comment("acme/web#1", "hello")  # the refusal puts the hold on this credential
+    made = len(calls)
+    assert made == 1, "a spent GraphQL budget was retried instead of held"
+
+    with pytest.raises(RateLimited) as held:  # a write is held, no call made
+        spent.comment("acme/web#2", "hello")
+    assert "BEEVERFORGE_GITHUB_GRAPHQL_HELD" in str(held.value)
+    assert spent.comments("acme/web#1") is None or len(calls) == made  # a read is held too
+    assert len(calls) == made
+
+    # the board of that credential is held by the same hold; another credential's tracker is not
+    with pytest.raises(RateLimited):
+        gp.GitHubProjectBoard("acme", "7", token="spent")._ensure_meta()
+    _tracker("fine").comments("acme/web#1")
+    assert calls[-1][0] == "fine"
+
+
+def test_the_tracker_hold_ends_at_the_reset(monkeypatch, clock):
+    calls = _two_credentials_gh(monkeypatch, spent_token="spent")
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    spent = _tracker("spent")
+    with pytest.raises(RateLimited) as first:
+        spent.comment("acme/web#1", "hello")
+    clock.now = first.value.reset_at + 1
+    with pytest.raises(RateLimited):
+        spent.comment("acme/web#1", "hello")
+    assert len(calls) == 2
+
+
+def test_a_spent_budget_printed_on_stderr_is_held_not_slept_on(monkeypatch, clock):
+    """gh prints `API rate limit already exceeded … graphql_rate_limit` on stderr too: that is the
+    primary limit, minutes away, so the tracker neither retries after a pause nor stays unheld."""
+    calls: list[list[str]] = []
+    slept: list[float] = []
+
+    def run(argv, **kw):
+        calls.append(list(argv))
+        return subprocess.CompletedProcess(
+            argv, 1, stdout="", stderr="GraphQL: API rate limit already exceeded for installation "
+            "ID 1. (graphql_rate_limit)")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr("time.sleep", slept.append)
+    spent = _tracker("spent")
+    with pytest.raises(RateLimited):
+        spent.comment("acme/web#1", "hello")
+    with pytest.raises(RateLimited) as held:
+        spent.comment("acme/web#1", "hello")
+
+    assert len(calls) == 1 and not slept
+    assert "BEEVERFORGE_GITHUB_GRAPHQL_HELD" in str(held.value)

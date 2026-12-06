@@ -7,6 +7,7 @@ just as issue labels. This moves the item's single-select **Status** field via t
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -102,31 +103,46 @@ def _as_me(args: list[str]) -> list[str] | None:
     return retry
 
 
+def credential_key(token: str | None) -> str:
+    """Who a GraphQL budget belongs to, as a key that is safe to keep: a hash of the credential,
+    never the secret itself (a log line or a repr of the hold must not carry a token). No token is
+    the machine's own login, one more credential. A re-minted App token is a new key, which costs
+    one refusal to learn again, never a hold on a credential that is not spent."""
+    return hashlib.sha256((token or "").encode()).hexdigest()
+
+
 class _GraphqlHold:
-    """GitHub's GraphQL budget, spent: this process's GraphQL calls wait for the reset (#728).
+    """GitHub's GraphQL budget, spent: that CREDENTIAL's GraphQL calls wait for the reset (#728).
 
     The budget is the INSTALLATION's, shared by every worker and lane on the token, and REST
     `/rate_limit` cannot see it spent (it reported 1,947 of 5,000 while GraphQL answered
     `graphql_rate_limit`). So the only witness is the refusal itself: it is kept here until its
-    reset, and the calls made meanwhile are answered from here, without spending a call."""
+    reset, KEYED BY CREDENTIAL (a worker serves several installations, and one spent must not hold
+    the others), and the calls made meanwhile are answered from here, without spending a call."""
 
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self._clock = clock
-        self._until = 0.0
+        self._until: dict[str, float] = {}
         self._lock = threading.Lock()
 
-    def hold(self, reset_at: float) -> None:
+    def hold(self, token: str | None, reset_at: float) -> None:
+        key = credential_key(token)
         with self._lock:
-            self._until = max(self._until, reset_at)
+            self._until[key] = max(self._until.get(key, 0.0), reset_at)
 
-    def until(self) -> float | None:
-        """The epoch second the hold ends, or None when nothing is held."""
+    def until(self, token: str | None) -> float | None:
+        """The epoch second this credential's hold ends, or None when it is not held."""
+        key = credential_key(token)
         with self._lock:
-            return self._until if self._until > self._clock() else None
+            until = self._until.get(key, 0.0)
+            if until > self._clock():
+                return until
+            self._until.pop(key, None)
+            return None
 
     def clear(self) -> None:
         with self._lock:
-            self._until = 0.0
+            self._until.clear()
 
 
 class _MetaCache:
@@ -172,8 +188,9 @@ _META_CACHE = _MetaCache()
 
 
 def _is_graphql(args: list[str]) -> bool:
-    """Does this `gh` call spend the GraphQL budget? `gh project` is GraphQL underneath."""
-    return args[:2] == ["api", "graphql"] or args[:1] == ["project"]
+    """Does this `gh` call spend the GraphQL budget? `gh project`, `gh issue` and `gh pr` are
+    GraphQL underneath."""
+    return args[:2] == ["api", "graphql"] or args[:1] in (["project"], ["issue"], ["pr"])
 
 
 def _held(args: list[str], until: float) -> subprocess.CompletedProcess:
@@ -184,8 +201,29 @@ def _held(args: list[str], until: float) -> subprocess.CompletedProcess:
     return subprocess.CompletedProcess(
         ["gh", *args], 1, stdout="",
         stderr=("BEEVERFORGE_GITHUB_GRAPHQL_HELD: GitHub's GraphQL rate limit is spent "
-                f"(graphql_rate_limit); board calls are held until {when} and no call was made.\n"
+                f"(graphql_rate_limit); this credential's GitHub calls are held until {when} "
+                "and no call was made.\n"
                 f"x-ratelimit-reset: {int(until) + 1}\n"))
+
+
+def held_call(args: list[str], token: str | None) -> subprocess.CompletedProcess | None:
+    """The refusal a GraphQL call gets while its credential's budget is spent, or None to go on.
+    Shared by the board and the issue tracker: one hold, whoever asks."""
+    until = _HOLD.until(token) if _is_graphql(args) else None
+    return _held(args, until) if until else None
+
+
+def note_refusal(args: list[str], p: subprocess.CompletedProcess, token: str | None) -> bool:
+    """Hold this credential's GraphQL calls when `p` says its budget is spent; True if it did."""
+    if not _is_graphql(args) or p.returncode == 0:
+        return False
+    spent = rate_limited(p)
+    if spent is None:
+        return False
+    _HOLD.hold(token, spent.reset_at)
+    log.warning("BEEVERFORGE_GITHUB_GRAPHQL_HELD the GraphQL budget is spent — holding "
+                "this credential's GitHub calls until epoch %d", int(spent.reset_at))
+    return True
 
 
 def _run_gh(args: list[str], token: str | None):
@@ -201,10 +239,9 @@ def _run_gh(args: list[str], token: str | None):
     if why:
         log.warning("BEEVERFORGE_GH_NOTHING_NAMED %s", why)
         return refused(args, why)
-    graphql = _is_graphql(args)
-    until = _HOLD.until() if graphql else None
-    if until:
-        return _held(args, until)
+    held = held_call(args, token)
+    if held is not None:
+        return held
     try:
         p = subprocess.run(["gh", *args], capture_output=True, text=True, timeout=60,
                            env=_env(token))
@@ -212,12 +249,7 @@ def _run_gh(args: list[str], token: str | None):
         raise RuntimeError(
             "the `gh` CLI is not installed — the GitHub board speaks through it. Install it "
             "(https://cli.github.com) and run `gh auth login`.") from None
-    if graphql and p.returncode != 0:
-        spent = rate_limited(p)
-        if spent is not None:
-            _HOLD.hold(spent.reset_at)
-            log.warning("BEEVERFORGE_GITHUB_GRAPHQL_HELD the GraphQL budget is spent — holding "
-                        "board calls until epoch %d", int(spent.reset_at))
+    note_refusal(args, p, token)
     if p.returncode != 0 and _UNKNOWN_OWNER in (p.stderr or "").lower():
         retry = _as_me(args)
         if retry is not None:
@@ -396,13 +428,13 @@ def _epoch_of(stamp: str | None) -> float | None:
         return None
 
 
-def _note_graphql_budget(rate: dict | None) -> None:
+def _note_graphql_budget(rate: dict | None, token: str | None) -> None:
     """A GraphQL answer that says nothing is left holds the board's calls until its `resetAt`."""
     if not rate or int(rate.get("remaining", 1)) > 0:
         return
     reset = _epoch_of(rate.get("resetAt"))
     if reset is not None:
-        _HOLD.hold(reset)
+        _HOLD.hold(token, reset)
 
 
 class GitHubProjectBoard:
@@ -480,7 +512,7 @@ class GitHubProjectBoard:
                 # the call's text starts with the long query: the cause follows "failed:"
                 why.append(f"as a {root}: {str(exc).split(' failed: ', 1)[-1][:160]}")
                 continue
-            _note_graphql_budget(data.get("rateLimit"))
+            _note_graphql_budget(data.get("rateLimit"), self.token)
             project = (data.get(root) or {}).get("projectV2")
             if not project:
                 why.append(f"as a {root}: no project {number} is visible there")

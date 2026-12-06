@@ -7,6 +7,7 @@ killed by a named test.
 
 TEST = "tests/test_board_metadata_is_cheap_cached_and_guarded.py"
 BOARD = "beeverforge/adapters/tracker/github_project.py"
+TRACKER = "beeverforge/adapters/tracker/github.py"
 RATE_LIMIT = "beeverforge/adapters/rate_limit.py"
 
 MUTATIONS = [
@@ -32,13 +33,38 @@ MUTATIONS = [
 
     ("a spent budget is not remembered "
      "(test_a_spent_graphql_budget_holds_every_board_call_until_the_reset)", BOARD,
-     "            _HOLD.hold(spent.reset_at)\n",
-     "            pass\n"),
+     "    _HOLD.hold(token, spent.reset_at)\n",
+     "    pass\n"),
 
     ("a held board still makes the call "
      "(test_a_spent_graphql_budget_holds_every_board_call_until_the_reset)", BOARD,
-     "    if until:\n        return _held(args, until)\n",
-     ""),
+     "    return _held(args, until) if until else None\n",
+     "    return None\n"),
+
+    ("one hold for every credential: a spent installation holds the others "
+     "(test_one_spent_credential_does_not_hold_another_credentials_calls)", BOARD,
+     "    return hashlib.sha256((token or \"\").encode()).hexdigest()\n",
+     "    return \"\"\n"),
+
+    ("the credential's secret is kept in the clear as the key "
+     "(test_the_hold_never_holds_the_secret_in_the_clear)", BOARD,
+     "    return hashlib.sha256((token or \"\").encode()).hexdigest()\n",
+     "    return token or \"\"\n"),
+
+    ("the issue tracker never asks the hold "
+     "(test_tracker_calls_are_held_while_their_credential_is_spent)", TRACKER,
+     "        held = held_call(args, token)\n",
+     "        held = None\n"),
+
+    ("the issue tracker never records a refusal it meets on stderr "
+     "(test_a_spent_budget_printed_on_stderr_is_held_not_slept_on)", TRACKER,
+     "        if note_refusal(args, p, token) and",
+     "        if False and"),
+
+    ("`gh issue` is not read as GraphQL, so the tracker is never held "
+     "(test_tracker_calls_are_held_while_their_credential_is_spent)", BOARD,
+     "args[:1] in ([\"project\"], [\"issue\"], [\"pr\"])",
+     "args[:1] in ([\"project\"], [\"pr\"])"),
 
     ("the guard reads REST only "
      "(test_the_guard_reads_the_graphql_rate_limit_not_only_rest)", BOARD,
