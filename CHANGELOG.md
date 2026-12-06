@@ -7,6 +7,36 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.3 (2026-12-06)
+
+### New behaviour
+
+- **A deployment publishes each project's work-item history through its metrics/event sink.** Every 15 minutes, on a schedule of its own (`beeverforge-work-history`) and never in the poller's pickup read, the deployment reads each enabled project's work items, newest-updated first, a page at a time and only while the tracker's rate budget has more than twice its floor to spare, and publishes each item's reference, state, type, labels, parent, board column, opening moment, closing moment and closing reason (`done`, `wont_do` or `duplicate`) on GitHub (with its Projects board), Jira, Azure Boards and the file board alike (#934).
+  - Only the items that changed since the last publication are published, each with a `sha256:` content hash; a field a tracker does not give (the file board keeps no type and no closing moment) is left out, never written as zero or an empty string.
+  - Labels are published as each tracker writes them. On Jira a closed issue's reason is `wont_do` when its resolution or status is one the deployment declared as not delivered (`not_delivered_resolution` and `not_delivered_status` may now name several, as a JSON list; a withdrawn close writes the first), `duplicate` when its resolution is Jira's `Duplicate` (or the name declared in the tracker option `duplicate_resolution`), and `done` otherwise.
+  - Each project is read in an activity of its own, a few at a time and each under its own time limit, so a tracker that hangs or fails costs only its own project's round; a round that cannot read every page it started publishes none of them.
+  - The first publication is a backfill that may span several rounds; until it ends, the publication's header says `complete: false` and `complete_from`, the moment from which the history is complete, and then `complete: true`.
+  - A project whose items could not be read is published as `readable: false`, never as an empty history, and what was published before stands.
+  - Only a sink that declares it takes published read models (`takes` and `publish`, `observability/publication.py`) is given anything; the shipped SQLite store does, in a `publications` table of its own read with `publications(project, model)`, and a sink without the capability receives no new row kind and nothing is read for it.
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.2
+
+- #934 A deployment publishes each project's work-item history through its metrics/event sink, so a consumer can chart progress without asking the tracker (pull request #953)
+
+### Merged since v0.3.2
+
+- #953 A deployment publishes each project's work-item history through its metrics/event sink (#934), issue #934
+
 ## 0.3.2 (2026-12-05)
 
 ### New behaviour
