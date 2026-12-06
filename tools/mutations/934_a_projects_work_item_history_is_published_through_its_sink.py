@@ -17,7 +17,8 @@ timed-out read running beside the next round, Jira's duplicate and its case, Jir
 window, a failed round publishing part of itself, a header that forgets the backfill, the first
 read of an item winning, GitHub's project scope and board items. The third review (rows 30-34):
 labels lower-cased on Azure and the file board, Jira's several not-delivered names and their JSON
-form, Jira's stable order. The rest (rows 35-40): an
+form, Jira's stable order. Row 35: an empty incremental Jira page from a project it cannot see.
+The rest (rows 36-41): an
 unreadable page published as a readable history, a sink that declined it given it anyway, a sink
 without the capability read for, the SQLite store's marker never written, the schedule never
 reconciled and its workflow never registered.
@@ -201,6 +202,13 @@ MUTATIONS = [
     ("Jira's history has no stable order for its token to resume", "beeverforge/adapters/tracker/jira.py",
      '            jql = " AND ".join(clauses) + " ORDER BY updated DESC, key DESC"\n',
      '            jql = " AND ".join(clauses) + " ORDER BY updated DESC"\n',
+     ADAPTERS),
+
+    # ── the review of 86f01d7 ───────────────────────────────────────────────────────────────────
+    ("an empty incremental Jira page from a project it cannot see reads as no change",
+     "beeverforge/adapters/tracker/jira.py",
+     "        if not issues and not token and not self._project_exists():\n",
+     "        if not issues and not token and not updated_since and not self._project_exists():\n",
      ADAPTERS),
 
     # ── the marker, the capability, the store, the schedule ─────────────────────────────────────

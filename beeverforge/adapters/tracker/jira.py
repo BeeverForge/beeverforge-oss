@@ -1073,7 +1073,9 @@ class JiraTracker:
                         str(exc)[:200])
             return None
         issues = [i for i in (page.get("issues") or []) if i.get("key")]
-        if not issues and not token and not updated_since and not self._project_exists():
+        # ASKED ON AN INCREMENTAL READ TOO: after the backfill every read carries a watermark,
+        # and a refused token answers an anonymous 200 with no issues — "nothing changed" for ever
+        if not issues and not token and not self._project_exists():
             return None
         nxt = page.get("nextPageToken")
         more = bool(nxt) and not page.get("isLast")
