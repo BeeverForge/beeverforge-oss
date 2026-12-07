@@ -36,6 +36,6 @@ MUTATIONS = [
 
     # 4. the version
     ("the app does not say the package's version", APP,
-     '              version=__version__)',
-     '              version="0.1.0")'),
+     '              version=__version__, lifespan=_the_panel_publishes)',
+     '              version="0.1.0", lifespan=_the_panel_publishes)'),
 ]

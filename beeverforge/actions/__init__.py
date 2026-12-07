@@ -46,6 +46,7 @@ import hashlib
 import inspect
 import logging
 import re
+from collections.abc import Callable
 
 from beeverforge.actions.base import (
     AROUND_EVERY_ROW,
@@ -281,6 +282,36 @@ def proposable(by: Actor) -> tuple[str, ...]:
     return tuple(out)
 
 
+#: Who is told that an action ran and succeeded (#641): the read models an action may have changed
+#: are published once it has, by the process that holds them, without this layer knowing which.
+_listeners: list[Callable[[str], None]] = []
+
+
+def on_performed(listener: Callable[[str], None]) -> None:
+    """Tell `listener(name)` after each action that succeeds. Registered once, by a process that
+    publishes what actions change; a second registration of the same listener is ignored."""
+    if listener not in _listeners:
+        _listeners.append(listener)
+
+
+def stop_telling(listener: Callable[[str], None]) -> None:
+    """The listener is told no more (the process that registered it stopped serving)."""
+    if listener in _listeners:
+        _listeners.remove(listener)
+
+
+def announce(name: str, outcome: Outcome) -> None:
+    """Tell every listener that `name` succeeded. A REFUSED ACTION CHANGED NOTHING, so it tells no
+    one; and a listener that raises is logged and never the action's failure."""
+    if not outcome.ok:
+        return
+    for listener in list(_listeners):
+        try:
+            listener(name)
+        except Exception as exc:  # noqa: BLE001 — telling who is listening never fails the action
+            log.warning("a listener of action %s raised (%s)", name, str(exc)[:160])
+
+
 async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
     """Run one action. Always returns an `Outcome`; only what is not an `Exception` passes through.
 
@@ -434,6 +465,7 @@ async def perform(name: str, *, by: Actor, **params: object) -> Outcome:
         log.info("action=%s by=%s%s ok=%s code=%s params=%s", key, by,
                  f" label={label!r}" if label else "", outcome.ok, outcome.code or "-",
                  _loggable(key, params, outcome))
+        announce(key, outcome)
         return outcome
     except asyncio.CancelledError:
         raise  # a cancellation is the caller's, never an outcome

@@ -48,11 +48,14 @@ log = logging.getLogger("beeverforge.metrics")
 
 
 class PublishedRow(BaseModel):
-    """One row of a read model: its key within the model, its body, and the hash of the body."""
+    """One row of a read model: its key within the model, its body, and the hash of the body.
+
+    A body is an object, or a list when the model is a report that answers one (#641): the panel's
+    jobs list is published as the list the panel answers, not wrapped in a field of its own."""
 
     key: str
     hash: str
-    body: dict
+    body: dict | list
 
 
 class Publication(BaseModel):
