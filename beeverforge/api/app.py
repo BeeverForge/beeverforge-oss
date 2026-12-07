@@ -54,6 +54,7 @@ from beeverforge.floor.reading import INTAKE_TTL_S as _INTAKE_TTL_S
 from beeverforge.identity import oidc as _sso
 from beeverforge.identity.base import REGISTER_PATH as _REGISTER_PATH
 from beeverforge.observability import health
+from beeverforge.observability.panel_models import PanelPublisher
 from beeverforge.paths import events_file, project_log_dir
 from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.temporal.vocabulary import EngineUnreachable
@@ -96,8 +97,28 @@ def _load_environment() -> None:
 #: the deployment agrees with itself.
 PANEL_ROLE = "panel"
 
+@contextlib.asynccontextmanager
+async def _the_panel_publishes(_app: FastAPI):
+    """While this process serves, the floor, jobs, attention and decisions are published through
+    the deployment's sink on the board's cadence (#641) — see `_publish_the_panel_models`."""
+    global _panel_loop
+    _panel_loop = asyncio.get_running_loop()
+    task = asyncio.create_task(_publish_the_panel_models())
+    # TOLD WHILE THIS PROCESS SERVES, not when the module is imported: a process that only imports
+    # the app (a test, a script) publishes nothing to a sink it never chose
+    actions.on_performed(_publish_after)
+    try:
+        yield
+    finally:
+        actions.stop_telling(_publish_after)
+        _panel_loop = None
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+
+
 app = FastAPI(title=os.environ.get("BEEVERFORGE_PLATFORM_NAME", "BeeverForge"),
-              version=__version__)
+              version=__version__, lifespan=_the_panel_publishes)
 
 
 @app.exception_handler(EngineUnreachable)
@@ -3652,6 +3673,141 @@ async def decisions() -> list[dict]:
                         "title": j.get("title"), "state": j.get("state"),
                         "decision": act["decision"]})
     return out
+
+
+# ── the panel's reports, published through the sink (#641) ──────────────────────────────────────
+#
+# THE BODY IS THE ROUTE'S OWN. Each model reads the route that answers it, through the read model
+# that route declares, so a consumer of the sink and a reader of the panel see the same fields; and
+# each reads ONLY its own route — publishing the jobs copy does not pay the floor's box read.
+# `None` is "could not be read": a route that refuses (the engine did not answer) or raises.
+
+async def _body_of(route, model: type[BaseModel]) -> object | None:
+    try:
+        body = route()
+        if asyncio.iscoroutine(body):
+            body = await body
+        return model.model_validate(body).model_dump(mode="json", exclude_unset=True)
+    except Exception as exc:  # a refusal and a failure are both "could not read"
+        log.warning("panel: %s could not be read to be published (%s)",
+                    getattr(route, "__name__", "a route"), str(exc)[:160])
+        return None
+
+
+def panel_models_to_publish() -> list:
+    """The four models and how each is read. Each route is looked up when it is READ, not when this
+    is built, so the body is always the one the route answers now."""
+    from beeverforge.observability import panel_models as pm
+
+    async def floor():
+        return await _body_of(lambda: floor_state(), read_models.FloorRead)
+
+    async def jobs():
+        return await _body_of(lambda: asyncio.to_thread(list_jobs), read_models.JournalJobs)
+
+    async def held():
+        return await _body_of(lambda: attention(), read_models.JournalJobs)
+
+    async def parked():
+        return await _body_of(lambda: decisions(), read_models.DecisionsRead)
+
+    return [pm.PanelModel(pm.FLOOR, floor), pm.PanelModel(pm.JOBS, jobs),
+            pm.PanelModel(pm.ATTENTION, held), pm.PanelModel(pm.DECISIONS, parked)]
+
+
+def _panel_state_dir() -> Path:
+    """Where what was published is remembered: under the deployment's journal root, beside the
+    registry this process drives when none is named."""
+    configured = (os.environ.get("BEEVERFORGE_LOG_DIR") or "").strip()
+    root = Path(configured).expanduser() if configured else ProjectRegistry().path.parent / "logs"
+    return root / "_panel_models"
+
+
+def _the_boards_cadence() -> int:
+    """How often these are read: the board's own `poll_seconds` (`panel_models.cadence`)."""
+    from beeverforge.adapters.board.factory import build_board
+    from beeverforge.observability import panel_models as pm
+
+    boards: list[object] = []
+    try:
+        for project in ProjectRegistry().list():
+            if not project.enabled:
+                continue
+            # no credential is resolved: `poll_seconds` is the row's own constant
+            with contextlib.suppress(Exception):
+                boards.append(build_board(project))
+    except Exception as exc:  # an unreadable registry is the unwatched cadence
+        log.warning("panel: could not read the registry for the cadence (%s)", str(exc)[:160])
+    return pm.cadence(boards)
+
+
+_panel_publisher: PanelPublisher | None = None
+#: The loop the panel serves on, set while it serves: an action performed on another thread
+#: schedules its publication here instead of waiting for the next cadence.
+_panel_loop: asyncio.AbstractEventLoop | None = None
+
+
+def the_panel_publisher() -> PanelPublisher:
+    """This process's publisher of the panel's models, built once."""
+    global _panel_publisher
+    if _panel_publisher is None:
+        from datetime import UTC, datetime
+
+        from beeverforge.observability import panel_models as pm
+        from beeverforge.observability.registry import deployment_metrics_sink
+
+        _panel_publisher = pm.PanelPublisher(
+            panel_models_to_publish(), sink=deployment_metrics_sink,
+            state_dir=_panel_state_dir, clock=lambda: datetime.now(UTC),
+            cadence_seconds=_the_boards_cadence)
+    return _panel_publisher
+
+
+#: How long a round that failed waits before the next, in seconds.
+_PANEL_RETRY_SECONDS = 60
+
+
+async def _publish_the_panel_models() -> None:
+    """Publish on the cadence until cancelled. NEVER RAISES: a publication is telemetry, and the
+    panel is never taken down for it."""
+    while True:
+        every = _PANEL_RETRY_SECONDS
+        try:
+            publisher = the_panel_publisher()
+            await publisher.round()
+            every = max(1, publisher.last_cadence)  # the one the round looked up
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # said, and tried again next round
+            log.warning("panel: publishing its models failed (%s)", str(exc)[:160])
+            every = _PANEL_RETRY_SECONDS
+        await asyncio.sleep(every)
+
+
+def _publish_after(name: str) -> None:
+    """A core action ran and succeeded: publish what it changed, once (`PanelPublisher.changed`).
+    Scheduled on the running loop and never awaited here, so the action's answer does not wait."""
+    publisher = the_panel_publisher()
+
+    async def go() -> None:
+        try:
+            await publisher.changed()
+        except Exception as exc:  # telemetry never fails the work it describes
+            log.warning("panel: publishing after %s failed (%s)", name, str(exc)[:160])
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # ANOTHER THREAD'S ACTION: hand it to the loop the panel serves on, when there is one
+        served = _panel_loop
+        if served is None or served.is_closed():
+            return  # no panel serving: the cadence reads it next round
+        asyncio.run_coroutine_threadsafe(go(), served)
+        return
+
+    task = loop.create_task(go())
+    publisher.tasks.add(task)  # held until done, or the loop may drop a task nothing references
+    task.add_done_callback(publisher.tasks.discard)
 
 
 class TemporalActResult(BaseModel):
