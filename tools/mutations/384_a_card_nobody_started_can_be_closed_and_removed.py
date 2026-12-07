@@ -36,8 +36,9 @@ MUTATIONS = [
     # ── 1. through the product role ────────────────────────────────────────────────────────────
     ("THE FIX ITSELF: the board's close of a card the product role opened goes around the role, "
      "so the conversation is never told and the requirement and the card can drift", CATALOG,
-     "    delivered = has_finished(stage.key)\n    if kind:\n",
-     "    delivered = has_finished(stage.key)\n    if False:\n"),
+     # RE-PINNED 2026-12-07 (#979): the word the close records reads the record after the column
+     "        _its_pull_request_merged, proj, issue)\n    if kind:\n",
+     "        _its_pull_request_merged, proj, issue)\n    if False:\n"),
 
     # ── 2. only before pickup ──────────────────────────────────────────────────────────────────
     ("a card the factory has taken up is removed, erasing what was done and said on it", CATALOG,

@@ -5223,9 +5223,12 @@ async def _product_withdraw_card(*, project: str, number: str, reason: str, by: 
     # actor the transport says is an admin AND who may enter the floor — a product-scoped
     # credential never is, so a business analyst gains nothing by it.
     operator = bool(by.admin) and by.may_enter(FLOOR)
+    # THE FLOOR'S WORD FOR THE SAME CLOSE (`_card_close`, #162, #979): finished or merged work
+    # closes as delivered; a removal happens only before pickup, where nothing merged
+    delivered = not removing and (has_finished(stage.key) or await asyncio.to_thread(
+        _its_pull_request_merged, proj, stage.ref or ref))
     return await _by_the_product_role(proj, ref, by=by, reason=said, remove=removing,
-                                      delivered=has_finished(stage.key) and not removing,
-                                      vouched=operator)
+                                      delivered=delivered, vouched=operator)
 
 
 async def _product_adjust(*, project: str, number: str, instruction: str, by: Actor,
@@ -5754,7 +5757,11 @@ async def _card_move(*, project: str, issue: str, column: str, by: Actor) -> Out
     THROUGH THE CARD'S DOOR (ADR-0055, #414): to the queue is `promoted`, the one gesture that
     spends; to the backlog is `reordered`. Either is recorded and forgets the role's snapshot, and
     neither is allowed out of a column the factory holds the card in — that is ending a job, and
-    `stop`, `skip` and `discard` are the verbs that tell it."""
+    `stop`, `skip` and `discard` are the verbs that tell it.
+
+    AND INTO DONE, FOR ONE CARD ONLY (#979): one whose pull request merged and whose watched deploy,
+    its last stage, held it in Needs Action — a person saying the change is live after all. That is
+    `delivered`, as the green deploy's is (`_delivered_by_hand`); every other card is refused."""
     import asyncio
 
     from beeverforge.adapters.board.columns import WAITING_ON_A_PERSON_KEYS
@@ -5769,6 +5776,8 @@ async def _card_move(*, project: str, issue: str, column: str, by: Actor) -> Out
     wanted = (column or "").strip()
     if not wanted:
         return refused(INVALID, "say which column to move it to — the board's own name for it.")
+    if await asyncio.to_thread(_into_done, board, wanted):
+        return await _delivered_by_hand(proj, tracker, board, issue, column=wanted, by=by)
     key, bad = await asyncio.to_thread(_operators_column, proj, board, wanted)
     if bad:
         return bad
@@ -5799,6 +5808,172 @@ async def _card_move(*, project: str, issue: str, column: str, by: Actor) -> Out
         return bad
     return _after_the_door(moved, done(f"moved {issue} to {wanted} on {proj.name}'s board ({by})",
                                        project=proj.name, issue=str(issue), column=wanted))
+
+
+# ── a merged card whose watched deploy was not seen green, delivered by a person (#979) ────────
+#
+# THE CARD SAID "MOVING THIS CARD TO DONE IS WHAT DELIVERS IT", AND NO ACT DID. A project whose
+# watched deploy is the card's last stage holds the card in Needs Action when that deploy fails or
+# is never seen to finish (`DeployWatchWorkflow._the_last_stage`, `after_merge.not_deployed`). On
+# 2026-12-07 (v0.3.4, a local tracker, an Azure Repos forge) the change was live twice over: the
+# project's start check gave up during the platform's restart while the new build answered its
+# health check, and on the next card the CI trigger never fired for the merge commit, so the
+# watched run never started. The move into Done was refused as the factory's column, a close
+# recorded the card as withdrawn and told its requester it would not be built, nothing watched a
+# later run, and no parked job was left to resume: shipped work stayed in Needs Action for good.
+#
+# THE MOVE THE CARD NAMES IS THE ACT, and it is accepted for exactly that card. Every surface
+# already reaches it — the board's drag and arrow keys, `beeverforge act card_move`, the action
+# route — with `card_move`'s own authority (an admin, on the floor); a row of its own would have
+# needed a control of its own and left the drag into Done refused beside it. What it does is the
+# green deploy's `delivered` through the card's door, signed by the person: Done and closed as
+# delivered, the person named on the card, the delivery announced to whoever asked for it by the
+# door's `Loops("deliver")`, and the job's ending journalled as `record_outcome` journals it.
+
+
+def _into_done(board, wanted: str) -> bool:
+    """Whether `wanted` names the board's Done: its own name for it, or the neutral key the card's
+    note names (`after_merge.INTO`), which every board answers whatever it calls the column."""
+    from beeverforge import after_merge
+    from beeverforge.adapters.board.base import stage_key
+
+    return wanted.strip().casefold() == after_merge.INTO or stage_key(board, wanted) == "done"
+
+
+def _the_cards_record(proj, issue: str):
+    """`(the card's history, "")`, or `(None, why there is none to read)`. A deployment whose store
+    keeps no record (`Unrecordable`) and a record that would not answer are both said: neither is a
+    card with nothing in it."""
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle import record
+    from beeverforge.util.causes import first_message
+
+    try:
+        sink = record.keyed_sink()
+    except record.Unrecordable as exc:
+        return None, f"this deployment keeps no record of what happened to a card: {exc}"
+    try:
+        return record.read(sink, proj.name, canonical_ref(issue)), ""
+    except Exception as exc:  # noqa: BLE001 — an unread record is said, never taken for an empty one
+        log.warning("BEEVERFORGE_CARD_RECORD_UNREAD project=%s card=%s — %s", proj.name, issue,
+                    str(exc)[:160])
+        return None, (f"the record of what happened to {issue} could not be read "
+                      f"({first_message(exc, limit=120)})")
+
+
+def _its_pull_request_merged(proj, issue: str) -> bool:
+    """Whether the card's record says its pull request merged (`reading.its_pull_request_merged`).
+    False where there is no record to read: a close then reads the column alone, as it did before
+    the record could say more, and says so in the log."""
+    from beeverforge.lifecycle import reading
+
+    history, unread = _the_cards_record(proj, issue)
+    if history is None:
+        log.debug("%s: a close reads %s's column alone — %s", proj.name, issue, unread)
+        return False
+    return reading.its_pull_request_merged(history)
+
+
+def _not_held_by_its_deploy(proj, issue: str, stage: _Stage, column: str) -> str:
+    """Why a person may not move `issue` into Done, or `""` when they may (#979): it sits in Needs
+    Action, its pull request merged, and the record's latest move is the park its watched deploy
+    left it in (`reading.held_by_its_deploy`). Every other card keeps the refusal the factory's
+    columns always had — Done is where a job delivers a card — with the reason this one is not the
+    exception."""
+    from beeverforge.lifecycle import reading
+
+    opening = (f"{column!r} is the factory's column — a card is there because a job delivered it. "
+               f"A person moves a card there in one case only: its pull request merged, the "
+               f"deploy the factory watched as its last stage failed or was never seen to finish, "
+               f"and the change is live all the same.")
+    closing = ("A person puts a card in the queue or back in the backlog; the work on one is ended "
+               "with `stop`, `skip` or `discard`, which tell its job, and a card is finished by "
+               "closing it. Nothing was changed.")
+    if stage.key != "needs_action":
+        where = f"in {stage.column!r}" if stage.column else "on no column of the board"
+        return (f"{opening} {issue} is {where}, which is not where that deploy holds a card. "
+                f"{closing}")
+    history, unread = _the_cards_record(proj, issue)
+    if history is None:
+        return (f"{opening} {unread[:1].upper()}{unread[1:]} — so nothing can say that {issue}'s "
+                f"pull request merged. {closing}")
+    if not reading.its_pull_request_merged(history):
+        return f"{opening} {issue}'s record holds no merge of its pull request. {closing}"
+    if not reading.held_by_its_deploy(history):
+        return (f"{opening} {issue}'s pull request merged, but what holds it in {stage.column!r} "
+                f"is not that deploy: a production gate is answered where it waits, and a park "
+                f"with `resume` or `skip`. {closing}")
+    return ""
+
+
+async def _delivered_by_hand(proj, tracker, board, issue: str, *, column: str,
+                             by: Actor) -> Outcome:
+    """A person says the change of a merged card its watched deploy held is live: the card is
+    delivered, as a green deploy delivers it (#979). See the section above for why this is the
+    move into Done and not a row of its own.
+
+    ASKED IN THIS ORDER, each refusal naming why: the board places the card in Needs Action; its
+    record says its pull request merged and the watch's park is its latest move; the engine holds
+    no job on it (asked inside the door, as a parked card's queueing asks it). Then the card's door
+    takes `delivered`, which its table allows from a park (`table.HELD`)."""
+    import asyncio
+
+    from beeverforge import after_merge
+    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.lifecycle import CardEvent
+
+    stage = await asyncio.to_thread(_stage, proj, board, issue)
+    if stage.cannot_tell:
+        return refused(CONFLICT, stage.cannot_tell)
+    issue = stage.ref or issue      # the board's own spelling (#108)
+    refusal = await asyncio.to_thread(_not_held_by_its_deploy, proj, issue, stage, column)
+    if refusal:
+        return refused(CONFLICT, refusal)
+
+    async def no_job_waits() -> Outcome | None:
+        """The watch's park holds no job; one started on the card since is answered, not
+        delivered from under it."""
+        job = await _job_on_the_card(proj.name, issue)
+        if job.cannot_tell:
+            return refused(CONFLICT, job.cannot_tell)
+        if job.running:
+            how = f"`{job.answer_it}`" if job.answer_it else "`stop`"
+            return refused(CONFLICT, f"{issue} is in {stage.column!r} and a job is on it again, "
+                                     f"waiting on {job.waiting_on or 'nobody'} — answer it with "
+                                     f"{how} first; delivering the card would leave that job "
+                                     f"holding it with nothing telling it.")
+        return None
+
+    note = after_merge.deployed_by_hand(str(by))
+    moved = await _through_the_door(
+        proj, issue, CardEvent.DELIVERED, by=by,
+        why="the change is live after its watched deploy was not seen green",
+        facts={"note": note, "job_state": "done"}, act=no_job_waits, tracker=tracker, board=board,
+        stage=stage)
+    bad = _refusal_of(moved)
+    if bad:
+        return bad
+    await asyncio.to_thread(_journal_the_delivery, proj, canonical_ref(issue), by=by, note=note)
+    return _after_the_door(moved, done(
+        f"moved {issue} to {column} on {proj.name}'s board ({by}) — delivered: its change is "
+        f"live, whoever asked for it is told, and the card says who said so",
+        project=proj.name, issue=str(issue), column=column, delivered=True))
+
+
+def _journal_the_delivery(proj, issue: str, *, by: Actor, note: str) -> None:
+    """THE JOB'S ONE RECORD OF AN ENDING, as the green watch writes it after its settle
+    (`activities.record_outcome`): its row in the metrics, and the journal's `done` line — signed
+    by the person, as a dismissal signs it. The watch's park left the journal saying `on_hold`, and
+    a journal that went on saying it would hold the card on the attention list. Never raises: the
+    card is delivered whatever its journal says."""
+    from beeverforge.observability.job_record import record_ending, record_job_ending
+
+    record_job_ending(project=proj.name, issue=issue, state="done")
+    try:
+        record_ending(proj, issue, "done", by=str(by), note=note[:400])
+    except Exception as exc:  # noqa: BLE001 — the delivery stands; only its journal line is lost
+        log.warning("BEEVERFORGE_OUTCOME_NOT_JOURNALLED %s#%s was delivered by %s and its "
+                    "journal does not say so (%s)", proj.name, issue, by, str(exc)[:160])
 
 
 @dataclass(frozen=True)
@@ -6384,7 +6559,14 @@ async def _card_close(*, project: str, issue: str, by: Actor, reason: str = "") 
     # a board has, and recording it as withdrawn would drop delivered work from every account of
     # what was delivered. So nobody chooses: finished work closes as delivered, everything else
     # as not.
-    delivered = has_finished(stage.key)
+    #
+    # …AND MERGED WORK IS NOT WITHDRAWN WORK (#979). A card whose watched deploy held it in Needs
+    # Action after its merge read as unfinished by its column, so its close recorded shipped work
+    # as withdrawn and told its requester it would not be built. Its RECORD says the merge, which
+    # no column can (`reading.its_pull_request_merged`), so such a close records it as delivered;
+    # where the deployment keeps no record the column decides, as before.
+    delivered = has_finished(stage.key) or await asyncio.to_thread(
+        _its_pull_request_merged, proj, issue)
     if kind:
         return await _by_the_product_role(proj, issue, by=by, reason=said, remove=False,
                                           delivered=delivered, vouched=True)
@@ -6403,8 +6585,10 @@ async def _card_close(*, project: str, issue: str, by: Actor, reason: str = "") 
         return bad
     if moved.outcome("close").startswith("failed") and not moved.recorded:
         return refused(UNAVAILABLE, f"{issue} is still open: {moved.outcome('close')}")
-    how = (f"as delivered, because it was in {stage.column!r} — what it shipped stays on the "
-           f"record" if delivered else "it is off the board, not deleted")
+    because = (f"it was in {stage.column!r}" if has_finished(stage.key)
+               else "its pull request merged")
+    how = (f"as delivered, because {because} — what it shipped stays on the record" if delivered
+           else "it is off the board, not deleted")
     return _after_the_door(moved, done(f"closed {issue} ({by}) — {how}, and its thread is intact",
                                        project=proj.name, issue=str(issue), delivered=delivered))
 
@@ -6490,12 +6674,16 @@ def card_view(proj, tracker, board, ref: str, *, opened_by: str, column: str | N
     key = stage_key(board, column) if (board is not None and column) else ""
     started, finished = has_started(key), has_finished(key)
     can_remove = removes(tracker)
+    # THE WORD THE CLOSE WILL RECORD (#534) is `_card_close`'s own reading: the column, or — for a
+    # card the factory took up and has not finished — the merge its record holds (#979). Only the
+    # words follow it: `finished` stays the column's, which is what the page offers its other
+    # controls by (another pass is still asked of a merged card at its last gate)
+    closes_delivered = finished or (started and (state or "open") == "open"
+                                    and _its_pull_request_merged(proj, ref))
     return {"started": started, "finished": finished, "removes": can_remove,
             "open": (state or "open") == "open",
-            # `finished` is the same reading `_card_close` decides `delivered` with, so the control
-            # says the word the close will record (#534)
             "words": card_controls(opened_by_product=bool(opened_by), started=started,
-                                   removes=can_remove, finished=finished,
+                                   removes=can_remove, finished=closes_delivered,
                                    language=getattr(proj, "language", None))}
 
 
@@ -10237,6 +10425,11 @@ CATALOG: dict[str, ActionSpec] = {
             run=_card_move,
             refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
             required=("project", "issue", "column"),
+            choose_when="to queue a card or put it back in the backlog — and, into Done, to say "
+                        "that the change of a card whose pull request merged is live after the "
+                        "deploy the factory watched as its last stage failed or was never seen to "
+                        "finish: that delivers it and tells whoever asked for it. Every other move "
+                        "into a column the factory writes is refused",
         ),
         ActionSpec(
             name="card_comment",
@@ -10276,8 +10469,9 @@ CATALOG: dict[str, ActionSpec] = {
             choose_when="when a card should not be on the board at all: a duplicate, a request "
                         "withdrawn, a plan abandoned. It records that the work did NOT happen, so "
                         "nothing downstream reads it as delivered — except for a card already in "
-                        "Done, which is finished work left open and is closed AS delivered. The "
-                        "card's column decides which, never the caller",
+                        "Done, which is finished work left open, and a card whose pull request "
+                        "merged, which is shipped work: both are closed AS delivered. The card's "
+                        "column and its record decide which, never the caller",
         ),
         ActionSpec(
             name="card_remove",

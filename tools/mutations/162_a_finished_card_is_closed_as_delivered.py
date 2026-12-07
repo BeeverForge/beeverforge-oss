@@ -28,12 +28,18 @@ MUTATIONS = [
 
     ("shipped work is recorded as withdrawn: the close lets Done through and keeps the old word",
      CATALOG,
-     "    delivered = has_finished(stage.key)\n",
+     # RE-PINNED 2026-12-07 (#979): a merge the card's record holds closes it as delivered too,
+     # so the line reads the record after the column; the cut replaces both readings
+     "    delivered = has_finished(stage.key) or await asyncio.to_thread(\n"
+     "        _its_pull_request_merged, proj, issue)\n",
      "    delivered = False\n"),
 
     ("a withdrawn card is recorded as delivered work — eleven cards once looked like that "
      "downstream", CATALOG,
-     "    delivered = has_finished(stage.key)\n",
+     # RE-PINNED 2026-12-07 (#979): a merge the card's record holds closes it as delivered too,
+     # so the line reads the record after the column; the cut replaces both readings
+     "    delivered = has_finished(stage.key) or await asyncio.to_thread(\n"
+     "        _its_pull_request_merged, proj, issue)\n",
      "    delivered = True\n"),
 
     ("the close gate goes back to `has_started`, so Done is refused again", CATALOG,
