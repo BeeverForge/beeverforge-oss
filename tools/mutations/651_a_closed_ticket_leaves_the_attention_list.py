@@ -52,8 +52,8 @@ MUTATIONS = [
      TEST + "::test_running_workflows_is_none_when_the_engine_cannot_be_asked"),
 
     ("the status == running filter is dropped", APP,
-     "            for r in rows if r.get(\"status\") == \"running\"}\n",
-     "            for r in rows}\n",
+     "    return [r for r in rows if r.get(\"status\") == \"running\"]\n",
+     "    return list(rows)\n",
      TEST + "::test_running_workflows_keeps_only_the_running_status"),
 
     ("running=None becomes an empty set", ATTENTION,

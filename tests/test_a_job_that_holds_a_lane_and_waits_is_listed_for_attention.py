@@ -1,0 +1,131 @@
+"""#960 — every job that holds a lane and waits on anything but its own pass is listed for attention.
+
+A job whose `run_job` errored past its retries is parked `on_hold` by the workflow, which stays
+RUNNING and holds the lane. The journal never learned it (the pass crashed before writing), so
+`/api/attention` — which read only the journal — did not list it, while `poller_pause` counted it
+in `in_flight`: a deployment waiting for the lanes to drain waited for ever.
+"""
+import asyncio
+
+import pytest
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
+from beeverforge.contracts import JobState
+from beeverforge.floor.ladder import answers_offered, waits_on_a_person
+from beeverforge.runtime.temporal.workflow import JobParams, JobWorkflow
+from tests.test_temporal_workflow import (
+    TQ,
+    _start,
+    _wait_parked,
+    env,  # noqa: F401 — the engine fixture
+    failing_run_job,
+    mock_promote_staging,
+    mock_refresh_knowledge,
+    mock_release_prod,
+    mock_status_merged,
+    mock_stop_job,
+)
+
+pytestmark = pytest.mark.owns_its_engine
+
+ERRORED = {
+    "project": "acme", "issue": "7", "status": "running", "state": "on_hold",
+    "attention": True, "wedged": False,
+    "action": {"kind": "self_healing", "state": "on_hold", "wakes_at": None,
+               "note": "job errored after retries: push failed: could not freeze the box",
+               "parked_at": "2026-12-07T10:00:00+00:00"},
+}
+ERRORED = {**ERRORED, "need": "impediment", "options": answers_offered(ERRORED)}
+RUNNING_PASS = {"project": "acme", "issue": "8", "status": "running", "state": "running",
+                "attention": False, "wedged": False, "action": None, "need": None, "options": None}
+ARMED_MERGE = {"project": "acme", "issue": "9", "status": "running", "state": "merging",
+               "attention": False, "wedged": False, "need": None, "options": None,
+               "action": {"kind": "merge_wait", "auto": True, "working": False}}
+ROWS = [ERRORED, RUNNING_PASS, ARMED_MERGE]
+
+
+class Engine:
+    async def connect(self):
+        return "client"
+
+    async def list_jobs(self, client, namespace, **kwargs):
+        return [dict(r) for r in ROWS]
+
+
+def _is_running_a_pass(row):
+    """The one thing a lane may hold without anybody being asked: its own pass, or an armed merge
+    the engine clears itself when CI passes."""
+    return row["state"] in ("running", "merging", "repairing") and not waits_on_a_person(row)
+
+
+def _attention(monkeypatch, journal=()):
+    from beeverforge.api import app
+
+    monkeypatch.setattr(app, "_temporal", lambda: (Engine(), "addr", "ns"))
+    monkeypatch.setattr(app, "list_jobs", lambda: list(journal))
+    monkeypatch.setattr(app, "_closed_refs_of", lambda project, refs, timeout: set())
+    return asyncio.run(app.attention())
+
+
+def test_an_errored_job_parked_on_hold_is_in_attention_with_skip_and_resume(monkeypatch):
+    # the journal's last word for it is `running`: the pass crashed before it wrote anything
+    out = _attention(monkeypatch, journal=[
+        {"project": "acme", "issue": "7", "state": "running", "updated": "t", "events": 3}])
+    (entry,) = [j for j in out if j["issue"] == "7"]
+    assert [o["key"] for o in entry["options"]] == ["resume", "skip"]
+    assert "push failed" in entry["reason"]
+    assert [j["issue"] for j in out] == ["7"], "a running pass or an armed merge is not asked"
+
+
+def test_a_job_the_journal_lists_is_not_listed_twice_and_gains_its_answers(monkeypatch):
+    out = _attention(monkeypatch, journal=[
+        {"project": "acme", "issue": "7", "state": "on_hold", "updated": "t", "events": 3}])
+    assert [j["issue"] for j in out] == ["7"]
+    assert [o["key"] for o in out[0]["options"]] == ["resume", "skip"]
+
+
+def test_every_job_in_flight_that_is_not_running_a_pass_is_in_attention(monkeypatch):
+    from beeverforge.actions.base import Actor
+    from beeverforge.actions.catalog import _poller_hold
+    from beeverforge.floor import ladder
+    from beeverforge.floor import reading as floor_reading
+    from beeverforge.runtime.temporal import schedule
+
+    async def _gather(client=None, *, want=(), **_kw):
+        return ladder.FloorInputs(jobs=[dict(r) for r in ROWS], connected=True)
+
+    async def _hold(*, on, note):
+        return {"changed": True, "was_on": not on, "note": note}
+
+    monkeypatch.setattr(floor_reading, "gather", _gather)
+    monkeypatch.setattr(schedule, "hold_poller", _hold)
+    outcome = asyncio.run(_poller_hold(on=False, by=Actor(id="op"), note="rolling"))
+    in_flight = {(j["project"], j["issue"]) for j in outcome.data["in_flight"]}
+    assert ("acme", "7") in in_flight
+
+    listed = {(j["project"], j["issue"]) for j in _attention(monkeypatch, journal=[
+        {"project": "acme", "issue": "7", "state": "running", "updated": "t", "events": 3}])}
+    running_a_pass = {(j["project"], j["issue"]) for j in ROWS if _is_running_a_pass(j)}
+    assert in_flight - running_a_pass <= listed
+    assert ("acme", "8") not in listed  # the pass that is running is not a question
+
+
+async def test_an_errored_job_parks_and_skip_frees_its_lane(env: WorkflowEnvironment):  # noqa: F811
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[failing_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+                    mock_promote_staging, mock_release_prod],
+    )
+    async with worker:
+        h = await _start(env.client, JobParams(project="p", issue="960", promote=False,
+                                               impediment_deadline_days=30))
+        await _wait_parked(h)
+        act = await h.query(JobWorkflow.awaiting_action)
+        row = {"status": "running", "state": act["state"], "action": act, "attention": True}
+        assert act["state"] == JobState.ON_HOLD.value and "errored" in act["note"]
+        assert waits_on_a_person(row)
+        assert [o["key"] for o in answers_offered(row)] == ["resume", "skip"]
+        await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
+        result = await h.result()
+    assert result.state == JobState.SKIPPED
