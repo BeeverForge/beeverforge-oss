@@ -7,6 +7,57 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.4 (2026-12-07)
+
+### New behaviour
+
+- A split that hits the forge's rate limit waits for the limit's reset on a workflow timer and splits again, up to three times, each wait capped at two hours. After that the job parks, and the park says the forge's rate limit was still spent and when it resets (UTC). The park is declared as the ticket's own (it needs a person to split it), so the tech-lead does not read the words "rate limit" as throttling and re-run the oversized ticket (#700).
+- **The floor now says when a forge's API budget is spent.** When the tracker's rate limit is exhausted, the floor's sentence and `/api/floor` read "<forge> API limit reached until HH:MM — new work waits"; no new pickup starts before the reset, running jobs carry on, and pickups resume after the reset (#701).
+- A project's scheduled rounds — the tech-lead watch, the knowledge refresh, the card-question sweep and the product sweep — now have a switch of their own, `rounds`, independent of pickup. A deployment that only adds capacity to a project another deployment also runs can turn it off (`beeverforge project set-rounds <project> off`, or the `project_set_rounds` action) and it will work cards and nothing else; none of those schedules exist while it is off, and they are created again when it is turned back on. The doctor and the projects list say which it is (#751).
+- **A deployment publishes each project's merged change requests and releases through its metrics/event sink.** On the same 15-minute schedule and in the same per-project activity as the work-item history (`beeverforge-work-history`), the deployment reads each enabled project's merged change requests (reference, the moment it merged, and the work item it closed when its description names one, in the tracker's own spelling) and its releases (tag, the moment it was cut, version), newest first, a page at a time and only while the forge's rate budget has more than twice its floor to spare, and publishes them as the `change_requests` and `releases` models (#935).
+  - Only the change requests and releases that are new or changed since the last publication are published, each with a `sha256:` content hash; a backfill that spans rounds says `complete: false` and `complete_from` until it ends.
+  - A part the forge does not keep is published once as `available: false`, never as an empty list: the local forge behind a file board keeps neither, and Azure Repos keeps change requests but no release object. A part that could not be read is published as `readable: false`, alone (nothing a failing round had read is published beside it) and with the header's `complete`/`complete_from` kept, and an available part with none says `available: true`.
+  - GitHub reads both with one GraphQL request a page, and holds its watermark at the oldest draft release it met, so a draft published later is still read; Azure Repos reads its completed pull requests through one window per pass, closed when the pass starts, whatever order the service lists them in. A project whose forge or tracker cannot be built publishes `readable: false` for what that row reads. Only a sink that declares it takes these models is given anything, and nothing is read for one that does not; the shipped SQLite store keeps them in its `publications` table.
+  - Each project's activity starts pages for at most two minutes and leaves the rest of its pass for the next tick, so a slow forge never runs into the activity's limit.
+  - The paged round the work-item history runs is now one shared mechanism (`observability/publication.py`), so both publications follow the same rules.
+
+### Fixes
+
+- **A job for a card in a product's second GitHub repository now writes to that card.** The runner's tracker stays the product's (C-18), and the job wrote its card's bare id, so `acme/web#1` had its labels, state, assignees and comments written to `acme/api#1`. The tracker the runner is built with now qualifies a bare ref of its own card with the card's repository; any other ref, and every card of the default repository, goes through as before (#725).
+- **A busy GitHub Projects worker no longer spends the installation's GraphQL budget on board metadata.** The board's project id and Status field come from one hand-written GraphQL query of one point, where `gh project view` plus `gh project field-list` cost about 101 points a call; the paged item read was already cheap. The answer is kept per process, by owner and project number, for five minutes, so the board every activity builds reuses it and a renamed column is picked up after the TTL (#728).
+  - The rate-limit guard reads GraphQL's own `rateLimit` (cost, remaining, `resetAt`) beside REST `/rate_limit`, which could not see the installation's GraphQL counter spent. After a `RATE_LIMIT` / `graphql_rate_limit` answer the board's GraphQL calls, reads and writes, are held until the reset, kept per credential (a hash of the token, so one spent installation holds no other credential's calls in the same worker), with `BEEVERFORGE_GITHUB_GRAPHQL_HELD` in the log and in the error; they are raised as `RateLimited`, so a held write is queued and applied after the reset and no job fails. The issue tracker's `gh issue` / `gh pr` calls go through the same hold, and a spent primary limit is no longer retried after a pause.
+  - `gh project` is no longer used to read the board's metadata: a personal account's board resolves through the user root, an organisation's through the organisation root.
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.3
+
+- #935 A deployment publishes each project's merged change requests and releases through its metrics/event sink, so a consumer can relate delivery to the work (pull request #954)
+- #958 The test suite keeps the runner's safe.directory trust in the checkout it runs from, so its git calls work in a box that runs as another user (pull request #959)
+- #728 GitHub board metadata spends the installation's GraphQL budget: cheap query, process-wide cache, an honest rate-limit guard (pull request #961)
+- #700 A forge rate limit loses work silently: effects and splits are not retried after the reset, the floor never says it, and a parked job keeps its lane (c) [auto-split of #696] (pull request #962)
+- #701 A forge rate limit loses work silently: effects and splits are not retried after the reset, the floor never says it, and a parked job keeps its lane (d) [auto-split of #696] (pull request #964)
+- #725 A job for a card in a product's second repository writes to the default repository's card with the same number (pull request #967)
+- #751 A project's rounds, its product sweep included, can be switched off while its pickup stays on (pull request #968)
+
+### Merged since v0.3.3
+
+- #954 A deployment publishes each project's merged change requests and releases through its metrics/event sink (#935), issue #935
+- #959 #958: The test suite keeps the runner's safe.directory trust in the checkout it runs from, so its git calls work in a box that runs as another user, issue #958
+- #961 #728: GitHub board metadata spends the installation's GraphQL budget: cheap query, process-wide cache, an honest rate-limit guard, issue #728
+- #962 #700: A forge rate limit loses work silently: effects and splits are not retried after the reset, the floor never says it, and a parked job keeps its lane (c) [auto-split of #696], issue #700
+- #964 #701: A forge rate limit loses work silently: effects and splits are not retried after the reset, the floor never says it, and a parked job keeps its lane (d) [auto-split of #696], issue #701
+- #967 #725: A job for a card in a product's second repository writes to the default repository's card with the same number, issue #725
+- #968 #751: A project's rounds, its product sweep included, can be switched off while its pickup stays on, issue #751
+
 ## 0.3.3 (2026-12-06)
 
 ### New behaviour
