@@ -437,6 +437,14 @@ def _the_streams_box_memo_starts_empty() -> None:
     if app is not None:
         app._box_memo.clear()
     yield
+    # A CARD ACTION'S BOARD PUBLICATION (#640) imports `beeverforge.api.app` on its own worker
+    # thread (`board_publication.publish_project`). This teardown runs before the one that drains
+    # that worker, so in a process that had not imported the panel yet it read the module half
+    # initialised — `AttributeError: … has no attribute '_box_memo'`, an ERROR at teardown of
+    # whichever test moved a card first (measured on 2026-12-07, two files, `-n 4`). Drained first.
+    from beeverforge.observability import board_publication
+
+    board_publication.drain()
     app = sys.modules.get("beeverforge.api.app")
     if app is not None:
         app._box_memo.clear()
