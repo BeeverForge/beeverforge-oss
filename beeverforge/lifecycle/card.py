@@ -265,12 +265,16 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
 def _publish_the_board(ports) -> None:
     """THE BOARD AFTER AN ACTION (#640): the card moved, so the board is read once and published
     through the sink if its hash changed — whatever the cadence. The ports that own a project's
-    board say how (`Ports.publish_board`); a fake without it publishes nothing. Never raises."""
+    board say how (`Ports.publish_board`); a fake without it publishes nothing. The read is
+    SCHEDULED, not run here: the transition has already made its own state changes and returns them
+    before a tracker round trip is made, so the door's order is the one it had. Never raises."""
     publish = getattr(ports, "publish_board", None)
     if not callable(publish):
         return
     try:
-        publish()
+        from beeverforge.observability import board_publication
+
+        board_publication.schedule(str(ports.name), publish)
     except Exception as exc:  # telemetry never fails the action it describes
         log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", ports.name,
                     type(exc).__name__, str(exc)[:160])

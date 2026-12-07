@@ -107,4 +107,13 @@ MUTATIONS = [
      '        parts.append("board: " + board_publication.publish_project(\n'
      "            project, sink=sink, fallback_cadence=WORK_HISTORY_MIN_SECONDS).said)",
      '        parts.append("board: skipped")'),
+
+    # ── the repair: the publication is off the transition's path, on one reused worker ──────────
+    ("the door reads the board inline, between its own state changes and its return", DOOR,
+     "        board_publication.schedule(str(ports.name), publish)\n",
+     "        publish()\n"),
+
+    ("every publication starts a worker of its own", BOARD,
+     "        if _worker is None:\n",
+     "        if True:\n"),
 ]

@@ -340,7 +340,60 @@ def test_the_door_publishes_the_board_once_after_each_kind_of_action(event_name,
         name = "demo"
 
     moved = door.transition(Project(), "#1", CardEvent[event_name], by="a person", ports=Ports())
+    board_publication.drain()
     assert not moved.refused and calls == ["published"]
+
+
+def test_the_publication_after_an_action_runs_after_the_transition_returns() -> None:
+    """The board read is off the transition's path: it is not run before the door has answered, and
+    the one worker is reused — no thread per publish."""
+    import threading
+
+    from beeverforge.lifecycle import card as door
+    from beeverforge.lifecycle.ports import Seen
+    from beeverforge.lifecycle.table import CardEvent, State
+
+    answered = threading.Event()
+    ran_on: list[tuple[bool, str, int]] = []
+
+    class Ports:
+        name = "demo-after"
+
+        def publish_board(self) -> None:
+            ran_on.append((answered.is_set(), threading.current_thread().name,
+                           threading.get_ident()))
+
+        def sink(self):
+            return None
+
+        def seen(self, card):
+            return Seen(state=State.BACKLOG, open=True)
+
+        def asked_in(self, card):
+            return ""
+
+        def column(self, *a, **k):
+            return "ok"
+
+        place = forget = loops = tell = comment = close = column
+
+    class Project:
+        language = None
+        name = "demo-after"
+
+    gate = threading.Event()
+    real = Ports.publish_board
+    Ports.publish_board = lambda self: (gate.wait(5), real(self))[1]
+    for _ in range(3):
+        door.transition(Project(), "#1", CardEvent.PROMOTED, by="a person", ports=Ports())
+        answered.set()
+        gate.set()
+        board_publication.drain()
+        answered.clear()
+        gate.clear()
+    assert len(ran_on) == 3
+    assert all(after and name.startswith("board-publication") for after, name, _ in ran_on)
+    assert len({ident for *_, ident in ran_on}) == 1, "a publication started a worker of its own"
 
 
 def test_a_board_with_no_board_is_not_available_and_not_unreadable(tmp_path: Path) -> None:

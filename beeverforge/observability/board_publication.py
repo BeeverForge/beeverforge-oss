@@ -40,7 +40,9 @@ from __future__ import annotations
 
 import fcntl
 import logging
+import threading
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -52,6 +54,7 @@ from beeverforge.observability.publication import (
     PublishedState,
     RoundResult,
 )
+from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.metrics")
 
@@ -63,6 +66,57 @@ KEY = "board"
 
 #: How many times a holder reads again for changes made while it read — a bound, never a loop.
 _REREADS = 3
+
+
+#: THE PUBLICATION AFTER AN ACTION RUNS OFF THE ACTION'S PATH, on ONE worker the process makes once
+#: and reuses: a transition returns when its own state changes are made, and the board read — a
+#: tracker round trip — happens after, never between them. One thread, never one per publish.
+_worker_lock = threading.Lock()
+_worker: ThreadPoolExecutor | None = None
+_waiting: BoundedDict[str, Future] = BoundedDict(1024)
+
+
+def schedule(project: str, publish: Callable[[], object]) -> Future | None:
+    """Run `publish` on the process's one publication worker, after the caller has returned.
+
+    A publication for `project` that has not started yet is not queued twice: it will read the board
+    as it is when it starts, which is the later content. Returns the future, `None` when one is
+    already waiting. NEVER RAISES; what `publish` raises is logged."""
+    global _worker
+    with _worker_lock:
+        if project in _waiting:
+            return None
+        if _worker is None:
+            _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="board-publication")
+
+        def run() -> None:
+            with _worker_lock:
+                _waiting.pop(project, None)
+            try:
+                publish()
+            except Exception as exc:  # telemetry never fails the work it describes
+                log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", project,
+                            type(exc).__name__, str(exc)[:160])
+
+        try:
+            future = _worker.submit(run)
+        except RuntimeError as exc:  # a process that is ending has no worker to ask
+            log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s", project, str(exc)[:160])
+            return None
+        _waiting[project] = future
+        return future
+
+
+def drain(timeout: float = 10.0) -> None:
+    """Wait (bounded) for what is scheduled to have run — for a test, or a process ending."""
+    with _worker_lock:
+        worker = _worker
+    if worker is None:
+        return
+    try:
+        worker.submit(lambda: None).result(timeout=timeout)
+    except Exception as exc:  # a worker that cannot answer in time is said, not raised
+        log.warning("BEEVERFORGE_BOARD_PUBLICATION drain — %s", str(exc)[:160])
 
 
 def cadence_of(board: object) -> int | None:
