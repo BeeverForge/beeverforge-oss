@@ -22,6 +22,8 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
 from beeverforge.api.read_models import BoardRead
 from beeverforge.observability import board_publication, publication
 from beeverforge.observability.publication import Publication
@@ -258,19 +260,58 @@ def test_the_poll_cadence_is_the_boards_own_answer() -> None:
     assert board_publication.cadence_of(None) is None
 
 
-def test_the_pickup_read_is_not_a_full_board_read() -> None:
-    import inspect
+def test_the_pickup_read_is_not_a_full_board_read(monkeypatch, tmp_path) -> None:
+    """`scan_todo` is RUN, and a full board read or a publication would raise: neither happens."""
+    import asyncio
 
-    from beeverforge.runtime.temporal import activities
+    import beeverforge.api.app as app
+    import beeverforge.runtime.temporal.activities as acts
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board_setup.local import LocalBoardSetup
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal.io import ScanInput
 
-    source = inspect.getsource(activities.scan_todo)
-    assert "board_publication" not in source and "board_view" not in source
+    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+    registry = ProjectRegistry()
+    registry.add(Project(name="acme", repo_path=str(tmp_path),
+                         tracker=ProviderRef(kind="local", repo="acme", options={})))
+    project = registry.get("acme")
+    LocalBoardSetup().create(project=project, owner="", title="acme", token=None)
+    board = build_board(project)
+    queue = board.pickup_column()
+    ref = build_tracker(project).create_ticket(title="One", body="x")
+    assert board.set_column(issue=ref.lstrip("#"), issue_url="", name=queue) is True
+
+    async def free():
+        return 1
+
+    def forbidden(*a, **k):
+        raise AssertionError("the pickup read became a full board read")
+
+    monkeypatch.setattr(acts, "_floor_free", free)
+    monkeypatch.setattr(app, "board_view", forbidden)
+    monkeypatch.setattr(board_publication, "publish_project", forbidden)
+    monkeypatch.setattr(board_publication, "publish_round", forbidden)
+    picked = asyncio.run(acts.scan_todo(ScanInput(project="acme", board_owner="", board_number="",
+                                                  pickup_status=queue)))
+    assert picked == [ref.lstrip("#")]
 
 
-def test_the_door_publishes_the_board_once_after_a_transition(tmp_path: Path) -> None:
+@pytest.mark.parametrize("event_name,where", [
+    ("FILED", "BACKLOG"),          # filing: a split files its children through this event
+    ("PROMOTED", "BACKLOG"),       # moving a card
+    ("PARKED", "RUNNING"),         # a job's own ending
+    ("DELIVERED", "MERGED"),       # delivering
+])
+def test_the_door_publishes_the_board_once_after_each_kind_of_action(event_name, where) -> None:
     """Every card action goes through `lifecycle.card.transition`; it asks its ports to publish."""
     from beeverforge.lifecycle import card as door
-    from beeverforge.lifecycle.table import CardEvent
+    from beeverforge.lifecycle.ports import Seen
+    from beeverforge.lifecycle.table import CardEvent, State
 
     calls: list[str] = []
 
@@ -284,9 +325,7 @@ def test_the_door_publishes_the_board_once_after_a_transition(tmp_path: Path) ->
             return None
 
         def seen(self, card):
-            from beeverforge.lifecycle.ports import Seen
-            from beeverforge.lifecycle.table import State
-            return Seen(ref=card, state=State.BACKLOG, open=True)
+            return Seen(state=State[where], open=True)
 
         def asked_in(self, card):
             return ""
@@ -300,8 +339,8 @@ def test_the_door_publishes_the_board_once_after_a_transition(tmp_path: Path) ->
         language = None
         name = "demo"
 
-    door.transition(Project(), "#1", CardEvent.PROMOTED, by="a person", ports=Ports())
-    assert calls == ["published"]
+    moved = door.transition(Project(), "#1", CardEvent[event_name], by="a person", ports=Ports())
+    assert not moved.refused and calls == ["published"]
 
 
 def test_the_scheduled_round_publishes_the_board_too() -> None:
