@@ -5216,17 +5216,16 @@ async def _product_withdraw_card(*, project: str, number: str, reason: str, by: 
     stage, refusal = await _withdraw_refusal(proj, board, ref, remove=removing)
     if refusal:
         return refused(CONFLICT, refusal)
-    from beeverforge.adapters.board.columns import has_finished
 
     # AN OPERATOR MAY DROP A CARD FROM HERE TOO (#384, decided on the issue: no bureaucracy in
     # the first cut). The floor's rows already vouch for one; on this surface an operator is the
     # actor the transport says is an admin AND who may enter the floor — a product-scoped
     # credential never is, so a business analyst gains nothing by it.
     operator = bool(by.admin) and by.may_enter(FLOOR)
-    # THE FLOOR'S WORD FOR THE SAME CLOSE (`_card_close`, #162, #979): finished or merged work
-    # closes as delivered; a removal happens only before pickup, where nothing merged
-    delivered = not removing and (has_finished(stage.key) or await asyncio.to_thread(
-        _its_pull_request_merged, proj, stage.ref or ref))
+    # THE FLOOR'S WORD FOR THE SAME CLOSE (`_closes_delivered`, #162, #979). A removal records
+    # nothing delivered, and a card whose pull request merged is never removed (`_withdraw_refusal`)
+    delivered = not removing and await asyncio.to_thread(_closes_delivered, proj, stage.key,
+                                                         stage.ref or ref)
     return await _by_the_product_role(proj, ref, by=by, reason=said, remove=removing,
                                       delivered=delivered, vouched=operator)
 
@@ -5874,6 +5873,17 @@ def _its_pull_request_merged(proj, issue: str) -> bool:
     return reading.its_pull_request_merged(history)
 
 
+def _closes_delivered(proj, key: str, issue: str) -> bool:
+    """THE WORD EVERY CLOSE RECORDS, AND ITS CONTROL SAYS, FROM ONE READING (#162, #534, #979):
+    delivered when the card's column is finished, or when its record says its pull request merged
+    — wherever the card is now, a re-queued or reordered one included. The board's close, the
+    product view's and the words on the control ask this one function, so what a person confirms
+    is what is recorded (the review of #979 found the control asking a narrower question)."""
+    from beeverforge.adapters.board.columns import has_finished
+
+    return has_finished(key) or _its_pull_request_merged(proj, issue)
+
+
 def _not_held_by_its_deploy(proj, issue: str, stage: _Stage, column: str) -> str:
     """Why a person may not move `issue` into Done, or `""` when they may (#979): it sits in Needs
     Action, its pull request merged, and the record's latest move is the park its watched deploy
@@ -6472,6 +6482,14 @@ async def _withdraw_refusal(proj, board, issue: str, *, remove: bool) -> tuple[_
     stage = await asyncio.to_thread(_stage, proj, board, issue)
     issue = stage.ref or issue      # the board's own spelling (#108)
     if remove:
+        # A CARD WHOSE PULL REQUEST MERGED IS NOT REMOVED (#979): what it shipped is history, and a
+        # removal deletes it — or, where the tracker only closes, records it as not delivered.
+        # Moved back to the queue or the backlog after its merge, it is a card no stage gate
+        # refuses; its record still holds the merge
+        if await asyncio.to_thread(_its_pull_request_merged, proj, stage.ref or issue):
+            return stage, (f"{issue}'s pull request merged — what it shipped is history, and "
+                           f"removing the card would erase it. Close it instead: it is recorded "
+                           f"as delivered, and the reason stays on the card.")
         return stage, _stage_refusal(proj, board, issue, act="remove", stage=stage)
     refusal = _stage_refusal(proj, board, issue, act="close", stage=stage)
     if refusal and not stage.cannot_tell:
@@ -6565,8 +6583,7 @@ async def _card_close(*, project: str, issue: str, by: Actor, reason: str = "") 
     # as withdrawn and told its requester it would not be built. Its RECORD says the merge, which
     # no column can (`reading.its_pull_request_merged`), so such a close records it as delivered;
     # where the deployment keeps no record the column decides, as before.
-    delivered = has_finished(stage.key) or await asyncio.to_thread(
-        _its_pull_request_merged, proj, issue)
+    delivered = await asyncio.to_thread(_closes_delivered, proj, stage.key, issue)
     if kind:
         return await _by_the_product_role(proj, issue, by=by, reason=said, remove=False,
                                           delivered=delivered, vouched=True)
@@ -6674,12 +6691,11 @@ def card_view(proj, tracker, board, ref: str, *, opened_by: str, column: str | N
     key = stage_key(board, column) if (board is not None and column) else ""
     started, finished = has_started(key), has_finished(key)
     can_remove = removes(tracker)
-    # THE WORD THE CLOSE WILL RECORD (#534) is `_card_close`'s own reading: the column, or — for a
-    # card the factory took up and has not finished — the merge its record holds (#979). Only the
+    # THE WORD THE CLOSE WILL RECORD (#534) is the close's own reading, the same function it asks
+    # (`_closes_delivered`): the column, or the merge the card's record holds (#979). Only the
     # words follow it: `finished` stays the column's, which is what the page offers its other
     # controls by (another pass is still asked of a merged card at its last gate)
-    closes_delivered = finished or (started and (state or "open") == "open"
-                                    and _its_pull_request_merged(proj, ref))
+    closes_delivered = _closes_delivered(proj, key, ref)
     return {"started": started, "finished": finished, "removes": can_remove,
             "open": (state or "open") == "open",
             "words": card_controls(opened_by_product=bool(opened_by), started=started,

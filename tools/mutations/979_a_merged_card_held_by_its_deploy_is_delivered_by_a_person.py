@@ -18,8 +18,11 @@ The claims:
     the job's own settle at the merge is the merge a deploy's hold follows, and a later change or a
     reopen ends the merged reading;
   · a close of a merged card records it as delivered — the board's, on the door's path and the
-    product role's, and the product view's own control — and the close control says so before it
-    is pressed.
+    product role's, and the product view's own control — and the close control asks the same
+    reading, so it says so before it is pressed, a merged card back in the queue included; a merged
+    card is never removed;
+  · the job settles a card `merged` only where the watched deploy is the last stage, which is the
+    one settle the gate trusts.
 
 The last row cuts the workflow's call, which only the engine runs, so its target is the engine
 test in `test_delivered_means_the_last_declared_stage.py`.
@@ -98,15 +101,28 @@ MUTATIONS = [
 
     # ── the close ────────────────────────────────────────────────────────────────────────────
     ("merged work closes as withdrawn again, its requester told it will not be built", CATALOG,
-     "    delivered = has_finished(stage.key) or await asyncio.to_thread(\n"
-     "        _its_pull_request_merged, proj, issue)\n",
+     "    return has_finished(key) or _its_pull_request_merged(proj, issue)\n",
+     "    return has_finished(key)\n"),
+    ("the board's close reads the column alone", CATALOG,
+     "    delivered = await asyncio.to_thread(_closes_delivered, proj, stage.key, issue)\n",
      "    delivered = has_finished(stage.key)\n"),
-    ("the product role's path closes merged work as withdrawn", CATALOG,
-     "        _its_pull_request_merged, proj, stage.ref or ref))\n",
-     "        lambda: False))\n"),
-    ("the close control says not done over a close that will record delivered", CATALOG,
-     '    closes_delivered = finished or (started and (state or "open") == "open"\n',
-     '    closes_delivered = finished or (False and (state or "open") == "open"\n'),
+    ("the product view's close reads the column alone", CATALOG,
+     "    delivered = not removing and await asyncio.to_thread(_closes_delivered, proj, stage.key,\n"
+     "                                                         stage.ref or ref)\n",
+     "    delivered = not removing and stage.key == \"done\"\n"),
+    ("the close control asks a narrower question than the close, so a merged card back in the "
+     "queue is said to close as not done and is recorded as delivered", CATALOG,
+     "    closes_delivered = _closes_delivered(proj, key, ref)\n",
+     "    closes_delivered = finished or (started and _closes_delivered(proj, key, ref))\n"),
+    ("a merged card back in the backlog is removed, erasing what it shipped", CATALOG,
+     "        if await asyncio.to_thread(_its_pull_request_merged, proj, stage.ref or issue):\n",
+     "        if False:\n"),
+
+    # ── which settle the gate trusts ─────────────────────────────────────────────────────────
+    ("the job settles a card merged whatever follows its merge, so a chain's card reads as held "
+     "by a deploy", WORKFLOW,
+     "            if deploy_is_last:\n                # IN REVIEW, SAID ON THE CARD",
+     "            if True:\n                # IN REVIEW, SAID ON THE CARD"),
 
     # ── the note ─────────────────────────────────────────────────────────────────────────────
     ("the note names an act that is refused", AFTER_MERGE,

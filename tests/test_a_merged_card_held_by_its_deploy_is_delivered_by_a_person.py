@@ -23,13 +23,15 @@ delivers such a card by the act its comment names.
     the green deploy announces it, and the job's ending journalled. The board's drag into Done is
     the same act, and so is a board that calls its Done something else;
   · it stays refused for a card whose pull request did not merge, for a merged card no deploy holds
-    (still watched, waiting at a production gate, queued again, taken up by a job again), for one a
-    job waits on, on a deployment that keeps no record, and for a person who may not act on the
-    floor — nothing moved, recorded or told;
+    (still watched, waiting at a production gate, its promotion failed, queued again, taken up by a
+    job again), for one a job waits on, on a deployment that keeps no record, and for a person who
+    may not act on the floor — nothing moved, recorded or told; and the one settle the gate trusts,
+    the job's `merged`, is parsed from the workflow and found only where the deploy is last;
   · a close of a merged card records it as delivered — the board's, on the door's path and the
-    product role's, and the product view's own control — and the close control says so before it
-    is pressed; a card whose pull request did not merge is still
-    closed as withdrawn, and without a record the column decides as before;
+    product role's, and the product view's own control — and the close control asks the same
+    reading, so it says so before it is pressed, a merged card moved back to the queue or the
+    backlog included; such a card is never removed; a card whose pull request did not merge is
+    still closed as withdrawn, and without a record the column decides as before;
   · the record's two readings, on their own rows.
 """
 
@@ -417,6 +419,80 @@ def test_a_merged_card_at_a_production_gate_is_refused(deployment, tracker, boar
     _nothing_moved(ref, before=before, rows=rows, told=told, heard=1)
 
 
+def test_a_merged_card_whose_promotion_failed_is_refused(deployment, tracker, board, told):
+    """A chain's stage that failed after the merge parks the card in Needs Action as the watch
+    does, but its merge is the job's telling and its park the box's: production is still ahead of
+    it, and a person's word does not skip it."""
+    from beeverforge.contracts.run import HandedBack
+
+    ref = _asked_for(deployment, tracker, board)
+    _the_job_tells_it_merged(ref)
+    acts._the_worker_applies(ROOM, ref, f"handed-back-{ref}", RunResult(
+        ticket_id=ref, state=JobState.FAILED,
+        handed_back=[HandedBack(state=JobState.FAILED, reason="staging smoke test failed")]))
+    assert _where(ref)[2] == "needs_action"
+    before, rows = _where(ref), len(_history(ref).rows)
+
+    out = _act("card_move", project=ROOM, issue=ref, column="done")
+
+    assert not out.ok and "is not that deploy" in out.message, out.message
+    _nothing_moved(ref, before=before, rows=rows, told=told, heard=1)
+
+
+def test_the_workflow_settles_a_card_merged_only_where_its_watched_deploy_is_the_last_stage():
+    """THE ONE SETTLE THE GATE TRUSTS (`reading.held_by_its_deploy`): the job's `merged` settle,
+    by the workflow, followed by the watch's park. Parsed from the workflow's own source, not
+    searched: every `_settle` names its state as a `JobState` member, `JobState.MERGED` is settled
+    once, under `if deploy_is_last:`, and `settle_ticket` runs from `_settle` and the watch's
+    `_the_last_stage` alone, the second settling only Done or a hold."""
+    import ast
+    import pathlib
+
+    from beeverforge.runtime.temporal import workflow
+
+    tree = ast.parse(pathlib.Path(workflow.__file__).read_text(encoding="utf-8"))
+    parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
+
+    def member(node) -> str:
+        return (node.attr if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+                and node.value.id == "JobState" else "")
+
+    def enclosing(node, kind):
+        while node in parent:
+            node = parent[node]
+            if isinstance(node, kind):
+                return node
+        return None
+
+    def under_deploy_is_last(node) -> bool:
+        while node in parent:
+            node = parent[node]
+            if isinstance(node, ast.If) and isinstance(node.test, ast.Name) \
+                    and node.test.id == "deploy_is_last":
+                return True
+        return False
+
+    settles = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+               and isinstance(n.func, ast.Attribute) and n.func.attr == "_settle"]
+    assert settles and all(len(n.args) > 1 and member(n.args[1]) for n in settles), (
+        "a `_settle` names its state by something other than a `JobState` member")
+    merged = [n for n in settles if member(n.args[1]) == "MERGED"]
+    assert len(merged) == 1 and under_deploy_is_last(merged[0]), (
+        "the workflow settles a card merged where its watched deploy is not the last stage")
+
+    runs = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute) and n.func.attr == "execute_activity"
+            and n.args and isinstance(n.args[0], ast.Name) and n.args[0].id == "settle_ticket"]
+    assert sorted(enclosing(n, ast.AsyncFunctionDef).name for n in runs) == [
+        "_settle", "_the_last_stage"]
+    [last_stage] = [n for n in ast.walk(tree)
+                    if isinstance(n, ast.AsyncFunctionDef) and n.name == "_the_last_stage"]
+    [state] = [n.value for n in ast.walk(last_stage) if isinstance(n, ast.Assign)
+               and [getattr(t, "id", "") for t in n.targets] == ["state"]]
+    assert isinstance(state, ast.IfExp) and {member(state.body), member(state.orelse)} == {
+        "DONE", "ON_HOLD"}
+
+
 def test_a_held_card_moved_since_is_no_longer_the_watchs_to_deliver(deployment, tracker, board,
                                                                     told):
     """Queued again by hand after the watch held it: a new job's card, not the watch's."""
@@ -497,6 +573,36 @@ def test_a_merged_card_held_by_its_deploy_closes_as_delivered(deployment, tracke
     assert _where(ref)[:2] == ("closed", "completed"), "merged work was recorded as withdrawn"
     assert (KEY, _announced(ref)) in told, told
     assert not [t for t in told if "will not be built" in t[1]], told
+
+
+@pytest.mark.parametrize("back_to", [("TO-DO",), ("TO-DO", "Backlog")],
+                         ids=["queued again", "back in the backlog"])
+def test_a_merged_card_moved_back_closes_as_its_control_said_and_is_never_removed(
+        deployment, tracker, board, told, back_to):
+    """The close control and the close ask ONE reading (`_closes_delivered`): a merged card a
+    person moved back to the queue, or on to the backlog, is said to close as delivered and does —
+    and it is never removed, which would delete shipped work or close it as not delivered."""
+    from beeverforge.actions.catalog import card_view
+
+    ref = _opened_by_product(deployment, tracker, board)
+    _merged_and_held(ref, "failure")
+    for column in back_to:
+        assert _act("card_move", project=ROOM, issue=ref, column=column).ok
+    view = card_view(deployment, tracker, board, ref, opened_by="request")
+    assert "as delivered" in view["words"]["ask_close"], view["words"]["ask_close"]
+
+    removed = _act("card_remove", project=ROOM, issue=ref, reason="not needed")
+    dropped = _act("product_withdraw_card", who=ASKER, product=True, project=ROOM, number=ref,
+                   reason="not needed", remove="true")
+
+    for out in (removed, dropped):
+        assert not out.ok and "pull request merged" in out.message, out.message
+    assert _where(ref)[0] == "open"
+
+    out = _act("card_close", project=ROOM, issue=ref, reason="tidying the board")
+
+    assert out.ok and out.data["delivered"] is True, out.message
+    assert _where(ref)[:2] == ("closed", "completed")
 
 
 def test_a_card_whose_pull_request_did_not_merge_still_closes_as_withdrawn(
