@@ -88,7 +88,7 @@ def cadence(boards: Iterable[object]) -> int:
             continue
         try:
             seconds = ask()
-        except Exception as exc:  # noqa: BLE001 — a board that cannot say is one that is not watched
+        except Exception as exc:  # a board that cannot say is one that is not watched
             log.warning("a board could not say its poll_seconds (%s)", str(exc)[:160])
             continue
         if isinstance(seconds, int) and not isinstance(seconds, bool) and seconds > 0:
@@ -158,7 +158,7 @@ class PanelPublisher:
         self._started[model.name] += 1
         try:
             body = await model.read()
-        except Exception as exc:  # noqa: BLE001 — a read that raises is a read that could not be made
+        except Exception as exc:  # a read that raises is a read that could not be made
             log.warning("BEEVERFORGE_PANEL_MODEL_UNREAD %s (%s)", model.name, str(exc)[:160])
             body = None
 

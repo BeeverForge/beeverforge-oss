@@ -3684,7 +3684,7 @@ async def _body_of(route, model: type[BaseModel]) -> object | None:
         if asyncio.iscoroutine(body):
             body = await body
         return model.model_validate(body).model_dump(mode="json", exclude_unset=True)
-    except Exception as exc:  # noqa: BLE001 — a refusal and a failure are both "could not read"
+    except Exception as exc:  # a refusal and a failure are both "could not read"
         log.warning("panel: %s could not be read to be published (%s)",
                     getattr(route, "__name__", "a route"), str(exc)[:160])
         return None
@@ -3732,7 +3732,7 @@ def _the_boards_cadence() -> int:
             # no credential is resolved: `poll_seconds` is the row's own constant
             with contextlib.suppress(Exception):
                 boards.append(build_board(project))
-    except Exception as exc:  # noqa: BLE001 — an unreadable registry is the unwatched cadence
+    except Exception as exc:  # an unreadable registry is the unwatched cadence
         log.warning("panel: could not read the registry for the cadence (%s)", str(exc)[:160])
     return pm.cadence(boards)
 
@@ -3771,7 +3771,7 @@ async def _publish_the_panel_models() -> None:
             every = max(1, publisher.cadence_seconds())
         except asyncio.CancelledError:
             raise
-        except Exception as exc:  # noqa: BLE001 — said, and tried again next round
+        except Exception as exc:  # said, and tried again next round
             log.warning("panel: publishing its models failed (%s)", str(exc)[:160])
             every = _PANEL_RETRY_SECONDS
         await asyncio.sleep(every)
@@ -3788,7 +3788,7 @@ def _publish_after(name: str) -> None:
     async def go() -> None:
         try:
             await the_panel_publisher().changed()
-        except Exception as exc:  # noqa: BLE001 — telemetry never fails the work it describes
+        except Exception as exc:  # telemetry never fails the work it describes
             log.warning("panel: publishing after %s failed (%s)", name, str(exc)[:160])
 
     task = loop.create_task(go())

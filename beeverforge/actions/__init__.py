@@ -308,7 +308,7 @@ def announce(name: str, outcome: Outcome) -> None:
     for listener in list(_listeners):
         try:
             listener(name)
-        except Exception as exc:  # noqa: BLE001 — telling who is listening never fails the action
+        except Exception as exc:  # telling who is listening never fails the action
             log.warning("a listener of action %s raised (%s)", name, str(exc)[:160])
 
 

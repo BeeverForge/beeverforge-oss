@@ -46,7 +46,7 @@ MUTATIONS = [
      "        unreadable = False\n        body = [] if body is None else body\n"),
 
     ("a reader that raises takes the publisher down", PM,
-     "        except Exception as exc:  # noqa: BLE001 — a"
+     "        except Exception as exc:  # a"
      " read that raises is a read that could not be made\n",
      "        except KeyboardInterrupt as exc:\n"),
 
@@ -99,7 +99,7 @@ MUTATIONS = [
      "    for listener in list(_listeners):"),
 
     ("a listener that raises fails the action", ACT,
-     "        except Exception as exc:  # noqa: BLE001 —"
+     "        except Exception as exc:  #"
      " telling who is listening never fails the action\n",
      "        except KeyboardInterrupt as exc:\n"),
 
