@@ -312,11 +312,20 @@ class KnowledgeService:
 def _person_header(person: str) -> dict[str, str]:
     """`{PERSON_HEADER: person}` for a person that is one line of printable ASCII within
     `MAX_PERSON_CHARS`, else `{}`: a subject is an id or an address, and a value that could end the
-    header line, or that no header carries, is named to nobody — never written to say why."""
+    header line, or that no header carries, is named to nobody. The search then goes out UNNAMED,
+    and one log line says so — by its reason, never by the value, which is the deployment's."""
     said = str(person or "").strip()
-    if not said or len(said) > MAX_PERSON_CHARS or not said.isascii() or not said.isprintable():
+    if not said:
         return {}
-    return {PERSON_HEADER: said}
+    if len(said) > MAX_PERSON_CHARS:
+        reason = "too_long"
+    elif not said.isascii() or not said.isprintable():
+        reason = "not_printable_ascii"
+    else:
+        return {PERSON_HEADER: said}
+    log.warning("BEEVERFORGE_KNOWLEDGE_PERSON_NOT_SENT reason=%s — searched without naming the "
+                "person", reason)
+    return {}
 
 
 def _request(query: str, product: str, excluding: tuple[Place, ...]) -> dict:

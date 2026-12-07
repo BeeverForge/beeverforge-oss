@@ -88,10 +88,15 @@ def test_a_row_handed_no_person_sends_no_header():
 
 
 @pytest.mark.parametrize("said", ["a\nb", "a\rb", "a\x00b", "x" * 600, "   ", "caf\u00e9"])
-def test_a_person_that_is_not_one_line_of_text_is_named_to_nobody(said):
+def test_a_person_that_is_not_one_line_of_text_is_named_to_nobody(said, caplog):
     fake = FakeService()
-    _search(_row(fake), person=said)
+    with caplog.at_level(logging.DEBUG):
+        _search(_row(fake), person=said)
     assert PERSON_HEADER.lower() not in {name.lower() for name in fake.requests[0].headers}
+    said_so = [r.getMessage() for r in caplog.records if "PERSON_NOT_SENT" in r.getMessage()]
+    # a blank person is no one; every other is dropped WITH one line that names the reason only
+    assert len(said_so) == (0 if not said.strip() else 1)
+    assert all(said.strip() not in line for line in said_so if said.strip())
 
 
 def test_a_redirect_is_not_followed_and_the_person_goes_nowhere_else():
@@ -233,3 +238,17 @@ def test_the_setting_is_off_by_default_and_read_from_the_binding(tmp_path):
     assert registry.names_person(a_project(tmp_path, knowledge={"token_env": "X",
                                                                 "names_person": True})) is True
     assert registry.names_person(None) is False
+
+
+def test_a_binding_that_says_true_in_words_is_read_as_true_by_the_contract(tmp_path):
+    project = a_project(tmp_path, knowledge={"token_env": "X", "names_person": "true"})
+    assert registry.names_person(project) is True
+
+
+def test_a_setting_that_is_not_a_boolean_is_read_as_off_and_says_so(caplog):
+    from types import SimpleNamespace as NS
+    project = NS(name="tidewater", product=NS(knowledge=NS(names_person="yes please")))
+    with caplog.at_level(logging.WARNING):
+        assert registry.names_person(project) is False
+    lines = [r.getMessage() for r in caplog.records if "NOT_A_BOOLEAN" in r.getMessage()]
+    assert len(lines) == 1 and "yes please" not in lines[0]

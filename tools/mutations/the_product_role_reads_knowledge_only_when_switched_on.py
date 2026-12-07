@@ -374,10 +374,19 @@ MUTATIONS = [
     ("the person is never sent as `Knowledge-Person`", SERVICE,
      "    return {PERSON_HEADER: said}\n", "    return {}\n", NAMES),
 
-    ("a person that could end the header line, or is too long, is sent", SERVICE,
-     "    if not said or len(said) > MAX_PERSON_CHARS or not said.isascii() "
-     "or not said.isprintable():\n",
-     "    if not said:\n", NAMES),
+    ("a person that could end the header line is sent", SERVICE,
+     "    elif not said.isascii() or not said.isprintable():\n",
+     "    elif False:\n", NAMES),
+
+    ("a person too long for a header is sent", SERVICE,
+     "    if len(said) > MAX_PERSON_CHARS:\n", "    if False:\n", NAMES),
+
+    ("a person left out of the search is left out without a word", SERVICE,
+     '    log.warning("BEEVERFORGE_KNOWLEDGE_PERSON_NOT_SENT reason=%s — searched without naming the "\n'
+     '                "person", reason)\n', "    pass\n", NAMES),
+
+    ("a binding's setting that is not a boolean is read without a word", REGISTRY,
+     "    if said is not True and said not in (False, None):\n", "    if False:\n", NAMES),
 
     ("a 403 for an unknown person is blamed on the token", SERVICE,
      "        if reason == PERSON_UNKNOWN_REASON:\n", "        if False:\n", NAMES),
@@ -395,8 +404,7 @@ MUTATIONS = [
      '        named = {"person": person} if person else {}\n', NAMES),
 
     ("the binding's setting is read as on for every product", REGISTRY,
-     '    return getattr(settings_of(project), "names_person", False) is True\n',
-     "    return True\n", NAMES),
+     "    return said is True\n", "    return True\n", NAMES),
 
     ("a turn names its person whatever the binding says", MODULE,
      "    if not who or is_guest(who) or not registry.names_person(module.project):\n",
