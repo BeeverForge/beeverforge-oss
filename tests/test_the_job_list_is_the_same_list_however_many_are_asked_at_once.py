@@ -254,10 +254,10 @@ async def test_a_row_that_cannot_be_built_fails_the_list_with_its_own_error(monk
     engine, _ = _floor()
     real_row = tv._row
 
-    def unreadable(wf, namespace):
+    def unreadable(wf, namespace, known_projects=None):
         if wf.run_id == "run-4":
             raise ValueError("a listing this tree cannot read")
-        return real_row(wf, namespace)
+        return real_row(wf, namespace, known_projects)
 
     monkeypatch.setattr(tv, "_row", unreadable)
 

@@ -93,7 +93,7 @@ MUTATIONS = [
     ("a batch's rows are kept in the order the engine answered them, not the listing's", VIEW,
      "    async def one(wf):\n"
      "        async with room:\n"
-     "            return await _enriched(client, wf, namespace)\n"
+     "            return await _enriched(client, wf, namespace, known_projects)\n"
      "\n"
      "    try:\n"
      "        async with asyncio.TaskGroup() as group:\n"
@@ -105,7 +105,7 @@ MUTATIONS = [
      "\n"
      "    async def one(wf):\n"
      "        async with room:\n"
-     "            row = await _enriched(client, wf, namespace)\n"
+     "            row = await _enriched(client, wf, namespace, known_projects)\n"
      "        finished.append(row)\n"
      "        return row\n"
      "\n"
