@@ -4261,8 +4261,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # THE CARDS READ HERE ARE KEPT when the queue is to be ordered: what each waits on is in the
     # card the open check already reads, so the order costs no read of its own
     read: dict[str, object] = {}
-    open_refs = await (_open_refs(tracker, candidates, read=read) if priority
-                       else _open_refs(tracker, candidates))
+    open_refs = await _open_refs(tracker, candidates, read=read)
     for ref in [r for r in candidates if r not in open_refs]:
         try:
             healed = await asyncio.to_thread(_a_closed_card_in_the_queue, project, tracker, board,
@@ -4310,12 +4309,80 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
+    admitted = await _not_while_a_prerequisite_is_open(inp.project, open_refs, admitted, read)
     # THE ORDER, THEN THE PROJECT'S LANE, THEN THE FLOOR (#473). Each cut keeps the FIRST cards of
     # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.
     if priority:
         admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
     admitted = await _within_the_projects_lane(inp.project, admitted)
     return await _no_more_than_the_floor_has_free(admitted)
+
+
+async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[str],
+                                            admitted: list[str],
+                                            read: dict[str, object]) -> list[str]:
+    """`admitted`, without the cards that wait (`depends_on`) on a card still open (#874).
+
+    OPEN IS: in the pickup column (open, whether this scan admits it or not — a card its box gate
+    holds still holds what waits on it, down a chain), or running as a job of this project (a card
+    in progress or parked). A card closed, or not on this board, holds nothing. On a floor of one
+    slot ADR-0010's single line already keeps this; with several nothing did.
+
+    NO READ OF ITS OWN: what a card waits on is in the card the open check already read, and the
+    running jobs are the engine's list the project's lane reads. That list is asked only when an
+    admitted card waits on a card that is not in the column. A card in a cycle of waits is not
+    held by its own cycle, so the cycle cannot hold its cards for ever."""
+    from beeverforge.contracts.refs import canonical_ref
+
+    def key(ref: object) -> str:
+        return canonical_ref(ref).upper()
+
+    def waits_of(ref: str) -> list[str]:
+        return [key(d) for d in (getattr(read.get(ref), "depends_on", None) or [])]
+
+    if not any(waits_of(ref) for ref in admitted):
+        return admitted
+    in_column = {key(ref): ref for ref in open_refs}
+    outside = {d for ref in admitted for d in waits_of(ref)} - set(in_column)
+    running: set[str] = set()
+    if outside:
+        from beeverforge.runtime.temporal.view import parse_job_id
+
+        names = [p.name for p in ProjectRegistry().list()]
+        try:
+            async for wf in engine_client().list_workflows(
+                    'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'):
+                name, ref = parse_job_id(wf.id, known_projects=names)
+                if name == project_name and ref:
+                    running.add(key(ref))
+        except Exception as exc:  # noqa: BLE001 — the running jobs are unknown; the column still holds
+            activity.logger.info("the running jobs could not be listed for the waits (%s)", exc)
+    graph = {key(ref): waits_of(ref) for ref in open_refs}
+
+    def waits_back(start: str, target: str) -> bool:
+        """True when `start` waits, directly or down a chain, on `target` (a cycle)."""
+        seen, todo = set(), [start]
+        while todo:
+            at = todo.pop()
+            if at == target:
+                return True
+            if at not in seen:
+                seen.add(at)
+                todo.extend(graph.get(at, []))
+        return False
+
+    out: list[str] = []
+    for ref in admitted:
+        me = key(ref)
+        before = next((d for d in waits_of(ref)
+                       if d != me and ((d in in_column and not waits_back(d, me))
+                                       or d in running)), None)
+        if before is None:
+            out.append(ref)
+            continue
+        activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: it waits on %s, which "
+                             "is still open", ref, in_column.get(before, before))
+    return out
 
 
 def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[str, list[str]],
@@ -4339,11 +4406,9 @@ def _in_pickup_order(open_refs: list[str], admitted: list[str], labels_of: dict[
     unproven, one free slot — the scan answered `8`. The held card stays in the column, and the
     log names the card it waits for.
 
-    ONLY CARDS OF THIS COLUMN, AND ONLY WHEN THE PROJECT NAMES LABELS. A card whose prerequisite
-    has left the column is not held here. Where it left because its job started, a floor of one
-    slot starts nothing else until that job resolves (ADR-0010); a floor of several slots can
-    start the card that waits while it runs, with or without a `pickup_priority`, unless the
-    project's lane has no room for it (`_within_the_projects_lane`, #473)."""
+    A CARD WHOSE PREREQUISITE IS RUNNING is held before this runs, whatever the slots and with or
+    without a `pickup_priority` (`_not_while_a_prerequisite_is_open`, #874); a project's lane can
+    still hold a card back (`_within_the_projects_lane`, #473)."""
     from beeverforge.contracts.refs import canonical_ref, ref_sort_key, split_parent_of
     from beeverforge.runtime.pickup_order import held_back, ordered
 

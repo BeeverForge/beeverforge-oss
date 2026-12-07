@@ -422,10 +422,16 @@ No acceptance criteria → the SPEC_VALIDATION gate bounces it to refinement.
   When the worker's clone does not hold that branch it is read from the forge, and a branch the
   forge does not have either is refused by name before an agent starts: the job never runs
   against another base instead (#354). Absent, the manifest's `base_branch` is used.
-- **`depends_on`** is parsed and **not enforced**: nothing orders or holds a ticket by it yet
-  (ADR-0010). Stack the work with `base_branch`, and move the next card when its predecessor
-  merges. One ref may be written bare (`depends_on: "#7"`) or as a list; any other shape (a bare
-  number, a mapping) is read as no dependency, with a warning naming the card.
+- **`depends_on`** holds a card at pickup. A card is not started while a card it names (same
+  board, canonical ref) is still open: waiting in the TO-DO column (including one its repository's
+  box gate holds this scan), or running as a job of the project (in progress or parked). It stays
+  in the column and is picked up on a later scan, once those cards are closed; a dependency that
+  is closed, or not on this board, holds nothing. The check reads no card of its own: it uses the
+  column read and the floor's running jobs, and the worker's log names the held card and what it
+  waits on (`BEEVERFORGE_PICKUP_WAITS`). A split's parts, whose predecessors the split writes into
+  `depends_on`, start one at a time. A cycle of waits holds nobody. You can still stack the work
+  with `base_branch`. One ref may be written bare (`depends_on: "#7"`) or as a list; any other
+  shape (a bare number, a mapping) is read as no dependency, with a warning naming the card.
 
 A criterion can also be a Gherkin scenario, and **one scenario is one criterion**, which reaches
 the agent and the reviewer whole. Its steps can be plain lines or one `- ` per step, in English

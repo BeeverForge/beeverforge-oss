@@ -1,0 +1,159 @@
+"""A card is not started while a card it `depends_on` is still open (#874).
+
+On a floor of one slot ADR-0010's single line keeps this by construction. On a floor of several,
+`scan_todo` admitted by board order and the box gate only, so a card could start beside the card
+it waits on. Driven here through `scan_todo`, on real `Ticket`s read through a tracker double:
+
+  * two slots, B waits on A, both in the column: only A starts;
+  * A held by its repository's box gate: B is not admitted;
+  * A in progress (its job runs): B is not admitted until A closes;
+  * A closed: B is admitted;
+  * a split's parts on a two-slot floor start one at a time;
+  * a dependency off this board does not hold a card, and a cycle does not hold both for ever;
+  * the check adds no forge read: it uses the column read and the floor's running jobs.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+
+import beeverforge.runtime.temporal.activities as acts
+
+WEB = "acme/web#9"
+
+
+def _floor(monkeypatch, slots: int) -> None:
+    async def free():
+        return slots
+
+    monkeypatch.setattr(acts, "_floor_free", free)
+
+
+def _world(monkeypatch, tmp_path, *, cards, running=(), unproven=(), closed=(), titles=None):
+    """A product on one board whose pickup column holds `cards` — `(ref, depends_on)` — in that
+    order, with no `pickup_priority`. `running` are refs whose job runs, `closed` refs whose issue
+    is closed (a closed card is not in the column)."""
+    import beeverforge.adapters.board as board_pkg
+    from beeverforge import box_prove
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.contracts.ticket import Ticket
+
+    monkeypatch.setenv("BEEVERFORGE_PROOFS", str(tmp_path))
+    monkeypatch.setattr(box_prove, "PROOF_DIR", tmp_path)
+    project = Project(name="dsk", repo_path=str(tmp_path),
+                      tracker=ProviderRef(kind="github", repo="acme/api",
+                                          options={"board_owner": "acme", "board_number": "1"}),
+                      forge=ProviderRef(kind="github", repo="acme/api"))
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+    titles = titles or {}
+    tickets = {ref: Ticket(id=ref, title=titles.get(ref, f"Card {ref}"), objective="x",
+                           repo="acme/api",
+                           state="closed" if ref in closed else "open", depends_on=list(waits))
+               for ref, waits in cards}
+    reads: list[str] = []
+
+    class _Board:
+        def items_in_status(self, status):
+            return [ref for ref, _ in cards]
+
+    class _Tracker:
+        def get_ticket(self, ref):
+            reads.append(ref)
+            return tickets[ref]
+
+    class _Engine:
+        async def list_workflows(self, query):
+            for ref in running:
+                yield SimpleNamespace(id=f"beeverforge-dsk-{ref}")
+
+    def _gate(project, *, sandbox, repo=""):
+        return f"the box for {repo} has never been proven" if repo in unproven else None
+
+    monkeypatch.setattr(board_pkg, "build_board", lambda *a, **kw: _Board())
+    monkeypatch.setattr(acts, "_tracker_for", lambda p: _Tracker())
+    monkeypatch.setattr(acts, "engine_client", lambda: _Engine())
+    monkeypatch.setattr(acts, "ProjectRegistry",
+                        type("R", (), {"get": lambda self, n: project,
+                                       "list": lambda self: [project]}))
+    monkeypatch.setattr("beeverforge.credentials.tracker_token_for", lambda p: "tok")
+    monkeypatch.setattr("beeverforge.box_prove.gate_reason", _gate)
+    return reads
+
+
+def _scan() -> list[str]:
+    from beeverforge.runtime.temporal.io import ScanInput
+
+    return asyncio.run(acts.scan_todo(ScanInput(project="dsk", board_owner="acme",
+                                                board_number="1", pickup_status="TO-DO")))
+
+
+def test_two_slots_b_waits_on_a_both_in_the_column_only_a_starts(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[("1", []), ("2", ["#1"])])
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["1"]
+
+
+def test_a_card_held_by_the_box_gate_holds_the_card_that_waits_on_it(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[(WEB, []), ("2", [WEB]), ("3", ["2"]), ("4", [])],
+           unproven=("acme/web",))
+    _floor(monkeypatch, 5)
+
+    assert _scan() == ["4"]
+
+
+def test_a_card_waits_while_its_prerequisite_runs_and_starts_when_it_closes(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[("2", ["1"])], running=["1"])
+    _floor(monkeypatch, 2)
+
+    assert _scan() == []
+
+    _world(monkeypatch, tmp_path, cards=[("2", ["1"]), ("1", [])], closed=("1",))
+
+    assert _scan() == ["2"]
+
+
+def test_a_dependency_closed_or_off_the_board_does_not_hold_a_card(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[("5", ["1", "other/repo#7"])], closed=("1",))
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["5"]
+
+
+def test_a_splits_parts_on_two_slots_start_one_at_a_time(monkeypatch, tmp_path):
+    cards = [("11", []), ("12", ["11"]), ("13", ["11", "12"])]
+    titles = {ref: f"Part {ref} [auto-split of #9]" for ref, _ in cards}
+    _world(monkeypatch, tmp_path, cards=cards, titles=titles)
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["11"]
+
+
+def test_a_cycle_of_waits_does_not_hold_both_cards_for_ever(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[("1", ["2"]), ("2", ["1"])])
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["1", "2"]
+
+
+def test_the_check_makes_no_forge_read_of_its_own(monkeypatch, tmp_path):
+    """The same column read with and without `depends_on` reads the same cards the same number of
+    times: what a card waits on comes from the read the open check already makes."""
+    plain = _world(monkeypatch, tmp_path, cards=[("1", []), ("2", [])], running=["9"])
+    _floor(monkeypatch, 2)
+    _scan()
+    waiting = _world(monkeypatch, tmp_path, cards=[("1", []), ("2", ["1", "7"])], running=["9"])
+    _scan()
+
+    assert sorted(waiting) == sorted(plain), f"the waits read more cards: {waiting} vs {plain}"
+
+
+@pytest.mark.parametrize("slots", [1, 2])
+def test_a_card_that_waits_on_nothing_is_never_held(monkeypatch, tmp_path, slots):
+    _world(monkeypatch, tmp_path, cards=[("1", []), ("2", [])])
+    _floor(monkeypatch, slots)
+
+    assert _scan() == ["1", "2"][:slots]
