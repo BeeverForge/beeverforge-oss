@@ -1115,6 +1115,17 @@ projects:
   is not known there"), the answer goes on without the service's passages, and the line does not
   blame the product's token. Register the people who talk to the product role at the service, by
   id or by subject, before turning it on.
+  - **The contract with the service:** a service that does not know the named person answers
+    `403` with the JSON body `{"reason": "person_unknown"}`. Any other `403` (no reason, another
+    reason, a body that is not JSON) keeps its ordinary reading — the token this product names is
+    refused, or the service's licence has ended (`licence_ended`).
+  - **What a subject may be:** one line of printable ASCII, at most **256 characters**. A subject
+    that is longer, or holds a line break, a control character or a character outside ASCII, is
+    **not sent**: that search goes out unnamed (as if the setting were off for it), and the
+    platform's log says once that a person was not sent and why (`too_long` or
+    `not_printable_ascii`) — never the subject. The turn is not failed.
+  - **A turn through the shell** (`beeverforge act`, the CLI) names nobody: its speaker is a login
+    on the host, not a subject at the identity provider.
 
 ### Harness
 

@@ -6,8 +6,9 @@ search within, and the places to leave out (`EXCLUDING_FIELD`): the product's co
 and its board, whose documents the role's own search already reads. It authenticates with the
 bearer token of the role registered for THIS product — `product.knowledge.token_env` in the
 registry names where it is — so the role reads what that registration lets it read, and nothing
-else, and names no person: the product role answers on a ticket, and who may talk to the role is
-the deployment's to decide (docs/configuration.md).
+else, and names no person unless the product's binding asks for it (`product.knowledge.
+names_person`, #916): then the turn's subject is sent as `PERSON_HEADER`. Who may talk to the role
+is the deployment's to decide (docs/configuration.md).
 
 ONE TOKEN PER PRODUCT, NEVER ONE FOR THE DEPLOYMENT. A deployment serves many products, and a role
 shared by two would read one product for the other. So there is no deployment-wide token: a
@@ -363,7 +364,7 @@ _REFUSALS = {
 #: The reason the service's 403 gives when its licence's term has ended.
 LICENCE_ENDED_REASON = "licence_ended"
 #: The reason the service's 403 gives when the person a request names is not one it knows (#916).
-PERSON_UNKNOWN_REASON = "person_unknown"
+PERSON_UNKNOWN_REASON = "person_unknown"  # the documented contract: docs/configuration.md
 
 
 def _refused(response: httpx.Response) -> str:

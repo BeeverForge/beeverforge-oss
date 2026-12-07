@@ -62,8 +62,13 @@ registered for this product. **It names no person unless the product's binding s
 (`product.knowledge.names_person: true`, [configuration](../configuration.md)): then each search of
 a turn with an identified person sends that person's subject at the deployment's identity provider
 as the header `Knowledge-Person`, to the service's own address only. It is never read from the
-message, a turn nobody identified names none, and it is in no log line or sentence. A person the
-service does not know is one line of the facts' README and the answer goes on.
+message, a turn nobody identified names none, and it is in no log line or sentence. A turn through
+the shell (`beeverforge act`) names none either: a shell user is a login on the host, not a
+subject. A subject is one line of printable ASCII of at most 256 characters; a longer or other one
+is not sent, and that search goes out unnamed. A person the service does not know is one line of
+the facts' README and the answer goes on. **The contract:** a knowledge service that does not know
+the named person answers `403` with the JSON body `{"reason": "person_unknown"}`; any other `403`
+keeps the token refusal.
 
 **The source code is every repository the product declares (#268).** Each entry of `sources:`
 is mounted read-only under `src/<name>/`, not only the registry project's own repository — and

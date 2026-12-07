@@ -39,6 +39,7 @@ TEST = "tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on
 NAMES = ("tests/test_a_turns_search_of_beeverforge_knowledge_can_name_the_person_asking.py")
 OFF = "tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py"
 
+REGISTRY_FILE = "beeverforge/registry.py"
 REGISTRY = "beeverforge/adapters/knowledge_source/registry.py"
 SERVICE = "beeverforge/adapters/knowledge_source/service.py"
 FOUND = "beeverforge/product/knowledge_found.py"
@@ -385,9 +386,6 @@ MUTATIONS = [
      '    log.warning("BEEVERFORGE_KNOWLEDGE_PERSON_NOT_SENT reason=%s — searched without naming the "\n'
      '                "person", reason)\n', "    pass\n", NAMES),
 
-    ("a binding's setting that is not a boolean is read without a word", REGISTRY,
-     "    if said is not True and said not in (False, None):\n", "    if False:\n", NAMES),
-
     ("a 403 for an unknown person is blamed on the token", SERVICE,
      "        if reason == PERSON_UNKNOWN_REASON:\n", "        if False:\n", NAMES),
 
@@ -404,15 +402,27 @@ MUTATIONS = [
      '        named = {"person": person} if person else {}\n', NAMES),
 
     ("the binding's setting is read as on for every product", REGISTRY,
-     "    return said is True\n", "    return True\n", NAMES),
+     '    return getattr(settings_of(project), "names_person", False) is True\n',
+     "    return True\n", NAMES),
 
     ("a turn names its person whatever the binding says", MODULE,
-     "    if not who or is_guest(who) or not registry.names_person(module.project):\n",
-     "    if not who or is_guest(who):\n", NAMES),
+     "            or not registry.names_person(module.project)):\n",
+     "            ):\n", NAMES),
 
     ("a guest of a chat vendor is named to the service", MODULE,
-     "    if not who or is_guest(who) or not registry.names_person(module.project):\n",
-     "    if not who or not registry.names_person(module.project):\n", NAMES),
+     "    if (not who or is_guest(who) or is_shell(getattr(module, \"_facts_via\", \"\"))\n",
+     "    if (not who or is_shell(getattr(module, \"_facts_via\", \"\"))\n", NAMES),
+
+    ("the shell user of a CLI turn is named to the service", MODULE,
+     "    if (not who or is_guest(who) or is_shell(getattr(module, \"_facts_via\", \"\"))\n",
+     "    if (not who or is_guest(who)\n", NAMES),
+
+    ("the door a speaker came through is forgotten", MODULE,
+     '        self._facts_via = str(getattr(speaker, "via", "") or "")\n',
+     '        self._facts_via = ""\n', NAMES),
+
+    ("a registry write adds `names_person: false` to a binding that never said it", REGISTRY_FILE,
+     "        _leave_unsaid_what_the_entry_did_not_say(raw, dumped)\n", "        pass\n", NAMES),
 
     ("the person is read from the turn's own text", MODULE,
      "excluding=_read_natively(module), person=_the_knowledge_person(module))",

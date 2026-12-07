@@ -310,6 +310,18 @@ def _refused_as_registered(others: list[dict], project: Project) -> None:
 _PeopleChange = Callable[[list[str], list[str]], tuple[list[str], list[str]]]
 
 
+def _leave_unsaid_what_the_entry_did_not_say(raw: dict, dumped: dict) -> None:
+    """`product.knowledge.names_person` is written back only where the entry said it (#916): the
+    contract's default is `false`, and a write that added it to every bound product would turn an
+    off-by-default choice into one the file seems to have made."""
+    product, said = dumped.get("product"), raw.get("product")
+    knowledge = product.get("knowledge") if isinstance(product, dict) else None
+    before = said.get("knowledge") if isinstance(said, dict) else None
+    if (isinstance(knowledge, dict) and isinstance(before, dict)
+            and "names_person" not in before):
+        knowledge.pop("names_person", None)
+
+
 class ProjectRegistry:
     def __init__(self, path: Path | str | None = None) -> None:
         # env override lets the panel/tests point at an isolated registry
@@ -370,6 +382,7 @@ class ProjectRegistry:
             return raw
         unknown = {k: v for k, v in raw.items()
                    if k not in Project.model_fields and k not in aliases.PROJECT_KEYS}
+        _leave_unsaid_what_the_entry_did_not_say(raw, dumped)
         return {**dumped, **unknown}
 
     def _save_raw(self, projects: dict[str, dict]) -> None:

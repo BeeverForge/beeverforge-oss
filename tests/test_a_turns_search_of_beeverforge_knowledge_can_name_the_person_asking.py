@@ -12,14 +12,21 @@ from __future__ import annotations
 
 import json
 import logging
+import pathlib
+from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from beeverforge.adapters.knowledge_source import registry
 from beeverforge.adapters.knowledge_source.base import NotAsked
-from beeverforge.adapters.knowledge_source.service import PERSON_HEADER, KnowledgeService
+from beeverforge.adapters.knowledge_source.service import (
+    PERSON_HEADER,
+    PERSON_UNKNOWN_REASON,
+    KnowledgeService,
+)
 from beeverforge.product import knowledge_found
+from beeverforge.product.role import ProductRole
 from tests.test_the_product_role_reads_beeverforge_knowledge_when_switched_on import FOUND
 from tests.the_product_role_as_recorded import TOKEN, TOKEN_ENV, a_module, a_project, built
 
@@ -81,10 +88,12 @@ def test_a_row_handed_a_person_sends_it_as_knowledge_person_to_the_services_own_
 
 
 def test_a_row_handed_no_person_sends_no_header():
-    fake = FakeService()
-    _search(_row(fake))
-    _search(_row(FakeService()), person="")
-    assert PERSON_HEADER.lower() not in {name.lower() for name in fake.requests[0].headers}
+    unnamed, blank = FakeService(), FakeService()
+    _search(_row(unnamed))
+    _search(_row(blank), person="")
+    for fake in (unnamed, blank):
+        (request,) = fake.requests
+        assert PERSON_HEADER.lower() not in {name.lower() for name in request.headers}
 
 
 @pytest.mark.parametrize("said", ["a\nb", "a\rb", "a\x00b", "x" * 600, "   ", "caf\u00e9"])
@@ -113,7 +122,7 @@ def _refusal(body: dict | None) -> httpx.Response:
 
 
 def test_a_403_for_an_unknown_person_says_so_and_does_not_blame_the_token(caplog):
-    fake = FakeService(_refusal({"detail": f"no person {SUBJECT}", "reason": "person_unknown"}))
+    fake = FakeService(_refusal({"detail": f"no person {SUBJECT}", "reason": PERSON_UNKNOWN_REASON}))
     with caplog.at_level(logging.DEBUG), pytest.raises(NotAsked) as raised:
         _search(_row(fake), person=SUBJECT)
     said = str(raised.value)
@@ -129,7 +138,7 @@ def test_a_403_that_does_not_say_the_person_is_unknown_keeps_its_ordinary_senten
 
 
 def test_an_unknown_person_is_a_gap_line_and_the_turn_goes_on(tmp_path, monkeypatch, caplog):
-    fake = FakeService(_refusal({"reason": "person_unknown"}))
+    fake = FakeService(_refusal({"reason": PERSON_UNKNOWN_REASON}))
     row = _row(fake)
     project = a_project(tmp_path, knowledge={"token_env": TOKEN_ENV, "names_person": True})
     monkeypatch.setitem(registry.SOURCES, "fake-row", lambda project=None, **_: row)
@@ -245,10 +254,90 @@ def test_a_binding_that_says_true_in_words_is_read_as_true_by_the_contract(tmp_p
     assert registry.names_person(project) is True
 
 
-def test_a_setting_that_is_not_a_boolean_is_read_as_off_and_says_so(caplog):
-    from types import SimpleNamespace as NS
-    project = NS(name="tidewater", product=NS(knowledge=NS(names_person="yes please")))
-    with caplog.at_level(logging.WARNING):
-        assert registry.names_person(project) is False
-    lines = [r.getMessage() for r in caplog.records if "NOT_A_BOOLEAN" in r.getMessage()]
-    assert len(lines) == 1 and "yes please" not in lines[0]
+def test_a_403_with_another_reason_keeps_the_token_refusal():
+    fake = FakeService(_refusal({"reason": "something_else"}))
+    with pytest.raises(NotAsked, match="HTTP 403") as raised:
+        _search(_row(fake), person=SUBJECT)
+    assert "not known" not in str(raised.value)
+
+
+def test_the_reason_the_service_gives_for_an_unknown_person_is_one_documented_value():
+    assert PERSON_UNKNOWN_REASON == "person_unknown"
+    for path in ("docs/reference/product-role.md", "docs/configuration.md"):
+        text = (pathlib.Path(__file__).resolve().parents[1] / path).read_text(encoding="utf-8")
+        assert PERSON_UNKNOWN_REASON in text, path
+
+
+# ── through ProductModule.answer: the CLI's shell user is never a person ────────────────────────
+
+def _answer(tmp_path, monkeypatch, *, speaker, binding=None):
+    """`ProductModule.answer` for `speaker`, run to a row that takes `person`: what the row was
+    handed."""
+    from beeverforge.product.config import ProductLink
+    from beeverforge.product.loader import ProductContext
+    from beeverforge.product.module import ProductModule
+
+    row = _Takes()
+    project = built(tmp_path, a_project(
+        tmp_path, knowledge=binding or {"token_env": TOKEN_ENV, "names_person": True}))
+    monkeypatch.setitem(registry.SOURCES, "fake-row", lambda project=None, **_: row)
+    monkeypatch.setenv(registry.KIND_ENV, "fake-row")
+    module = ProductModule(project, agent=SimpleNamespace(), context=ProductContext(
+        link=ProductLink(active=True, docs_repo="tidewater/context")))
+    ready = a_module(tmp_path, project)
+    monkeypatch.setattr(module, "_workspace", lambda: (None, None))
+    module._combined = module._turn_view = ready._combined
+    monkeypatch.setattr(module, "context", ready.context)
+    monkeypatch.setattr(module, "_board_cards", ready._board_cards)
+    monkeypatch.setattr(module, "already_asked", lambda _q: "")
+    monkeypatch.setattr("beeverforge.product.module._bound_answer", lambda _m, answer: answer)
+
+    def answered(role, **_kw):
+        module._the_pack = module._write_facts()
+        return SimpleNamespace(ok=True, text="ok", reading=None)
+
+    monkeypatch.setattr(ProductRole, "answer", answered)
+    module.answer("invoice numbering", speaker=speaker)
+    return row.calls
+
+
+def test_a_cli_turn_names_no_person_because_the_shell_user_is_no_subject(tmp_path, monkeypatch):
+    from beeverforge.product.speaker import person
+
+    shell = "deploy-user"
+    speaker = person(a_project(tmp_path), shell, via="cli")
+    calls = _answer(tmp_path, monkeypatch, speaker=speaker)
+    assert calls and all(call == {"person": ""} for call in calls)
+    assert shell not in json.dumps(calls)
+
+
+def test_a_panel_turn_with_an_identified_subject_names_it(tmp_path, monkeypatch):
+    from beeverforge.product.speaker import person
+
+    speaker = person(a_project(tmp_path), SUBJECT, via="panel")
+    calls = _answer(tmp_path, monkeypatch, speaker=speaker)
+    assert calls and all(call == {"person": SUBJECT} for call in calls)
+
+
+# ── a registry write does not add the setting to a binding that never said it ───────────────────
+
+def test_a_registry_write_does_not_add_names_person_false_to_a_bound_product(tmp_path):
+    import yaml
+
+    from beeverforge.registry import ProjectRegistry
+
+    path = tmp_path / "registry.yaml"
+    registry_file = ProjectRegistry(path)
+    registry_file.add(a_project(tmp_path))
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    raw["projects"]["tidewater"]["product"]["knowledge"] = {"token_env": TOKEN_ENV}
+    path.write_text(yaml.safe_dump(raw), encoding="utf-8")
+    registry_file.add(a_project(tmp_path, name="other", docs_repo="other/context", knowledge={}))
+    written = yaml.safe_load(path.read_text(encoding="utf-8"))["projects"]
+    assert written["tidewater"]["product"]["knowledge"] == {"token_env": TOKEN_ENV, "product": ""}
+    assert "names_person" not in written["tidewater"]["product"]["knowledge"]
+    # and a binding that DID say it keeps it
+    registry_file.add(a_project(tmp_path, name="third", docs_repo="third/context",
+                                knowledge={"token_env": "T", "names_person": False}))
+    written = yaml.safe_load(path.read_text(encoding="utf-8"))["projects"]
+    assert written["third"]["product"]["knowledge"]["names_person"] is False

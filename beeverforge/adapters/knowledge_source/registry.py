@@ -136,14 +136,11 @@ def token_env_of(project) -> str:
 
 def names_person(project) -> bool:
     """Whether the product's binding says its turns name the person asking
-    (`product.knowledge.names_person`): False unless it is `true` — the subject leaves the
-    deployment, so a binding that does not say so behaves as it always did."""
-    said = getattr(settings_of(project), "names_person", False)
-    if said is not True and said not in (False, None):
-        # THE KIND, NEVER THE VALUE: an operator who wrote `"true"` is told it was read as off
-        log.warning("BEEVERFORGE_KNOWLEDGE_NAMES_PERSON_NOT_A_BOOLEAN project=%s kind=%s — read as "
-                    "off", getattr(project, "name", "?"), type(said).__name__)
-    return said is True
+    (`product.knowledge.names_person`): False unless the contract read it as true — the subject
+    leaves the deployment, so a binding that does not say so behaves as it always did. The contract
+    is a boolean that coerces `true`, written as a word, to True; anything it cannot read as one
+    refuses the registry entry, so no other value reaches here."""
+    return getattr(settings_of(project), "names_person", False) is True
 
 
 def product_named_by(project) -> str:

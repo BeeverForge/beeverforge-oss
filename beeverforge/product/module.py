@@ -518,10 +518,12 @@ def _the_knowledge_person(module) -> str:
     names_person`, off unless said, because the subject leaves the deployment). A turn nobody
     identified — the worker's own sweep, a guest of a chat vendor — names none."""
     from beeverforge.adapters.knowledge_source import registry
-    from beeverforge.product.speaker import is_guest
+    from beeverforge.product.speaker import is_guest, is_shell
 
     who = str(getattr(module, "_facts_for", "") or "").strip()
-    if not who or is_guest(who) or not registry.names_person(module.project):
+    # A SHELL USER IS A LOGIN ON THE HOST, NOT A SUBJECT: no identity provider knows it
+    if (not who or is_guest(who) or is_shell(getattr(module, "_facts_via", ""))
+            or not registry.names_person(module.project)):
         return ""
     return who
 
@@ -2708,6 +2710,7 @@ class ProductModule:
         # THE PRODUCT AS THE PANEL SHOWS IT, for a question somebody asked (#267): the pack this
         # answer's role reads carries the read model, and names only the person asking.
         self._facts_for = str(getattr(speaker, "id", "") or "")
+        self._facts_via = str(getattr(speaker, "via", "") or "")
         # AND THE BRIEFING IN THEIR REGISTER: the raw diagnosis only to an engineer in private
         from beeverforge.product.briefing import raw_for
 
