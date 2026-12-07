@@ -59,8 +59,8 @@ MUTATIONS = [
      '                                     column="backlog")'),
 
     ("a retried split files its children again, as a new transition each time", ACTIVITIES,
-     '                       event_id=_this_activitys_event("filed"))',
-     '                       event_id="")'),
+     '                       event_id=_this_activitys_event("filed"), publish=False)',
+     '                       event_id="", publish=False)'),
 
     ("a split's parent is closed as GONE: its promise cancelled, its requester told it will not "
      "be built", TABLE,

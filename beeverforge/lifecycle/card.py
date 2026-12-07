@@ -120,7 +120,8 @@ def _sink(ports):
 def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                facts: Mapping[str, object] | None = None, event_id: str = "",
                act: Callable[[], object] | None = None, tracker=None, board=None,
-               columns: dict[str, str] | None = None, ports=None) -> Transition:
+               columns: dict[str, str] | None = None, ports=None,
+               publish: bool = True) -> Transition:
     """Move `card` through `event`, decided by `by` because `why`. See the module for the order.
     Never raises: a refusal is a `Transition` with `refused`, and a port that failed is an outcome
     the sweep converges."""
@@ -253,10 +254,30 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                           "applied unrecorded", ports.name, card, event.value, exc)
                 sink = None
         done = executor.apply(ports, row, effects, sink=sink if recorded else None)
+        if publish:     # one action made of several moves publishes once, at its last
+            _publish_the_board(ports)
         return Transition(card=card, event=event, event_id=this_id, seq=row.seq,
                           before=seen.state, after=lands, effects=tuple(done),
                           recorded=recorded, facts=known)
     return Transition(card=card, event=event, refused=card_raced(ref=card, language=language))
+
+
+def _publish_the_board(ports) -> None:
+    """THE BOARD AFTER AN ACTION (#640): the card moved, so the board is read once and published
+    through the sink if its hash changed — whatever the cadence. The ports that own a project's
+    board say how (`Ports.publish_board`); a fake without it publishes nothing. The read is
+    SCHEDULED, not run here: the transition has already made its own state changes and returns them
+    before a tracker round trip is made, so the door's order is the one it had. Never raises."""
+    publish = getattr(ports, "publish_board", None)
+    if not callable(publish):
+        return
+    try:
+        from beeverforge.observability import board_publication
+
+        board_publication.schedule(str(ports.name), publish)
+    except Exception as exc:  # telemetry never fails the action it describes
+        log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", ports.name,
+                    type(exc).__name__, str(exc)[:160])
 
 
 def _here(project) -> str:

@@ -256,6 +256,16 @@ def ambient_digest(value: str) -> str:
 
 
 @pytest.fixture(autouse=True)
+def _a_board_publication_scheduled_by_a_test_ends_with_it():
+    """A card action schedules its board publication on the process's one worker (#640): one that
+    a test caused must have run before that test's patches are undone, not in the next one."""
+    yield
+    from beeverforge.observability import board_publication
+
+    board_publication.drain()
+
+
+@pytest.fixture(autouse=True)
 def _the_boards_process_state_starts_empty() -> None:
     """The board metadata cache and the GraphQL hold live for the process (#728): a test that
     filled one must not hand the next its columns, or its spent budget."""

@@ -122,6 +122,13 @@ class Ports:
             log.info("no tracker credential resolved for %s", self.name, exc_info=True)
             return None
 
+    def publish_board(self) -> None:
+        """The project's board, read and published through the deployment's sink after an action
+        (#640) — nothing at all for a sink that does not take it."""
+        from beeverforge.observability.board_publication import publish_project
+
+        publish_project(self.project, after_action=True)
+
     def sink(self):
         from beeverforge.lifecycle.record import keyed_sink
 
