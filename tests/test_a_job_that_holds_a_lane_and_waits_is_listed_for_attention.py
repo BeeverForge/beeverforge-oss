@@ -13,7 +13,8 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
 from beeverforge.contracts import JobState
-from beeverforge.floor.ladder import answers_offered, waits_on_a_person
+from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
+from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
 from beeverforge.runtime.temporal.workflow import JobParams, JobWorkflow
 from tests.test_temporal_workflow import (
     TQ,
@@ -27,8 +28,6 @@ from tests.test_temporal_workflow import (
     mock_stop_job,
 )
 
-pytestmark = pytest.mark.owns_its_engine
-
 
 @pytest.fixture
 async def env():
@@ -37,6 +36,7 @@ async def env():
         yield e
     finally:
         await e.shutdown()
+
 
 ERRORED = {
     "project": "acme", "issue": "7", "status": "running", "state": "on_hold",
@@ -55,11 +55,14 @@ ROWS = [ERRORED, RUNNING_PASS, ARMED_MERGE]
 
 
 class Engine:
+    def __init__(self, rows):
+        self.rows = rows
+
     async def connect(self):
         return "client"
 
     async def list_jobs(self, client, namespace, **kwargs):
-        return [dict(r) for r in ROWS]
+        return [dict(r) for r in self.rows]
 
 
 def _is_running_a_pass(row):
@@ -68,13 +71,36 @@ def _is_running_a_pass(row):
     return row["state"] in ("running", "merging", "repairing") and not waits_on_a_person(row)
 
 
-def _attention(monkeypatch, journal=()):
+def _engine(monkeypatch, journal=(), rows=ROWS):
     from beeverforge.api import app
 
-    monkeypatch.setattr(app, "_temporal", lambda: (Engine(), "addr", "ns"))
+    monkeypatch.setattr(app, "_temporal", lambda: (Engine(rows), "addr", "ns"))
     monkeypatch.setattr(app, "list_jobs", lambda: list(journal))
     monkeypatch.setattr(app, "_closed_refs_of", lambda project, refs, timeout: set())
-    return asyncio.run(app.attention())
+    return app
+
+
+def _attention(monkeypatch, journal=(), rows=ROWS):
+    return asyncio.run(_engine(monkeypatch, journal, rows).attention())
+
+
+async def _in_flight(monkeypatch, rows):
+    from beeverforge.actions.base import Actor
+    from beeverforge.actions.catalog import _poller_hold
+    from beeverforge.floor import ladder
+    from beeverforge.floor import reading as floor_reading
+    from beeverforge.runtime.temporal import schedule
+
+    async def _gather(client=None, *, want=(), **_kw):
+        return ladder.FloorInputs(jobs=[dict(r) for r in rows], connected=True)
+
+    async def _hold(*, on, note):
+        return {"changed": True, "was_on": not on, "note": note}
+
+    monkeypatch.setattr(floor_reading, "gather", _gather)
+    monkeypatch.setattr(schedule, "hold_poller", _hold)
+    outcome = await _poller_hold(on=False, by=Actor(id="op"), note="rolling")
+    return {(j["project"], j["issue"]) for j in outcome.data["in_flight"]}
 
 
 def test_an_errored_job_parked_on_hold_is_in_attention_with_skip_and_resume(monkeypatch):
@@ -95,22 +121,7 @@ def test_a_job_the_journal_lists_is_not_listed_twice_and_gains_its_answers(monke
 
 
 def test_every_job_in_flight_that_is_not_running_a_pass_is_in_attention(monkeypatch):
-    from beeverforge.actions.base import Actor
-    from beeverforge.actions.catalog import _poller_hold
-    from beeverforge.floor import ladder
-    from beeverforge.floor import reading as floor_reading
-    from beeverforge.runtime.temporal import schedule
-
-    async def _gather(client=None, *, want=(), **_kw):
-        return ladder.FloorInputs(jobs=[dict(r) for r in ROWS], connected=True)
-
-    async def _hold(*, on, note):
-        return {"changed": True, "was_on": not on, "note": note}
-
-    monkeypatch.setattr(floor_reading, "gather", _gather)
-    monkeypatch.setattr(schedule, "hold_poller", _hold)
-    outcome = asyncio.run(_poller_hold(on=False, by=Actor(id="op"), note="rolling"))
-    in_flight = {(j["project"], j["issue"]) for j in outcome.data["in_flight"]}
+    in_flight = asyncio.run(_in_flight(monkeypatch, ROWS))
     assert ("acme", "7") in in_flight
 
     listed = {(j["project"], j["issue"]) for j in _attention(monkeypatch, journal=[
@@ -120,7 +131,49 @@ def test_every_job_in_flight_that_is_not_running_a_pass_is_in_attention(monkeypa
     assert ("acme", "8") not in listed  # the pass that is running is not a question
 
 
-async def test_an_errored_job_parks_and_skip_frees_its_lane(env: WorkflowEnvironment):
+def test_an_errored_self_heal_park_is_rung_5_needs_you():
+    from beeverforge.floor import ladder
+
+    one = ladder.state(ladder.FloorInputs(jobs=[dict(ERRORED)], connected=True))
+    assert one.rung == 5 and one.cause == "needs_you"
+    assert "acme #7" in one.clause
+
+
+def test_a_full_page_of_running_runs_still_lists_the_errored_job_and_says_it_may_be_partial(
+        monkeypatch):
+    from beeverforge.api import app
+
+    page = [{"project": "p", "issue": str(n), "status": "running", "state": "running",
+             "attention": False, "wedged": False, "action": None, "need": None, "options": None}
+            for n in range(app._RUNNING_PAGE - 1)] + [ERRORED]
+    out = _attention(monkeypatch, journal=[
+        {"project": "acme", "issue": "7", "state": "running", "updated": "t", "events": 3}],
+        rows=page)
+    (entry,) = [j for j in out if j["issue"] == "7"]
+    assert [o["key"] for o in entry["options"]] == ["resume", "skip"]
+    assert "may be missing" in entry["note"]
+
+
+def test_the_engine_is_read_once_per_request(monkeypatch):
+    reads = []
+
+    class Counting(Engine):
+        async def list_jobs(self, client, namespace, **kwargs):
+            reads.append(1)
+            return await super().list_jobs(client, namespace, **kwargs)
+
+    from beeverforge.api import app
+
+    _engine(monkeypatch, journal=[
+        {"project": "acme", "issue": "7", "state": "on_hold", "updated": "t", "events": 3}])
+    monkeypatch.setattr(app, "_temporal", lambda: (Counting(ROWS), "addr", "ns"))
+    asyncio.run(app.attention())
+    assert len(reads) == 1
+
+
+@pytest.mark.owns_its_engine
+async def test_an_errored_job_parks_and_skip_frees_its_lane(
+        env: WorkflowEnvironment, monkeypatch):
     worker = Worker(
         env.client, task_queue=TQ, workflows=[JobWorkflow],
         activities=[failing_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
@@ -131,10 +184,24 @@ async def test_an_errored_job_parks_and_skip_frees_its_lane(env: WorkflowEnviron
                                                impediment_deadline_days=30))
         await _wait_parked(h)
         act = await h.query(JobWorkflow.awaiting_action)
-        row = {"status": "running", "state": act["state"], "action": act, "attention": True}
         assert act["state"] == JobState.ON_HOLD.value and "errored" in act["note"]
+        # the row the engine's own listing builds for this park (`view._enriched`), from the real
+        # park's own `kind`, `wakes_at` and `note` — nothing about it written by hand
+        row = {"project": "p", "issue": "960", "status": "running", "state": act["state"],
+               "action": act, "wedged": False,
+               "attention": act["state"] in ATTENTION_STATES}
+        row = {**row, "need": need_kind(row), "options": answers_offered(row)}
         assert waits_on_a_person(row)
         assert [o["key"] for o in answers_offered(row)] == ["resume", "skip"]
+        out = await _engine(monkeypatch, rows=[row], journal=[
+            {"project": "p", "issue": "960", "state": "running", "updated": "t", "events": 1}
+        ]).attention()
+        (entry,) = [j for j in out if j["issue"] == "960"]
+        assert [o["key"] for o in entry["options"]] == ["resume", "skip"]
+        assert entry["reason"] == act["note"]
+        assert ("p", "960") in await _in_flight(monkeypatch, [row])
+        from beeverforge.floor import ladder
+        assert ladder.state(ladder.FloorInputs(jobs=[row], connected=True)).rung == 5
         await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
         result = await h.result()
     assert result.state == JobState.SKIPPED
