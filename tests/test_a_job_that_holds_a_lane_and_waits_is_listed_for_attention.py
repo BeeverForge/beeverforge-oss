@@ -8,6 +8,7 @@ in `in_flight`: a deployment waiting for the lanes to drain waited for ever.
 import asyncio
 
 import pytest
+from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
@@ -18,7 +19,6 @@ from tests.test_temporal_workflow import (
     TQ,
     _start,
     _wait_parked,
-    env,  # noqa: F401 — the engine fixture
     failing_run_job,
     mock_promote_staging,
     mock_refresh_knowledge,
@@ -28,6 +28,15 @@ from tests.test_temporal_workflow import (
 )
 
 pytestmark = pytest.mark.owns_its_engine
+
+
+@pytest.fixture
+async def env():
+    e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
+    try:
+        yield e
+    finally:
+        await e.shutdown()
 
 ERRORED = {
     "project": "acme", "issue": "7", "status": "running", "state": "on_hold",
@@ -111,7 +120,7 @@ def test_every_job_in_flight_that_is_not_running_a_pass_is_in_attention(monkeypa
     assert ("acme", "8") not in listed  # the pass that is running is not a question
 
 
-async def test_an_errored_job_parks_and_skip_frees_its_lane(env: WorkflowEnvironment):  # noqa: F811
+async def test_an_errored_job_parks_and_skip_frees_its_lane(env: WorkflowEnvironment):
     worker = Worker(
         env.client, task_queue=TQ, workflows=[JobWorkflow],
         activities=[failing_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
