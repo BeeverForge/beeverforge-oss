@@ -507,8 +507,23 @@ def _the_knowledge_search(module):
         module._knowledge_asked = knowledge_found.ask(
             query_of(question, str(getattr(module, "_said_before", "") or "")),
             project=module.project, product=_the_knowledge_product(module),
-            excluding=_read_natively(module))
+            excluding=_read_natively(module), person=_the_knowledge_person(module))
     return module._knowledge_asked
+
+
+def _the_knowledge_person(module) -> str:
+    """THE PERSON A TURN'S SEARCH NAMES TO THE SERVICE (#916): the speaker, as the deployment's
+    identity knows them (`answer`'s `speaker`, the platform's id for the person — never a word of
+    the message) — and only when the product's binding asks for it (`product.knowledge.
+    names_person`, off unless said, because the subject leaves the deployment). A turn nobody
+    identified — the worker's own sweep, a guest of a chat vendor — names none."""
+    from beeverforge.adapters.knowledge_source import registry
+    from beeverforge.product.speaker import is_guest
+
+    who = str(getattr(module, "_facts_for", "") or "").strip()
+    if not who or is_guest(who) or not registry.names_person(module.project):
+        return ""
+    return who
 
 
 def _the_knowledge_found(module) -> tuple[dict[str, str], list[str]]:

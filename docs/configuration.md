@@ -1084,6 +1084,7 @@ projects:
       docs_repo: acme/shop-context
       knowledge:
         token_env: SHOP_KNOWLEDGE_TOKEN   # the variable, or a credential-store reference (file:shop-knowledge)
+        names_person: true                # optional, off unless said: send the asking person's subject
 ```
 
 - `token_env` names where the token is, never the token. It is read through the credential store
@@ -1099,6 +1100,21 @@ projects:
   `product:` of the context repository's `.beeverforge/product.yaml` is sent, which is the name
   BeeverForge Knowledge reads the product by. A name the service does not know reads as a product
   with nothing in it.
+- `product.knowledge.names_person`, optional, **`false` unless you say `true`** (#916): whether the
+  product's turns name the person who is asking. On, a turn's search sends the header
+  `Knowledge-Person` with that person's **subject at the deployment's identity provider** (the id
+  the platform knows them by — the same one `product.admins` lists), so the service's answer and
+  its audit name the role and the person, and a person already signed in to the deployment need not
+  sign in to the service as well. **What leaves the deployment when it is on:** that one subject,
+  in that one header, to `BEEVERFORGE_KNOWLEDGE_URL` and no other address (redirects are not
+  followed), on each search of a turn that has an identified person. It is never taken from the
+  words of the message; a turn with no identified person — the worker's own sweep, a guest of a chat
+  vendor — names none; and it is written to no log line, no sentence of the facts and no audit
+  text of the platform. The role still reads only its own registered scope. A person the service
+  does not know is refused with `403`: that is one line in the facts' README ("the person asking
+  is not known there"), the answer goes on without the service's passages, and the line does not
+  blame the product's token. Register the people who talk to the product role at the service, by
+  id or by subject, before turning it on.
 
 ### Harness
 

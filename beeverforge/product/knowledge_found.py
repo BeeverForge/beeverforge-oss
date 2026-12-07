@@ -94,7 +94,7 @@ def _still_paused(kind: str) -> str:
 
 
 def ask(query: str, *, project=None, product: str = "",
-        excluding: tuple[Place, ...] = ()) -> Asked:
+        excluding: tuple[Place, ...] = (), person: str = "") -> Asked:
     """The search of the switched-on source, started now beside the rest of the pack — or a gap
     already known: the source paused, its bound or its row not configured here."""
     name, kind = registry.display_name(), registry.kind()
@@ -111,7 +111,7 @@ def ask(query: str, *, project=None, product: str = "",
         return Asked(name, why=why)
     asked = Asked(name, query=query, kind=kind, bound=bound,
                   project=str(getattr(project, "name", "") or ""))
-    asked.start(source, product=product, excluding=excluding)
+    asked.start(source, product=product, excluding=excluding, person=person)
     return asked
 
 
@@ -136,21 +136,26 @@ class Asked:
         self.waited_ms = 0
         self.complete = False
 
-    def start(self, source, *, product: str, excluding: tuple[Place, ...]) -> None:
+    def start(self, source, *, product: str, excluding: tuple[Place, ...],
+              person: str = "") -> None:
         self.started = _now()
         self.deadline = self.started + self.bound
         # A DAEMON THREAD, NOT AN EXECUTOR'S: the turn stops waiting at the bound, and a transport
         # still reading past it must hold up neither the turn nor the process's exit
-        self._thread = threading.Thread(target=self._run, args=(source, product, excluding),
+        self._thread = threading.Thread(target=self._run, args=(source, product, excluding, person),
                                         daemon=True, name="beeverforge-knowledge-search")
         self._thread.start()
 
-    def _run(self, source, product: str, excluding: tuple[Place, ...]) -> None:
+    def _run(self, source, product: str, excluding: tuple[Place, ...], person: str = "") -> None:
         # THE STOP IS HANDED TO A ROW THAT TAKES IT: the turn sets it when it stops waiting, and a
         # stream that keeps sending — a keepalive is enough — is closed there, not left open
         stop = {"stop": self._stop} if _takes(source.search, "stop") else {}
+        # THE PERSON, TO A ROW THAT TAKES IT AND WHEN THERE IS ONE: a row that does not is called as
+        # it always was. Never logged here — it is the deployment's subject, and it leaves it
+        named = {"person": person} if person and _takes(source.search, "person") else {}
         try:
-            for found in source.search(self.query, product=product, excluding=excluding, **stop):
+            for found in source.search(self.query, product=product, excluding=excluding,
+                                       **stop, **named):
                 if not isinstance(found, Found):
                     raise TypeError(f"the source yielded a {type(found).__name__}, not a Found")
                 self._latest = found

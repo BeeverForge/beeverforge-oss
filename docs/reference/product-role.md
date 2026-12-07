@@ -56,6 +56,15 @@ is waiting on a person for, and the register of every decision it asked somebody
 pack's `README.md` names what could **not** be read, so a failed read is never reported as
 "nothing there".
 
+**BeeverForge Knowledge, when a deployment switched it on, is searched beside the product's own
+index** (`BEEVERFORGE_KNOWLEDGE_SOURCE=beeverforge-knowledge`), as the role its administrator
+registered for this product. **It names no person unless the product's binding says so**
+(`product.knowledge.names_person: true`, [configuration](../configuration.md)): then each search of
+a turn with an identified person sends that person's subject at the deployment's identity provider
+as the header `Knowledge-Person`, to the service's own address only. It is never read from the
+message, a turn nobody identified names none, and it is in no log line or sentence. A person the
+service does not know is one line of the facts' README and the answer goes on.
+
 **The source code is every repository the product declares (#268).** Each entry of `sources:`
 is mounted read-only under `src/<name>/`, not only the registry project's own repository — and
 nothing outside `sources:` is. Each is a **partial clone checked out sparsely**
