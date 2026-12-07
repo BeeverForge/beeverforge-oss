@@ -4346,6 +4346,8 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     outside = {d for ref in admitted for d in waits_of(ref)} - set(in_column)
     running: set[str] = set()
     if outside:
+        from temporalio.service import RPCError
+
         from beeverforge.runtime.temporal.view import parse_job_id
 
         names = [p.name for p in ProjectRegistry().list()]
@@ -4355,7 +4357,8 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                 name, ref = parse_job_id(wf.id, known_projects=names)
                 if name == project_name and ref:
                     running.add(key(ref))
-        except Exception as exc:  # noqa: BLE001 — the running jobs are unknown; the column still holds
+        except (RPCError, OSError, RuntimeError) as exc:
+            # the running jobs are unknown; the column still holds
             activity.logger.info("the running jobs could not be listed for the waits (%s)", exc)
     graph = {key(ref): waits_of(ref) for ref in open_refs}
 

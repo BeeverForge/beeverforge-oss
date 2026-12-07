@@ -157,3 +157,19 @@ def test_a_card_that_waits_on_nothing_is_never_held(monkeypatch, tmp_path, slots
     _floor(monkeypatch, slots)
 
     assert _scan() == ["1", "2"][:slots]
+
+
+def test_running_jobs_that_cannot_be_listed_do_not_fail_the_scan(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[("1", []), ("2", ["1"]), ("3", ["9"])])
+    _floor(monkeypatch, 3)
+
+    class _Down:
+        def list_workflows(self, query):
+            return self
+
+        def __aiter__(self):
+            raise OSError("engine unreachable")
+
+    monkeypatch.setattr(acts, "engine_client", lambda: _Down())
+
+    assert _scan() == ["1", "3"]
