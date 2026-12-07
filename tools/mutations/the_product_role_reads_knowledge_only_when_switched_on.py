@@ -1,6 +1,6 @@
 """ADR-0052 D15, proven by breaking it — a knowledge source beside the product's own, off by default.
 
-EIGHT CLAIMS:
+NINE CLAIMS:
 
   1. **Off is the core as it was.** Unset or `none` — or on, for a product not bound to it —
      nothing is searched and the role's prompt names no file of it (the pack and the prompts are
@@ -9,8 +9,8 @@ EIGHT CLAIMS:
   2. **On, one file of passages under the core's labels.** Everything the service sent of a
      passage fenced, its text and its fields alike; never more than the engine's own search hands.
   3. **One search, beside the product's own, as this product's role.** The engine's query, the
-     product, the places read natively left out, this product's token, no person; once a turn; a
-     redirect is not followed.
+     product, the places read natively left out, this product's token; once a turn; a redirect is
+     not followed. NO PERSON unless the product's binding asks (claim 9).
   4. **The bound, and a service that does not answer is one line.** What had arrived by the bound
      is written; a service down is not asked again for a minute; a short `Retry-After` is waited
      for once and never in a loop; a stream larger than a search is none.
@@ -25,13 +25,21 @@ EIGHT CLAIMS:
      closed at the bound; a few times eight passages are weighed, the index asked once a turn and
      not at all for a search that found nothing (review of eab49b8).
 
+  9. **A turn names its person only when the binding asks (#916).** The identity's subject, never
+     text from the turn, sent as `Knowledge-Person` to a row that takes `person`; a binding that
+     does not ask, a turn with nobody identified and a row that does not take it send none and
+     still search; a 403 for an unknown person is one gap line that names no one. Held by
+     `tests/test_a_turns_search_of_beeverforge_knowledge_can_name_the_person_asking.py`.
+
 The guard under test is `tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py`,
 whose service is real HTTP on this machine.
 """
 
 TEST = "tests/test_the_product_role_reads_beeverforge_knowledge_when_switched_on.py"
+NAMES = ("tests/test_a_turns_search_of_beeverforge_knowledge_can_name_the_person_asking.py")
 OFF = "tests/test_without_a_knowledge_source_the_product_role_is_byte_for_byte_as_recorded.py"
 
+REGISTRY_FILE = "beeverforge/registry.py"
 REGISTRY = "beeverforge/adapters/knowledge_source/registry.py"
 SERVICE = "beeverforge/adapters/knowledge_source/service.py"
 FOUND = "beeverforge/product/knowledge_found.py"
@@ -362,4 +370,67 @@ MUTATIONS = [
     ("the drops are counted after the cut", FOUND,
      "        kept, self.dropped = native.sieve(latest.passages[:WEIGHED])\n",
      "        kept, self.dropped = native.sieve(latest.passages[:HANDED])\n"),
+
+    # ── 9. a turn names its person only when the binding asks (#916) ────────────────────────────
+    ("the person is never sent as `Knowledge-Person`", SERVICE,
+     "    return {PERSON_HEADER: said}\n", "    return {}\n", NAMES),
+
+    ("a person that could end the header line is sent", SERVICE,
+     "    elif not said.isascii() or not said.isprintable():\n",
+     "    elif False:\n", NAMES),
+
+    ("a person too long for a header is sent", SERVICE,
+     "    if len(said) > MAX_PERSON_CHARS:\n", "    if False:\n", NAMES),
+
+    ("a person left out of the search is left out without a word", SERVICE,
+     '    log.warning("BEEVERFORGE_KNOWLEDGE_PERSON_NOT_SENT reason=%s — searched without naming the "\n'
+     '                "person", reason)\n', "    pass\n", NAMES),
+
+    ("a 403 for an unknown person is blamed on the token", SERVICE,
+     "        if reason == PERSON_UNKNOWN_REASON:\n", "        if False:\n", NAMES),
+
+    # the service's own body names the person (its `detail` says who), so a sentence that repeats
+    # the body repeats the subject: `read` is the body `_refused` has just read
+    ("a 403 for an unknown person says who", SERVICE,
+     '            return "did not search: the person asking is not known there (HTTP 403)"\n',
+     '            return f"did not search: the person asking is not known there ({read.decode(errors=\'replace\')})"\n', NAMES),
+
+    ("a row is never handed the person", FOUND,
+     '        named = {"person": person} if person and _takes(source.search, "person") else {}\n',
+     "        named = {}\n", NAMES),
+
+    ("a row that does not take `person` is handed it, and fails", FOUND,
+     '        named = {"person": person} if person and _takes(source.search, "person") else {}\n',
+     '        named = {"person": person} if person else {}\n', NAMES),
+
+    ("the binding's setting is read as on for every product", REGISTRY,
+     '    return getattr(settings_of(project), "names_person", False) is True\n',
+     "    return True\n", NAMES),
+
+    ("a turn names its person whatever the binding says", MODULE,
+     "            or not registry.names_person(module.project)):\n",
+     "            ):\n", NAMES),
+
+    ("a guest of a chat vendor is named to the service", MODULE,
+     "    if (not who or is_guest(who) or is_shell(getattr(module, \"_facts_via\", \"\"))\n",
+     "    if (not who or is_shell(getattr(module, \"_facts_via\", \"\"))\n", NAMES),
+
+    ("the shell user of a CLI turn is named to the service", MODULE,
+     "    if (not who or is_guest(who) or is_shell(getattr(module, \"_facts_via\", \"\"))\n",
+     "    if (not who or is_guest(who)\n", NAMES),
+
+    ("the door a speaker came through is forgotten", MODULE,
+     '        self._facts_via = str(getattr(speaker, "via", "") or "")\n',
+     '        self._facts_via = ""\n', NAMES),
+
+    ("the CLI does not mark its turns as the shell's", "beeverforge/actions/catalog.py",
+     'via=getattr(by, "via", "") or "api",\n                      context=looking',
+     'via="api",\n                      context=looking', NAMES),
+
+    ("a registry write adds `names_person: false` to a binding that never said it", REGISTRY_FILE,
+     "        _leave_unsaid_what_the_entry_did_not_say(raw, dumped)\n", "        pass\n", NAMES),
+
+    ("the person is read from the turn's own text", MODULE,
+     "excluding=_read_natively(module), person=_the_knowledge_person(module))",
+     'excluding=_read_natively(module), person=str(getattr(module, "_question", "")))', NAMES),
 ]

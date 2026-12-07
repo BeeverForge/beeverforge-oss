@@ -134,6 +134,15 @@ def token_env_of(project) -> str:
     return str(getattr(settings_of(project), "token_env", "") or "").strip()
 
 
+def names_person(project) -> bool:
+    """Whether the product's binding says its turns name the person asking
+    (`product.knowledge.names_person`): False unless the contract read it as true — the subject
+    leaves the deployment, so a binding that does not say so behaves as it always did. The contract
+    is a boolean that coerces `true`, written as a word, to True; anything it cannot read as one
+    refuses the registry entry, so no other value reaches here."""
+    return getattr(settings_of(project), "names_person", False) is True
+
+
 def product_named_by(project) -> str:
     """The product's name at the source as the registry says it (`product.knowledge.product`),
     "" when it says none and the context repository's own name is the one asked within."""
