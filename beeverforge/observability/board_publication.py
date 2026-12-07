@@ -23,10 +23,13 @@ per the board row's own `poll_seconds` (`Watchable`), and a card action — anyt
 through the lifecycle door: a move, a filing, a split, a delivery — reads it once more right after,
 whatever the cadence, and publishes only if the hash changed.
 
-A ROW THAT DOES NOT SAY `poll_seconds` HAS NO CADENCE, and that is the row telling us a read of its
-board is not cheap (`Watchable`: "nothing that crosses a network should claim one at all"). Its
-board is read after an action, never on a tick: a scheduled read of a hosted board is the very cost
-this issue is about.
+A ROW THAT DOES NOT SAY `poll_seconds` HAS NO CADENCE OF ITS OWN (`Watchable`: "nothing that crosses
+a network should claim one at all"). A scheduled round reads it on the schedule it runs on (the
+work-history one, `fallback_cadence`), so a change made in the vendor's own interface is published;
+`publish_round` itself, given no cadence at all, reads after an action only.
+
+A CHANGE MADE DURING A READ IS NOT DROPPED: a round after an action that finds the project's lock
+held marks the board dirty, and the holder reads it once more before it lets go.
 
 NEVER RAISES, for a board or a sink: a read that raises is a board that could not be read, a sink
 that raises is a publication that did not land, and a round whose reader holds the project's lock
@@ -57,6 +60,9 @@ MODEL = "board"
 
 #: The row's key: a project has one board.
 KEY = "board"
+
+#: How many times a holder reads again for changes made while it read — a bound, never a loop.
+_REREADS = 3
 
 
 def cadence_of(board: object) -> int | None:
@@ -89,6 +95,10 @@ def _publication(project: str, now: datetime, view: object) -> Publication:
         # TICKETS ONLY: a first-class answer, which is no board to publish and not a failed read
         return Publication(project=project, model=MODEL, ts=now.isoformat(),
                            meta={"available": False})
+    if body.get("columns") is None and body.get("cards") is None and body.get("why"):
+        # A BOARD READ THAT FOUND NO COLUMNS (#689) was read, and has nothing on it: published as
+        # an empty board that says why, never as one that could not be read
+        body["columns"], body["cards"] = [], []
     if body.get("columns") is None or body.get("cards") is None:
         return unreadable
     return Publication(project=project, model=MODEL, ts=now.isoformat(),
@@ -117,22 +127,69 @@ def publish_round(project: str, *, read: Callable[[], object], cadence_seconds: 
     if not publication.takes(sink, MODEL):
         return RoundResult(project, said=f"the sink does not take {MODEL}")
     lock = publication.lock_path(state_path)
+    dirty = lock.with_name(lock.name + ".dirty")
     try:
         lock.parent.mkdir(parents=True, exist_ok=True)
         with open(lock, "a") as held:
-            try:
-                fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except OSError:
+            done: RoundResult | None = None
+            if _locked(held):
+                done = _hold(held, dirty, True, project, read, cadence_seconds, sink, state_path,
+                             clock, after_action)
+            elif not after_action:
                 return RoundResult(project, said="a previous read of this board is still running")
-            try:
-                return _round(project, read, cadence_seconds, sink, state_path, clock,
-                              after_action)
-            finally:
-                fcntl.flock(held, fcntl.LOCK_UN)
+            else:
+                # A CHANGE MADE WHILE A READ IS RUNNING IS NOT DROPPED: the board is marked dirty,
+                # and the holder reads it once more before it lets go. Marked BEFORE the second
+                # try: if the holder has not released by then, it has not yet looked at the mark.
+                dirty.touch()
+                if _locked(held):
+                    done = _hold(held, dirty, False, project, read, cadence_seconds, sink,
+                                 state_path, clock, True)
+            for _ in range(_REREADS):
+                if not dirty.exists() or not _locked(held):
+                    break
+                done = _hold(held, dirty, False, project, read, cadence_seconds, sink, state_path,
+                             clock, True) or done
+            return done or RoundResult(project, said="a read of this board is running; it reads "
+                                                     "once more before it ends")
     except Exception as exc:  # telemetry never fails the work it describes
         log.warning("BEEVERFORGE_BOARD_PUBLICATION project=%s — %s: %s", project,
                     type(exc).__name__, str(exc)[:160])
         return RoundResult(project, said="the round failed")
+
+
+def _locked(held) -> bool:
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def _take_dirty(dirty: Path) -> bool:
+    try:
+        dirty.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _hold(held, dirty: Path, first: bool, project: str, read: Callable[[], object],
+          cadence_seconds: int | None, sink: object, state_path: Path,
+          clock: Callable[[], datetime], after_action: bool) -> RoundResult | None:
+    """Run with the lock held, then once more for each mark left while it ran (at most
+    `_REREADS`), and release. `first` is the caller's own round; otherwise only marks are read."""
+    done = None
+    try:
+        if first:
+            done = _round(project, read, cadence_seconds, sink, state_path, clock, after_action)
+        for _ in range(_REREADS):
+            if not _take_dirty(dirty):
+                break
+            done = _round(project, read, cadence_seconds, sink, state_path, clock, True)
+    finally:
+        fcntl.flock(held, fcntl.LOCK_UN)
+    return done
 
 
 def _round(project: str, read: Callable[[], object], cadence_seconds: int | None, sink: object,
@@ -168,10 +225,12 @@ def _round(project: str, read: Callable[[], object], cadence_seconds: int | None
 
 
 def publish_project(project: Project, *, after_action: bool = False, sink: object | None = None,
-                    clock: Callable[[], datetime] | None = None) -> RoundResult:
+                    clock: Callable[[], datetime] | None = None,
+                    fallback_cadence: int | None = None) -> RoundResult:
     """`project`'s board, read through the ports and published — the composition the scheduled
     round and the lifecycle door share. The sink is asked FIRST: a deployment whose sink does not
-    take the board builds nothing and reads nothing. NEVER RAISES."""
+    take the board builds nothing and reads nothing. `fallback_cadence` is the schedule a board row
+    that does not say `poll_seconds` is read on by a scheduled round. NEVER RAISES."""
     name = str(getattr(project, "name", "") or "")
     try:
         from datetime import UTC
@@ -186,10 +245,20 @@ def publish_project(project: Project, *, after_action: bool = False, sink: objec
         from beeverforge.credentials import deployment_tracker_token, tracker_token_for
         from beeverforge.paths import project_memory_dir
 
-        token = tracker_token_for(project) or deployment_tracker_token(project)
+        try:
+            token = tracker_token_for(project) or deployment_tracker_token(project)
+        except Exception as exc:  # a row that needs none builds without one (`Ports._token`)
+            log.info("no tracker credential resolved for %s (%s)", name, str(exc)[:160])
+            token = None
         board = build_board(project, token=token)
+
+        def read() -> object:
+            # A DEPLOYMENT ON TICKETS ALONE is a first-class answer, which needs no tracker read
+            # (and so no credential) to give
+            return board_view(name) if board is not None else {"project": name, "board": False}
+
         return publish_round(
-            name, read=lambda: board_view(name), cadence_seconds=cadence_of(board), sink=sink,
+            name, read=read, cadence_seconds=cadence_of(board) or fallback_cadence, sink=sink,
             state_path=project_memory_dir(project) / "board.json",
             clock=clock or (lambda: datetime.now(UTC)), after_action=after_action)
     except Exception as exc:  # telemetry never fails the work it describes

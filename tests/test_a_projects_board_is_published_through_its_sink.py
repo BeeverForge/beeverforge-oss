@@ -343,18 +343,6 @@ def test_the_door_publishes_the_board_once_after_each_kind_of_action(event_name,
     assert not moved.refused and calls == ["published"]
 
 
-def test_the_scheduled_round_publishes_the_board_too() -> None:
-    import inspect
-
-    from beeverforge.runtime.temporal import activities
-
-    assert "board_publication.publish_project" in inspect.getsource(
-        activities.publish_work_history.__wrapped__ if hasattr(
-            activities.publish_work_history, "__wrapped__") else activities.publish_work_history)
-    assert "board_publication.MODEL" in inspect.getsource(
-        getattr(activities.work_history_projects, "__wrapped__", activities.work_history_projects))
-
-
 def test_a_board_with_no_board_is_not_available_and_not_unreadable(tmp_path: Path) -> None:
     sink, clock = Sink(), Clock()
     board_publication.publish_round(
@@ -362,3 +350,214 @@ def test_a_board_with_no_board_is_not_available_and_not_unreadable(tmp_path: Pat
         cadence_seconds=3, sink=sink, state_path=tmp_path / "b.json", clock=clock)
     pub = sink.given[0]
     assert pub.unreadable is False and pub.rows == [] and pub.meta == {"available": False}
+
+
+# ── the review of the first pass (F1-F8) ────────────────────────────────────────────────────────
+
+
+def test_a_change_made_while_a_read_is_running_is_published_by_the_read_in_progress(
+        tmp_path: Path) -> None:
+    """F1: a publication that finds the lock busy used to be dropped; it marks the board dirty and
+    the holder reads it once more before it lets go."""
+    import threading
+
+    board, sink, clock = FakeBoard([_card("#1")]), Sink(), Clock()
+    inside, release = threading.Event(), threading.Event()
+    state_path = tmp_path / "board.json"
+
+    def slow_read():
+        view = board.view()                 # the board as it was when this read began
+        if board.reads == 1:
+            inside.set()
+            assert release.wait(10)         # an event, never a sleep
+        return view
+
+    holder = threading.Thread(target=lambda: board_publication.publish_round(
+        "demo", read=slow_read, cadence_seconds=3, sink=sink, state_path=state_path, clock=clock,
+        after_action=True))
+    holder.start()
+    assert inside.wait(10)
+    board.cards = [_card("#1", "Done")]     # the change made during the read
+    busy = board_publication.publish_round(
+        "demo", read=slow_read, cadence_seconds=3, sink=sink, state_path=state_path, clock=clock,
+        after_action=True)
+    assert busy.published == 0
+    release.set()
+    holder.join(10)
+    assert not holder.is_alive()
+    assert board.reads == 2
+    assert sink.given[-1].rows[0].body["cards"][0]["column"] == "Done"
+
+
+def test_a_scheduled_round_that_finds_the_lock_busy_leaves_no_second_read(tmp_path: Path) -> None:
+    import fcntl
+
+    board, sink, clock = FakeBoard([_card("#1")]), Sink(), Clock()
+    lock = publication.lock_path(tmp_path / "board.json")
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        done = _round(tmp_path, board, sink, clock)
+    assert done.published == 0 and board.reads == 0
+    assert _round(tmp_path, board, sink, clock).published == 1 and board.reads == 1
+
+
+def test_ports_publish_board_asks_for_the_round_after_an_action(monkeypatch) -> None:
+    """F2: the real door passes `after_action=True`; without it the cadence swallows the read."""
+    from types import SimpleNamespace
+
+    from beeverforge.lifecycle.ports import Ports
+
+    seen: list[dict] = []
+    monkeypatch.setattr(board_publication, "publish_project",
+                        lambda project, **kw: seen.append(kw))
+    Ports(SimpleNamespace(name="demo")).publish_board()
+    assert seen == [{"after_action": True}]
+
+
+@pytest.fixture
+def local_project(tmp_path, monkeypatch):
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board_setup.local import LocalBoardSetup
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+
+    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+    registry = ProjectRegistry()
+    registry.add(Project(name="acme", repo_path=str(tmp_path), language="en",
+                         tracker=ProviderRef(kind="local", repo="acme", options={})))
+    project = registry.get("acme")
+    LocalBoardSetup().create(project=project, owner="", title="acme", token=None)
+    board = build_board(project)
+    tracker = build_tracker(project)
+    ref = tracker.create_ticket(title="One", body="x")
+    assert board.set_column(issue=ref.lstrip("#"), issue_url="", name=board.pickup_column())
+    return project
+
+
+def test_the_real_read_reaches_the_sink_as_a_valid_board(local_project) -> None:
+    """F3: `publish_project` → `board_view`, with the real board, token helpers and state dir."""
+    sink, clock = Sink(), Clock()
+    done = board_publication.publish_project(local_project, after_action=True, sink=sink,
+                                             clock=clock)
+    assert done.published == 1, done.said
+    body = sink.given[0].rows[0].body
+    assert BoardRead.model_validate(body).board is True
+    assert [c["ref"] for c in body["cards"]] == ["1"]
+
+
+def test_a_token_that_raises_still_publishes_the_tickets_only_answer(
+        local_project, monkeypatch) -> None:
+    import beeverforge.adapters.board as boards
+    import beeverforge.credentials as credentials
+
+    def boom(*a, **k):
+        raise RuntimeError("no credential store")
+
+    monkeypatch.setattr(credentials, "tracker_token_for", boom)
+    monkeypatch.setattr(boards, "build_board", lambda *a, **k: None)
+    sink = Sink()
+    board_publication.publish_project(local_project, after_action=True, sink=sink, clock=Clock())
+    assert sink.given[0].unreadable is False and sink.given[0].meta == {"available": False}
+
+
+def test_a_board_that_says_no_cadence_is_read_on_the_fallback_schedule(
+        local_project, monkeypatch) -> None:
+    """F4: a hosted row (no `poll_seconds`) is read on the work-history schedule, so a change made
+    in the vendor's own interface is published."""
+    sink, clock = Sink(), Clock()
+    monkeypatch.setattr(board_publication, "cadence_of", lambda board: None)
+    first = board_publication.publish_project(local_project, sink=sink, clock=clock,
+                                              fallback_cadence=60)
+    assert first.published == 1
+    clock.tick(30)
+    assert board_publication.publish_project(local_project, sink=sink, clock=clock,
+                                             fallback_cadence=60).said == \
+        "read inside this cadence already"
+    clock.tick(60)
+    assert board_publication.publish_project(local_project, sink=sink, clock=clock,
+                                             fallback_cadence=60).said == "nothing changed"
+    # with no fallback it is still read after an action only
+    clock.tick(600)
+    assert "no cadence" in board_publication.publish_project(local_project, sink=sink,
+                                                             clock=clock).said
+
+
+def test_the_sqlite_store_takes_the_board_and_gives_it_back(tmp_path: Path) -> None:
+    """F5."""
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+
+    store = SqliteMetricsSink(tmp_path / "metrics.db")
+    board, clock = FakeBoard([_card("#1")]), Clock()
+    done = _round(tmp_path, board, store, clock)
+    assert done.published == 1
+    rows = {r["key"]: r for r in store.publications("demo", board_publication.MODEL)}
+    assert rows["board"]["body"]["cards"][0]["ref"] == "#1"
+    assert rows["board"]["hash"] == publication.content_hash(rows["board"]["body"])
+    assert rows[""]["body"]["readable"] is True
+    assert store.scan() == []
+
+
+def test_a_split_publishes_the_board_once_for_the_whole_action(
+        tmp_path, monkeypatch) -> None:
+    """F6: N children and the parent's close are one action: one board read."""
+    from types import SimpleNamespace
+
+    import beeverforge.loader
+    from beeverforge.adapters.tracker.local import LocalTracker
+    from beeverforge.lifecycle.ports import Ports
+    from beeverforge.runtime.temporal import activities as acts
+    from tests.test_a_card_the_sizer_splits_keeps_what_its_author_wrote import (
+        CHILDREN,
+        PARENT_BODY,
+        _split,
+    )
+
+    tracker = LocalTracker("acme", db_path=tmp_path / "board.db")
+    monkeypatch.setattr(acts, "_tracker_for", lambda project: tracker)
+    monkeypatch.setattr(acts.ProjectRegistry, "get",
+                        lambda self, name: SimpleNamespace(name="acme", language="en"))
+    monkeypatch.setattr(beeverforge.loader, "load_manifest",
+                        lambda project: SimpleNamespace(split_to_todo=False))
+    published: list[str] = []
+    monkeypatch.setattr(Ports, "publish_board", lambda self: published.append("board"))
+    _split(tracker, body=PARENT_BODY)
+    assert len(CHILDREN) > 1
+    assert published == ["board"]
+
+
+def test_a_board_read_with_no_columns_is_published_as_read_and_empty(tmp_path: Path) -> None:
+    """F7 (#689): `columns` None plus a `why` is a board that was read and has nothing on it."""
+    sink, clock = Sink(), Clock()
+    board_publication.publish_round(
+        "demo", read=lambda: {"project": "demo", "columns": None, "cards": None, "board": True,
+                              "why": "demo's board has no columns"},
+        cadence_seconds=3, sink=sink, state_path=tmp_path / "b.json", clock=clock)
+    pub = sink.given[0]
+    assert pub.unreadable is False
+    body = pub.rows[0].body
+    assert body["cards"] == [] and body["columns"] == [] and body["why"]
+
+
+def test_the_scheduled_activity_publishes_the_board_through_a_sink_that_takes_it(
+        local_project, tmp_path, monkeypatch) -> None:
+    """F8: the activity the schedule runs, over the shipped store — no reading of its source."""
+    import asyncio
+
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+    from beeverforge.runtime.temporal.activities import (
+        publish_work_history,
+        work_history_projects,
+    )
+
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    names = asyncio.run(work_history_projects())
+    said = [asyncio.run(publish_work_history(n)) for n in names]
+    assert names == ["acme"], said
+    rows = SqliteMetricsSink(tmp_path / "metrics.db").publications("acme", "board")
+    assert [r["key"] for r in rows] == ["", "board"], said
+    assert "board:" in said[0]

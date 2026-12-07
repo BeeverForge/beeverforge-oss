@@ -120,7 +120,8 @@ def _sink(ports):
 def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                facts: Mapping[str, object] | None = None, event_id: str = "",
                act: Callable[[], object] | None = None, tracker=None, board=None,
-               columns: dict[str, str] | None = None, ports=None) -> Transition:
+               columns: dict[str, str] | None = None, ports=None,
+               publish: bool = True) -> Transition:
     """Move `card` through `event`, decided by `by` because `why`. See the module for the order.
     Never raises: a refusal is a `Transition` with `refused`, and a port that failed is an outcome
     the sweep converges."""
@@ -253,7 +254,8 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                           "applied unrecorded", ports.name, card, event.value, exc)
                 sink = None
         done = executor.apply(ports, row, effects, sink=sink if recorded else None)
-        _publish_the_board(ports)
+        if publish:     # one action made of several moves publishes once, at its last
+            _publish_the_board(ports)
         return Transition(card=card, event=event, event_id=this_id, seq=row.seq,
                           before=seen.state, after=lands, effects=tuple(done),
                           recorded=recorded, facts=known)

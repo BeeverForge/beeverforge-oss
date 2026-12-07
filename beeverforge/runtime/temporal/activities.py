@@ -1568,9 +1568,10 @@ def _file_the_child(project, tracker, board, ref: str, *, column: str) -> bool:
     board is read for an answer this already has — once per child, it would be the split's cost."""
     from beeverforge.lifecycle import CardEvent, transition
 
+    # `publish=False`: the split is ONE action, and the parent's close publishes its board once
     moved = transition(project, ref, CardEvent.FILED, by="the workflow",
                        facts={"column": column}, tracker=tracker, board=board, columns={},
-                       event_id=_this_activitys_event("filed"))
+                       event_id=_this_activitys_event("filed"), publish=False)
     if moved.refused:
         activity.logger.warning("split child %s: its door refused the filing (%s)", ref,
                                 moved.refused[:160])
@@ -2562,9 +2563,10 @@ async def publish_work_history(project_name: str) -> str:
                 state_dir=project_memory_dir(project) / "delivery", clock=clock,
                 until=until, every_seconds=WORK_HISTORY_MIN_SECONDS), strict=True):
             parts.append(f"{model.replace('_', ' ')}: {part.said} ({part.pages} page(s) read)")
-        # THE BOARD (#640), on the board row's own cadence (`poll_seconds`): its own read, never
-        # the poller's pickup read
-        parts.append(f"board: {board_publication.publish_project(project, sink=sink).said}")
+        # THE BOARD (#640), on the board row's own cadence (`poll_seconds`), or on this schedule's
+        # when the row does not say one: its own read, never the poller's pickup read
+        parts.append("board: " + board_publication.publish_project(
+            project, sink=sink, fallback_cadence=WORK_HISTORY_MIN_SECONDS).said)
         return f"{project.name}: " + "; ".join(parts + notes)
 
     task = asyncio.ensure_future(asyncio.to_thread(_one))
