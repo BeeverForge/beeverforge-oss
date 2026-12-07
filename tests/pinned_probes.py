@@ -193,6 +193,8 @@ GREEN_ANSWERS: dict[str, Any] = {
     "jira_scope_create": lambda: (True, ""),
     # No `pickup_priority`: board order, said on its own green `pickup_priority` line.
     "pickup_priority": lambda: [],
+    # `rounds` on: the ordinary deployment runs its own rounds, said on its own green line.
+    "rounds": lambda: "on",
 }
 
 

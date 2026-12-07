@@ -1548,6 +1548,18 @@
           "default": null,
           "title": "Enabled"
         },
+        "rounds": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rounds"
+        },
         "box": {
           "anyOf": [
             {

@@ -38,6 +38,7 @@ projects:
       timezone: ''
     release_by_requester: false
     repo_path: /srv/products/tidewater
+    rounds: 'on'
     tracker:
       kind: github
       options: {}

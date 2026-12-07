@@ -478,26 +478,46 @@ async def retire_orphan_schedules() -> list[str]:
     return retired
 
 
-def _round_ids(project_name: str) -> list[str]:
-    """The three schedules that are a project's rounds: the tech-lead's watch, the knowledge
-    refresh and the card-question sweep. The product sweep is not one: it follows the product
-    module, not the project's pickup switch."""
-    return [f"{prefix}-{project_name}" for prefix in
-            (WATCH_SCHEDULE_PREFIX, OKF_SCHEDULE_PREFIX, CARD_QUESTION_SCHEDULE_PREFIX)]
+def _round_ids(project_name: str, *, product: bool = False) -> list[str]:
+    """The schedules that are a project's rounds: the tech-lead's watch, the knowledge refresh and
+    the card-question sweep, and with `product` the product sweep too. The product sweep follows
+    the product module, not the project's pickup switch, so only `rounds: off` retires it."""
+    prefixes = [WATCH_SCHEDULE_PREFIX, OKF_SCHEDULE_PREFIX, CARD_QUESTION_SCHEDULE_PREFIX]
+    if product:
+        prefixes.append(PRODUCT_SCHEDULE_PREFIX)
+    return [f"{prefix}-{project_name}" for prefix in prefixes]
 
 
-async def schedule_project_rounds(project_name: str) -> list[str]:
-    """Create or update the three rounds of ONE project, now. Idempotent.
+async def schedule_project_rounds(project_name: str, *, enabled: bool = True) -> list[str]:
+    """Create or update the rounds of ONE project, now. Idempotent.
 
     THE SWITCH MUST NOT WAIT FOR A DEPLOY. `ensure_all` reconciles at worker boot, so a project
     enabled afterwards had no rounds until the worker next restarted. Scoped to the one project:
-    enabling `a` never touches `b`'s schedules."""
-    client = await connect()
-    made: list[str] = []
-    for sid, schedule in zip(_round_ids(project_name), (
+    enabling `a` never touches `b`'s schedules.
+
+    WHICH ROUNDS: none when the project's `rounds` is `off`; the three per-project rounds unless
+    the caller says the project is not `enabled` (a disabled project's floor is off, so its
+    watcher would be noise); and the product sweep when the project declares a product role."""
+    from beeverforge.registry import ProjectRegistry
+
+    project = ProjectRegistry().get(project_name)
+    if project.rounds == "off":
+        return []
+    wanted: list[tuple[str, Schedule]] = []
+    if enabled:
+        wanted += list(zip(_round_ids(project_name), (
             _watch_schedule(project_name, WATCH_EVERY_HOURS),
             _okf_schedule(project_name, OKF_EVERY_HOURS),
-            _card_question_schedule(project_name, CARD_QUESTION_EVERY_HOURS)), strict=True):
+            _card_question_schedule(project_name, CARD_QUESTION_EVERY_HOURS)), strict=True))
+    declared = getattr(project, "product", None)
+    if declared is not None and getattr(declared, "enabled", True):
+        wanted.append((f"{PRODUCT_SCHEDULE_PREFIX}-{project_name}",
+                       _product_schedule(project_name, PRODUCT_EVERY_HOURS)))
+    if not wanted:
+        return []
+    client = await connect()
+    made: list[str] = []
+    for sid, schedule in wanted:
         try:
             await client.create_schedule(sid, schedule)
             made.append(f"created {sid}")
@@ -508,14 +528,15 @@ async def schedule_project_rounds(project_name: str) -> list[str]:
     return made
 
 
-async def retire_project_rounds(project_name: str) -> list[str]:
-    """Delete the three rounds of ONE project; the rounds stop. Idempotent: a schedule already
-    gone is the state this wants. Any other failure raises, for the caller to say."""
+async def retire_project_rounds(project_name: str, *, product: bool = False) -> list[str]:
+    """Delete the rounds of ONE project; the rounds stop. Idempotent: a schedule already gone is
+    the state this wants. Any other failure raises, for the caller to say. `product` retires the
+    product sweep with them — the `rounds: off` case; a disabled project keeps its sweep."""
     from temporalio.service import RPCError, RPCStatusCode
 
     client = await connect()
     retired: list[str] = []
-    for sid in _round_ids(project_name):
+    for sid in _round_ids(project_name, product=product):
         try:
             await client.get_schedule_handle(sid).delete()
         except RPCError as exc:
@@ -527,27 +548,31 @@ async def retire_project_rounds(project_name: str) -> list[str]:
 
 
 async def retire_disabled_rounds() -> list[str]:
-    """Delete the rounds of every REGISTERED project that is disabled — the boot's half of the
-    switch, converging the other way like `retire_orphan_schedules` does for unregistered ones.
+    """Delete the rounds every REGISTERED project's switches say it must not have — the boot's half
+    of the switches, converging the other way like `retire_orphan_schedules` does for unregistered
+    ones. A disabled project loses its three rounds; one with `rounds: off` loses all four, the
+    product sweep included.
 
-    A project disabled while the engine was down, or by hand-editing the registry, still has its
-    three schedules, firing hourly onto a floor that is deliberately off. NEVER RAISES: an
-    unreadable registry retires nothing, and one project's failed delete is a log line."""
+    A project switched while the engine was down, or by hand-editing the registry, still has its
+    schedules, firing onto a floor that is deliberately off. NEVER RAISES: an unreadable registry
+    retires nothing, and one project's failed delete is a log line."""
     from beeverforge.registry import ProjectRegistry
 
     try:
-        disabled = [p.name for p in ProjectRegistry().list() if not p.enabled]
+        held = [(p.name, p.rounds == "off", not p.enabled) for p in ProjectRegistry().list()
+                if not p.enabled or p.rounds == "off"]
     except Exception as exc:  # an unreadable registry must not retire anything
-        log.warning("could not read the registry; retiring no disabled project's rounds (%s)", exc)
+        log.warning("could not read the registry; retiring no project's rounds (%s)", exc)
         return []
     out: list[str] = []
-    for name in disabled:
+    for name, rounds_off, disabled in held:
         try:
-            retired = await retire_project_rounds(name)
+            retired = await retire_project_rounds(name, product=rounds_off)
         except Exception as exc:  # one project's failure must not keep the rest
-            log.warning("could not retire the rounds of disabled project %s (%s)", name, exc)
+            log.warning("could not retire the rounds of project %s (%s)", name, exc)
             continue
-        out += [f"retired {sid} (project {name!r} is disabled)" for sid in retired]
+        why = "is disabled" if disabled else "has rounds off"
+        out += [f"retired {sid} (project {name!r} {why})" for sid in retired]
     return out
 
 
@@ -628,7 +653,7 @@ async def ensure_product_sweeps(every_hours: int = PRODUCT_EVERY_HOURS) -> list[
     made: list[str] = []
     for project in ProjectRegistry().list():
         cfg = getattr(project, "product", None)
-        if cfg is None or not getattr(cfg, "enabled", True):
+        if cfg is None or not getattr(cfg, "enabled", True) or project.rounds == "off":
             continue
         sid = f"{PRODUCT_SCHEDULE_PREFIX}-{project.name}"
         schedule = _product_schedule(project.name, every_hours)
@@ -690,7 +715,7 @@ async def ensure_okf_refresh(every_hours: int = OKF_EVERY_HOURS) -> list[str]:
     client = await connect()
     made: list[str] = []
     for project in ProjectRegistry().list():
-        if not project.enabled:
+        if not project.enabled or project.rounds == "off":
             continue
         sid = f"{OKF_SCHEDULE_PREFIX}-{project.name}"
         schedule = _okf_schedule(project.name, every_hours)
@@ -818,7 +843,7 @@ async def ensure_card_question_sweeps(every_hours: int = CARD_QUESTION_EVERY_HOU
     client = await connect()
     made: list[str] = []
     for project in ProjectRegistry().list():
-        if not project.enabled:
+        if not project.enabled or project.rounds == "off":
             continue
         sid = f"{CARD_QUESTION_SCHEDULE_PREFIX}-{project.name}"
         schedule = _card_question_schedule(project.name, every_hours)
@@ -864,7 +889,7 @@ async def ensure_techlead_watch(every_hours: int = WATCH_EVERY_HOURS) -> list[st
     client = await connect()
     made: list[str] = []
     for project in ProjectRegistry().list():
-        if not project.enabled:
+        if not project.enabled or project.rounds == "off":
             continue
         sid = f"{WATCH_SCHEDULE_PREFIX}-{project.name}"
         schedule = _watch_schedule(project.name, every_hours)

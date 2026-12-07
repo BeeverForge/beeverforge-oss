@@ -312,6 +312,20 @@ def project_set_box_image(
     _says_the_row(_perform("project_set_box_image", project=name, image=image), name)
 
 
+@project_app.command("set-rounds")
+def project_set_rounds(
+    name: str,
+    rounds: str = typer.Argument(..., help="`on` or `off`"),
+) -> None:
+    """Whether this deployment runs the project's scheduled rounds — the tech-lead's watch, the
+    knowledge refresh, the card-question sweep and the product sweep — whatever its pickup is.
+
+    `off` is for a deployment that only adds capacity to a project another deployment also runs:
+    it works cards and nothing else."""
+    # A MAPPING ONTO THE `project_set_rounds` ROW: the row validates, writes and reschedules
+    _says_the_row(_perform("project_set_rounds", project=name, rounds=rounds), name)
+
+
 @project_app.command("pickup-priority")
 def project_pickup_priority(
     name: str,

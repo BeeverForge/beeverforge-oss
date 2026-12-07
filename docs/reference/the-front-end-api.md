@@ -150,6 +150,7 @@ means any credential the deployment issued.
 | GET | `/api/projects` | floor | deprecated alias of `/api/v1/projects` |
 | POST | `/api/projects` | floor | add a project — the `project_add` action, so the administrator's alone; an address it cannot register as written is a 422 |
 | POST | `/api/projects/{name}/enabled` | floor | turn a project's pickup on or off |
+| POST | `/api/projects/{name}/rounds` | floor | turn a project's scheduled rounds on or off, leaving its pickup as it is — the `project_set_rounds` action |
 | POST | `/api/projects/{project}/scan` | floor | read a project's queue now, without waiting for the next tick |
 | GET | `/api/promote/{project}/{issue}` | floor | deprecated alias of `/api/v1/promote/{project}/{issue}` |
 | POST | `/api/promote/{project}/{issue}` | floor | release a local job to production |
@@ -325,6 +326,7 @@ saying so.
 | `project_set_box_image` | `project`, [`image`] | the image the project's box runs (`box.image`); an empty `image` clears it to the deployment's default; refused as `INVALID` when it does not parse or the sandbox cannot honour it; a changed image marks the box proof stale (`beeverforge project set-box-image`) |
 | `pickup_priority` | `project`, [`labels`] | the labels a project picks up first, in order (`pickup_priority` in its registry entry): `labels` is a list or labels separated by commas, trimmed, matched without regard to case, a repeat dropped; an empty list clears it back to board order, and without `labels` it reads it and changes nothing. The answer is `data.pickup_priority`, the list now in force, and `data.changed`; a label that is not text is `invalid` and nothing is written. It orders which card takes the next free slot: nothing running is interrupted (`beeverforge project pickup-priority`) |
 | `project_set_preview` | `project`, [`required`], [`hours`], [`auto_start`], [`env`], [`build_arg`], [`network`], [`cpus`], [`memory`], [`clear_env`] | the operator's preview policy, merged into what is held; `data.preview` is the policy saved and `data.dropped` the names a preview may never receive (`beeverforge project set-preview`) |
+| `project_set_rounds` | `project`, `rounds` | whether this deployment runs the project's scheduled rounds — the tech-lead's watch, the knowledge refresh, the card-question sweep and the product sweep: `on` or `off` (`rounds` in its registry entry). `off` retires them at once and the boot keeps them retired; pickup is unchanged. Anything else is `invalid` and nothing is written (`beeverforge project set-rounds`) |
 <!-- installation:end -->
 
 `project_board_columns` (`project`) reads and changes nothing, and is the administrator's like the rows above (a credential scoped to the product is refused it):

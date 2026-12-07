@@ -23,8 +23,8 @@ MUTATIONS = [
      "    except KeyError as exc:  # the registry write stands; the boot"),
 
     ("the watch is left out of a project's rounds", SCHED,
-     "            (WATCH_SCHEDULE_PREFIX, OKF_SCHEDULE_PREFIX, CARD_QUESTION_SCHEDULE_PREFIX)]",
-     "            (OKF_SCHEDULE_PREFIX, CARD_QUESTION_SCHEDULE_PREFIX)]"),
+     "    prefixes = [WATCH_SCHEDULE_PREFIX, OKF_SCHEDULE_PREFIX, CARD_QUESTION_SCHEDULE_PREFIX]",
+     "    prefixes = [OKF_SCHEDULE_PREFIX, CARD_QUESTION_SCHEDULE_PREFIX]"),
 
     ("a round already gone is an error rather than the state wanted", SCHED,
      "            if exc.status != RPCStatusCode.NOT_FOUND:\n"
@@ -50,6 +50,6 @@ MUTATIONS = [
      ""),
 
     ("the boot retires an ENABLED project's rounds", SCHED,
-     "disabled = [p.name for p in ProjectRegistry().list() if not p.enabled]",
-     "disabled = [p.name for p in ProjectRegistry().list()]"),
+     "                if not p.enabled or p.rounds == \"off\"]",
+     "                if True]"),
 ]
