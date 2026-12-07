@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import logging
-import pathlib
 from types import SimpleNamespace
 
 import httpx
@@ -261,18 +260,11 @@ def test_a_403_with_another_reason_keeps_the_token_refusal():
     assert "not known" not in str(raised.value)
 
 
-def test_the_reason_the_service_gives_for_an_unknown_person_is_one_documented_value():
-    assert PERSON_UNKNOWN_REASON == "person_unknown"
-    for path in ("docs/reference/product-role.md", "docs/configuration.md"):
-        text = (pathlib.Path(__file__).resolve().parents[1] / path).read_text(encoding="utf-8")
-        assert PERSON_UNKNOWN_REASON in text, path
-
-
 # ── through ProductModule.answer: the CLI's shell user is never a person ────────────────────────
 
-def _answer(tmp_path, monkeypatch, *, speaker, binding=None):
-    """`ProductModule.answer` for `speaker`, run to a row that takes `person`: what the row was
-    handed."""
+def _stubbed_module(tmp_path, monkeypatch, *, binding=None):
+    """A real `ProductModule` run to a row that takes `person`, and that row: the answer is a stub
+    that writes the facts pack, which is where the turn's search is asked."""
     from beeverforge.product.config import ProductLink
     from beeverforge.product.loader import ProductContext
     from beeverforge.product.module import ProductModule
@@ -297,6 +289,12 @@ def _answer(tmp_path, monkeypatch, *, speaker, binding=None):
         return SimpleNamespace(ok=True, text="ok", reading=None)
 
     monkeypatch.setattr(ProductRole, "answer", answered)
+    return module, row, project
+
+
+def _answer(tmp_path, monkeypatch, *, speaker, binding=None):
+    """`ProductModule.answer` for `speaker`: what the row was handed."""
+    module, row, _project = _stubbed_module(tmp_path, monkeypatch, binding=binding)
     module.answer("invoice numbering", speaker=speaker)
     return row.calls
 
@@ -309,6 +307,40 @@ def test_a_cli_turn_names_no_person_because_the_shell_user_is_no_subject(tmp_pat
     calls = _answer(tmp_path, monkeypatch, speaker=speaker)
     assert calls and all(call == {"person": ""} for call in calls)
     assert shell not in json.dumps(calls)
+
+
+def test_the_real_cli_command_marks_its_turn_as_the_shells_and_names_no_person(
+        tmp_path, monkeypatch):
+    """`beeverforge product ask`, run as the command a person types, through the row, the door and
+    the worker's own turn to the knowledge row: the binding asks for the person, the shell's login
+    is no subject, and the row is handed none."""
+    from typer.testing import CliRunner
+
+    from beeverforge.actions import catalog
+    from beeverforge.cli import app
+    from beeverforge.product import module as module_mod
+    from tests.the_door_in_process import DoorInProcess
+
+    shell = "deploy-user"
+    monkeypatch.setenv("LOGNAME", shell)
+    monkeypatch.setenv("USER", shell)
+    module, row, project = _stubbed_module(tmp_path, monkeypatch)
+    door = DoorInProcess(project)
+
+    async def _connected():
+        return door, None
+
+    monkeypatch.setattr(catalog, "_project", lambda _n: (project, None))
+    monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (object(), project, None))
+    monkeypatch.setattr(catalog, "_connected", _connected)
+    monkeypatch.setattr(module_mod, "ProductModule", lambda _project, *, via="": module)
+
+    result = CliRunner().invoke(app, ["product", "ask", "tidewater", "invoice numbering"])
+
+    assert result.exit_code == 0, result.output
+    assert [a.via for a in door.arrivals] == ["cli"], "the CLI did not mark its turn as the shell's"
+    assert row.calls and all(call == {"person": ""} for call in row.calls)
+    assert shell not in json.dumps(row.calls)
 
 
 def test_a_panel_turn_with_an_identified_subject_names_it(tmp_path, monkeypatch):

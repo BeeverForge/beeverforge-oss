@@ -389,9 +389,11 @@ MUTATIONS = [
     ("a 403 for an unknown person is blamed on the token", SERVICE,
      "        if reason == PERSON_UNKNOWN_REASON:\n", "        if False:\n", NAMES),
 
+    # the service's own body names the person (its `detail` says who), so a sentence that repeats
+    # the body repeats the subject: `read` is the body `_refused` has just read
     ("a 403 for an unknown person says who", SERVICE,
      '            return "did not search: the person asking is not known there (HTTP 403)"\n',
-     '            return f"did not search: {read.decode(errors=\'replace\')}"\n', NAMES),
+     '            return f"did not search: the person asking is not known there ({read.decode(errors=\'replace\')})"\n', NAMES),
 
     ("a row is never handed the person", FOUND,
      '        named = {"person": person} if person and _takes(source.search, "person") else {}\n',
@@ -420,6 +422,10 @@ MUTATIONS = [
     ("the door a speaker came through is forgotten", MODULE,
      '        self._facts_via = str(getattr(speaker, "via", "") or "")\n',
      '        self._facts_via = ""\n', NAMES),
+
+    ("the CLI does not mark its turns as the shell's", "beeverforge/actions/catalog.py",
+     'via=getattr(by, "via", "") or "api",\n                      context=looking',
+     'via="api",\n                      context=looking', NAMES),
 
     ("a registry write adds `names_person: false` to a binding that never said it", REGISTRY_FILE,
      "        _leave_unsaid_what_the_entry_did_not_say(raw, dumped)\n", "        pass\n", NAMES),
