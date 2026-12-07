@@ -446,11 +446,11 @@ def test_the_workflow_settles_a_card_merged_only_where_its_watched_deploy_is_the
     once, under `if deploy_is_last:`, and `settle_ticket` runs from `_settle` and the watch's
     `_the_last_stage` alone, the second settling only Done or a hold."""
     import ast
-    import pathlib
 
     from beeverforge.runtime.temporal import workflow
+    from tests.the_tree_read_once import parsed
 
-    tree = ast.parse(pathlib.Path(workflow.__file__).read_text(encoding="utf-8"))
+    tree = parsed(workflow.__file__)
     parent = {child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)}
 
     def member(node) -> str:
