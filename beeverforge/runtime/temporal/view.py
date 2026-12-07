@@ -360,6 +360,28 @@ def _registered_projects() -> list[str]:
     return [p.name for p in ProjectRegistry().list()]
 
 
+def _the_names_a_scan_files_its_rows_by() -> list[str]:
+    """The registered project names for ONE job-list scan, read once and handed to every row (#975).
+
+    `_row` used to call `parse_job_id(wf.id)` with no names, and that read `registry.yaml` and
+    parsed it again, once per row. MEASURED on `v0.3.4`, a registry of 13 projects (20,601 bytes)
+    parses in 55 ms (`main-a855d23`: 53 ms) and the list takes its 50 rows: 2.7 s of a 3.1 s scan,
+    in the event loop, against `BEEVERFORGE_ENGINE_DEADLINE`'s 3.0 s. A scan over the deadline is
+    cancelled and never remembered (`_scan`), so every reader after it started the same scan
+    again, the API sat at 100% CPU and `/readyz` answered 503 half of the time, with an engine
+    that answered every call in 10 ms.
+
+    DEGRADES, NEVER REFUSES, as `parse_job_id` does: an unreadable registry lists every job, parsed
+    by its last hyphen, and says so ONCE for the scan (it said so for each row, fifty lines for one
+    read) with the reason the ref that contains a hyphen would read wrongly."""
+    try:
+        return _registered_projects()
+    except Exception as exc:  # noqa: BLE001 — a convenience here, not a dependency
+        log.warning("could not read the project registry (%s) — parsing this job list's ids by "
+                    "their last hyphen, which is wrong for a ref that contains one", exc)
+        return []
+
+
 def parse_job_id(wf_id: str, *, known_projects: list[str] | None = None
                  ) -> tuple[str | None, str | None]:
     """`beeverforge-acme-189` → `('acme', '189')`, and 0.7's `openfactory-acme-189` the same
@@ -428,8 +450,10 @@ def temporal_url(wf_id: str, run_id: str, namespace: str) -> str:
     return f"{base}/namespaces/{namespace}/workflows/{wf_id}/{run_id}/history" if base else ""
 
 
-def _row(wf, namespace: str) -> dict:
-    project, issue = parse_job_id(wf.id)
+def _row(wf, namespace: str, known_projects: list[str] | None = None) -> dict:
+    # `known_projects` is the scan's names (#975): `None` only for a caller that builds one row on
+    # its own, which then reads the registry as `parse_job_id` always did.
+    project, issue = parse_job_id(wf.id, known_projects=known_projects)
     return {
         "workflow_id": wf.id,
         "run_id": wf.run_id,
@@ -1232,10 +1256,11 @@ def _watcher_schedule_ids() -> list[str]:
     return ids
 
 
-async def _enriched(client: Client, wf, namespace: str) -> dict | None:
+async def _enriched(client: Client, wf, namespace: str,
+                    known_projects: list[str] | None = None) -> dict | None:
     """One listed workflow as the job list's row, every engine question it needs asked; `None`
     when visibility still lists a workflow that aged out (`gone`), which is not a card."""
-    row = _row(wf, namespace)
+    row = _row(wf, namespace, known_projects)
     row["state"], row["action"], live = await _domain_state(client, wf)
     if row["state"] == "gone":
         return None  # visibility still lists it but the workflow aged out — not a real card
@@ -1285,7 +1310,8 @@ async def _enriched(client: Client, wf, namespace: str) -> dict | None:
 
 
 async def _enriched_in_order(client: Client, batch: list, namespace: str,
-                             room: asyncio.Semaphore) -> list[dict | None]:
+                             room: asyncio.Semaphore,
+                             known_projects: list[str] | None = None) -> list[dict | None]:
     """`batch`'s rows, asked about side by side and handed back IN THE BATCH'S ORDER.
 
     A TaskGroup, so a deadline or a caller that went away cancels every question still asked
@@ -1298,7 +1324,7 @@ async def _enriched_in_order(client: Client, batch: list, namespace: str,
 
     async def one(wf):
         async with room:
-            return await _enriched(client, wf, namespace)
+            return await _enriched(client, wf, namespace, known_projects)
 
     try:
         async with asyncio.TaskGroup() as group:
@@ -1425,9 +1451,11 @@ async def _listed(client: Client, namespace: str, limit: int, query: str | None)
     room = asyncio.Semaphore(k)
     rows: list[dict] = []
     batch: list = []
+    # THE REGISTRY IS READ ONCE FOR THE SCAN, not once per row (#975): see the function.
+    known = _the_names_a_scan_files_its_rows_by()
 
     async def keep(asked: list) -> None:
-        for row in await _enriched_in_order(client, asked, namespace, room):
+        for row in await _enriched_in_order(client, asked, namespace, room, known):
             if row is not None and len(rows) < limit:
                 rows.append(row)
 
