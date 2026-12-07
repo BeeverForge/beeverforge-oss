@@ -33,7 +33,7 @@ MUTATIONS = [
      "    if False:\n"),
 
     ("the cadence is ignored: every round reads", PM,
-     "        if not force and self._inside_cadence(state, now):\n",
+     "        if not force and self._inside_cadence(state, now, every):\n",
      "        if False:\n"),
 
     ("a round that reads is not remembered, so a burst reads every time", PM,
@@ -68,6 +68,20 @@ MUTATIONS = [
     ("a call queued behind a read is not served by it: every caller reads", PM,
      "        if self._started[model.name] > seen:\n",
      "        if False:\n"),
+
+    ("an action forces the floor's read", PM,
+     "force=force and name not in WITHIN_CADENCE,",
+     "force=force,"),
+
+    ("the cadence is not the one looked up for the round", PM,
+     "        every = self.last_cadence = self.cadence_seconds()\n",
+     "        every = self.last_cadence = 0\n"),
+
+    ("the state directory is remembered for the whole process", PM,
+     "        state_dir = Path(self.state_dir() if callable(self.state_dir) else self.state_dir)\n",
+     "        state_dir = getattr(self, '_dir', None) or Path(\n"
+     "            self.state_dir() if callable(self.state_dir) else self.state_dir)\n"
+     "        self._dir = state_dir\n"),
 
     # ── the panel's own shape ───────────────────────────────────────────────────────────────────
     ("the floor is published from something other than its route", APP,

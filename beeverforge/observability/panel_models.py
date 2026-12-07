@@ -13,8 +13,10 @@ rules `observability/publication.py` sets for every published read model:
     they take the setting the board's row declares (`Watchable.poll_seconds`) — the one number the
     deployment already says how often its surfaces may look again.
   · ONCE AFTER A CORE ACTION THAT CHANGES IT. `changed()` reads at once, inside the cadence, and
-    publishes the models whose content changed — the others publish nothing. Callers that ask while
-    a read is already queued share the read that follows them; they do not each pay for one.
+    publishes the models whose content changed — the others publish nothing. The floor is the
+    exception (`WITHIN_CADENCE`): its box read is the dear one, so it waits for its cadence.
+    Callers that ask while a read is already queued share the read that follows them; they do not
+    each pay for one.
   · "COULD NOT BE READ" IS THE MARKER, never an empty body: a reader answers `None`, the
     publication says `unreadable`, and what was published before still stands. `[]` and `{}` are
     bodies, read and empty.
@@ -66,6 +68,11 @@ ROW = "read"
 UNWATCHED_SECONDS = 60
 
 
+#: The models a core action does not force a read of: they are read on the cadence alone. The
+#: floor's read goes to every box of every project.
+WITHIN_CADENCE = frozenset({FLOOR})
+
+
 @dataclass(frozen=True)
 class PanelModel:
     """One published model: its name and how it is read.
@@ -103,15 +110,22 @@ class PanelPublisher:
     old one. State is one file per model in `state_dir` (`PublishedState`)."""
 
     def __init__(self, models: Sequence[PanelModel], *, sink: Callable[[], object],
-                 state_dir: Path, clock: Callable[[], datetime],
+                 state_dir: Path | Callable[[], Path], clock: Callable[[], datetime],
                  cadence_seconds: Callable[[], int]) -> None:
         self.models = {m.name: m for m in models}
         self.sink = sink
-        self.state_dir = Path(state_dir)
+        #: a path, or how to find it: asked once per round, never remembered for the process
+        self.state_dir = state_dir
         self.clock = clock
         self.cadence_seconds = cadence_seconds
         #: reads STARTED, per model — what lets a call that queued behind one know it was served
         self._started = {name: 0 for name in self.models}
+        #: the publications scheduled after an action and not yet done: the publisher's own, so
+        #: nothing at module level grows with the actions a process performs
+        self.tasks: set[asyncio.Task] = set()
+        #: the cadence the last call looked up, so a caller that waits for the next round does not
+        #: look it up a second time
+        self.last_cadence = UNWATCHED_SECONDS
         self._locks: dict[tuple[str, int], asyncio.Lock] = {}
 
     async def round(self, *, only: str | None = None) -> dict[str, str]:
@@ -119,13 +133,17 @@ class PanelPublisher:
         return await self._each(only, force=False)
 
     async def changed(self, *, only: str | None = None) -> dict[str, str]:
-        """Each model, read now whatever the cadence, and published if it changed: what a core
-        action calls once it has changed the deployment."""
+        """Each model but the floor, read now whatever the cadence, and published if it changed:
+        what a core action calls once it has changed the deployment. THE FLOOR STAYS INSIDE ITS
+        CADENCE (`WITHIN_CADENCE`): its box read is the dear one, and an action does not pay it."""
         return await self._each(only, force=True)
 
     async def _each(self, only: str | None, *, force: bool) -> dict[str, str]:
         names = [only] if only else list(self.models)
         sink = self.sink()
+        # ONCE PER CALL, for every model: saying it reads the registry, so it is not asked per model
+        every = self.last_cadence = self.cadence_seconds()
+        state_dir = Path(self.state_dir() if callable(self.state_dir) else self.state_dir)
         said: dict[str, str] = {}
         # WHEN IT WAS ASKED, for every model at once: a read that starts after this point is one
         # this call can share, whichever model this call reaches it by
@@ -138,21 +156,23 @@ class PanelPublisher:
                 said[name] = "the sink does not take it"
                 continue
             async with self._lock(name):
-                said[name] = await self._one(self.models[name], sink, force=force,
-                                             seen=asked[name])
+                said[name] = await self._one(
+                    self.models[name], sink, force=force and name not in WITHIN_CADENCE,
+                    seen=asked[name], every=every, state_dir=state_dir)
         return said
 
     def _lock(self, name: str) -> asyncio.Lock:
         loop = id(asyncio.get_running_loop())
         return self._locks.setdefault((name, loop), asyncio.Lock())
 
-    async def _one(self, model: PanelModel, sink: object, *, force: bool, seen: int) -> str:
-        state = PublishedState(self.state_dir / f"{model.name}.json")
+    async def _one(self, model: PanelModel, sink: object, *, force: bool, seen: int, every: int,
+                   state_dir: Path) -> str:
+        state = PublishedState(state_dir / f"{model.name}.json")
         now = self.clock()
         now = now if now.tzinfo else now.replace(tzinfo=UTC)
         if self._started[model.name] > seen:
             return "read since it was asked for"
-        if not force and self._inside_cadence(state, now):
+        if not force and self._inside_cadence(state, now, every):
             return "read inside this cadence already"
 
         self._started[model.name] += 1
@@ -178,8 +198,8 @@ class PanelPublisher:
                 else "still could not be read"
         return "published" if something else "nothing changed"
 
-    def _inside_cadence(self, state: PublishedState, now: datetime) -> bool:
-        every = self.cadence_seconds()
+    @staticmethod
+    def _inside_cadence(state: PublishedState, now: datetime, every: int) -> bool:
         if every <= 0:
             return False
         try:

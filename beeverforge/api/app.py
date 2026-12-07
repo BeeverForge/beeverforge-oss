@@ -3758,7 +3758,7 @@ def the_panel_publisher() -> PanelPublisher:
 
         _panel_publisher = pm.PanelPublisher(
             panel_models_to_publish(), sink=deployment_metrics_sink,
-            state_dir=_panel_state_dir(), clock=lambda: datetime.now(UTC),
+            state_dir=_panel_state_dir, clock=lambda: datetime.now(UTC),
             cadence_seconds=_the_boards_cadence)
     return _panel_publisher
 
@@ -3775,7 +3775,7 @@ async def _publish_the_panel_models() -> None:
         try:
             publisher = the_panel_publisher()
             await publisher.round()
-            every = max(1, publisher.cadence_seconds())
+            every = max(1, publisher.last_cadence)  # the one the round looked up
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # said, and tried again next round
@@ -3787,9 +3787,11 @@ async def _publish_the_panel_models() -> None:
 def _publish_after(name: str) -> None:
     """A core action ran and succeeded: publish what it changed, once (`PanelPublisher.changed`).
     Scheduled on the running loop and never awaited here, so the action's answer does not wait."""
+    publisher = the_panel_publisher()
+
     async def go() -> None:
         try:
-            await the_panel_publisher().changed()
+            await publisher.changed()
         except Exception as exc:  # telemetry never fails the work it describes
             log.warning("panel: publishing after %s failed (%s)", name, str(exc)[:160])
 
@@ -3804,11 +3806,8 @@ def _publish_after(name: str) -> None:
         return
 
     task = loop.create_task(go())
-    _publishing_after.add(task)
-    task.add_done_callback(_publishing_after.discard)
-
-
-_publishing_after: set[asyncio.Task] = set()
+    publisher.tasks.add(task)  # held until done, or the loop may drop a task nothing references
+    task.add_done_callback(publisher.tasks.discard)
 
 
 class TemporalActResult(BaseModel):

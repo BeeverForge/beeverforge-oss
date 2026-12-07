@@ -384,28 +384,32 @@ def test_a_list_body_is_kept_by_the_sqlite_store_as_the_list_it_was(tmp_path):
 
 
 def test_an_action_on_another_thread_publishes_on_the_loop_the_panel_serves_on(monkeypatch):
+    """The publication runs ON the serving loop; the test waits on an event that publication sets,
+    never on the clock."""
     import threading
 
     from beeverforge.api import app as panel
 
-    called = threading.Event()
-
-    class Fake:
-        async def changed(self):
-            called.set()
-
-    monkeypatch.setattr(panel, "the_panel_publisher", lambda: Fake())
+    ran_on: list[asyncio.AbstractEventLoop] = []
 
     async def serving():
-        monkeypatch.setattr(panel, "_panel_loop", asyncio.get_running_loop())
+        loop = asyncio.get_running_loop()
+        done = asyncio.Event()
+
+        class Fake:
+            tasks: set = set()
+
+            async def changed(self):
+                ran_on.append(asyncio.get_running_loop())
+                done.set()
+
+        monkeypatch.setattr(panel, "the_panel_publisher", lambda: Fake())
+        monkeypatch.setattr(panel, "_panel_loop", loop)
         threading.Thread(target=panel._publish_after, args=("x",)).start()
-        for _ in range(200):
-            if called.is_set():
-                return
-            await asyncio.sleep(0.01)
+        await done.wait()
+        assert ran_on == [loop]
 
     run(serving())
-    assert called.is_set()
 
 
 def test_an_action_with_no_panel_serving_publishes_nothing(monkeypatch):
@@ -413,3 +417,86 @@ def test_an_action_with_no_panel_serving_publishes_nothing(monkeypatch):
 
     monkeypatch.setattr(panel, "_panel_loop", None)
     panel._publish_after("x")  # no loop, no panel: no error, nothing scheduled
+
+
+# ── the repair pass: the bound, the real routes, the floor inside its cadence, one cadence read ──
+
+def test_the_tasks_publishing_after_an_action_are_held_by_the_publisher_not_the_module():
+    """A module-level set of tasks is a cache nothing bounds (`test_no_unbounded_growth`): they are
+    the publisher's own, and each leaves the set when it is done."""
+    from beeverforge.api import app as panel
+
+    assert not hasattr(panel, "_publishing_after")
+
+
+def test_an_action_does_not_force_the_floor_read_but_the_others_are_read_now(tmp_path):
+    publisher, world, sink, clock = build(tmp_path)
+    run(publisher.round())
+    for m in MODELS:
+        world.bodies[m] = CHANGED[m]
+    run(publisher.changed())
+    assert world.reads[FLOOR] == 1 and len(sink.of(FLOOR)) == 1  # still inside its cadence
+    assert all(world.reads[m] == 2 and len(sink.of(m)) == 2 for m in (JOBS, ATTENTION, DECISIONS))
+    clock.tick(CADENCE + 1)  # the floor is read once its cadence has run out
+    run(publisher.round())
+    assert world.reads[FLOOR] == 2 and len(sink.of(FLOOR)) == 2
+
+
+def test_the_cadence_is_looked_up_once_per_round_and_the_state_dir_every_round(tmp_path):
+    looked: list[int] = []
+    dirs: list[int] = []
+    world, clock, sink = World(), Clock(), Sink()
+
+    def cadence() -> int:
+        looked.append(1)
+        return CADENCE
+
+    def state_dir():
+        dirs.append(1)
+        return tmp_path
+
+    publisher = PanelPublisher([world.model(m) for m in MODELS], sink=lambda: sink,
+                               state_dir=state_dir, clock=clock, cadence_seconds=cadence)
+    run(publisher.round())
+    assert len(looked) == 1 and len(dirs) == 1
+    clock.tick(CADENCE + 1)
+    run(publisher.round())
+    assert len(looked) == 2 and len(dirs) == 2
+    run(publisher.changed())
+    assert len(looked) == 3 and len(dirs) == 3
+
+
+def test_the_floor_and_the_jobs_are_published_as_their_real_routes_answer(tmp_path, monkeypatch):
+    """No route is replaced: a seeded registry and journal, the four models read through the real
+    functions, and what the sink is given equals what each route answers."""
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    from beeverforge.api import app as panel
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.paths import events_file
+    from beeverforge.registry import ProjectRegistry
+
+    registry = ProjectRegistry()
+    project = Project(name="acme", repo_path=str(tmp_path), language="en",
+                      tracker=ProviderRef(kind="local", repo="acme", options={}))
+    registry.add(project)
+    journal = events_file(registry.get("acme"), "7")
+    journal.parent.mkdir(parents=True, exist_ok=True)
+    journal.write_text(
+        '{"ts": "2026-12-01T09:00:00+00:00", "kind": "state", "message": "running"}\n',
+        encoding="utf-8")
+
+    sink = Sink()
+    publisher = PanelPublisher(panel.panel_models_to_publish(), sink=lambda: sink,
+                               state_dir=tmp_path / "state", clock=Clock(),
+                               cadence_seconds=lambda: CADENCE)
+    run(publisher.round(only=JOBS))
+    run(publisher.round(only=FLOOR))
+
+    jobs = panel.list_jobs()
+    assert jobs and jobs[0]["issue"] == "7"
+    assert [r.body for p in sink.of(JOBS) for r in p.rows] == [jobs]
+    floor = run(panel.floor_state(""))
+    published = [r.body for p in sink.of(FLOOR) for r in p.rows]
+    assert published and set(published[0]) <= set(floor) | {"as_of"}
+    assert published[0].get("scope") == floor.get("scope")
