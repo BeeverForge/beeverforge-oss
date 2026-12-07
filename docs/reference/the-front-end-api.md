@@ -211,8 +211,10 @@ and a name does not say what a column is for: every project may call its stages 
 `column_keys`, one stage per column in the same order (`backlog`, `todo`, `in_progress`,
 `in_review`, `needs_review`, `needs_action`, `done`, or `""` for a column mapped to no stage). A
 person may open a card in, or move one to, a column keyed `backlog` or `todo`
-(`card_create`, `card_move`); every other column is refused. `pickup_column` is the column work is
-picked up from, which may be none of `columns` on a project that is not set up, and
+(`card_create`, `card_move`); every other column is refused, with one exception: `card_move` into
+`done` delivers a card whose pull request merged and whose watched deploy, its last stage, failed or
+was never seen to finish (the answer carries `event: "delivered"`). `pickup_column` is the column
+work is picked up from, which may be none of `columns` on a project that is not set up, and
 `backlog_column` is `null` on a board that has no backlog.
 
 **Who asked for each card.** Each card of `GET /api/v1/board/{project}`, the cards in Done that
