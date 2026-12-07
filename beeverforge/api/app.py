@@ -54,6 +54,7 @@ from beeverforge.floor.reading import INTAKE_TTL_S as _INTAKE_TTL_S
 from beeverforge.identity import oidc as _sso
 from beeverforge.identity.base import REGISTER_PATH as _REGISTER_PATH
 from beeverforge.observability import health
+from beeverforge.observability.panel_models import PanelPublisher
 from beeverforge.paths import events_file, project_log_dir
 from beeverforge.registry import ProjectRegistry
 from beeverforge.runtime.temporal.vocabulary import EngineUnreachable
@@ -100,6 +101,8 @@ PANEL_ROLE = "panel"
 async def _the_panel_publishes(_app: FastAPI):
     """While this process serves, the floor, jobs, attention and decisions are published through
     the deployment's sink on the board's cadence (#641) — see `_publish_the_panel_models`."""
+    global _panel_loop
+    _panel_loop = asyncio.get_running_loop()
     task = asyncio.create_task(_publish_the_panel_models())
     # TOLD WHILE THIS PROCESS SERVES, not when the module is imported: a process that only imports
     # the app (a test, a script) publishes nothing to a sink it never chose
@@ -108,6 +111,7 @@ async def _the_panel_publishes(_app: FastAPI):
         yield
     finally:
         actions.stop_telling(_publish_after)
+        _panel_loop = None
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
@@ -3737,10 +3741,13 @@ def _the_boards_cadence() -> int:
     return pm.cadence(boards)
 
 
-_panel_publisher = None
+_panel_publisher: PanelPublisher | None = None
+#: The loop the panel serves on, set while it serves: an action performed on another thread
+#: schedules its publication here instead of waiting for the next cadence.
+_panel_loop: asyncio.AbstractEventLoop | None = None
 
 
-def the_panel_publisher():
+def the_panel_publisher() -> PanelPublisher:
     """This process's publisher of the panel's models, built once."""
     global _panel_publisher
     if _panel_publisher is None:
@@ -3780,16 +3787,21 @@ async def _publish_the_panel_models() -> None:
 def _publish_after(name: str) -> None:
     """A core action ran and succeeded: publish what it changed, once (`PanelPublisher.changed`).
     Scheduled on the running loop and never awaited here, so the action's answer does not wait."""
-    try:
-        loop = asyncio.get_running_loop()
-    except RuntimeError:
-        return  # no loop, no panel: the cadence reads it next round
-
     async def go() -> None:
         try:
             await the_panel_publisher().changed()
         except Exception as exc:  # telemetry never fails the work it describes
             log.warning("panel: publishing after %s failed (%s)", name, str(exc)[:160])
+
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        # ANOTHER THREAD'S ACTION: hand it to the loop the panel serves on, when there is one
+        served = _panel_loop
+        if served is None or served.is_closed():
+            return  # no panel serving: the cadence reads it next round
+        asyncio.run_coroutine_threadsafe(go(), served)
+        return
 
     task = loop.create_task(go())
     _publishing_after.add(task)

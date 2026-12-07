@@ -371,3 +371,45 @@ def test_the_panel_is_told_of_actions_only_while_it_serves(monkeypatch):
         assert actions._listeners == []
 
     run(serving())
+
+
+def test_a_list_body_is_kept_by_the_sqlite_store_as_the_list_it_was(tmp_path):
+    from beeverforge.observability.sqlite_metrics import SqliteMetricsSink
+
+    store = SqliteMetricsSink(tmp_path / "metrics.db")
+    publisher, world, _sink, clock = build(tmp_path / "state", sink=store)
+    run(publisher.round(only=JOBS))
+    rows = store.publications("*", JOBS)
+    assert [r["body"] for r in rows if r["key"] == "read"] == [BODIES[JOBS]]
+
+
+def test_an_action_on_another_thread_publishes_on_the_loop_the_panel_serves_on(monkeypatch):
+    import threading
+
+    from beeverforge.api import app as panel
+
+    called = threading.Event()
+
+    class Fake:
+        async def changed(self):
+            called.set()
+
+    monkeypatch.setattr(panel, "the_panel_publisher", lambda: Fake())
+
+    async def serving():
+        monkeypatch.setattr(panel, "_panel_loop", asyncio.get_running_loop())
+        threading.Thread(target=panel._publish_after, args=("x",)).start()
+        for _ in range(200):
+            if called.is_set():
+                return
+            await asyncio.sleep(0.01)
+
+    run(serving())
+    assert called.is_set()
+
+
+def test_an_action_with_no_panel_serving_publishes_nothing(monkeypatch):
+    from beeverforge.api import app as panel
+
+    monkeypatch.setattr(panel, "_panel_loop", None)
+    panel._publish_after("x")  # no loop, no panel: no error, nothing scheduled
