@@ -21,11 +21,10 @@ A card that waits on a card held that way stays in the column with it, because s
 would have gone before the card it waits on.
 
 WHAT THIS IS NOT: a wait for the other card to FINISH. Only cards waiting in the same column are
-ordered and held; once the card waited on has left the column, nothing here keeps the other back.
-Where it left because its job started, a floor of one slot, the default, starts nothing else until
-that job resolves (ADR-0010: the queue advances only on a clean merge, and a parked job holds the
-floor). On a floor of several slots nothing does, with this setting or without it: both cards can
-run at once, as they can in board order.
+ordered and held here. A card whose prerequisite has left the column because its job started, or
+that waits on a card running or parked as a job, is held by the scan before this runs
+(`activities._not_while_a_prerequisite_is_open`, #874), on a floor of one slot or of several, with
+this setting or without it.
 
 Pure functions over what one column read already returned: nothing here reads a board.
 """

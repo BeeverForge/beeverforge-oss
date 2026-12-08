@@ -4332,10 +4332,15 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     running jobs are the engine's list the project's lane reads. That list is asked only when an
     admitted card waits on a card that is not in the column. A card in a cycle of waits is not
     held by its own cycle, so the cycle cannot hold its cards for ever."""
-    from beeverforge.contracts.refs import canonical_ref
+    from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
+
+    project = ProjectRegistry().get(project_name)
 
     def key(ref: object) -> str:
-        return canonical_ref(ref).upper()
+        """ONE SPELLING PER CARD: qualified the same way on both sides, so `acme/api#1` and `1`
+        are the same card on the default repository, as they are everywhere else."""
+        repo, bare = _ref_repo(project, ref)
+        return (bare if _is_default_repo(project, repo) else f"{repo}#{bare}").upper()
 
     def waits_of(ref: str) -> list[str]:
         return [key(d) for d in (getattr(read.get(ref), "depends_on", None) or [])]
@@ -4346,20 +4351,17 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     outside = {d for ref in admitted for d in waits_of(ref)} - set(in_column)
     running: set[str] = set()
     if outside:
-        from temporalio.service import RPCError
-
         from beeverforge.runtime.temporal.view import parse_job_id
 
         names = [p.name for p in ProjectRegistry().list()]
-        try:
-            async for wf in engine_client().list_workflows(
-                    'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'):
-                name, ref = parse_job_id(wf.id, known_projects=names)
-                if name == project_name and ref:
-                    running.add(key(ref))
-        except (RPCError, OSError, RuntimeError) as exc:
-            # the running jobs are unknown; the column still holds
-            activity.logger.info("the running jobs could not be listed for the waits (%s)", exc)
+        # FAILS CLOSED: when the running jobs cannot be listed, whatever error the engine raises
+        # reaches the activity, which retries. Answering from the column alone would start a card
+        # beside a prerequisite that is running (the project's lane reads the same list, unguarded)
+        async for wf in engine_client().list_workflows(
+                'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'):
+            name, ref = parse_job_id(wf.id, known_projects=names)
+            if name == project_name and ref:
+                running.add(key(ref))
     graph = {key(ref): waits_of(ref) for ref in open_refs}
 
     def waits_back(start: str, target: str) -> bool:

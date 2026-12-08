@@ -159,7 +159,11 @@ def test_a_card_that_waits_on_nothing_is_never_held(monkeypatch, tmp_path, slots
     assert _scan() == ["1", "2"][:slots]
 
 
-def test_running_jobs_that_cannot_be_listed_do_not_fail_the_scan(monkeypatch, tmp_path):
+@pytest.mark.parametrize("error", [OSError("engine unreachable"), RuntimeError("closed"),
+                                    TimeoutError("slow"), ValueError("odd answer")])
+def test_running_jobs_that_cannot_be_listed_fail_the_scan_closed(monkeypatch, tmp_path, error):
+    """The running jobs are unknown, so a card waiting on a card outside the column must not be
+    admitted: the error reaches the activity (which retries), whatever its type."""
     _world(monkeypatch, tmp_path, cards=[("1", []), ("2", ["1"]), ("3", ["9"])])
     _floor(monkeypatch, 3)
 
@@ -168,8 +172,38 @@ def test_running_jobs_that_cannot_be_listed_do_not_fail_the_scan(monkeypatch, tm
             return self
 
         def __aiter__(self):
-            raise OSError("engine unreachable")
+            raise error
 
     monkeypatch.setattr(acts, "engine_client", lambda: _Down())
 
-    assert _scan() == ["1", "3"]
+    with pytest.raises(type(error)):
+        _scan()
+
+
+def test_a_parked_prerequisite_holds_its_dependent(monkeypatch, tmp_path):
+    """A parked job is a workflow still running; its card may even be dragged back to TO-DO or
+    left in a column the scan does not read. Its dependent waits."""
+    _world(monkeypatch, tmp_path, cards=[("2", ["1"]), ("3", [])], running=["1"])
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["3"]
+
+
+@pytest.mark.parametrize("wait", ["acme/api#1", "#acme/api#1", "1"])
+def test_a_dependency_is_the_same_card_however_qualified(monkeypatch, tmp_path, wait):
+    """`acme/api#1` and `1` are one card on the default repository, in the column or running."""
+    _world(monkeypatch, tmp_path, cards=[("1", []), ("2", [wait])])
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["1"]
+
+    _world(monkeypatch, tmp_path, cards=[("2", [wait])], running=["1"])
+
+    assert _scan() == []
+
+
+def test_a_qualified_card_in_the_column_is_matched_by_its_bare_spelling(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[("acme/api#1", []), ("2", ["1"])])
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["acme/api#1"]

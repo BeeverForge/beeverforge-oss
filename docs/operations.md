@@ -425,8 +425,10 @@ No acceptance criteria → the SPEC_VALIDATION gate bounces it to refinement.
 - **`depends_on`** holds a card at pickup. A card is not started while a card it names (same
   board, canonical ref) is still open: waiting in the TO-DO column (including one its repository's
   box gate holds this scan), or running as a job of the project (in progress or parked). It stays
-  in the column and is picked up on a later scan, once those cards are closed; a dependency that
-  is closed, or not on this board, holds nothing. The check reads no card of its own: it uses the
+  in the column and is picked up on a later scan, once those cards are no longer in the TO-DO column
+  and have no running or parked job; a dependency that is closed, or not on this board, holds
+  nothing. If the running jobs cannot be listed, the scan fails and is retried rather than starting
+  the card. The check reads no card of its own: it uses the
   column read and the floor's running jobs, and the worker's log names the held card and what it
   waits on (`BEEVERFORGE_PICKUP_WAITS`). A split's parts, whose predecessors the split writes into
   `depends_on`, start one at a time. A cycle of waits holds nobody. You can still stack the work
