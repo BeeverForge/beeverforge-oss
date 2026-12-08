@@ -119,6 +119,7 @@ def shared(monkeypatch):
                                   tracker=ProviderRef(kind="github", repo="acme/app")))
     repo = SharedRepository()
     monkeypatch.setattr(act, "_forge_for", repo.forge)
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "deploy-a")  # restored after the test
     return repo
 
 
@@ -126,10 +127,25 @@ def _seen(name: str) -> None:
     CALLS[activity.info().workflow_id].append(name)
 
 
+#: THE WORKER'S OWN ENVIRONMENT, per job: both deployments' workers run in this one process, so a
+#: job's worker is named by its workflow id's prefix (`a-…` is deploy-a's, `b-…` deploy-b's, any
+#: other deploy-a's). The claim reads `BEEVERFORGE_DEPLOYMENT` where it runs — the worker.
+WORKERS = {"a-": "deploy-a", "b-": "deploy-b"}
+
+
+def _worker_of(workflow_id: str) -> str:
+    return next((d for p, d in WORKERS.items() if workflow_id.startswith(p)), "deploy-a")
+
+
 @activity.defn(name="claim_card")
 async def claim_card(inp: ClaimInput) -> str:
-    """The REAL claim, with the job that asked recorded first."""
+    """The REAL claim, run as the worker of the job that asked, with that job recorded first. The
+    environment is set and the activity entered with no await between, so two jobs' claims on this
+    one event loop each read their own worker's name."""
+    import os
+
     _seen("claim_card")
+    os.environ["BEEVERFORGE_DEPLOYMENT"] = _worker_of(activity.info().workflow_id)
     return await act.claim_card(inp)
 
 
@@ -199,9 +215,9 @@ async def env():
         await e.shutdown()
 
 
-async def _job(env, wf_id: str, deployment: str):
+async def _job(env, wf_id: str, shared_board: bool = True, params: JobParams | None = None):
     return await env.client.start_workflow(
-        JobWorkflow.run, JobParams(project="p", issue="10", claim_as=deployment),
+        JobWorkflow.run, params or JobParams(project="p", issue="10", shared_board=shared_board),
         id=wf_id, task_queue=TQ)
 
 
@@ -210,8 +226,8 @@ async def test_two_deployments_started_on_one_card_run_it_once(env, shared, capl
     `claimed_elsewhere`, having moved, said and written nothing — and frees its slot by ending."""
     caplog.set_level(logging.INFO)
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
-        a, b = await asyncio.gather(_job(env, "a-beeverforge-p-10", "deploy-a"),
-                                    _job(env, "b-beeverforge-p-10", "deploy-b"))
+        a, b = await asyncio.gather(_job(env, "a-beeverforge-p-10"),
+                                    _job(env, "b-beeverforge-p-10"))
         ends = {h.id: await h.result() for h in (a, b)}
 
     assert sorted(r.state.value for r in ends.values()) == ["claimed_elsewhere", "done"], ends
@@ -236,8 +252,8 @@ async def test_two_deployments_started_on_one_card_run_it_once(env, shared, capl
 async def test_a_job_whose_deployment_already_holds_the_claim_works_the_card(env, shared):
     """Its own claim, from a run before (a resume, a card started again): `Claimed`, not held."""
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
-        first = await (await _job(env, "beeverforge-p-10", "deploy-a")).result()
-        again = await (await _job(env, "beeverforge-p-10", "deploy-a")).result()
+        first = await (await _job(env, "beeverforge-p-10")).result()
+        again = await (await _job(env, "beeverforge-p-10")).result()
 
     assert first.state == again.state == JobState.DONE
     assert CALLS["beeverforge-p-10"].count("run_job") == 2
@@ -256,7 +272,7 @@ async def test_a_claim_that_cannot_be_decided_ends_the_job_without_working_the_c
 
     shared.gh = refusing  # type: ignore[method-assign]
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
-        handle = await _job(env, "beeverforge-p-10", "deploy-a")
+        handle = await _job(env, "beeverforge-p-10")
         with pytest.raises(Exception):  # noqa: B017 — the workflow fails; its cause is below
             await handle.result()
 
@@ -265,17 +281,83 @@ async def test_a_claim_that_cannot_be_decided_ends_the_job_without_working_the_c
 
 
 async def test_a_job_of_a_board_nobody_shares_claims_nothing(env, shared):
-    """`shared_board` off: the job's input names no deployment, and the job makes no claim call —
+    """`shared_board` off: the job's input says so, and the job makes no claim call —
     the forge sees exactly the calls it saw before the setting existed, which is none here."""
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
-        done = await (await _job(env, "beeverforge-p-10", "")).result()
+        done = await (await _job(env, "beeverforge-p-10", shared_board=False)).result()
 
     assert done.state == JobState.DONE
     assert "claim_card" not in CALLS["beeverforge-p-10"]
     assert shared.calls == []
 
 
-# ── what starts a job stamps the deployment it claims as ────────────────────────────────────────
+async def test_a_claim_github_did_not_answer_is_asked_again_and_the_card_worked(env, shared):
+    """A 5xx on the ref create, with nothing made, is GitHub not answering: the engine asks the
+    claim again, and the job works the card once it is claimed — never failed on the first try."""
+    real = shared.gh
+    refused: list[str] = []
+
+    def once_unanswered(args, timeout=120, *, stdin=None):
+        if any(a.endswith("/git/refs") for a in args) and not refused:
+            refused.append("502")
+            return _cp("", 1, "gh: HTTP 502: Bad Gateway\n")
+        return real(args, timeout, stdin=stdin)
+
+    shared.gh = once_unanswered  # type: ignore[method-assign]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
+        done = await (await _job(env, "beeverforge-p-10")).result()
+
+    assert done.state == JobState.DONE
+    assert CALLS["beeverforge-p-10"].count("claim_card") == 2
+    assert CALLS["beeverforge-p-10"].count("run_job") == 1
+    assert list(shared.refs) == ["refs/beeverforge/claims/10"]
+
+
+async def test_the_deployment_is_decided_by_the_worker_not_by_whoever_started_the_job(
+        env, shared, monkeypatch):
+    """The panel that starts a card may run with another environment than the worker that runs
+    it. The job claims as the WORKER: a card that worker already holds (its scan's job, a run
+    before) is worked, not lost to a name only the panel used — which no release frees."""
+    from beeverforge import factory
+    from beeverforge.actions import catalog
+    from beeverforge.actions.base import Actor
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import view as tv
+
+    # THE WORKER, deploy-a, already holds the card
+    shared.forge(None).claim("10", Holder(deployment="deploy-a", run="r0"))
+
+    # THE PANEL, in its own environment, starts the card by name
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "the-panels-own-name")
+    started: list[JobParams] = []
+
+    async def connected():
+        return object(), None
+
+    async def start_job(client, params):
+        started.append(params)
+        return "beeverforge-p-10"
+
+    monkeypatch.setattr(catalog, "_connected", connected)
+    monkeypatch.setattr(tv, "start_job", start_job)
+    monkeypatch.setattr(factory, "resolve_box_image", lambda project, sandbox: "img")
+    outcome = await catalog._start_durable(
+        ProjectRegistry().get("p"), "10", by=Actor(id="rob", display="Rob", via="panel"),
+        sandbox="container", promote=False)
+    assert outcome.ok, outcome.message
+    assert "the-panels-own-name" not in started[0].model_dump_json(), "no name crosses processes"
+
+    # THE WORKER RUNS WHAT THE PANEL STARTED
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
+        done = await (await _job(env, "beeverforge-p-10", params=started[0])).result()
+
+    assert done.state == JobState.DONE, done.note
+    assert CALLS["beeverforge-p-10"][0] == "claim_card"
+    assert CALLS["beeverforge-p-10"].count("run_job") == 1
+    assert len(shared.refs) == 1
+
+
+# ── what starts a job stamps whether it claims ────────────────────────────────────────
 
 class _Starter:
     def __init__(self) -> None:
@@ -286,7 +368,7 @@ class _Starter:
 
 
 @pytest.mark.parametrize("on", [True, False])
-def test_the_poller_stamps_the_deployment_only_for_a_shared_board(monkeypatch, on):
+def test_the_poller_stamps_whether_the_board_is_shared(monkeypatch, on):
     from beeverforge.contracts.project import Project, ProviderRef
     from beeverforge.registry import ProjectRegistry
     from beeverforge.runtime.temporal.io import StartJobsInput
@@ -301,7 +383,8 @@ def test_the_poller_stamps_the_deployment_only_for_a_shared_board(monkeypatch, o
 
     asyncio.run(act.start_jobs(StartJobsInput(project="p", issues=["10"], sandbox="worktree")))
 
-    assert [p.claim_as for p in engine.params] == (["eu-west"] if on else [""])
+    assert [p.shared_board for p in engine.params] == [on]
+    assert "eu-west" not in engine.params[0].model_dump_json(), "the worker names itself"
 
 
 # ── the scan leaves a card another deployment claimed in the column ─────────────────────────────
@@ -419,8 +502,8 @@ def test_the_claim_activity_is_registered_on_the_worker():
 
 
 @pytest.mark.parametrize("on", [True, False])
-def test_a_card_started_by_name_claims_as_this_deployment(monkeypatch, on):
-    """The panel's and the CLI's `start` is a door too: its job claims like the poller's."""
+def test_a_card_started_by_name_claims_like_the_pollers(monkeypatch, on):
+    """The panel's and the CLI's durable `start` is a door too: its job claims like the poller's."""
     from beeverforge import factory
     from beeverforge.actions import catalog
     from beeverforge.actions.base import Actor
@@ -449,4 +532,61 @@ def test_a_card_started_by_name_claims_as_this_deployment(monkeypatch, on):
         sandbox="container", promote=False))
 
     assert outcome.ok, outcome.message
-    assert [p.claim_as for p in started] == (["eu-west"] if on else [""])
+    assert [p.shared_board for p in started] == [on]
+    assert "eu-west" not in started[0].model_dump_json(), "the worker names itself, not the panel"
+
+
+# ── a job that does not run on the engine is refused on a shared board ──────────────────────────
+#
+# THE CLAIM IS THE DURABLE JOB'S FIRST STEP. A card started without the engine — the panel's
+# `start` with `durable` off, `beeverforge run`, `beeverforge poll` — would be worked by a process
+# that claims nothing, so a shared board refuses it in one sentence naming `shared_board` and the
+# remedy, before anything is spawned or worked.
+
+def _a_shared_project(on: bool) -> None:
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+
+    ProjectRegistry().add(Project(name="p", repo_path="/tmp/p", shared_board=on,
+                                  tracker=ProviderRef(kind="github", repo="acme/app")))
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_card_started_without_the_engine_is_refused_on_a_shared_board(monkeypatch, tmp_path, on):
+    import subprocess as sp
+
+    from beeverforge import factory, paths
+    from beeverforge.actions import catalog
+    from beeverforge.actions.base import Actor
+
+    _a_shared_project(on)
+    spawned: list[list[str]] = []
+    monkeypatch.setattr(factory, "resolve_box_image", lambda project, sandbox: "img")
+    monkeypatch.setattr(paths, "project_log_dir", lambda project: tmp_path)
+    monkeypatch.setattr(sp, "Popen", lambda argv, **kw: spawned.append(argv))
+
+    outcome = asyncio.run(catalog._start(project="p", issue="10", sandbox="worktree",
+                                         by=Actor(id="rob", display="Rob", via="panel")))
+
+    if on:
+        assert not outcome.ok and spawned == []
+        assert "shared_board" in outcome.message and "durabl" in outcome.message
+    else:
+        assert outcome.ok and len(spawned) == 1
+
+
+@pytest.mark.parametrize("verb", [["run", "p", "10"], ["poll", "p"]])
+def test_the_attended_verbs_refuse_a_shared_board(monkeypatch, verb):
+    from typer.testing import CliRunner
+
+    from beeverforge import cli
+
+    _a_shared_project(True)
+    monkeypatch.setattr(cli, "_drive_one", lambda *a, **kw: pytest.fail("a card was worked"))
+    monkeypatch.setattr("beeverforge.adapters.board.build_board",
+                        lambda *a, **kw: pytest.fail("the board was read"))
+
+    out = CliRunner().invoke(cli.app, verb)
+
+    assert out.exit_code == 1, out.output
+    assert "shared_board" in out.output and "durabl" in out.output

@@ -60,6 +60,8 @@ class GitHubRepos:
         self.tags: dict[str, str] = {}  # tag object sha → message
         self.calls: list[list[str]] = []
         self.refuse_refs = ""  # stderr GitHub answers every ref create with, when set
+        self.refuse_head = ""  # stderr GitHub answers the head read with, when set
+        self.answer_after_create = ""  # stderr a ref create that WENT THROUGH answers with
         self.lock = threading.Lock()
 
     def gh(self, args: list[str], timeout: int = 120, *, stdin: str | None = None):
@@ -71,6 +73,8 @@ class GitHubRepos:
         post = "--method" in args and args[args.index("--method") + 1] == "POST"
         with self.lock:
             if path == "repos/acme/app/commits/HEAD":
+                if self.refuse_head:
+                    return _cp(returncode=1, stderr=self.refuse_head)
                 return _cp("c0ffee\n")
             if post and path == "repos/acme/app/git/tags":
                 sha = f"tag{len(self.tags) + 1}"
@@ -86,6 +90,8 @@ class GitHubRepos:
                                            "status": "422"}), 1,
                                "gh: Reference already exists (HTTP 422)\n")
                 self.refs[fields["ref"]] = fields["sha"]
+                if self.answer_after_create:
+                    return _cp(returncode=1, stderr=self.answer_after_create)
                 return _cp(json.dumps({"ref": fields["ref"], "object": {"sha": fields["sha"],
                                                                         "type": "tag"}}))
             if path.startswith("repos/acme/app/git/ref/"):
@@ -140,7 +146,6 @@ def test_a_github_claim_the_deployment_already_holds_is_claimed_again():
 @pytest.mark.parametrize("refused", [
     "gh: Resource not accessible by integration (HTTP 403)\n",
     "gh: Not Found (HTTP 404)\n",
-    "gh: HTTP 502: Bad Gateway\n",
 ])
 def test_a_github_claim_refused_for_any_other_reason_is_an_error_never_a_win(refused):
     repo = GitHubRepos()
@@ -179,6 +184,48 @@ def test_two_github_deployments_racing_for_one_card_get_one_claim():
     assert kinds == ["Claimed", "HeldBy"], out
     winner = next(v.holder for v in out.values() if isinstance(v, Claimed))
     assert all(v.holder == winner for v in out.values())
+
+
+# A 5xx IS GITHUB NOT ANSWERING, NOT A REFUSAL (review of the first cut): the create may have gone
+# through, so the claim is read back; and when nothing is there the claim is asked again, by the
+# engine's retry, rather than failing the job on a forge that will answer in a minute.
+
+def test_a_github_claim_whose_create_went_through_but_answered_5xx_is_read_back_as_claimed():
+    repo = GitHubRepos()
+    repo.answer_after_create = "gh: HTTP 502: Bad Gateway\n"
+
+    assert claim_card(repo.github(), "749", A) == Claimed(A)
+
+
+def test_a_github_claim_answered_5xx_another_deployment_holds_is_held_by_it():
+    repo = GitHubRepos()
+    claim_card(repo.github(), "749", B)
+    repo.refuse_refs = "gh: HTTP 503: Service Unavailable\n"
+
+    assert claim_card(repo.github(), "749", A) == HeldBy(B)
+
+
+@pytest.mark.parametrize("where", ["refs", "head"])
+def test_a_github_claim_answered_5xx_with_nothing_made_is_asked_again_never_failed(where):
+    from beeverforge.adapters.forge.base import ClaimUnanswered
+
+    repo = GitHubRepos()
+    setattr(repo, f"refuse_{where}", "gh: HTTP 502: Bad Gateway\n")
+
+    with pytest.raises(ClaimUnanswered, match="GitHub did not answer") as raised:
+        claim_card(repo.github(), "749", A)
+    assert not isinstance(raised.value, ClaimFailed), "a ClaimFailed is never retried"
+    assert repo.refs == {}
+
+
+def test_a_github_claim_refused_422_stays_held_never_retried():
+    from beeverforge.adapters.forge.base import ClaimUnanswered
+
+    repo = GitHubRepos()
+    claim_card(repo.github(), "749", B)
+
+    said = claim_card(repo.github(), "749", A)
+    assert said == HeldBy(B) and not isinstance(said, ClaimUnanswered)
 
 
 # ── Azure DevOps: a fake client answering `pushes`, `refs` and `commits` ───────────────────────
@@ -303,6 +350,28 @@ def test_a_row_without_an_atomic_create_reports_claims_unsupported_and_never_cla
         claim_card(NoAtomicCreate(), "1", A)
 
 
+# ── a claim's key and holder ─────────────────────────────────────────────────────────────────
+
+def test_two_different_cards_never_share_a_claim_key():
+    """`a.b` and `a-b` are two cards; one claim ref for both would let one card's holder hold
+    the other."""
+    from beeverforge.adapters.forge.base import claim_key
+
+    cards = ["a.b", "a-b", "a_b", "a b", "a/b", "a--b", "a-2Eb", "a_2Eb"]
+    keys = [claim_key(c) for c in cards]
+    assert len(set(keys)) == len(cards), dict(zip(cards, keys, strict=True))
+    assert claim_key("12") == "12" and claim_key("CONT-412") == "CONT-412"
+    assert claim_key("acme/web#9") == "9"
+    assert all(k.replace("-", "").replace("_", "").isalnum() for k in keys), keys
+
+
+def test_a_holder_cannot_be_changed_once_made():
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        A.deployment = "deploy-b"  # type: ignore[misc]
+
+
 # ── the deployment's id, and doctor ───────────────────────────────────────────────────────────
 
 def test_the_deployment_id_is_configured_or_derived_from_namespace_and_task_queue(monkeypatch):
@@ -335,6 +404,20 @@ def test_doctor_says_the_deployment_and_shared_board_per_project(monkeypatch):
 
     on = _doctor((True, "atomic", "GitHub"))["shared_board"]
     assert on.ok and "shared_board is on" in on.message and "eu-west" in on.message
+
+
+def test_doctor_refuses_shared_board_on_a_derived_deployment_id(monkeypatch):
+    """Two engines that both use the namespace `default` derive the same id and would hold each
+    other's claims: a shared board wants the id set, and says how."""
+    monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT", raising=False)
+    monkeypatch.setenv("TEMPORAL_NAMESPACE", "default")
+
+    found = _doctor((True, "atomic", "GitHub"))["shared_board"]
+    assert not found.ok
+    assert "default/beeverforge-jobs" in found.message
+    assert "BEEVERFORGE_DEPLOYMENT" in found.remedy
+
+    assert _doctor((False, "", ""))["shared_board"].ok, "off needs no id"
 
 
 def test_doctor_refuses_shared_board_on_a_forge_that_cannot_claim(monkeypatch):
