@@ -119,8 +119,10 @@ MUTATIONS = [
      "            pass", ROWS),
 
     ("with the setting empty, the scan asks for labels anyway", ACTIVITIES,
-     "    if priority or required:\n        from beeverforge.adapters.board.base import items_with_labels",
-     "    if True:\n        from beeverforge.adapters.board.base import items_with_labels"),
+     "    if priority or required:\n"
+     "        from beeverforge.adapters.board.base import items_with_labels",
+     "    if True:\n"
+     "        from beeverforge.adapters.board.base import items_with_labels"),
 
     # ── the setting, its row and its report ─────────────────────────────────────────────────────
     ("the row writes nothing", CATALOG,
@@ -129,10 +131,12 @@ MUTATIONS = [
 
     ("the shell verb stores `urgent,bug` as one label", CLI,
      '    wanted = [part for label in labels or [] for part in label.split(",")]\n'
-     '    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}\n'
+     '    params: dict[str, object] = {"labels": []} if clear else '
+     '{"labels": wanted} if labels else {}\n'
      '    _says_the_row(_perform("pickup_priority"',
      '    wanted = list(labels or [])\n'
-     '    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}\n'
+     '    params: dict[str, object] = {"labels": []} if clear else '
+     '{"labels": wanted} if labels else {}\n'
      '    _says_the_row(_perform("pickup_priority"', SETTING),
 
     ("a label that is not text is stored", LABELS,

@@ -302,6 +302,25 @@ class PreviewPolicy(BaseModel):
         return {**table.get("*", {}), **table.get(service, {})}
 
 
+def _a_list_of_labels(v, token: str, outcome: str) -> list[str]:
+    """`v` as trimmed labels without empty or repeated ones; what is not a label is dropped, and
+    said under `token`."""
+    from beeverforge.contracts.labels import labels_of
+
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return labels_of(v)  # the comma-separated spelling a person writes by hand
+    items = v if isinstance(v, list | tuple) else None
+    if items is None:
+        log.warning("%s %r is not a list of labels — %s", token, v, outcome)
+        return []
+    kept = [x for x in items if isinstance(x, str)]
+    if len(kept) != len(items):
+        log.warning("%s %r holds entries that are not labels — they are ignored", token, v)
+    return labels_of(kept)
+
+
 class Project(BaseModel):
     # `populate_by_name` so code constructs with the FIELD name. A registry file may still carry an
     # old key a vendor named; it is folded into its new place (`contracts/aliases.py`) and named by
@@ -543,28 +562,21 @@ class Project(BaseModel):
             return "on" if value else "off"
         return value.strip().lower() if isinstance(value, str) else value
 
-    @field_validator("pickup_priority", "pickup_requires_any", mode="before")
+    @field_validator("pickup_priority", mode="before")
     @classmethod
-    def _pickup_priority_is_a_list_of_labels(cls, v, info):
+    def _pickup_priority_is_a_list_of_labels(cls, v):
         """Trimmed, without empty or repeated labels — and an entry that is not a label is DROPPED
         and said, never a project that cannot load: one bad line in a registry nobody can open must
         not take the project off the floor (`_adjust_passes_in_bounds`)."""
-        from beeverforge.contracts.labels import labels_of
+        return _a_list_of_labels(v, "BEEVERFORGE_PICKUP_PRIORITY_REFUSED",
+                                 "this project picks up in board order")
 
-        if v is None:
-            return []
-        if isinstance(v, str):
-            return labels_of(v)  # the comma-separated spelling a person writes by hand
-        items = v if isinstance(v, list | tuple) else None
-        if items is None:
-            log.warning("BEEVERFORGE_PICKUP_PRIORITY_REFUSED %s: %r is not a list of labels — it "
-                        "is ignored", info.field_name, v)
-            return []
-        kept = [x for x in items if isinstance(x, str)]
-        if len(kept) != len(items):
-            log.warning("BEEVERFORGE_PICKUP_PRIORITY_REFUSED %s: %r holds entries that are not "
-                        "labels — they are ignored", info.field_name, v)
-        return labels_of(kept)
+    @field_validator("pickup_requires_any", mode="before")
+    @classmethod
+    def _pickup_requires_any_is_a_list_of_labels(cls, v):
+        """The same reading as `pickup_priority`'s, said under its own name."""
+        return _a_list_of_labels(v, "BEEVERFORGE_PICKUP_REQUIRES_ANY_REFUSED",
+                                 "this project holds no card back")
 
     @field_validator("adjust_passes", mode="before")
     @classmethod

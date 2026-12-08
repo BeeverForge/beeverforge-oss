@@ -343,3 +343,60 @@ def test_doctor_says_the_requirement_and_how_many_cards_it_holds(held):
 
     plain = line(pickup_requires_any=lambda: [])
     assert plain["result"] == "ok" and "every card" in plain["detail"], plain
+
+
+# ── GitHub: the hold costs no call per card ─────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("cards", [1, 100, 250])
+def test_on_github_the_hold_reads_the_column_in_the_same_pages_whatever_the_card_count(
+        monkeypatch, tmp_path, cards):
+    """A scan of a GitHub board with the hold set sends one GraphQL call per 100 cards, each
+    costing one point, and none for any single card: the labels ride in the column's pages. Half
+    the cards carry no listed label, so the hold really has cards to hold."""
+    import math
+
+    import beeverforge.adapters.board as board_pkg
+    import beeverforge.runtime.temporal.activities as acts
+    from beeverforge import box_prove
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.contracts.ticket import Ticket
+    from tests.test_each_board_reads_labels_with_its_column import _gh_board, _gh_page, _points
+
+    monkeypatch.setenv("BEEVERFORGE_PROOFS", str(tmp_path))
+    monkeypatch.setattr(box_prove, "PROOF_DIR", tmp_path)
+    project = Project(name="dsk", repo_path=str(tmp_path),
+                      tracker=ProviderRef(kind="github", repo="acme/web",
+                                          options={"board_owner": "acme", "board_number": "1"}),
+                      forge=ProviderRef(kind="github", repo="acme/web"),
+                      pickup_requires_any=["origin"])
+    monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
+    numbers = list(range(1, cards + 1))
+
+    def pages(query, cursor):
+        start = int(cursor or 0)
+        more = start + 100 < len(numbers)
+        return _gh_page([(n, "TO-DO", ["Origin"] if n % 2 else ["bug"])
+                         for n in numbers[start:start + 100]],
+                        cursor=str(start + 100) if more else None, more=more)
+
+    board, sent = _gh_board(monkeypatch, pages)
+
+    class _Tracker:
+        def get_ticket(self, ref):
+            return Ticket(id=ref, title=f"Card {ref}", objective="x", repo="acme/web",
+                          state="open")
+
+    monkeypatch.setattr(board_pkg, "build_board", lambda *a, **kw: board)
+    monkeypatch.setattr(acts, "_tracker_for", lambda p: _Tracker())
+    monkeypatch.setattr("beeverforge.credentials.tracker_token_for", lambda p: "tok")
+    monkeypatch.setattr("beeverforge.box_prove.gate_reason", lambda *a, **kw: None)
+    _free(monkeypatch, 1000)
+
+    from beeverforge.runtime.temporal.io import ScanInput
+
+    got = asyncio.run(acts.scan_todo(ScanInput(project="dsk", board_owner="acme",
+                                               board_number="1", pickup_status="TO-DO")))
+
+    assert len(sent) == math.ceil(cards / 100), f"{len(sent)} calls for {cards} cards"
+    assert all(_points(q) == 1 for q in sent), [_points(q) for q in sent]
+    assert all(int(ref) % 2 for ref in got) and got, "a card without the label was admitted"
