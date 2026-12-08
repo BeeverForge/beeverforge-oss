@@ -1,0 +1,418 @@
+"""Two deployments that share one board never both work a card: each job claims its card before it
+moves or writes anything, and the job that finds it claimed elsewhere ends `claimed_elsewhere`
+(#749).
+
+THE DEFECT. Two deployments, each with its own engine namespace, may register one project and its
+board to add capacity. The only guard against a second start was the job's workflow id, which holds
+inside one namespace only; the card leaves the pickup column only at the job's first state; and a
+board move that fails leaves it there, so the other deployment re-picked it on every tick and both
+jobs pushed the same branch.
+
+The workflow rows run the REAL `JobWorkflow` on Temporal's time-skipping test server, with the REAL
+`claim_card` activity reaching one GitHub repository both deployments share (the fake `gh` of
+`test_a_card_is_claimed_once_on_every_forge.py`'s shape, here as `SharedRepository`), and every other
+activity mocked and recording which job called it. The pickup rows run the shipped `scan_todo` over
+a real local board and its real local forge, whose claim is a unique insert in `board.db`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import subprocess
+import threading
+from collections import defaultdict
+
+import pytest
+from temporalio import activity
+from temporalio.contrib.pydantic import pydantic_data_converter
+from temporalio.testing import WorkflowEnvironment
+from temporalio.worker import Worker
+
+from beeverforge.adapters.forge.base import Holder
+from beeverforge.adapters.forge.github import GitHubForge
+from beeverforge.contracts import JobState, RunResult
+from beeverforge.runtime.temporal import activities as act
+from beeverforge.runtime.temporal.io import (
+    ClaimInput,
+    CoordinatorSayInput,
+    HoldSyncInput,
+    JobMetricsInput,
+    JobParams,
+    PreflightInput,
+    PreflightVerdict,
+    RunJobInput,
+)
+from beeverforge.runtime.temporal.workflow import JobWorkflow
+
+pytestmark = pytest.mark.owns_its_engine
+
+TQ = "test-two-deployments-share-one-board"
+
+#: Every activity a job ran, per workflow id, in order.
+CALLS: dict[str, list[str]] = defaultdict(list)
+#: The states each job's journal recorded as its ending, per workflow id.
+ENDINGS: dict[str, list[str]] = defaultdict(list)
+
+
+@pytest.fixture(autouse=True)
+def _fresh():
+    CALLS.clear()
+    ENDINGS.clear()
+
+
+def _cp(stdout: str = "", returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args=["gh"], returncode=returncode, stdout=stdout,
+                                       stderr=stderr)
+
+
+class SharedRepository:
+    """`acme/app` on GitHub, as both deployments see it: its claim refs and tag objects, created
+    atomically. Every `gh` call either deployment makes is counted."""
+
+    def __init__(self) -> None:
+        self.refs: dict[str, str] = {}
+        self.tags: dict[str, str] = {}
+        self.calls: list[list[str]] = []
+        self.lock = threading.Lock()
+
+    def gh(self, args: list[str], timeout: int = 120, *, stdin: str | None = None):
+        self.calls.append(list(args))
+        fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("repos/"))
+        path = next(a for a in args if a.startswith("repos/"))
+        with self.lock:
+            if path.endswith("/commits/HEAD"):
+                return _cp("c0ffee\n")
+            if path.endswith("/git/tags") and "--method" in args:
+                sha = f"tag{len(self.tags) + 1}"
+                self.tags[sha] = fields["message"]
+                return _cp(sha + "\n")
+            if path.endswith("/git/refs") and "--method" in args:
+                if fields["ref"] in self.refs:
+                    return _cp(json.dumps({"message": "Reference already exists"}), 1,
+                               "gh: Reference already exists (HTTP 422)\n")
+                self.refs[fields["ref"]] = fields["sha"]
+                return _cp("{}")
+            if "/git/ref/" in path:
+                ref = "refs/" + path.split("/git/ref/", 1)[1]
+                if ref not in self.refs:
+                    return _cp("", 1, "gh: Not Found (HTTP 404)\n")
+                return _cp(json.dumps({"object": {"sha": self.refs[ref], "type": "tag"}}))
+            if "/git/tags/" in path:
+                return _cp(self.tags[path.rsplit("/", 1)[-1]])
+        pytest.fail(f"an unrouted gh call: gh {' '.join(args)}")
+
+    def forge(self, project) -> GitHubForge:
+        forge = GitHubForge("acme/app", token="t")
+        forge._gh = self.gh  # type: ignore[method-assign]
+        return forge
+
+
+@pytest.fixture
+def shared(monkeypatch):
+    """`p` registered with `shared_board` on, its forge the repository both deployments share."""
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+
+    ProjectRegistry().add(Project(name="p", repo_path="/tmp/p", shared_board=True,
+                                  tracker=ProviderRef(kind="github", repo="acme/app")))
+    repo = SharedRepository()
+    monkeypatch.setattr(act, "_forge_for", repo.forge)
+    return repo
+
+
+def _seen(name: str) -> None:
+    CALLS[activity.info().workflow_id].append(name)
+
+
+@activity.defn(name="claim_card")
+async def claim_card(inp: ClaimInput) -> str:
+    """The REAL claim, with the job that asked recorded first."""
+    _seen("claim_card")
+    return await act.claim_card(inp)
+
+
+@activity.defn(name="run_job")
+async def run_job(inp: RunJobInput) -> RunResult:
+    _seen("run_job")
+    return RunResult(ticket_id=inp.issue, state=JobState.DONE, note="delivered")
+
+
+@activity.defn(name="preflight_check")
+async def preflight_check(inp: PreflightInput) -> PreflightVerdict:
+    _seen("preflight_check")
+    return PreflightVerdict(verdict="fit")
+
+
+@activity.defn(name="notify_coordinator_say")
+async def notify_coordinator_say(inp: CoordinatorSayInput) -> None:
+    _seen("notify_coordinator_say")
+
+
+@activity.defn(name="fetch_ticket_title")
+async def fetch_ticket_title(inp) -> str:
+    _seen("fetch_ticket_title")
+    return "the card"
+
+
+@activity.defn(name="settle_ticket")
+async def settle_ticket(inp: HoldSyncInput) -> str:
+    _seen("settle_ticket")
+    return inp.state
+
+
+@activity.defn(name="mark_needs_action")
+async def mark_needs_action(inp: HoldSyncInput) -> str:
+    _seen("mark_needs_action")
+    return ""
+
+
+@activity.defn(name="record_outcome")
+async def record_outcome(inp: HoldSyncInput) -> str:
+    _seen("record_outcome")
+    ENDINGS[activity.info().workflow_id].append(inp.state)
+    return "ok"
+
+
+@activity.defn(name="record_job_metrics")
+async def record_job_metrics(inp: JobMetricsInput) -> None:
+    _seen("record_job_metrics")
+
+
+@activity.defn(name="stop_job")
+async def stop_job(inp: RunJobInput) -> int:
+    _seen("stop_job")
+    return 0
+
+
+ACTIVITIES = [claim_card, run_job, preflight_check, notify_coordinator_say, fetch_ticket_title,
+              settle_ticket, mark_needs_action, record_outcome, record_job_metrics, stop_job]
+
+
+@pytest.fixture
+async def env():
+    e = await WorkflowEnvironment.start_time_skipping(data_converter=pydantic_data_converter)
+    try:
+        yield e
+    finally:
+        await e.shutdown()
+
+
+async def _job(env, wf_id: str, deployment: str):
+    return await env.client.start_workflow(
+        JobWorkflow.run, JobParams(project="p", issue="10", claim_as=deployment),
+        id=wf_id, task_queue=TQ)
+
+
+async def test_two_deployments_started_on_one_card_run_it_once(env, shared, caplog):
+    """Both deployments start the card at once. Exactly one works it; the other ends
+    `claimed_elsewhere`, having moved, said and written nothing — and frees its slot by ending."""
+    caplog.set_level(logging.INFO)
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
+        a, b = await asyncio.gather(_job(env, "a-beeverforge-p-10", "deploy-a"),
+                                    _job(env, "b-beeverforge-p-10", "deploy-b"))
+        ends = {h.id: await h.result() for h in (a, b)}
+
+    assert sorted(r.state.value for r in ends.values()) == ["claimed_elsewhere", "done"], ends
+    ran = next(wid for wid, r in ends.items() if r.state == JobState.DONE)
+    lost = next(wid for wid, r in ends.items() if r.state == JobState.CLAIMED_ELSEWHERE)
+
+    assert CALLS[ran].count("run_job") == 1 and "run_job" not in CALLS[lost]
+    # THE CLAIM IS THE JOB'S FIRST STEP, before the narration, the title and the pass that moves
+    # the card to spec validation
+    assert CALLS[ran][0] == "claim_card"
+    # THE LOSER MOVED NOTHING, SAID NOTHING, WROTE NOTHING BUT ITS ONE JOURNAL LINE
+    assert CALLS[lost] == ["claim_card", "record_outcome"]
+    assert ENDINGS[lost] == ["claimed_elsewhere"]
+    winner = "deploy-a" if ran.startswith("a-") else "deploy-b"
+    assert winner in (ends[lost].note or "")
+    said = [r.getMessage() for r in caplog.records
+            if "BEEVERFORGE_CLAIMED_ELSEWHERE" in r.getMessage()]
+    assert len(said) == 1 and said[0].startswith(f"BEEVERFORGE_CLAIMED_ELSEWHERE p#10 {winner}")
+    assert list(shared.refs) == ["refs/beeverforge/claims/10"]
+
+
+async def test_a_job_whose_deployment_already_holds_the_claim_works_the_card(env, shared):
+    """Its own claim, from a run before (a resume, a card started again): `Claimed`, not held."""
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
+        first = await (await _job(env, "beeverforge-p-10", "deploy-a")).result()
+        again = await (await _job(env, "beeverforge-p-10", "deploy-a")).result()
+
+    assert first.state == again.state == JobState.DONE
+    assert CALLS["beeverforge-p-10"].count("run_job") == 2
+
+
+async def test_a_claim_that_cannot_be_decided_ends_the_job_without_working_the_card(env, shared,
+                                                                                  monkeypatch):
+    """A refusal that is not "already exists" is never a win: the job ends failed, and the card
+    is not worked."""
+    real = shared.gh
+
+    def refusing(args, timeout=120, *, stdin=None):
+        if any(a.endswith("/git/refs") for a in args):
+            return _cp("", 1, "gh: Resource not accessible by integration (HTTP 403)\n")
+        return real(args, timeout, stdin=stdin)
+
+    shared.gh = refusing  # type: ignore[method-assign]
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
+        handle = await _job(env, "beeverforge-p-10", "deploy-a")
+        with pytest.raises(Exception):  # noqa: B017 — the workflow fails; its cause is below
+            await handle.result()
+
+    assert "run_job" not in CALLS["beeverforge-p-10"]
+    assert ENDINGS["beeverforge-p-10"] == ["failed"]
+
+
+async def test_a_job_of_a_board_nobody_shares_claims_nothing(env, shared):
+    """`shared_board` off: the job's input names no deployment, and the job makes no claim call —
+    the forge sees exactly the calls it saw before the setting existed, which is none here."""
+    async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow], activities=ACTIVITIES):
+        done = await (await _job(env, "beeverforge-p-10", "")).result()
+
+    assert done.state == JobState.DONE
+    assert "claim_card" not in CALLS["beeverforge-p-10"]
+    assert shared.calls == []
+
+
+# ── what starts a job stamps the deployment it claims as ────────────────────────────────────────
+
+class _Starter:
+    def __init__(self) -> None:
+        self.params: list[JobParams] = []
+
+    async def start_workflow(self, name, params, **kw):
+        self.params.append(params)
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_poller_stamps_the_deployment_only_for_a_shared_board(monkeypatch, on):
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal.io import StartJobsInput
+
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "eu-west")
+    monkeypatch.setenv("BEEVERFORGE_OWN_WORK", "1")  # the worktree box may run a durable job
+    ProjectRegistry().add(Project(name="p", repo_path="/tmp/p", shared_board=on,
+                                  tracker=ProviderRef(kind="github", repo="acme/app")))
+    engine = _Starter()
+    monkeypatch.setattr(act, "engine_client", lambda: engine)
+    monkeypatch.setattr(act, "_resolved_image", lambda project, sandbox: "img")
+
+    asyncio.run(act.start_jobs(StartJobsInput(project="p", issues=["10"], sandbox="worktree")))
+
+    assert [p.claim_as for p in engine.params] == (["eu-west"] if on else [""])
+
+
+# ── the scan leaves a card another deployment claimed in the column ─────────────────────────────
+
+QUEUE = "TO-DO"
+
+
+def _a_board_with_three_cards(monkeypatch, tmp_path, *, shared_board: bool):
+    """`shop` on the local row — its board, tracker and forge — with #1–#3 in TO-DO."""
+    from beeverforge.adapters.board import build_board
+    from beeverforge.adapters.board_setup.local import LocalBoardSetup
+    from beeverforge.adapters.tracker.registry import build_tracker
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+
+    monkeypatch.setenv("BEEVERFORGE_BOARD_DB", str(tmp_path / "board.db"))
+    monkeypatch.setenv("BEEVERFORGE_REGISTRY", str(tmp_path / "registry.yaml"))
+    monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")  # nothing to prove (ADR-0037 D5)
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "deploy-a")
+    monkeypatch.delenv("BEEVERFORGE_JOBS_PER_PROJECT", raising=False)
+    registry = ProjectRegistry()
+    registry.add(Project(name="shop", repo_path=str(tmp_path), language="en",
+                         shared_board=shared_board,
+                         tracker=ProviderRef(kind="local", repo="shop", options={})))
+    project = registry.get("shop")
+    LocalBoardSetup().create(project=project, owner="", title="shop", token=None)
+    tracker = build_tracker(project)
+    assert [tracker.create_ticket(title=t, body="x") for t in "abc"] == ["#1", "#2", "#3"]
+    board = build_board(project)
+    for n in ("1", "2", "3"):
+        assert board.set_column(issue=n, issue_url="", name=QUEUE) is True
+    return project
+
+
+def _scan(monkeypatch, free: int) -> list[str]:
+    from beeverforge.runtime.temporal.io import ScanInput
+
+    async def floor_free():
+        return free
+
+    async def nobody_running(project_name, admitted):
+        return admitted
+
+    monkeypatch.setattr(act, "_floor_free", floor_free)
+    monkeypatch.setattr(act, "_within_the_projects_lane", nobody_running)
+    return asyncio.run(act.scan_todo(ScanInput(project="shop", board_owner="", board_number="",
+                                               pickup_status=QUEUE)))
+
+
+def _claimed(project, card: str, deployment: str) -> None:
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.runtime import claims
+
+    claims.claim(project, card, Holder(deployment=deployment, run="r"),
+                 forge=build_forge(project))
+
+
+def test_a_card_another_deployment_claimed_is_not_started_nor_counted(monkeypatch, tmp_path):
+    """#1 is claimed by `deploy-b`, #2 by this deployment, #3 by nobody. With one slot free, #2
+    takes it: the held #1 does not count against the floor."""
+    project = _a_board_with_three_cards(monkeypatch, tmp_path, shared_board=True)
+    _claimed(project, "1", "deploy-b")
+    _claimed(project, "2", "deploy-a")
+
+    assert _scan(monkeypatch, free=1) == ["2"]
+    assert _scan(monkeypatch, free=3) == ["2", "3"]
+
+
+def test_with_shared_board_off_the_scan_makes_no_call_for_claims(monkeypatch, tmp_path):
+    """Off, a card claimed elsewhere is still picked up (nothing reads the claim), and the scan
+    builds no forge at all — the count the pickup made before the setting existed."""
+    project = _a_board_with_three_cards(monkeypatch, tmp_path, shared_board=False)
+    _claimed(project, "1", "deploy-b")
+    built: list[object] = []
+    real = act._forge_for
+    monkeypatch.setattr(act, "_forge_for", lambda p: built.append(p) or real(p))
+
+    assert _scan(monkeypatch, free=3) == ["1", "2", "3"]
+    assert built == []
+
+
+def test_a_shared_board_on_a_forge_that_cannot_claim_starts_nothing(monkeypatch, tmp_path, caplog):
+    class NoAtomicCreate:
+        display_name = "Gitea"
+
+    _a_board_with_three_cards(monkeypatch, tmp_path, shared_board=True)
+    monkeypatch.setattr(act, "_forge_for", lambda p: NoAtomicCreate())
+    caplog.set_level(logging.WARNING)
+
+    assert _scan(monkeypatch, free=3) == []
+    assert any("BEEVERFORGE_SHARED_BOARD_REFUSED" in r.getMessage()
+               and "Gitea reports claims: unsupported" in r.getMessage() for r in caplog.records)
+
+
+def test_a_claim_that_cannot_be_read_leaves_the_card_to_its_jobs_own_claim(monkeypatch, tmp_path):
+    class Unreadable:
+        def claim(self, card, holder, *, repo=""):
+            raise AssertionError("a scan never claims")
+
+        def claim_holder(self, card, *, repo=""):
+            raise RuntimeError("the forge did not answer")
+
+    _a_board_with_three_cards(monkeypatch, tmp_path, shared_board=True)
+    monkeypatch.setattr(act, "_forge_for", lambda p: Unreadable())
+
+    assert _scan(monkeypatch, free=3) == ["1", "2", "3"]
+
+
+def test_the_claim_activity_is_registered_on_the_worker():
+    """A workflow that calls an activity the worker does not know fails at the moment it asks."""
+    from beeverforge.runtime.temporal.worker import WORKER_ACTIVITIES
+
+    assert act.claim_card in WORKER_ACTIVITIES
+

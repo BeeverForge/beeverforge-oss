@@ -1,0 +1,360 @@
+"""A card is claimed once on every forge: only one deployment can win it, the deployment that
+already holds it wins it again, and a failure is never a win (#749).
+
+Two deployments, each with its own engine namespace, may register one project and its board. A
+project that turns `shared_board` on has each job claim its card first, through its forge's row
+(`adapters/forge/base.ClaimingForge`). These rows run each forge's REAL row:
+
+- GitHub against a fake `gh` that answers the documented REST contract of `git/tags` and
+  `git/refs` — `422 Reference already exists` for a ref that exists, `404 Not Found` for one that
+  does not — and refuses any GraphQL call, so a claim is proven to spend no GraphQL points;
+- Azure DevOps against a fake client that answers `pushes` the way a ref update does: refused when
+  `oldObjectId` is zeroes and the ref exists;
+- the local forge against a real `board.db`, where the claim is a unique insert.
+
+And `doctor`: the deployment's id, `shared_board` per project, and a refusal on a forge that
+reports `claims: unsupported`.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import threading
+
+import pytest
+
+from beeverforge.adapters.azure_devops import AzureDevOpsClient, AzureDevOpsError
+from beeverforge.adapters.forge.azure_devops import AzureReposForge
+from beeverforge.adapters.forge.base import (
+    Claimed,
+    ClaimFailed,
+    HeldBy,
+    Holder,
+    claim_card,
+    claim_holder_of,
+    claims_of,
+)
+from beeverforge.adapters.forge.github import GitHubForge
+from beeverforge.adapters.forge.local import LocalForge
+
+A = Holder(deployment="deploy-a", run="run-a1")
+A_AGAIN = Holder(deployment="deploy-a", run="run-a2")  # the same deployment, a later run
+B = Holder(deployment="deploy-b", run="run-b1")
+
+
+# ── GitHub: a fake `gh` holding one repository's refs and tag objects ───────────────────────────
+
+def _cp(stdout: str = "", returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess:
+    return subprocess.CompletedProcess(args=["gh"], returncode=returncode, stdout=stdout,
+                                       stderr=stderr)
+
+
+class GitHubRepos:
+    """What GitHub keeps for `acme/app`: its refs and its tag objects. ONE INSTANCE IS ONE
+    REPOSITORY, shared by every `gh` that talks to it, so two deployments share it the way they
+    share the real one. A create of a ref is atomic, as GitHub's is (the lock)."""
+
+    def __init__(self) -> None:
+        self.refs: dict[str, str] = {}
+        self.tags: dict[str, str] = {}  # tag object sha → message
+        self.calls: list[list[str]] = []
+        self.refuse_refs = ""  # stderr GitHub answers every ref create with, when set
+        self.lock = threading.Lock()
+
+    def gh(self, args: list[str], timeout: int = 120, *, stdin: str | None = None):
+        self.calls.append(list(args))
+        if args[0] != "api" or any("graphql" in a for a in args):
+            pytest.fail(f"a claim ran something that is not a REST call: gh {' '.join(args)}")
+        fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("repos/"))
+        path = next(a for a in args if a.startswith("repos/"))
+        post = "--method" in args and args[args.index("--method") + 1] == "POST"
+        with self.lock:
+            if path == "repos/acme/app/commits/HEAD":
+                return _cp("c0ffee\n")
+            if post and path == "repos/acme/app/git/tags":
+                sha = f"tag{len(self.tags) + 1}"
+                self.tags[sha] = fields["message"]
+                return _cp(sha + "\n")
+            if post and path == "repos/acme/app/git/refs":
+                if self.refuse_refs:
+                    return _cp(returncode=1, stderr=self.refuse_refs)
+                if fields["ref"] in self.refs:
+                    return _cp(json.dumps({"message": "Reference already exists",
+                                           "documentation_url": "https://docs.github.com/rest/"
+                                                                "git/refs#create-a-reference",
+                                           "status": "422"}), 1,
+                               "gh: Reference already exists (HTTP 422)\n")
+                self.refs[fields["ref"]] = fields["sha"]
+                return _cp(json.dumps({"ref": fields["ref"], "object": {"sha": fields["sha"],
+                                                                        "type": "tag"}}))
+            if path.startswith("repos/acme/app/git/ref/"):
+                ref = "refs/" + path.removeprefix("repos/acme/app/git/ref/")
+                if ref not in self.refs:
+                    return _cp(json.dumps({"message": "Not Found", "status": "404"}), 1,
+                               "gh: Not Found (HTTP 404)\n")
+                return _cp(json.dumps({"ref": ref, "object": {"sha": self.refs[ref],
+                                                              "type": "tag"}}))
+            if path.startswith("repos/acme/app/git/tags/"):
+                return _cp(self.tags[path.rsplit("/", 1)[-1]])
+        pytest.fail(f"an unrouted gh call: gh {' '.join(args)}")
+
+    def github(self) -> GitHubForge:
+        forge = GitHubForge("acme/app", token="t")
+        forge._gh = self.gh  # type: ignore[method-assign]
+        return forge
+
+
+def test_a_github_claim_creates_the_claim_ref_at_an_annotated_tag_naming_the_holder():
+    repo = GitHubRepos()
+
+    said = claim_card(repo.github(), "749", A)
+
+    assert said == Claimed(A)
+    # THE REF IS PINNED: outside refs/heads and refs/tags, named by the card
+    assert list(repo.refs) == ["refs/beeverforge/claims/749"]
+    tag = repo.refs["refs/beeverforge/claims/749"]
+    assert Holder.read(repo.tags[tag]) == A, "the tag object's message names deployment and run"
+    assert "deploy-a" in repo.tags[tag] and "run-a1" in repo.tags[tag]
+    assert all(c[0] == "api" for c in repo.calls), "REST only — no GraphQL point is spent"
+
+
+def test_a_github_claim_another_deployment_holds_is_held_by_it():
+    repo = GitHubRepos()
+    assert claim_card(repo.github(), "749", A) == Claimed(A)
+
+    said = claim_card(repo.github(), "749", B)
+
+    assert said == HeldBy(A), "422 Reference already exists is another deployment's claim"
+    assert repo.refs["refs/beeverforge/claims/749"] == "tag1", "the holder's claim is untouched"
+
+
+def test_a_github_claim_the_deployment_already_holds_is_claimed_again():
+    """A resume, or its own job started again: another run, the same deployment."""
+    repo = GitHubRepos()
+    assert claim_card(repo.github(), "749", A) == Claimed(A)
+
+    assert claim_card(repo.github(), "749", A_AGAIN) == Claimed(A)
+
+
+@pytest.mark.parametrize("refused", [
+    "gh: Resource not accessible by integration (HTTP 403)\n",
+    "gh: Not Found (HTTP 404)\n",
+    "gh: HTTP 502: Bad Gateway\n",
+])
+def test_a_github_claim_refused_for_any_other_reason_is_an_error_never_a_win(refused):
+    repo = GitHubRepos()
+    repo.refuse_refs = refused
+
+    with pytest.raises(ClaimFailed, match="GitHub refused the claim of 749"):
+        claim_card(repo.github(), "749", A)
+
+
+def test_a_github_claim_is_read_back_and_an_absent_one_is_none():
+    repo = GitHubRepos()
+    forge = repo.github()
+
+    assert claim_holder_of(forge, "749") is None
+    claim_card(forge, "749", B)
+    assert claim_holder_of(forge, "749") == B
+
+
+def test_two_github_deployments_racing_for_one_card_get_one_claim():
+    """Both ask at once, through one repository: one is claimed, the other held by it."""
+    repo = GitHubRepos()
+    out: dict[str, object] = {}
+    gate = threading.Barrier(2)
+
+    def take(holder: Holder) -> None:
+        gate.wait()
+        out[holder.deployment] = claim_card(repo.github(), "12", holder)
+
+    threads = [threading.Thread(target=take, args=(h,)) for h in (A, B)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    kinds = sorted(type(v).__name__ for v in out.values())
+    assert kinds == ["Claimed", "HeldBy"], out
+    winner = next(v.holder for v in out.values() if isinstance(v, Claimed))
+    assert all(v.holder == winner for v in out.values())
+
+
+# ── Azure DevOps: a fake client answering `pushes`, `refs` and `commits` ───────────────────────
+
+class AzureRepos:
+    """`fx-ado`'s refs and commits on Azure Repos. A push whose ref update names `oldObjectId` as
+    zeroes is refused for a ref that exists, as the server refuses it."""
+
+    ZERO = "0" * 40
+
+    def __init__(self) -> None:
+        self.refs: dict[str, str] = {}
+        self.comments: dict[str, str] = {}
+        self.bodies: list[dict] = []
+        self.refuse = ""  # a refusal for every push, whatever the ref
+        self.lock = threading.Lock()
+
+    def call(self, method, path, *, body=None, params=None, project_scoped=True,
+             content_type="application/json", api_version=None):
+        with self.lock:
+            if method == "POST" and path == "git/repositories/fx-ado/pushes":
+                self.bodies.append(body)
+                if self.refuse:
+                    raise AzureDevOpsError(self.refuse, status=403)
+                update = body["refUpdates"][0]
+                if update["oldObjectId"] == self.ZERO and update["name"] in self.refs:
+                    raise AzureDevOpsError(
+                        f"409: TF401028: The reference '{update['name']}' has already been "
+                        "updated by another client, so you cannot update it.", status=409)
+                sha = f"{len(self.comments) + 1:040d}"
+                self.comments[sha] = body["commits"][0]["comment"]
+                self.refs[update["name"]] = sha
+                return {"pushId": len(self.comments)}
+            if method == "GET" and path == "git/repositories/fx-ado/refs":
+                prefix = "refs/" + params["filter"]
+                return {"value": [{"name": n, "objectId": s} for n, s in sorted(self.refs.items())
+                                  if n.startswith(prefix)], "count": 0}
+            if method == "GET" and path.startswith("git/repositories/fx-ado/commits/"):
+                return {"commitId": path.rsplit("/", 1)[-1],
+                        "comment": self.comments[path.rsplit("/", 1)[-1]]}
+        raise AssertionError(f"an unrouted Azure DevOps route: {method} {path}")
+
+    values = AzureDevOpsClient.values
+
+    def azure(self) -> AzureReposForge:
+        forge = AzureReposForge("fx-ado", organization="acme-ai", project="factory", token="t")
+        forge._client = lambda: self  # type: ignore[method-assign]
+        return forge
+
+
+def test_an_azure_claim_creates_the_ref_with_an_old_object_id_of_zeroes():
+    repos = AzureRepos()
+
+    assert claim_card(repos.azure(), "41", A) == Claimed(A)
+
+    update = repos.bodies[0]["refUpdates"][0]
+    assert update == {"name": "refs/beeverforge/claims/41", "oldObjectId": "0" * 40}
+    assert Holder.read(repos.comments[repos.refs["refs/beeverforge/claims/41"]]) == A
+
+
+def test_an_azure_claim_another_deployment_holds_is_held_by_it_and_its_own_is_claimed():
+    repos = AzureRepos()
+    claim_card(repos.azure(), "41", A)
+
+    assert claim_card(repos.azure(), "41", B) == HeldBy(A)
+    assert claim_card(repos.azure(), "41", A_AGAIN) == Claimed(A)
+
+
+def test_an_azure_claim_of_a_card_reads_its_own_ref_not_a_longer_one():
+    """`filter` is a prefix: the claim of `4` must not be read as `41`'s."""
+    repos = AzureRepos()
+    claim_card(repos.azure(), "41", B)
+
+    assert claim_holder_of(repos.azure(), "4") is None
+    assert claim_card(repos.azure(), "4", A) == Claimed(A)
+
+
+def test_an_azure_claim_refused_with_no_claim_there_is_an_error_never_a_win():
+    repos = AzureRepos()
+    repos.refuse = "403: TF401027: You need the Git 'CreateBranch' permission"
+
+    with pytest.raises(ClaimFailed, match="Azure DevOps refused the claim of 41"):
+        claim_card(repos.azure(), "41", A)
+
+
+# ── the local forge: a unique insert into board.db ────────────────────────────────────────────
+
+def _local(tmp_path) -> LocalForge:
+    return LocalForge("shop", str(tmp_path / "shop"), db_path=tmp_path / "board.db")
+
+
+def test_a_local_claim_is_a_unique_insert(tmp_path):
+    assert claim_card(_local(tmp_path), "#3", A) == Claimed(A)
+    assert claim_card(_local(tmp_path), "3", B) == HeldBy(A)
+    assert claim_card(_local(tmp_path), "3", A_AGAIN) == Claimed(A)
+    assert claim_holder_of(_local(tmp_path), "4") is None
+
+
+def test_a_local_claim_is_per_repository(tmp_path):
+    """Two repositories on one board keep their own `#3`."""
+    elsewhere = LocalForge("web", str(tmp_path / "web"), db_path=tmp_path / "board.db")
+
+    assert claim_card(_local(tmp_path), "3", A) == Claimed(A)
+    assert claim_card(elsewhere, "3", B) == Claimed(B)
+
+
+# ── a row without an atomic create ────────────────────────────────────────────────────────────
+
+class NoAtomicCreate:
+    """A forge row an add-on wrote before claims existed: nothing to claim with."""
+
+    display_name = "Gitea"
+
+
+def test_a_row_without_an_atomic_create_reports_claims_unsupported_and_never_claims():
+    from unittest.mock import MagicMock
+
+    assert claims_of(NoAtomicCreate()) == "unsupported"
+    assert claims_of(MagicMock()) == "unsupported", "a double answering everything is no row"
+    assert claims_of(GitHubRepos().github()) == "atomic"
+    with pytest.raises(ClaimFailed, match="Gitea reports claims: unsupported"):
+        claim_card(NoAtomicCreate(), "1", A)
+
+
+# ── the deployment's id, and doctor ───────────────────────────────────────────────────────────
+
+def test_the_deployment_id_is_configured_or_derived_from_namespace_and_task_queue(monkeypatch):
+    from beeverforge.runtime.claims import deployment_id
+
+    monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT", raising=False)
+    monkeypatch.setenv("TEMPORAL_NAMESPACE", "acme-eu")
+    assert deployment_id() == "acme-eu/beeverforge-jobs"
+    assert deployment_id() == deployment_id(), "stable"
+
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "eu-west")
+    assert deployment_id() == "eu-west"
+
+
+def _doctor(shared: tuple[bool, str, str]):
+    """Every line `doctor` prints for a project whose `shared_board` probe answers `shared`."""
+    from beeverforge.doctor import diagnose
+    from tests.pinned_probes import a_fully_pinned_probe_set
+
+    report = diagnose(a_fully_pinned_probe_set(shared_board=lambda: shared))
+    return {f.check: f for f in report.findings}
+
+
+def test_doctor_says_the_deployment_and_shared_board_per_project(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "eu-west")
+
+    off = _doctor((False, "", ""))
+    assert off["deployment"].ok and "eu-west" in off["deployment"].message
+    assert off["shared_board"].ok and "shared_board is off" in off["shared_board"].message
+
+    on = _doctor((True, "atomic", "GitHub"))["shared_board"]
+    assert on.ok and "shared_board is on" in on.message and "eu-west" in on.message
+
+
+def test_doctor_refuses_shared_board_on_a_forge_that_cannot_claim(monkeypatch):
+    found = _doctor((True, "unsupported", "Gitea"))["shared_board"]
+
+    assert not found.ok
+    assert "Gitea reports claims: unsupported" in found.message
+    assert "shared_board off" in found.remedy
+
+
+def test_the_doctor_probe_reads_the_project_and_its_forges_row(tmp_path):
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.doctor import probes_for
+
+    def _shared_board_probe(project):
+        return probes_for(project).shared_board()
+
+    def project(shared: bool) -> Project:
+        return Project(name="shop", repo_path=str(tmp_path), shared_board=shared,
+                       tracker=ProviderRef(kind="github", repo="acme/app"))
+
+    assert _shared_board_probe(project(False)) == (False, "", "")
+    assert _shared_board_probe(project(True)) == (True, "atomic", "GitHub")
