@@ -393,6 +393,9 @@ class Probes:
     #: are absent". Defaulting to `{}` would read every route as missing every credential and
     #: refuse pickup for deployments that are configured correctly.
     env_in_box: Callable[[tuple[str, ...]], dict[str, str] | None] = lambda _names: None
+    #: The worker's own environment, which is where a provider variable the box withholds is set
+    #: (#885). Only names are read from it; a default of nothing says nothing of the worker.
+    worker_env: Callable[[], dict[str, str]] = dict
     #: For each trust-store variable SET inside the box, how many certificates the file it names
     #: actually contains: `-1` when the variable names a file that is not there, `None` (the value)
     #: when it could not be counted. `None` (the return) means this Probes cannot look inside.
@@ -1049,7 +1052,8 @@ def prove(project: str, image: str, p: Probes, *,
     # the worker's own environment — the route looks configured and the box runs without it. This
     # is the only place that difference can be seen, and it costs nothing to look.
     route = p.auth_route()
-    present = p.env_in_box(_route_names(route))
+    worker = p.worker_env()
+    present = p.env_in_box(_route_names(route) + _withheld_set_on(worker, route))
     missing = route.missing(present) if present is not None else []
     # A PROVIDER SWITCH IS NOT A TOKEN VARIABLE (#472). The route is read from this machine's
     # environment, and a box that runs no image hands the harness a switch only when the project's
@@ -1059,7 +1063,7 @@ def prove(project: str, image: str, p: Probes, *,
     # `CLAUDE_CODE_USE_BEDROCK=1` on the machine and an empty `box.env`: the station passed with
     # "no CLAUDE_CODE_USE_BEDROCK inside the box, and this box needs none".
     withheld = ([] if p.honours_image or present is None
-                else _switches_not_in(route, present))
+                else _withheld_not_in(route, present, worker))
     if present is None:
         proof.findings.append(Finding(
             "harness auth", True, f"the {route.name} route was not checked inside this box"))
@@ -1073,10 +1077,9 @@ def prove(project: str, image: str, p: Probes, *,
         proof.findings.append(Finding(
             "harness auth", False,
             f"this machine's environment selects the {route.name} route with {names}, and this "
-            f"box does not hold {names}: it hands the harness a provider variable (a switch, "
-            f"the gateway URL, a region, a model id) only when the "
+            f"box does not hold {names}: it hands the harness a provider variable only when the "
             f"project's `box.env` names it, so the harness in this box does not take the "
-            f"{route.name} route",
+            f"{route.name} route as this machine does",
             f"if this project reaches its model through {route.name}, name {names} in its "
             f"`box.env` and run this again. If the switch is set for another project on this "
             f"machine, change nothing: the harness in this box signs in with the login on this "
@@ -1297,20 +1300,35 @@ def _route_names(route) -> tuple[str, ...]:
     return tuple(dict.fromkeys(names))
 
 
-def _switches_not_in(route, present: dict[str, str]) -> list[str]:
-    """The provider variables the route needs that are not set inside the box.
-
-    The lists are the worktree box's own (`worktree._PROVIDER_SWITCH_VARS` and
-    `_PROVIDER_ROUTE_VARS`, #885), so what this names is what that box withholds and nothing
-    else."""
+def _provider_vars() -> tuple[str, ...]:
+    """Every provider variable the worktree box withholds unless `box.env` names it (#472, #885)."""
     from beeverforge.adapters.sandbox.worktree import _PROVIDER_ROUTE_VARS, _PROVIDER_SWITCH_VARS
 
+    return tuple(dict.fromkeys(_PROVIDER_SWITCH_VARS + tuple(_PROVIDER_ROUTE_VARS)))
+
+
+def _withheld_set_on(worker: dict[str, str], route) -> tuple[str, ...]:
+    """The provider variables set on the worker, to be asked about inside the box."""
+    return tuple(n for n in _provider_vars() if (worker.get(n) or "").strip()
+                 and n not in _route_names(route))
+
+
+def _withheld_not_in(route, present: dict[str, str], worker: dict[str, str]) -> list[str]:
+    """The provider variables the box withholds, named so the operator can put them in `box.env`.
+
+    Two readings, both limited to the worktree box's own lists (`worktree._PROVIDER_SWITCH_VARS`
+    and `_PROVIDER_ROUTE_VARS`, #885) so this names what that box withholds and nothing else: a
+    variable the route requires that is not set inside the box, and any other provider variable
+    that IS set on the worker and is not set inside the box."""
+    withheld = set(_provider_vars())
     held = {name for name, value in present.items() if (value or "").strip()}
     wanted = [group for group in route.requires if not held.intersection(group)]
     if route.name == "gateway" and "ANTHROPIC_BASE_URL" not in held:
         wanted.insert(0, ("ANTHROPIC_BASE_URL",))
-    return [name for group in wanted for name in group
-            if name in _PROVIDER_SWITCH_VARS or name in _PROVIDER_ROUTE_VARS]
+    names = [name for group in wanted for name in group if name in withheld]
+    names += [n for n in withheld
+              if (worker.get(n) or "").strip() and n not in held]
+    return list(dict.fromkeys(names))
 
 
 def _asks_the_harness(p: Probes, missing) -> bool:
@@ -2107,6 +2125,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
                                   if box is not None else _harness_binary(project)),
             auth_route=_route,
             env_in_box=_env_in_box,
+            worker_env=lambda: dict(os.environ),
             trust_files=_trust_files,
             # WHY IT DID NOT START, for a caller that must not run anything in it. Every other
             # probe here answers through `_in_box`, which reports a missing box as exit 1 — right

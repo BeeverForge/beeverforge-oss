@@ -10,8 +10,9 @@ project's judging roles to a provider they had no credentials for. The claims, e
 
   1. the worktree withholds a switch the project does not name;
   2. it keeps one the project names;
-  3. the list is every switch the routes read: Bedrock and Vertex, and nothing the routes do not
-     read (a switch they do not read is left as it is).
+  3. `_PROVIDER_SWITCH_VARS` is the two switches the routes read, Bedrock and Vertex; the Foundry
+     switch, which they do not read, is withheld through `_PROVIDER_ROUTE_VARS` (#885), and a row
+     here cuts it from that list.
 """
 
 TEST = "tests/test_a_provider_switch_reaches_a_judging_role_only_when_its_project_names_it.py"

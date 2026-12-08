@@ -28,8 +28,20 @@ WORKTREE = "beeverforge/adapters/sandbox/worktree.py"
 MUTATIONS = [
     # 1. named
     ("THE DEFECT: a withheld switch is passed with the login sentence", PROVE,
-     "                else _switches_not_in(route, present))\n",
+     "                else _withheld_not_in(route, present, worker))\n",
      "                else [])\n"),
+    # 1b. a variable set on the worker and not in the box (#885)
+    ("a provider variable set on the worker and withheld by the box is not named", PROVE,
+     "    names += [n for n in withheld\n",
+     "    names += [n for n in ()\n"),
+    # 1c. the box is asked about it (#885)
+    ("the box is not asked about the variables only the worker sets", PROVE,
+     "    present = p.env_in_box(_route_names(route) + _withheld_set_on(worker, route))\n",
+     "    present = p.env_in_box(_route_names(route))\n"),
+    # 1d. one that reaches the box is not named (#885)
+    ("a worker variable that reaches the box is called withheld", PROVE,
+     "              if (worker.get(n) or \"\").strip() and n not in held]\n",
+     "              if (worker.get(n) or \"\").strip()]\n"),
     # 2. advisory, not a failure
     ("another project's switch refuses this project's pickup", PROVE,
      'f"machine, or with a token variable that reaches it",\n            advisory=True))\n',
@@ -40,8 +52,8 @@ MUTATIONS = [
      "    withheld = ([] if present is None\n"),
     # 4. only a provider switch
     ("a missing token variable is read as a withheld switch", PROVE,
-     "            if name in _PROVIDER_SWITCH_VARS or name in _PROVIDER_ROUTE_VARS]\n",
-     "            if True]\n"),
+     "    names = [name for group in wanted for name in group if name in withheld]\n",
+     "    names = [name for group in wanted for name in group]\n"),
     # 5. only when it is absent
     ("a switch that reaches the box is called withheld", PROVE,
      "    wanted = [group for group in route.requires if not held.intersection(group)]\n",
