@@ -1073,7 +1073,8 @@ def prove(project: str, image: str, p: Probes, *,
         proof.findings.append(Finding(
             "harness auth", False,
             f"this machine's environment selects the {route.name} route with {names}, and this "
-            f"box does not hold {names}: it hands the harness a provider switch only when the "
+            f"box does not hold {names}: it hands the harness a provider variable (a switch, "
+            f"the gateway URL, a region, a model id) only when the "
             f"project's `box.env` names it, so the harness in this box does not take the "
             f"{route.name} route",
             f"if this project reaches its model through {route.name}, name {names} in its "
@@ -1289,18 +1290,27 @@ def trust_script(names: tuple[str, ...] = TRUST_VARS) -> str:
 
 def _route_names(route) -> tuple[str, ...]:
     """Every variable name the route would accept — asked about by NAME, answered by presence."""
-    return tuple(dict.fromkeys(name for group in route.requires for name in group))
+    names = [name for group in route.requires for name in group]
+    # the gateway is chosen by its URL, which no requirement lists, and the box withholds it (#885)
+    if route.name == "gateway":
+        names.insert(0, "ANTHROPIC_BASE_URL")
+    return tuple(dict.fromkeys(names))
 
 
 def _switches_not_in(route, present: dict[str, str]) -> list[str]:
-    """The provider switches the route requires that are not set inside the box.
+    """The provider variables the route needs that are not set inside the box.
 
-    The list is the worktree box's own (`worktree._PROVIDER_SWITCH_VARS`), so what this names is
-    what that box withholds and nothing else."""
-    from beeverforge.adapters.sandbox.worktree import _PROVIDER_SWITCH_VARS
+    The lists are the worktree box's own (`worktree._PROVIDER_SWITCH_VARS` and
+    `_PROVIDER_ROUTE_VARS`, #885), so what this names is what that box withholds and nothing
+    else."""
+    from beeverforge.adapters.sandbox.worktree import _PROVIDER_ROUTE_VARS, _PROVIDER_SWITCH_VARS
 
-    return [name for name in _route_names(route)
-            if name in _PROVIDER_SWITCH_VARS and not (present.get(name) or "").strip()]
+    held = {name for name, value in present.items() if (value or "").strip()}
+    wanted = [group for group in route.requires if not held.intersection(group)]
+    if route.name == "gateway" and "ANTHROPIC_BASE_URL" not in held:
+        wanted.insert(0, ("ANTHROPIC_BASE_URL",))
+    return [name for group in wanted for name in group
+            if name in _PROVIDER_SWITCH_VARS or name in _PROVIDER_ROUTE_VARS]
 
 
 def _asks_the_harness(p: Probes, missing) -> bool:

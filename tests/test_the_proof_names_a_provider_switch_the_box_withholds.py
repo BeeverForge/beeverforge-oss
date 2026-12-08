@@ -204,3 +204,16 @@ def test_on_one_machine_the_proof_names_the_switch_only_for_the_project_that_doe
     auth = _the(unnamed, "harness auth")
     assert not auth.ok and auth.advisory and BEDROCK in auth.message
     assert unnamed.ok, [f.message for f in unnamed.failures()]
+
+
+# ── the rest of the provider's variables (#885) ─────────────────────────────────────────────────
+
+def test_a_gateway_url_the_box_withholds_is_named():
+    machine = {"ANTHROPIC_BASE_URL": "https://gw.example", "ANTHROPIC_AUTH_TOKEN": "t"}
+    route = resolve_route(_project(), env=machine)
+
+    proof = prove("p", "", _probes(auth_route=lambda: route, env_in_box=lambda names: {}))
+
+    auth = _the(proof, "harness auth")
+    assert not auth.ok and auth.advisory
+    assert "ANTHROPIC_BASE_URL" in auth.message and "box.env" in auth.remedy

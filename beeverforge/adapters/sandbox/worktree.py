@@ -871,15 +871,50 @@ _AGENT_CRED_VARS = ("BEEVERFORGE_AGENT_TOKENS",)
 # switch in `box.env`: the container box passes nothing else, and `routes.declared_route` reads the
 # route from there. A switch the routes do not read is left as it is.
 #
-# WHAT THIS LIST DOES NOT HOLD, so nobody reads more into it: the gateway's `ANTHROPIC_BASE_URL`,
-# which `declared_route` reads as a route too, and `CLAUDE_CODE_USE_FOUNDRY`, which the routes do
-# not read. Both still reach every project's worktree box from the worker's environment. #472 asks
-# for the two switches and for every other variable unchanged, and a deployment whose default
-# route is set there by one of those two would lose it for every project that does not name it.
+# This list is the two switches the routes read. The rest of a provider's variables follow
+# `box.env` the same way and are listed, each with its reason, in `_PROVIDER_ROUTE_VARS` (#885).
 #
-# `box prove` reads this list (`box_prove._switches_not_in`): on a box that runs no image, a
-# switch the machine's route requires and the box does not hold is said there, by name.
+# `box prove` reads both (`box_prove._withheld_not_in`): on a box that runs no image, a variable the
+# machine's route requires and the box does not hold is said there, by name.
 _PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+
+# THE REST OF A PROVIDER'S VARIABLES (#885), each reaching a worktree box only when the project's
+# `box.env` names it, and why. #472 withheld the two switches and left these, so a project on one
+# provider still received another's gateway, region and model ids from the worker's environment:
+# a project with no gateway sent its harness to someone else's, and a model id of one provider was
+# asked of another. A project that uses one of them names it in `box.env`, as the container box
+# already requires. NOT on this list: `ANTHROPIC_API_KEY` and `CLAUDE_CODE_OAUTH_TOKEN`, the
+# harness's own login, which the container box passes by default and the box needs to sign in.
+_PROVIDER_ROUTE_VARS: dict[str, str] = {
+    # the gateway
+    "ANTHROPIC_BASE_URL": "the gateway's URL: a project without a gateway would send its harness "
+                          "to another project's",
+    "ANTHROPIC_AUTH_TOKEN": "the gateway's credential, which this scrub did not already remove",
+    # Foundry
+    "CLAUDE_CODE_USE_FOUNDRY": "the Foundry switch: it sends the harness to Foundry as the other "
+                               "two switches send it to Bedrock or Vertex",
+    "ANTHROPIC_FOUNDRY_RESOURCE": "the Foundry resource the harness reaches",
+    "ANTHROPIC_FOUNDRY_BASE_URL": "the Foundry endpoint, a gateway under another name",
+    "ANTHROPIC_FOUNDRY_API_KEY": "Foundry's credential, which this scrub did not already remove",
+    # regions
+    "AWS_REGION": "Bedrock's region: the harness reads it to choose where to call",
+    "AWS_DEFAULT_REGION": "Bedrock's region, under the SDK's other name",
+    "CLOUD_ML_REGION": "Vertex's region: the harness reads it to choose where to call",
+    "VERTEX_REGION": "Vertex's region, under its other name",
+    "ANTHROPIC_VERTEX_PROJECT_ID": "the Google project Vertex bills and calls",
+    "ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION": "the region of the small model, which may differ "
+                                             "from the main one",
+    # model ids
+    "ANTHROPIC_MODEL": "the model id: one provider's id is rejected by another",
+    "ANTHROPIC_SMALL_FAST_MODEL": "the small model's id, provider-specific",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL": "the id the opus alias resolves to, provider-specific",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL": "the id the sonnet alias resolves to, provider-specific",
+    "ANTHROPIC_DEFAULT_HAIKU_MODEL": "the id the haiku alias resolves to, provider-specific",
+    # credentials the scrub did not already remove
+    "AWS_BEARER_TOKEN_BEDROCK": "a Bedrock API key: a credential for the model that sits outside "
+                                "the AWS set stripped above",
+    "GOOGLE_APPLICATION_CREDENTIALS": "the path to the Google credential Vertex signs in with",
+}
 
 # The key the panel signs a card preview's entry tokens with (ADR-0050). Only the panel needs it;
 # a workload holding it could mint its own way into any preview on the deployment. Stripped for
@@ -925,7 +960,8 @@ def _scrubbed_env(keep: tuple[str, ...] = ()) -> dict[str, str]:
     env = dict(os.environ)
     kept = {v for v in keep if v}
     # the provider switch follows `box.env` like the credentials (#472, `_PROVIDER_SWITCH_VARS`)
-    for var in _AWS_CRED_VARS + _FORGE_CRED_VARS + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS:
+    for var in (_AWS_CRED_VARS + _FORGE_CRED_VARS + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS
+                + tuple(_PROVIDER_ROUTE_VARS)):
         if var not in kept:
             env.pop(var, None)
     # never kept, whatever `box.env` says: no harness authenticates with the preview key

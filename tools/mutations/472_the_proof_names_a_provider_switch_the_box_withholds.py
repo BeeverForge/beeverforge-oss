@@ -40,18 +40,18 @@ MUTATIONS = [
      "    withheld = ([] if present is None\n"),
     # 4. only a provider switch
     ("a missing token variable is read as a withheld switch", PROVE,
-     '            if name in _PROVIDER_SWITCH_VARS and not (present.get(name) or "").strip()]\n',
-     '            if not (present.get(name) or "").strip()]\n'),
+     "            if name in _PROVIDER_SWITCH_VARS or name in _PROVIDER_ROUTE_VARS]\n",
+     "            if True]\n"),
     # 5. only when it is absent
     ("a switch that reaches the box is called withheld", PROVE,
-     '            if name in _PROVIDER_SWITCH_VARS and not (present.get(name) or "").strip()]\n',
-     "            if name in _PROVIDER_SWITCH_VARS]\n"),
+     "    wanted = [group for group in route.requires if not held.intersection(group)]\n",
+     "    wanted = list(route.requires)\n"),
     # 6. the station that fails names it
     ("a harness that cannot sign in is sent to the login alone", PROVE,
      "            if withheld:\n",
      "            if False:\n"),
     # 7. the real box
     ("the box hands over a switch the project does not name", WORKTREE,
-     " + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS:\n",
-     " + _AGENT_CRED_VARS:\n"),
+     " + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS\n",
+     " + _AGENT_CRED_VARS\n"),
 ]

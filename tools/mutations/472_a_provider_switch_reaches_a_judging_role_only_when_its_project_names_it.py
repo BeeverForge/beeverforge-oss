@@ -21,8 +21,8 @@ WORKTREE = "beeverforge/adapters/sandbox/worktree.py"
 MUTATIONS = [
     # 1. withheld
     ("TODAY'S DEFECT: the switches are not withheld", WORKTREE,
-     " + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS:\n",
-     " + _AGENT_CRED_VARS:\n"),
+     " + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS\n",
+     " + _AGENT_CRED_VARS\n"),
     # 2. kept when named
     # ONE CUT ABOVE THE TWO LINES THAT KEEP A NAMED VARIABLE (2026-12-02). The loop skips it
     # (`if var not in kept:`) and the re-read through the credential store below puts it back
@@ -39,8 +39,7 @@ MUTATIONS = [
     ("Bedrock's switch is not on the list", WORKTREE,
      '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n',
      '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_VERTEX",)\n'),
-    ("a switch the routes do not read is withheld", WORKTREE,
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n',
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",\n'
-     '                         "CLAUDE_CODE_USE_FOUNDRY")\n'),
+    ("the Foundry switch is not on the list", WORKTREE,
+     '    "CLAUDE_CODE_USE_FOUNDRY": "the Foundry switch:',
+     '    "CLAUDE_CODE_USE_FOUNDRY_UNUSED": "the Foundry switch:'),
 ]

@@ -62,9 +62,11 @@ def test_a_provider_switch_the_project_names_is_kept(switches):
     assert _scrubbed_env((VERTEX,))[VERTEX] == "1"
 
 
-def test_a_switch_the_routes_do_not_read_is_left_as_it_is(switches):
-    assert _scrubbed_env()[FOUNDRY] == "1"
-    assert _scrubbed_env((BEDROCK,))[FOUNDRY] == "1"
+def test_the_foundry_switch_follows_box_env_too(switches):
+    """#885: the switch the routes do not read is withheld as well, and kept when named."""
+    assert FOUNDRY not in _scrubbed_env()
+    assert FOUNDRY not in _scrubbed_env((BEDROCK,))
+    assert _scrubbed_env((FOUNDRY,))[FOUNDRY] == "1"
 
 
 def test_every_provider_switch_the_routes_read_is_one_the_worktree_withholds():
