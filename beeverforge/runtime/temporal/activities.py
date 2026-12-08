@@ -98,6 +98,7 @@ from beeverforge.runtime.temporal.io import (
     TurnProgress,
 )
 from beeverforge.util import yaml_io
+from beeverforge.util.bounded import BoundedDict
 
 if TYPE_CHECKING:
     from beeverforge.runtime.boxed_job import BoxConfig
@@ -4331,7 +4332,7 @@ async def scan_todo(inp: ScanInput) -> list[str]:
 #: few minutes). Per worker process: a restart says each held card once more, which is the worst
 #: it can do. Replaced by each scan with the cards held NOW, so a card that is labelled and later
 #: loses the label is named again.
-_held_for_labels_said: dict[str, set[str]] = {}
+_held_for_labels_said: BoundedDict[str, set[str]] = BoundedDict(1000)
 
 
 def _without_the_cards_missing_a_required_label(project_name: str, admitted: list[str],
@@ -4349,7 +4350,7 @@ def _without_the_cards_missing_a_required_label(project_name: str, admitted: lis
         return admitted
     kept = [ref for ref in admitted if carries_any(labels_of.get(ref, []), required)]
     held = [ref for ref in admitted if ref not in kept]
-    said = _held_for_labels_said.get(project_name, set())
+    said = _held_for_labels_said.get(project_name) or set()
     for ref in held:
         if ref not in said:
             activity.logger.info(
