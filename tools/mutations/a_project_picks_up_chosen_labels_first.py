@@ -119,9 +119,8 @@ MUTATIONS = [
      "            pass", ROWS),
 
     ("with the setting empty, the scan asks for labels anyway", ACTIVITIES,
-     '    priority = list(getattr(project, "pickup_priority", None) or [])\n    labels_of: dict',
-     '    priority = list(getattr(project, "pickup_priority", None) or []) or ["-"]\n'
-     "    labels_of: dict"),
+     "    if priority or required:\n        from beeverforge.adapters.board.base import items_with_labels",
+     "    if True:\n        from beeverforge.adapters.board.base import items_with_labels"),
 
     # ── the setting, its row and its report ─────────────────────────────────────────────────────
     ("the row writes nothing", CATALOG,
@@ -129,8 +128,12 @@ MUTATIONS = [
      "        changed = False", SETTING),
 
     ("the shell verb stores `urgent,bug` as one label", CLI,
-     '    wanted = [part for label in labels or [] for part in label.split(",")]',
-     "    wanted = list(labels or [])", SETTING),
+     '    wanted = [part for label in labels or [] for part in label.split(",")]\n'
+     '    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}\n'
+     '    _says_the_row(_perform("pickup_priority"',
+     '    wanted = list(labels or [])\n'
+     '    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}\n'
+     '    _says_the_row(_perform("pickup_priority"', SETTING),
 
     ("a label that is not text is stored", LABELS,
      '        if not isinstance(item, str):\n            raise ValueError(f"{item!r} is not a label '
