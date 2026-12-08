@@ -1327,9 +1327,16 @@ you only want to know.
 `environments:`): that deploy is the last stage the change has to reach, so the card stays *In
 review* after the merge and becomes Done — and whoever asked for it hears it is ready and is asked
 whether it worked — only when the deploy is green. A deploy that fails, or is never seen to finish
-within `timeout_minutes`, delivers nothing: the card goes to *Needs Action* saying so, and moving
-it to Done once the deploy is fixed is what delivers it. (On GitHub, the pull request then names
-its card without `Closes #N`, so the forge does not close it at the merge either.)
+within `timeout_minutes`, delivers nothing: the card goes to *Needs Action* saying so. Once the
+deploy is green, or you have seen the change live, moving it to Done is what delivers it — drag it
+there on the board, or run the command its comment names,
+`beeverforge act card_move -p <project> -i <card> -P column=done`. That move is accepted for this
+card only (its pull request merged, and the watched deploy is what holds it), and it does what a
+green deploy does: Done, the person who moved it named on the card, and whoever asked for it told.
+A later run of the deploy is not watched, so a re-run that turns green does not move the card by
+itself. Closing such a card instead records it as delivered too, never as withdrawn. (On GitHub,
+the pull request then names its card without `Closes #N`, so the forge does not close it at the
+merge either.)
 
 **`url:` is what turns the report into a request.** With it, a green deploy asks somebody to look
 — on the panel, and, if the project has a product channel (§9), in the client's own words and

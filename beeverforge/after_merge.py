@@ -113,11 +113,43 @@ def deployed(env: str, url: str = "") -> str:
             f"declares, and this card is Done.")
 
 
-def not_deployed(env: str, status: str, minutes: int) -> str:
+#: THE ACT A PERSON TAKES ON A CARD HELD HERE (#979): the board's own move into Done, which the
+#: action layer accepts from a person for exactly this card — its pull request merged and its
+#: watched deploy held it (`catalog._delivered_by_hand`). Named here so the sentence that sends a
+#: person to it and the row that answers it cannot drift apart.
+DELIVER_IT = "card_move"
+#: The column it names: the neutral key, which every board answers whatever it calls its Done.
+INTO = "done"
+
+
+def deliver_it(project: str = "", issue: str = "") -> str:
+    """The command that delivers a card its watched deploy held, as a person types it."""
+    if not (str(project or "").strip() and str(issue or "").strip()):
+        return f"`{DELIVER_IT}` with `column={INTO}`"
+    return f"`beeverforge act {DELIVER_IT} -p {project} -i {issue} -P column={INTO}`"
+
+
+def not_deployed(env: str, status: str, minutes: int, *, project: str = "",
+                 issue: str = "") -> str:
     """What the card says when the watched deploy failed or was never seen to finish: nothing is
-    delivered, and a person is who moves it on."""
+    delivered, and a person is who moves it on — by the act that does (#979).
+
+    IT NAMED AN ACT THAT WAS REFUSED. "Moving this card to Done is what delivers it", and a person's
+    move into Done was refused as the factory's column, while a close recorded the merged card as
+    withdrawn. The move now delivers exactly this card, and the sentence names it — on the board,
+    and as the command, with the card's own project and number when the watch knows them."""
     what = ("failed" if status == "failure"
             else f"was not seen to finish within {minutes} minutes")
     return (f"The {env} deploy {what}: the change has not reached the last stage this project "
             f"declares, so nothing is delivered and nobody is told it is ready. Once the deploy "
-            f"is green, moving this card to Done is what delivers it.")
+            f"is green, or you have seen the change live, move this card to Done — on the board, "
+            f"or with {deliver_it(project, issue)}: that delivers it, and tells whoever asked for "
+            f"it.")
+
+
+def deployed_by_hand(who: str) -> str:
+    """What the card says when a PERSON says its change is live after the watched deploy held it
+    (#979) — who said so, and what it means: the card is Done, as a green deploy makes it."""
+    return (f"{who} says the change is deployed: the deploy the factory watched was not seen "
+            f"green, and the change reached the last stage this project declares all the same. "
+            f"This card is Done.")

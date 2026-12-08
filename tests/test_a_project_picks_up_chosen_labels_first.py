@@ -314,7 +314,7 @@ def test_once_the_gate_lets_the_prerequisite_through_the_hotfix_follows_it(monke
                       unproven=())
     _free(monkeypatch, 5)
 
-    assert _scan_the_product() == [WEB, "8", "7"]
+    assert _scan_the_product() == [WEB, "7"], "a card started beside the card it waits on (#874)"
 
     _free(monkeypatch, 1)
 

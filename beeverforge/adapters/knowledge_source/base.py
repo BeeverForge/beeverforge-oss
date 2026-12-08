@@ -107,7 +107,12 @@ class KnowledgeSource(Protocol):
     """One row: `search` yields what it found as it finds it, or raises `NotAsked` with why. A row
     whose `search` takes `stop` (a `threading.Event`) is handed one, set when the turn stops
     waiting: it ends its read there and closes what it opened. One that does not is called
-    without it, and its reader ends when its own search does."""
+    without it, and its reader ends when its own search does.
+
+    A row whose `search` takes `person` is handed, when the product's binding asks for it
+    (`product.knowledge.names_person`) and the turn has one, the subject the deployment's identity
+    knows the person asking by — never text from the turn. It leaves the deployment, so a row
+    sends it nowhere but its own service and writes it in no log line, sentence or audit text."""
 
     def search(self, query: str, *, product: str = "",
                excluding: tuple[Place, ...] = ()) -> Iterator[Found]: ...

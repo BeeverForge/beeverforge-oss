@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 log = logging.getLogger("beeverforge.product.speaker")
 
@@ -53,6 +53,8 @@ class Person:
     id: str
     role: str = CLIENT
     approver: bool = False
+    #: Which door carried them (`Message.via`): provenance, never permission. "" when not said.
+    via: str = field(default="", compare=False)
 
 
 def person(project, speaker: str, *, via: str = "api") -> Person:
@@ -63,6 +65,8 @@ def person(project, speaker: str, *, via: str = "api") -> Person:
         return Person(id="")
     from beeverforge.product.module import may_act
 
+    seen = str(via or "")
+
     try:
         approver = bool(may_act(project, who, via=via))
     except Exception:  # noqa: BLE001 — a client is the safe reading of an unreadable allowlist
@@ -72,14 +76,24 @@ def person(project, speaker: str, *, via: str = "api") -> Person:
     cfg = getattr(project, "product", None)
     engineers = {str(e).strip() for e in (getattr(cfg, "engineers", None) or ())}
     if who in engineers:
-        return Person(id=who, role=ENGINEER, approver=approver)
-    return Person(id=who, role=ADMIN if approver else CLIENT, approver=approver)
+        return Person(id=who, role=ENGINEER, approver=approver, via=seen)
+    return Person(id=who, role=ADMIN if approver else CLIENT, approver=approver, via=seen)
 
 
 def sealed(value: str) -> str:
     """`value` as something that can be compared and never read — "" for nothing."""
     value = str(value or "").strip()
     return hashlib.sha256(value.encode("utf-8")).hexdigest()[:12] if value else ""
+
+
+#: The door of a speaker who is the SHELL's own user (`beeverforge act`, the CLI): their id is a
+#: login on the host, not a subject at the deployment's identity provider (#916).
+SHELL = "cli"
+
+
+def is_shell(via: str) -> bool:
+    """Whether a speaker came through the shell, whose id is a host login and no subject."""
+    return str(via or "").strip().lower() == SHELL
 
 
 #: The prefix of a speaker a chat add-on could not map to a person of the platform. No identity
@@ -163,4 +177,4 @@ def render(speaker: Person | None) -> str:
 
 
 __all__ = ["ADMIN", "CLIENT", "ENGINEER", "GUEST", "ROLES", "Person", "guest", "is_guest",
-           "of_channel", "person", "render", "sealed"]
+           "is_shell", "of_channel", "person", "render", "sealed"]

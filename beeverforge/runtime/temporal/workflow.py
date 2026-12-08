@@ -654,7 +654,9 @@ class DeployWatchWorkflow:
           failed    held for a person (`on_hold`, Needs Action: the door's `parked`) with what
           or never  happened on the card, like a red stage of a promotion chain: nothing is
           seen      delivered and nobody is told it is ready. `_notify` above has already said it
-                    where the watch speaks.
+                    where the watch speaks. The note names the act that delivers it once the
+                    change is live after all — a person's move into Done (#979), which reads this
+                    park in the card's record (`reading.held_by_its_deploy`).
 
         SETTLED, THEN RECORDED: the journal says what the card became, so the card is moved first.
 
@@ -666,8 +668,11 @@ class DeployWatchWorkflow:
             return
         green = status == "success"
         state = JobState.DONE if green else JobState.ON_HOLD
+        # NOT SEEN GREEN NAMES THE ACT THAT DELIVERS THE CARD, with its project and number (#979).
+        # Only the activity's input changes, which replay records rather than compares
         note = (after_merge.deployed(inp.env, inp.url) if green
-                else after_merge.not_deployed(inp.env, status, inp.timeout_minutes))
+                else after_merge.not_deployed(inp.env, status, inp.timeout_minutes,
+                                              project=inp.project, issue=inp.issue))
         try:
             await workflow.execute_activity(
                 settle_ticket,

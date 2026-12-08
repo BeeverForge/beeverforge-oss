@@ -25,7 +25,8 @@ MUTATIONS = [
      '                                                  else "closed", language=lang)\n',
      '            result.detail = card_withdrawn_result(ref=number, how="closed", language=lang)\n'),
     ("the close control never hears that the card is finished", CATALOG,
-     "                                   removes=can_remove, finished=finished,\n",
+     # RE-PINNED 2026-12-07 (#979): the words follow the close's reading, the column or the merge
+     "                                   removes=can_remove, finished=closes_delivered,\n",
      "                                   removes=can_remove, finished=False,\n"),
     ("a finished card's control still says not done", VOICE,
      '    if finished:\n        words["ask_close"] = words["ask_close_finished"]\n',

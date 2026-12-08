@@ -518,6 +518,58 @@ async def test_a_deploy_that_fails_or_is_never_seen_delivers_nothing(
     assert ("notified", status) in _LOG, "the watch stopped saying it where it always did"
 
 
+def _the_act_named_in(note: str) -> tuple[str, dict[str, str]]:
+    """The command a card's note names, read as `beeverforge act` reads its arguments — so what
+    runs is what the card says."""
+    import shlex
+
+    [command] = [part for part in note.split("`") if part.startswith("beeverforge act ")]
+    name, *rest = shlex.split(command)[2:]
+    params: dict[str, str] = {}
+    for flag, value in zip(rest[::2], rest[1::2], strict=True):
+        if flag == "-P":
+            key, _, value = value.partition("=")
+        else:
+            key = {"-p": "project", "-i": "issue"}[flag]
+        params[key] = value
+    return name, params
+
+
+@pytest.mark.parametrize("probes,status", [
+    ([{"status": "failure", "run_url": "u/9"}], "failure"),
+    ([{"status": "pending", "run_url": "u/7"}], "timeout"),
+], ids=["failed", "never seen"])
+@pytest.mark.owns_its_engine
+async def test_a_held_card_is_delivered_by_the_act_its_note_names_once_the_change_is_live(
+        env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch,
+        probes, status):
+    """#979. The deploy failed, or was never seen to finish, and the change is live all the same —
+    a start check that gave up during the platform's restart, a CI trigger that never fired. The
+    note the watch left on the card names the act that delivers it, and that act, run as written
+    by a person, delivers it exactly as a green deploy does: Done, and the delivery announced to
+    whoever asked, after the merge telling and nothing else."""
+    from beeverforge import actions
+
+    ref = _asked_for(deployment, tracker, board, tmp_path, monkeypatch)
+    _RUN["post_merge_deploy"] = _deploy(timeout_minutes=5)
+    _PROBES[:] = probes
+    result, watched, _, _ = await _job(env, ref)
+    assert result.state is JobState.MERGED and watched == status
+    assert _column(board, ref) == "Needs Action"
+    [held] = [e[2] for e in _LOG if e[0] == "settle" and e[1] == JobState.ON_HOLD.value]
+
+    name, params = _the_act_named_in(held)
+    out = await actions.perform(name, by=actions.Actor(id="rob", display="Rob", via="cli",
+                                                       admin=True), **params)
+
+    assert out.ok and out.data["event"] == "delivered", out.message
+    assert _column(board, ref) == "Done"
+    assert _told() == [(KEY, _went_in(ref, stages=True)),
+                       (KEY, _announced(deployment, ref))], _told()
+    assert any(c.startswith("Rob (via cli) says the change is deployed")
+               for c in [c.body for c in tracker.comments(f"#{ref}")]), "who said so is not on it"
+
+
 @pytest.mark.owns_its_engine
 async def test_a_watch_that_could_not_start_leaves_the_card_settled_where_it_always_was(
         env, deployment, tracker, board, door, done_reads_delivered, tmp_path, monkeypatch):

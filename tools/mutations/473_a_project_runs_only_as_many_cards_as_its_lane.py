@@ -44,8 +44,8 @@ MUTATIONS = [
      "        if name == project_name:\n",
      "        if True:\n"),
     ("a job is read without the registered names (its last hyphen decides)", ACTIVITIES,
-     "        name, ref = parse_job_id(wf.id, known_projects=names)\n",
-     "        name, ref = parse_job_id(wf.id, known_projects=[])\n"),
+     "\n        name, ref = parse_job_id(wf.id, known_projects=names)\n",
+     "\n        name, ref = parse_job_id(wf.id, known_projects=[])\n"),
 
     # 3. the room
     ("running jobs do not reduce the room", ACTIVITIES,

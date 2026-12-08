@@ -6,8 +6,9 @@ search within, and the places to leave out (`EXCLUDING_FIELD`): the product's co
 and its board, whose documents the role's own search already reads. It authenticates with the
 bearer token of the role registered for THIS product — `product.knowledge.token_env` in the
 registry names where it is — so the role reads what that registration lets it read, and nothing
-else, and names no person: the product role answers on a ticket, and who may talk to the role is
-the deployment's to decide (docs/configuration.md).
+else, and names no person unless the product's binding asks for it (`product.knowledge.
+names_person`, #916): then the turn's subject is sent as `PERSON_HEADER`. Who may talk to the role
+is the deployment's to decide (docs/configuration.md).
 
 ONE TOKEN PER PRODUCT, NEVER ONE FOR THE DEPLOYMENT. A deployment serves many products, and a role
 shared by two would read one product for the other. So there is no deployment-wide token: a
@@ -84,6 +85,12 @@ REFUSAL_BYTES = 4096
 SHORT_WAIT_SECONDS = 2.0
 #: Hosts a token may be sent to over plain http: this machine's own.
 _LOOPBACK_NAMES = frozenset({"localhost"})
+
+#: THE HEADER THAT NAMES THE PERSON ASKING (#916): their id at the service, or their subject at the
+#: identity provider. Sent only when the turn names one, and only to `URL_ENV`'s address.
+PERSON_HEADER = "Knowledge-Person"
+#: The longest person a header carries; a longer one is no subject, and is named to nobody.
+MAX_PERSON_CHARS = 256
 
 NAME = "BeeverForge Knowledge"
 
@@ -262,11 +269,16 @@ class KnowledgeService:
         return cls(url=url, token_env=token_env, timeout=registry.bound())
 
     def search(self, query: str, *, product: str = "", excluding: tuple[Place, ...] = (),
-               stop: threading.Event | None = None) -> Iterator[Found]:
+               stop: threading.Event | None = None, person: str = "") -> Iterator[Found]:
         """What the service finds, as it finds it. `stop`, once set, ends the read at the next
         thing the stream sends and closes the connection: a turn that stopped waiting at its bound
-        leaves no reader behind it, however long the service keeps the stream open."""
+        leaves no reader behind it, however long the service keeps the stream open.
+
+        `person`, when there is one, is sent as `PERSON_HEADER` to this service's address and to
+        no other (redirects are not followed). It is the deployment's subject: it is in no log
+        line and no sentence of this module, and never in the body."""
         body = _request(query, product, excluding)
+        named = _person_header(person)
         for attempt in (1, 2):
             try:
                 with httpx.Client(timeout=self.timeout, follow_redirects=False,
@@ -275,7 +287,7 @@ class KnowledgeService:
                             "POST", f"{self.url}{SEARCH_PATH}", content=json.dumps(body),
                             headers={"Authorization": f"Bearer {_the_token(self.token_env)}",
                                      "Content-Type": "application/json",
-                                     "Accept": "text/event-stream"}) as response:
+                                     "Accept": "text/event-stream", **named}) as response:
                         if response.status_code == 429 and attempt == 1:
                             wait = _retry_after(response.headers.get("retry-after"))
                             if wait is None or wait > SHORT_WAIT_SECONDS:
@@ -296,6 +308,25 @@ class KnowledgeService:
                 log.warning("BEEVERFORGE_KNOWLEDGE_SOURCE_FAILED %s", type(exc).__name__)
                 raise NotAsked(f"the connection to it failed ({type(exc).__name__})") from None
             time.sleep(wait)
+
+
+def _person_header(person: str) -> dict[str, str]:
+    """`{PERSON_HEADER: person}` for a person that is one line of printable ASCII within
+    `MAX_PERSON_CHARS`, else `{}`: a subject is an id or an address, and a value that could end the
+    header line, or that no header carries, is named to nobody. The search then goes out UNNAMED,
+    and one log line says so — by its reason, never by the value, which is the deployment's."""
+    said = str(person or "").strip()
+    if not said:
+        return {}
+    if len(said) > MAX_PERSON_CHARS:
+        reason = "too_long"
+    elif not said.isascii() or not said.isprintable():
+        reason = "not_printable_ascii"
+    else:
+        return {PERSON_HEADER: said}
+    log.warning("BEEVERFORGE_KNOWLEDGE_PERSON_NOT_SENT reason=%s — searched without naming the "
+                "person", reason)
+    return {}
 
 
 def _request(query: str, product: str, excluding: tuple[Place, ...]) -> dict:
@@ -332,6 +363,8 @@ _REFUSALS = {
 }
 #: The reason the service's 403 gives when its licence's term has ended.
 LICENCE_ENDED_REASON = "licence_ended"
+#: The reason the service's 403 gives when the person a request names is not one it knows (#916).
+PERSON_UNKNOWN_REASON = "person_unknown"  # the documented contract: docs/configuration.md
 
 
 def _refused(response: httpx.Response) -> str:
@@ -349,6 +382,10 @@ def _refused(response: httpx.Response) -> str:
             reason = None
         if reason == LICENCE_ENDED_REASON:
             return "its licence term has ended (HTTP 403)"
+        if reason == PERSON_UNKNOWN_REASON:
+            # THE SENTENCE NAMES NO ONE: the subject is the deployment's, and the sentence is read
+            # by the role and written to the manifest
+            return "did not search: the person asking is not known there (HTTP 403)"
     return _REFUSALS.get(response.status_code, f"answered HTTP {response.status_code}")
 
 

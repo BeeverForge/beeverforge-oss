@@ -40,6 +40,9 @@ class ProductKnowledge(BaseModel):
     token_env: str = ""
     #: the product's name at the service; "" → the `product:` its context repository declares
     product: str = ""
+    #: WHETHER A TURN NAMES THE PERSON ASKING to the service (`Knowledge-Person`, #916). Off unless
+    #: said: the person's subject at the deployment's identity provider leaves the deployment.
+    names_person: bool = False
 
 
 class ProductConfig(BaseModel):

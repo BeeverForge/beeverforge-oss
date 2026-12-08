@@ -89,7 +89,9 @@ MUTATIONS = [
      "as duplicates once looked like downstream", CATALOG,
      # RE-PINNED 2026-09-19 (#162): the word is decided by the card's column now, so the cut is
      # "every close is a delivery" rather than a flipped literal.
-     "    delivered = has_finished(stage.key)\n",
+     # RE-PINNED 2026-12-07 (#979): the column and a merge the card's record holds are one
+     # reading (`_closes_delivered`), which every close asks; the cut replaces it
+     "    delivered = await asyncio.to_thread(_closes_delivered, proj, stage.key, issue)\n",
      "    delivered = True\n"),
 
     # The `required` tuple protects a MISSING reason. The in-function check below protects a reason
