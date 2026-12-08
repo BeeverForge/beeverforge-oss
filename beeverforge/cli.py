@@ -354,9 +354,9 @@ def project_pickup_priority(
 @project_app.command("pickup-requires-any")
 def project_pickup_requires_any(
     name: str,
-    labels: list[str] = typer.Argument(  # noqa: B008 — typer's own idiom
-        None, help="the labels, a card carrying one of them being picked up, as separate words "
-                   "or separated by commas; none prints the list in force"),
+    labels: Annotated[list[str] | None, typer.Argument(
+        help="the labels, a card carrying one of them being picked up, as separate words "
+             "or separated by commas; none prints the list in force")] = None,
     clear: bool = typer.Option(False, "--clear", help="pick up every card again"),
 ) -> None:
     """Which labels a card must carry one of to be picked up — a card with none stays in TO-DO,
