@@ -16,7 +16,7 @@ from beeverforge.contracts import JobState
 from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
 from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
 from beeverforge.runtime.temporal.workflow import JobParams, JobWorkflow
-from tests.test_temporal_workflow import (
+from tests.a_job_workflow_on_a_test_queue import (
     TQ,
     _start,
     _wait_parked,
