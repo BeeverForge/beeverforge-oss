@@ -416,3 +416,37 @@ def test_the_claim_activity_is_registered_on_the_worker():
 
     assert act.claim_card in WORKER_ACTIVITIES
 
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_card_started_by_name_claims_as_this_deployment(monkeypatch, on):
+    """The panel's and the CLI's `start` is a door too: its job claims like the poller's."""
+    from beeverforge import factory
+    from beeverforge.actions import catalog
+    from beeverforge.actions.base import Actor
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.temporal import view as tv
+
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "eu-west")
+    ProjectRegistry().add(Project(name="p", repo_path="/tmp/p", shared_board=on,
+                                  tracker=ProviderRef(kind="github", repo="acme/app")))
+    started: list[JobParams] = []
+
+    async def connected():
+        return object(), None
+
+    async def start_job(client, params):
+        started.append(params)
+        return "beeverforge-p-10"
+
+    monkeypatch.setattr(catalog, "_connected", connected)
+    monkeypatch.setattr(tv, "start_job", start_job)
+    monkeypatch.setattr(factory, "resolve_box_image", lambda project, sandbox: "img")
+
+    outcome = asyncio.run(catalog._start_durable(
+        ProjectRegistry().get("p"), "10", by=Actor(id="rob", display="Rob", via="panel"),
+        sandbox="container", promote=False))
+
+    assert outcome.ok, outcome.message
+    assert [p.claim_as for p in started] == (["eu-west"] if on else [""])
