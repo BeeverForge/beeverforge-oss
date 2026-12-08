@@ -6,14 +6,17 @@ RUNNING and holds the lane. The journal never learned it (the pass crashed befor
 in `in_flight`: a deployment waiting for the lanes to drain waited for ever.
 """
 import asyncio
+from datetime import datetime
 
 import pytest
+from temporalio import activity
 from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from beeverforge.contracts import JobState
+from beeverforge.contracts import JobState, RunResult
 from beeverforge.floor.ladder import answers_offered, need_kind, waits_on_a_person
+from beeverforge.runtime.temporal.io import RunJobInput
 from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
 from beeverforge.runtime.temporal.workflow import JobParams, JobWorkflow
 from tests.a_job_workflow_on_a_test_queue import (
@@ -38,10 +41,13 @@ async def env():
         await e.shutdown()
 
 
+# A SELF-HEAL PARK CARRIES THE TIME IT WAKES — the real one does (see the engine test below), and a
+# park with a timer in the future is exactly what the floor could mistake for rung 6, "waiting on a
+# clock". So the hand-written row carries one too.
 ERRORED = {
     "project": "acme", "issue": "7", "status": "running", "state": "on_hold",
     "attention": True, "wedged": False,
-    "action": {"kind": "self_healing", "state": "on_hold", "wakes_at": None,
+    "action": {"kind": "self_healing", "state": "on_hold", "wakes_at": "2099-12-07T10:05:00+00:00",
                "note": "job errored after retries: push failed: could not freeze the box",
                "parked_at": "2026-12-07T10:00:00+00:00"},
 }
@@ -129,6 +135,9 @@ def test_every_job_in_flight_that_is_not_running_a_pass_is_in_attention(monkeypa
     running_a_pass = {(j["project"], j["issue"]) for j in ROWS if _is_running_a_pass(j)}
     assert in_flight - running_a_pass <= listed
     assert ("acme", "8") not in listed  # the pass that is running is not a question
+    # AN ARMED AUTO-MERGE HOLDS A LANE AND IS LEFT OUT ON PURPOSE: it merges itself when CI passes,
+    # so no answer a person could give clears it (the release note says so)
+    assert ("acme", "9") in in_flight and ("acme", "9") not in listed
 
 
 def test_an_errored_self_heal_park_is_rung_5_needs_you():
@@ -171,12 +180,23 @@ def test_the_engine_is_read_once_per_request(monkeypatch):
     assert len(reads) == 1
 
 
+@activity.defn(name="run_job")
+async def a_run_job_that_loses_its_connection(inp: RunJobInput) -> RunResult:
+    # the classifier reads this as transient, so the workflow parks it as a SELF-HEAL wait with a
+    # timer, not as an impediment — the shape of the push failure #960 was reported on
+    raise RuntimeError("push failed: connection reset by peer")
+
+
 @pytest.mark.owns_its_engine
+@pytest.mark.parametrize("run_job, kind", [
+    (failing_run_job, "impediment"),
+    (a_run_job_that_loses_its_connection, "self_healing"),
+], ids=["an_operator_wait", "a_self_heal_wait"])
 async def test_an_errored_job_parks_and_skip_frees_its_lane(
-        env: WorkflowEnvironment, monkeypatch):
+        env: WorkflowEnvironment, monkeypatch, run_job, kind):
     worker = Worker(
         env.client, task_queue=TQ, workflows=[JobWorkflow],
-        activities=[failing_run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
+        activities=[run_job, mock_status_merged, mock_stop_job, mock_refresh_knowledge,
                     mock_promote_staging, mock_release_prod],
     )
     async with worker:
@@ -185,6 +205,10 @@ async def test_an_errored_job_parks_and_skip_frees_its_lane(
         await _wait_parked(h)
         act = await h.query(JobWorkflow.awaiting_action)
         assert act["state"] == JobState.ON_HOLD.value and "errored" in act["note"]
+        # BOTH PARKS CARRY A TIMER IN THE FUTURE (the self-heal's nap, the operator wait's
+        # deadline), which is what could put them on rung 6 instead of 5
+        assert act["kind"] == kind
+        assert datetime.fromisoformat(act["wakes_at"]) > await env.get_current_time()
         # the row the engine's own listing builds for this park (`view._enriched`), from the real
         # park's own `kind`, `wakes_at` and `note` — nothing about it written by hand
         row = {"project": "p", "issue": "960", "status": "running", "state": act["state"],
@@ -201,7 +225,9 @@ async def test_an_errored_job_parks_and_skip_frees_its_lane(
         assert entry["reason"] == act["note"]
         assert ("p", "960") in await _in_flight(monkeypatch, [row])
         from beeverforge.floor import ladder
-        assert ladder.state(ladder.FloorInputs(jobs=[row], connected=True)).rung == 5
+        floor = ladder.state(ladder.FloorInputs(jobs=[row], connected=True))
+        assert (floor.rung, floor.cause) == (5, "needs_you"), (
+            f"the real {kind} park is on rung {floor.rung} ({floor.cause}), not Needs you")
         await h.signal(JobWorkflow.act_on_impediment, args=["skip"])
         result = await h.result()
     assert result.state == JobState.SKIPPED

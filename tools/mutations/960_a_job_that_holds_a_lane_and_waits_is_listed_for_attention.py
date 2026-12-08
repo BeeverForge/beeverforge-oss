@@ -11,7 +11,10 @@ Each cut breaks one claim of the test file below:
   4. the engine is read twice per request, once for the waiting and once for the running set;
   5. a full page drops the errored jobs instead of listing what was read;
   6. a full page lists them without saying the list may be incomplete;
-  7. the test of "waits on a person" admits a job that is only running its own pass.
+  7. the test of "waits on a person" admits a job that is only running its own pass;
+  8. a self-heal park, which carries a timer, is read as a wait the engine clears by itself, so
+     the floor drops it from "Needs you" (rung 5) — the real self-heal park and the hand-written
+     row both carry a future `wakes_at`.
 """
 
 TEST = "tests/test_a_job_that_holds_a_lane_and_waits_is_listed_for_attention.py"
@@ -63,4 +66,9 @@ MUTATIONS = [
      "    return job.get(\"state\") in (\"running\", \"on_hold\")"
      " or job.get(\"attention\") is True\n",
      TEST + "::test_every_job_in_flight_that_is_not_running_a_pass_is_in_attention"),
+
+    ("a self-heal park with a timer is read as one the engine clears itself", LADDER,
+     'SELF_CLEARING = frozenset({"rate_limit", "merge_wait"})\n',
+     'SELF_CLEARING = frozenset({"rate_limit", "merge_wait", "self_healing"})\n',
+     TEST + "::test_an_errored_job_parks_and_skip_frees_its_lane"),
 ]
