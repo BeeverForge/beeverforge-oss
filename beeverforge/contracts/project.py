@@ -526,6 +526,16 @@ class Project(BaseModel):
     #: in its own order.
     pickup_priority: list[str] = Field(default_factory=list)
 
+    #: THE LABELS A CARD MUST CARRY ONE OF TO BE PICKED UP — empty by default, and empty admits
+    #: every card, exactly as before the setting existed. A card that carries none of them stays
+    #: in the pickup column, untouched, for a person to triage: it is not moved, commented on or
+    #: labelled. It HOLDS BACK AND NEVER REORDERS — applied before the free-slot cut and before
+    #: `pickup_priority`'s ordering, with the same matching (without regard to case or surrounding
+    #: space). THE OPERATOR'S, in the registry and never the manifest, for `pickup_priority`'s
+    #: reason. Every deployment that shares one board should carry the same list, or one starts a
+    #: card another holds.
+    pickup_requires_any: list[str] = Field(default_factory=list)
+
     @field_validator("rounds", mode="before")
     @classmethod
     def _rounds_in_yaml_spelling(cls, value):
@@ -533,9 +543,9 @@ class Project(BaseModel):
             return "on" if value else "off"
         return value.strip().lower() if isinstance(value, str) else value
 
-    @field_validator("pickup_priority", mode="before")
+    @field_validator("pickup_priority", "pickup_requires_any", mode="before")
     @classmethod
-    def _pickup_priority_is_a_list_of_labels(cls, v):
+    def _pickup_priority_is_a_list_of_labels(cls, v, info):
         """Trimmed, without empty or repeated labels — and an entry that is not a label is DROPPED
         and said, never a project that cannot load: one bad line in a registry nobody can open must
         not take the project off the floor (`_adjust_passes_in_bounds`)."""
@@ -547,13 +557,13 @@ class Project(BaseModel):
             return labels_of(v)  # the comma-separated spelling a person writes by hand
         items = v if isinstance(v, list | tuple) else None
         if items is None:
-            log.warning("BEEVERFORGE_PICKUP_PRIORITY_REFUSED %r is not a list of labels — this "
-                        "project picks up in board order", v)
+            log.warning("BEEVERFORGE_PICKUP_PRIORITY_REFUSED %s: %r is not a list of labels — it "
+                        "is ignored", info.field_name, v)
             return []
         kept = [x for x in items if isinstance(x, str)]
         if len(kept) != len(items):
-            log.warning("BEEVERFORGE_PICKUP_PRIORITY_REFUSED %r holds entries that are not "
-                        "labels — they are ignored", v)
+            log.warning("BEEVERFORGE_PICKUP_PRIORITY_REFUSED %s: %r holds entries that are not "
+                        "labels — they are ignored", info.field_name, v)
         return labels_of(kept)
 
     @field_validator("adjust_passes", mode="before")

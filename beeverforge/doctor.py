@@ -588,6 +588,13 @@ class Probes:
     #: The labels the project picks up first, in order (`Project.pickup_priority`) — `[]` for board
     #: order. None = an older Probes; the line is not printed.
     pickup_priority: Callable[[], list[str]] | None = None
+    #: The labels a card must carry one of to be picked up (`Project.pickup_requires_any`) — `[]`
+    #: for every card. None = an older Probes; the line is not printed.
+    pickup_requires_any: Callable[[], list[str]] | None = None
+    #: How many cards of the pickup column that requirement holds back right now, or None when the
+    #: column could not be read (or nothing is required, so nothing was asked of the board). None
+    #: as a field = an older Probes.
+    pickup_held: Callable[[], int | None] | None = None
     #: `on` or `off` — whether this deployment runs the project's scheduled rounds
     #: (`Project.rounds`). None = an older Probes; the line is not printed.
     rounds: Callable[[], str] | None = None
@@ -711,6 +718,8 @@ def diagnose(probes: Probes) -> Report:
         _guarded("board_columns", lambda: _board(probes)),
         *([_guarded("pickup_priority", lambda: _pickup_priority(probes))]
           if probes.pickup_priority else []),
+        *([_guarded("pickup_requires_any", lambda: _pickup_requires_any(probes))]
+          if probes.pickup_requires_any else []),
         *([_guarded("rounds", lambda: _rounds(probes))] if probes.rounds else []),
         *_intake_findings(probes),
         *_board_stages(probes),
@@ -2080,6 +2089,23 @@ def _pickup_priority(p: Probes) -> Finding:
     return Finding("pickup_priority", True,
                    "picks up " + _pickup_said(labels)
                    + ("" if labels else " — no pickup_priority set"))
+
+
+def _pickup_requires_any(p: Probes) -> Finding:
+    """What a card must carry to be picked up — always a pass, and always said: a card that sits in
+    TO-DO and is never started is explained by this line. With a requirement and a readable column
+    it says how many cards the requirement holds; a column it could not read is not a count of
+    zero, so the count is left out."""
+    from beeverforge.runtime.pickup_order import said_required
+
+    labels = list((p.pickup_requires_any() if p.pickup_requires_any else None) or [])
+    detail = "picks up " + said_required(labels)
+    if not labels:
+        return Finding("pickup_requires_any", True, detail + " — no pickup_requires_any set")
+    held = p.pickup_held() if p.pickup_held else None
+    if held is not None:
+        detail += f" — holds {held} TO-DO card{'s' if held != 1 else ''} now"
+    return Finding("pickup_requires_any", True, detail)
 
 
 def _rounds(p: Probes) -> Finding:
@@ -3688,7 +3714,34 @@ def probes_for(project) -> Probes:
         jira_scope_create=lambda: jira_scope_create_line(project),
         pickup_priority=lambda: list(getattr(project, "pickup_priority", None) or []),
         rounds=lambda: str(getattr(project, "rounds", "on") or "on"),
+        pickup_requires_any=lambda: list(getattr(project, "pickup_requires_any", None) or []),
+        pickup_held=lambda: _pickup_held_probe(project),
     )
+
+
+def _pickup_held_probe(project) -> int | None:
+    """How many cards of the pickup column `Project.pickup_requires_any` holds back, read with the
+    column's own query (labels ride in it) — or None when nothing is required, there is no board,
+    or the column could not be read: not knowing is not zero. The board is not asked at all for a
+    project that requires nothing."""
+    required = list(getattr(project, "pickup_requires_any", None) or [])
+    if not required:
+        return None
+    try:
+        from beeverforge.adapters.board.base import items_with_labels
+        from beeverforge.adapters.board.factory import build_board
+        from beeverforge.credentials import tracker_token_for
+        from beeverforge.runtime.pickup_order import carries_any
+
+        board = build_board(project, token=tracker_token_for(project),
+                            token_provider=_board_credential(project))
+        if board is None:
+            return None
+        queue = items_with_labels(board, board.pickup_column() or PICKUP_COLUMN)
+        return sum(1 for _, labels in queue if not carries_any(labels, required))
+    except Exception as exc:  # noqa: BLE001 — an unreadable column is "unknown", said by board_columns
+        log.info("the pickup column could not be read to count held cards: %s", exc)
+        return None
 
 
 def _the_forges_own_token(project, reference: str) -> bool:

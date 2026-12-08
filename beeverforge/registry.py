@@ -927,6 +927,25 @@ class ProjectRegistry:
             self._save_raw(raw)
             return True
 
+    def set_pickup_requires_any(self, name: str, labels: Sequence[str]) -> bool:
+        """Write this project's `pickup_requires_any` — the labels a card must carry one of to be
+        picked up; an empty list clears it. True when the file was written, False — and not
+        rewritten — when the list is the one held. The rest of the entry is kept as it is.
+
+        RAISES `KeyError` for a name not held; the spelling is `set_pickup_priority`'s."""
+        from beeverforge.contracts.labels import labels_of
+
+        wanted = labels_of(list(labels or []))
+        with self._locked():
+            raw = self._load_raw()
+            if name not in raw:
+                raise KeyError(name)
+            if list(raw[name].get("pickup_requires_any") or []) == wanted:
+                return False
+            raw[name]["pickup_requires_any"] = wanted
+            self._save_raw(raw)
+            return True
+
     def set_preview(self, name: str, policy: dict) -> None:
         """Replace one project's preview policy (`Project.preview`). The value is validated as a
         `PreviewPolicy` before it is written, so what lands in the file is what the model reads —
