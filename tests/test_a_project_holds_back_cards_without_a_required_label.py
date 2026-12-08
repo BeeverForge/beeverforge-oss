@@ -341,6 +341,12 @@ def test_doctor_says_the_requirement_and_how_many_cards_it_holds(held):
     unread = line(pickup_requires_any=lambda: ["origin"], pickup_held=lambda: None)
     assert "origin" in unread["detail"] and "holds" not in unread["detail"], unread
 
+    def unreadable():
+        raise RuntimeError("the column could not be read")
+
+    failed = line(pickup_requires_any=lambda: ["origin"], pickup_held=unreadable)
+    assert failed["result"] != "ok" and "could not be read" in failed["detail"], failed
+
     plain = line(pickup_requires_any=lambda: [])
     assert plain["result"] == "ok" and "every card" in plain["detail"], plain
 

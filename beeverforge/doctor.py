@@ -3722,26 +3722,23 @@ def probes_for(project) -> Probes:
 def _pickup_held_probe(project) -> int | None:
     """How many cards of the pickup column `Project.pickup_requires_any` holds back, read with the
     column's own query (labels ride in it) — or None when nothing is required, there is no board,
-    or the column could not be read: not knowing is not zero. The board is not asked at all for a
-    project that requires nothing."""
+    or there is no column to read: not knowing is not zero. A column that cannot be read RAISES, and
+    the check's own guard turns it into a finding that says so (`_guarded`) — never a count of 0.
+    The board is not asked at all for a project that requires nothing."""
     required = list(getattr(project, "pickup_requires_any", None) or [])
     if not required:
         return None
-    try:
-        from beeverforge.adapters.board.base import items_with_labels
-        from beeverforge.adapters.board.factory import build_board
-        from beeverforge.credentials import tracker_token_for
-        from beeverforge.runtime.pickup_order import carries_any
+    from beeverforge.adapters.board.base import items_with_labels
+    from beeverforge.adapters.board.factory import build_board
+    from beeverforge.credentials import tracker_token_for
+    from beeverforge.runtime.pickup_order import carries_any
 
-        board = build_board(project, token=tracker_token_for(project),
-                            token_provider=_board_credential(project))
-        if board is None:
-            return None
-        queue = items_with_labels(board, board.pickup_column() or PICKUP_COLUMN)
-        return sum(1 for _, labels in queue if not carries_any(labels, required))
-    except Exception as exc:  # noqa: BLE001 — an unreadable column is "unknown", said by board_columns
-        log.info("the pickup column could not be read to count held cards: %s", exc)
+    board = build_board(project, token=tracker_token_for(project),
+                        token_provider=_board_credential(project))
+    if board is None:
         return None
+    queue = items_with_labels(board, board.pickup_column() or PICKUP_COLUMN)
+    return sum(1 for _, labels in queue if not carries_any(labels, required))
 
 
 def _the_forges_own_token(project, reference: str) -> bool:
