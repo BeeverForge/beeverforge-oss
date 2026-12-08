@@ -58,8 +58,8 @@ def test_bedrock_is_probed_at_the_clients_own_regional_endpoint(monkeypatch):
 
 
 def test_a_gateway_is_probed_at_the_gateway(monkeypatch):
-    """`ANTHROPIC_BASE_URL` is how a Foundry-hosted Claude is reached today: the harness speaks
-    its own protocol and the gateway translates."""
+    """`ANTHROPIC_BASE_URL` names a gateway the harness reaches in its own protocol, and the
+    gateway translates. Foundry is not reached this way: Claude Code has its own switch for it."""
     _clear(monkeypatch)
     route = resolve_route(_project(), env={"ANTHROPIC_BASE_URL": "https://llm.corp.internal/v1"})
     assert route.name == "gateway"

@@ -41,8 +41,8 @@ MUTATIONS = [
      '                requires=(("CLAUDE_CODE_USE_FOUNDRY",),),'),
 
     ("the route stops requiring the switch itself",
-     _R, '                requires=(("CLAUDE_CODE_USE_FOUNDRY",),\n',
-     '                requires=(\n'),
+     _R, '                requires=(("CLAUDE_CODE_USE_FOUNDRY",),\n                          (',
+     '                requires=(('),
 
     ("the API key becomes required, refusing a box that authenticates with Entra ID",
      _R, ('                          ("ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL")),'
