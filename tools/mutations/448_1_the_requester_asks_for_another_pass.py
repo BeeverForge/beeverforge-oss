@@ -37,14 +37,17 @@ MUTATIONS = [
      "        kept = wanted\n"),
     ("the poller starts a job without the project's budget", ACTIVITIES,
      "                          language=str(getattr(project, \"language\", \"\") or \"\"), box=traits,\n"
-     "                          adjust_passes=project.adjust_passes),\n",
-     "                          language=str(getattr(project, \"language\", \"\") or \"\"), box=traits),\n"),
+     # re-pinned 2026-12-08: the claim's deployment rides beside the budget (#749)
+     "                          adjust_passes=project.adjust_passes, claim_as=claim_as),\n",
+     "                          language=str(getattr(project, \"language\", \"\") or \"\"), box=traits,\n"
+     "                          claim_as=claim_as),\n"),
     ("the panel's scan starts a job without the project's budget", CATALOG,
      # re-pinned 2026-10-20: the start loop sits inside a try/finally that drops the job list (#754)
      "                    JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,\n"
-     "                              image=scan_image, adjust_passes=proj.adjust_passes),\n",
+     # re-pinned 2026-12-08: the claim's deployment rides beside the budget (#749)
+     "                              image=scan_image, adjust_passes=proj.adjust_passes,\n",
      "                    JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,\n"
-     "                              image=scan_image),\n"),
+     "                              image=scan_image,\n"),
 
     # ── the seam every answer crosses ────────────────────────────────────────────────────────
     ("the seam delivers a pass the job would refuse", VIEW,

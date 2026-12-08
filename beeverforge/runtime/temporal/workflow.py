@@ -70,6 +70,7 @@ with workflow.unsafe.imports_passed_through():
         check_ci_status,
         check_deploy_status,
         check_pr_status,
+        claim_card,
         close_pr,
         coordinator_advise,
         diagnose_impediment,
@@ -137,6 +138,7 @@ with workflow.unsafe.imports_passed_through():
         AskInput,
         BoxProveInput,
         CiRepairInput,
+        ClaimInput,
         CoordinatorInput,
         CoordinatorItem,
         CoordinatorSayInput,
@@ -322,6 +324,9 @@ _A_LATER_CHANGE_WATCHES_ITS_OWN_DEPLOY = "a-later-change-watches-its-own-deploy"
 #: request is known and the read could change what happens, so no other job records a marker.
 _ENDED_OUTSIDE_BEFORE_A_PASS = "a-pr-ended-outside-ends-the-next-pass"
 _A_CLOSE_ENDS_THE_WATCH = "a-pr-closed-outside-ends-the-watch"
+#: The patch a job claims its card under, before anything else it does (#749). Asked only by a job
+#: whose input names a deployment to claim as, so a job of a board nobody shares records no marker.
+_CLAIM_THE_CARD_FIRST = "claim-the-card-first"
 # Post-merge deploy watch (ADR-0005): a project's own CI deploys on push to main; we observe
 # that run on the merge commit and notify its outcome. Poll gently — a deploy is minutes.
 _DEPLOY_POLL = timedelta(minutes=1)
@@ -3351,6 +3356,26 @@ class JobWorkflow:
             "passes_spent": self._adjust_passes,
             "change": params.change + 1}))
 
+    async def _claimed_elsewhere(self, params: JobParams) -> RunResult | None:
+        """Claim the card for `params.claim_as` (#749): None when this deployment holds the claim,
+        else the job's ending, `claimed_elsewhere`, naming the holder. It frees the slot by ending;
+        the one journal line is `run`'s, at the job's one exit.
+
+        A CLAIM THAT COULD NOT BE DECIDED RAISES, through `run`, which ends the job as failed with
+        the activity's sentence: never a win, and never a card dropped on a guess."""
+        holder = await workflow.execute_activity(
+            claim_card,
+            ClaimInput(project=params.project, issue=params.issue, deployment=params.claim_as,
+                       run=workflow.info().run_id),
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=_RETRY,
+        )
+        if not holder:
+            return None
+        return RunResult(ticket_id=params.issue, state=JobState.CLAIMED_ELSEWHERE,
+                         note=f"another deployment, {holder}, holds this card's claim, so this "
+                              f"one did not work it: nothing was moved or written")
+
     async def _lifecycle(self, params: JobParams) -> RunResult:
         self._params = params  # so _wait_operator can reach the project's coordinator
         # ONE BUDGET ACROSS THE CARD'S CHANGES (#448 slice 4): a run that continued as new from
@@ -3358,6 +3383,13 @@ class JobWorkflow:
         # card and never starts again. State from the input, not a command — a history that
         # predates the field reads 0, the count it always started from.
         self._adjust_passes = params.passes_spent
+        # THE CLAIM, BEFORE ANYTHING THE JOB SAYS, MOVES OR WRITES (#749): a project whose board
+        # another deployment works too (`claim_as`) has its card claimed first, and a job that
+        # finds it claimed elsewhere ends here — no narration, no title, no move, no comment.
+        if params.claim_as and workflow.patched(_CLAIM_THE_CARD_FIRST):
+            elsewhere = await self._claimed_elsewhere(params)
+            if elsewhere is not None:
+                return elsewhere
         await self._coord_say(tl_voice.say(tl_voice.NARRATION, "pickup", params.language,
                                           issue=params.issue), "pickup")  # the tech-lead narrates
         await self._stamp_title(params)

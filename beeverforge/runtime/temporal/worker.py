@@ -44,6 +44,7 @@ from beeverforge.runtime.temporal.activities import (
     check_deploy_status,
     check_pr_merged,
     check_pr_status,
+    claim_card,
     close_pr,
     conversation_fast,
     conversation_overheard,
@@ -185,6 +186,8 @@ WORKER_ACTIVITIES = [
     # unregistered activity fails at exactly that moment.
     merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
     coordinator_advise, notify_coordinator, notify_coordinator_say,
+    # #749 — a job's claim on its card, the first thing a job of a shared board does
+    claim_card,
     mark_needs_action, settle_ticket, record_outcome, diagnose_impediment, record_job_metrics,
     # #401 — the requester told the change is theirs to try, from the merge watch
     tell_the_requester,

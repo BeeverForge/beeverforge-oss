@@ -51,12 +51,18 @@ from beeverforge.adapters.forge.base import (
     BranchProtection,
     ChangeRequest,
     ChangeRequestPage,
+    Claimed,
+    ClaimFailed,
     CommentsNotListed,
     ForgeAdapter,
+    HeldBy,
+    Holder,
     ReviewComment,
     ReviewEvent,
+    claim_ref,
     closed_work_item,
     error_anchored_excerpt,
+    settled,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
 
@@ -1967,6 +1973,70 @@ class AzureReposForge(ForgeAdapter):
                  and r.get("closedDate") and r.get("status", "completed") == "completed"]
         more = len(rows) >= size
         return ChangeRequestPage(items=items, cursor=f"{start + size}|{until}" if more else "")
+
+    # ---- a card's claim, for deployments that share one board (#749) --------------------------
+
+    def claim(self, card: str, holder: Holder, *, repo: str = "") -> Claimed | HeldBy:
+        """Create `refs/beeverforge/claims/<card key>` in `repo` with `oldObjectId` forty zeroes —
+        the create only one caller can win — if no such ref exists. See `base.ClaimingForge`.
+
+        ONE PUSH, THE REF AND WHAT IT POINTS AT TOGETHER. Azure Repos makes an annotated tag only
+        with its `refs/tags/<name>` ref (`annotatedtags`), and a claim must be no tag a release, a
+        tag-triggered pipeline or `latest_tag` reads. So the claim is a push to the claim ref whose
+        one commit has no parent and carries `holder`'s message: the ref update in it names
+        `oldObjectId` as zeroes, which the server refuses for a ref that already exists.
+
+        A REFUSAL IS SETTLED BY READING THE CLAIM: the push answers an error both when the ref
+        exists and for any other reason, and when no ACK came the push may have gone through. So a
+        claim that is there names who holds it, this deployment included; no claim there is a
+        failure, raised with the server's words — never a win."""
+        target = self._repo_or_self(repo)
+        message = holder.message()
+        try:
+            self._client_for(repo).call(
+                "POST", f"git/repositories/{urllib.parse.quote(target)}/pushes",
+                body={"refUpdates": [{"name": claim_ref(card), "oldObjectId": "0" * 40}],
+                      "commits": [{"comment": message, "changes": [{
+                          "changeType": "add", "item": {"path": "/beeverforge-claim"},
+                          "newContent": {"content": message, "contentType": "rawtext"}}]}]})
+        except (AzureDevOpsError, ValueError) as exc:
+            existing = self.claim_holder(card, repo=repo)
+            if existing is None:
+                raise ClaimFailed(f"Azure DevOps refused the claim of {card} in {target} "
+                                  f"({str(exc)[:200]}) — the card is not worked until it can be "
+                                  f"claimed") from exc
+            return settled(existing, holder)
+        return Claimed(holder)
+
+    def claim_holder(self, card: str, *, repo: str = "") -> Holder | None:
+        """Who holds `card`'s claim in `repo`, None when the ref is not there. Raises when it could
+        not be read, or names no holder.
+
+        `filter` IS A PREFIX, so the claim of `1` is found among those of `12` and `13` by its full
+        name, never by being the first row."""
+        target = self._repo_or_self(repo)
+        client = self._client_for(repo)
+        wanted = claim_ref(card)
+        try:
+            refs = client.values(f"git/repositories/{urllib.parse.quote(target)}/refs",
+                                 params={"filter": wanted.removeprefix("refs/")})
+        except (AzureDevOpsError, ValueError) as exc:
+            raise ClaimFailed(f"Azure DevOps did not answer the claim of {card} in {target} "
+                              f"({str(exc)[:200]})") from exc
+        row = next((r for r in refs if isinstance(r, dict) and r.get("name") == wanted), None)
+        if row is None:
+            return None
+        try:
+            commit = client.call("GET", f"git/repositories/{urllib.parse.quote(target)}/commits/"
+                                        f"{urllib.parse.quote(str(row.get('objectId') or ''))}")
+        except (AzureDevOpsError, ValueError) as exc:
+            raise ClaimFailed(f"Azure DevOps did not answer the claim of {card} in {target} "
+                              f"({str(exc)[:200]})") from exc
+        found = Holder.read(str(commit.get("comment") or ""))
+        if found is None:
+            raise ClaimFailed(f"the claim of {card} in {target} names no deployment — remove "
+                              f"{wanted} by hand once no deployment works the card")
+        return found
 
     # ---- tags ---------------------------------------------------------------------------------
 

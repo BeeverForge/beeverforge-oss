@@ -18,15 +18,22 @@ from beeverforge.adapters.forge.base import (
     BranchProtection,
     ChangeRequest,
     ChangeRequestPage,
+    Claimed,
+    ClaimFailed,
     CommentsNotListed,
     ForgeAdapter,
+    HeldBy,
+    Holder,
     Release,
     ReleasePage,
     Reran,
     ReviewComment,
     ReviewEvent,
+    claim_key,
+    claim_ref,
     closed_work_item,
     error_anchored_excerpt,
+    settled,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
 from beeverforge.adapters.github_cli import (
@@ -1621,6 +1628,87 @@ class GitHubForge(ForgeAdapter):
                          "treating it as live, because demoting a working gate is the more "
                          "expensive mistake", target, path, state)
         return sorted(set(out))
+
+    # ---- a card's claim, for deployments that share one board (#749) ------------------------
+
+    def claim(self, card: str, holder: Holder, *, repo: str = "") -> Claimed | HeldBy:
+        """Create `refs/beeverforge/claims/<card key>` in `repo`, pointing at an annotated tag
+        object whose message names `holder` — if no such ref exists. See `base.ClaimingForge`.
+
+        THE REF'S CREATE IS THE CLAIM. `POST git/refs` refuses a ref that exists with `422
+        Reference already exists`, and only one of two callers can create it. GitHub's contract
+        for that route takes any fully qualified ref that starts with `refs` and has at least two
+        slashes, so the claim lives outside `refs/heads` and `refs/tags`: no branch, and no tag a
+        release, `latest_tag` or a tag-triggered workflow would read.
+
+        REST ONLY — `commits/HEAD`, `git/tags` and `git/refs` — so a claim spends none of the
+        installation's GraphQL points, which the board already spends (#728).
+
+        Any refusal other than "already exists" raises: a 403, a 404 or a 5xx is not a claim, and
+        reading it as one would let two deployments work one card."""
+        target = self._repo_or_self(repo)
+        head = self._gh(["api", f"repos/{target}/commits/HEAD", "--jq", ".sha"])
+        self._raise_if_limited(head)
+        sha = (head.stdout or "").strip()
+        if head.returncode != 0 or not sha:
+            raise ClaimFailed(f"GitHub did not answer the head of {target}, which the claim of "
+                              f"{card} points at ({redact(head.stderr)[-200:]}) — check the "
+                              f"forge credential can read {target}")
+        tag = self._gh(["api", "--method", "POST", f"repos/{target}/git/tags",
+                        "-f", f"tag=beeverforge-claim-{claim_key(card)}",
+                        "-f", f"message={holder.message()}", "-f", f"object={sha}",
+                        "-f", "type=commit", "--jq", ".sha"])
+        self._raise_if_limited(tag)
+        tag_sha = (tag.stdout or "").strip()
+        if tag.returncode != 0 or not tag_sha:
+            raise ClaimFailed(f"GitHub did not create the claim of {card} in {target} "
+                              f"({redact(tag.stderr)[-200:]}) — the forge credential needs "
+                              f"contents: write on {target}")
+        made = self._gh(["api", "--method", "POST", f"repos/{target}/git/refs",
+                         "-f", f"ref={claim_ref(card)}", "-f", f"sha={tag_sha}"])
+        if made.returncode == 0:
+            return Claimed(holder)
+        self._raise_if_limited(made)
+        if "Reference already exists" in f"{made.stderr or ''}\n{made.stdout or ''}":
+            return settled(self.claim_holder(card, repo=repo), holder)
+        raise ClaimFailed(f"GitHub refused the claim of {card} in {target} "
+                          f"({redact(made.stderr)[-200:]}) — the card is not worked until it can "
+                          f"be claimed")
+
+    def claim_holder(self, card: str, *, repo: str = "") -> Holder | None:
+        """Who holds `card`'s claim in `repo`, None when the ref is not there (404). Raises when
+        it could not be read, or names no holder. REST only, like `claim`."""
+        import json as _json
+
+        target = self._repo_or_self(repo)
+        p = self._gh_read(["api", f"repos/{target}/git/ref/"
+                                  f"{claim_ref(card).removeprefix('refs/')}"],
+                          f"read the claim of {card} in {target}")
+        if p is None:
+            raise ClaimFailed(f"gh could not be run to read the claim of {card} in {target}")
+        if p.returncode != 0:
+            if "HTTP 404" in (p.stderr or ""):
+                return None
+            raise ClaimFailed(f"GitHub did not answer the claim of {card} in {target} "
+                              f"({redact(p.stderr)[-200:]})")
+        try:
+            obj = (_json.loads(p.stdout or "{}") or {}).get("object") or {}
+        except (ValueError, AttributeError):
+            obj = {}
+        if obj.get("type") != "tag" or not obj.get("sha"):
+            raise ClaimFailed(f"the claim of {card} in {target} is not an annotated tag, so it "
+                              f"names no deployment — remove {claim_ref(card)} by hand once no "
+                              f"deployment works the card")
+        t = self._gh_read(["api", f"repos/{target}/git/tags/{obj['sha']}", "--jq", ".message"],
+                          f"read the claim of {card} in {target}")
+        if t is None or t.returncode != 0:
+            raise ClaimFailed(f"GitHub did not answer the claim of {card} in {target}"
+                              + (f" ({redact(t.stderr)[-200:]})" if t is not None else ""))
+        found = Holder.read(t.stdout or "")
+        if found is None:
+            raise ClaimFailed(f"the claim of {card} in {target} names no deployment — remove "
+                              f"{claim_ref(card)} by hand once no deployment works the card")
+        return found
 
     def latest_tag(self) -> str | None:
         p = self._gh(["api", f"repos/{self.repo}/tags?per_page=1", "--jq", ".[0].name"])
