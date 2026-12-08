@@ -302,7 +302,7 @@ class PreviewPolicy(BaseModel):
         return {**table.get("*", {}), **table.get(service, {})}
 
 
-def _a_list_of_labels(v, token: str, outcome: str) -> list[str]:
+def _a_list_of_labels(v: object, token: str, outcome: str) -> list[str]:
     """`v` as trimmed labels without empty or repeated ones; what is not a label is dropped, and
     said under `token`."""
     from beeverforge.contracts.labels import labels_of

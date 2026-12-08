@@ -351,6 +351,47 @@ def test_doctor_says_the_requirement_and_how_many_cards_it_holds(held):
     assert plain["result"] == "ok" and "every card" in plain["detail"], plain
 
 
+def test_the_real_doctor_probe_counts_the_held_cards_of_the_local_column(monkeypatch, tmp_path):
+    """No `_probes` stub: `probes_for(project).pickup_held()` reads the local board's column with
+    labelled and unlabelled cards in it, and counts the ones the requirement holds."""
+    from beeverforge import doctor
+    from beeverforge.registry import ProjectRegistry
+
+    _required(monkeypatch, tmp_path, ["origin"], cards=[
+        ("Unclassified", "x", ["bug"]), ("Classified", "x", ["Origin"]),
+        ("Bare", "x", []), ("Also classified", "x", [" origin "])])
+
+    probes = doctor.probes_for(ProjectRegistry().get(ROOM))
+
+    assert probes.pickup_requires_any() == ["origin"]
+    assert probes.pickup_held() == 2
+
+
+def test_the_real_doctor_probe_asks_nothing_of_a_project_that_requires_nothing(monkeypatch,
+                                                                                tmp_path):
+    from beeverforge import doctor
+    from beeverforge.registry import ProjectRegistry
+
+    _local(monkeypatch, tmp_path, cards=[("Bare", "x", [])])
+
+    assert doctor.probes_for(ProjectRegistry().get(ROOM)).pickup_held() is None
+
+
+_WAITS_ON_ONE = '---\ndepends_on: ["#1"]\n---\n## Objective\nafter the first'
+
+
+@pytest.mark.parametrize("priority", [None, ["hotfix"]])
+def test_a_card_that_waits_on_a_held_card_is_held_with_it(monkeypatch, tmp_path, priority):
+    """#1 carries no required label; #2 waits on it and carries one. #1 stays in the column, so
+    #2 is not started before it — with `pickup_priority` empty and set alike."""
+    queue = _required(monkeypatch, tmp_path, ["origin"], priority=priority, cards=[
+        ("Unclassified", "x", []), ("Classified, waits", _WAITS_ON_ONE, ["origin", "hotfix"]),
+        ("Free", "x", ["origin"])])
+    _free(monkeypatch, 5)
+
+    assert _scan(queue) == ["3"], "a card started ahead of the held card it waits on"
+
+
 # ── GitHub: the hold costs no call per card ─────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("cards", [1, 100, 250])
