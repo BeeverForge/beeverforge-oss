@@ -2006,7 +2006,7 @@ class AzureReposForge(ForgeAdapter):
                                   f"({str(exc)[:200]}) — the card is not worked until it can be "
                                   f"claimed") from exc
             return settled(existing, holder)
-        return Claimed(holder)
+        return Claimed(holder=holder)
 
     def claim_holder(self, card: str, *, repo: str = "") -> Holder | None:
         """Who holds `card`'s claim in `repo`, None when the ref is not there. Raises when it could

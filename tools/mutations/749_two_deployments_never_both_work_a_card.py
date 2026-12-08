@@ -9,8 +9,11 @@ THE CLAIMS:
   3. The scan leaves a card another deployment claimed in the column before the floor counts it,
      keeps its own and an unread one, starts nothing on a forge that cannot claim, and with
      `shared_board` off builds no forge.
-  4. Whoever starts a job stamps the deployment only for a shared board, and the worker knows the
-     activity.
+  4. Whoever starts a job stamps only whether its board is shared; the worker that runs the claim
+     names the deployment, and the worker knows the activity.
+  5. A card worked without the engine — the non-durable start, `run`, `poll` — is refused on a
+     shared board.
+  6. A claim GitHub did not answer (5xx) is asked again, and the card worked.
 """
 
 TEST = "tests/test_two_deployments_that_share_one_board_never_both_work_a_card.py"
@@ -19,11 +22,12 @@ WF = "beeverforge/runtime/temporal/workflow.py"
 WORKER = "beeverforge/runtime/temporal/worker.py"
 CLAIMS = "beeverforge/runtime/claims.py"
 CATALOG = "beeverforge/actions/catalog.py"
+CLI = "beeverforge/cli.py"
 
 MUTATIONS = [
     ("the job never claims its card",
      WF,
-     "        if params.claim_as and workflow.patched(_CLAIM_THE_CARD_FIRST):\n",
+     "        if params.shared_board and workflow.patched(_CLAIM_THE_CARD_FIRST):\n",
      "        if False:\n"),
 
     ("a job that found its card claimed elsewhere works it anyway",
@@ -77,20 +81,50 @@ MUTATIONS = [
      "            kept.append(ref)\n",
      '"before working it", project.name, ref, str(exc)[:160])\n'),
 
-    ("the poller's start stamps no deployment",
+    ("the poller's start does not say the board is shared",
      ACTS,
-     "adjust_passes=project.adjust_passes, claim_as=claim_as),",
-     'adjust_passes=project.adjust_passes, claim_as=""),'),
+     "adjust_passes=project.adjust_passes, shared_board=claims_first),",
+     "adjust_passes=project.adjust_passes, shared_board=False),"),
 
-    ("a card started by name stamps no deployment",
+    ("a card started by name does not say the board is shared",
      CATALOG,
-     "                           claim_as=claim_as(found))  # #749",
-     '                           claim_as="")  # #749'),
+     "                           shared_board=shared_board(found))  # #749",
+     "                           shared_board=False)  # #749"),
 
-    ("every job claims, shared board or not",
+    ("every project shares its board",
      CLAIMS,
-     '    return deployment_id() if shared_board(project) else ""',
-     "    return deployment_id()"),
+     '    return getattr(project, "shared_board", False) is True',
+     "    return True"),
+
+    ("the claim names a deployment the worker did not decide",
+     ACTS,
+     "    me = Holder(deployment=claims.deployment_id(), run=inp.run)\n",
+     '    me = Holder(deployment="the-starters-name", run=inp.run)\n'),
+
+    ("a claim GitHub did not answer fails the job instead of being asked again",
+     ACTS,
+     "    except ClaimFailed as exc:\n",
+     "    except Exception as exc:\n"),
+
+    ("the non-durable start works a shared board's card without a claim",
+     CATALOG,
+     "    if why := refused_without_the_engine(found):\n        return refused(CONFLICT, why)\n",
+     ""),
+
+    ("`run` works a shared board's card without a claim",
+     CLI,
+     "    _not_on_a_shared_board(project)\n    view, _ = _runner_view(project, issue)\n",
+     "    view, _ = _runner_view(project, issue)\n"),
+
+    ("`poll` works a shared board's cards without a claim",
+     CLI,
+     "    _not_on_a_shared_board(project)\n    from beeverforge.adapters.board import build_board\n",
+     "    from beeverforge.adapters.board import build_board\n"),
+
+    ("no door refuses a shared board without the engine",
+     CLAIMS,
+     '    if not shared_board(project):\n        return ""\n    return (f"{project.name} shares',
+     '    if True:\n        return ""\n    return (f"{project.name} shares'),
 
     ("the worker does not register the claim activity",
      WORKER,

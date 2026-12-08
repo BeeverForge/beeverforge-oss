@@ -3501,24 +3501,29 @@ async def mark_needs_action(inp: HoldSyncInput) -> str:
 
 @activity.defn
 async def claim_card(inp: ClaimInput) -> str:
-    """Claim the job's card for its deployment, before the job moves or writes anything (#749):
-    `""` when the claim is this deployment's, else the holder that has it.
+    """Claim the job's card for THIS WORKER'S deployment, before the job moves or writes anything
+    (#749): `""` when the claim is this deployment's, else the holder that has it.
+
+    THE WORKER NAMES ITSELF, here and nowhere upstream: the process that started the job (the
+    panel, the CLI) may run with another environment, and a claim taken under a name the worker
+    does not answer to would hold the card against the worker itself, with no release to free it.
+    The scan's `_not_claimed_elsewhere` asks the same `deployment_id`, on the same worker.
 
     HELD ELSEWHERE IS AN ANSWER, NOT AN ERROR: the job ends on it, and this is where it is said —
     one `BEEVERFORGE_CLAIMED_ELSEWHERE <card> <holder>` line. A claim that could not be decided
     (`ClaimFailed`: a refusal that is not "already exists", a forge with no atomic create) is not
-    retried and never a win; the job ends on its sentence. Any other error (a spent rate limit, a
-    timeout) is retried by the engine: the claim is idempotent, since a create that went through
-    before an attempt died is this deployment's own claim the next time."""
+    retried and never a win; the job ends on its sentence. Any other error (`ClaimUnanswered` — a
+    5xx, the forge not answering — a spent rate limit, a timeout) is retried by the engine: the
+    claim is idempotent, since a create that went through before an attempt died is this
+    deployment's own claim the next time."""
     from beeverforge.adapters.forge.base import ClaimFailed, HeldBy, Holder
     from beeverforge.runtime import claims
 
+    me = Holder(deployment=claims.deployment_id(), run=inp.run)
     project = ProjectRegistry().get(inp.project)
     forge = _forge_for(project)
     try:
-        said = await asyncio.to_thread(claims.claim, project, inp.issue,
-                                       Holder(deployment=inp.deployment, run=inp.run),
-                                       forge=forge)
+        said = await asyncio.to_thread(claims.claim, project, inp.issue, me, forge=forge)
     except ClaimFailed as exc:
         activity.logger.warning("BEEVERFORGE_CLAIM_FAILED %s#%s %s", inp.project, inp.issue, exc)
         raise ApplicationError(str(exc), type="ClaimFailed", non_retryable=True) from exc
@@ -4710,10 +4715,10 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
     if why := durable_refusal(inp.sandbox):
         activity.logger.warning("no job was started for %s — %s", inp.project, why)
         raise ApplicationError(why, non_retryable=True)
-    # THE DEPLOYMENT EACH JOB CLAIMS ITS CARD AS (#749), `""` for a board nobody shares
-    from beeverforge.runtime.claims import claim_as as _claim_as
+    # WHETHER EACH JOB CLAIMS ITS CARD (#749) — the flag only; its worker names the deployment
+    from beeverforge.runtime.claims import shared_board
 
-    claim_as = _claim_as(project)
+    claims_first = shared_board(project)
     started: list[str] = []
     for issue in inp.issues:
         try:
@@ -4721,7 +4726,7 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
                 "JobWorkflow",
                 JobParams(project=inp.project, issue=issue, sandbox=inp.sandbox, image=image,
                           language=str(getattr(project, "language", "") or ""), box=traits,
-                          adjust_passes=project.adjust_passes, claim_as=claim_as),
+                          adjust_passes=project.adjust_passes, shared_board=claims_first),
                 id=f"beeverforge-{inp.project}-{issue}",
                 task_queue=TASK_QUEUE,
                 # THE ONLY WORKFLOW WITHOUT A CEILING, and the only one that holds a floor. The

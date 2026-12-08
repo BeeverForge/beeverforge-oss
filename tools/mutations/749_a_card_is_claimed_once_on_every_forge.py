@@ -13,7 +13,10 @@ THE CLAIMS:
   5. A row without an atomic create (or a double) reports `claims: unsupported` and never claims.
   6. The deployment's id: configured, else namespace and task queue.
   7. `doctor` prints the deployment and `shared_board`, refuses the setting on a forge that cannot
-     claim, and `probes_for` wires the probe.
+     claim and while the id is derived, and `probes_for` wires the probe.
+  8. GitHub: a 5xx is not a refusal — the claim is read back (Claimed or HeldBy), and with none
+     there `ClaimUnanswered` is raised, which is retried, never `ClaimFailed`.
+  9. Two different cards never share a claim key; a Holder cannot be changed.
 """
 
 TEST = "tests/test_a_card_is_claimed_once_on_every_forge.py"
@@ -37,8 +40,8 @@ MUTATIONS = [
 
     ("GitHub: every answer to the ref's create is a win",
      GH,
-     "        if made.returncode == 0:\n            return Claimed(holder)\n",
-     "        if True:\n            return Claimed(holder)\n"),
+     "        if made.returncode == 0:\n            return Claimed(holder=holder)\n",
+     "        if True:\n            return Claimed(holder=holder)\n"),
 
     ("GitHub: `422 Reference already exists` is no longer read as the holder's claim",
      GH,
@@ -65,7 +68,7 @@ MUTATIONS = [
      "            if existing is None:\n"
      "                raise ClaimFailed(",
      "            if existing is None:\n"
-     "                return Claimed(holder)\n"
+     "                return Claimed(holder=holder)\n"
      "                raise ClaimFailed("),
 
     ("Azure DevOps: the first ref the prefix filter answers is the card's claim",
@@ -76,7 +79,7 @@ MUTATIONS = [
     ("local: a refused insert is a win",
      LOCAL,
      "            return settled(self.claim_holder(card, repo=repo), holder)\n",
-     "            return Claimed(holder)\n"),
+     "            return Claimed(holder=holder)\n"),
 
     ("local: the claim is keyed by the card alone, across repositories",
      LOCAL,
@@ -121,6 +124,46 @@ MUTATIONS = [
      DOCTOR,
      "        shared_board=lambda: _shared_board_probe(project),\n",
      ""),
+
+    ("doctor passes a shared board while the deployment id is derived",
+     DOCTOR,
+     "    if not deployment_id_configured():\n        return Finding(\n",
+     "    if False:\n        return Finding(\n"),
+
+    ("GitHub: a 5xx on the ref's create is refused without reading the claim back",
+     GH,
+     '        if _A_5XX.search(made.stderr or ""):\n            existing = ',
+     '        if False:\n            existing = '),
+
+    ("GitHub: a 5xx with no claim there is a refusal, never asked again",
+     GH,
+     '        if _A_5XX.search(p.stderr or ""):\n            raise ClaimUnanswered(',
+     '        if False:\n            raise ClaimUnanswered('),
+
+    ("GitHub: nothing answering is read as anything but a 5xx",
+     GH,
+     '_A_5XX = re.compile(r"\\bHTTP 5\\d\\d\\b")',
+     '_A_5XX = re.compile(r"\\bHTTP 9\\d\\d\\b")'),
+
+    ("ClaimUnanswered is a ClaimFailed, which the job never retries",
+     BASE,
+     "class ClaimUnanswered(RuntimeError):",
+     "class ClaimUnanswered(ClaimFailed):"),
+
+    ("two cards that differ only in a character git does not take share a key",
+     BASE,
+     '                   else "".join(f"_{b:02X}" for b in ch.encode()) for ch in bare)',
+     '                   else "-" for ch in bare)'),
+
+    ("`_` is kept as it is, so an escape and a card collide",
+     BASE,
+     '    return "".join(ch if (ch.isascii() and ch.isalnum()) or ch == "-"',
+     '    return "".join(ch if (ch.isascii() and ch.isalnum()) or ch in "-_"'),
+
+    ("a Holder can be changed after it was made",
+     BASE,
+     "    model_config = ConfigDict(frozen=True)\n\n    deployment: str",
+     "    deployment: str"),
 
     ("doctor's probe says off for a project that has it on",
      DOCTOR,

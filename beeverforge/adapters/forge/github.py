@@ -20,6 +20,7 @@ from beeverforge.adapters.forge.base import (
     ChangeRequestPage,
     Claimed,
     ClaimFailed,
+    ClaimUnanswered,
     CommentsNotListed,
     ForgeAdapter,
     HeldBy,
@@ -112,6 +113,10 @@ def _ci_status_from_checks(checks: list[dict], *, required: bool = False) -> str
 #: <run id>/job/<job id>` (recorded 2026-09-24). Another app's check run links to `/<repo>/runs/
 #: <id>`, and a commit status to wherever the app that posted it chose.
 _ACTIONS_RUN = re.compile(r"^https://github\.com/([^/]+/[^/]+)/actions/runs/(\d+)(?:/|$)")
+
+#: GitHub not answering — a 5xx, as `gh api` says it (`HTTP 502: Bad Gateway`, `(HTTP 503)`). A
+#: claim that met one is read back or asked again, never refused (#749).
+_A_5XX = re.compile(r"\bHTTP 5\d\d\b")
 
 #: How many failing runs the CI repair reads a log from, and so re-runs: the two `failed_ci_logs`
 #: has read since #184. One bound for both, because a run re-run whose log the decision never
@@ -1644,13 +1649,19 @@ class GitHubForge(ForgeAdapter):
         REST ONLY — `commits/HEAD`, `git/tags` and `git/refs` — so a claim spends none of the
         installation's GraphQL points, which the board already spends (#728).
 
-        Any refusal other than "already exists" raises: a 403, a 404 or a 5xx is not a claim, and
-        reading it as one would let two deployments work one card."""
+        Any refusal other than "already exists" raises `ClaimFailed`: a 403 or a 404 is not a
+        claim, and reading it as one would let two deployments work one card.
+
+        A 5XX IS GITHUB NOT ANSWERING, not a refusal: the ref's create may have gone through before
+        the answer was lost, so the claim is READ BACK, as the Azure row reads it — a claim there
+        names who holds it, this deployment included; none there raises `ClaimUnanswered`, which
+        the engine asks again rather than failing the job."""
         target = self._repo_or_self(repo)
         head = self._gh(["api", f"repos/{target}/commits/HEAD", "--jq", ".sha"])
         self._raise_if_limited(head)
         sha = (head.stdout or "").strip()
         if head.returncode != 0 or not sha:
+            self._raise_if_unanswered(head, card, target)
             raise ClaimFailed(f"GitHub did not answer the head of {target}, which the claim of "
                               f"{card} points at ({redact(head.stderr)[-200:]}) — check the "
                               f"forge credential can read {target}")
@@ -1661,23 +1672,38 @@ class GitHubForge(ForgeAdapter):
         self._raise_if_limited(tag)
         tag_sha = (tag.stdout or "").strip()
         if tag.returncode != 0 or not tag_sha:
+            self._raise_if_unanswered(tag, card, target)
             raise ClaimFailed(f"GitHub did not create the claim of {card} in {target} "
                               f"({redact(tag.stderr)[-200:]}) — the forge credential needs "
                               f"contents: write on {target}")
         made = self._gh(["api", "--method", "POST", f"repos/{target}/git/refs",
                          "-f", f"ref={claim_ref(card)}", "-f", f"sha={tag_sha}"])
         if made.returncode == 0:
-            return Claimed(holder)
+            return Claimed(holder=holder)
         self._raise_if_limited(made)
         if "Reference already exists" in f"{made.stderr or ''}\n{made.stdout or ''}":
             return settled(self.claim_holder(card, repo=repo), holder)
+        if _A_5XX.search(made.stderr or ""):
+            existing = self.claim_holder(card, repo=repo)
+            if existing is not None:
+                return settled(existing, holder)
+            self._raise_if_unanswered(made, card, target)
         raise ClaimFailed(f"GitHub refused the claim of {card} in {target} "
                           f"({redact(made.stderr)[-200:]}) — the card is not worked until it can "
                           f"be claimed")
 
+    @staticmethod
+    def _raise_if_unanswered(p, card: str, target: str) -> None:
+        """Raise `ClaimUnanswered` when `p` is GitHub answering a 5xx — not answering, which is
+        asked again — and return for any other failure, which the caller refuses."""
+        if _A_5XX.search(p.stderr or ""):
+            raise ClaimUnanswered(f"GitHub did not answer the claim of {card} in {target} "
+                                  f"({redact(p.stderr)[-200:]}) — it is asked again")
+
     def claim_holder(self, card: str, *, repo: str = "") -> Holder | None:
         """Who holds `card`'s claim in `repo`, None when the ref is not there (404). Raises when
-        it could not be read, or names no holder. REST only, like `claim`."""
+        it could not be read, or names no holder — `ClaimUnanswered` for a 5xx, which is asked
+        again. REST only, like `claim`."""
         import json as _json
 
         target = self._repo_or_self(repo)
@@ -1689,6 +1715,7 @@ class GitHubForge(ForgeAdapter):
         if p.returncode != 0:
             if "HTTP 404" in (p.stderr or ""):
                 return None
+            self._raise_if_unanswered(p, card, target)
             raise ClaimFailed(f"GitHub did not answer the claim of {card} in {target} "
                               f"({redact(p.stderr)[-200:]})")
         try:
@@ -1702,6 +1729,8 @@ class GitHubForge(ForgeAdapter):
         t = self._gh_read(["api", f"repos/{target}/git/tags/{obj['sha']}", "--jq", ".message"],
                           f"read the claim of {card} in {target}")
         if t is None or t.returncode != 0:
+            if t is not None:
+                self._raise_if_unanswered(t, card, target)
             raise ClaimFailed(f"GitHub did not answer the claim of {card} in {target}"
                               + (f" ({redact(t.stderr)[-200:]})" if t is not None else ""))
         found = Holder.read(t.stdout or "")

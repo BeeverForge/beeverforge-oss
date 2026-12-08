@@ -572,14 +572,21 @@ in **each** deployment's registry entry (`shared_board: true`; off by default):
   <deployment>` line in the worker's log and one line in the card's journal. A claim the
   deployment itself holds (a resume, its own card started again) is its own, and the job goes on.
   A claim that cannot be decided, a refusal other than "already exists", ends the job as failed
-  with the forge's words, and the card is not worked.
+  with the forge's words, and the card is not worked. A forge that does not answer (a 5xx) is not
+  a refusal: the claim is read back, and asked again when none is there.
 - **A scan leaves a card another deployment claimed in the column**, before the lane and the floor
   count it, so it takes no slot here. The scan reads one claim per card it would start; with
   `shared_board` off it reads nothing.
-- **A deployment is named by `BEEVERFORGE_DEPLOYMENT`**, or, unset, by its engine namespace and
-  task queue (`<namespace>/beeverforge-jobs`). Set it on each deployment: two engines that both use
-  a namespace called `default` would otherwise hold each other's claims. `doctor` prints the id
-  on its `deployment` line and the setting on each project's `shared_board` line.
+- **A deployment is named by `BEEVERFORGE_DEPLOYMENT` on its worker**, or, unset, by its engine
+  namespace and task queue (`<namespace>/beeverforge-jobs`). The worker that runs the claim names
+  it; the panel or the CLI that started the job does not, so their environment need not match the
+  worker's. Set it on each deployment's worker: two engines that both use a namespace called
+  `default` would otherwise hold each other's claims, so `doctor` refuses `shared_board` while the
+  id is derived. It prints the id on its `deployment` line and the setting on each project's
+  `shared_board` line.
+- **Only a durable job claims.** A card worked without the engine claims nothing, so on a project
+  with `shared_board` on the panel's non-durable start, `beeverforge run` and `beeverforge poll`
+  refuse, naming the setting: start the card durably instead.
 - **A forge that cannot create atomically cannot claim.** Its row reports `claims: unsupported`
   (an add-on written before claims existed, for instance); `doctor` refuses `shared_board` on for
   that project, and a scan starts none of its cards.

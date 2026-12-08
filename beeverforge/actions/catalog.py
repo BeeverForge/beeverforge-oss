@@ -557,7 +557,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
     from beeverforge.factory import resolve_box_image
-    from beeverforge.runtime.claims import claim_as
+    from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal import TASK_QUEUE, jobs_per_project, max_concurrent_jobs
     from beeverforge.runtime.temporal.io import JobParams, default_sandbox
 
@@ -668,7 +668,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                     "JobWorkflow",
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
                               image=scan_image, adjust_passes=proj.adjust_passes,
-                              claim_as=claim_as(proj)),  # #749
+                              shared_board=shared_board(proj)),  # #749
                     id=f"beeverforge-{proj.name}-{issue}", task_queue=TASK_QUEUE,
                 )
                 started.append(issue)
@@ -741,6 +741,14 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     if durable:
         return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote)
 
+    # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached `beeverforge run`
+    # claims nothing, so on a board another deployment works it could work a card that deployment
+    # holds: refused here, before anything is spawned, in the sentence the CLI says too.
+    from beeverforge.runtime.claims import refused_without_the_engine
+
+    if why := refused_without_the_engine(found):
+        return refused(CONFLICT, why)
+
     # The local path never validated `box.image` before this — a project that declared one for a
     # sandbox that cannot honour it failed silently, inside the detached subprocess, minutes
     # later, in a log file nobody was watching yet. `resolve_box_image` is cheap (no network, no
@@ -771,7 +779,7 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
 async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool) -> Outcome:
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.factory import resolve_box_image
-    from beeverforge.runtime.claims import claim_as
+    from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal.io import JobParams
 
     # A DURABLE JOB RUNS ON THE WORKER, so its box must bound more than the code state — the
@@ -797,7 +805,7 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
         params = JobParams(project=found.name, issue=issue, sandbox=sandbox, promote=promote,
                            image=resolve_box_image(found, sandbox=sandbox),
                            adjust_passes=found.adjust_passes,
-                           claim_as=claim_as(found))  # #749
+                           shared_board=shared_board(found))  # #749
     except ValueError as exc:
         return refused(INVALID, str(exc))
     try:

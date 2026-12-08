@@ -116,7 +116,7 @@ def test_a_github_claim_creates_the_claim_ref_at_an_annotated_tag_naming_the_hol
 
     said = claim_card(repo.github(), "749", A)
 
-    assert said == Claimed(A)
+    assert said == Claimed(holder=A)
     # THE REF IS PINNED: outside refs/heads and refs/tags, named by the card
     assert list(repo.refs) == ["refs/beeverforge/claims/749"]
     tag = repo.refs["refs/beeverforge/claims/749"]
@@ -127,20 +127,20 @@ def test_a_github_claim_creates_the_claim_ref_at_an_annotated_tag_naming_the_hol
 
 def test_a_github_claim_another_deployment_holds_is_held_by_it():
     repo = GitHubRepos()
-    assert claim_card(repo.github(), "749", A) == Claimed(A)
+    assert claim_card(repo.github(), "749", A) == Claimed(holder=A)
 
     said = claim_card(repo.github(), "749", B)
 
-    assert said == HeldBy(A), "422 Reference already exists is another deployment's claim"
+    assert said == HeldBy(holder=A), "422 Reference already exists is another deployment's claim"
     assert repo.refs["refs/beeverforge/claims/749"] == "tag1", "the holder's claim is untouched"
 
 
 def test_a_github_claim_the_deployment_already_holds_is_claimed_again():
     """A resume, or its own job started again: another run, the same deployment."""
     repo = GitHubRepos()
-    assert claim_card(repo.github(), "749", A) == Claimed(A)
+    assert claim_card(repo.github(), "749", A) == Claimed(holder=A)
 
-    assert claim_card(repo.github(), "749", A_AGAIN) == Claimed(A)
+    assert claim_card(repo.github(), "749", A_AGAIN) == Claimed(holder=A)
 
 
 @pytest.mark.parametrize("refused", [
@@ -194,7 +194,7 @@ def test_a_github_claim_whose_create_went_through_but_answered_5xx_is_read_back_
     repo = GitHubRepos()
     repo.answer_after_create = "gh: HTTP 502: Bad Gateway\n"
 
-    assert claim_card(repo.github(), "749", A) == Claimed(A)
+    assert claim_card(repo.github(), "749", A) == Claimed(holder=A)
 
 
 def test_a_github_claim_answered_5xx_another_deployment_holds_is_held_by_it():
@@ -202,7 +202,7 @@ def test_a_github_claim_answered_5xx_another_deployment_holds_is_held_by_it():
     claim_card(repo.github(), "749", B)
     repo.refuse_refs = "gh: HTTP 503: Service Unavailable\n"
 
-    assert claim_card(repo.github(), "749", A) == HeldBy(B)
+    assert claim_card(repo.github(), "749", A) == HeldBy(holder=B)
 
 
 @pytest.mark.parametrize("where", ["refs", "head"])
@@ -225,7 +225,7 @@ def test_a_github_claim_refused_422_stays_held_never_retried():
     claim_card(repo.github(), "749", B)
 
     said = claim_card(repo.github(), "749", A)
-    assert said == HeldBy(B) and not isinstance(said, ClaimUnanswered)
+    assert said == HeldBy(holder=B) and not isinstance(said, ClaimUnanswered)
 
 
 # ── Azure DevOps: a fake client answering `pushes`, `refs` and `commits` ───────────────────────
@@ -279,7 +279,7 @@ class AzureRepos:
 def test_an_azure_claim_creates_the_ref_with_an_old_object_id_of_zeroes():
     repos = AzureRepos()
 
-    assert claim_card(repos.azure(), "41", A) == Claimed(A)
+    assert claim_card(repos.azure(), "41", A) == Claimed(holder=A)
 
     update = repos.bodies[0]["refUpdates"][0]
     assert update == {"name": "refs/beeverforge/claims/41", "oldObjectId": "0" * 40}
@@ -290,8 +290,8 @@ def test_an_azure_claim_another_deployment_holds_is_held_by_it_and_its_own_is_cl
     repos = AzureRepos()
     claim_card(repos.azure(), "41", A)
 
-    assert claim_card(repos.azure(), "41", B) == HeldBy(A)
-    assert claim_card(repos.azure(), "41", A_AGAIN) == Claimed(A)
+    assert claim_card(repos.azure(), "41", B) == HeldBy(holder=A)
+    assert claim_card(repos.azure(), "41", A_AGAIN) == Claimed(holder=A)
 
 
 def test_an_azure_claim_of_a_card_reads_its_own_ref_not_a_longer_one():
@@ -300,7 +300,7 @@ def test_an_azure_claim_of_a_card_reads_its_own_ref_not_a_longer_one():
     claim_card(repos.azure(), "41", B)
 
     assert claim_holder_of(repos.azure(), "4") is None
-    assert claim_card(repos.azure(), "4", A) == Claimed(A)
+    assert claim_card(repos.azure(), "4", A) == Claimed(holder=A)
 
 
 def test_an_azure_claim_refused_with_no_claim_there_is_an_error_never_a_win():
@@ -318,9 +318,9 @@ def _local(tmp_path) -> LocalForge:
 
 
 def test_a_local_claim_is_a_unique_insert(tmp_path):
-    assert claim_card(_local(tmp_path), "#3", A) == Claimed(A)
-    assert claim_card(_local(tmp_path), "3", B) == HeldBy(A)
-    assert claim_card(_local(tmp_path), "3", A_AGAIN) == Claimed(A)
+    assert claim_card(_local(tmp_path), "#3", A) == Claimed(holder=A)
+    assert claim_card(_local(tmp_path), "3", B) == HeldBy(holder=A)
+    assert claim_card(_local(tmp_path), "3", A_AGAIN) == Claimed(holder=A)
     assert claim_holder_of(_local(tmp_path), "4") is None
 
 
@@ -328,8 +328,8 @@ def test_a_local_claim_is_per_repository(tmp_path):
     """Two repositories on one board keep their own `#3`."""
     elsewhere = LocalForge("web", str(tmp_path / "web"), db_path=tmp_path / "board.db")
 
-    assert claim_card(_local(tmp_path), "3", A) == Claimed(A)
-    assert claim_card(elsewhere, "3", B) == Claimed(B)
+    assert claim_card(_local(tmp_path), "3", A) == Claimed(holder=A)
+    assert claim_card(elsewhere, "3", B) == Claimed(holder=B)
 
 
 # ── a row without an atomic create ────────────────────────────────────────────────────────────

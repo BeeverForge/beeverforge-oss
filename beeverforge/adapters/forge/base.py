@@ -1225,13 +1225,15 @@ _CLAIM_HEAD = "beeverforge claim"
 
 def claim_key(card: str) -> str:
     """The card's name inside its repository's claim refs: its bare ref (`12`, `CONT-412`), with
-    anything git does not take in one ref component written as `-`. The repository is the caller's
-    (`claim(..., repo=)`), so a qualified `acme/web#9` is claimed as `9` in `acme/web`."""
+    every character but a letter, a digit or `-` written as `_` and its UTF-8 bytes in hex (`a.b`
+    is `a_2Eb`, `a_b` is `a_5Fb`). ONE KEY PER CARD: `_` always opens an escape, so two cards never
+    share a key, and so never a claim — `a.b` and `a-b` are two cards. The repository is the
+    caller's (`claim(..., repo=)`), so a qualified `acme/web#9` is claimed as `9` in `acme/web`."""
     bare = str(card or "").strip().lstrip("#").rsplit("#", 1)[-1].strip()
-    key = re.sub(r"[^A-Za-z0-9_-]+", "-", bare).strip("-")
-    if not key:
+    if not bare:
         raise ValueError(f"{card!r} names no card, so it has no claim")
-    return key
+    return "".join(ch if (ch.isascii() and ch.isalnum()) or ch == "-"
+                   else "".join(f"_{b:02X}" for b in ch.encode()) for ch in bare)
 
 
 def claim_ref(card: str) -> str:
@@ -1243,6 +1245,8 @@ class Holder(BaseModel):
     """Who holds a claim: the deployment's stable id (`runtime/claims.deployment_id`) and the run
     of the job that took it. THE DEPLOYMENT DECIDES OWNERSHIP, never the run: a job that continued
     as new, or was started again by its own deployment, has another run id and still holds it."""
+
+    model_config = ConfigDict(frozen=True)
 
     deployment: str
     run: str = ""
@@ -1267,16 +1271,11 @@ class Holder(BaseModel):
 
 
 class _Answer(BaseModel):
-    """A claim's answer: who holds it. Built with the holder alone, `Claimed(holder)`."""
+    """A claim's answer: who holds it, `Claimed(holder=…)`."""
 
     model_config = ConfigDict(frozen=True)
 
     holder: Holder
-
-    def __init__(self, holder: Holder | None = None, /, **data: object) -> None:
-        if holder is not None:
-            data["holder"] = holder
-        super().__init__(**data)
 
 
 class Claimed(_Answer):
@@ -1286,6 +1285,13 @@ class Claimed(_Answer):
 
 class HeldBy(_Answer):
     """Another deployment holds the card's claim; this one must not work the card."""
+
+
+class ClaimUnanswered(RuntimeError):
+    """The forge did not answer a claim (a 5xx), and reading the claim back found none: NOT A
+    REFUSAL, so not `ClaimFailed`. The claim is asked again — the engine retries the job's claim
+    activity, and the create is idempotent for its own deployment — rather than failing a job on a
+    forge that will answer in a minute."""
 
 
 class ClaimFailed(RuntimeError):
@@ -1306,8 +1312,8 @@ def settled(existing: Holder | None, me: Holder) -> Claimed | HeldBy:
                           "read from it — remove the claim ref by hand once no deployment works "
                           "the card")
     if existing.deployment == me.deployment:
-        return Claimed(existing)
-    return HeldBy(existing)
+        return Claimed(holder=existing)
+    return HeldBy(holder=existing)
 
 
 @runtime_checkable

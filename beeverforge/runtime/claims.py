@@ -12,10 +12,16 @@ create in the card's own repository that only one deployment can win. The deploy
 works the card; the other ends `claimed_elsewhere`, and its scans leave the card out.
 
 WHO. A deployment is named by `deployment_id`: `BEEVERFORGE_DEPLOYMENT` when it is set — the
-name its JSON log lines already carry — else its engine namespace and task queue. That is stable
-across restarts and, for two deployments on one engine, different, since each has its own
-namespace. Two deployments on two engines that both use the namespace `default` derive the SAME
-id, so a shared board says so on `doctor`'s line and wants the variable set.
+name its JSON log lines already carry — else its engine namespace and task queue. ASKED ON THE
+WORKER ONLY (the claim activity, the scan): whoever starts a job stamps whether it claims
+(`JobParams.shared_board`), never as whom, so a panel or a CLI run with another environment cannot
+claim a card under a name the worker does not answer to. Two deployments on two engines that both
+use the namespace `default` derive the SAME id, so `doctor` refuses a shared board whose id is
+derived and wants the variable set.
+
+ON THE ENGINE ONLY. The claim is the durable job's first step; a card worked without the engine
+(the panel's non-durable `start`, `beeverforge run`, `beeverforge poll`) would claim nothing, so a
+shared board refuses those doors (`refused_without_the_engine`).
 
 WHAT IS NOT HERE: releasing a claim. A claim stays after its job ends, so a card its holder ran is
 held by it until the claim is released; a card the same deployment starts again (a resume, a card
@@ -58,11 +64,15 @@ def shared_board(project) -> bool:
     return getattr(project, "shared_board", False) is True
 
 
-def claim_as(project) -> str:
-    """The deployment a job of `project` claims its card as — `""` when the project does not share
-    its board, which is a job that claims nothing and makes no call for it. STAMPED on the job's
-    input by whoever starts it, because the workflow may not read the registry (ADR-0037 D4)."""
-    return deployment_id() if shared_board(project) else ""
+def refused_without_the_engine(project) -> str:
+    """The sentence a door that works a card WITHOUT the engine says for a project that shares its
+    board, `""` for one that does not. Such a door claims nothing, so it could work a card another
+    deployment holds; the remedy is the durable path, whose job claims first."""
+    if not shared_board(project):
+        return ""
+    return (f"{project.name} shares its board with another deployment (shared_board), and only a "
+            f"durable job claims a card before working it — start the card durably, on the "
+            f"engine, or turn shared_board off if no other deployment works this board")
 
 
 def _where(project, card: str) -> tuple[str, str]:

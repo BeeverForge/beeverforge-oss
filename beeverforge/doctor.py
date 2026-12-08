@@ -2117,7 +2117,8 @@ def _shared_board(p: Probes) -> Finding:
     """Whether the project shares its board with another deployment, and whether its forge can
     keep them off one card (#749). REFUSED, naming why, for a forge that reports claims:
     unsupported — two deployments could both start one card there, which the setting exists to
-    prevent."""
+    prevent — and for a deployment id that is DERIVED: two engines that both use the namespace
+    `default` derive the same id and would each read the other's claim as their own."""
     from beeverforge.observability.logs import DEPLOYMENT_VARIABLE
     from beeverforge.runtime.claims import deployment_id, deployment_id_configured
 
@@ -2131,13 +2132,17 @@ def _shared_board(p: Probes) -> Finding:
             f"shared_board is on, but {forge} reports claims: unsupported — it has no create "
             f"only one deployment can win, so two deployments could both start one card",
             "turn shared_board off for this project, or work its board from one deployment only")
+    if not deployment_id_configured():
+        return Finding(
+            "shared_board", False,
+            f"shared_board is on, but this deployment's id, {deployment_id()}, is derived from its "
+            f"engine namespace — another engine with the same namespace name derives the same id "
+            f"and would work the cards this one holds",
+            f"set {DEPLOYMENT_VARIABLE} to a name of its own on each deployment that shares this "
+            f"board")
     return Finding("shared_board", True,
                    f"shared_board is on — each card is claimed in {forge} as {deployment_id()} "
-                   f"before its job works it",
-                   note=("" if deployment_id_configured() else
-                         f"the id is derived: set {DEPLOYMENT_VARIABLE} to a name of its own on "
-                         f"each deployment that shares this board, or two engines that both use "
-                         f"the same namespace name would hold each other's claims"))
+                   f"before its job works it")
 
 
 def _board(p: Probes) -> Finding:

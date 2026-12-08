@@ -210,7 +210,7 @@ class LocalForge:
                     (where, key, holder.deployment, holder.run, now_iso()))
         except sqlite3.IntegrityError:
             return settled(self.claim_holder(card, repo=repo), holder)
-        return Claimed(holder)
+        return Claimed(holder=holder)
 
     def claim_holder(self, card: str, *, repo: str = "") -> Holder | None:
         """Who holds `card`'s claim, None when nobody does. A file that cannot be read RAISES, in
