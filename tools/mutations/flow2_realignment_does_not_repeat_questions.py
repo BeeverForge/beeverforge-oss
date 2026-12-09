@@ -34,9 +34,8 @@ MUTATIONS = [
      "                agent_name=self._name(), retitled=retitled))"),
 
     ("a thread that cannot be read stops the realignment from posting", MOD,
-     "    except Exception:  # noqa: BLE001 — a thread that cannot be read repeats, it never "
-     "blocks\n            earlier = []",
-     "    except ZeroDivisionError:  # noqa: BLE001\n            earlier = []"),
+     "        except Exception as exc:  # noqa: BLE001 — an unread thread repeats, it never blocks",
+     "        except ZeroDivisionError as exc:  # noqa: BLE001"),
 
     ("a question's case makes it another question", VOICE,
      '    return " ".join(text.casefold().split()).rstrip(" .?!:;")',
