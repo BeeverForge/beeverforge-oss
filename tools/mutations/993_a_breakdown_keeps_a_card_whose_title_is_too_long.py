@@ -23,6 +23,7 @@ TEST = "tests/test_a_break_down_never_drops_a_card_over_its_title.py"
 ROLE = "beeverforge/product/role.py"
 CARDS = "beeverforge/product/cards.py"
 VOICE = "beeverforge/product/voice.py"
+CONFIRM = "beeverforge/product/confirm.py"
 
 MUTATIONS = [
     ("the bound given to the model no longer says the REQ prefix counts", ROLE,
@@ -65,15 +66,13 @@ MUTATIONS = [
      "                                             filed=len(already), existing=len(already),"),
 
     ("the English head says filed, not what is on the board", VOICE,
-     "\"en\": (\"{board} of {total} on the board now: {filed} just opened, {existing} already \"\n"
-     "               \"there ({refs}).\")},",
-     "\"en\": (\"{filed} of {total} filed.\")},"),
+     "\"en\": \"{board} of {total} on the board now: {filed} {opened}, {existing} {there} "
+     "({refs}).\",",
+     "\"en\": \"{filed} of {total} filed.\","),
 
     ("the Portuguese head loses what was already there", VOICE,
-     "{board} de {total} no quadro agora: {filed} abertos agora, {existing} já \"\n"
-     "                  \"estavam lá ({refs}).\"",
-     "{board} de {total} no quadro agora: {filed} abertos agora.\"\n"
-     "                  \"\""),
+     "{filed} {opened}, {existing} {there} \"\n                  \"({refs}).\"",
+     "{filed} {opened}.\"\n                  \"\""),
 
     ("the refs of the cards already there are said after what was not filed, not in the head", VOICE,
      "                                             refs=_joined([ref_label(r) for r in already],\n"
@@ -81,6 +80,28 @@ MUTATIONS = [
      "                                             refs=\"\")"),
 
     ("the English head names no refs", VOICE,
-     "{existing} already \"\n               \"there ({refs}).\")},",
-     "{existing} already \"\n               \"there.\")},"),
+     "{existing} {there} ({refs}).\",\n    },",
+     "{existing} {there}.\",\n    },"),
+
+    ("the Portuguese head says one opened card in the plural", VOICE,
+     "language)[filed != 1],", "language)[True],"),
+
+    ("the Portuguese head says one card already there in the plural", VOICE,
+     "language)[len(already) != 1],", "language)[True],"),
+
+    ("the Portuguese head says many opened cards in the singular", VOICE,
+     "language)[filed != 1],", "language)[False],"),
+
+    ("the Portuguese head says many cards already there in the singular", VOICE,
+     "language)[len(already) != 1],", "language)[False],"),
+
+    ("a card that was there is named again in the list of what became", CONFIRM,
+     "    made = fresh or landed\n", "    made = landed\n"),
+
+    ("the count of what became includes a card that was there", CONFIRM,
+     "    noun = said[\"task\"][0 if len(made) == 1 else 1]",
+     "    noun = said[\"task\"][0 if len(landed) == 1 else 1]"),
+
+    ("a breakdown of only cards that were there says it made none", CONFIRM,
+     "    made = fresh or landed\n", "    made = fresh\n"),
 ]

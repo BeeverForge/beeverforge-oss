@@ -325,6 +325,51 @@ def test_a_breakdown_of_new_and_existing_cards_with_none_failed_says_both():
     assert "#90" in said and "#81" in said and "already" in said.lower(), said
 
 
+def test_a_card_already_on_the_board_is_named_once_when_no_front_failed():
+    from beeverforge.product.authoring import WriteResult
+    from beeverforge.product.confirm import _breakdown_reply
+
+    rows = [WriteResult(ok=True, ref="#90", front="A"),
+            WriteResult(ok=True, ref="#81", existed=True, front="B")]
+
+    said = _breakdown_reply(rows, 7, "", "en", marked=False)
+    assert said == ("Requirement 7 became 1 task: #90.\n\n#90 is in the Backlog — starting work "
+                    "on it is still a person's decision.\n\n#81 already existed — I did not "
+                    "create it again, and it stays where it was.")
+    assert said.count("#81") == 1 and said.count("#90") == 2
+
+    said = _breakdown_reply(rows, 7, "", "pt-BR", marked=False)
+    assert said.count("#81") == 1 and "virou 1 tarefa: #90" in said
+
+
+def test_a_breakdown_of_cards_all_on_the_board_names_each_once():
+    from beeverforge.product.authoring import WriteResult
+    from beeverforge.product.confirm import _breakdown_reply
+
+    rows = [WriteResult(ok=True, ref="#81", existed=True, front="A"),
+            WriteResult(ok=True, ref="#82", existed=True, front="B")]
+
+    said = _breakdown_reply(rows, 7, "", "en", marked=False)
+
+    assert said == ("Requirement 7 was already split into 2 tasks: #81, #82 — I created nothing "
+                    "new and moved nothing.")
+
+
+def test_the_portuguese_head_agrees_with_each_count():
+    from beeverforge.product.voice import breakdown_summary
+
+    gone = [("T", "porque", [], "", "")]
+    refs = ["#81", "#82"]
+    heads = {(f, e): breakdown_summary(f, 9, gone, "pt-BR", already=refs[:e]).split(" Não")[0]
+             for f in (1, 2) for e in (1, 2)}
+    assert heads[1, 1] == "2 de 9 no quadro agora: 1 aberto agora, 1 já estava lá (#81)."
+    assert heads[1, 2] == ("3 de 9 no quadro agora: 1 aberto agora, 2 já estavam lá "
+                           "(#81 e #82).")
+    assert heads[2, 1] == "3 de 9 no quadro agora: 2 abertos agora, 1 já estava lá (#81)."
+    assert heads[2, 2] == ("4 de 9 no quadro agora: 2 abertos agora, 2 já estavam lá "
+                           "(#81 e #82).")
+
+
 def test_a_problem_other_than_the_length_keeps_its_one_rewrite(tmp_path, monkeypatch):
     bare = {**FRONT, "title": SHORT, "acceptance_criteria": []}
 

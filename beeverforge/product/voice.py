@@ -2869,10 +2869,14 @@ _BREAKDOWN_SUMMARY = {
     # WHEN SOME FRONTS WERE ON THE BOARD ALREADY (#993): "0 of 10 filed" over a board that
     # holds 9 of the 10 reads as a breakdown that failed
     "head_with_existing": {
-        "pt-BR": ("{board} de {total} no quadro agora: {filed} abertos agora, {existing} já "
-                  "estavam lá ({refs})."),
-        "en": ("{board} of {total} on the board now: {filed} just opened, {existing} already "
-               "there ({refs}).")},
+        "pt-BR": ("{board} de {total} no quadro agora: {filed} {opened}, {existing} {there} "
+                  "({refs})."),
+        "en": "{board} of {total} on the board now: {filed} {opened}, {existing} {there} ({refs}).",
+    },
+    # THE PORTUGUESE VERBS AGREE WITH THEIR COUNT: "1 aberto agora", "2 já estavam lá" — the
+    # English reads the same at either number
+    "opened": {"pt-BR": ("aberto agora", "abertos agora"), "en": ("just opened",) * 2},
+    "there": {"pt-BR": ("já estava lá", "já estavam lá"), "en": ("already there",) * 2},
     "not_filed": {"pt-BR": " Não registrei: '{title}', porque {because}.",
                   "en": " Not filed: '{title}', because {because}."},
     "asks": {
@@ -2911,6 +2915,10 @@ def breakdown_summary(filed: int, total: int, not_filed, language: str | None = 
 
     out = (said("head_with_existing").format(board=filed + len(already), total=total,
                                              filed=filed, existing=len(already),
+                                             opened=_pick(_BREAKDOWN_SUMMARY["opened"],
+                                                          language)[filed != 1],
+                                             there=_pick(_BREAKDOWN_SUMMARY["there"],
+                                                         language)[len(already) != 1],
                                              refs=_joined([ref_label(r) for r in already],
                                                           said("and")))
            if already else said("head").format(filed=filed, total=total))
@@ -5182,8 +5190,8 @@ def _same_question(text: str) -> str:
 def align_note(*, requirement: int, questions=(), language: str | None = None,
                agent_name: str = "", retitled: tuple[str, str] = ("", ""),
                written: tuple[str, ...] = ()) -> str:
-    """`written` is the text already on the card — its earlier comments and its open-questions
-    section — and a question one of its `- ` lines already says is counted, not listed again."""
+    """`written` is the card's earlier comments, nothing else, and a question one of their
+    `- ` lines already says is counted, not listed again."""
     known = {_same_question(line[2:]) for text in written for line in text.splitlines()
              if line.startswith(_BULLETS)}
     new = [q for q in questions if _same_question(q) not in known]
