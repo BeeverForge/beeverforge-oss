@@ -48,6 +48,7 @@ from datetime import UTC, datetime
 
 from beeverforge.adapters.azure_devops import AzureDevOpsClient, AzureDevOpsError
 from beeverforge.adapters.forge.base import (
+    CLAIM_REFS,
     BranchProtection,
     ChangeRequest,
     ChangeRequestPage,
@@ -60,6 +61,7 @@ from beeverforge.adapters.forge.base import (
     Holder,
     ReviewComment,
     ReviewEvent,
+    card_of_key,
     claim_ref,
     closed_work_item,
     error_anchored_excerpt,
@@ -2053,6 +2055,64 @@ class AzureReposForge(ForgeAdapter):
             raise ClaimFailed(f"the claim of {card} in {target} names no deployment — remove "
                               f"{wanted} by hand once no deployment works the card")
         return found
+
+    def _claim_rows(self, card: str, repo: str, prefix: str) -> list[dict]:
+        """The claim refs under `prefix` in `repo` — `{name, objectId}` rows. Raises as
+        `claim_holder` does when they could not be read."""
+        target = self._repo_or_self(repo)
+        try:
+            refs = self._client_for(repo).values(
+                f"git/repositories/{urllib.parse.quote(target)}/refs",
+                params={"filter": prefix.removeprefix("refs/")})
+        except (AzureDevOpsError, ValueError) as exc:
+            _raise_if_unanswered(exc, card, target)
+            raise ClaimFailed(f"Azure DevOps did not answer the claims of {card} in {target} "
+                              f"({str(exc)[:200]})") from exc
+        return [r for r in refs if isinstance(r, dict) and str(r.get("name") or "")
+                .startswith(prefix)]
+
+    def unclaim(self, card: str, holder: Holder, *, repo: str = "") -> bool:
+        """Delete the card's claim ref in `repo` if it still names `holder` (#750). See
+        `base.ReleasingForge`.
+
+        A COMPARE-AND-DELETE: the ref update names `oldObjectId` as the claim's own commit, the one
+        read here, and `newObjectId` as zeroes, so the server refuses it (`staleOldObjectId`) when
+        the claim moved after the read — a claim retaken meanwhile is never deleted."""
+        target = self._repo_or_self(repo)
+        wanted = claim_ref(card)
+        row = next((r for r in self._claim_rows(card, repo, wanted) if r.get("name") == wanted),
+                   None)
+        if row is None:
+            return True
+        if self.claim_holder(card, repo=repo) != holder:
+            return False
+        try:
+            said = self._client_for(repo).call(
+                "POST", f"git/repositories/{urllib.parse.quote(target)}/refs",
+                body=[{"name": wanted, "oldObjectId": str(row.get("objectId") or ""),
+                       "newObjectId": "0" * 40}])
+        except (AzureDevOpsError, ValueError) as exc:
+            raise ClaimFailed(f"Azure DevOps did not release the claim of {card} in {target} "
+                              f"({str(exc)[:200]}) — the forge credential needs to delete refs "
+                              f"in {target}; the claim stays until it is released") from exc
+        answers = (said or {}).get("value") or [] if isinstance(said, dict) else []
+        if answers and isinstance(answers[0], dict) and answers[0].get("success") is True:
+            return True
+        status = answers[0].get("updateStatus") if answers and isinstance(answers[0], dict) else ""
+        raise ClaimFailed(f"Azure DevOps did not release the claim of {card} in {target} "
+                          f"({status or 'no answer for the ref'}) — the claim stays; read it "
+                          f"again before releasing it")
+
+    def claims_held(self, *, repo: str = "") -> list[tuple[str, Holder]]:
+        """Every claim ref in `repo` and the holder each names, `(claim key, holder)` (#750).
+        RAISES when it could not be read: an unread listing is not an empty one."""
+        out: list[tuple[str, Holder]] = []
+        for row in self._claim_rows("its cards", repo, CLAIM_REFS):
+            key = str(row.get("name") or "").removeprefix(CLAIM_REFS)
+            found = self.claim_holder(card_of_key(key), repo=repo)
+            if found is not None:
+                out.append((key, found))
+        return out
 
     # ---- tags ---------------------------------------------------------------------------------
 

@@ -15,6 +15,7 @@ import urllib.parse
 from collections.abc import Callable
 
 from beeverforge.adapters.forge.base import (
+    CLAIM_REFS,
     BranchProtection,
     ChangeRequest,
     ChangeRequestPage,
@@ -30,6 +31,7 @@ from beeverforge.adapters.forge.base import (
     Reran,
     ReviewComment,
     ReviewEvent,
+    card_of_key,
     claim_key,
     claim_ref,
     closed_work_item,
@@ -1738,6 +1740,58 @@ class GitHubForge(ForgeAdapter):
             raise ClaimFailed(f"the claim of {card} in {target} names no deployment — remove "
                               f"{claim_ref(card)} by hand once no deployment works the card")
         return found
+
+    def unclaim(self, card: str, holder: Holder, *, repo: str = "") -> bool:
+        """Delete the card's claim ref in `repo` if it still names `holder` (#750). See
+        `base.ReleasingForge`. REST only, like the claim.
+
+        READ, THEN DELETE: GitHub has no delete conditional on what a ref points at. The window
+        between the two is this deployment's own: while the claim exists no other deployment can
+        create it, so only its holder or an operator could change it meanwhile. A ref already
+        gone (`422 Reference does not exist`) is released, not failed — a job's own release and
+        its worker's boot may race for it."""
+        target = self._repo_or_self(repo)
+        current = self.claim_holder(card, repo=repo)
+        if current is None:
+            return True
+        if current != holder:
+            return False
+        p = self._gh(["api", "--method", "DELETE",
+                      f"repos/{target}/git/{claim_ref(card)}"])
+        if p.returncode == 0 or "Reference does not exist" in f"{p.stderr or ''}{p.stdout or ''}":
+            return True
+        self._raise_if_limited(p)
+        raise ClaimFailed(f"GitHub did not release the claim of {card} in {target} "
+                          f"({redact(p.stderr)[-200:]}) — the forge credential needs contents: "
+                          f"write on {target}; the claim stays until it is released")
+
+    def claims_held(self, *, repo: str = "") -> list[tuple[str, Holder]]:
+        """Every claim ref in `repo` and the holder each names, `(claim key, holder)` (#750): one
+        `git/matching-refs` read and one tag read per claim, REST only. RAISES when the listing or
+        a claim could not be read: an unread listing is not an empty one."""
+        import json as _json
+
+        target = self._repo_or_self(repo)
+        prefix = CLAIM_REFS.removeprefix("refs/")
+        p = self._gh_read(["api", f"repos/{target}/git/matching-refs/{prefix}"],
+                          f"list the claims in {target}")
+        if p is None or p.returncode != 0:
+            raise ClaimFailed(f"GitHub did not list the claims in {target}"
+                              + (f" ({redact(p.stderr)[-200:]})" if p is not None else ""))
+        try:
+            rows = _json.loads(p.stdout or "[]")
+        except ValueError as exc:
+            raise ClaimFailed(f"GitHub answered the claims in {target} with no list") from exc
+        out: list[tuple[str, Holder]] = []
+        for row in rows if isinstance(rows, list) else []:
+            name = str((row or {}).get("ref") or "")
+            if not name.startswith(CLAIM_REFS):
+                continue
+            key = name.removeprefix(CLAIM_REFS)
+            found = self.claim_holder(card_of_key(key), repo=repo)
+            if found is not None:
+                out.append((key, found))
+        return out
 
     def latest_tag(self) -> str | None:
         p = self._gh(["api", f"repos/{self.repo}/tags?per_page=1", "--jq", ".[0].name"])

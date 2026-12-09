@@ -596,6 +596,11 @@ class Probes:
     #: `unsupported`, `forge/base.claims_of`) and what the forge is called (#749). `(False, "", "")`
     #: when off: nothing is built. None = an older Probes; the lines are not printed.
     shared_board: Callable[[], tuple[bool, str, str]] | None = None
+    #: The cards whose claim the worker's deployment holds with NO JOB RUNNING (#750) — `[]` when
+    #: every claim has its job, None when that could not be told (no worker answered its id, the
+    #: engine or the forge did not answer). Asked only when `shared_board` is on. None = an older
+    #: Probes; the line is not printed.
+    held_claims: Callable[[], list[str] | None] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -720,6 +725,8 @@ def diagnose(probes: Probes) -> Report:
         *([_guarded("deployment", lambda: _deployment(probes)),
            _guarded("shared_board", lambda: _shared_board(probes))]
           if probes.shared_board else []),
+        *([_guarded("claims", lambda: _held_claims(probes))]
+          if probes.shared_board and probes.held_claims else []),
         *_intake_findings(probes),
         *_board_stages(probes),
         *_pid_findings(probes),
@@ -2172,6 +2179,32 @@ def _shared_board(p: Probes) -> Finding:
     return Finding("shared_board", True,
                    f"shared_board is on — each card is claimed in {forge} as {named} before its "
                    f"job works it")
+
+
+def _held_claims(p: Probes) -> Finding:
+    """The claims this deployment's worker holds with no job running (#750) — FAILED, naming
+    each card, because no other deployment sharing the board can pick such a card up, and nothing
+    but the worker's next boot or a person releases it. A stuck claim is visible here before
+    anybody asks why a card is never picked up. Not asked for a board nobody shares."""
+    on = (p.shared_board() if p.shared_board else (False, "", ""))[0]
+    if not on:
+        return Finding("claims", True, "shared_board is off — this deployment holds no claim")
+    held = p.held_claims() if p.held_claims else None
+    if held is None:
+        return Finding("claims", True,
+                       "the claims this deployment holds could not be read here (no worker "
+                       "answered its id, or the engine or the forge did not answer) — run doctor "
+                       "again once they answer")
+    if not held:
+        return Finding("claims", True,
+                       "every claim this deployment holds has its job running")
+    cards = ", ".join(f"#{c.lstrip('#')}" for c in held)
+    return Finding(
+        "claims", False,
+        f"this deployment holds the claims of {cards} with no job running — no other deployment "
+        f"sharing the board can pick those cards up",
+        "restart the worker, which releases them at boot, or release each with "
+        "`beeverforge act claim_release -p <project> -P card=<card>`")
 
 
 def _board(p: Probes) -> Finding:
@@ -3769,7 +3802,18 @@ def probes_for(project) -> Probes:
         pickup_priority=lambda: list(getattr(project, "pickup_priority", None) or []),
         rounds=lambda: str(getattr(project, "rounds", "on") or "on"),
         shared_board=lambda: _shared_board_probe(project),
+        held_claims=lambda: _held_claims_probe(project),
     )
+
+
+def _held_claims_probe(project) -> list[str] | None:
+    """The cards of `project` the worker's deployment holds with no job running (#750); `[]` for a
+    board nobody shares, which builds nothing and asks nobody."""
+    from beeverforge.runtime.claims import orphans_now, shared_board
+
+    if not shared_board(project):
+        return []
+    return orphans_now(project)
 
 
 def _shared_board_probe(project) -> tuple[bool, str, str]:

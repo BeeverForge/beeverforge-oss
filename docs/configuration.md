@@ -598,8 +598,29 @@ in **each** deployment's registry entry (`shared_board: true`; off by default):
 
 **What is not claimed: the rounds.** The tech-lead's watch, the knowledge refresh, the card-question
 sweep and the product sweep are not cards; run them from one deployment by turning `rounds` off on
-the others (`project_set_rounds`, [the front-end API](reference/the-front-end-api.md)). **A claim is
-not released yet**: it stays after its job ends, so a card its holder ran stays that deployment's.
+the others (`project_set_rounds`, [the front-end API](reference/the-front-end-api.md)).
+
+**A claim never outlives its job.** No clock decides who holds a card; the claim is released:
+
+- **When its job ends**: done, failed, stopped, skipped, discarded, split, or with its pull request
+  merged or closed, and when a person closes the card. The job releases only the claim it took
+  (its deployment and its run), so a claim another deployment took in the meantime is never
+  touched; one `BEEVERFORGE_CLAIM_RELEASED <card>` line says each release. A stopped job's workflow
+  is terminated and runs no code, so the stop asks the worker to release it.
+- **Not while a person is on the card.** A job parked on hold, needing refinement or blocked keeps
+  its claim, so another deployment never takes a card somebody is answering. A person who moves it
+  back to the pickup column starts it again on the deployment that holds it: the new job releases
+  the old claim and claims the card in its own name.
+- **At the worker's boot**, every claim the deployment holds whose `JobWorkflow` is not running in
+  its namespace is released, one `BEEVERFORGE_CLAIM_RELEASED_AT_BOOT` line each. Only the
+  project's own repository is listed: a card qualified with another repository (`acme/web#9`) is
+  released by its job's own exit or by hand.
+- **`doctor` lists the claims a deployment holds with no job running** on a failed `claims` line,
+  so a stuck claim is visible before anybody asks why a card is never picked up.
+- **By hand**: `claim_release` (`project`, `card`) releases a card's claim whatever deployment holds
+  it, from `POST /api/act/claim_release` or `beeverforge act claim_release -p <project> -P
+  card=<card>`. It needs the operator role, and its audit line names the holder the claim had. It
+  frees the claim, not the job: stop a job still working the card on the holder first.
 
 **An OpenFactory 0.7 deployment upgraded in place, on the same Temporal server.** BeeverForge's
 task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.7's were

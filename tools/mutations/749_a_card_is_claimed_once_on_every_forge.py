@@ -93,8 +93,8 @@ MUTATIONS = [
 
     ("local: the claim is keyed by the card alone, across repositories",
      LOCAL,
-     "        where, key = self.clone_url(repo), claim_key(card)\n",
-     '        where, key = "", claim_key(card)\n'),
+     "        where, key = self.clone_url(repo), claim_key(card)\n        try:\n",
+     '        where, key = "", claim_key(card)\n        try:\n'),
 
     ("a double that answers everything reads as a row that can claim",
      BASE,

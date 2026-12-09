@@ -609,6 +609,28 @@ async def worker_claim_id(client: Client, *, within: float = 10.0) -> tuple[str,
     return str(getattr(said, "deployment", "") or ""), getattr(said, "configured", False) is True
 
 
+@_a_write
+async def release_claim_on_worker(client: Client, project: str, issue: str, *,
+                                  within: float = 10.0) -> str:
+    """Release `project`'s `issue` claim THROUGH THE WORKER (#750): `""` when it was released or
+    there was none, else the holder that has it, which the worker left as it is. For a job that runs
+    no code of its own any more — a stop terminates the workflow — and a card a person closed. The
+    worker names itself (`ClaimReleaseWorkflow`), so this process's environment never decides whose
+    claim is released. Raises when no worker answered within `within` seconds."""
+    import uuid
+    from datetime import timedelta
+
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.runtime.temporal.io import ClaimInput
+    from beeverforge.runtime.temporal.workflow import ClaimReleaseWorkflow
+
+    said = await client.execute_workflow(
+        ClaimReleaseWorkflow.run, ClaimInput(project=project, issue=issue),
+        id=f"beeverforge-claim-release-{uuid.uuid4().hex[:12]}",
+        task_queue=TASK_QUEUE, execution_timeout=timedelta(seconds=within))
+    return str(said or "")
+
+
 async def _gate_refusal(client: Client, wf_id: str, run_id: str | None = None) -> str:
     """Why this job's last answer to its approval gate was not acted on, or "" (`gate_seal`).
 

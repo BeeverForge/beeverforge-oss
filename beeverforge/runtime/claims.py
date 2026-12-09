@@ -26,21 +26,38 @@ ON THE ENGINE ONLY. The claim is the durable job's first step; a card worked wit
 (the panel's non-durable `start`, `beeverforge run`, `beeverforge poll`) would claim nothing, so a
 shared board refuses those doors (`refused_without_the_engine`).
 
-WHAT IS NOT HERE: releasing a claim. A claim stays after its job ends, so a card its holder ran is
-held by it until the claim is released; a card the same deployment starts again (a resume, a card
-moved back to the queue) finds its own claim and is `Claimed`.
+A CLAIM NEVER OUTLIVES ITS WORK SILENTLY (#750). A card held by a job that is gone is unpickable for
+every other deployment sharing the board, and no clock decides ownership here, so it would stay
+held for ever. So:
+
+- the job releases its own claim at its one exit (`JobWorkflow.run`), on every ending but a park
+  a person is answering — on hold, needs refinement, blocked — which keeps the card;
+- a stopped job, whose workflow is terminated and runs no code, is released by its worker
+  (`ClaimReleaseWorkflow`), as is a closed card;
+- a card the same deployment starts again with a fresh run (a person moved it back to the pickup
+  column) has its old claim released by the new job, which claims it again in its own name;
+- at boot the worker releases every claim it holds whose `JobWorkflow` is not running in its
+  namespace (`release_orphans`), and `doctor` lists such claims before anybody asks;
+- an operator releases any claim by hand (`claim_release`), audited with its previous holder.
+
+ONLY ITS OWN, everywhere but that last row: a release names the holder it expects, and a claim
+another deployment holds is never touched (`base.release_card`).
 """
 
 from __future__ import annotations
 
+import logging
 import os
 
 from beeverforge.adapters.forge.base import (
     Claimed,
     HeldBy,
     Holder,
+    Released,
     claim_card,
     claim_holder_of,
+    claims_held,
+    release_card,
 )
 from beeverforge.observability.logs import DEPLOYMENT_VARIABLE
 
@@ -158,3 +175,117 @@ def holder_of(project, card: str, *, forge) -> Holder | None:
     """Who holds `card`'s claim, or None when nobody does. Raises when it could not be read."""
     repo, bare = _where(project, card)
     return claim_holder_of(forge, bare, repo=repo)
+
+
+def release(project, card: str, me: Holder | None, *, forge) -> Released | HeldBy | None:
+    """Release `card`'s claim of `project` as `me` — only its own (`base.release_card`); `me=None`
+    is the operator's release, whatever the holder."""
+    repo, bare = _where(project, card)
+    return release_card(forge, bare, me, repo=repo)
+
+
+def release_any(project, card: str, *, forge) -> Released | HeldBy | None:
+    """THE OPERATOR'S RELEASE, whatever the holder — only the audited `claim_release` row calls
+    this; every other release names the holder it expects (`release`)."""
+    return release(project, card, None, forge=forge)
+
+
+def held_by(project, deployment: str, *, forge) -> list[str]:
+    """The cards of `project`'s own repository whose claim `deployment` holds. Raises when the
+    claims could not be listed. ONLY THE PROJECT'S DEFAULT REPOSITORY: a card qualified with
+    another repository (`acme/web#9`) is claimed there, and is released by its job's own exit or
+    by `claim_release`; nothing in the registry lists every repository a board routes to."""
+    return [card for card, holder in claims_held(forge, repo="")
+            if holder.deployment == deployment]
+
+
+async def job_running(client, project_name: str, card: str) -> bool | None:
+    """Whether the card's `JobWorkflow` is running in this engine's namespace: True, False when it
+    is not (ended, or never started), None when the engine could not be asked — which is never
+    read as "not running" (lesson §2)."""
+    from temporalio.service import RPCError, RPCStatusCode
+
+    from beeverforge.runtime.temporal import view as tv
+
+    try:
+        described = await tv.job_handle(client, project_name, card).describe()
+    except RPCError as exc:
+        if exc.status == RPCStatusCode.NOT_FOUND:
+            return False
+        logging.getLogger(__name__).info("whether %s#%s has a job running could not be read (%s)",
+                                         project_name, card, str(exc)[:160])
+        return None
+    except Exception as exc:  # noqa: BLE001 — unread is None, said here
+        logging.getLogger(__name__).info("whether %s#%s has a job running could not be read (%s)",
+                                         project_name, card, str(exc)[:160])
+        return None
+    return tv.status_label(described.status) == "running"
+
+
+async def orphans(project, deployment: str, *, forge, client) -> list[str]:
+    """The cards of `project` whose claim `deployment` holds with no job running (`job_running`
+    False). A card whose job could not be read is not one: it is kept. Raises when the claims
+    could not be listed."""
+    import asyncio
+
+    held = await asyncio.to_thread(held_by, project, deployment, forge=forge)
+    return [card for card in held if await job_running(client, project.name, card) is False]
+
+
+async def release_orphans(client) -> list[str]:
+    """AT THE WORKER'S BOOT: release every claim this deployment holds whose `JobWorkflow` is not
+    running in its namespace, one `BEEVERFORGE_CLAIM_RELEASED_AT_BOOT` line each; `project#card`
+    for each released. Only projects that share their board are read; a project whose claims could
+    not be listed is said and skipped, and the boot goes on. A release names the holder it listed,
+    so a claim retaken meanwhile is never removed."""
+    import asyncio
+
+    from beeverforge.registry import ProjectRegistry
+
+    log = logging.getLogger(__name__)
+    me = deployment_id()
+    released: list[str] = []
+    for project in ProjectRegistry().list():
+        if not shared_board(project):
+            continue
+        try:
+            from beeverforge.runtime.temporal.activities import _forge_for
+
+            forge = _forge_for(project)
+            for card in await orphans(project, me, forge=forge, client=client):
+                said = await asyncio.to_thread(release, project, card, Holder(deployment=me),
+                                               forge=forge)
+                if isinstance(said, Released):
+                    log.warning("BEEVERFORGE_CLAIM_RELEASED_AT_BOOT %s#%s held by %s with no job "
+                                "running in this namespace — released", project.name, card,
+                                said.holder)
+                    released.append(f"{project.name}#{card}")
+        except Exception as exc:  # noqa: BLE001 — a forge that does not answer must not stop a boot
+            log.warning("the claims %s holds in %s could not be reconciled at boot (%s) — doctor "
+                        "lists them, and `claim_release` frees one", me, project.name,
+                        str(exc)[:200])
+    return released
+
+
+def orphans_now(project) -> list[str] | None:
+    """For `doctor`: the cards of `project` whose claim THE WORKER'S deployment holds with no job
+    running — None when that could not be told (no worker answered its id, the engine or the forge
+    did not answer). Run off any event loop."""
+    import asyncio
+
+    known = the_workers_deployment()
+    if known is None:
+        return None
+    try:
+        from beeverforge.runtime.temporal import view as tv
+        from beeverforge.runtime.temporal.activities import _forge_for
+
+        async def ask() -> list[str]:
+            return await orphans(project, known[0], forge=_forge_for(project),
+                                 client=await tv.connect())
+
+        return asyncio.run(ask())
+    except Exception as exc:  # noqa: BLE001 — unread is None, said by doctor
+        logging.getLogger(__name__).info("the claims of %s could not be listed (%s)",
+                                         project.name, str(exc)[:160])
+        return None

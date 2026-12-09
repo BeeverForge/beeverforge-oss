@@ -1606,6 +1606,84 @@ async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> 
     return _refusal_of(moved) or _after_the_door(moved, discarded())
 
 
+# ── claim_release — free a card another deployment's claim, or a stuck one, holds (#750) ────────
+
+async def _claim_release(*, project: str, card: str, by: Actor) -> Outcome:
+    """Release a card's claim WHATEVER ITS HOLDER — the operator's hand on a claim nothing else
+    frees (#750): a deployment that is gone for good, a claim whose job's release failed and
+    whose worker has not restarted, a qualified card's claim in a repository the boot does not
+    list.
+
+    THE ONE RELEASE THAT IS NOT THE HOLDER'S, and that is the whole reason it is a catalogue row:
+    `needs_admin` and the floor's scope (the defaults) make it the operator's, `perform` refuses it
+    to anybody else, and its audit line names the holder the claim had (`actions._loggable`), so
+    who freed whose card is on the record. It touches only the claim: a job still working the
+    card on the holder's deployment keeps working it, which is why `choose_when` says to stop
+    that job first.
+
+    Released at the holder it READ, so a claim retaken between the read and the release is not
+    removed: that refuses, and the person reads it again."""
+    import asyncio
+
+    from beeverforge.adapters.forge.base import ClaimFailed, Released, claims_of, display_name
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.runtime import claims
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    try:
+        forge = build_forge(found)
+    except Exception as exc:  # noqa: BLE001 — a forge that cannot be built is said, by name
+        return refused(UNAVAILABLE, f"{found.name}'s forge could not be built ({exc}) — nothing "
+                                    f"was released; fix the project's forge and ask again.")
+    if claims_of(forge) != "atomic":
+        return refused(CONFLICT, f"{display_name(forge)} reports claims: unsupported — "
+                                 f"{found.name}'s cards are never claimed there, so there is no "
+                                 f"claim to release.")
+    try:
+        said = await asyncio.to_thread(claims.release_any, found, card, forge=forge)
+    except ClaimFailed as exc:
+        return refused(FAILED, f"the claim of {card} on {found.name} was not released: {exc}.")
+    except Exception as exc:  # noqa: BLE001 — the forge's own words, never a traceback
+        return refused(UNAVAILABLE, f"the claim of {card} on {found.name} could not be read or "
+                                    f"released ({str(exc)[:200]}) — nothing was changed; ask "
+                                    f"again once the forge answers.")
+    if not isinstance(said, Released):
+        return refused(NOT_FOUND, f"{card} on {found.name} has no claim — there is nothing to "
+                                  f"release, and any deployment sharing the board may pick it up.")
+    log.warning("CLAIM_RELEASED %s#%s by %s — it was held by %s", found.name, card, by,
+                said.holder)
+    return done(f"released the claim of {card} on {found.name} — {said.holder} held it. Any "
+                f"deployment sharing the board may pick the card up now; a job still working it "
+                f"on that deployment was not stopped.",
+                project=found.name, card=card, previous=str(said.holder), by=str(by))
+
+
+async def _the_claim_after(client, found, issue: str) -> str:
+    """Release `issue`'s claim THROUGH THE WORKER, after its job is gone (#750) — a stop, which
+    terminates a workflow that then runs no code, or a card closed. `""` when there is nothing to
+    say: the board is not shared, or the claim was released or absent. Else ONE SENTENCE saying the
+    claim stays and how to free it. Never a refusal: the stop or the close already happened."""
+    from beeverforge.runtime.claims import shared_board
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.util.causes import first_message
+
+    if not shared_board(found):
+        return ""
+    try:
+        held = await tv.release_claim_on_worker(client, found.name, issue)
+    except Exception as exc:  # noqa: BLE001 — said in the answer, never a refusal of what happened
+        log.warning("the claim of %s#%s was not released after its job ended (%s)", found.name,
+                    issue, first_message(exc, limit=160))
+        return (f"Its card's claim could not be released here ({first_message(exc, limit=120)}): "
+                f"the worker releases it when it next starts, and `claim_release` frees it now.")
+    if held:
+        return (f"Its card's claim is {held}'s, not this deployment's, so it was left as it is; "
+                f"`claim_release` frees it if that deployment is gone.")
+    return ""
+
+
 # ── stop — end a job that is going nowhere, without opening the engine ──────────────────────────
 
 async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
@@ -1676,6 +1754,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             f"the run, and `stop` is for a job nothing else can reach.")
 
     why = str(reason or "").strip()[:280]
+    claim = {"said": ""}
 
     async def terminate() -> Outcome | None:
         try:
@@ -1692,6 +1771,9 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             # (`view._a_write` holds the writes `view.py` makes; this one is made here). On every
             # exit, as `_a_write` does: a terminate that raised may still have been taken.
             tv.forget_jobs()
+        # A TERMINATED WORKFLOW RUNS NO CODE, so it cannot release its own claim (#750): its
+        # worker does, now, or the card stays held against every other deployment
+        claim["said"] = await _the_claim_after(client, found, issue)
         return None
 
     # A CARD THE DOOR WOULD NOT MOVE STILL HAS ITS JOB ENDED (#766, `_the_door_does_not_take`):
@@ -1705,7 +1787,8 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
         worker, told = _what_the_worker_hears(described, now=_now())
         return done(
             f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
-            + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board),
+            + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board)
+            + (f" {claim['said']}" if claim["said"] else ""),
             project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=False,
             worker=worker)
     moved = await _through_the_door(found, issue, CardEvent.STOPPED, by=by, why=why,
@@ -1722,7 +1805,8 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     return _after_the_door(moved, done(
         f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
         f"This does not resume: the ticket goes back to the board and a fresh job starts from "
-        f"the beginning, so whatever that run had in flight is gone.",
+        f"the beginning, so whatever that run had in flight is gone."
+        + (f" {claim['said']}" if claim["said"] else ""),
         project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=settled,
         worker=worker))
 
@@ -6618,8 +6702,25 @@ async def _card_close(*, project: str, issue: str, by: Actor, reason: str = "") 
                else "its pull request merged")
     how = (f"as delivered, because {because} — what it shipped stays on the record" if delivered
            else "it is off the board, not deleted")
-    return _after_the_door(moved, done(f"closed {issue} ({by}) — {how}, and its thread is intact",
+    # A CLOSED CARD'S CLAIM IS RELEASED (#750): no job is on it (the close refuses one that is),
+    # and a claim its last job kept would hold a card nobody works
+    claim = await _the_closed_cards_claim(proj, issue)
+    return _after_the_door(moved, done(f"closed {issue} ({by}) — {how}, and its thread is intact"
+                                       + (f". {claim}" if claim else ""),
                                        project=proj.name, issue=str(issue), delivered=delivered))
+
+
+async def _the_closed_cards_claim(proj, issue: str) -> str:
+    """`_the_claim_after` for a closed card: the engine asked only for a shared board."""
+    from beeverforge.runtime.claims import shared_board
+
+    if not shared_board(proj):
+        return ""
+    client, unreachable = await _connected()
+    if unreachable:
+        return ("Its claim could not be released here, the engine did not answer: the worker "
+                "releases it when it next starts, and `claim_release` frees it now.")
+    return await _the_claim_after(client, proj, issue)
 
 
 async def _card_remove(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
@@ -10606,6 +10707,21 @@ CATALOG: dict[str, ActionSpec] = {
                         "the board and a fresh job starts from the beginning, losing whatever that "
                         "run had in flight. Never for a job that is WAITING on somebody; that is "
                         "the platform working and it has its own verb",
+        ),
+        ActionSpec(
+            name="claim_release",
+            summary="release a card's claim whatever deployment holds it, so any deployment "
+                    "sharing the board may pick the card up",
+            run=_claim_release,
+            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "card"),
+            params={"card": "the card whose claim to release, as its board names it, e.g. `87` "
+                            "or `CONT-412`"},
+            choose_when="when a card stays claimed by a deployment that no longer works it — one "
+                        "that is gone, or whose own release failed and whose worker has not "
+                        "restarted (doctor lists those). Stop the card's job first if one still "
+                        "runs on the holder: this frees the claim, never the job. Audited with the "
+                        "holder it had",
         ),
         ActionSpec(
             name="scan",

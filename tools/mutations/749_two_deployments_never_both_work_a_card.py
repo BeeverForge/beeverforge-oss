@@ -98,8 +98,10 @@ MUTATIONS = [
 
     ("the claim names a deployment the worker did not decide",
      ACTS,
-     "    me = Holder(deployment=claims.deployment_id(), run=inp.run)\n",
-     '    me = Holder(deployment="the-starters-name", run=inp.run)\n'),
+     "    me = Holder(deployment=claims.deployment_id(), run=inp.run)\n"
+     "    project = ProjectRegistry().get(inp.project)\n",
+     '    me = Holder(deployment="the-starters-name", run=inp.run)\n'
+     "    project = ProjectRegistry().get(inp.project)\n"),
 
     ("a claim GitHub did not answer fails the job instead of being asked again",
      ACTS,
@@ -142,6 +144,6 @@ MUTATIONS = [
      WORKER,
      "                   GateKeyProbeWorkflow,\n"
      "                   # `beeverforge doctor`'s other question: which id does this worker claim as?\n"
-     "                   DeploymentProbeWorkflow],",
-     "                   GateKeyProbeWorkflow],"),
+     "                   DeploymentProbeWorkflow,",
+     "                   GateKeyProbeWorkflow,"),
 ]

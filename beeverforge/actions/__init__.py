@@ -548,6 +548,10 @@ def _loggable(key: str, params: dict[str, object],
         said = outcome.data if outcome is not None and outcome.ok else {}
         out["people"] = loggable(out["people"], {r: said[r] for r in ("admins", "engineers")
                                                  if r in said})
+    if key == "claim_release" and outcome is not None and outcome.ok:
+        # WHOSE CLAIM WAS FREED (#750): the one release that is not the holder's is audited with
+        # the holder it had, on the line that names who released it
+        out["previous"] = str(outcome.data.get("previous") or "")
     return out
 
 
