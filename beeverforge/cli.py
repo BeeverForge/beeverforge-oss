@@ -621,7 +621,9 @@ def project_export_memory(
     names, the loop ledger, the records and the intake are carried; the engine's runs, the closed
     cards, the context repository and the processes' copies are not, each said why. The archive
     names its layers, their counts, the core that wrote it and its digest, and holds no
-    credential. Refused while a job or a conversation turn runs on the project."""
+    credential: every text in it, the text files people sent included, is redacted, and a file
+    that is not text and holds one refuses the export by name. Refused while a job or a
+    conversation turn runs on the project."""
     import shutil
 
     outcome = _perform("project_memory_export", project=name)

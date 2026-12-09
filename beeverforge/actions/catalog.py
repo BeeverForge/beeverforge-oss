@@ -9162,6 +9162,8 @@ async def _project_memory_import(*, project: str, archive: str, by: Actor,
         if exc.reason == carry.NEWER:
             return refused(CONFLICT, str(exc), reason=ARCHIVE_NEWER, project=project)
         return refused(INVALID, str(exc), reason=ARCHIVE_MISMATCH, project=project)
+    except carry.Uncarriable as exc:
+        return refused(CONFLICT, f"{exc}. Nothing was imported.", project=project)
     try:
         here = await asyncio.to_thread(carry.held, found)
     except carry.Uncarriable as exc:

@@ -24,8 +24,11 @@ than leaving its memory on the old host with nothing said.
 
 WHAT IS NOT IN IT. The index lines, the search record and the recall indexes are derived from the
 conversations (ADR-0053 D6) and the next read rebuilds them; no credential is carried: every text
-the archive holds goes through the same redactor a facts file does (`model.scrub_credentials`).
-The files people sent are carried as they were sent — they are named by their own digest.
+the archive holds goes through the same redactor a facts file does (`model.scrub_credentials`),
+the text files people sent included: one the redactor changes is carried under its new digest, and
+its name and the turns that sent it follow. A file that is not text cannot be redacted safely, so
+one whose bytes carry a credential's shape refuses the export by name, with the remedy; every
+other file is carried as it was sent, named by its own digest.
 
 ONE ARCHIVE, CHECKED BEFORE ANYTHING IS WRITTEN. A gzipped tar: `manifest.json` (the layers, their
 counts, the core that wrote it, the digest of every member and the manifest's own digest) and one
@@ -171,6 +174,9 @@ class Door:
     read: Callable[..., Any] = lambda *_a: ({}, {}, {})
     held: Callable[..., Any] = lambda *_a: {}
     write: Callable[..., Any] = lambda *_a: {}
+    #: `(partitions, kinds)` a row of this layer may name for a project — what an import checks
+    #: every row of an archive against; None for a layer that carries files and no rows
+    rows_of: Callable[..., Any] | None = None
     not_carried: str = ""
 
 
@@ -216,18 +222,96 @@ def _state_files(t: forget.Target) -> dict[str, Path]:
     return found
 
 
+#: Where the bytes of a file sent in a conversation are kept, each named by its own digest.
+_BLOB = "attachments/blobs/"
+
+
+def _holds_a_credential(text: str) -> bool:
+    from beeverforge.product.model import scrub_credentials
+
+    return scrub_credentials(text) != text
+
+
+def _sent_files(t: forget.Target, found: dict[str, Path]) -> tuple[dict[str, bytes],
+                                                                   dict[str, tuple[str, int]]]:
+    """The bytes of every file sent in the product's conversations, as they may leave — and the
+    files whose bytes changed on the way, `old id → (new id, new size)`.
+
+    NO CREDENTIAL LEAVES IN A FILE EITHER. A text file goes through the redactor like every other
+    text here, and one that held a credential is carried redacted under the digest of what is
+    left, which is its name. A file that is not text cannot be redacted without breaking it, so
+    one whose bytes hold what the redactor knows refuses the export, naming the file and how to
+    discard it: left out, it would be a file the conversation names and the archive does not hold;
+    carried, the credential leaves with it."""
+    from beeverforge.product.model import scrub_credentials
+
+    out: dict[str, bytes] = {}
+    renamed: dict[str, tuple[str, int]] = {}
+    for rel, path in found.items():
+        if not rel.startswith(_BLOB):
+            continue
+        old, data = rel[len(_BLOB):], path.read_bytes()
+        try:
+            text: str | None = data.decode("utf-8")
+        except UnicodeDecodeError:
+            text = None
+        if text is None and _holds_a_credential(_printable(data)):
+            raise Uncarriable(_unredactable(t, found, old))
+        if text is not None and _holds_a_credential(text):
+            clean = scrub_credentials(text).encode("utf-8")
+            new = hashlib.sha256(clean).hexdigest()
+            renamed[old] = (new, len(clean))
+            out[_BLOB + new] = clean
+            continue
+        out[rel] = data
+    return out, renamed
+
+
+def _printable(data: bytes) -> str:
+    """A binary file's printable ASCII runs, every other byte a space — what `strings` reads. Not
+    `latin-1`: a byte such as 0xff decodes to a letter there, and a token right after it is then
+    no word of its own to the redactor's shapes (`\\b`), so it passed unseen."""
+    return bytes(b if 32 <= b < 127 or b in (9, 10, 13) else 32 for b in data).decode("ascii")
+
+
+def _unredactable(t: forget.Target, found: dict[str, Path], ident: str) -> str:
+    meta = found.get(f"attachments/{ident}.json")
+    try:
+        names = sorted(set((json.loads(meta.read_bytes()).get("names") or {}).values())
+                       ) if meta else []
+    except (OSError, ValueError):
+        names = []
+    called = ", ".join(repr(n) for n in names) or "a file"
+    return (f"{called} (attachment {ident}), sent in a conversation of {t.name}, is not text and "
+            f"holds what looks like a credential, so it cannot be redacted and may not leave in "
+            f"an archive — discard it from its conversation (`product_discard_attachment`, "
+            f"attachment {ident}), then export again")
+
+
 def _read_conversations(t: forget.Target):
     rows = _scrubbed(_rows(_partitions(t), _transcript_kinds()))
-    files = {}
-    for rel, path in _state_files(t).items():
-        data = path.read_bytes()
-        # a file's bytes are carried as they were sent — its name is their digest; what was SAID
-        # about it (its names, a conversation's title) is text, and goes through the redactor
-        files[rel] = (_json(_scrubbed(json.loads(data))) if rel.endswith(".json") else data)
-    sent = sum(1 for rel in files if rel.startswith("attachments/") and rel.endswith(".json"))
+    found = _state_files(t)
+    files, renamed = _sent_files(t, found)
+    for rel, path in found.items():
+        if rel.startswith(_BLOB):
+            continue
+        meta = json.loads(path.read_bytes())
+        # what was SAID about a file (its names, a conversation's title) is text, and goes through
+        # the redactor; a file carried redacted is named by its new digest, and sized as it is now
+        ident = PurePosixPath(rel).stem
+        if rel.startswith("attachments/") and ident in renamed:
+            rel = f"attachments/{renamed[ident][0]}.json"
+            meta = {**meta, "size": renamed[ident][1]}
+        files[rel] = _json(_scrubbed(meta))
+    for row in rows:
+        for sent in (row.get("extra") or {}).get("attachments") or []:
+            if isinstance(sent, dict) and sent.get("id") in renamed:
+                sent["id"], sent["size"] = renamed[sent["id"]]
+    sent_count = sum(1 for rel in files
+                     if rel.startswith("attachments/") and rel.endswith(".json"))
     named = sum(1 for rel in files if rel.startswith("sessions/"))
     return ({"rows": rows}, files,
-            {"conversation rows": len(rows), "files sent in them": sent,
+            {"conversation rows": len(rows), "files sent in them": sent_count,
              "people who named them": named})
 
 
@@ -351,12 +435,15 @@ def _write_intake(t: forget.Target, doc: dict, _files) -> dict[str, int]:
 #: Every layer of `LAYERS`, and how it travels. A layer of forget's with no row here is refused by
 #: name at export — never carried as nothing.
 DOORS: dict[str, Door] = {
-    forget.CONVERSATIONS: Door(_read_conversations, _held_conversations, _write_conversations),
+    forget.CONVERSATIONS: Door(_read_conversations, _held_conversations, _write_conversations,
+                               rows_of=lambda t: (_partitions(t), _transcript_kinds())),
     forget.ENGINE: Door(not_carried=(
         "the durable engine's runs are its own history and stay with it; the next message starts "
         "a new run on the deployment it reaches")),
-    forget.LOOPS: Door(_read_loops, _held_loops, _write_loops),
-    forget.RECORDS: Door(_read_records, _held_records, _write_records),
+    forget.LOOPS: Door(_read_loops, _held_loops, _write_loops,
+                       rows_of=lambda t: ((t.name,), _ledger_kinds())),
+    forget.RECORDS: Door(_read_records, _held_records, _write_records,
+                         rows_of=lambda t: ((t.name,), set(forget.RECORD_KINDS))),
     forget.INTAKE: Door(_read_intake, _held_intake, _write_intake),
     forget.CLOSED_CARDS: Door(not_carried=(
         "the cards are the board's: a hosted board is the same board from either deployment, "
@@ -576,6 +663,7 @@ def read(path: Path, t: forget.Target) -> Archive:
             raise BadArchive(MISMATCH, f"{path} lists the {layer} layer without its member — "
                                        f"{redo}")
         docs[layer] = json.loads(members[member])
+        _check_rows(path, layer, docs[layer], t, redo)
         prefix = f"files/{_slug(layer)}/"
         files[layer] = {}
         for name in row.get("files") or []:
@@ -586,6 +674,42 @@ def read(path: Path, t: forget.Target) -> Archive:
                                            f"where that layer keeps its files — {redo}")
             files[layer][rel.as_posix()] = members[name]
     return Archive(manifest=manifest, docs=docs, files=files)
+
+
+def _check_rows(path: Path, layer: str, doc, t: forget.Target, redo: str) -> None:
+    """Every row of `layer` in an archive, held to what that layer carries for `t` — its project
+    (or the product's partition) and its kinds — and an intake to its three stores. RAISES
+    `BadArchive(MISMATCH)` otherwise.
+
+    THE DIGESTS DO NOT SAY WHO WROTE AN ARCHIVE. They are plain sha256, which anybody may compute
+    again over what they changed, so they prove an archive is whole and nothing about whose rows
+    it holds. Each row's own project and kind are what `_write_rows` writes by, so an archive whose
+    rows named another project wrote into it, reported as this one's import."""
+    if not isinstance(doc, dict):
+        raise BadArchive(MISMATCH, f"{path} carries a {layer} layer of no shape an export "
+                                   f"writes — {redo}")
+    rule = door(layer).rows_of
+    if rule is None:
+        stray = sorted(set(doc) - set(_INTAKE_LABELS)) or [
+            k for k, v in doc.items() if not isinstance(v, dict)]
+        if stray:
+            raise BadArchive(MISMATCH, f"{path} carries {', '.join(map(repr, stray))} in its "
+                                       f"{layer} layer, which that layer does not keep — {redo}")
+        return
+    partitions, kinds = rule(t)
+    rows = doc.get("rows")
+    if not isinstance(rows, list) or set(doc) != {"rows"}:
+        raise BadArchive(MISMATCH, f"{path} carries a {layer} layer of no shape an export "
+                                   f"writes — {redo}")
+    for row in rows:
+        project = row.get("project") if isinstance(row, dict) else None
+        if (not isinstance(row, dict) or project not in partitions
+                or row.get("pk", project) != project or row.get("kind") not in kinds
+                or not isinstance(row.get("sk"), str) or not row.get("sk")):
+            said = (f"of {project!r}, kind {row.get('kind')!r}" if isinstance(row, dict)
+                    else "of no shape")
+            raise BadArchive(MISMATCH, f"{path} carries a {layer} row {said}, which the {layer} "
+                                       f"of {t.name!r} does not hold — {redo}")
 
 
 def held(t: forget.Target) -> dict[str, dict[str, int]]:

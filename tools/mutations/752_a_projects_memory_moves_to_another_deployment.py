@@ -12,13 +12,16 @@ The claims, each a row:
      (rows 7-9);
   4. an archive is checked whole before anything is written: each member's digest, the members
      the manifest lists, the manifest's own digest, the core that wrote it, the project and the
-     product, and where a member may be written (rows 10-16);
-  5. what is carried is what the stores hold now, without a credential, from a store that can
-     read it back, and restored whole — the intake's files, this process's copy of the cases
-     dropped (rows 17-21);
+     product, each row's project, key and kind and the intake's stores, and where a member may be
+     written (rows 10-20);
+  5. what is carried is what the stores hold now, without a credential — the files people sent
+     included: a text file redacted and renamed by its new digest, its turns following, a file
+     that is not text and holds one refusing the export — from a store that can read it back,
+     and restored whole: the intake's files, this process's copy of the cases dropped (rows
+     21-31);
   6. the operator's rows: a path only from the shell, audited with the counts, and the panel
-     leaves no archive behind (rows 22-25);
-  7. the core version orders a development build before its release (row 26).
+     leaves no archive behind (rows 32-35);
+  7. the core version orders a development build before its release (row 36).
 """
 
 TEST = "tests/test_a_projects_memory_moves_to_another_deployment.py"
@@ -35,7 +38,8 @@ MUTATIONS = [
      "LAYERS = (forget.CONVERSATIONS, forget.ENGINE, forget.LOOPS, forget.RECORDS, forget.INTAKE,\n"
      "          forget.CLOSED_CARDS, forget.CONTEXT, forget.PROCESSES)\n"),
     ("a layer of forget's has no door", CARRY,
-     "    forget.LOOPS: Door(_read_loops, _held_loops, _write_loops),\n",
+     "    forget.LOOPS: Door(_read_loops, _held_loops, _write_loops,\n"
+     "                       rows_of=lambda t: ((t.name,), _ledger_kinds())),\n",
      ""),
     ("a layer with no door is skipped, not refused", CARRY,
      "    found = DOORS.get(layer)\n    if found is None:\n",
@@ -84,6 +88,18 @@ MUTATIONS = [
     ("a memory of another product is imported into this one's partition", CARRY,
      '    if manifest.get("product") != _where(t).key:\n',
      "    if False:\n"),
+    ("TODAY'S DEFECT: a row of another project is written by its own project", CARRY,
+     "        if (not isinstance(row, dict) or project not in partitions\n",
+     "        if (not isinstance(row, dict)\n"),
+    ("a row of a kind its layer does not carry is written", CARRY,
+     '                or row.get("pk", project) != project or row.get("kind") not in kinds\n',
+     '                or row.get("pk", project) != project\n'),
+    ("a row keyed under another project than it names is written there", CARRY,
+     '                or row.get("pk", project) != project or row.get("kind") not in kinds\n',
+     '                or row.get("kind") not in kinds\n'),
+    ("an intake carrying a store it does not keep is written", CARRY,
+     "        if stray:\n            raise BadArchive(MISMATCH,",
+     "        if False:\n            raise BadArchive(MISMATCH,"),
     ("a member climbing out of its folder is written where it points", CARRY,
      "                if (not info.isfile() or spelled.is_absolute() or \"..\" in spelled.parts\n",
      "                if (not info.isfile() or spelled.is_absolute()\n"),
@@ -98,6 +114,21 @@ MUTATIONS = [
     ("a credential leaves in the archive", CARRY,
      "    if isinstance(value, str):\n        return scrub_credentials(value)\n",
      "    if isinstance(value, str):\n        return value\n"),
+    ("TODAY'S DEFECT: a text file sent with a credential leaves as it was sent", CARRY,
+     "        if text is not None and _holds_a_credential(text):\n",
+     "        if False:\n"),
+    ("TODAY'S DEFECT: a file that is not text leaves with the credential it holds", CARRY,
+     "        if text is None and _holds_a_credential(_printable(data)):\n",
+     "        if False:\n"),
+    ("a binary file is read as latin-1, and a token after a high byte passes unseen", CARRY,
+     "_holds_a_credential(_printable(data))",
+     '_holds_a_credential(data.decode("latin-1"))'),
+    ("a file carried redacted keeps the name of the file it was", CARRY,
+     '            rel = f"attachments/{renamed[ident][0]}.json"\n',
+     ""),
+    ("a turn names a file carried redacted by the digest it had", CARRY,
+     '                sent["id"], sent["size"] = renamed[sent["id"]]\n',
+     "                pass\n"),
     ("a store that cannot read rows back by key is read as empty", CARRY,
      "    if not isinstance(sink, KeyedSink):\n        raise Uncarriable(",
      "    if False:\n        raise Uncarriable("),
@@ -113,7 +144,8 @@ MUTATIONS = [
      '    raw = str(archive or "").strip()\n    if by.via == "cli":\n',
      '    raw = str(archive or "").strip()\n    if True:\n'),
     ("the audit line says nothing of what moved", ACTIONS,
-     "            if carried in outcome.data:\n                out[carried] = outcome.data[carried]\n",
+     "            if carried in outcome.data:\n"
+     "                out[carried] = outcome.data[carried]\n",
      "            if carried in outcome.data:\n                pass\n"),
     ("the streamed archive stays on the server", APP,
      "background=BackgroundTask(written.unlink, missing_ok=True)",
