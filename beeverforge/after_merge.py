@@ -35,6 +35,18 @@ def nothing_follows(*, deploy: object = None, environments: object = (), promote
 #: after this introduction, so a reader can stop before it (#998).
 OPERATOR = "\nFor whoever runs the factory: "
 
+#: The environments whose name says the change reached the people it is for. "Live" is said of
+#: these alone: a change on `staging` is not live, and a note that said so told a product owner a
+#: change had shipped that nobody outside the team could see (#998).
+_LIVE_NAMES = frozenset({"live", "production", "prod"})
+
+
+def _where(env: str) -> str:
+    """How a note says the change is at `env`: `live` for the production-like one, `on staging`
+    for any other."""
+    return "live" if str(env).strip().casefold() in _LIVE_NAMES else f"on {env}"
+
+
 #: What a project that declares neither is told.
 NOTHING_FOLLOWS = (
     "Merged — the change is in the project's code and the factory's job on this card is done. "
@@ -74,6 +86,11 @@ def no_local_promotion(box: str, step: str = "staging") -> tuple[str, str]:
     return what, remedy
 
 
+def _pipeline_watched(cfg) -> str:
+    """The pipeline's file name, on the operator's line: no use to a product owner (#998)."""
+    return f"{OPERATOR}the pipeline watched is `{cfg.workflow}`."
+
+
 def watching_a_deploy(cfg) -> str:
     """What a project that DOES declare a post-merge deploy is told — said only by a
     driver that really watches it.
@@ -82,9 +99,10 @@ def watching_a_deploy(cfg) -> str:
     merge and replays that way. A job merging today says `delivered_when_deployed` instead: the
     deploy is the card's last stage, and the card is Done when it is green, not before."""
     return (
-        f"Merged — the factory's job on this card is done. The project's pipeline "
-        f"({cfg.workflow}) is putting the change on {cfg.env}; the factory is watching it for up "
-        f"to {cfg.timeout_minutes} minutes and will say here how it went.")
+        f"Merged — the factory's job on this card is done. The project's pipeline is putting the "
+        f"change on {cfg.env}; the factory is watching it for up to {cfg.timeout_minutes} "
+        f"minutes and will say here how it went."
+        f"{_pipeline_watched(cfg)}")
 
 
 # ── the deploy is the last stage (#448 slice 5) ─────────────────────────────────────────────────
@@ -100,16 +118,16 @@ def delivered_when_deployed(cfg) -> str:
     """What the card says at the merge when the watched deploy is its last stage: why it is still
     In review, what the factory is watching, and what makes it Done."""
     return (
-        f"Merged, but not live yet: the project's pipeline ({cfg.workflow}) is putting the change "
+        f"Merged, but not {_where(cfg.env)} yet: the project's pipeline is putting the change "
         f"on {cfg.env}, and the factory is watching it for up to {cfg.timeout_minutes} minutes. "
         f"When it finishes green this card moves to Done and whoever asked for it is told; "
-        f"nobody needs to do anything until then.")
+        f"nobody needs to do anything until then.{_pipeline_watched(cfg)}")
 
 
 def deployed(env: str, url: str = "") -> str:
     """What the card says when the watched deploy is green: it reached its last stage."""
     where = f" — {url}" if str(url or "").strip() else ""
-    return f"The {env} deploy is green{where}: the change is live and this card is Done."
+    return f"The {env} deploy is green{where}: the change is {_where(env)} and this card is Done."
 
 
 
@@ -140,9 +158,10 @@ def not_deployed(env: str, status: str, minutes: int, *, project: str = "",
     and as the command, with the card's own project and number when the watch knows them."""
     what = ("failed" if status == "failure"
             else f"was not seen to finish within {minutes} minutes")
-    return (f"The {env} deploy {what}: the change is merged but not live, and nobody has been "
-            f"told it is ready. Someone who runs the project's pipeline needs to check it; once "
-            f"the change is live, moving this card to Done tells whoever asked for it."
+    return (f"The {env} deploy {what}: the change is merged but not {_where(env)}, and nobody "
+            f"has been told it is ready. "
+            f"Someone who runs the project's pipeline needs to check it; once the change is "
+            f"{_where(env)}, moving this card to Done tells whoever asked for it."
             f"{OPERATOR}move the card to Done on the board, or with {deliver_it(project, issue)}.")
 
 

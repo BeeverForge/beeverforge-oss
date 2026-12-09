@@ -59,6 +59,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from beeverforge.contracts.refs import canonical_ref
 from beeverforge.product.conversation import PRIVATE_PREFIXES
 from beeverforge.util.bounded import BoundedDict
 
@@ -1514,8 +1515,13 @@ def _pull_requests_of_finished(project: str, finished: list[dict]) -> None:
     The engine's last row of a delivered job carries no `pr_url` (`done`), while the record kept it
     at `pr_open` and at the merge: a product admin who asked the role for the link of a delivered
     card was told the card had no pull request at all. Read once per model, and a record that
-    cannot be read leaves the rows as they were, said in the log."""
-    missing = {str(r.get("issue") or "") for r in finished
+    cannot be read leaves the rows as they were, said in the log.
+
+    READ WHENEVER A FINISHED ROW LACKS ITS PULL REQUEST, which is practically every model build
+    (the engine's `done` row never has one): one read of the job records per turn, not per card.
+    `limit` keeps the NEWEST rows (`records_of_kind` answers oldest first, the most recent
+    `limit`), so a long-lived project loses its oldest jobs, not its latest."""
+    missing = {canonical_ref(r.get("issue")) for r in finished
                if not any((src or {}).get("pr_url")
                           for src in (r.get("action"), r.get("detail"), r))}
     missing.discard("")
@@ -1532,12 +1538,12 @@ def _pull_requests_of_finished(project: str, finished: list[dict]) -> None:
     found: dict[str, list[str]] = {}
     for rec in records:
         # the record names the card `ticket` (the job's `issue` is the engine's word for it)
-        issue = str(rec.get("ticket") or rec.get("issue") or "").lstrip("#")
+        issue = canonical_ref(rec.get("ticket") or rec.get("issue"))
         url = str(rec.get("pr_url") or "").strip()
         if issue in missing and url and url not in found.setdefault(issue, []):
             found[issue].append(url)
     for row in finished:
-        urls = found.get(str(row.get("issue") or ""))
+        urls = found.get(canonical_ref(row.get("issue")))
         if urls:
             row["pr_url"] = urls[-1]
 

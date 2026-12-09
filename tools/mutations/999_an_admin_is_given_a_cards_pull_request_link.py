@@ -7,6 +7,7 @@ The claims:
 
   · the per-speaker prompt block of an ADMIN and of an ENGINEER carries the sentence that allows
     those two links, each of them (the pull request's, the failed pipeline run's);
+  · and only in a private conversation, and it says it is the one exception to the audience rules;
   · the block of a CLIENT, and of nobody else, goes without it: the rule that code links never
     reach the channel still holds for the people who are not asked to operate anything.
 """
@@ -17,27 +18,39 @@ SPEAKER = "beeverforge/product/speaker.py"
 
 MUTATIONS = [
     ("THE DEFECT ITSELF: the sentence is never added, so the PO refuses an admin the link", SPEAKER,
-     "    if speaker.role in (ADMIN, ENGINEER):\n        said += _LINKS\n",
+     "    if speaker.role in (ADMIN, ENGINEER) and speaker.private:\n        said += _LINKS\n",
      "    if False:\n        said += _LINKS\n"),
     ("an engineer is left without it", SPEAKER,
-     "    if speaker.role in (ADMIN, ENGINEER):\n",
-     "    if speaker.role in (ADMIN,):\n"),
+     "    if speaker.role in (ADMIN, ENGINEER) and speaker.private:\n",
+     "    if speaker.role in (ADMIN,) and speaker.private:\n"),
     ("an admin is left without it", SPEAKER,
-     "    if speaker.role in (ADMIN, ENGINEER):\n",
-     "    if speaker.role in (ENGINEER,):\n"),
+     "    if speaker.role in (ADMIN, ENGINEER) and speaker.private:\n",
+     "    if speaker.role in (ENGINEER,) and speaker.private:\n"),
     ("a client is given it too", SPEAKER,
-     "    if speaker.role in (ADMIN, ENGINEER):\n",
-     "    if True:\n"),
+     "    if speaker.role in (ADMIN, ENGINEER) and speaker.private:\n",
+     "    if speaker.private:\n"),
+    ("an admin in a room is given it too", SPEAKER,
+     "if speaker.role in (ADMIN, ENGINEER) and speaker.private:",
+     "if speaker.role in (ADMIN, ENGINEER):"),
+    ("the sentence does not say it is the exception to the audience rules", SPEAKER,
+     "this is the one \"\n          \"exception to the rules above on what reaches the conversation; ",
+     "this is fine; "),
     ("the sentence no longer allows the pull request's link", SPEAKER,
      "you may give the \"\n          \"link to the card's pull request and, when",
      "you may give the \"\n          \"address of the card's change and, when"),
     ("the sentence no longer allows the failed pipeline run's link", SPEAKER,
-     "when the facts hold it, the link to the pipeline \"\n          \"run that failed, as a plain link;",
-     "when the facts hold it, the \"\n          \"build that failed, as a plain link;"),
+     "when the facts hold it, the link to the pipeline \"\n          \"run that failed, as a plain link: ",
+     "when the facts hold it, the \"\n          \"build that failed, as a plain link: "),
 
     # ── the delivered card's pull request (the record's rows) ───────────────────────────────────
-    # The call site in `_one_member` is not cut: no test builds the whole model here, so that cut
-    # would survive; the helper and the card's reading are what the test pins.
+    ("the model never asks for the pull requests of its finished jobs", "beeverforge/product/model.py",
+     "    _pull_requests_of_finished(name, finished)\n",
+     "    pass\n",
+     "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
+    ("the card number is compared as typed, `#58` and `58` two cards", "beeverforge/product/model.py",
+     '        urls = found.get(canonical_ref(row.get("issue")))\n',
+     '        urls = found.get(str(row.get("issue") or ""))\n',
+     "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
     ("a delivered job is not given the pull request its record kept", "beeverforge/product/model.py",
      '            row["pr_url"] = urls[-1]\n',
      '            pass\n',
@@ -47,8 +60,8 @@ MUTATIONS = [
      '        for source in (job.get("action") or {}, job.get("detail") or {}):\n',
      "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
     ("the record's card is read from `issue`, which the record does not have", "beeverforge/product/model.py",
-     '        issue = str(rec.get("ticket") or rec.get("issue") or "").lstrip("#")\n',
-     '        issue = str(rec.get("issue") or "").lstrip("#")\n',
+     '        issue = canonical_ref(rec.get("ticket") or rec.get("issue"))\n',
+     '        issue = canonical_ref(rec.get("issue"))\n',
      "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
     ("an empty pr_url of the record's last row counts as the pull request", "beeverforge/product/model.py",
      '        if issue in missing and url and url not in found.setdefault(issue, []):\n',

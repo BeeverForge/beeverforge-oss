@@ -55,6 +55,9 @@ class Person:
     approver: bool = False
     #: Which door carried them (`Message.via`): provenance, never permission. "" when not said.
     via: str = field(default="", compare=False)
+    #: Whether the conversation is this person and the role alone (`door.is_direct`) — set by the
+    #: module for the turn, never by the registry. False reads as a room, where others may read.
+    private: bool = field(default=False, compare=False)
 
 
 def person(project, speaker: str, *, via: str = "api") -> Person:
@@ -162,10 +165,15 @@ _SAID = {
 
 #: WHAT AN ADMIN OR AN ENGINEER MAY BE GIVEN THAT A CLIENT MAY NOT (#999). The rule that code
 #: links never reach the channel (ADR-0026, ADR-0032) protects people who are not asked to operate
-#: anything; a person who has to act on a blocked card needs where to look. These two links only.
+#: anything; a person who has to act on a blocked card needs where to look. These two links only,
+#: and in a PRIVATE conversation only: in a room others may read it too.
+#: SAID AS THE EXCEPTION, because `_SAID` tells the model the audience rules still hold; without
+#: this it was given two instructions that disagree.
 _LINKS = (" If they ask for it, or ask what is wrong with a card that has one, you may give the "
           "link to the card's pull request and, when the facts hold it, the link to the pipeline "
-          "run that failed, as a plain link; no other code link, branch or file path.")
+          "run that failed, as a plain link: for these two links, and only here, this is the one "
+          "exception to the rules above on what reaches the conversation; no other code link, "
+          "branch or file path.")
 
 
 def render(speaker: Person | None) -> str:
@@ -176,7 +184,7 @@ def render(speaker: Person | None) -> str:
     if speaker is None or not speaker.id:
         return ""
     said = _SAID.get(speaker.role, _SAID[CLIENT])
-    if speaker.role in (ADMIN, ENGINEER):
+    if speaker.role in (ADMIN, ENGINEER) and speaker.private:
         said += _LINKS
     if speaker.approver and speaker.role != ADMIN:
         said += " Their confirmation can record what is staged."

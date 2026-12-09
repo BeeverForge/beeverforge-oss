@@ -509,7 +509,7 @@ async def test_a_deploy_that_fails_or_is_never_seen_delivers_nothing(
     assert result.state is JobState.MERGED and watched == status
     assert _settled() == [JobState.MERGED.value, JobState.ON_HOLD.value], _LOG
     [held] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.ON_HOLD.value]
-    assert held[2].startswith(said) and "not live" in held[2], held[2]
+    assert held[2].startswith(said) and "not on staging" in held[2], held[2]
     # held through the card's door — its `parked`, as the box's own park is (#414) — and said there
     assert held[2] in [c.body for c in tracker.comments(f"#{ref}")]
     # THE JOB'S END AND THE WATCH'S ARE TWO WORKFLOWS: since its merge telling is a transition of
