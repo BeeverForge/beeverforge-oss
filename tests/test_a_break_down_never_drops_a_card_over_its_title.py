@@ -256,7 +256,7 @@ def test_the_tracker_never_receives_a_cut_title(tmp_path, monkeypatch):
 
 PREFIXED = ("REQ-0007: Confirmar, substituir e escolher à mão as ações na página do pedido de "
             "relatório")
-PREFIXED_STILL = "REQ-0007: Confirmar, substituir e escolher à mão as ações na página do relatório"
+PREFIXED_STILL = "REQ-0007: Confirmar, substituir e escolher à mão as ações na página do relatório mensal"
 PREFIXED_SHORT = "REQ-0007: Escolher à mão as ações na página do pedido"
 
 
@@ -311,8 +311,8 @@ def test_the_summary_says_what_is_on_the_board_before_what_was_not_filed():
 
 
 def test_a_breakdown_of_new_and_existing_cards_with_none_failed_says_both():
-    from beeverforge.product.confirm import _breakdown_reply
     from beeverforge.product.authoring import WriteResult
+    from beeverforge.product.confirm import _breakdown_reply
 
     rows = [WriteResult(ok=True, ref="#90", front="A"),
             WriteResult(ok=True, ref="#81", existed=True, front="B")]

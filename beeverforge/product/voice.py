@@ -2866,6 +2866,13 @@ def breakdown_said(reason: str, *, ref: object = "", default: str = "",
 #: held B…" sentences, two of which cut every title at 80 characters. Titles are said WHOLE.
 _BREAKDOWN_SUMMARY = {
     "head": {"pt-BR": "{filed} de {total} registrados.", "en": "{filed} of {total} filed."},
+    # WHEN SOME FRONTS WERE ON THE BOARD ALREADY (PBI 76538): "0 of 10 filed" over a board that
+    # holds 9 of the 10 reads as a breakdown that failed
+    "head_with_existing": {
+        "pt-BR": ("{board} de {total} no quadro agora: {filed} abertos agora, {existing} já "
+                  "estavam lá."),
+        "en": ("{board} of {total} on the board now: {filed} just opened, {existing} already "
+               "there.")},
     "not_filed": {"pt-BR": " Não registrei: '{title}', porque {because}.",
                   "en": " Not filed: '{title}', because {because}."},
     "asks": {
@@ -2903,7 +2910,9 @@ def breakdown_summary(filed: int, total: int, not_filed, language: str | None = 
     def said(key: str) -> str:
         return _pick(_BREAKDOWN_SUMMARY[key], language)
 
-    out = said("head").format(filed=filed, total=total)
+    out = (said("head_with_existing").format(board=filed + len(already), total=total,
+                                             filed=filed, existing=len(already))
+           if already else said("head").format(filed=filed, total=total))
     for title, because, waiting, question, proposed in not_filed:
         out += said("not_filed").format(title=title, because=_without_stop(because))
         if question:

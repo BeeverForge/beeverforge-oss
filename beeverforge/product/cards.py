@@ -71,6 +71,11 @@ OPEN_QUESTION = "decides_open_question"
 #: at the same conversation is a loop; what is missing then is information only the person has.
 ATTEMPTS = 2
 
+#: A title over `TITLE_LIMIT` is sent back to be written shorter this many times (PBI 76538): the
+#: model's first rewrite often still carried the `REQ-NNNN: ` it writes in front, and one rewrite
+#: dropped the card. Length is the one problem a model fixes by itself, so it gets more tries.
+TITLE_REDRAFTS = 3
+
 #: The phases of the two model calls, metered like every other product call.
 DRAFT_PHASE = "product_card_draft"
 JUDGE_PHASE = "product_card_judge"
@@ -1139,7 +1144,7 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
     still blocks after one redraft is NOT filed: the breakdown says which front and why."""
     ask = "Break the requirement into cards; this card executes one front of it."
     feedback: list[str] = []
-    for attempt in range(1, ATTEMPTS + 1):
+    for attempt in range(1, TITLE_REDRAFTS + 2):
         card = CardDraft(title=str(fields.get("title") or "").strip(),
                          objective=str(fields.get("objective") or "").strip(),
                          done_when=[str(c) for c in fields.get("acceptance_criteria") or []],
@@ -1170,7 +1175,9 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
             if said.passed:
                 return fields, ""
             feedback = list(said.findings) or list(said.because)
-        if attempt == ATTEMPTS or redraft is None:
+        only_length = bool(problems) and all(
+            isinstance(f, Problem) and f.kind == "title_too_long" for f in feedback)
+        if attempt >= (TITLE_REDRAFTS + 1 if only_length else ATTEMPTS) or redraft is None:
             break
         again = redraft(
             "Rewrite this ONE card of the requirement below so it can be filed. Change exactly "
