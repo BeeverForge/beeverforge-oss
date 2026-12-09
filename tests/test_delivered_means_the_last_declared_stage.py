@@ -47,6 +47,7 @@ import pytest
 from temporalio import activity
 
 import beeverforge.product.channel as pc
+from beeverforge import after_merge
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.manifest import PostMergeDeploy
@@ -439,7 +440,9 @@ async def test_a_watched_deploy_is_the_last_stage_and_the_delivery_waits_for_it_
     # IN REVIEW AT THE MERGE, said on the card, and before the watch's first look
     assert _settled() == [JobState.MERGED.value, JobState.DONE.value], _LOG
     [at_merge] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.MERGED.value]
-    assert "deploy.yml" in at_merge[2] and "staging" in at_merge[2] and "45" in at_merge[2]
+    plain, _, operator = at_merge[2].partition(after_merge.OPERATOR)
+    assert "deploy.yml" in operator and "deploy.yml" not in plain
+    assert "staging" in plain and "45" in plain
     assert "When it finishes green this card moves to Done" in at_merge[2]
     assert _LOG.index(at_merge) < _LOG.index(("probe", "pending"))
     # …ON THE CARD, through its door: the settle at the merge is its `merged` (#414)

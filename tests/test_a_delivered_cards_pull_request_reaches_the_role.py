@@ -25,6 +25,40 @@ def _names():
     return type("Names", (), {"requester": staticmethod(lambda who: who or "(nobody)")})()
 
 
+def test_the_model_of_a_product_names_the_pull_request_of_a_delivered_card(monkeypatch):
+    """THE CALL in `_one_member`, which the helper's own tests cannot see: the model built for the
+    role names the pull request on the card file it renders."""
+    from types import SimpleNamespace
+
+    from beeverforge.observability import query
+
+    monkeypatch.setattr(query, "records_of_kind", _records)
+    for name in ("_threads", "_pulls"):
+        monkeypatch.setattr(m, name, lambda *a, **k: {})
+    monkeypatch.setattr(m, "_board_of", lambda *a, **k: {"cards": [_card("58")]})
+    monkeypatch.setattr(m, "_release_of", lambda *a, **k: None)
+    monkeypatch.setattr(m, "_loops_of", lambda *a, **k: [])
+    model = m.ProductModel(key="web", members=["web"])
+    member = SimpleNamespace(name="web", product=None, people={})
+    jobs = [{"project": "web", "issue": "58", "status": "completed", "state": "done"}]
+
+    m._one_member(model, member, {"jobs": jobs})
+
+    card = m._card_files(model, "web", _names())[f"{m.CARDS_DIR}/web-{m._card_file('58')}.md"]
+    assert f"- pull requests: {PR}" in card, card
+
+
+def test_the_card_number_is_the_same_with_or_without_the_hash(monkeypatch):
+    from beeverforge.observability import query
+
+    monkeypatch.setattr(query, "records_of_kind", _records)
+    finished = [{"issue": "#58", "status": "completed", "state": "done", "detail": {}}]
+
+    m._pull_requests_of_finished("web", finished)
+
+    assert finished[0].get("pr_url") == PR
+
+
 def test_a_delivered_job_names_the_pull_request_its_record_kept(monkeypatch):
     from beeverforge.observability import query
 

@@ -30,6 +30,7 @@ staged before the slice is read the same way.
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -653,14 +654,21 @@ def test_an_admin_or_an_engineer_may_be_given_the_pull_request_and_pipeline_link
     role = ProductRole(_Harness(), language=LANG)
     project = _project(engineers=(EDU,))
 
-    as_client = _ask(role, speaker=speaker.person(project, CAIO))
-    as_admin = _ask(role, speaker=speaker.person(project, ANA))
-    as_engineer = _ask(role, speaker=speaker.person(project, EDU))
+    def alone(who):  # in a conversation of the role and that person alone
+        return dataclasses.replace(speaker.person(project, who), private=True)
+
+    as_client = _ask(role, speaker=alone(CAIO))
+    as_admin = _ask(role, speaker=alone(ANA))
+    as_engineer = _ask(role, speaker=alone(EDU))
+    in_a_room = _ask(role, speaker=speaker.person(project, ANA))
 
     for prompt in (as_admin, as_engineer):
         assert "link to the card's pull request" in prompt
         assert "link to the pipeline run" in prompt
+        assert "the one exception" in prompt
     assert "link to the card's pull request" not in as_client
+    assert "link to the card's pull request" not in in_a_room, (
+        "a link reached a room, where others may read it too")
 
 
 def test_the_facts_a_job_hands_the_role_hold_its_pull_request_link():

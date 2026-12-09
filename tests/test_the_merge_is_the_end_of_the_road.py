@@ -158,7 +158,12 @@ async def test_a_project_that_DID_declare_a_watch_is_told_what_is_being_watched(
     await _merge_one(env.client)
 
     note = _SETTLED[0].note
-    assert "deploy.yml" in note and "staging" in note and "45" in note
+    from beeverforge.after_merge import OPERATOR
+
+    plain, _, operator = note.partition(OPERATOR)
+    assert "staging" in plain and "45" in plain
+    assert "deploy.yml" in operator and "deploy.yml" not in plain, (
+        "a pipeline's file name reached the part a product owner reads (#998)")
     assert "not watching any deploy" not in note, (
         "a project WITH a deploy watch is being told nothing is watching")
     assert "environments" not in note, "a setting name reached the part a product owner reads"

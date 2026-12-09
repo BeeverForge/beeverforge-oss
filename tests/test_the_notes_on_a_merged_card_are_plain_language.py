@@ -8,7 +8,7 @@ import pytest
 from beeverforge import after_merge
 from beeverforge.after_merge import OPERATOR
 
-DEPLOY = type("Deploy", (), {"workflow": "web-trunk", "env": "live", "timeout_minutes": 45})()
+DEPLOY = type("Deploy", (), {"workflow": "deploy.yml", "env": "live", "timeout_minutes": 45})()
 
 NOTES = {
     "nothing follows": after_merge.NOTHING_FOLLOWS,
@@ -38,3 +38,26 @@ def test_the_command_that_delivers_a_card_is_for_whoever_runs_the_factory():
     assert "move this card to Done" in said or "moving this card to Done" in said
     assert "not live" in said
     assert "Someone who runs the project's pipeline needs to check it" in said
+
+
+@pytest.mark.parametrize("name", ["watching (older jobs)", "merged, deploy watched"])
+def test_the_pipelines_file_is_named_for_whoever_runs_the_factory_only(name):
+    plain, _, operator = NOTES[name].partition(OPERATOR)
+
+    assert "deploy.yml" not in plain
+    assert "the pipeline watched is `deploy.yml`" in operator
+
+
+def test_only_the_projects_live_environment_is_called_live():
+    staging = {"green": after_merge.deployed("staging"),
+               "failed": after_merge.not_deployed("staging", "failure", 45),
+               "held": after_merge.delivered_when_deployed(
+                   type("D", (), {"workflow": "w.yml", "env": "staging", "timeout_minutes": 5})())}
+
+    for note in staging.values():
+        assert "live" not in note.split(OPERATOR)[0], note
+    assert "the change is on staging" in staging["green"]
+    assert "not on staging" in staging["failed"]
+    for env in ("live", "production", "prod"):
+        assert "the change is live" in after_merge.deployed(env)
+        assert "merged but not live" in after_merge.not_deployed(env, "failure", 45)
