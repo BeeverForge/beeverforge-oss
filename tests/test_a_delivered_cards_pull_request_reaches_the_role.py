@@ -9,10 +9,11 @@ PR = "https://forge.example/acme/web/pullrequest/2805"
 
 def _records(project, kind, **_):
     assert (project, kind) == ("web", "job")
-    return [{"kind": "job", "issue": "58", "state": "pr_open", "pr_url": PR},
-            {"kind": "job", "issue": "58", "state": "merged", "pr_url": PR},
-            {"kind": "job", "issue": "58", "state": "done", "pr_url": ""},
-            {"kind": "job", "issue": "61", "state": "done", "pr_url": ""}]
+    # THE RECORD'S OWN SHAPE, read on a real deployment: the card is `ticket`, there is no `issue`
+    return [{"kind": "job", "ticket": "58", "state": "pr_open", "pr_url": PR},
+            {"kind": "job", "ticket": "58", "state": "merged", "pr_url": PR},
+            {"kind": "job", "ticket": "58", "state": "done", "pr_url": ""},
+            {"kind": "job", "ticket": "61", "state": "done", "pr_url": ""}]
 
 
 def _card(ref: str) -> dict:
