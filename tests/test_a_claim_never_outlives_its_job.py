@@ -241,21 +241,50 @@ async def test_a_job_of_a_board_nobody_shares_releases_nothing(env, shared):
     assert shared.calls == []
 
 
-async def test_a_release_that_fails_never_changes_how_the_job_ended(env, shared):
+def _refuse_the_release(shared) -> None:
+    """GitHub refuses the release's delete — the GraphQL `updateRefs` it takes (and a REST delete,
+    should one ever come back) — while every read and the claim itself go through."""
     real = shared.gh
 
     def refusing(args, timeout=120, *, stdin=None):
-        if "DELETE" in args:
+        if "graphql" in args or "DELETE" in args:
             return _cp("", 1, "gh: Resource not accessible by integration (HTTP 403)\n")
         return real(args, timeout, stdin=stdin)
 
     shared.gh = refusing  # type: ignore[method-assign]
+
+
+async def test_a_release_that_fails_never_changes_how_the_job_ended(env, shared):
+    _refuse_the_release(shared)
     async with Worker(env.client, task_queue=TQ, workflows=[JobWorkflow],
                       activities=_activities()):
         done = await (await _job(env)).result()
 
+    assert "release_claim" in CALLS["beeverforge-p-10"], "the release was never asked"
+    assert shared.holder() is not None, "the release did not fail, so this case proves nothing"
     assert done.state == JobState.DONE
     assert ENDINGS["beeverforge-p-10"] == ["done"]
+
+
+async def test_a_cancelled_job_whose_release_failed_is_released_at_the_next_boot(
+        env, shared, monkeypatch):
+    """A CANCEL JOURNALS `on_hold`, and is no park: nobody is answering a job that was cancelled.
+    Its exit's release failed (GitHub refused it), so the claim stays — and the next boot, which
+    reads the journal, must still see a job that is gone: doctor names it, and the boot frees it."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import claims
+
+    _refuse_the_release(shared)
+    await _ended(env, monkeypatch, "stopped", journal=True)
+    held = shared.holder()
+    assert held is not None, "the release did not fail, so this case proves nothing"
+    shared.gh = SharedReleasing.gh.__get__(shared)  # GitHub answers again
+
+    assert [card for card, _ in await claims.orphans(
+        ProjectRegistry().get("p"), "deploy-a", forge=shared.forge(None),
+        client=env.client)] == ["10"], "doctor would not name the cancelled job's claim"
+    assert await claims.release_orphans(env.client) == ["p#10"]
+    assert shared.holder() is None
 
 
 # ── a card a person moves back to the pickup column ───────────────────────────────────────────
