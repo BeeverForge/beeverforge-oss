@@ -50,6 +50,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from beeverforge.contracts.project import ADJUST_PASSES
     from beeverforge.contracts.run import FROM_THE_FORGE
+    from beeverforge.contracts.state import KEEPS_ITS_CLAIM
     from beeverforge.lifecycle.handed_back import recorded_park
     from beeverforge.namespace import job_branch
 
@@ -333,13 +334,9 @@ _CLAIM_THE_CARD_FIRST = "claim-the-card-first"
 #: The patch a job releases its claim under, at its one exit (#750). Asked only by a job whose board
 #: is shared and whose ending is not a park, so no other job records a marker.
 _RELEASE_THE_CLAIM_AT_THE_END = "release-the-claim-at-the-end"
-#: THE ENDINGS THAT KEEP THE CARD'S CLAIM (#750): a park a person is answering. Another deployment
-#: must never take a card somebody is on; a person who moves it back to the pickup column starts
-#: it again on this deployment, whose new job releases the old claim and claims it again.
-_PARKS_KEEP_THE_CLAIM = frozenset({JobState.ON_HOLD, JobState.NEEDS_REFINEMENT,
-                                   JobState.BLOCKED, JobState.PAUSED,
-                                   # not this job's to release: another deployment holds it
-                                   JobState.CLAIMED_ELSEWHERE})
+#: THE ENDINGS THAT KEEP THE CARD'S CLAIM (#750) — `contracts.state.KEEPS_ITS_CLAIM`, the one set
+#: the worker's boot and doctor read too.
+_PARKS_KEEP_THE_CLAIM = KEEPS_ITS_CLAIM
 
 
 def _the_jobs_run() -> str:

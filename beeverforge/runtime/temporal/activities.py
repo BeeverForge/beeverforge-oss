@@ -3578,18 +3578,17 @@ async def release_claim(inp: ClaimInput) -> str:
     """Release the job's claim on its card, AS THIS WORKER'S DEPLOYMENT (#750): `""` when it was
     released or there was none, else the holder that has it, which is left untouched.
 
-    ONLY ITS OWN: the claim is released when it names this deployment and, when `inp.run` names
-    one, that run — so a job ending releases the claim IT took, never the one another deployment
-    took after an operator freed the card. `inp.run` empty is the deployment's own release of a
-    job that is gone (a stop, whose workflow was terminated; a closed card). An error raises,
-    and the engine asks again; the job's ending never waits on it (`JobWorkflow._release_claim`)."""
+    ONLY ITS OWN: the claim is released when it names this deployment AND `inp.run` — so a job
+    ending releases the claim IT took, a stop the claim of the run it stopped, and never the one
+    another deployment, or a live job of this one, took meanwhile. An error raises, and the engine
+    asks again; the job's ending never waits on it (`JobWorkflow._release_claim`)."""
     from beeverforge.adapters.forge.base import Holder
     from beeverforge.runtime import claims
 
     project = ProjectRegistry().get(inp.project)
     me = Holder(deployment=claims.deployment_id(), run=inp.run)
     left = await _release_as(project, inp.issue, me, _forge_for(project),
-                             why="its job ended" if inp.run else "its job is gone")
+                             why="its job ended")
     if left:
         activity.logger.info("the claim of %s#%s is %s's, not this job's — left as it is",
                              inp.project, inp.issue, left)

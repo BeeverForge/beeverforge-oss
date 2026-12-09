@@ -1429,22 +1429,22 @@ def release_card(forge: object, card: str, me: Holder | None, *,
                  repo: str = "") -> Released | HeldBy | None:
     """Release `card`'s claim through `forge` — the ONE place generic code asks (#750).
 
-    `me` is who asks. ONLY ITS OWN: the claim is released when it names `me`'s deployment and,
-    when `me` names a run, that run too — so a job releases the claim it took, never the one a
-    later job of its deployment took. `me` with no run is the deployment itself (its worker
-    releasing a job that is gone). `me=None` is AN OPERATOR, whatever the holder; only the audited
-    `claim_release` passes it. Answers `Released(previous holder)`, `HeldBy(the holder)` when the
-    claim is not `me`'s (nothing is touched), or None when the card has no claim. Raises
-    `ClaimFailed` for a row that cannot release, and when the claim moved between the read and the
-    delete."""
+    `me` is who asks. ONLY ITS OWN, EXACTLY: the claim is released when it names `me`'s deployment
+    AND `me`'s run — so a job releases the claim it took, and a worker releasing a job that is gone
+    (a stop, its boot, a closed card) names the run it means. A release that names no run frees no
+    claim that names one: "any run of this deployment" would free the claim a live job of it took
+    a moment ago, and two deployments would then work the card. `me=None` is AN OPERATOR, whatever
+    the holder; only the audited `claim_release` passes it. Answers `Released(previous holder)`,
+    `HeldBy(the holder)` when the claim is not `me`'s (nothing is touched), or None when the card
+    has no claim. Raises `ClaimFailed` for a row that cannot release, and when the claim moved
+    between the read and the delete — the row's delete is conditional on the claim it read."""
     if not _releases(forge):
         raise ClaimFailed(f"{display_name(forge)} reports claims: unsupported — it cannot release "
                           f"a claim, so release it on the forge by hand")
     existing = claim_holder_of(forge, card, repo=repo)
     if existing is None:
         return None
-    if me is not None and (existing.deployment != me.deployment
-                           or (me.run and existing.run != me.run)):
+    if me is not None and (existing.deployment != me.deployment or existing.run != me.run):
         return HeldBy(holder=existing)
     if not forge.unclaim(card, existing, repo=repo):  # type: ignore[attr-defined]
         raise ClaimFailed(f"the claim of {card} changed while it was released — it was "

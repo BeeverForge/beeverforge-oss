@@ -68,7 +68,9 @@ class GitHubReleasing(GitHubRepos):
             assert "updateRefs" in fields["query"] and "0" * 40 in fields["query"], fields
             assert fields["repo"] == REPO_ID, fields
             with self.lock:
-                if self.refs.get(fields["name"]) != fields["before"]:
+                conditional = "beforeOid: $before" in fields["query"]
+                if fields["name"] not in self.refs or (
+                        conditional and self.refs[fields["name"]] != fields["before"]):
                     return _cp(json.dumps({"errors": [{"type": "UNPROCESSABLE", "message":
                                                        "Reference cannot be updated"}]}), 1,
                                "gh: Reference cannot be updated\n")

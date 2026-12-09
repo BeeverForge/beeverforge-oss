@@ -603,20 +603,29 @@ the others (`project_set_rounds`, [the front-end API](reference/the-front-end-ap
 **A claim never outlives its job.** No clock decides who holds a card; the claim is released:
 
 - **When its job ends**: done, failed, stopped, skipped, discarded, split, or with its pull request
-  merged or closed, and when a person closes the card. The job releases only the claim it took
-  (its deployment and its run), so a claim another deployment took in the meantime is never
+  merged or closed, and when a person closes the card. Every release names the claim's deployment
+  AND its run — the job's own, the run a stop ended, the run a closed card's claim names — so a
+  claim another deployment, or a live job of the same deployment, took in the meantime is never
   touched; one `BEEVERFORGE_CLAIM_RELEASED <card>` line says each release. A stopped job's workflow
   is terminated and runs no code, so the stop asks the worker to release it.
+- **The forge deletes a claim only while it is the one read.** GitHub's release is GraphQL
+  `updateRefs` with `beforeOid` the claim's own tag object, and Azure DevOps' a ref update with
+  `oldObjectId` its own commit: a claim retaken between the read and the delete stays, and the
+  release refuses saying it changed. The forge credential needs `contents: write` (GitHub) or
+  permission to delete refs (Azure DevOps).
 - **Not while a person is on the card.** A job parked on hold, needing refinement or blocked keeps
-  its claim, so another deployment never takes a card somebody is answering. A person who moves it
-  back to the pickup column starts it again on the deployment that holds it: the new job releases
-  the old claim and claims the card in its own name.
-- **At the worker's boot**, every claim the deployment holds whose `JobWorkflow` is not running in
-  its namespace is released, one `BEEVERFORGE_CLAIM_RELEASED_AT_BOOT` line each. Only the
-  project's own repository is listed: a card qualified with another repository (`acme/web#9`) is
-  released by its job's own exit or by hand.
-- **`doctor` lists the claims a deployment holds with no job running** on a failed `claims` line,
-  so a stuck claim is visible before anybody asks why a card is never picked up.
+  its claim, so another deployment never takes a card somebody is answering — across a restart
+  too: the boot and `doctor` read the park from the card's journal, the ending line the job's own
+  exit wrote, because the engine keeps a closed job only for its retention window. A person who
+  moves the card back to the pickup column starts it again on the deployment that holds it: the
+  new job releases the old claim and claims the card in its own name.
+- **At the worker's boot**, every claim the deployment holds for a job that is gone — its run not
+  running in its namespace, and its card's journal not ending on a park — is released, naming that
+  run, one `BEEVERFORGE_CLAIM_RELEASED_AT_BOOT` line each. Only the project's own repository is
+  listed: a card qualified with another repository (`acme/web#9`) is released by its job's own
+  exit or by hand.
+- **`doctor` lists the claims a deployment holds for a job that is gone** on a failed `claims`
+  line, so a stuck claim is visible before anybody asks why a card is never picked up.
 - **By hand**: `claim_release` (`project`, `card`) releases a card's claim whatever deployment holds
   it, from `POST /api/act/claim_release` or `beeverforge act claim_release -p <project> -P
   card=<card>`. It needs the operator role, and its audit line names the holder the claim had. It

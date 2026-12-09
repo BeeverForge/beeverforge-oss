@@ -329,7 +329,9 @@ def _a_stop(monkeypatch, *, shared_board: bool):
         return SimpleNamespace(status=tv.WorkflowExecutionStatus.RUNNING, run_id="its-latest-run",
                                raw_description=SimpleNamespace(workflow_execution_info=info))
 
-    monkeypatch.setattr(type(engine), "describe", described)
+    from tests.test_a_person_can_always_end_a_job import _Handle
+
+    monkeypatch.setattr(_Handle, "describe", described)
     proj = SimpleNamespace(name="p", language="en", shared_board=shared_board)
     tracker = _Tracker("in_progress")
     monkeypatch.setattr(catalog, "_board_pair",

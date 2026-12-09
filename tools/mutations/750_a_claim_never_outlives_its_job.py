@@ -3,20 +3,22 @@ releases the claims it holds with no job.
 
 THE CLAIMS:
 
-  1. A release is the holder's only: its deployment, and its run when it names one; an operator's
-     release (no holder) frees any claim; a claim that changed between the read and the release is
-     refused, never read as released.
-  2. Each row releases what it read and lists what it holds: GitHub deletes the claim ref and reads
-     a gone ref as released; Azure DevOps names the claim's own commit as the old object and reads
-     a refused update as a failure; the local forge's delete names the holder.
+  1. A release is the holder's only, exactly: its deployment and its run — a release naming no run
+     frees no claim that names one; an operator's release (no holder) frees any claim; a claim that
+     changed between the read and the release is refused, never read as released.
+  2. Each row releases what it read and lists what it holds: GitHub deletes the claim ref with
+     `updateRefs` conditional on the object read, reads a ref gone as released, a ref moved as
+     changed and a refused update as a failure; Azure DevOps names the claim's own commit as the
+     old object and reads a refused update as a failure; the local forge's delete names the holder.
   3. Every terminal ending of a job releases its own claim at the one exit — a park a person
      answers keeps it, and a board nobody shares makes no call.
   4. A card sent back to the queue has its old claim released and claimed again in the new job's
      name.
-  5. A stop releases through the worker, after the terminate, and only on a shared board; a
-     closed card's claim is released.
-  6. At boot the worker releases the claims it holds whose job is not running, keeps one whose job
-     cannot be read, says one line per release; the worker runs the release workflow and activity.
+  5. A stop releases through the worker, after the terminate, only on a shared board, naming the
+     run it stopped; a closed card's claim is released naming the run it holds.
+  6. At boot the worker releases the claims it holds for a job that is gone — its run not running,
+     its card's journal not ending on a park — naming the run it listed; keeps one whose job cannot
+     be read; says one line per release; the worker runs the release workflow and activity.
   7. Doctor fails, naming the cards, on claims held with no job running.
   8. `claim_release` is the operator's, on the floor, audited with the holder the claim had, and
      refuses a card with no claim by name.
@@ -29,6 +31,9 @@ GITHUB = "beeverforge/adapters/forge/github.py"
 AZURE = "beeverforge/adapters/forge/azure_devops.py"
 LOCAL = "beeverforge/adapters/forge/local.py"
 CLAIMS = "beeverforge/runtime/claims.py"
+STATE = "beeverforge/contracts/state.py"
+QUERY = "beeverforge/observability/query.py"
+VIEW = "beeverforge/runtime/temporal/view.py"
 ACTS = "beeverforge/runtime/temporal/activities.py"
 WF = "beeverforge/runtime/temporal/workflow.py"
 WORKER = "beeverforge/runtime/temporal/worker.py"
@@ -40,14 +45,21 @@ MUTATIONS = [
     # ── 1. only the holder releases ─────────────────────────────────────────────────────────────
     ("a release ignores whose deployment holds the claim",
      BASE,
-     "    if me is not None and (existing.deployment != me.deployment\n",
-     "    if me is not None and (False\n",
+     "    if me is not None and (existing.deployment != me.deployment or existing.run != me.run):\n",
+     "    if me is not None and (existing.run != me.run):\n",
      FORGES),
 
     ("a release ignores which run took the claim",
      BASE,
+     "    if me is not None and (existing.deployment != me.deployment or existing.run != me.run):\n",
+     "    if me is not None and (existing.deployment != me.deployment):\n",
+     FORGES),
+
+    ("a release naming no run frees any run of its deployment",
+     BASE,
+     "    if me is not None and (existing.deployment != me.deployment or existing.run != me.run):\n",
+     "    if me is not None and (existing.deployment != me.deployment\n"
      "                           or (me.run and existing.run != me.run)):\n",
-     "                           or False):\n",
      FORGES),
 
     ("a claim that changed between the read and the release is read as released",
@@ -69,10 +81,28 @@ MUTATIONS = [
      "",
      FORGES),
 
+    ("GitHub's delete is not conditional on the object it read",
+     GITHUB,
+     '"{repositoryId: $repo, refUpdates: [{name: $name, beforeOid: $before, "',
+     '"{repositoryId: $repo, refUpdates: [{name: $name, force: true, "',
+     FORGES),
+
+    ("GitHub reads a refused delete as released",
+     GITHUB,
+     """        if p.returncode == 0 and '"errors"' not in (p.stdout or ""):\n""",
+     "        if True:\n",
+     FORGES),
+
     ("GitHub reads a claim already gone as a failed release",
      GITHUB,
-     '"Reference does not exist" in f"{p.stderr',
-     '"never answered" in f"{p.stderr',
+     "        if after is None:\n            return True\n        if after[1] != read_at:\n",
+     "        if after[1] != read_at:\n",
+     FORGES),
+
+    ("GitHub reads a claim retaken meanwhile as GitHub refusing",
+     GITHUB,
+     "        if after[1] != read_at:\n            return False\n",
+     "",
      FORGES),
 
     ("GitHub lists no claim",
@@ -108,10 +138,9 @@ MUTATIONS = [
      ""),
 
     ("a park a person answers releases its card",
-     WF,
-     "_PARKS_KEEP_THE_CLAIM = frozenset({JobState.ON_HOLD, JobState.NEEDS_REFINEMENT,\n"
-     "                                   JobState.BLOCKED, JobState.PAUSED,\n",
-     "_PARKS_KEEP_THE_CLAIM = frozenset({JobState.PAUSED,\n"),
+     STATE,
+     "KEEPS_ITS_CLAIM = frozenset({JobState.ON_HOLD, JobState.NEEDS_REFINEMENT, JobState.BLOCKED,\n",
+     "KEEPS_ITS_CLAIM = frozenset({\n"),
 
     ("a failed job releases nothing",
      WF,
@@ -147,8 +176,18 @@ MUTATIONS = [
     # ── 5. a stop and a close ───────────────────────────────────────────────────────────────────
     ("a stop no longer releases the claim",
      CATALOG,
-     "        claim[\"said\"] = await _the_claim_after(client, found, issue)\n",
+     "        claim[\"said\"] = await _the_claim_after(client, found, issue, run=tv.chain_of(described))\n",
      ""),
+
+    ("a stop names no run, and frees whatever run of its deployment holds the card",
+     CATALOG,
+     "_the_claim_after(client, found, issue, run=tv.chain_of(described))",
+     '_the_claim_after(client, found, issue, run="")'),
+
+    ("a stop names the job's latest run, not the one its claim names",
+     VIEW,
+     '    return str(getattr(info, "first_run_id", "") or getattr(described, "run_id", "") or "")\n',
+     '    return str(getattr(described, "run_id", "") or "")\n'),
 
     ("a stop that could not release says nothing of the claim",
      CATALOG,
@@ -159,14 +198,24 @@ MUTATIONS = [
     ("a stop asks the worker on a board nobody shares",
      CATALOG,
      "    if not shared_board(found):\n        return \"\"\n    try:\n"
-     "        held = await tv.release_claim_on_worker(client, found.name, issue)\n",
+     "        held = await tv.release_claim_on_worker(client, found.name, issue, run=run)\n",
      "    try:\n"
-     "        held = await tv.release_claim_on_worker(client, found.name, issue)\n"),
+     "        held = await tv.release_claim_on_worker(client, found.name, issue, run=run)\n"),
 
     ("a closed card keeps its claim",
      CATALOG,
      "    claim = await _the_closed_cards_claim(proj, issue)\n",
      '    claim = ""\n'),
+
+    ("a closed card names no run",
+     CATALOG,
+     "    return await _the_claim_after(client, proj, issue, run=holder.run)\n",
+     '    return await _the_claim_after(client, proj, issue, run="")\n'),
+
+    ("a closed card with no claim asks the worker anyway",
+     CATALOG,
+     '    if holder is None:\n        return ""\n    client, unreachable = await _connected()\n',
+     "    client, unreachable = await _connected()\n"),
 
     # ── 6. at boot ─────────────────────────────────────────────────────────────────────────────
     ("the worker never reconciles its claims at boot",
@@ -176,18 +225,44 @@ MUTATIONS = [
 
     ("a claim whose job is running is released at boot",
      CLAIMS,
-     "if await job_running(client, project.name, card) is False]",
-     "if True]"),
+     "            if await claim_kept(client, project, card, holder) is False]",
+     "            if True]"),
 
     ("a claim whose job could not be read is released at boot",
      CLAIMS,
-     "if await job_running(client, project.name, card) is False]",
-     "if await job_running(client, project.name, card) is not True]"),
+     "            if await claim_kept(client, project, card, holder) is False]",
+     "            if await claim_kept(client, project, card, holder) is not True]"),
 
     ("a job the engine does not know is read as unknown, and its claim kept for ever",
      CLAIMS,
-     "        if exc.status == RPCStatusCode.NOT_FOUND:\n            return False\n",
-     "        if exc.status == RPCStatusCode.NOT_FOUND:\n            return None\n"),
+     "        if exc.status != RPCStatusCode.NOT_FOUND:\n",
+     "        if True:\n"),
+
+    ("a running card keeps a claim naming any run",
+     CLAIMS,
+     "        return tv.chain_of(described) == holder.run\n",
+     "        return True\n"),
+
+    ("a card parked on a person loses its claim at the next boot",
+     CLAIMS,
+     "    return ended in {state.value for state in KEEPS_ITS_CLAIM}\n",
+     "    return False\n"),
+
+    ("the boot reads the park from the engine, which forgets it",
+     CLAIMS,
+     "        ended = await asyncio.to_thread(last_ending, project, card)\n",
+     '        ended = ""\n'),
+
+    ("the journal's ending is not read back",
+     QUERY,
+     '            said = str(event.get("message") or "").strip()\n',
+     "            pass\n"),
+
+    ("the boot releases any run of its deployment, not the one it listed",
+     CLAIMS,
+     "                said = await asyncio.to_thread(release, project, card, holder, forge=forge)\n",
+     "                said = await asyncio.to_thread(release, project, card, Holder(deployment=me),\n"
+     "                                               forge=forge)\n"),
 
     ("the boot says no line for a release",
      CLAIMS,

@@ -2182,10 +2182,11 @@ def _shared_board(p: Probes) -> Finding:
 
 
 def _held_claims(p: Probes) -> Finding:
-    """The claims this deployment's worker holds with no job running (#750) — FAILED, naming
-    each card, because no other deployment sharing the board can pick such a card up, and nothing
-    but the worker's next boot or a person releases it. A stuck claim is visible here before
-    anybody asks why a card is never picked up. Not asked for a board nobody shares."""
+    """The claims this deployment's worker holds for a job that is gone (#750) — no job of their
+    run running, and the card not parked on a person (`claims.claim_kept`) — FAILED, naming each
+    card, because no other deployment sharing the board can pick such a card up, and nothing but
+    the worker's next boot or a person releases it. A stuck claim is visible here before anybody
+    asks why a card is never picked up. Not asked for a board nobody shares."""
     on = (p.shared_board() if p.shared_board else (False, "", ""))[0]
     if not on:
         return Finding("claims", True, "shared_board is off — this deployment holds no claim")
@@ -2197,12 +2198,14 @@ def _held_claims(p: Probes) -> Finding:
                        "again once they answer")
     if not held:
         return Finding("claims", True,
-                       "every claim this deployment holds has its job running")
+                       "every claim this deployment holds has its job running, or parked on a "
+                       "person")
     cards = ", ".join(f"#{c.lstrip('#')}" for c in held)
     return Finding(
         "claims", False,
-        f"this deployment holds the claims of {cards} with no job running — no other deployment "
-        f"sharing the board can pick those cards up",
+        f"this deployment holds the claims of {cards} for a job that is gone (none running, and "
+        f"not parked on a person) — no other deployment sharing the board can pick those cards "
+        f"up",
         "restart the worker, which releases them at boot, or release each with "
         "`beeverforge act claim_release -p <project> -P card=<card>`")
 

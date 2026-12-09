@@ -1660,11 +1660,12 @@ async def _claim_release(*, project: str, card: str, by: Actor) -> Outcome:
                 project=found.name, card=card, previous=str(said.holder), by=str(by))
 
 
-async def _the_claim_after(client, found, issue: str) -> str:
+async def _the_claim_after(client, found, issue: str, *, run: str) -> str:
     """Release `issue`'s claim THROUGH THE WORKER, after its job is gone (#750) — a stop, which
-    terminates a workflow that then runs no code, or a card closed. `""` when there is nothing to
-    say: the board is not shared, or the claim was released or absent. Else ONE SENTENCE saying the
-    claim stays and how to free it. Never a refusal: the stop or the close already happened."""
+    terminates a workflow that then runs no code, or a card closed — if it names `run`, the job
+    that is gone: a claim a live job took is never freed. `""` when there is nothing to say: the
+    board is not shared, or the claim was released or absent. Else ONE SENTENCE saying the claim
+    stays and how to free it. Never a refusal: the stop or the close already happened."""
     from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal import view as tv
     from beeverforge.util.causes import first_message
@@ -1672,15 +1673,15 @@ async def _the_claim_after(client, found, issue: str) -> str:
     if not shared_board(found):
         return ""
     try:
-        held = await tv.release_claim_on_worker(client, found.name, issue)
+        held = await tv.release_claim_on_worker(client, found.name, issue, run=run)
     except Exception as exc:  # noqa: BLE001 — said in the answer, never a refusal of what happened
         log.warning("the claim of %s#%s was not released after its job ended (%s)", found.name,
                     issue, first_message(exc, limit=160))
         return (f"Its card's claim could not be released here ({first_message(exc, limit=120)}): "
                 f"the worker releases it when it next starts, and `claim_release` frees it now.")
     if held:
-        return (f"Its card's claim is {held}'s, not this deployment's, so it was left as it is; "
-                f"`claim_release` frees it if that deployment is gone.")
+        return (f"Its card's claim is {held}'s, not this job's, so it was left as it is; "
+                f"`claim_release` frees it if that job is gone.")
     return ""
 
 
@@ -1773,7 +1774,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             tv.forget_jobs()
         # A TERMINATED WORKFLOW RUNS NO CODE, so it cannot release its own claim (#750): its
         # worker does, now, or the card stays held against every other deployment
-        claim["said"] = await _the_claim_after(client, found, issue)
+        claim["said"] = await _the_claim_after(client, found, issue, run=tv.chain_of(described))
         return None
 
     # A CARD THE DOOR WOULD NOT MOVE STILL HAS ITS JOB ENDED (#766, `_the_door_does_not_take`):
@@ -6711,16 +6712,29 @@ async def _card_close(*, project: str, issue: str, by: Actor, reason: str = "") 
 
 
 async def _the_closed_cards_claim(proj, issue: str) -> str:
-    """`_the_claim_after` for a closed card: the engine asked only for a shared board."""
-    from beeverforge.runtime.claims import shared_board
+    """`_the_claim_after` for a closed card, naming the run its claim holds: the close refuses a
+    card a job is on, so that run is not running. The forge and the engine asked only for a shared
+    board, and the worker only for a card that has a claim."""
+    import asyncio
 
-    if not shared_board(proj):
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.runtime import claims
+    from beeverforge.util.causes import first_message
+
+    if not claims.shared_board(proj):
+        return ""
+    try:
+        holder = await asyncio.to_thread(claims.holder_of, proj, issue, forge=build_forge(proj))
+    except Exception as exc:  # noqa: BLE001 — said in the answer, never a refusal of the close
+        return (f"Its claim could not be read here ({first_message(exc, limit=120)}): "
+                f"`claim_release` frees it once the forge answers.")
+    if holder is None:
         return ""
     client, unreachable = await _connected()
     if unreachable:
-        return ("Its claim could not be released here, the engine did not answer: the worker "
-                "releases it when it next starts, and `claim_release` frees it now.")
-    return await _the_claim_after(client, proj, issue)
+        return ("Its claim could not be released here, the engine did not answer: "
+                "`claim_release` frees it now.")
+    return await _the_claim_after(client, proj, issue, run=holder.run)
 
 
 async def _card_remove(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
