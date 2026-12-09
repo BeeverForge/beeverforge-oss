@@ -47,13 +47,13 @@ MUTATIONS = [
     ("an engine that cannot be asked is read as nothing running", APP,
      "        logging.getLogger(\"beeverforge.panel\").info("
      "\"attention: engine unreadable: %r\", exc)\n"
-     "        return None\n",
-     "        return set()\n",
+     "        return None, True\n",
+     "        return set(), True\n",
      TEST + "::test_running_workflows_is_none_when_the_engine_cannot_be_asked"),
 
     ("the status == running filter is dropped", APP,
-     "            for r in rows if r.get(\"status\") == \"running\"}\n",
-     "            for r in rows}\n",
+     "    return [r for r in rows if r.get(\"status\") == \"running\"], complete\n",
+     "    return list(rows), complete\n",
      TEST + "::test_running_workflows_keeps_only_the_running_status"),
 
     ("running=None becomes an empty set", ATTENTION,
@@ -70,8 +70,8 @@ MUTATIONS = [
      TEST + "::test_failed_or_unreadable_read_keeps_entry_with_reason"),
 
     ("a full page of running workflows is read as complete", APP,
-     "    if len(rows) >= _RUNNING_PAGE:\n",
-     "    if False:\n",
+     "    complete = len(rows) < _RUNNING_PAGE\n",
+     "    complete = True\n",
      TEST + "::test_a_full_page_of_running_workflows_is_unknown_not_absent"),
 
     ("the tracker is asked about every ref, not only the candidates", ATTENTION,
