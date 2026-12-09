@@ -44,6 +44,7 @@ from beeverforge.runtime.temporal.activities import (
     check_deploy_status,
     check_pr_merged,
     check_pr_status,
+    claim_card,
     close_pr,
     conversation_fast,
     conversation_overheard,
@@ -107,6 +108,7 @@ from beeverforge.runtime.temporal.activities import (
     techlead_watch,
     tell_the_requester,
     tell_the_requester_it_merged,
+    the_claim_id,
     tracker_budgets,
     update_pr_branch,
     verify_gate_seal,
@@ -128,6 +130,7 @@ from beeverforge.runtime.temporal.workflow import (
     BoxProveWorkflow,
     CardQuestionSweepWorkflow,
     CoordinatorWorkflow,
+    DeploymentProbeWorkflow,
     DeployWatchWorkflow,
     GateKeyProbeWorkflow,
     JobWorkflow,
@@ -185,6 +188,9 @@ WORKER_ACTIVITIES = [
     # unregistered activity fails at exactly that moment.
     merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
     coordinator_advise, notify_coordinator, notify_coordinator_say,
+    # #749 — a job's claim on its card, the first thing a job of a shared board does, and the id
+    # it claims as, for a doctor run in the panel
+    claim_card, the_claim_id,
     mark_needs_action, settle_ticket, record_outcome, diagnose_impediment, record_job_metrics,
     # #401 — the requester told the change is theirs to try, from the merge watch
     tell_the_requester,
@@ -489,7 +495,9 @@ async def main() -> None:
                    # one per conversation with the product role (#266 slice 3)
                    ConversationWorkflow,
                    # `beeverforge doctor`'s question: does this worker accept the key there?
-                   GateKeyProbeWorkflow],
+                   GateKeyProbeWorkflow,
+                   # `beeverforge doctor`'s other question: which id does this worker claim as?
+                   DeploymentProbeWorkflow],
         activities=WORKER_ACTIVITIES,
         # EVERY ACTIVITY WHOSE INPUT NAMES A PROJECT LOGS ABOUT IT (#681): with JSON log lines,
         # each record a job, a check or a sweep writes says the project and its product.

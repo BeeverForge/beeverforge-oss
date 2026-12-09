@@ -553,6 +553,54 @@ other card, and takes the next free slot of whichever deployment frees one first
 column by its own registry, so two deployments with different lists take the same queue in
 different orders.
 
+### Two deployments on one board: `shared_board`
+
+A second deployment, with its own Temporal namespace, can register the same project and board to
+add capacity. Each engine refuses a second job for a card only inside its own namespace, so the
+two could both start one card, and both push its branch. Turn `shared_board` on for the project
+in **each** deployment's registry entry (`shared_board: true`; off by default):
+
+- **What is claimed: the card, before its job does anything.** The job's first step, before it
+  narrates, reads the card's title or moves it out of the pickup column, creates the card's claim
+  in the card's own repository: `refs/beeverforge/claims/<card>`. The create refuses a claim that
+  already exists, so only one deployment wins it. On GitHub the ref points at an annotated tag
+  whose message names the deployment and the job's run, and every call is REST, so a claim spends
+  no GraphQL points. On Azure Repos it is one push whose ref update names `oldObjectId` as forty
+  zeroes. On the local forge it is a unique row in `board.db`.
+- **A job whose card another deployment claimed ends `claimed_elsewhere`.** It moves nothing and
+  comments nothing, frees its slot, and leaves one `BEEVERFORGE_CLAIMED_ELSEWHERE <card>
+  <deployment>` line in the worker's log and one line in the card's journal. A claim the
+  deployment itself holds (a resume, its own card started again) is its own, and the job goes on.
+  A claim that cannot be decided, a refusal other than "already exists", ends the job as failed
+  with the forge's words, and the card is not worked. A forge that does not answer (a 5xx on
+  GitHub; a 5xx or no answer at all on Azure Repos) is not a refusal: the claim is read back, and
+  asked again when none is there.
+- **A scan leaves a card another deployment claimed in the column**, before the lane and the floor
+  count it, so it takes no slot here. The scan reads one claim per card it would start; with
+  `shared_board` off it reads nothing.
+- **A deployment is named by `BEEVERFORGE_DEPLOYMENT` on its worker**, or, unset, by its engine
+  namespace and task queue (`<namespace>/beeverforge-jobs`). The worker that runs the claim names
+  it; the panel or the CLI that started the job does not. Set it in `.env.compose`, which both
+  halves read, on each deployment: two engines that both use a namespace called `default` would
+  otherwise hold each other's claims, so `doctor` refuses `shared_board` while the worker's id is
+  derived. Doctor judges the WORKER'S id wherever it runs: a doctor run in the panel asks the
+  live worker, through the engine, which id it claims as. A worker that does not answer within ten
+  seconds leaves the id unknown, and doctor refuses `shared_board` and says to run it on the
+  worker (`docker compose exec worker beeverforge doctor`). A project whose board is not shared
+  asks nothing. It prints the id on its `deployment` line and the setting on
+  each project's `shared_board` line.
+- **Only a durable job claims.** A card worked without the engine claims nothing, so on a project
+  with `shared_board` on the panel's non-durable start, `beeverforge run` and `beeverforge poll`
+  refuse, naming the setting: start the card durably instead.
+- **A forge that cannot create atomically cannot claim.** Its row reports `claims: unsupported`
+  (an add-on written before claims existed, for instance); `doctor` refuses `shared_board` on for
+  that project, and a scan starts none of its cards.
+
+**What is not claimed: the rounds.** The tech-lead's watch, the knowledge refresh, the card-question
+sweep and the product sweep are not cards; run them from one deployment by turning `rounds` off on
+the others (`project_set_rounds`, [the front-end API](reference/the-front-end-api.md)). **A claim is
+not released yet**: it stays after its job ends, so a card its holder ran stays that deployment's.
+
 **An OpenFactory 0.7 deployment upgraded in place, on the same Temporal server.** BeeverForge's
 task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.7's were
 `openfactory-jobs` and `openfactory-*`. Until 1.0:

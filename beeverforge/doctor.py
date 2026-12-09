@@ -591,6 +591,11 @@ class Probes:
     #: `on` or `off` — whether this deployment runs the project's scheduled rounds
     #: (`Project.rounds`). None = an older Probes; the line is not printed.
     rounds: Callable[[], str] | None = None
+    #: `(on, claims, forge)` — whether the project shares its board with another deployment
+    #: (`Project.shared_board`), and when it does, what its forge's row says of claims (`atomic` or
+    #: `unsupported`, `forge/base.claims_of`) and what the forge is called (#749). `(False, "", "")`
+    #: when off: nothing is built. None = an older Probes; the lines are not printed.
+    shared_board: Callable[[], tuple[bool, str, str]] | None = None
 
 
 #: The lines `diagnose` does not ask of a project whose product started before its code (#992):
@@ -712,6 +717,9 @@ def diagnose(probes: Probes) -> Report:
         *([_guarded("pickup_priority", lambda: _pickup_priority(probes))]
           if probes.pickup_priority else []),
         *([_guarded("rounds", lambda: _rounds(probes))] if probes.rounds else []),
+        *([_guarded("deployment", lambda: _deployment(probes)),
+           _guarded("shared_board", lambda: _shared_board(probes))]
+          if probes.shared_board else []),
         *_intake_findings(probes),
         *_board_stages(probes),
         *_pid_findings(probes),
@@ -2092,6 +2100,78 @@ def _rounds(p: Probes) -> Finding:
                    f"rounds are {state}" + (" — this deployment works cards only; the tech-lead "
                                             "watch, knowledge refresh, card-question and product "
                                             "sweeps do not run here" if state == "off" else ""))
+
+
+def _deployment(p: Probes) -> Finding:
+    """The id the WORKER claims cards as (#749) — always a pass, and always said: it is the holder
+    every claim this deployment takes names. Off the worker (the panel's doctor) it is the LIVE
+    WORKER'S answer, never this process's own environment, which the claim does not read; with no
+    answer the line says so. A project whose board is not shared does not ask: the id matters to
+    nothing there, and a worker that is down would make every doctor wait."""
+    from beeverforge.observability.logs import DEPLOYMENT_VARIABLE
+    from beeverforge.runtime.claims import _this_is_the_worker, the_workers_deployment
+
+    on = (p.shared_board() if p.shared_board else (False, "", ""))[0]
+    if not on and not _this_is_the_worker():
+        return Finding("deployment", True,
+                       "the id this deployment's worker claims cards as was not asked: this "
+                       "project does not share its board")
+    known = the_workers_deployment()
+    if known is None:
+        return Finding("deployment", True,
+                       "the id this deployment's worker claims cards as is not known here: this is "
+                       "not the worker, and no worker answered which id it claims as")
+    named, configured = known
+    source = (f"from {DEPLOYMENT_VARIABLE}" if configured
+              else "derived from its engine namespace and task queue")
+    return Finding("deployment", True, f"this deployment's worker is {named} ({source})")
+
+
+def _shared_board(p: Probes) -> Finding:
+    """Whether the project shares its board with another deployment, and whether its forge can
+    keep them off one card (#749). REFUSED, naming why, for a forge that reports claims:
+    unsupported — two deployments could both start one card there, which the setting exists to
+    prevent — and for a WORKER'S id that is derived, or not known here.
+
+    THE WORKER'S ID, NOT THIS PROCESS'S. The claim reads `BEEVERFORGE_DEPLOYMENT` on the worker;
+    the panel's doctor runs in the panel, whose environment may differ. So it judges the LIVE
+    worker's answer (`claims.the_workers_deployment`), and with none it cannot know the id and
+    FAILS CLOSED: two engines that both use the namespace `default` derive the same id and would
+    each read the other's claim as their own, and passing on the panel's own name would hide it."""
+    from beeverforge.observability.logs import DEPLOYMENT_VARIABLE
+    from beeverforge.runtime.claims import the_workers_deployment
+
+    on, claims, forge = p.shared_board() if p.shared_board else (False, "", "")
+    if not on:
+        return Finding("shared_board", True, "shared_board is off — no card is claimed before "
+                                             "its job works it")
+    if claims != "atomic":
+        return Finding(
+            "shared_board", False,
+            f"shared_board is on, but {forge} reports claims: unsupported — it has no create "
+            f"only one deployment can win, so two deployments could both start one card",
+            "turn shared_board off for this project, or work its board from one deployment only")
+    known = the_workers_deployment()
+    if known is None:
+        return Finding(
+            "shared_board", False,
+            "shared_board is on, but the id this deployment's worker claims cards as is not known "
+            "here — this is not the worker, and no worker answered which id it claims as",
+            f"set {DEPLOYMENT_VARIABLE} in the worker's environment (`.env.compose`, which both "
+            f"halves read), start the worker, and run doctor again — or run it on the worker "
+            f"(`docker compose exec worker beeverforge doctor`)")
+    named, configured = known
+    if not configured:
+        return Finding(
+            "shared_board", False,
+            f"shared_board is on, but the worker's id, {named}, is derived from its engine "
+            f"namespace — another engine with the same namespace name derives the same id and "
+            f"would work the cards this one holds",
+            f"set {DEPLOYMENT_VARIABLE} to a name of its own in the worker's environment on each "
+            f"deployment that shares this board, and restart the worker")
+    return Finding("shared_board", True,
+                   f"shared_board is on — each card is claimed in {forge} as {named} before its "
+                   f"job works it")
 
 
 def _board(p: Probes) -> Finding:
@@ -3688,7 +3768,21 @@ def probes_for(project) -> Probes:
         jira_scope_create=lambda: jira_scope_create_line(project),
         pickup_priority=lambda: list(getattr(project, "pickup_priority", None) or []),
         rounds=lambda: str(getattr(project, "rounds", "on") or "on"),
+        shared_board=lambda: _shared_board_probe(project),
     )
+
+
+def _shared_board_probe(project) -> tuple[bool, str, str]:
+    """`(on, claims, forge)` for the `shared_board` line (#749). Off builds nothing; on builds the
+    project's forge, which makes no call, and asks its row whether it can claim."""
+    from beeverforge.adapters.forge.base import claims_of, display_name
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.runtime.claims import shared_board
+
+    if not shared_board(project):
+        return False, "", ""
+    forge = build_forge(project)
+    return True, claims_of(forge), display_name(forge)
 
 
 def _the_forges_own_token(project, reference: str) -> bool:

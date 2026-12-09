@@ -39,6 +39,7 @@ projects:
     release_by_requester: false
     repo_path: /srv/products/tidewater
     rounds: 'on'
+    shared_board: false
     tracker:
       kind: github
       options: {}

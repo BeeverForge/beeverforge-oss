@@ -52,6 +52,8 @@ from beeverforge.runtime.temporal.io import (
     AskInput,
     BoxProveInput,
     CiRepairInput,
+    ClaimId,
+    ClaimInput,
     CoordinatorInput,
     CoordinatorItem,
     CoordinatorSayInput,
@@ -3499,6 +3501,53 @@ async def mark_needs_action(inp: HoldSyncInput) -> str:
 
 
 @activity.defn
+async def claim_card(inp: ClaimInput) -> str:
+    """Claim the job's card for THIS WORKER'S deployment, before the job moves or writes anything
+    (#749): `""` when the claim is this deployment's, else the holder that has it.
+
+    THE WORKER NAMES ITSELF, here and nowhere upstream: the process that started the job (the
+    panel, the CLI) may run with another environment, and a claim taken under a name the worker
+    does not answer to would hold the card against the worker itself, with no release to free it.
+    The scan's `_not_claimed_elsewhere` asks the same `deployment_id`, on the same worker.
+
+    HELD ELSEWHERE IS AN ANSWER, NOT AN ERROR: the job ends on it, and this is where it is said —
+    one `BEEVERFORGE_CLAIMED_ELSEWHERE <card> <holder>` line. A claim that could not be decided
+    (`ClaimFailed`: a refusal that is not "already exists", a forge with no atomic create) is not
+    retried and never a win; the job ends on its sentence. Any other error (`ClaimUnanswered` — a
+    5xx, the forge not answering — a spent rate limit, a timeout) is retried by the engine: the
+    claim is idempotent, since a create that went through before an attempt died is this
+    deployment's own claim the next time."""
+    from beeverforge.adapters.forge.base import ClaimFailed, HeldBy, Holder
+    from beeverforge.runtime import claims
+
+    me = Holder(deployment=claims.deployment_id(), run=inp.run)
+    project = ProjectRegistry().get(inp.project)
+    forge = _forge_for(project)
+    try:
+        said = await asyncio.to_thread(claims.claim, project, inp.issue, me, forge=forge)
+    except ClaimFailed as exc:
+        activity.logger.warning("BEEVERFORGE_CLAIM_FAILED %s#%s %s", inp.project, inp.issue, exc)
+        raise ApplicationError(str(exc), type="ClaimFailed", non_retryable=True) from exc
+    if isinstance(said, HeldBy):
+        activity.logger.warning("BEEVERFORGE_CLAIMED_ELSEWHERE %s#%s %s — this job ends without "
+                                "moving or writing anything", inp.project, inp.issue,
+                                said.holder.deployment)
+        return str(said.holder)
+    return ""
+
+
+@activity.defn
+async def the_claim_id() -> ClaimId:
+    """The id THIS worker claims cards as, and whether it is configured (#749) — read here, in the
+    worker's own environment, the one `claim_card` reads, for a `doctor` run in the panel: the
+    panel's environment may name another, and a record on disk may be one the worker could not
+    overwrite."""
+    from beeverforge.runtime import claims
+
+    return ClaimId(deployment=claims.deployment_id(), configured=claims.deployment_id_configured())
+
+
+@activity.defn
 async def record_outcome(inp: HoldSyncInput) -> str:
     """Write a job's TERMINAL state into its journal — the record that outlives the engine.
 
@@ -4309,6 +4358,9 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
+    # A CARD ANOTHER DEPLOYMENT CLAIMED IS NOT WAITING (#749): left out here, before the lane and
+    # the floor count it, so it takes no slot this deployment could give a card nobody works
+    admitted = await _not_claimed_elsewhere(project, admitted)
     admitted = await _not_while_a_prerequisite_is_open(inp.project, open_refs, admitted, read)
     # THE ORDER, THEN THE PROJECT'S LANE, THEN THE FLOOR (#473). Each cut keeps the FIRST cards of
     # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.
@@ -4316,6 +4368,47 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
     admitted = await _within_the_projects_lane(inp.project, admitted)
     return await _no_more_than_the_floor_has_free(admitted)
+
+
+async def _not_claimed_elsewhere(project, admitted: list[str]) -> list[str]:
+    """`admitted`, without the cards another deployment holds the claim of (#749).
+
+    ONLY FOR A PROJECT THAT SHARES ITS BOARD (`Project.shared_board`). Off, it returns before
+    building anything, so the pickup makes no call it did not make before.
+
+    READ THROUGH THE FORGE'S PORT, one read per admitted card. A card this deployment holds stays
+    (its job resumes or starts again on its own claim); a card nobody holds stays, and its job
+    claims it first. A claim that could not be read keeps the card too: the job's own claim is
+    what decides, and it refuses rather than guesses. A forge with no atomic create starts
+    NOTHING of the project, said each tick: it cannot keep two deployments off one card."""
+    from beeverforge.adapters.forge.base import claims_of, display_name
+    from beeverforge.runtime import claims
+
+    if not admitted or not claims.shared_board(project):
+        return admitted
+    forge = _forge_for(project)
+    if claims_of(forge) != "atomic":
+        activity.logger.warning(
+            "BEEVERFORGE_SHARED_BOARD_REFUSED %s shares its board, but %s reports claims: "
+            "unsupported — no card is started here; turn shared_board off for this project or "
+            "work its board from one deployment", project.name, display_name(forge))
+        return []
+    me = claims.deployment_id()
+    kept: list[str] = []
+    for ref in admitted:
+        try:
+            holder = await asyncio.to_thread(claims.holder_of, project, ref, forge=forge)
+        except Exception as exc:  # noqa: BLE001 — the job's own claim decides an unread one
+            activity.logger.info("the claim of %s#%s could not be read (%s) — its job claims it "
+                                 "before working it", project.name, ref, str(exc)[:160])
+            kept.append(ref)
+            continue
+        if holder is not None and holder.deployment != me:
+            activity.logger.info("BEEVERFORGE_PICKUP_CLAIMED_ELSEWHERE %s#%s is claimed by %s — "
+                                 "not started here", project.name, ref, holder)
+            continue
+        kept.append(ref)
+    return kept
 
 
 async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[str],
@@ -4634,6 +4727,10 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
     if why := durable_refusal(inp.sandbox):
         activity.logger.warning("no job was started for %s — %s", inp.project, why)
         raise ApplicationError(why, non_retryable=True)
+    # WHETHER EACH JOB CLAIMS ITS CARD (#749) — the flag only; its worker names the deployment
+    from beeverforge.runtime.claims import shared_board
+
+    claims_first = shared_board(project)
     started: list[str] = []
     for issue in inp.issues:
         try:
@@ -4641,7 +4738,7 @@ async def start_jobs(inp: StartJobsInput) -> list[str]:
                 "JobWorkflow",
                 JobParams(project=inp.project, issue=issue, sandbox=inp.sandbox, image=image,
                           language=str(getattr(project, "language", "") or ""), box=traits,
-                          adjust_passes=project.adjust_passes),
+                          adjust_passes=project.adjust_passes, shared_board=claims_first),
                 id=f"beeverforge-{inp.project}-{issue}",
                 task_queue=TASK_QUEUE,
                 # THE ONLY WORKFLOW WITHOUT A CEILING, and the only one that holds a floor. The

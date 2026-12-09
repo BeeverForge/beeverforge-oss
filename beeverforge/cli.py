@@ -3812,6 +3812,7 @@ def run(
     # routing that put it there.
     from beeverforge.runtime.card_repo import _runner_view
 
+    _not_on_a_shared_board(project)
     view, _ = _runner_view(project, issue)
     box = _box_kind(sandbox)
     resolved = resolve_box_image(view, explicit=image, sandbox=box)
@@ -3848,6 +3849,7 @@ def poll(
     if not project.enabled:
         typer.echo(f"{name}: framework OFF — nothing picked up")
         return
+    _not_on_a_shared_board(project)
     from beeverforge.adapters.board import build_board
 
     # ASK THE FACTORY WHETHER THERE IS A BOARD; do not infer it from GitHub's option names. This
@@ -3951,6 +3953,17 @@ def _get_project(name: str):
                    f"`beeverforge project add {name} <path-or-clone-url> --repo <org>/<repo>` "
                    f"first. Registered here: {_registered_here(reg, refusing=name)}.")
         raise typer.Exit(2) from None
+
+
+def _not_on_a_shared_board(project) -> None:
+    """Return, or say why a card of `project` is not worked here and exit 1 (#749): a project that
+    shares its board has each card claimed by its durable job first, and `run` and `poll` work a
+    card in this process, claiming nothing."""
+    from beeverforge.runtime.claims import refused_without_the_engine
+
+    if why := refused_without_the_engine(project):
+        typer.echo(f"✗ {why}")
+        raise typer.Exit(1)
 
 
 def _with_its_code(project, waiting: str):

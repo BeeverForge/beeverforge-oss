@@ -66,6 +66,13 @@ class JobState(StrEnum):
     #: remember the exclusion. Never move it between `MERGED` and `DONE`.
     SPLIT = "split"
 
+    #: ANOTHER DEPLOYMENT HOLDS THE CARD'S CLAIM (#749): the project shares its board with another
+    #: deployment (`Project.shared_board`), and the job's first step found the card claimed by it.
+    #: The job moved nothing and wrote nothing, and ended at once, freeing its slot. Not `SKIPPED`
+    #: (nobody decided anything here) and not past the merge: declared after `SPLIT`, for the
+    #: reason that one is.
+    CLAIMED_ELSEWHERE = "claimed_elsewhere"
+
 
 #: THE STATES PAST THE MERGE, read off the machine's own order: every state from `MERGED` to
 #: `DONE`, as ADR-0001 D-12 lays them out. A job that ENDED in one of them landed its change. It

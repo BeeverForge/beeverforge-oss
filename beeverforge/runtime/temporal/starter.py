@@ -20,6 +20,7 @@ from beeverforge import former_names
 from beeverforge.factory import resolve_box_image
 from beeverforge.namespace import operator_path
 from beeverforge.registry import ProjectRegistry
+from beeverforge.runtime.claims import shared_board
 from beeverforge.runtime.temporal import TASK_QUEUE
 from beeverforge.runtime.temporal.connection import (
     EngineNotDeclared,
@@ -65,6 +66,7 @@ async def main() -> None:
             # framework image for a project that declares its own (ADR-0037 D4).
             image=resolve_box_image(ProjectRegistry().get(args.project), sandbox=args.sandbox),
             adjust_passes=ProjectRegistry().get(args.project).adjust_passes,  # #448
+            shared_board=shared_board(ProjectRegistry().get(args.project)),  # #749
         ),
         id=wf_id,
         task_queue=TASK_QUEUE,
