@@ -62,3 +62,33 @@ def test_a_title_without_a_requirement_prefix_is_left_as_it_is(world):
     assert world.tracker.titles == []
     [(_, note)] = world.tracker.comments
     assert "REQ-0004" not in note
+
+
+def test_a_card_already_on_the_new_number_is_not_renamed_and_the_note_says_nothing_of_it(world):
+    _card(world, 701, f"REQ-0006: {REASSIGN}")
+    mod, _ = world(ANSWER)
+
+    mod.align_card(701, requirement=6, actor=ADMIN)
+
+    assert world.tracker.titles == []
+    [(_, note)] = world.tracker.comments
+    assert "REQ-0006" not in note and "title" not in note, note
+
+
+def test_a_title_the_tracker_refuses_to_change_is_not_said_to_have_changed(world):
+    _card(world, 701, f"REQ-0004: {REASSIGN}")
+    mod, _ = world(ANSWER, breaks="rename")
+
+    assert mod.align_card(701, requirement=6, actor=ADMIN).ok
+
+    assert world.tracker.titles == []
+    [(_, note)] = world.tracker.comments
+    assert "REQ-0004" not in note and "REQ-0006" not in note, note
+
+
+def test_the_note_says_the_change_in_the_persons_language():
+    from beeverforge.product.voice import align_note
+
+    note = align_note(requirement=6, language="pt-BR", retitled=("REQ-0004", "REQ-0006"))
+
+    assert "Troquei no título REQ-0004 por REQ-0006" in note, note

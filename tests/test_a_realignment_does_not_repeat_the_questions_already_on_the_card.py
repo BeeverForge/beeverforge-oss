@@ -78,3 +78,30 @@ def test_a_card_with_no_earlier_questions_lists_them_all(world):
     note = _realign(world, 701, ["Quem assina o aviso?"])
 
     assert "- Quem assina o aviso?" in note and "still open" not in note
+
+
+def test_a_thread_that_cannot_be_read_still_gets_its_note_with_every_question(world):
+    _card(world)
+
+    def unreadable(ref, *, limit=0):
+        raise RuntimeError("the forge would not list the comments")
+
+    class _Broken(_Thread):
+        __call__ = unreadable
+
+    world.tracker.comments = _Broken()
+    mod, _ = world(json.dumps({"criteria": ["o aviso diz o que fazer"], "out_of_scope": [],
+                               "questions": ["Quem assina o aviso?"]}))
+
+    assert mod.align_card(701, requirement=6, actor=ADMIN).ok
+
+    assert "- Quem assina o aviso?" in world.tracker.comments[-1][1]
+
+
+def test_a_question_only_quoted_in_an_earlier_comment_is_still_asked(world):
+    _card(world)
+    world.tracker.comments = _Thread([("#701", "> Qual o prazo?\n\nO prazo é de cinco dias.")])
+
+    note = _realign(world, 701, ["Qual o prazo?"])
+
+    assert "- Qual o prazo?" in note and "still open" not in note

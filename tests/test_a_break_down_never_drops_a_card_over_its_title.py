@@ -291,7 +291,7 @@ def test_the_rewrites_of_a_title_are_bounded(tmp_path, monkeypatch):
     results, tracker, prompts = _break_down(tmp_path, monkeypatch, [still],
                                             *[still] * 10)
 
-    assert len(prompts) == cards.TITLE_REDRAFTS
+    assert len(prompts) == 3 == cards.TITLE_REDRAFTS
     assert not results[0].ok and tracker.created == []
 
 
@@ -320,3 +320,12 @@ def test_a_breakdown_of_new_and_existing_cards_with_none_failed_says_both():
     said = _breakdown_reply(rows, 7, "", "en")
 
     assert "#90" in said and "#81" in said and "already" in said.lower(), said
+
+
+def test_a_problem_other_than_the_length_keeps_its_one_rewrite(tmp_path, monkeypatch):
+    bare = {**FRONT, "title": SHORT, "acceptance_criteria": []}
+
+    results, tracker, prompts = _break_down(tmp_path, monkeypatch, [bare], *[bare] * 10)
+
+    assert len(prompts) == cards.ATTEMPTS - 1
+    assert not results[0].ok and tracker.created == []
