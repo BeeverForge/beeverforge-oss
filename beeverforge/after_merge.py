@@ -119,7 +119,8 @@ def delivered_when_deployed(cfg) -> str:
     In review, what the factory is watching, and what makes it Done."""
     return (
         f"Merged, but not {_where(cfg.env)} yet: the project's pipeline is putting the change "
-        f"{_where(cfg.env)}, and the factory is watching it for up to {cfg.timeout_minutes} minutes. "
+        f"{_where(cfg.env)}, and the factory is watching it for up to {cfg.timeout_minutes} "
+        f"minutes. "
         f"When it finishes green this card moves to Done and whoever asked for it is told; "
         f"nobody needs to do anything until then.{_pipeline_watched(cfg)}")
 
