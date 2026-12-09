@@ -1212,7 +1212,8 @@ def closed_work_item(text: str) -> str | None:
 # A ROW CAPABILITY, NOT A PORT METHOD, for `RepositoryCreatingForge`'s reason: a forge with no
 # atomic create has nothing honest to answer, and a row that claimed it could would let two
 # deployments both win. Such a row reports `claims: unsupported` (`claims_of`), and `doctor` refuses
-# `shared_board` on a project that uses it. Releasing a claim is not here yet.
+# `shared_board` on a project that uses it. A claim is released by its holder (`release_card`,
+# #750) when its job ends, and by an operator whatever its holder.
 
 #: Where a card's claim lives in its repository: one ref per card, outside `refs/heads` and
 #: `refs/tags`, so it is no branch a job pushes and no tag a release or a tag-triggered pipeline
@@ -1285,6 +1286,10 @@ class Claimed(_Answer):
 
 class HeldBy(_Answer):
     """Another deployment holds the card's claim; this one must not work the card."""
+
+
+class Released(_Answer):
+    """The claim was released: `holder` is who held it until now (#750)."""
 
 
 class ClaimUnanswered(RuntimeError):
@@ -1371,3 +1376,86 @@ def claim_holder_of(forge: object, card: str, *, repo: str = "") -> Holder | Non
         raise ClaimFailed(f"{display_name(forge)} answered a claim's holder with "
                           f"{type(said).__name__}")
     return said
+
+
+# ---- a claim released, and the claims a repository holds (#750) --------------------------------
+#
+# A CLAIM MUST NEVER OUTLIVE ITS WORK SILENTLY: a card whose job ended and kept its claim is
+# unpickable for every other deployment sharing the board, and no clock decides ownership here, so
+# nothing would ever free it. The job releases its own claim at its one exit; its deployment
+# releases at boot the claims it holds with no job running; an operator releases any by hand.
+#
+# A ROW CAPABILITY beside `ClaimingForge`, asked the same way: a row that can claim and not release
+# says `unsupported` here too, by name.
+
+
+@runtime_checkable
+class ReleasingForge(Protocol):
+    """A forge that can release a card's claim, and list the claims a repository holds."""
+
+    def unclaim(self, card: str, holder: Holder, *, repo: str = "") -> bool:
+        """Remove the card's claim in `repo` IF IT STILL NAMES `holder` (deployment and run).
+        True when it was removed, or was already gone; False when it names another holder —
+        never removed then. RAISES when the forge refused or did not answer."""
+        ...
+
+    def claims_held(self, *, repo: str = "") -> list[tuple[str, Holder]]:
+        """Every claim in `repo`: `(claim key, holder)`. RAISES when it could not be read — an
+        unread listing is not an empty one."""
+        ...
+
+
+def card_of_key(key: str) -> str:
+    """The card a claim key names — `claim_key`'s inverse: every `_XX…` run is the UTF-8 bytes of
+    one character, in hex. A key that is no claim key raises `ValueError`."""
+    out = bytearray()
+    i = 0
+    while i < len(key):
+        if key[i] == "_":
+            out.append(int(key[i + 1:i + 3], 16))
+            i += 3
+        else:
+            out += key[i].encode()
+            i += 1
+    return out.decode()
+
+
+def _releases(forge: object) -> bool:
+    able = all(callable(getattr(forge, name, None)) for name in ("unclaim", "claims_held"))
+    return able and claims_of(forge) == "atomic"
+
+
+def release_card(forge: object, card: str, me: Holder | None, *,
+                 repo: str = "") -> Released | HeldBy | None:
+    """Release `card`'s claim through `forge` — the ONE place generic code asks (#750).
+
+    `me` is who asks. ONLY ITS OWN, EXACTLY: the claim is released when it names `me`'s deployment
+    AND `me`'s run — so a job releases the claim it took, and a worker releasing a job that is gone
+    (a stop, its boot, a closed card) names the run it means. A release that names no run frees no
+    claim that names one: "any run of this deployment" would free the claim a live job of it took
+    a moment ago, and two deployments would then work the card. `me=None` is AN OPERATOR, whatever
+    the holder; only the audited `claim_release` passes it. Answers `Released(previous holder)`,
+    `HeldBy(the holder)` when the claim is not `me`'s (nothing is touched), or None when the card
+    has no claim. Raises `ClaimFailed` for a row that cannot release, and when the claim moved
+    between the read and the delete — the row's delete is conditional on the claim it read."""
+    if not _releases(forge):
+        raise ClaimFailed(f"{display_name(forge)} reports claims: unsupported — it cannot release "
+                          f"a claim, so release it on the forge by hand")
+    existing = claim_holder_of(forge, card, repo=repo)
+    if existing is None:
+        return None
+    if me is not None and (existing.deployment != me.deployment or existing.run != me.run):
+        return HeldBy(holder=existing)
+    if not forge.unclaim(card, existing, repo=repo):  # type: ignore[attr-defined]
+        raise ClaimFailed(f"the claim of {card} changed while it was released — it was "
+                          f"{existing} and is no longer; read it again before releasing it")
+    return Released(holder=existing)
+
+
+def claims_held(forge: object, *, repo: str = "") -> list[tuple[str, Holder]]:
+    """Every claim `forge` holds in `repo`: `(card, holder)`, the card read back from its key.
+    Raises for a row without claims, and when the listing could not be read."""
+    if not _releases(forge):
+        raise ClaimFailed(f"{display_name(forge)} reports claims: unsupported")
+    said = forge.claims_held(repo=repo)  # type: ignore[attr-defined]
+    return [(card_of_key(key), holder) for key, holder in said]

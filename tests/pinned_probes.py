@@ -197,6 +197,7 @@ GREEN_ANSWERS: dict[str, Any] = {
     "rounds": lambda: "on",
     # No shared board (#749): this deployment alone works it, said on its own green line.
     "shared_board": lambda: (False, "", ""),
+    "held_claims": lambda: [],
 }
 
 

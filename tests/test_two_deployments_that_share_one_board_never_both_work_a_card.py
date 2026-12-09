@@ -80,8 +80,18 @@ class SharedRepository:
     def gh(self, args: list[str], timeout: int = 120, *, stdin: str | None = None):
         self.calls.append(list(args))
         fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("repos/"))
+        if "graphql" in args:
+            # a claim released (#750): `updateRefs`, deleting the ref only while it is `before`
+            with self.lock:
+                if self.refs.get(fields["name"]) != fields["before"]:
+                    return _cp(json.dumps({"errors": [{"message": "cannot be updated"}]}), 1,
+                               "gh: Reference cannot be updated\n")
+                del self.refs[fields["name"]]
+            return _cp(json.dumps({"data": {"updateRefs": {"clientMutationId": None}}}))
         path = next(a for a in args if a.startswith("repos/"))
         with self.lock:
+            if path == "repos/acme/app":
+                return _cp("R_acme_app\n")
             if path.endswith("/commits/HEAD"):
                 return _cp("c0ffee\n")
             if path.endswith("/git/tags") and "--method" in args:
@@ -101,6 +111,12 @@ class SharedRepository:
                 return _cp(json.dumps({"object": {"sha": self.refs[ref], "type": "tag"}}))
             if "/git/tags/" in path:
                 return _cp(self.tags[path.rsplit("/", 1)[-1]])
+            # the claims listed (#750)
+            if "/git/matching-refs/" in path:
+                prefix = "refs/" + path.split("/git/matching-refs/", 1)[1]
+                return _cp(json.dumps([{"ref": r, "object": {"sha": s, "type": "tag"}}
+                                       for r, s in sorted(self.refs.items())
+                                       if r.startswith(prefix)]))
         pytest.fail(f"an unrouted gh call: gh {' '.join(args)}")
 
     def forge(self, project) -> GitHubForge:
@@ -147,6 +163,16 @@ async def claim_card(inp: ClaimInput) -> str:
     _seen("claim_card")
     os.environ["BEEVERFORGE_DEPLOYMENT"] = _worker_of(activity.info().workflow_id)
     return await act.claim_card(inp)
+
+
+@activity.defn(name="release_claim")
+async def release_claim(inp: ClaimInput) -> str:
+    """The REAL release at the job's exit (#750), run as the worker of the job that asked."""
+    import os
+
+    _seen("release_claim")
+    os.environ["BEEVERFORGE_DEPLOYMENT"] = _worker_of(activity.info().workflow_id)
+    return await act.release_claim(inp)
 
 
 @activity.defn(name="run_job")
@@ -202,8 +228,9 @@ async def stop_job(inp: RunJobInput) -> int:
     return 0
 
 
-ACTIVITIES = [claim_card, run_job, preflight_check, notify_coordinator_say, fetch_ticket_title,
-              settle_ticket, mark_needs_action, record_outcome, record_job_metrics, stop_job]
+ACTIVITIES = [claim_card, release_claim, run_job, preflight_check, notify_coordinator_say,
+              fetch_ticket_title, settle_ticket, mark_needs_action, record_outcome,
+              record_job_metrics, stop_job]
 
 
 @pytest.fixture
@@ -246,7 +273,10 @@ async def test_two_deployments_started_on_one_card_run_it_once(env, shared, capl
     said = [r.getMessage() for r in caplog.records
             if "BEEVERFORGE_CLAIMED_ELSEWHERE" in r.getMessage()]
     assert len(said) == 1 and said[0].startswith(f"BEEVERFORGE_CLAIMED_ELSEWHERE p#10 {winner}")
-    assert list(shared.refs) == ["refs/beeverforge/claims/10"]
+    # ONE CLAIM WAS MADE, the winner's, and its job released it at its end (#750)
+    made = [c for c in shared.calls if "--method" in c and c[-1].startswith("sha=tag")]
+    assert len(made) == 2, "both claimed; one create won"
+    assert CALLS[ran].count("release_claim") == 1 and shared.refs == {}
 
 
 async def test_a_job_whose_deployment_already_holds_the_claim_works_the_card(env, shared):
@@ -310,7 +340,7 @@ async def test_a_claim_github_did_not_answer_is_asked_again_and_the_card_worked(
     assert done.state == JobState.DONE
     assert CALLS["beeverforge-p-10"].count("claim_card") == 2
     assert CALLS["beeverforge-p-10"].count("run_job") == 1
-    assert list(shared.refs) == ["refs/beeverforge/claims/10"]
+    assert shared.refs == {}, "claimed on the second ask, and released at the job's end (#750)"
 
 
 async def test_the_deployment_is_decided_by_the_worker_not_by_whoever_started_the_job(
@@ -354,7 +384,8 @@ async def test_the_deployment_is_decided_by_the_worker_not_by_whoever_started_th
     assert done.state == JobState.DONE, done.note
     assert CALLS["beeverforge-p-10"][0] == "claim_card"
     assert CALLS["beeverforge-p-10"].count("run_job") == 1
-    assert len(shared.refs) == 1
+    assert CALLS["beeverforge-p-10"].count("release_claim") == 1
+    assert shared.refs == {}, "the worker's claim, released at the job's end (#750)"
 
 
 async def test_the_live_worker_answers_the_id_it_claims_as(env, monkeypatch):

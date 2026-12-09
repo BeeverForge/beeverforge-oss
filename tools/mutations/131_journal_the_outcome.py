@@ -11,9 +11,11 @@ MUTATIONS = [
 
     ("a cancelled job's outcome is dropped with the cancellation",
      "beeverforge/runtime/temporal/workflow.py",
-     '                                        "the workflow was cancelled or terminated", '
-     "shield=True)",
-     '                                        "the workflow was cancelled or terminated")'),
+     # RE-PINNED (#750): the cancel's reason is `contracts.state.A_CANCELLED_JOB` now, the one
+     # text the journal line is written with and read back by
+     "A_CANCELLED_JOB,\n"
+     "                                        shield=True)",
+     "A_CANCELLED_JOB)"),
 
     ("the normal ending records a guess instead of the result",
      "beeverforge/runtime/temporal/workflow.py",

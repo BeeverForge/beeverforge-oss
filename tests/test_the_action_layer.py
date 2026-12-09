@@ -204,6 +204,7 @@ OWNED = {
     "act_job": "resume/skip",                # the durable signal to a parked job
     "_already_ended": "dismiss",             # a held job closed by a person: the `dismissed` line (#653)
     "create_ticket": "card_create",          # opening a card on the client's board
+    "release_any": "claim_release",          # a card's claim released whatever its holder (#750)
     # queueing — the gesture that authorises spending. #414 moved the move itself (`set_column`)
     # into the card's door, whose guard fails on it anywhere outside; what this row owns is the
     # judgement of WHERE a person may move a card: the queue or the backlog, never the factory's

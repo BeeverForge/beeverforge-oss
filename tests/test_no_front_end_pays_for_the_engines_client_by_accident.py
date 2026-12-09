@@ -85,6 +85,14 @@ NAMED: dict[tuple[str, str, str], str] = {
     # `view.review_verdicts`, which asks every job inside one deadline. A different module of the
     # same engine directory, reached by the same function under the same guard — the reason below
     # did not change, only the third element of the key.
+    # ADDED 2026-12-09 (#750): whether a held claim is still its job's, asked at the worker's boot
+    # and by doctor — both already inside a `try` that holds a connected client.
+    ("beeverforge/runtime/claims.py", "claim_kept", "temporalio.service"):
+        "takes a CONNECTED engine client and describes one job; its callers (`orphans`, reached "
+        "from the worker's boot and doctor's `orphans_now`) hold the client and their own `try`",
+    ("beeverforge/runtime/claims.py", "claim_kept", "beeverforge.runtime.temporal.view"):
+        "takes a CONNECTED engine client and describes one job; there is no client to pass on an "
+        "install without the library",
     ("beeverforge/techlead/conversation.py", "_verdicts",
      "beeverforge.runtime.temporal.view"):
         "takes a CONNECTED engine client; its one caller (`gather_jobs._run`) wraps it in a `try` "

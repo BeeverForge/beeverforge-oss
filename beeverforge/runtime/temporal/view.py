@@ -443,6 +443,14 @@ def status_label(status: WorkflowExecutionStatus | None) -> str:
     return _STATUS.get(status, "unknown")
 
 
+def chain_of(described) -> str:
+    """The run a described job's CLAIM names (#750): the first run of its chain — the run that
+    claimed the card, which a run that continued as new keeps (`workflow._the_jobs_run`). Its own
+    run when the engine did not say the first."""
+    info = getattr(getattr(described, "raw_description", None), "workflow_execution_info", None)
+    return str(getattr(info, "first_run_id", "") or getattr(described, "run_id", "") or "")
+
+
 def temporal_url(wf_id: str, run_id: str, namespace: str) -> str:
     """The workflow's page on the engine's UI, or `""` where nobody said where that UI is (#183):
     a path appended to a guess is a link to somewhere the person is not."""
@@ -607,6 +615,30 @@ async def worker_claim_id(client: Client, *, within: float = 10.0) -> tuple[str,
         id=f"beeverforge-deployment-probe-{uuid.uuid4().hex[:12]}",
         task_queue=TASK_QUEUE, execution_timeout=timedelta(seconds=within))
     return str(getattr(said, "deployment", "") or ""), getattr(said, "configured", False) is True
+
+
+@_a_write
+async def release_claim_on_worker(client: Client, project: str, issue: str, *, run: str,
+                                  within: float = 10.0) -> str:
+    """Release `project`'s `issue` claim THROUGH THE WORKER (#750), if it names the worker's
+    deployment and `run`: `""` when it was released or there was none, else the holder that has
+    it, which the worker left as it is. For a job that runs no code of its own any more — a stop
+    terminates the workflow, and names the run it stopped — and a card a person closed. The worker
+    names itself (`ClaimReleaseWorkflow`), so this process's environment never decides whose claim
+    is released; `run` decides which of its jobs', so a claim a live job of it took is never
+    freed. Raises when no worker answered within `within` seconds."""
+    import uuid
+    from datetime import timedelta
+
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.runtime.temporal.io import ClaimInput
+    from beeverforge.runtime.temporal.workflow import ClaimReleaseWorkflow
+
+    said = await client.execute_workflow(
+        ClaimReleaseWorkflow.run, ClaimInput(project=project, issue=issue, run=run),
+        id=f"beeverforge-claim-release-{uuid.uuid4().hex[:12]}",
+        task_queue=TASK_QUEUE, execution_timeout=timedelta(seconds=within))
+    return str(said or "")
 
 
 async def _gate_refusal(client: Client, wf_id: str, run_id: str | None = None) -> str:

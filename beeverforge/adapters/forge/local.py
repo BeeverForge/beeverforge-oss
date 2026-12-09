@@ -220,6 +220,27 @@ class LocalForge:
                                (self.clone_url(repo), claim_key(card))).fetchone()
         return Holder(deployment=row["deployment"], run=row["run"]) if row else None
 
+    def unclaim(self, card: str, holder: Holder, *, repo: str = "") -> bool:
+        """A `DELETE` that NAMES THE HOLDER (#750), so a claim retaken between a read and this
+        delete is never removed. True when the row named `holder`, or no row is there."""
+        where, key = self.clone_url(repo), claim_key(card)
+        with connect(self._db) as conn:
+            gone = conn.execute(
+                "DELETE FROM claims WHERE repo = ? AND card = ? AND deployment = ? AND run = ?",
+                (where, key, holder.deployment, holder.run)).rowcount
+            if gone:
+                return True
+            left = conn.execute("SELECT 1 FROM claims WHERE repo = ? AND card = ?",
+                                (where, key)).fetchone()
+        return left is None
+
+    def claims_held(self, *, repo: str = "") -> list[tuple[str, Holder]]:
+        """Every claim in `repo`'s rows of `board.db`, `(claim key, holder)`."""
+        with connect(self._db) as conn:
+            rows = conn.execute("SELECT card, deployment, run FROM claims WHERE repo = ? "
+                                "ORDER BY card", (self.clone_url(repo),)).fetchall()
+        return [(r["card"], Holder(deployment=r["deployment"], run=r["run"])) for r in rows]
+
     # ---- pull requests, which live in board.db ---------------------------------------------
 
     def _row(self, pr: str) -> dict | None:

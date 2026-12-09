@@ -82,6 +82,23 @@ _ORDER = list(JobState)
 PAST_THE_MERGE = frozenset(
     s.value for s in _ORDER[_ORDER.index(JobState.MERGED):_ORDER.index(JobState.DONE) + 1])
 
+#: THE ENDINGS THAT KEEP THE CARD'S CLAIM (#750): a park a person is answering. Another deployment
+#: must never take a card somebody is on; a person who moves it back to the pickup column starts
+#: it again on this deployment, whose new job releases the old claim and claims it again. ONE SET,
+#: read by the job's exit (`JobWorkflow.run`, which keeps the claim) and by the worker's boot and
+#: doctor (`runtime/claims.claim_kept`, which read the same ending back from the card's journal):
+#: two lists would let the boot release a claim the exit kept. `CLAIMED_ELSEWHERE` is no park: the
+#: claim is another deployment's, never this job's to release.
+KEEPS_ITS_CLAIM = frozenset({JobState.ON_HOLD, JobState.NEEDS_REFINEMENT, JobState.BLOCKED,
+                             JobState.PAUSED, JobState.CLAIMED_ELSEWHERE})
+
+#: THE REASON A CANCELLED JOB'S ENDING CARRIES (`JobWorkflow.run`): it is journalled `on_hold`, so
+#: the panel holds it for a person to dismiss, and IT IS NO PARK — nobody is answering a job that
+#: was cancelled, and its exit released its claim. So a claim left behind by one (its release
+#: failed) is a job that is gone, which the worker's boot releases and doctor names
+#: (`runtime/claims.claim_kept`). One constant, so the line written and the line read agree.
+A_CANCELLED_JOB = "the workflow was cancelled or terminated"
+
 
 #: THE BOX'S PROGRESS MARKS (ADR-0055 D7, #414) — the states a job writes on its card ITSELF, from
 #: wherever it runs, because they say how far the job is and nothing follows them. While a job

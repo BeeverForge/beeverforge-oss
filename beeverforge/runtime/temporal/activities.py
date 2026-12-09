@@ -3517,7 +3517,7 @@ async def claim_card(inp: ClaimInput) -> str:
     5xx, the forge not answering — a spent rate limit, a timeout) is retried by the engine: the
     claim is idempotent, since a create that went through before an attempt died is this
     deployment's own claim the next time."""
-    from beeverforge.adapters.forge.base import ClaimFailed, HeldBy, Holder
+    from beeverforge.adapters.forge.base import Claimed, ClaimFailed, HeldBy, Holder
     from beeverforge.runtime import claims
 
     me = Holder(deployment=claims.deployment_id(), run=inp.run)
@@ -3525,6 +3525,8 @@ async def claim_card(inp: ClaimInput) -> str:
     forge = _forge_for(project)
     try:
         said = await asyncio.to_thread(claims.claim, project, inp.issue, me, forge=forge)
+        if inp.run and isinstance(said, Claimed) and said.holder.run != inp.run:
+            said = await _claimed_again(project, inp.issue, me, said, forge)
     except ClaimFailed as exc:
         activity.logger.warning("BEEVERFORGE_CLAIM_FAILED %s#%s %s", inp.project, inp.issue, exc)
         raise ApplicationError(str(exc), type="ClaimFailed", non_retryable=True) from exc
@@ -3534,6 +3536,63 @@ async def claim_card(inp: ClaimInput) -> str:
                                 said.holder.deployment)
         return str(said.holder)
     return ""
+
+
+async def _claimed_again(project, issue: str, me, said, forge):
+    """AN EARLIER JOB OF THIS DEPLOYMENT HOLDS THE CARD (#750): it ended parked and kept its claim,
+    and a person moved the card back to the pickup column, so the poller started it again with a
+    fresh run. Its workflow id is this job's, so no job of it runs here: the old claim is released,
+    naming its holder, and the card claimed again in this job's name — the claim names the job that
+    works it, and this job's exit releases it. A release that failed keeps the old claim, which is
+    still this deployment's: the job works the card, and says why its claim names another run."""
+    from beeverforge.runtime import claims
+
+    try:
+        await _release_as(project, issue, said.holder, forge,
+                          why="an earlier job of this deployment held it; this job claims it again")
+    except Exception as exc:  # noqa: BLE001 — the card is still this deployment's; said here
+        activity.logger.warning("the claim of %s#%s by an earlier job (%s) was not released (%s) — "
+                                "this job works the card under it", project.name, issue,
+                                said.holder, str(exc)[:200])
+        return said
+    return await asyncio.to_thread(claims.claim, project, issue, me, forge=forge)
+
+
+async def _release_as(project, issue: str, holder, forge, *, why: str) -> str:
+    """Release `issue`'s claim if it names `holder` (only its own); `""` when it was released or
+    there was none, else the holder that has it. One `BEEVERFORGE_CLAIM_RELEASED` line per
+    release, naming the holder it had."""
+    from beeverforge.adapters.forge.base import Released
+    from beeverforge.runtime import claims
+
+    said = await asyncio.to_thread(claims.release, project, issue, holder, forge=forge)
+    if isinstance(said, Released):
+        activity.logger.info("BEEVERFORGE_CLAIM_RELEASED %s#%s held by %s — %s", project.name,
+                             issue, said.holder, why)
+        return ""
+    return "" if said is None else str(said.holder)
+
+
+@activity.defn
+async def release_claim(inp: ClaimInput) -> str:
+    """Release the job's claim on its card, AS THIS WORKER'S DEPLOYMENT (#750): `""` when it was
+    released or there was none, else the holder that has it, which is left untouched.
+
+    ONLY ITS OWN: the claim is released when it names this deployment AND `inp.run` — so a job
+    ending releases the claim IT took, a stop the claim of the run it stopped, and never the one
+    another deployment, or a live job of this one, took meanwhile. An error raises, and the engine
+    asks again; the job's ending never waits on it (`JobWorkflow._release_claim`)."""
+    from beeverforge.adapters.forge.base import Holder
+    from beeverforge.runtime import claims
+
+    project = ProjectRegistry().get(inp.project)
+    me = Holder(deployment=claims.deployment_id(), run=inp.run)
+    left = await _release_as(project, inp.issue, me, _forge_for(project),
+                             why="its job ended")
+    if left:
+        activity.logger.info("the claim of %s#%s is %s's, not this job's — left as it is",
+                             inp.project, inp.issue, left)
+    return left
 
 
 @activity.defn
