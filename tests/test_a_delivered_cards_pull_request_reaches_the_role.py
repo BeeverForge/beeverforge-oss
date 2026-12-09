@@ -1,0 +1,69 @@
+"""A product admin asked the role for the link of a delivered card's pull request and was told the card
+had none: the engine's last row of a delivered job (`done`) carries no `pr_url`, while the job's own
+record kept it at `pr_open` and at the merge (PBI 76566, measured on a real deployment on
+2026-12-09). The card the role reads names the pull request its job opened."""
+from beeverforge.product import model as m
+
+PR = "https://forge.example/acme/web/pullrequest/2805"
+
+
+def _records(project, kind, **_):
+    assert (project, kind) == ("web", "job")
+    return [{"kind": "job", "issue": "58", "state": "pr_open", "pr_url": PR},
+            {"kind": "job", "issue": "58", "state": "merged", "pr_url": PR},
+            {"kind": "job", "issue": "58", "state": "done", "pr_url": ""},
+            {"kind": "job", "issue": "61", "state": "done", "pr_url": ""}]
+
+
+def _card(ref: str) -> dict:
+    return {"ref": ref, "title": "A card", "state": "closed", "column": "Done", "body": "x",
+            "comments": []}
+
+
+def _names():
+    return type("Names", (), {"requester": staticmethod(lambda who: who or "(nobody)")})()
+
+
+def test_a_delivered_job_names_the_pull_request_its_record_kept(monkeypatch):
+    from beeverforge.observability import query
+
+    monkeypatch.setattr(query, "records_of_kind", _records)
+    finished = [{"issue": "58", "status": "completed", "state": "done", "detail": {}},
+                {"issue": "61", "status": "completed", "state": "done", "detail": {}}]
+
+    m._pull_requests_of_finished("web", finished)
+
+    card = m._render_card("web", _card("58"), [finished[0]], [], _names())
+    assert f"- pull requests: {PR}" in card, card
+    other = m._render_card("web", _card("61"), [finished[1]], [], _names())
+    assert "- pull requests: (none linked)" in other, "a job that opened no pull request got one"
+
+
+def test_a_record_that_cannot_be_read_leaves_the_card_as_it_was(monkeypatch, caplog):
+    from beeverforge.observability import query
+
+    def unreadable(*_, **__):
+        raise query.StoreUnreadable("the store did not answer")
+
+    monkeypatch.setattr(query, "records_of_kind", unreadable)
+    finished = [{"issue": "58", "status": "completed", "state": "done", "detail": {}}]
+
+    with caplog.at_level("INFO", logger="beeverforge.product"):
+        m._pull_requests_of_finished("web", finished)
+
+    assert "pr_url" not in finished[0]
+    assert "BEEVERFORGE_PRODUCT_PULLS_UNREAD" in caplog.text
+
+
+def test_a_job_that_kept_its_pull_request_is_not_read_again(monkeypatch):
+    from beeverforge.observability import query
+
+    def never(*_, **__):
+        raise AssertionError("the record was read for a job that already names its pull request")
+
+    monkeypatch.setattr(query, "records_of_kind", never)
+    finished = [{"issue": "58", "status": "completed", "detail": {"pr_url": PR}}]
+
+    m._pull_requests_of_finished("web", finished)
+
+    assert f"- pull requests: {PR}" in m._render_card("web", _card("58"), finished, [], _names())
