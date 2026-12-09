@@ -1545,7 +1545,7 @@ def _pull_requests_of_finished(project: str, finished: list[dict]) -> None:
     for row in finished:
         urls = found.get(canonical_ref(row.get("issue")))
         if urls:
-            row["pr_url"] = urls[-1]
+            row["pr_urls"] = urls
 
 
 def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
@@ -1553,9 +1553,10 @@ def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
     pulls: list[str] = []
     for job in jobs:
         for source in (job.get("action") or {}, job.get("detail") or {}, job):
-            url = str(source.get("pr_url") or "")
-            if url and url not in pulls:
-                pulls.append(url)
+            for url in (*(source.get("pr_urls") or ()), source.get("pr_url")):
+                url = str(url or "")
+                if url and url not in pulls:
+                    pulls.append(url)
     lines = [f"# Card {member}#{card['ref']} — {card.get('title') or '(untitled)'}", "",
              f"- ref: {card['ref']}",
              f"- state: {card.get('state') or '?'}"

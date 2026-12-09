@@ -709,3 +709,29 @@ def test_the_module_hands_the_speaker_to_the_role(monkeypatch):
     module.answer("quando roda o fechamento?", speaker=ana)
 
     assert seen == [ana]
+
+
+def test_the_module_gives_an_admin_the_links_in_a_private_conversation_and_in_no_room(monkeypatch):
+    """Through `ProductModule.answer`: whether the conversation is private reaches the speaker's
+    block, so the sentence that allows a card's pull request link is in the prompt for an admin
+    alone with the role and never in a room (#999)."""
+    monkeypatch.setattr(ProductRole, "_meter", lambda *a, **k: None)
+    project = _project()
+    module = ProductModule(project, context=ProductContext(
+        link=ProductLink(active=True, docs_repo="a/b")))
+    role = ProductRole(_Harness(), language=LANG)
+    from beeverforge.adapters.sandbox.base import Workspace
+
+    box = SimpleNamespace(run=lambda **_k: (0, ""))
+    monkeypatch.setattr(module, "_workspace",
+                        lambda: (box, Workspace(path="/tmp", branch="m", base_branch="m")))
+    monkeypatch.setattr(module, "_role", lambda **_kw: role)
+    monkeypatch.setattr(module, "already_asked", lambda _q: "")
+    ana = speaker.person(project, ANA)
+
+    module.answer("quando roda o fechamento?", speaker=ana, private=True)
+    module.answer("quando roda o fechamento?", speaker=ana, private=False)
+    in_private, in_a_room = role.agent.prompts
+
+    assert "link to the card's pull request" in in_private
+    assert "link to the card's pull request" not in in_a_room

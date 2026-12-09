@@ -61,3 +61,9 @@ def test_only_the_projects_live_environment_is_called_live():
     for env in ("live", "production", "prod"):
         assert "the change is live" in after_merge.deployed(env)
         assert "merged but not live" in after_merge.not_deployed(env, "failure", 45)
+
+
+def test_a_deploy_to_the_live_environment_is_put_live_not_on_live():
+    for env, said in (("live", "putting the change live,"), ("staging", "putting the change on staging,")):
+        cfg = type("D", (), {"workflow": "w.yml", "env": env, "timeout_minutes": 5})()
+        assert said in after_merge.delivered_when_deployed(cfg)

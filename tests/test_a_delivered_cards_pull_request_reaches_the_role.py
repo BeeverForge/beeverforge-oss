@@ -56,7 +56,7 @@ def test_the_card_number_is_the_same_with_or_without_the_hash(monkeypatch):
 
     m._pull_requests_of_finished("web", finished)
 
-    assert finished[0].get("pr_url") == PR
+    assert finished[0].get("pr_urls") == [PR]
 
 
 def test_a_delivered_job_names_the_pull_request_its_record_kept(monkeypatch):
@@ -86,7 +86,7 @@ def test_a_record_that_cannot_be_read_leaves_the_card_as_it_was(monkeypatch, cap
     with caplog.at_level("INFO", logger="beeverforge.product"):
         m._pull_requests_of_finished("web", finished)
 
-    assert "pr_url" not in finished[0]
+    assert "pr_urls" not in finished[0]
     assert "BEEVERFORGE_PRODUCT_PULLS_UNREAD" in caplog.text
 
 
@@ -107,3 +107,20 @@ def test_a_job_that_kept_its_pull_request_is_not_read_again(monkeypatch):
     assert read == [], "the record was read for a job that already names its pull request"
 
     assert f"- pull requests: {PR}" in m._render_card("web", _card("58"), finished, [], _names())
+
+
+def test_a_card_with_several_pull_requests_names_every_one_in_order(monkeypatch):
+    from beeverforge.observability import query
+
+    second = "https://forge.example/acme/web/pullrequest/2811"
+    monkeypatch.setattr(query, "records_of_kind", lambda *a, **k: [
+        {"kind": "job", "ticket": "58", "state": "pr_open", "pr_url": PR},
+        {"kind": "job", "ticket": "58", "state": "merged", "pr_url": PR},
+        {"kind": "job", "ticket": "58", "state": "pr_open", "pr_url": second},
+        {"kind": "job", "ticket": "58", "state": "done", "pr_url": ""}])
+    finished = [{"issue": "58", "status": "completed", "state": "done", "detail": {}}]
+
+    m._pull_requests_of_finished("web", finished)
+
+    card = m._render_card("web", _card("58"), finished, [], _names())
+    assert f"- pull requests: {PR}, {second}\n" in card, card

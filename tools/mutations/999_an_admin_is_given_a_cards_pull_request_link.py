@@ -41,6 +41,12 @@ MUTATIONS = [
     ("the sentence no longer allows the failed pipeline run's link", SPEAKER,
      "when the facts hold it, the link to the pipeline \"\n          \"run that failed, as a plain link: ",
      "when the facts hold it, the \"\n          \"build that failed, as a plain link: "),
+    ("the module never tells the speaker the conversation is private, so no admin gets the link",
+     "beeverforge/product/module.py",
+     "            speaker = replace(speaker, private=bool(private))\n",
+     "            pass\n",
+     "tests/test_the_speaker_and_the_reply.py::"
+     "test_the_module_gives_an_admin_the_links_in_a_private_conversation_and_in_no_room"),
 
     # ── the delivered card's pull request (the record's rows) ───────────────────────────────────
     ("the model never asks for the pull requests of its finished jobs", "beeverforge/product/model.py",
@@ -52,7 +58,7 @@ MUTATIONS = [
      '        urls = found.get(str(row.get("issue") or ""))\n',
      "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
     ("a delivered job is not given the pull request its record kept", "beeverforge/product/model.py",
-     '            row["pr_url"] = urls[-1]\n',
+     '            row["pr_urls"] = urls\n',
      '            pass\n',
      "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
     ("the card does not read a pull request the job row itself carries", "beeverforge/product/model.py",
