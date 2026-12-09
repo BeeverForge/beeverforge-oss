@@ -5155,11 +5155,44 @@ def _undetermined(questions, language: str | None) -> str:
             if questions else "")
 
 
+#: A title that followed the requirement the card was realigned to (PBI 76550): said once, as a
+#: fact, so the person is not asked about it.
+_ALIGN_RETITLED = {
+    "pt-BR": " Troquei no título {old} por {new}, o requisito que o cartão agora executa.",
+    "en": " I changed {old} to {new} in the title, the requirement the card now carries out.",
+}
+#: Questions already written on the card and still open (PBI 76552): counted, not listed again.
+_STILL_OPEN_ABOVE = {
+    "pt-BR": ("\n\n{n} perguntas anteriores continuam em aberto, acima.",
+              "\n\n{n} pergunta anterior continua em aberto, acima."),
+    "en": ("\n\n{n} earlier questions are still open, above.",
+           "\n\n{n} earlier question is still open, above."),
+}
+
+
+def _same_question(text: str) -> str:
+    """A question as it is compared with an earlier one: case, spacing and a closing stop apart
+    do not make it another question."""
+    return " ".join(text.casefold().split()).rstrip(" .?!:;")
+
+
 def align_note(*, requirement: int, questions=(), language: str | None = None,
-               agent_name: str = "") -> str:
-    return (_pick(_ALIGN_NOTE, language).format(sig=signature(agent_name, language=language),
-                                                requirement=requirement)
-            + _undetermined(questions, language))
+               agent_name: str = "", retitled: tuple[str, str] = ("", ""),
+               written: tuple[str, ...] = ()) -> str:
+    """`written` is the text already on the card — its earlier comments and its open-questions
+    section — and a question one of its `- ` lines already says is counted, not listed again."""
+    known = {_same_question(line[2:]) for text in written for line in text.splitlines()
+             if line.startswith("- ")}
+    new = [q for q in questions if _same_question(q) not in known]
+    open_above = len(questions) - len(new)
+    note = _pick(_ALIGN_NOTE, language).format(sig=signature(agent_name, language=language),
+                                               requirement=requirement)
+    if retitled[0]:
+        note += _pick(_ALIGN_RETITLED, language).format(old=retitled[0], new=retitled[1])
+    note += _undetermined(new, language)
+    if open_above:
+        note += _pick(_STILL_OPEN_ABOVE, language)[open_above == 1].format(n=open_above)
+    return note
 
 
 def repoint_note(*, cited: int, successor: int, actor: str = "", language: str | None = None,

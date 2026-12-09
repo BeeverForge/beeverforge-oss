@@ -6949,16 +6949,43 @@ class ProductModule:
 
         forget_board(getattr(self.project, "name", ""))
         detail = criteria_counted(len(criteria), language=lang)
+        retitled = self._follow_the_requirement(tracker, card, requirement)
+        # WHAT THE CARD ALREADY SAYS, so a question is asked once: the comments (a tracker that
+        # cannot be read answers nothing, and the questions are posted as before) and the section
+        # this very pass stripped from the body above
+        try:
+            earlier = [c.body for c in tracker.comments(f"#{number}") or []]
+        except Exception:  # noqa: BLE001 — a thread that cannot be read repeats, it never blocks
+            earlier = []
         try:
             tracker.comment(f"#{number}", align_note(
                 requirement=requirement, questions=answer.get("questions") or (), language=lang,
-                agent_name=self._name()))
+                agent_name=self._name(), retitled=retitled,
+                written=(*earlier, _section_of(card.body or "", "Open questions"))))
         except Exception as exc:  # noqa: BLE001 — the card was rewritten; the note explains it
             log.warning("BEEVERFORGE_PRODUCT_ALIGN_UNEXPLAINED card=#%s requirement=%s (%s) — the "
                         "criteria were replaced and nothing on the card says so", number,
                         requirement, exc)
             detail = card_said("align_unnoted", number=number, language=lang)
         return WriteResult(ok=True, ref=f"#{number}", detail=detail)
+
+    def _follow_the_requirement(self, tracker, card, requirement: int) -> tuple[str, str]:
+        """An OPEN card's `REQ-NNNN` title prefix moved to the requirement it now carries out
+        (PBI 76550) — `(old, new)`, or `("", "")` when nothing changed: a closed card keeps its
+        title, a title with no such prefix has nothing to move, and a tracker that cannot rename
+        leaves the card as it is."""
+        found = _TITLE_PREFIX_RE.match(card.title or "")
+        rename = getattr(tracker, "update_title", None)
+        new = f"REQ-{requirement:04d}"
+        if card.state == "closed" or not found or found[1] == new or rename is None:
+            return "", ""
+        try:
+            rename(f"#{card.number}", card.title[:found.start(1)] + new + card.title[found.end(1):])
+        except Exception as exc:  # noqa: BLE001 — the criteria were rewritten; the title is a courtesy
+            log.warning("BEEVERFORGE_PRODUCT_ALIGN_TITLE card=#%s (%s) — the title still cites %s",
+                        card.number, exc, found[1])
+            return "", ""
+        return found[1], new
 
     def orphaned_cards(self) -> list[tuple[str, int, int]]:
         """`(card, the requirement it cites, the promise it should cite)` — read-only, no model.
@@ -7288,6 +7315,10 @@ def _with_the_instruction(body: str, text: str) -> str:
     answer. Headings inside `text` are flattened, so it can never open a section of its own."""
     said = "\n".join(re.sub(r"^\s*#+\s*", "", line) for line in (text or "").strip().splitlines())
     return _with_section(body, _NEXT_ATTEMPT, f"## {_NEXT_ATTEMPT}\n\n{said}")
+
+
+#: The requirement a card's title starts with: `REQ-0004: Reassign a request`.
+_TITLE_PREFIX_RE = re.compile(r"^\s*(REQ-\d+)(?=\s*[:—–-])")
 
 
 def _rewritten(body: str, canonical: str, headings: tuple[str, ...]) -> str:
