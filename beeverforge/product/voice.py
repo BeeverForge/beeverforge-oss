@@ -1530,6 +1530,9 @@ _ENGINE_SAID = {
                          "já tem o detalhe. Tente de novo daqui a pouco."),
         "already_agreed": "o requisito {number} já estava acordado.",
         "already_dropped": "o requisito {number} já não estava valendo.",
+        "too_long_to_record": ("esse texto tem {length} caracteres e o que posso registrar tem no "
+                               "máximo {limit}, então não registrei nada nem pedi confirmação. "
+                               "Me mande uma versão mais curta."),
         "decision_on_dropped": ("o requisito {number} já não vale, então uma decisão registrada "
                                 "nele ficaria guardada onde ninguém vai procurar. Em qual "
                                 "requisito isso deve entrar?"),
@@ -1573,6 +1576,9 @@ _ENGINE_SAID = {
                          "the team already has the details. Try again in a little while."),
         "already_agreed": "requirement {number} was already agreed.",
         "already_dropped": "requirement {number} was already no longer in force.",
+        "too_long_to_record": ("that text is {length} characters long and what I can record is "
+                               "{limit} at most, so I recorded nothing and asked for no "
+                               "confirmation. Send me a shorter version."),
         "decision_on_dropped": ("requirement {number} is no longer in force, so a decision "
                                 "recorded in it would be kept where nobody will look. Which "
                                 "requirement should it go into?"),

@@ -15,9 +15,12 @@ import pytest
 import beeverforge.product.channel as pc
 from beeverforge.product.authoring import add_decision_row, render_requirement
 from beeverforge.product.corpus import _decision_rows
-from beeverforge.product.role import RequirementDraft, read_answer
-from tests.test_a_decision_is_written_down import _clean_stage  # noqa: F401 — the autouse fixture
-from tests.test_a_decision_is_written_down import _Module, _Project
+from beeverforge.product.role import RequirementDraft
+from tests.test_a_decision_is_written_down import (
+    _clean_stage,  # noqa: F401 — the autouse fixture
+    _Module,
+    _Project,
+)
 from tests.the_chat_turn import chat_turn
 
 #: The bound the platform names (`engine.DICTATED_LIMIT`); written out so the test reads the promise.
@@ -79,7 +82,7 @@ def test_the_refusal_is_said_in_english_in_an_english_project():
     said = _say(module, project=project)
 
     assert pc.pending_for("C1") is None
-    assert "too long" in said and str(DICTATED_LIMIT + 5) in said, said
+    assert "characters long" in said and str(DICTATED_LIMIT + 5) in said, said
 
 
 def test_a_drop_reason_up_to_the_limit_is_shown_whole_and_over_it_is_refused():
@@ -87,7 +90,7 @@ def test_a_drop_reason_up_to_the_limit_is_shown_whole_and_over_it_is_refused():
     module = _Module(said=f"Descartando.\n[[DESCARTE: REQ-0006; {reason}]]")
     asked = _say(module, "descarta o 6")
     assert reason in asked, "the drop confirmation cut the reason"
-    assert pc.pending_for("C1")["reason"] == reason
+    assert pc.find_waiting("C1", "C1", project=_Project())[1]["reason"] == reason
 
     too_long = _sentence(DICTATED_LIMIT + 1)
     other = _Module(said=f"Descartando.\n[[DESCARTE: REQ-0006; {too_long}]]")
