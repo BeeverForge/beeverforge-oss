@@ -52,6 +52,7 @@ from beeverforge.runtime.temporal.io import (
     AskInput,
     BoxProveInput,
     CiRepairInput,
+    ClaimId,
     ClaimInput,
     CoordinatorInput,
     CoordinatorItem,
@@ -3533,6 +3534,17 @@ async def claim_card(inp: ClaimInput) -> str:
                                 said.holder.deployment)
         return str(said.holder)
     return ""
+
+
+@activity.defn
+async def the_claim_id() -> ClaimId:
+    """The id THIS worker claims cards as, and whether it is configured (#749) — read here, in the
+    worker's own environment, the one `claim_card` reads, for a `doctor` run in the panel: the
+    panel's environment may name another, and a record on disk may be one the worker could not
+    overwrite."""
+    from beeverforge.runtime import claims
+
+    return ClaimId(deployment=claims.deployment_id(), configured=claims.deployment_id_configured())
 
 
 @activity.defn

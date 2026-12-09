@@ -127,6 +127,7 @@ with workflow.unsafe.imports_passed_through():
         techlead_watch,
         tell_the_requester,
         tell_the_requester_it_merged,
+        the_claim_id,
         update_pr_branch,
         verify_gate_seal,
         work_history_projects,
@@ -138,6 +139,7 @@ with workflow.unsafe.imports_passed_through():
         AskInput,
         BoxProveInput,
         CiRepairInput,
+        ClaimId,
         ClaimInput,
         CoordinatorInput,
         CoordinatorItem,
@@ -375,6 +377,25 @@ class GateKeyProbeWorkflow:
             verify_gate_seal,
             GateSealInput(kind="gate_key_probe", fields=["probe"], seal=seal),
             start_to_close_timeout=timedelta(minutes=1),
+            retry_policy=RetryPolicy(maximum_attempts=1),
+        )
+
+
+@workflow.defn
+class DeploymentProbeWorkflow:
+    """The id the WORKER claims cards as (#749), answered by whichever worker picks up the queue.
+
+    `doctor` judges a shared board by the id the claims name, and the claim reads it on the worker.
+    Run in the panel, doctor's own environment may name another; a record on disk may be one the
+    worker could not overwrite (a file of another uid, a read-only volume). So it asks the live
+    worker, as `GateKeyProbeWorkflow` asks it about the gate key; no answer leaves the id unknown,
+    and doctor fails closed on that. `asked_by` names who asked, in the engine's history."""
+
+    @workflow.run
+    async def run(self, asked_by: str) -> ClaimId:
+        return await workflow.execute_activity(
+            the_claim_id,
+            start_to_close_timeout=timedelta(seconds=30),
             retry_policy=RetryPolicy(maximum_attempts=1),
         )
 

@@ -583,11 +583,11 @@ in **each** deployment's registry entry (`shared_board: true`; off by default):
   it; the panel or the CLI that started the job does not. Set it in `.env.compose`, which both
   halves read, on each deployment: two engines that both use a namespace called `default` would
   otherwise hold each other's claims, so `doctor` refuses `shared_board` while the worker's id is
-  derived. Doctor judges the WORKER'S id wherever it runs: the worker records the id it claims as
-  each time it starts, in the state directory both halves share, and a doctor run in the panel
-  reads that record. With no record (a worker that has not started since, or halves that share no
-  state directory) it refuses `shared_board` and says to run it on the worker (`docker compose
-  exec worker beeverforge doctor`). It prints the id on its `deployment` line and the setting on
+  derived. Doctor judges the WORKER'S id wherever it runs: a doctor run in the panel asks the
+  live worker, through the engine, which id it claims as. A worker that does not answer within ten
+  seconds leaves the id unknown, and doctor refuses `shared_board` and says to run it on the
+  worker (`docker compose exec worker beeverforge doctor`). A project whose board is not shared
+  asks nothing. It prints the id on its `deployment` line and the setting on
   each project's `shared_board` line.
 - **Only a durable job claims.** A card worked without the engine claims nothing, so on a project
   with `shared_board` on the panel's non-durable start, `beeverforge run` and `beeverforge poll`

@@ -19,8 +19,9 @@ THE CLAIMS:
   9. Two different cards never share a claim key; a Holder cannot be changed.
  10. Azure DevOps: a 5xx or no answer is not a refusal — read back, else `ClaimUnanswered`; a 4xx
      stays `ClaimFailed`.
- 11. `doctor` judges the id the WORKER claims as: its own on the worker, else the worker's record,
-     and fails closed with none; the worker records it when it starts.
+ 11. `doctor` judges the id the WORKER claims as: its own on the worker, else the live worker's
+     answer through the engine — never a record on disk — and fails closed with none; it asks only
+     for a shared board, once per doctor.
 """
 
 TEST = "tests/test_a_card_is_claimed_once_on_every_forge.py"
@@ -30,6 +31,8 @@ ADO = "beeverforge/adapters/forge/azure_devops.py"
 LOCAL = "beeverforge/adapters/forge/local.py"
 CLAIMS = "beeverforge/runtime/claims.py"
 WORKER = "beeverforge/runtime/temporal/worker.py"
+ACTS = "beeverforge/runtime/temporal/activities.py"
+VIEW = "beeverforge/runtime/temporal/view.py"
 DOCTOR = "beeverforge/doctor.py"
 
 MUTATIONS = [
@@ -213,20 +216,35 @@ MUTATIONS = [
      "    known = the_workers_deployment()\n    if known is None:\n        return Finding(\n"
      "            \"shared_board\", True,"),
 
-    ("the worker records a derived id as configured",
-     CLAIMS,
-     '{"id": deployment_id(), "configured": deployment_id_configured()}',
-     '{"id": deployment_id(), "configured": True}'),
+    ("the live worker answers a derived id as configured",
+     ACTS,
+     "    return ClaimId(deployment=claims.deployment_id(), "
+     "configured=claims.deployment_id_configured())\n",
+     "    return ClaimId(deployment=claims.deployment_id(), configured=True)\n"),
 
-    ("the worker's record is read as configured whatever it says",
-     CLAIMS,
-     'return (named, data.get("configured") is True) if named else None',
-     "return (named, True) if named else None"),
+    ("the probe reads the worker's answer as configured whatever it says",
+     VIEW,
+     '    return str(getattr(said, "deployment", "") or ""), getattr(said, "configured", False) '
+     'is True\n',
+     '    return str(getattr(said, "deployment", "") or ""), True\n'),
 
-    ("the worker does not record its id when it starts",
-     WORKER,
-     "    record_the_workers_deployment()\n",
-     ""),
+    ("doctor off the worker reads a record on disk, not the live worker",
+     CLAIMS,
+     "        named, configured = _ask_the_worker()\n",
+     "        import json as _json\n"
+     "        from beeverforge.namespace import _state_dir as _sd\n"
+     "        _rec = _json.loads((_sd() / \"deployment-worker.json\").read_text())\n"
+     "        named, configured = _rec[\"id\"], _rec[\"configured\"]\n"),
+
+    ("doctor asks the worker for a project whose board is not shared",
+     DOCTOR,
+     "    if not on and not _this_is_the_worker():\n",
+     "    if False:\n"),
+
+    ("doctor asks the worker again for every line and project",
+     CLAIMS,
+     "    if _answer is not None and now - _answer[0] < _ANSWER_KEPT_FOR:\n",
+     "    if False:\n"),
 
     ("doctor's deployment line names this process's id, not the worker's",
      DOCTOR,

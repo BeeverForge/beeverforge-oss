@@ -590,6 +590,25 @@ async def gate_key_refusal(client: Client, *, within: float = 20.0) -> str:
         execution_timeout=timedelta(seconds=within)) or "")
 
 
+@_a_write
+async def worker_claim_id(client: Client, *, within: float = 10.0) -> tuple[str, bool]:
+    """`(id, configured)` — the id the live WORKER claims cards as (#749), answered by the worker
+    that picks up the queue (`DeploymentProbeWorkflow`). Raises when no worker answers within
+    `within` seconds: an id nobody answered is unknown, never this process's own. An answer that
+    is no `ClaimId` names no id: `("", False)`, which the caller reads as unknown."""
+    import uuid
+    from datetime import timedelta
+
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.runtime.temporal.workflow import DeploymentProbeWorkflow
+
+    said = await client.execute_workflow(
+        DeploymentProbeWorkflow.run, "doctor",
+        id=f"beeverforge-deployment-probe-{uuid.uuid4().hex[:12]}",
+        task_queue=TASK_QUEUE, execution_timeout=timedelta(seconds=within))
+    return str(getattr(said, "deployment", "") or ""), getattr(said, "configured", False) is True
+
+
 async def _gate_refusal(client: Client, wf_id: str, run_id: str | None = None) -> str:
     """Why this job's last answer to its approval gate was not acted on, or "" (`gate_seal`).
 

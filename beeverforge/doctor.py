@@ -717,7 +717,7 @@ def diagnose(probes: Probes) -> Report:
         *([_guarded("pickup_priority", lambda: _pickup_priority(probes))]
           if probes.pickup_priority else []),
         *([_guarded("rounds", lambda: _rounds(probes))] if probes.rounds else []),
-        *([_guarded("deployment", _deployment),
+        *([_guarded("deployment", lambda: _deployment(probes)),
            _guarded("shared_board", lambda: _shared_board(probes))]
           if probes.shared_board else []),
         *_intake_findings(probes),
@@ -2102,19 +2102,25 @@ def _rounds(p: Probes) -> Finding:
                                             "sweeps do not run here" if state == "off" else ""))
 
 
-def _deployment() -> Finding:
+def _deployment(p: Probes) -> Finding:
     """The id the WORKER claims cards as (#749) — always a pass, and always said: it is the holder
-    every claim this deployment takes names. Off the worker (the panel's doctor) it is the id the
-    worker recorded at its last start, never this process's own environment, which the claim does
-    not read; with none recorded the line says so."""
+    every claim this deployment takes names. Off the worker (the panel's doctor) it is the LIVE
+    WORKER'S answer, never this process's own environment, which the claim does not read; with no
+    answer the line says so. A project whose board is not shared does not ask: the id matters to
+    nothing there, and a worker that is down would make every doctor wait."""
     from beeverforge.observability.logs import DEPLOYMENT_VARIABLE
-    from beeverforge.runtime.claims import the_workers_deployment
+    from beeverforge.runtime.claims import _this_is_the_worker, the_workers_deployment
 
+    on = (p.shared_board() if p.shared_board else (False, "", ""))[0]
+    if not on and not _this_is_the_worker():
+        return Finding("deployment", True,
+                       "the id this deployment's worker claims cards as was not asked: this "
+                       "project does not share its board")
     known = the_workers_deployment()
     if known is None:
         return Finding("deployment", True,
                        "the id this deployment's worker claims cards as is not known here: this is "
-                       "not the worker, and no worker has recorded its id in the state directory")
+                       "not the worker, and no worker answered which id it claims as")
     named, configured = known
     source = (f"from {DEPLOYMENT_VARIABLE}" if configured
               else "derived from its engine namespace and task queue")
@@ -2128,8 +2134,8 @@ def _shared_board(p: Probes) -> Finding:
     prevent — and for a WORKER'S id that is derived, or not known here.
 
     THE WORKER'S ID, NOT THIS PROCESS'S. The claim reads `BEEVERFORGE_DEPLOYMENT` on the worker;
-    the panel's doctor runs in the panel, whose environment may differ. So it judges the id the
-    worker recorded (`claims.the_workers_deployment`), and with none it cannot know the id and
+    the panel's doctor runs in the panel, whose environment may differ. So it judges the LIVE
+    worker's answer (`claims.the_workers_deployment`), and with none it cannot know the id and
     FAILS CLOSED: two engines that both use the namespace `default` derive the same id and would
     each read the other's claim as their own, and passing on the panel's own name would hide it."""
     from beeverforge.observability.logs import DEPLOYMENT_VARIABLE
@@ -2150,7 +2156,7 @@ def _shared_board(p: Probes) -> Finding:
         return Finding(
             "shared_board", False,
             "shared_board is on, but the id this deployment's worker claims cards as is not known "
-            "here — this is not the worker, and no worker has recorded its id",
+            "here — this is not the worker, and no worker answered which id it claims as",
             f"set {DEPLOYMENT_VARIABLE} in the worker's environment (`.env.compose`, which both "
             f"halves read), start the worker, and run doctor again — or run it on the worker "
             f"(`docker compose exec worker beeverforge doctor`)")

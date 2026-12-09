@@ -118,7 +118,8 @@ MUTATIONS = [
 
     ("`poll` works a shared board's cards without a claim",
      CLI,
-     "    _not_on_a_shared_board(project)\n    from beeverforge.adapters.board import build_board\n",
+     "    _not_on_a_shared_board(project)\n"
+     "    from beeverforge.adapters.board import build_board\n",
      "    from beeverforge.adapters.board import build_board\n"),
 
     ("no door refuses a shared board without the engine",
@@ -128,7 +129,12 @@ MUTATIONS = [
 
     ("the worker does not register the claim activity",
      WORKER,
-     "    # #749 — a job's claim on its card, the first thing a job of a shared board does\n"
-     "    claim_card,\n",
-     ""),
+     # re-pinned: the id the worker claims as is registered beside the claim (review, #749)
+     "    claim_card, the_claim_id,\n",
+     "    the_claim_id,\n"),
+
+    ("the worker does not register the activity that answers its claim id",
+     WORKER,
+     "    claim_card, the_claim_id,\n",
+     "    claim_card,\n"),
 ]

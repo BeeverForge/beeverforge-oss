@@ -376,6 +376,14 @@ class TicketRef(BaseModel):
     issue: str
 
 
+class ClaimId(BaseModel):
+    """The id a worker claims cards as, and whether it is configured (#749) — the live worker's own
+    answer to `doctor` run elsewhere (`DeploymentProbeWorkflow`)."""
+
+    deployment: str
+    configured: bool = False
+
+
 class ClaimInput(BaseModel):
     """A job's claim on its card (#749): the card and the job's run. NO DEPLOYMENT: the worker
     that runs the claim names itself (`runtime/claims.deployment_id`), the one place it is
