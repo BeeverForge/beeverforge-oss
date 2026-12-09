@@ -7,6 +7,52 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.6 (2026-12-09)
+
+### New behaviour
+
+- **Two deployments that share one board claim a card before working it.** With the new project setting `shared_board` on, a job's first step creates the card's claim in its repository (`refs/beeverforge/claims/<card>`, a create only one deployment can win, REST only on GitHub); a job whose card another deployment claimed ends `claimed_elsewhere` without moving or writing anything, and a scan leaves that card in the column without counting it against the floor (#749).
+
+  A deployment is named by `BEEVERFORGE_DEPLOYMENT` on the worker that runs the claim, or by its engine namespace and task queue; `doctor` prints that id and each project's `shared_board`, and refuses the setting on a forge that reports `claims: unsupported` or while the id is derived. A non-durable start, `beeverforge run` and `beeverforge poll` refuse a project with `shared_board` on, since only a durable job claims. Off by default: the pickup makes no new call.
+
+### Fixes
+
+- **A job that errored after its retries now shows up under "Needs you" with Skip and Resume.** Such a job is parked on hold while its workflow stays live and keeps its lane, but `/api/attention` read only the job's journal, which a crashed pass never wrote to, so the job was missing from the list. `poller pause` still counted it as in flight, so a cell replacement or a rolling update waited for a lane nobody could free. `/api/attention` now also lists every live run the engine says waits on a person, with the answers that clear it (`options`, the same list `/api/inbox` gives) and the reason it stopped. If the engine cannot be read, the list is the journal's, as before; if it returns a full page of live runs, what was read is listed and each entry says the list may be incomplete (#960).
+
+  An armed auto-merge is left out of `/api/attention` on purpose: it holds a lane while it waits for CI, but nobody can clear it (it merges itself when the checks pass), so it is not a question for a person; `poller pause` still counts it in `in_flight`, and the floor shows it as "merging itself — waiting on CI".
+
+  `/api/attention` now reads the engine's live runs once per call whenever the job journal holds any job, or the boxes are remote, where before it asked the engine only when the journal held a job in an attention state. When the engine is unreachable a call waits up to 5 seconds for the connection and, once connected, up to 5 more for the list, so at most 10 seconds, and then answers with the journal's list.
+- **The product role no longer asks a person to confirm a card correction the platform will refuse.** A card that carries out a requirement, a card the role did not open and a closed card are answered at once — the first with the path that exists (revise the requirement, then realign the card) — and nothing is staged; a correction refused after the yes says that nothing was applied (#994).
+- **What a person dictates to be recorded is no longer cut without notice.** A decision, the reason of a drop or a close and a card correction's text are recorded whole up to 4,000 characters, and a longer text is refused before any confirmation with the limit and its length; they were cut at 300, 400 or 2,000 characters, and the confirmation showed the cut text as what would be written (#995).
+- **The notes on a card at the merge and the deploy say, in plain words, whether the change is live (or only on staging) and who acts.** They name no setting, file or internal term; a command an operator needs stays, on a line of its own, introduced as being for whoever runs the factory (#998).
+- **A product admin or an engineer can be given a card's pull request link by the product role, and a delivered card names its pull request.** The role may give those two people the link to a card's pull request and, when the facts hold it, to the pipeline run that failed (a client still gets none, and a room none: only a private conversation); the card it reads names every pull request its job's record kept, where the engine's last row of a delivered job carries none (#999).
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.5
+
+- #960 Every job that holds a lane and waits on anything, one that errored after its retries included, is listed for attention with the answers that clear it (pull request #983)
+- #994 The product role offers a card correction, the person confirms, and the platform refuses it (pull request #1001)
+- #995 What a person dictates to be recorded is cut at 300 or 400 characters without notice (pull request #1001)
+- #998 The merge and deploy notes on a card do not say, in plain words, whether the change is live and who acts (pull request #1002)
+- #999 A product admin cannot get a card's pull request link from the product role, and a delivered card shows none (pull request #1002)
+- #749 Two deployments that share one board claim a card atomically before working it (pull request #992)
+
+### Merged since v0.3.5
+
+- #983 #960: Every job that holds a lane and waits on anything, one that errored after its retries included, is listed for attention with the answers that clear it, issue #960
+- #1001 What a person dictates is never cut without notice, and a correction the platform refuses is never asked to be confirmed (#994, #995), issues #994, #995
+- #1002 The merge and deploy notes are plain language, and an admin can be given a card's pull request link (#998, #999), issues #998, #999
+- #992 #749: Two deployments that share one board claim a card atomically before working it, issue #749
+
 ## 0.3.5 (2026-12-08)
 
 ### New behaviour
