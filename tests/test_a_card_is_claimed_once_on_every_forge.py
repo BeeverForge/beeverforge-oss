@@ -477,40 +477,41 @@ def test_doctor_refuses_shared_board_on_a_derived_deployment_id(monkeypatch):
     assert _doctor((False, "", ""))["shared_board"].ok, "off needs no id"
 
 
-# DOCTOR JUDGES THE ID THE WORKER USES (review of the second cut). The claim reads
+# DOCTOR JUDGES THE ID THE WORKER USES (reviews of the second and third cuts). The claim reads
 # `BEEVERFORGE_DEPLOYMENT` on the worker only, and the panel's `doctor` runs in the panel. So a
-# doctor that is not the worker judges the id the worker recorded at its last start, in the state
-# directory both halves share; with none recorded it cannot know the id, and fails closed.
+# doctor that is not the worker ASKS THE LIVE WORKER, through the engine, which id it claims as
+# (`claims.the_workers_deployment`); a worker that does not answer leaves the id unknown, and
+# doctor fails closed. No record on disk is read: a record a worker could not overwrite (a file of
+# another uid, a read-only volume) named an id the worker no longer used, and doctor passed on it.
 
-def _not_the_worker(monkeypatch, tmp_path, *, own: str = "") -> None:
+def _not_the_worker(monkeypatch, *, own: str = "", worker_says=None) -> list[int]:
+    """This process is the panel, with `own` as its variable; the live worker answers
+    `worker_says` — `(id, configured)`, or an exception for a worker that did not answer."""
+    from beeverforge.runtime import claims
+
     monkeypatch.setenv("BEEVERFORGE_ROLE", "panel")
-    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
     if own:
         monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", own)
     else:
         monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT", raising=False)
+    asked: list[int] = []
+
+    def ask():
+        asked.append(1)
+        if isinstance(worker_says, Exception):
+            raise worker_says
+        return worker_says
+
+    monkeypatch.setattr(claims, "_ask_the_worker", ask, raising=False)
+    getattr(claims, "forget_the_workers_answer", lambda: None)()
+    return asked
 
 
-def _the_worker_recorded(monkeypatch, tmp_path, *, named: str = "", namespace: str = "") -> None:
-    """The worker's start, in its own environment: it records the id it claims as."""
-    from beeverforge.runtime import claims
-
-    with monkeypatch.context() as worker_env:
-        worker_env.setenv("BEEVERFORGE_ROLE", "worker")
-        if named:
-            worker_env.setenv("BEEVERFORGE_DEPLOYMENT", named)
-        else:
-            worker_env.delenv("BEEVERFORGE_DEPLOYMENT", raising=False)
-        worker_env.setenv("TEMPORAL_NAMESPACE", namespace or "default")
-        claims.record_the_workers_deployment(where=str(tmp_path))
-
-
-def test_doctor_off_the_worker_refuses_the_workers_derived_id_whatever_its_own_says(
-        monkeypatch, tmp_path):
+def test_doctor_off_the_worker_refuses_the_workers_derived_id_whatever_its_own_says(monkeypatch):
     """The panel has the variable, the worker does not: the claims name `default/…`, which another
     engine on the namespace `default` derives too — doctor must not pass on the panel's name."""
-    _not_the_worker(monkeypatch, tmp_path, own="the-panels-own-name")
-    _the_worker_recorded(monkeypatch, tmp_path)
+    _not_the_worker(monkeypatch, own="the-panels-own-name",
+                    worker_says=("default/beeverforge-jobs", False))
 
     found = _doctor((True, "atomic", "GitHub"))
     assert not found["shared_board"].ok
@@ -522,19 +523,20 @@ def test_doctor_off_the_worker_refuses_the_workers_derived_id_whatever_its_own_s
 
 
 def test_doctor_off_the_worker_passes_the_workers_configured_id_whatever_its_own_says(
-        monkeypatch, tmp_path):
+        monkeypatch):
     """The worker has the variable, the panel does not: a correct setup, passed, naming the
-    worker's id."""
-    _not_the_worker(monkeypatch, tmp_path)
-    _the_worker_recorded(monkeypatch, tmp_path, named="eu-west")
+    worker's id — asked once for both lines."""
+    asked = _not_the_worker(monkeypatch, worker_says=("eu-west", True))
 
     found = _doctor((True, "atomic", "GitHub"))
     assert found["shared_board"].ok, found["shared_board"].message
     assert "eu-west" in found["shared_board"].message and "eu-west" in found["deployment"].message
+    assert len(asked) == 1, "one round trip to the worker per doctor, not one per line"
 
 
-def test_doctor_off_the_worker_with_no_id_recorded_fails_closed(monkeypatch, tmp_path):
-    _not_the_worker(monkeypatch, tmp_path, own="the-panels-own-name")
+def test_doctor_off_the_worker_that_does_not_answer_fails_closed(monkeypatch):
+    _not_the_worker(monkeypatch, own="the-panels-own-name",
+                    worker_says=TimeoutError("no worker polled the queue"))
 
     found = _doctor((True, "atomic", "GitHub"))
     assert not found["shared_board"].ok
@@ -542,28 +544,37 @@ def test_doctor_off_the_worker_with_no_id_recorded_fails_closed(monkeypatch, tmp
     assert "worker" in found["shared_board"].remedy
     assert found["deployment"].ok, "the id line says what it does not know; it refuses nothing"
     assert "the-panels-own-name" not in found["deployment"].message
-    assert _doctor((False, "", ""))["shared_board"].ok, "off needs no id"
 
 
-def test_the_worker_records_the_id_it_claims_as_when_it_starts(monkeypatch, tmp_path):
-    from beeverforge.runtime import claims
-    from beeverforge.runtime.temporal import schedule
-    from tests.test_an_openfactory_0_7_deployments_temporal_work_is_picked_up import (
-        _boot_faked,
-        _decided_upgrade,
-    )
+def test_doctor_with_shared_board_off_never_asks_the_worker(monkeypatch):
+    """Off, the id matters to nothing: no round trip, which a worker that is down would make
+    every doctor wait on."""
+    asked = _not_the_worker(monkeypatch, worker_says=TimeoutError("down"))
 
-    worker = _boot_faked(monkeypatch)
-    monkeypatch.setattr(schedule, "decide_former", _decided_upgrade, raising=False)
-    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
-    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "eu-west")
-    import asyncio
+    found = _doctor((False, "", ""))
+    assert found["shared_board"].ok and found["deployment"].ok
+    assert asked == []
 
-    asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
 
-    monkeypatch.setenv("BEEVERFORGE_ROLE", "panel")
-    monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT")
-    assert claims.the_workers_deployment() == ("eu-west", True)
+def test_a_record_the_worker_could_not_overwrite_never_passes_doctor(monkeypatch, tmp_path):
+    """The reviewer's reproduction: a record naming `eu-west` sits in the state directory, and the
+    worker — now derived — could neither overwrite nor remove it (a read-only directory). Doctor
+    must judge the worker's live answer, not that record."""
+    import json
+    import os
+
+    stale = tmp_path / "deployment-worker.json"
+    stale.write_text(json.dumps({"id": "eu-west", "configured": True}), encoding="utf-8")
+    os.chmod(tmp_path, 0o555)
+    try:
+        monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
+        _not_the_worker(monkeypatch, worker_says=("default/beeverforge-jobs", False))
+
+        found = _doctor((True, "atomic", "GitHub"))
+        assert not found["shared_board"].ok, found["shared_board"].message
+        assert "eu-west" not in found["deployment"].message
+    finally:
+        os.chmod(tmp_path, 0o755)
 
 
 def test_doctor_refuses_shared_board_on_a_forge_that_cannot_claim(monkeypatch):

@@ -357,6 +357,29 @@ async def test_the_deployment_is_decided_by_the_worker_not_by_whoever_started_th
     assert len(shared.refs) == 1
 
 
+async def test_the_live_worker_answers_the_id_it_claims_as(env, monkeypatch):
+    """Doctor's question, asked through the engine and answered by the REAL activity on the worker,
+    in the worker's environment: the id its claims name, and whether it is configured."""
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.runtime.temporal.workflow import DeploymentProbeWorkflow
+
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "eu-west")
+    async with Worker(env.client, task_queue=TASK_QUEUE, workflows=[DeploymentProbeWorkflow],
+                      activities=[act.the_claim_id]):
+        assert await tv.worker_claim_id(env.client) == ("eu-west", True)
+
+        monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT")
+        monkeypatch.setenv("TEMPORAL_NAMESPACE", "default")
+        assert await tv.worker_claim_id(env.client) == ("default/beeverforge-jobs", False)
+
+
+def test_the_deployment_probe_is_registered_on_the_worker():
+    from beeverforge.runtime.temporal.worker import WORKER_ACTIVITIES
+
+    assert act.the_claim_id in WORKER_ACTIVITIES
+
+
 # ── what starts a job stamps whether it claims ────────────────────────────────────────
 
 class _Starter:
