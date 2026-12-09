@@ -724,6 +724,7 @@ def _one_member(model: ProductModel, member, reads: dict, loops_seen=None) -> No
                           f"finished job(s) was not read — their state, pull request and deploy "
                           f"are in history.md")
     pulls = _pulls(member, live, model)
+    _pull_requests_of_finished(name, finished)
     for row in live:
         row["diagnosis"] = _diagnosis(threads.get(str(row.get("issue") or "")))
     floor = (reads.get("floors") or {}).get(name)
@@ -1507,11 +1508,44 @@ def _card_files(model: ProductModel, member: str, names: Names) -> dict[str, str
             for c in cards.values()}
 
 
+def _pull_requests_of_finished(project: str, finished: list[dict]) -> None:
+    """A finished job's pull request, from the job's own record, on the rows that lost it.
+
+    The engine's last row of a delivered job carries no `pr_url` (`done`), while the record kept it
+    at `pr_open` and at the merge: a product admin who asked the role for the link of a delivered
+    card was told the card had no pull request at all. Read once per model, and a record that
+    cannot be read leaves the rows as they were, said in the log."""
+    missing = {str(r.get("issue") or "") for r in finished
+               if not any((src or {}).get("pr_url")
+                          for src in (r.get("action"), r.get("detail"), r))}
+    missing.discard("")
+    if not missing:
+        return
+    try:
+        from beeverforge.observability.query import records_of_kind
+
+        records = records_of_kind(project, "job", limit=2000)
+    except Exception as exc:  # noqa: BLE001 — without the record the card says what the engine said
+        log.info("BEEVERFORGE_PRODUCT_PULLS_UNREAD project=%s (%s) — a finished card's pull "
+                 "request is not named", project, exc)
+        return
+    found: dict[str, list[str]] = {}
+    for rec in records:
+        issue = str(rec.get("issue") or "").lstrip("#")
+        url = str(rec.get("pr_url") or "").strip()
+        if issue in missing and url and url not in found.setdefault(issue, []):
+            found[issue].append(url)
+    for row in finished:
+        urls = found.get(str(row.get("issue") or ""))
+        if urls:
+            row["pr_url"] = urls[-1]
+
+
 def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
                  names: Names) -> str:
     pulls: list[str] = []
     for job in jobs:
-        for source in (job.get("action") or {}, job.get("detail") or {}):
+        for source in (job.get("action") or {}, job.get("detail") or {}, job):
             url = str(source.get("pr_url") or "")
             if url and url not in pulls:
                 pulls.append(url)
