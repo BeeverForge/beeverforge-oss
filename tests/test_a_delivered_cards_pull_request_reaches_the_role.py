@@ -58,12 +58,17 @@ def test_a_record_that_cannot_be_read_leaves_the_card_as_it_was(monkeypatch, cap
 def test_a_job_that_kept_its_pull_request_is_not_read_again(monkeypatch):
     from beeverforge.observability import query
 
-    def never(*_, **__):
-        raise AssertionError("the record was read for a job that already names its pull request")
+    read: list[tuple] = []
 
-    monkeypatch.setattr(query, "records_of_kind", never)
+    def counted(*args, **kwargs):
+        read.append(args)
+        return []
+
+    monkeypatch.setattr(query, "records_of_kind", counted)
     finished = [{"issue": "58", "status": "completed", "detail": {"pr_url": PR}}]
 
     m._pull_requests_of_finished("web", finished)
+
+    assert read == [], "the record was read for a job that already names its pull request"
 
     assert f"- pull requests: {PR}" in m._render_card("web", _card("58"), finished, [], _names())

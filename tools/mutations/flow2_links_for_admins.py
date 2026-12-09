@@ -34,4 +34,28 @@ MUTATIONS = [
     ("the sentence no longer allows the failed pipeline run's link", SPEAKER,
      "when the facts hold it, the link to the pipeline \"\n          \"run that failed, as a plain link;",
      "when the facts hold it, the \"\n          \"build that failed, as a plain link;"),
+
+    # ── the delivered card's pull request (the record's rows) ───────────────────────────────────
+    # The call site in `_one_member` is not cut: no test builds the whole model here, so that cut
+    # would survive; the helper and the card's reading are what the test pins.
+    ("a delivered job is not given the pull request its record kept", "beeverforge/product/model.py",
+     '            row["pr_url"] = urls[-1]\n',
+     '            pass\n',
+     "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
+    ("the card does not read a pull request the job row itself carries", "beeverforge/product/model.py",
+     '        for source in (job.get("action") or {}, job.get("detail") or {}, job):\n',
+     '        for source in (job.get("action") or {}, job.get("detail") or {}):\n',
+     "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
+    ("an empty pr_url of the record's last row counts as the pull request", "beeverforge/product/model.py",
+     '        if issue in missing and url and url not in found.setdefault(issue, []):\n',
+     '        if issue in missing and url not in found.setdefault(issue, []):\n',
+     "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
+    ("a job that already names its pull request is read again", "beeverforge/product/model.py",
+     '    missing.discard("")\n    if not missing:\n        return\n',
+     '    missing.discard("")\n',
+     "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
+    ("a record that cannot be read stops the model", "beeverforge/product/model.py",
+     '    except Exception as exc:  # noqa: BLE001 — without the record the card says what the engine said\n',
+     '    except ZeroDivisionError as exc:  # noqa: BLE001\n',
+     "tests/test_a_delivered_cards_pull_request_reaches_the_role.py"),
 ]
