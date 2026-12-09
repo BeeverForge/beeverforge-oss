@@ -6,8 +6,9 @@ a job that ended stays unpickable for every deployment that shares the board. Th
 forge's REAL row against the fakes of `test_a_card_is_claimed_once_on_every_forge.py`, with the
 routes a release and a listing take added:
 
-- GitHub: `DELETE git/refs/<claim ref>` (204, or 422 "Reference does not exist") and
-  `GET git/matching-refs/beeverforge/claims/` — REST only, like the claim;
+- GitHub: the GraphQL `updateRefs` mutation with `beforeOid` the claim's own tag object and
+  `afterOid` zeroes — a compare-and-delete, which GitHub refuses when the ref moved — and
+  `GET git/matching-refs/beeverforge/claims/`;
 - Azure DevOps: `POST git/repositories/<repo>/refs` with `oldObjectId` the claim's own commit and
   `newObjectId` zeroes, which the server refuses when the ref moved;
 - the local forge: a `DELETE` from `board.db`'s `claims` that names the holder.
@@ -45,26 +46,38 @@ A_LATER = Holder(deployment="deploy-a", run="run-a2")  # the same deployment, a 
 B = Holder(deployment="deploy-b", run="run-b1")
 
 
+#: The node id GitHub answers for `acme/app`, which `updateRefs` names the repository by.
+REPO_ID = "R_kgDOacmeapp"
+
+
 class GitHubReleasing(GitHubRepos):
-    """`GitHubRepos`, answering a ref's delete and the listing of the claim refs."""
+    """`GitHubRepos`, answering the repository's node id, the GraphQL `updateRefs` that deletes a
+    claim — refused, as GitHub refuses it, when the ref no longer points at `beforeOid` — and the
+    listing of the claim refs."""
 
     def __init__(self) -> None:
         super().__init__()
         self.refuse_delete = ""
 
     def gh(self, args, timeout=120, *, stdin=None):
-        path = next((a for a in args if a.startswith("repos/")), "")
-        method = args[args.index("--method") + 1] if "--method" in args else "GET"
-        if method == "DELETE" and path.startswith("repos/acme/app/git/refs/"):
+        if "graphql" in args:
             self.calls.append(list(args))
+            fields = dict(a.split("=", 1) for a in args if "=" in a)
             if self.refuse_delete:
                 return _cp(returncode=1, stderr=self.refuse_delete)
-            ref = "refs/" + path.removeprefix("repos/acme/app/git/refs/")
+            assert "updateRefs" in fields["query"] and "0" * 40 in fields["query"], fields
+            assert fields["repo"] == REPO_ID, fields
             with self.lock:
-                if self.refs.pop(ref, None) is None:
-                    return _cp(json.dumps({"message": "Reference does not exist"}), 1,
-                               "gh: Reference does not exist (HTTP 422)\n")
-            return _cp("")
+                if self.refs.get(fields["name"]) != fields["before"]:
+                    return _cp(json.dumps({"errors": [{"type": "UNPROCESSABLE", "message":
+                                                       "Reference cannot be updated"}]}), 1,
+                               "gh: Reference cannot be updated\n")
+                del self.refs[fields["name"]]
+            return _cp(json.dumps({"data": {"updateRefs": {"clientMutationId": None}}}))
+        path = next((a for a in args if a.startswith("repos/")), "")
+        if path == "repos/acme/app":
+            self.calls.append(list(args))
+            return _cp(REPO_ID + "\n")
         if path.startswith("repos/acme/app/git/matching-refs/"):
             self.calls.append(list(args))
             prefix = "refs/" + path.removeprefix("repos/acme/app/git/matching-refs/")
@@ -143,12 +156,14 @@ def test_a_claim_of_this_deployment_by_another_job_is_not_this_jobs_to_release(f
     assert claim_holder_of(forge, "12") == A_LATER
 
 
-def test_a_release_with_no_run_releases_this_deployments_claim_whatever_its_run(forge):
-    """The worker's own release of a job that is gone (a stop, its boot): any run of its own."""
+def test_a_release_names_its_run_and_never_frees_another_run_of_its_deployment(forge):
+    """A release names the run it releases, every time: a release that names none (the worker's
+    stop, its boot) is not a licence to free whatever run of its deployment holds the card — that
+    may be a job working it now."""
     claim_card(forge, "12", A_LATER)
 
-    assert release_card(forge, "12", Holder(deployment="deploy-a")) == Released(holder=A_LATER)
-    assert claim_holder_of(forge, "12") is None
+    assert release_card(forge, "12", Holder(deployment="deploy-a")) == HeldBy(holder=A_LATER)
+    assert claim_holder_of(forge, "12") == A_LATER
 
 
 def test_an_operator_releases_a_claim_whatever_its_holder(forge):
@@ -180,17 +195,42 @@ def test_a_claim_key_reads_back_as_its_card():
 
 # ── each row's own words ──────────────────────────────────────────────────────────────────────
 
-def test_a_github_release_deletes_the_claim_ref_over_rest_only():
+def test_a_github_release_is_a_compare_and_delete_of_the_claims_own_object():
+    """`updateRefs` with `beforeOid` the tag object the claim was read at: GitHub deletes the ref
+    only while it still points there. No REST delete, which would delete whatever is there."""
     repo = GitHubReleasing()
     claim_card(repo.github(), "12", A)
+    read_at = repo.refs["refs/beeverforge/claims/12"]
     repo.calls.clear()
 
-    release_card(repo.github(), "12", A)
+    assert release_card(repo.github(), "12", A) == Released(holder=A)
 
-    deletes = [c for c in repo.calls if "DELETE" in c]
-    assert deletes == [["api", "--method", "DELETE",
-                        "repos/acme/app/git/refs/beeverforge/claims/12"]]
-    assert all(c[0] == "api" for c in repo.calls), "REST only — no GraphQL point is spent"
+    asked = [dict(a.split("=", 1) for a in c if "=" in a) for c in repo.calls if "graphql" in c]
+    assert [(f["name"], f["before"], f["repo"]) for f in asked] == [
+        ("refs/beeverforge/claims/12", read_at, REPO_ID)]
+    assert not [c for c in repo.calls if "DELETE" in c], "a REST delete is not conditional"
+
+
+@pytest.mark.parametrize("releaser", [A, None], ids=["the-holder", "an-operator"])
+def test_a_github_claim_retaken_between_the_read_and_the_delete_is_never_deleted(releaser):
+    """The holder released it and another deployment claimed the card between this release's read
+    and its delete: the new claim is B's, and stays — and an operator's audit never names A as the
+    holder of a claim that was B's."""
+    repo = GitHubReleasing()
+    claim_card(repo.github(), "12", A)
+    forge = repo.github()
+    real = repo.gh
+
+    def retaken(args, timeout=120, *, stdin=None):
+        if "graphql" in args or "DELETE" in args:
+            repo.refs.pop("refs/beeverforge/claims/12", None)
+            claim_card(repo.github(), "12", B)
+        return real(args, timeout, stdin=stdin)
+
+    forge._gh = retaken  # type: ignore[method-assign]
+    with pytest.raises(ClaimFailed, match="changed while it was released"):
+        release_card(forge, "12", releaser)
+    assert claim_holder_of(repo.github(), "12") == B
 
 
 def test_each_row_deletes_a_claim_only_while_it_names_the_holder(forge):
@@ -210,7 +250,7 @@ def test_a_github_claim_already_gone_when_deleted_is_released_not_failed():
     real = repo.gh
 
     def gone_first(args, timeout=120, *, stdin=None):
-        if "DELETE" in args:
+        if "graphql" in args or "DELETE" in args:
             repo.refs.clear()
         return real(args, timeout, stdin=stdin)
 

@@ -80,8 +80,18 @@ class SharedRepository:
     def gh(self, args: list[str], timeout: int = 120, *, stdin: str | None = None):
         self.calls.append(list(args))
         fields = dict(a.split("=", 1) for a in args if "=" in a and not a.startswith("repos/"))
+        if "graphql" in args:
+            # a claim released (#750): `updateRefs`, deleting the ref only while it is `before`
+            with self.lock:
+                if self.refs.get(fields["name"]) != fields["before"]:
+                    return _cp(json.dumps({"errors": [{"message": "cannot be updated"}]}), 1,
+                               "gh: Reference cannot be updated\n")
+                del self.refs[fields["name"]]
+            return _cp(json.dumps({"data": {"updateRefs": {"clientMutationId": None}}}))
         path = next(a for a in args if a.startswith("repos/"))
         with self.lock:
+            if path == "repos/acme/app":
+                return _cp("R_acme_app\n")
             if path.endswith("/commits/HEAD"):
                 return _cp("c0ffee\n")
             if path.endswith("/git/tags") and "--method" in args:
@@ -101,11 +111,7 @@ class SharedRepository:
                 return _cp(json.dumps({"object": {"sha": self.refs[ref], "type": "tag"}}))
             if "/git/tags/" in path:
                 return _cp(self.tags[path.rsplit("/", 1)[-1]])
-            # a claim released, and the claims listed (#750)
-            if "DELETE" in args and "/git/refs/" in path:
-                if self.refs.pop("refs/" + path.split("/git/refs/", 1)[1], None) is None:
-                    return _cp("", 1, "gh: Reference does not exist (HTTP 422)\n")
-                return _cp("")
+            # the claims listed (#750)
             if "/git/matching-refs/" in path:
                 prefix = "refs/" + path.split("/git/matching-refs/", 1)[1]
                 return _cp(json.dumps([{"ref": r, "object": {"sha": s, "type": "tag"}}
