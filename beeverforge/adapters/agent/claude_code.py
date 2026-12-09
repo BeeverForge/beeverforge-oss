@@ -28,6 +28,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from beeverforge.adapters.agent import live as live_mod
 from beeverforge.adapters.agent.base import (
     CONTINUE_INSTRUCTION,
     RECOVER_INSTRUCTION,
@@ -774,7 +775,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
 
     def _cli(
         self, prompt: str, *, harness: str, tools: list[str], model: str | None,
-        resume_session: str = "", phase: str = "", prompt_path: str | None = None
+        resume_session: str = "", phase: str = "", prompt_path: str | None = None,
+        partial: bool = False
     ) -> str:
         # `harness` is the ABSOLUTE path the box chose — never a bare name,
         # which `PATH` inside the client's image would resolve (ADR-0037 D2).
@@ -791,6 +793,10 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             *head,
             "--output-format", "stream-json", "--verbose",
             "--permission-mode", "acceptEdits",
+            # THE TEXT AS IT IS WRITTEN, only for a caller that listens (`live.listening`): the CLI
+            # then writes a `stream_event` per token, which `live.Reader` turns into the text so
+            # far. A run nobody listens to is the command it always was.
+            *(["--include-partial-messages"] if partial else []),
             # NO MCP SERVER IS A ROLE'S BUT THE ONES IT IS GIVEN, AND IT IS GIVEN NONE: `--tools`
             # bounds the CLI's built-in tools only, and every MCP server the account running the
             # CLI reaches (its hosted connectors, its plugins' servers, its own configuration) was
@@ -1036,13 +1042,18 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         resume_session: str = "",
         prompt_path: str | None = None,
     ) -> AgentRunResult:
-        rc, out = sandbox.run(
-            workspace=workspace,
-            command=self._cli(prompt, harness=sandbox.harness_path("claude"), tools=tools,
-                              phase=phase, prompt_path=prompt_path,
-                              model=model, resume_session=resume_session),
-            timeout=_CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT,
-        )
+        listened = live_mod.current()
+        streamed = listened is not None and listened.text is not None
+        command = self._cli(prompt, harness=sandbox.harness_path("claude"), tools=tools,
+                            phase=phase, prompt_path=prompt_path,
+                            model=model, resume_session=resume_session, partial=streamed)
+        timeout = _CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT
+        if listened is None:
+            rc, out = sandbox.run(workspace=workspace, command=command, timeout=timeout)
+        else:
+            rc, out = self._run_listened(sandbox, workspace, command, timeout, listened)
+        if streamed:
+            out = live_mod.without_partials(out)
         self._write_transcript(context, phase, out)
         if timed_out(rc, out):
             # `tools` is what this invocation actually granted, and it is the ONLY structural way
@@ -1059,12 +1070,60 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         res.harness = "claude_code"
         return res
 
+    @staticmethod
+    def _run_listened(sandbox, workspace, command: str, timeout: int, listened) -> tuple[int, str]:
+        """The command, run with its narration told to `listened` as it is written — and, when the
+        listener brought a stop, in a group the stop can end whole.
+
+        A BOX THAT CANNOT PUSH ITS LINES (`run` without `on_output`, an out-of-process box) runs the
+        command as it always did and says so once: the listener hears nothing, and the run is
+        unharmed. A box that carries no stop of its own (`stop` is None on the two local boxes
+        unless a job's runner set one) is lent the listener's for this one command, and gets its
+        own back — with the temporary directory that stop makes, which nothing else would remove."""
+        import inspect
+
+        reader = live_mod.Reader(listened)
+        kwargs: dict[str, Any] = {}
+        try:
+            takes = "on_output" in inspect.signature(sandbox.run).parameters
+        except (TypeError, ValueError):
+            takes = False
+        if takes:
+            kwargs["on_output"] = reader.feed
+        else:
+            log.warning("BEEVERFORGE_LIVE_UNAVAILABLE the %s box cannot hand a run's lines on as "
+                        "they are written — the run goes on, and its answer arrives whole",
+                        type(sandbox).__name__)
+        lent = (listened.stop is not None and hasattr(sandbox, "stop")
+                and getattr(sandbox, "stop", None) is None)
+        if lent:
+            sandbox.stop = listened.stop
+        try:
+            return sandbox.run(workspace=workspace, command=command, timeout=timeout, **kwargs)
+        finally:
+            if lent:
+                sandbox.stop = None
+                _remove_job_tmp(workspace)
+
     def _write_transcript(self, context: AgentContext, phase: str, out: str) -> None:
         if not self.log_dir:
             return
         self.log_dir.mkdir(parents=True, exist_ok=True)
         safe = context.ticket.id.lstrip("#").replace("/", "-")
         (self.log_dir / f"{safe}-{phase}.jsonl").write_text(out)
+
+
+def _remove_job_tmp(workspace: Workspace) -> None:
+    """The temporary directory a stoppable box makes beside the workspace (`job_tmpdir`), removed:
+    a job's `cleanup` does it for a job, and a listened run has no job."""
+    import shutil
+
+    from beeverforge.adapters.sandbox.worktree import job_tmpdir
+
+    try:
+        shutil.rmtree(job_tmpdir(workspace), ignore_errors=True)
+    except OSError as exc:
+        log.warning("could not remove the run's temporary directory (%s)", str(exc)[:120])
 
 
 def _action_of(block: dict) -> str | None:
@@ -1265,6 +1324,7 @@ def _parse_stream(
         # only account of why. Same reading as the wall (C-39), same reason — a failure must not
         # read as an answer, and an unexplained one reads as "the agent just didn't work".
         stream = reading_of("claude_code", out, granted=allowed_tools or ())
+        spent = _usage_so_far(out)
         # A MODEL THIS HARNESS WILL NOT RUN IS A CONFIGURATION FACT, NOT A MYSTERY. The CLI
         # prints one sentence, emits no events and exits ZERO, so without this the job reads as
         # "the agent produced nothing" — an operator who typed one wrong character into
@@ -1276,6 +1336,12 @@ def _parse_stream(
             summary=f"no result event in agent output. What the stream shows: {stream.note}",
             actions=actions,
             pause_reason=reason, retry_at=retry, raw_output=out, resume_handle=session_id,
+            # WHAT THE RUN SPENT BEFORE IT ENDED, as far as its stream said: a run that was killed
+            # (a person's Stop) wrote no result event, and no dollars — but every assistant
+            # message carried its usage, and a cost nobody can see is a cost nobody counts
+            input_tokens=spent.get("input_tokens"), output_tokens=spent.get("output_tokens"),
+            cache_read_tokens=spent.get("cache_read_input_tokens"),
+            cache_creation_tokens=spent.get("cache_creation_input_tokens"),
         )
     # Pause detection ONLY on error envelopes. The result text of a SUCCESSFUL run is the
     # agent's own summary/plan — a ticket about rate limiting legitimately says "429" or
@@ -1312,13 +1378,46 @@ def _parse_stream(
         retry_at=retry,
         # the effort currency (ADR-0013 D4)
         num_turns=_summed(results, lambda e: e.get("num_turns")),
-        # token usage for the cost dashboard — input includes cache reads/writes when the CLI
-        # reports them; absent on older CLIs → None (the dashboard just shows cost then).
+        # token usage for the cost dashboard — `input_tokens` is the input that was NEITHER read
+        # from the prompt cache NOR written to it: the CLI reports those two apart (measured by the
+        # lot 6 turn line), so they are read apart below and an older CLI leaves them None.
         input_tokens=_summed(results, lambda e: (e.get("usage") or {}).get("input_tokens")),
         output_tokens=_summed(results, lambda e: (e.get("usage") or {}).get("output_tokens")),
+        cache_read_tokens=_summed(
+            results, lambda e: (e.get("usage") or {}).get("cache_read_input_tokens")),
+        cache_creation_tokens=_summed(
+            results, lambda e: (e.get("usage") or {}).get("cache_creation_input_tokens")),
         raw_output=out,
         resume_handle=session_id,  # C2: raw session id; _invoke wraps it into the full handle
     )
+
+
+def _usage_so_far(out: str) -> dict[str, int]:
+    """The tokens a run's assistant messages reported, each message once (the last report of its
+    id wins — a streamed message repeats its usage as it grows). Empty when the stream said none:
+    `None` is "not measured", and a run that reported nothing is not a free one."""
+    last: dict[str, dict] = {}
+    for n, line in enumerate((out or "").splitlines()):
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            evt = json.loads(line)
+        except ValueError:
+            continue
+        message = evt.get("message") if isinstance(evt, dict) and evt.get("type") == "assistant" \
+            else None
+        usage = message.get("usage") if isinstance(message, dict) else None
+        if isinstance(usage, dict):
+            last[str(message.get("id") or f"#{n}")] = usage
+    total: dict[str, int] = {}
+    for usage in last.values():
+        for key in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                    "cache_creation_input_tokens"):
+            seen = usage.get(key)
+            if isinstance(seen, int) and not isinstance(seen, bool):
+                total[key] = total.get(key, 0) + seen
+    return total
 
 
 def _summed(results: list[dict], read: Callable[[dict], Any]) -> int | None:

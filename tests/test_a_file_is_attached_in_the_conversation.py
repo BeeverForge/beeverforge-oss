@@ -280,7 +280,7 @@ def test_the_transcript_keeps_which_files_a_line_carried(monkeypatch, tmp_path):
     assert turn.attachments == (kept.as_dict(),)
     transcript.erase(project, thread=ANA)
     rows, _ = transcript.rows(project)
-    assert "attachments" not in rows[0]["extra"], "an erased line kept its files' names"
+    assert rows == [], "an erased line kept its files' names"
     assert Path  # the module is used above; keeps the import honest for the linter
 
 

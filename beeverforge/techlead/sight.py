@@ -43,6 +43,11 @@ class NotReady:
     ref: str
     title: str
     reason: str
+    #: the kinds of problem that block it (`readiness.Problem.kind`), so a caller can tell what only
+    #: a person can settle from what the card's writer can fix
+    kinds: tuple[str, ...] = ()
+    #: what each problem is about, as written (criteria, references, passages), in problem order
+    about: tuple[tuple[str, ...], ...] = ()
 
 
 # -- the seam ------------------------------------------------------------------------------------
@@ -73,16 +78,21 @@ def _manifest_of(project):
     return load_manifest(project.model_copy(update={"repo_path": str(path)}))
 
 
-def queue_not_ready(project, cards, *, tracker=None, language: str | None = None) -> list[NotReady]:
-    """The queued `cards` (contract `Ticket`s) that fail the start check, with its sentence.
+def judge(project, cards, *, tracker=None, language: str | None = None,
+          siblings=None) -> tuple[dict[str, NotReady | None], bool]:
+    """`({ref: NotReady | None}, asked)` -- the start check of every one of `cards` (contract
+    `Ticket`s): None for a card nothing blocks, a `NotReady` for one that cannot start.
 
-    `[]` when the readiness module is absent. A card whose check raised is logged and left out --
-    "could not ask" is not a verdict, and a false alarm here is a message to a person.
+    `asked` is False when the readiness module is absent: nothing is then known to stop, and the
+    caller says the verdict was not asked, never that every card is ready. A card whose check
+    raised is logged and LEFT OUT of the answer -- "could not ask" is not a verdict, and a false
+    alarm here is a message to a person. `siblings` are the cards read as the card's neighbours (the
+    queue, for a card about to join it); they default to `cards`.
     `tracker` lets the check read the state of the cards a criterion names; without it every
     reference counts, as the check's own contract says for "board not asked"."""
     module = _readiness_module()
     if module is None:
-        return []
+        return {}, False
     blocking_kinds = getattr(module, "START_BLOCKS", frozenset())
     # THE PROJECT'S BLOCKING GATES, so a criterion no check can run is judged (a layout card in a
     # project with no browser gate). A manifest that cannot be read leaves them UNJUDGED (None),
@@ -94,7 +104,8 @@ def queue_not_ready(project, cards, *, tracker=None, language: str | None = None
         except Exception as exc:  # noqa: BLE001 -- see above
             log.warning("could not read the manifest of %s for its gates (%s) -- the queue is "
                         "judged without them", getattr(project, "name", "?"), str(exc)[:160])
-    out: list[NotReady] = []
+    around = list(siblings) if siblings is not None else list(cards or [])
+    out: dict[str, NotReady | None] = {}
     for card in cards or []:
         try:
             board = None
@@ -106,16 +117,26 @@ def queue_not_ready(project, cards, *, tracker=None, language: str | None = None
                     except Exception as exc:  # noqa: BLE001 -- a ref the tracker does not know
                         log.info("readiness: %s is not a card of this board (%s)", ref,
                                  str(exc)[:80])
-            found = module.readiness(card, cards, board=board, gates=gates, builder_reach=None)
+            found = module.readiness(card, around, board=board, gates=gates, builder_reach=None)
             blocking = [p for p in found if p.kind in blocking_kinds]
-            if blocking:
-                out.append(NotReady(ref=str(card.id).lstrip("#"),
-                                    title=str(getattr(card, "title", "") or ""),
-                                    reason=module.start_reason(blocking, language)))
+            ref = str(card.id).lstrip("#")
+            out[ref] = (NotReady(ref=ref, title=str(getattr(card, "title", "") or ""),
+                                 reason=module.start_reason(blocking, language),
+                                 kinds=tuple(p.kind for p in blocking),
+                                 about=tuple(tuple(p.refs) for p in blocking))
+                        if blocking else None)
         except Exception as exc:  # noqa: BLE001 -- see the docstring
             log.warning("could not ask whether queued card %s is ready (%s) -- it is left out of "
                         "what will stop", getattr(card, "id", "?"), str(exc)[:160])
-    return out
+    return out, True
+
+
+def queue_not_ready(project, cards, *, tracker=None, language: str | None = None) -> list[NotReady]:
+    """The queued `cards` (contract `Ticket`s) that fail the start check, with its sentence.
+
+    `[]` when the readiness module is absent (`judge`)."""
+    verdicts, _asked = judge(project, cards, tracker=tracker, language=language)
+    return [v for v in verdicts.values() if v is not None]
 
 
 # -- the queue ----------------------------------------------------------------------------------

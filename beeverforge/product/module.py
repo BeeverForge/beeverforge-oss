@@ -2745,7 +2745,8 @@ class ProductModule:
 
     def answer(self, question: str, *, context: str = "", conversation: str = "",
                pending: str = "", intake: str = "", speaker=None,
-               private: bool = False, now: str = "", attachments=()) -> ProductAnswer:
+               private: bool = False, now: str = "", attachments=(),
+               elsewhere: str = "") -> ProductAnswer:
         """Anyone in the channel may ask. Returns an unavailable-with-reason answer rather than
         raising, because this is called straight from a chat listener.
 
@@ -2763,7 +2764,12 @@ class ProductModule:
         the conversation's previous message was — "" from a caller that does not say.
 
         `attachments` are the files the message carries (#336): read into the facts pack before
-        the role is asked (`_the_attachments`), and listed for it beside the question."""
+        the role is asked (`_the_attachments`), and listed for it beside the question.
+
+        `elsewhere` is what was said about the same thing in OTHER conversations of the product
+        (`engine._with_elsewhere`), kept apart from `conversation` since lot 6: the conversation
+        grows only at its end between two turns and is placed where a prompt cache keeps it, and
+        this changes with the question."""
         ctx = self.context()
         if not ctx.available:
             return ProductAnswer(ok=False, error=ctx.reason)
@@ -2803,6 +2809,7 @@ class ProductModule:
         answer = self._role(pending=pending, **({"intake": intake} if intake else {})).answer(
             sandbox=sandbox, workspace=ws, question=question,
             context=context, conversation=conversation,
+            **({"elsewhere": elsewhere} if elsewhere else {}),
             **({"speaker": speaker} if speaker is not None else {}),
             **({"now": now} if now else {}),
             **({"attached": self._attached_listed}
@@ -3388,7 +3395,7 @@ class ProductModule:
         docs = ctx.link.docs_repo
         title = answer.draft.title
         try:
-            return self._checked_write(
+            result = self._checked_write(
                 act="propose a requirement", kind="requirement", text=title, seen=seen,
                 write=lambda: propose_requirement(
                     docs_repo=docs, clone_url=self._clone_url(docs), draft=answer.draft,
@@ -3419,6 +3426,13 @@ class ProductModule:
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("propose_failed", language=lang),
                               act="propose a requirement", cause=exc)
+        # A REQUIREMENT WITH OPEN QUESTIONS CANNOT BE ACCEPTED YET (flow v2 lot 5): its questions
+        # are also a conversation with the person who can answer them (`action_sessions`)
+        from beeverforge.product import action_sessions
+
+        action_sessions.after_a_proposal(self.project, result, answer.draft,
+                                         asked_by=asked_by or actor, language=lang)
+        return result
 
     # ---- filing work ---------------------------------------------------------------------------
 
@@ -4388,6 +4402,121 @@ class ProductModule:
 
         return from_chat.file_cited(self, self.project, text, conversation=conversation,
                                     by=brought_by)
+
+    # ---- the Documents area (flow v2 lot 5, PBI 76635) ---------------------------------------
+
+    def _document_write(self, *, path: str, actor: str, act: str, do, uploader: bool = False):
+        """The one gate of the Documents area's writes: a product admin's yes (`may_act`) — except
+        for the person who has just uploaded the document and chose who reads it (`uploader`) —
+        then `do(docs_repo, clone_url, base)` through the product's semaphore."""
+        from beeverforge.product.voice import record_said
+
+        if not uploader and not may_act(self.project, actor, via=self._via):
+            return WriteResult(ok=False, detail=unauthorized_message(self.project),
+                               refusal=NOT_YOURS)
+        ctx = self.context()
+        if not ctx.available:
+            return self._cannot_see_the_product()
+        cfg = getattr(self.project, "product", None)
+        try:
+            return self._checked_write(
+                act=act, kind="document", text=path, seen=None, against=(),
+                found=lambda item: WriteResult(ok=True, existed=True, ref=item.ref),
+                write=lambda: do(ctx.link.docs_repo, self._clone_url(ctx.link.docs_repo),
+                                 getattr(cfg, "docs_branch", "main")),
+                saved=_saved_in_the_repository)
+        except Exception as exc:  # noqa: BLE001 — nothing was written, and the person is told
+            return _could_not(record_said("document_failed",
+                                          language=getattr(self.project, "language", None)),
+                              act=act, cause=exc)
+
+    def set_document_audience(self, path: str, audience: str, *, actor: str,
+                              uploader: bool = False) -> WriteResult:
+        """Change who may read a document: it moves into `shared/` for the client and out of it for
+        the product's own people (`documents_view.audience_path`) — the audience is where a
+        document sits — in one commit that keeps its history. An admin's; so is the person who
+        has just uploaded it (`uploader`) and chose who reads it. `ref` is the new path. The
+        document's record is read again at once, and its provenance follows it."""
+        from beeverforge.contracts.document import AUDIENCES
+        from beeverforge.product import documents_view
+        from beeverforge.product.voice import document_said
+
+        if audience not in AUDIENCES:
+            return WriteResult(ok=False, refusal=NOT_VALID, detail=document_said(
+                "not_an_audience", audience=repr(audience), audiences=" or ".join(AUDIENCES),
+                language=getattr(self.project, "language", None)))
+        new = documents_view.audience_path(path, audience)
+        if new == path:
+            return WriteResult(ok=True, existed=True, ref=path)
+        message = f"documents: {path} is now read by {audience} ({actor})"
+
+        def do(docs_repo, clone_url, base):
+            from beeverforge.product.authoring import move_document
+
+            return move_document(docs_repo=docs_repo, clone_url=clone_url, path=path,
+                                 new_path=new, message=message, base=base,
+                                 language=getattr(self.project, "language", None))
+
+        result = self._document_write(path=path, actor=actor, act="change who reads a document",
+                                      do=do, uploader=uploader)
+        if result.ok and not result.existed:
+            self._the_document_moved(path, new)
+        return result
+
+    def remove_document(self, path: str, *, actor: str) -> WriteResult:
+        """Delete a document from the product's context repository — an admin's. The history stays
+        in git; the document leaves the tree, the index and the provenance."""
+        message = f"documents: {path} deleted ({actor})"
+
+        def do(docs_repo, clone_url, base):
+            from beeverforge.product.authoring import remove_document
+
+            return remove_document(docs_repo=docs_repo, clone_url=clone_url, path=path,
+                                   message=message, base=base,
+                                   language=getattr(self.project, "language", None))
+
+        result = self._document_write(path=path, actor=actor, act="delete a document", do=do)
+        if result.ok and not result.existed:
+            self._the_document_moved(path, "")
+        return result
+
+    def _the_document_moved(self, old: str, new: str) -> None:
+        """The record of a document that moved or went: its index line follows, and the next pass
+        reads what is at the new path. Said in the log when it cannot — the repository is right,
+        and the area is wrong until the next pass."""
+        from datetime import UTC, datetime
+
+        from beeverforge.product.documents import provenance
+        from beeverforge.product.documents.store import Store
+        from beeverforge.product.key import product_key
+
+        key = product_key(self.project)
+        try:
+            store = Store(key)
+            line = (store.index().get("paths") or {}).get(old)
+            store.update_index({new: line} if new and line else {}, removed=[old],
+                               checked_at=datetime.now(UTC).isoformat(timespec="seconds"))
+            if new:
+                provenance.move(key, old, new)
+            else:
+                provenance.forget(key, old)
+        except Exception as exc:  # noqa: BLE001 — see the docstring
+            log.warning("BEEVERFORGE_DOCUMENT_INDEX_NOT_MOVED product=%s %s -> %s (%s) — the "
+                        "documents area is wrong until the next pass", key, old, new or "-",
+                        str(exc)[:120])
+
+    def answer_the_tech_lead(self, entry: dict, *, by: str):
+        """The person's confirmed answer to the Tech Lead's question, given from the needs-action
+        conversation it was asked in (flow v2 lot 5, PBI 76633): exactly what the sweep does for
+        an answer on the card (`asks.apply_answer`), then the Tech Lead's acknowledgement in the
+        conversation and the session settled (`action_sessions.give_answer`).
+
+        WHOSE YES IS A CONFIRMATION'S: the person who gave the answer (`confirm._their_own_answer`)
+        or a product admin. A write that did not land is `ok=False` and leaves the question
+        open."""
+        from beeverforge.product import action_sessions
+
+        return action_sessions.give_answer(self.project, self, entry, by=by)
 
     def accept_manual_verify(self, ref: str, *, by: str) -> WriteResult:
         """A person accepted that a card's criteria are verified by hand: written into the card's

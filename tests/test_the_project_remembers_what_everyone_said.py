@@ -177,7 +177,7 @@ def test_refresh_reads_once_and_then_only_what_is_new(tmp_path, stores, monkeypa
 
 def test_refresh_widens_the_window_when_everything_it_saw_was_new(tmp_path):
     """A window that came back full and entirely newer than the index may have rows sitting
-    between — read again, wider, up to the ceiling."""
+    between — read again, wider, with no ceiling."""
     many = [_row(10 + i / 100, "acme", f"turno {i}") for i in range(3)]
     seen: list[int] = []
 
@@ -211,8 +211,9 @@ def test_a_store_that_will_not_answer_costs_the_refresh_and_keeps_the_index(tmp_
     assert list(got.rows) == ["1"]
 
 
-def test_the_index_forgets_what_retention_forgot(tmp_path, stores):
-    late = T0 + timedelta(days=recall.RETENTION_DAYS + 3)
+def test_the_index_forgets_what_retention_forgot(tmp_path, stores, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_CONVERSATION_RETENTION_DAYS", "180")
+    late = T0 + timedelta(days=183)
     index = refresh("acme", tmp_path, transcript_rows=stores.transcript_rows, now=late)
     assert {r["ts"] for r in index.rows.values()} == {_ts(3), _ts(3.5), _ts(4)}, (
         "older turns survived — the cutoff is 180 days before `now`, and the turn ON it stays")
@@ -258,7 +259,8 @@ def test_a_block_names_nobody_unless_its_caller_asks_for_names():
             Hit(_said("2", "fechamento na fila", days=2), 1.0)]
     text = render_recall(hits)
     assert "alice" not in text and "ana" not in text
-    assert "- 2026-09-02 · someone, in a private conversation: fechamento mensal" in text
+    assert "- 2026-09-02 · someone, in an earlier conversation of yours: fechamento mensal" in text
+    assert "private conversation" not in text, "a label must not say that one exists (ADR-0060)"
     assert "- 2026-09-03 · someone, in `acme`: fechamento na fila" in text, \
         "a room's name is not a person's, and stays"
     named = render_recall(hits, name_people=True)
@@ -300,7 +302,7 @@ def test_the_turn_of_the_role_reads_the_project_memory():
     """Both of the panel's turns read it — the ask and the say — and the chat handler did not.
     ONE turn now (#266 slice 2), and it reads it for every surface."""
     src = (ROOT / "beeverforge/product/engine.py").read_text(encoding="utf-8")
-    assert "said = _with_elsewhere(project, said, text, own=thread" in src, "the turn forgot"
+    assert "_with_elsewhere(project, said, text, own=thread" in src, "the turn forgot"
 
 
 @pytest.fixture
@@ -308,11 +310,10 @@ def row(monkeypatch, tmp_path):
     project = SimpleNamespace(name="acme", product=SimpleNamespace(agent_name="Ana PO"))
     monkeypatch.setattr(catalog, "_product_module", lambda _n, **_k: (object(), project, None))
     monkeypatch.setattr("beeverforge.paths.project_memory_dir", lambda p: tmp_path)
-    monkeypatch.setattr(recall, "gather", lambda *a, **k: (
-        [Said(id="1", ts=_ts(1), store=CONVERSATION, where="acme", role="person", actor="ana",
-              text="precisamos do fechamento mensal"),
-         Said(id="2", ts=_ts(2), store=CONVERSATION, where="person:ana", role="person",
-              actor="ana", text="fechamento privado")], False))
+    monkeypatch.setattr(recall.transcript, "scan", lambda *a, **k: iter([[
+        _row(1, "acme", "precisamos do fechamento mensal"),
+        _row(2, "person:ana", "fechamento privado")]]))
+    monkeypatch.setattr(recall.messages, "read", lambda *a, **k: [])
     return project
 
 

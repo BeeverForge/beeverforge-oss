@@ -1181,7 +1181,10 @@ WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
           # starts it on the worker (#563 slice 18b), the refine's writes the criteria
           "breakdown": "breaking.start_now", "refine": "refine",
           # flow v2 S3: the requester's yes on a card a person verifies, written into the card
-          "manual_verify": "accept_manual_verify"}
+          "manual_verify": "accept_manual_verify",
+          # flow v2 lot 5: the person's answer to the Tech Lead's question, given from the
+          # needs-action conversation it was asked in
+          "tl_answer": "answer_the_tech_lead"}
 
 
 def _entry(kind: str) -> dict:

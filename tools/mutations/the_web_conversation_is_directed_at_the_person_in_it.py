@@ -83,8 +83,8 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the role is handed the question alone", ENGINE,
-     "    answer = module.answer(text, conversation=said,\n",
-     '    answer = module.answer(text, conversation="",\n'),
+     "            text, conversation=said if apart else carried,\n",
+     '            text, conversation="",\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the reply is not recorded", ENGINE,
@@ -97,8 +97,8 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24 (#266 slice 3): the hand-off is `_conversation_turn`, handed the
     # conversation the door enqueued on
     ("everybody is keyed by the project again", ACTIVITIES,
-     "        return turn(project, Message(id=inp.id, project=name, conversation=inp.conversation,\n",
-     "        return turn(project, Message(id=inp.id, project=name, conversation=name,\n"),
+     "    message = Message(id=inp.id, project=name, conversation=inp.conversation,\n",
+     "    message = Message(id=inp.id, project=name, conversation=name,\n"),
 
     # RETIRED 2026-09-24: "a refusal is recorded as the role's reply" — the one turn engine says
     # the client's sentence for an answer it could not give, and records it as what she said:

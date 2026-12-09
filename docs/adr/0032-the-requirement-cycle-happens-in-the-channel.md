@@ -81,6 +81,10 @@ Two messages, because "it is in the base" and "it is not in yet" are different f
 also says that **she still cannot read** the requirement, which is true and was invisible. Both
 carry the sentence that matters most: **nothing is being built yet**.
 
+**Amended (2026-12-09, lot 6, ADR-0060):** a reply is checked before it is sent: it is withheld when
+it reproduces or names a private conversation (ADR-0060 C1 to C3) - the same pattern, the role
+receives it and the platform withholds what the audience may not read.
+
 ### 4. No proposal is left without an owner
 
 `rescue_orphan_proposals` opens the review request for every `req/*` branch that lacks one, on the
@@ -106,3 +110,8 @@ conversation afterwards. And the distinction the entire platform depends on (`pr
   shouts `BEEVERFORGE_PRODUCT_ORPHAN_RESCUED`, so that "nobody noticed" is never the explanation.
 - **One hand-opened PR (#2) still exists.** It was a declared patch, made to unblock a test; the
   platform now knows how to do what I did, and the sweep would have done it by itself.
+
+## Amended by ADR-0060
+
+§3's pattern (the role receives it, the platform withholds what the audience may not read) now
+also covers private conversations: see ADR-0060 §3.

@@ -27,14 +27,20 @@ is — not because a subscription happened to be made right, but by a check made
 and a room's reach the people who may read the product area. What a subscriber is told about the
 queue is its own place in it and never anybody else's name (ADR-0051 D5).
 
-WHAT DOES NOT STREAM, SAID PLAINLY. The role's answer arrives WHOLE, the moment the conversation
-publishes it: no harness in the core hands a product turn's text over as it is written. The
-product role's `ask` returns a finished run; the stream a harness narrates is whole assistant
-messages around tool calls, not the answer's tokens; and the answer is post-processed before
-anybody may see it — markers stripped, a request turned into a staged draft, a claimed write
-flagged. The presence this module publishes (`thinking`, then `answering` as the reply goes out)
-is what the page shows in the meantime — and, since #395, WHAT the role is doing while it thinks
-(`stage`: "lendo o quadro", "revisando o cartão (1/2)"), one line the page replaces in place.
+WHAT STREAMS, AND WHAT DOES NOT. The role's answer is post-processed before anybody may see it —
+markers stripped, a request turned into a staged draft, a claimed write flagged — so the FINAL
+`reply` frame is still the whole of it, published once, exactly as it always was. Beside it, WHILE
+THE MODEL WRITES (#76586), the turn tells its conversation the text so far (`product/streaming.py`),
+and this reads it with the rest of the presence and hands every subscriber who may read the
+conversation two frames a page may ignore: `reply_partial` — the text so far, whole, at most every
+`STREAM_TICK` — and `status` — ONE plain line, in the person's words, of what the role is doing
+("lendo os requisitos", "escrevendo a resposta", or that a message is queued), which the page
+replaces in place. Neither names a path, a tool or a person. The presence this module publishes
+(`thinking`, then `answering` as the reply goes out) is what a page that ignores them shows — and,
+since #395, WHAT the role is doing while it thinks (`stage`), one line the page replaces in place.
+
+A PERSON ENDS AN ANSWER with a `stop` message (#76546): the socket performs the `product_stop` row
+as the person it speaks for, and says what came of it in an `ack`.
 """
 
 from __future__ import annotations
@@ -55,6 +61,9 @@ log = logging.getLogger("beeverforge.api.product_chat")
 BUSY_TICK = 0.4
 IDLE_TICK = 1.5
 AWAY_TICK = 5.0
+#: …and while a turn is writing its answer: about every 150 ms, which is how often the page asked
+#: to be told the text so far (#76586).
+STREAM_TICK = 0.15
 
 #: How many frames wait for one socket. A socket that falls this far behind is told to catch up
 #: from the transcript (`resync`) rather than handed a conversation with a hole in it.
@@ -77,8 +86,10 @@ _UNTOLD = object()
 
 
 def staged_for(project, conversation: str, person: str) -> dict | None:
-    """What waits for `person`'s answer in `conversation` — `{token, approve, reject}` or None —
-    AS THE STORE SAYS IT (#443, `staging.waiting_in`).
+    """What waits for `person`'s answer in `conversation` — `{token, approve, reject, proposal}`
+    or None — AS THE STORE SAYS IT (#443, `staging.waiting_in`). `proposal` is the requirement a
+    draft stages, whole (`engine.proposal_of`), `None` for a proposal that is not one: a page that
+    reloads draws the card again from it.
 
     THE PAGE REPLACES ITS OWN WITH THIS, never keeps a token this did not name. It kept the token
     of the last reply that carried buttons until somebody clicked one, so a proposal answered any
@@ -86,7 +97,28 @@ def staged_for(project, conversation: str, person: str) -> dict | None:
     and a history read after a restart drew them alone, under no question."""
     from beeverforge.product.staging import waiting_in
 
-    return waiting_in(project, conversation, person)
+    waiting = waiting_in(project, conversation, person)
+    if waiting is None:
+        return None
+    return {**waiting, "proposal": _proposal_waiting(project, conversation, person,
+                                                      waiting["token"])}
+
+
+def _proposal_waiting(project, conversation: str, person: str, token: str) -> dict | None:
+    """The whole requirement behind the proposal `token` names, as its staged entry holds it — or
+    None when it stages none, or the entry cannot be read (the buttons still stand)."""
+    try:
+        from beeverforge.product.engine import proposal_of
+        from beeverforge.product.staging import key_for, pending_for, proposal_token
+
+        for key in dict.fromkeys((key_for(conversation, person), conversation)):
+            entry = pending_for(key, project=project)
+            if entry is not None and proposal_token(key, entry) == token:
+                found = proposal_of(entry, project)
+                return found.framed() if found is not None else None
+    except Exception:  # noqa: BLE001 — the buttons are right without the card, and the log says why
+        log.warning("the proposal waiting in %s could not be read", conversation, exc_info=True)
+    return None
 
 
 @dataclass(eq=False)
@@ -172,6 +204,8 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
                  "overheard": bool(entry.get("overheard")),
                  **({"attachments": list(entry["attachments"])}
                     if entry.get("attachments") else {})}]
+    from beeverforge.product.engine import proposal_frame
+
     out = []
     for n, reply in enumerate(entry.get("replies") or []):
         out.append({"kind": "reply", "seq": seq, "id": f"{seq}.{n}",
@@ -179,6 +213,7 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
                     "type": str(reply.get("kind") or "answer"),
                     "in_reply_to": str(reply.get("in_reply_to") or ""),
                     "options": reply.get("options") or None,
+                    "proposal": proposal_frame(reply.get("proposal")),
                     "final": bool(entry.get("final", True))})
     return out
 
@@ -196,6 +231,9 @@ class _Watch:
         self.primed = asyncio.Event()
         self.poke = asyncio.Event()
         self.task: asyncio.Task | None = None
+        #: what this reader last told about the turn's text and status, so each is told once
+        self._partial: tuple[str, int] | None = None
+        self._status: tuple[str, str] = ("", "")
 
     async def run(self) -> None:
         while True:
@@ -239,6 +277,8 @@ class _Watch:
         self.cursor = seq
         self._present(got.get("presence") or {})
         raw = self.raw or {}
+        if raw.get("partial"):
+            return STREAM_TICK
         return BUSY_TICK if (raw.get("running") or raw.get("fast") or raw.get("waiting")
                              or raw.get("working")) else IDLE_TICK
 
@@ -257,6 +297,29 @@ class _Watch:
         self.raw = raw
         self.hub.offer(self.product, self.conversation,
                        lambda sub: presence_for(raw, sub.person), presence=True)
+        self._stream(raw or {})
+
+    def _stream(self, raw: dict) -> None:
+        """THE TURN'S STATUS LINE AND THE TEXT IT HAS WRITTEN (#76586), each handed once per
+        change, to whoever may read the conversation — offered to every subscriber and asked, like
+        a reply. A status that goes ("") is handed as cleared, for the turn it was about."""
+        turn, words = str(raw.get("turn") or ""), str(raw.get("stage") or "").strip()
+        status = (turn, words) if turn and words else ("", "")
+        if status != self._status:
+            before, self._status = self._status, status
+            about, said = status if status[0] else (before[0], "")
+            self._offer({"kind": "status", "conversation": self.conversation, "turn": about,
+                         "text": said})
+        partial = raw.get("partial") or {}
+        key = (str(partial.get("turn") or ""), int(partial.get("n") or 0)) if partial else None
+        if key != self._partial:
+            self._partial = key
+            if partial:
+                self._offer({"kind": "reply_partial", "conversation": self.conversation,
+                             "turn": key[0], "text": str(partial.get("text") or ""), "n": key[1]})
+
+    def _offer(self, frame: dict) -> None:
+        self.hub.offer(self.product, self.conversation, lambda _sub: dict(frame))
 
 
 class ProductChat:
@@ -485,7 +548,22 @@ def conversation_for(actor, project, asked: dict) -> tuple[str, str]:
             return "", "the shared conversations could not be read just now — try again."
         if known is None:
             return "", "there is no such conversation in this project."
+        if known.kind == shared.KIND_ACTION and not _reads_the_action(project, actor, known):
+            return "", "there is no such conversation in this project."
     return key or room, ""
+
+
+def _reads_the_action(project, actor, item) -> bool:
+    """Whether `actor` reads the needs-action conversation `item`: the person asked, and the
+    product's admins (`shared.may_read`) — for anybody else it does not exist."""
+    from beeverforge.actions.catalog import _tracker_identity
+    from beeverforge.product import shared
+    from beeverforge.product.module import may_act
+
+    person = str(getattr(actor, "id", "") or "")
+    return shared.may_read(item, person,
+                           admin=may_act(project, person, via=getattr(actor, "via", "") or "api"),
+                           identity=_tracker_identity(project, actor))
 
 
 def _echo_key(role: str, ident, text) -> tuple[str, str]:
@@ -602,7 +680,7 @@ async def serve(ws, *, actor, watch, close_code) -> None:
         await frames.put((generation, {"kind": "subscribed", "project": project.name,
                                        "private": is_private(key),
                                        "room": key == project.name,
-                                       "session": session_of(key), **who}))
+                                       "session": session_of(key), "audience": who}))
         await fan.subscribe(sub)
         # THE CATCH-UP IS THE TRANSCRIPT, read once the subscription is live
         turns, earlier = await asyncio.to_thread(_history, project, key, actor.id)
@@ -654,6 +732,34 @@ async def serve(ws, *, actor, watch, close_code) -> None:
         await _tell({"kind": "ack", "id": said_id, "ok": outcome.ok, "text": outcome.message,
                      "state": data.get("state", ""), "ahead": data.get("ahead", 0),
                      "product": sub.product})
+        if outcome.ok and data.get("state") == "queued" and int(data.get("ahead") or 0) >= 1:
+            # A MESSAGE SENT WHILE THE ROLE ANSWERS IS KEPT, IN ITS PLACE — and says so on the
+            # status line (#76586), for the sender's socket alone
+            from beeverforge.product import voice
+
+            await _tell({"kind": "status", "conversation": sub.conversation, "turn": said_id,
+                         "text": voice.queued_status(
+                             language=getattr(state.get("project"), "language", None))})
+        if outcome.ok:
+            fan.poke(sub.product, sub.conversation)
+
+    async def _stop(asked: dict) -> None:
+        """THE PERSON ENDS THE ANSWER IN PROGRESS (#76546): the `product_stop` row, as the person
+        this socket speaks for — which decides whether the turn is theirs — and what came of it, in
+        an ack under the id the page gave."""
+        from beeverforge import actions
+
+        sub = state["sub"]
+        stop_id = str(asked.get("id") or "")
+        if sub is None:
+            await _tell({"kind": "ack", "id": stop_id, "ok": False,
+                         "text": "open a conversation before stopping an answer in it."})
+            return
+        outcome = await actions.perform("product_stop", by=actor, project=sub.project,
+                                        thread=sub.conversation)
+        await _tell({"kind": "ack", "id": stop_id, "ok": outcome.ok, "text": outcome.message,
+                     "state": "stopping" if outcome.ok else "", "ahead": 0,
+                     "product": sub.product})
         if outcome.ok:
             fan.poke(sub.product, sub.conversation)
 
@@ -672,6 +778,8 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                     await _say(asked)
                 elif asked.get("kind") == "earlier":
                     await _earlier(asked)
+                elif asked.get("kind") == "stop":
+                    await _stop(asked)
             except Exception:  # noqa: BLE001 — one frame that broke must not end the socket mute
                 log.exception("the product chat could not handle a %r frame",
                               str(asked.get("kind"))[:20])
@@ -682,7 +790,8 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                              "why": "something broke on our side — nothing was sent; try again "
                                     "in a moment.",
                              **({"product": sub.product}
-                                if sub is not None and asked.get("kind") in ("say", "earlier")
+                                if sub is not None and asked.get("kind") in ("say", "earlier",
+                                                                             "stop")
                                 else {})})
 
     async def _until_the_credential_ends() -> None:

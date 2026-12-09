@@ -63,6 +63,12 @@ def _turn():
             "in_reply_to": "", "mine": True, "overheard": False}
 
 
+def _proposal():
+    return {"title": "Late fees", "criteria": ["a fee is charged"], "questions": [],
+            "record_language": "en", "summary": ["a fee"],
+            "relations": {"supersedes": [], "affects": ["billing"]}, "related": []}
+
+
 def _frames() -> list[tuple[str, str, dict]]:
     """(stream, kind, frame) — one representative frame of every kind every stream emits today."""
     from beeverforge.api.product_chat import frames_of, presence_for
@@ -85,14 +91,23 @@ def _frames() -> list[tuple[str, str, dict]]:
         # `/api/product/stream`
         (CHAT, "hello", {"kind": "hello"}),
         (CHAT, "subscribed", {"kind": "subscribed", "project": "acme", "private": False,
-                              "room": True, "session": ""}),
+                              "room": True, "session": "",
+                              "audience": {"audience": "project", "kind": "room",
+                                           "readers": "Everybody in the project can read it."}}),
         (CHAT, "history", {"kind": "history", "turns": [_turn()],
-                           "staged": {"token": "t", "approve": "yes", "reject": "no"},
+                           "staged": {"token": "t", "approve": "yes", "reject": "no",
+                                      "proposal": _proposal()},
                            "earlier": "c1"}),
         (CHAT, "earlier", {"kind": "earlier", "turns": [_turn()], "earlier": ""}),
         (CHAT, "said", said[0]),
         (CHAT, "reply", reply[0]),
+        (CHAT, "reply_partial", {"kind": "reply_partial", "conversation": "acme", "turn": "m1",
+                                 "text": "Podemos exportar", "n": 2}),
+        (CHAT, "status", {"kind": "status", "conversation": "acme", "turn": "m1",
+                          "text": "lendo os requisitos"}),
         (CHAT, "staged", {"kind": "staged", "staged": None}),
+        (CHAT, "staged", {"kind": "staged", "staged": {"token": "t", "approve": "yes",
+                                                       "reject": "no", "proposal": _proposal()}}),
         (CHAT, "presence", presence_for({"running": True, "stage": "lendo o quadro"}, "ana")),
         (CHAT, "ack", {"kind": "ack", "id": "m1", "ok": True, "text": "sent", "state": "queued",
                        "ahead": 0, "product": PRODUCT}),
@@ -305,15 +320,16 @@ def test_a_frame_whose_data_does_not_fit_its_kind_is_refused():
 def test_the_product_kinds_are_the_conversations_own():
     from beeverforge.api.events import ANSWER_KINDS, KINDS, PRODUCT_KINDS
 
-    assert set(PRODUCT_KINDS) == {"subscribed", "history", "earlier", "said", "reply", "staged",
-                                  "presence", "resync"}
+    assert set(PRODUCT_KINDS) == {"subscribed", "history", "earlier", "said", "reply",
+                                  "reply_partial", "status", "staged", "presence", "resync"}
     assert set(PRODUCT_KINDS) < set(KINDS)
     assert set(ANSWER_KINDS) == ANSWERS and not ANSWERS & set(PRODUCT_KINDS)
 
 
 @pytest.mark.parametrize(("stream", "kind", "frame"),
                          [f for f in _frames() if f[1] in {"subscribed", "history", "earlier",
-                                                           "said", "reply", "staged", "presence",
+                                                           "said", "reply", "reply_partial",
+                                                           "status", "staged", "presence",
                                                            "resync"}],
                          ids=lambda v: v if isinstance(v, str) else "")
 def test_product_is_required_for_a_kind_that_belongs_to_a_product(stream, kind, frame):
@@ -327,8 +343,9 @@ def test_product_is_required_for_a_kind_that_belongs_to_a_product(stream, kind, 
 
 @pytest.mark.parametrize(("stream", "kind", "frame"),
                          [f for f in _frames() if f[1] not in {"subscribed", "history", "earlier",
-                                                               "said", "reply", "staged",
-                                                               "presence", "resync", *ANSWERS}],
+                                                               "said", "reply", "reply_partial",
+                                                               "status", "staged", "presence",
+                                                               "resync", *ANSWERS}],
                          ids=lambda v: v if isinstance(v, str) else "")
 def test_product_is_absent_or_null_for_a_kind_that_does_not(stream, kind, frame):
     from beeverforge.api.events import validate
@@ -696,6 +713,46 @@ def test_a_turn_and_what_waits_are_the_rows_their_builders_write():
         named, required = _named_and_required(model)
         assert always | sometimes <= named, (model.__name__, sorted((always | sometimes) - named))
         assert required == always, (model.__name__, sorted(required ^ always))
+
+
+def _constant_of(node: ast.Dict, key: str):
+    for k, v in zip(node.keys, node.values, strict=True):
+        if isinstance(k, ast.Constant) and k.value == key and isinstance(v, ast.Constant):
+            return v.value
+    return None
+
+
+def test_the_subscribed_frame_nests_its_audience_and_keeps_its_own_kind():
+    """`subscribed` once spread `shared.audience` over the frame, and the audience's `kind`
+    (`room`, `shared`, `private`) overwrote the frame's own `subscribed`. The audience is one
+    nested key now, and the frame's `kind` is written once, as a constant."""
+    chat = _tree(PRODUCT_CHAT)
+    frames = [n for n in ast.walk(chat) if isinstance(n, ast.Dict)
+              and _constant_of(n, "kind") == "subscribed"]
+    assert len(frames) == 1, "the subscribed frame has moved"
+    node = frames[0]
+    assert None not in node.keys, "the subscribed frame spreads something over its own keys"
+    always, _sometimes = _written(chat, _scopes(chat)[node], node, set())
+    assert {"kind", "audience"} <= always
+    from beeverforge.api.events import Audience, SubscribedData
+
+    assert set(Audience.model_fields) == {"audience", "kind", "readers", "name", "shared_by",
+                                          "shared_at"}
+    assert SubscribedData.model_fields["audience"].annotation is Audience
+
+
+def test_what_waits_is_the_row_staged_for_writes_with_its_proposal():
+    """`staged_for` adds the proposal to what `staging.waiting_in` says waits, for the page to
+    redraw the card; `Staged` names it, optional, because a defect or a fact has none."""
+    from beeverforge.api.events import Proposal, Staged
+
+    chat = _tree(PRODUCT_CHAT)
+    found = [n for n in ast.walk(_function(chat, "staged_for"))
+             if isinstance(n, ast.Dict) and "proposal" in _keys(n)]
+    assert found, "`staged_for` no longer writes the proposal"
+    assert "proposal" in Staged.model_fields
+    assert not Staged.model_fields["proposal"].is_required()
+    assert Staged.model_fields["proposal"].annotation == Proposal | None
 
 
 def test_the_temporal_frame_writes_only_what_jobs_data_names():

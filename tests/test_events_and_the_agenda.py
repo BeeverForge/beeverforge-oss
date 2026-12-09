@@ -712,7 +712,8 @@ def test_the_module_WRITES_the_agenda_of_the_conversation_it_answers_into_its_fa
 def test_the_engine_tells_the_module_which_conversation_it_answers_in():
     engine = (ROOT / "beeverforge/product/engine.py").read_text()
     stage = engine[engine.index("    answering_in = getattr(module, \"answering_in\", None)"):]
-    assert stage.index("answering_in(thread)") < stage.index("answer = module.answer(")
+    # the call is the guarded one now (memory, ADR-0060): `ask` wraps `module.answer`
+    assert stage.index("answering_in(thread)") < stage.index("answer = _guarded(")
 
 
 def test_the_panel_page_draws_the_agenda_and_reads_it_on_NO_clock():

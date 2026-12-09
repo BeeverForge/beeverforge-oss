@@ -159,6 +159,7 @@ SENTENCES = {
     "card_said('survivor_missing')": "NOT_FOUND",
     "correction_refused('not_found')": "NOT_FOUND",
     "record_said('capability_not_found')": "NOT_FOUND",
+    "document_said('not_a_document')": "NOT_FOUND",
     "_w('accept_not_found')": "NOT_FOUND",
     "_w('decision_not_found')": "NOT_FOUND",
     "_w('drop_not_found')": "NOT_FOUND",
@@ -208,6 +209,8 @@ SENTENCES = {
     "correction_refused('verified_unknown')": "NOT_VALID",
     "correction_refused('rename')": "NOT_VALID",
     "record_said('not_a_capability')": "NOT_VALID",
+    "document_said('taken')": "NOT_VALID",
+    "document_said('not_an_audience')": "NOT_VALID",
     "record_said('capability_is_a_link')": "NOT_VALID",
     "_not_a_promise()": "NOT_VALID",
     "nothing_to_build()": "NOT_VALID",
@@ -277,6 +280,8 @@ SENTENCES = {
     "f'could not create '": "NOT_REFUSED",
     "f'could not push '": "NOT_REFUSED",
     "f'nothing to commit: '": "NOT_REFUSED",
+    "f'git could not move it: '": "NOT_REFUSED",
+    "f'git could not remove it: '": "NOT_REFUSED",
     "f'the repository does not take a direct commit ('": "NOT_REFUSED",
     # a parked card answered from the product page (#482): who may, what was given, the park the
     # engine reports, and a resume it could not be asked for or no longer took

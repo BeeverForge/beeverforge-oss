@@ -842,8 +842,8 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the model is not told what is still pending", ENGINE,
-     '                           pending=_proposal_summary(waiting) if waiting else "",',
-     '                           pending="",'),
+     '            pending=_proposal_summary(waiting) if waiting else "",',
+     '            pending="",'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-24 (#273): the refusal carries a comment now, so the anchor is the gate
@@ -937,8 +937,9 @@ MUTATIONS = [
     # RE-PINNED 2026-11-06 (#437): the same filter, inside `_not_the_platform(...)`
     # RE-PINNED 2026-12-01 (#713): the filter is the window's own, handed the arrival's ts
     ("the current message is handed to the model as its own history", ENGINE,
-     "                                      excluding=arrival_ts)",
-     '                                      excluding="")'),
+     # RE-PINNED 2026-12-09 (lot 6): the read is the whole conversation, by its key
+     "                                      excluding=arrival_ts, whole=True,",
+     '                                      excluding="", whole=True,'),
 
     # RE-PINNED 2026-09-24 (#266 slice 4): the scan moved into `_staged_here`, which finds a
     # proposal by its room OR by its conversation (another person's key in the same one); the cut
@@ -1059,9 +1060,9 @@ MUTATIONS = [
     # ── the intake ───────────────────────────────────────────────────────────────────────────────
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the model is never handed the intake", ENGINE,
-     '                           **({"intake": intake} if intake and _accepts_intake(module) '
+     '            **({"intake": intake} if intake and _accepts_intake(module) '
      "else {}))",
-     "                           **{})"),
+     "            **{})"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a turn never joins the intake case", ENGINE,

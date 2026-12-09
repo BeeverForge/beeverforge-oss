@@ -18,6 +18,13 @@ private one, and whether it was said to the role.
     distillate   a chunk of what a conversation that went quiet agreed, asked and decided, as a
                  model distilled it into the context repository (#269 slice 3, ADR-0053 D4) — a
                  reading, cited as evidence; a DIRECT conversation's comes back only to it
+    memory       one thing the role remembered of a person or of the product, written by a
+                 distiller or corrected by a person (`memory/people.py`, ADR-0060)
+
+EVERY ITEM SAYS HOW IT REACHED THE ROLE (ADR-0060). `origin_kind` is `private` (said in one
+person's own conversation), `room` (in a room), `shared` or `product` (what the product records
+itself), and `person` is the sealed digest of whom it is about — never a name. They are columns of
+every item and so of every vector, and the filters of `search.py` read them before any ranking.
 
 TIME AND SUPERSESSION ARE DATA (ADR-0053 D3). A requirement carries its status and the number that
 superseded it, exactly as the corpus says (`corpus.Requirement`); a row of its register carries the
@@ -42,7 +49,10 @@ from beeverforge.contracts.document import CLIENT, INTERNAL, DocumentRecord, nar
 DOCUMENT, DECISION, REQUIREMENT, CARD, TURN = ("document", "decision", "requirement", "card",
                                                "turn")
 DISTILLATE = "distillate"
-KINDS = (DOCUMENT, DECISION, REQUIREMENT, CARD, TURN, DISTILLATE)
+#: What the role remembered of its people and its product (`memory/people.py`, ADR-0060): a card
+#: entry, a promise, a decision, a nameless paraphrase of what was said in a private conversation.
+MEMORY = "memory"
+KINDS = (DOCUMENT, DECISION, REQUIREMENT, CARD, TURN, DISTILLATE, MEMORY)
 
 #: WHAT A PRODUCT PUBLISHES, and what it does not — every kind of `KINDS` on one side or the other
 #: (#988). A product publishes its context repository's documents, the decisions a model read in
@@ -54,7 +64,7 @@ KINDS = (DOCUMENT, DECISION, REQUIREMENT, CARD, TURN, DISTILLATE)
 #: (`tests/test_the_product_search_read_model.py`): "every kind is classified" is the guard that
 #: keeps a new kind from reaching a client's read by default.
 PUBLISHED_KINDS = (DOCUMENT, DECISION, REQUIREMENT, CARD)
-CONVERSATION_KINDS = (TURN, DISTILLATE)
+CONVERSATION_KINDS = (TURN, DISTILLATE, MEMORY)
 
 #: What an item says about itself. `current` is the only one handed over as what holds today;
 #: `superseded` and `dropped` are history, `closed` a card that is done with, `open` a card still
@@ -98,7 +108,20 @@ class Item:
     conversation: str = ""
     private: bool = False
     addressed: bool = True
+    #: how the item reached the role (`memory.people.ORIGINS`) and whom it is about (a sealed
+    #: digest, `speaker.sealed`) - "" when the item is nobody's
+    origin_kind: str = ""
+    person: str = ""
     extra: dict = field(default_factory=dict, compare=False)
+
+    def marked(self) -> str:
+        """`origin_kind`, as the item says it or as its kind implies it: a conversation's line is
+        private or a room's, everything the product holds itself is the product's."""
+        if self.origin_kind:
+            return self.origin_kind
+        if self.kind in (TURN, DISTILLATE, MEMORY):
+            return "private" if self.private else "room"
+        return "product"
 
 
 def conversation_digest(key: str) -> str:
@@ -192,7 +215,8 @@ def from_record(record: DocumentRecord) -> list[Item]:
                 date=record.date, date_from=record.date_from,
                 requirements=tuple(record.requirements), cards=tuple(record.cards))
     if distilled is not None:
-        base.update(private=distilled[0], conversation=distilled[1])
+        base.update(private=distilled[0], conversation=distilled[1],
+                    origin_kind="private" if distilled[0] else "room")
     if not record.readable:
         # NAMED BY ITS PATH AND ITS TITLE, so a search for it finds it — and finds that it could
         # not be read, which is the answer, rather than nothing
@@ -335,6 +359,11 @@ def from_turn(said, *, product: str) -> Item:
     where = str(said.where or "")
     who = "the role" if said.role == "agent" else "a person"
     digest = conversation_digest(where)
+    # WHOSE IT IS, SEALED (ADR-0060): the owner of a private conversation; in a room, whoever
+    # spoke - and nobody for a line the role said
+    from beeverforge.memory.people import person_digest
+
+    person = person_digest(where, "" if said.role == "agent" else str(said.actor or ""))
     return Item(id=f"turn:{digest}:{said.ts}", grp=f"turn:{digest}:{said.ts}", product=product,
                 kind=TURN, source=f"a {'private ' if is_private(where) else ''}conversation",
                 text=str(said.text or ""), audience=CLIENT, date=str(said.ts)[:10],
@@ -342,12 +371,34 @@ def from_turn(said, *, product: str) -> Item:
                 origin=f"a conversation — {who}"
                        + ("" if said.addressed else ", said in a group to somebody else"),
                 conversation=digest, private=is_private(where), addressed=bool(said.addressed),
+                origin_kind="private" if is_private(where) else "room", person=person,
                 extra={"ts": str(said.ts)})
+
+
+# ── what the role remembered ────────────────────────────────────────────────────────────────────
+
+def from_memory(entry, *, product: str) -> Item:
+    """One thing the role remembered (`memory.people.Entry`) as an item. It carries the marks the
+    log wrote with it - where it came from, whom it is about, which conversation it was distilled
+    from (a digest) - and nothing else about who said it. A private-origin entry is `private`, so
+    the filters that keep a private conversation's lines from other people keep it too; it reaches
+    another person's turn only through the block the confidence builder makes of it."""
+    private = entry.origin_kind == "private"
+    title = f"remembered — {entry.kind}" + (f" ({entry.label})" if entry.label else "")
+    return Item(id=f"mem:{entry.id}", grp=f"mem:{entry.id}", product=product, kind=MEMORY,
+                source="what the role remembered", title=title, text=entry.text,
+                audience=CLIENT, date=str(entry.ts)[:10], date_from="when it was learned",
+                origin=("what the role remembered of conversations - a reading, never a decision "
+                        "or a requirement; never name who said it"),
+                conversation=entry.conversation, private=private, addressed=True,
+                origin_kind=entry.origin_kind, person=entry.person,
+                extra={"scope": entry.scope, "kind": entry.kind, "label": entry.label,
+                       "topic": entry.topic})
 
 
 __all__ = [
     "CARD", "CLOSED", "CONVERSATION_KINDS", "CURRENT", "DECISION", "DISTILLATE", "DOCUMENT",
-    "DROPPED", "KINDS", "OPEN", "PUBLISHED_KINDS", "REQUIREMENT", "SUPERSEDED", "TURN",
-    "UNREADABLE", "Item", "chunks", "conversation_digest", "digest_of", "from_card", "from_record",
-    "from_requirement", "from_turn",
+    "DROPPED", "KINDS", "MEMORY", "OPEN", "PUBLISHED_KINDS", "REQUIREMENT", "SUPERSEDED", "TURN",
+    "UNREADABLE", "Item", "chunks", "conversation_digest", "digest_of", "from_card", "from_memory",
+    "from_record", "from_requirement", "from_turn",
 ]

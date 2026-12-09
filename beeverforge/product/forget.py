@@ -219,6 +219,16 @@ def conversations(where, members=()) -> dict[str, int]:
         counts["index lines"] = forget_conversations(where.key, list(members))
         counts["files sent in them"] = forget_product(where.key)
         counts["people who named them"] = forget_names(where.key)
+        # WHAT THE ROLE REMEMBERED OF ITS PEOPLE (ADR-0060): the cards and the nameless views are
+        # derived from the conversations just deleted, and a store that does not delete by kind
+        # refuses here by name, as it does for the transcript
+        from beeverforge.memory import people, thread
+
+        try:
+            counts["conversation summaries"] = thread.forget_product(where.key)
+            counts["memory events"] = people.forget_product(where.key)
+        except NotImplementedError as exc:
+            raise Unforgettable(str(exc)) from exc
     return counts
 
 

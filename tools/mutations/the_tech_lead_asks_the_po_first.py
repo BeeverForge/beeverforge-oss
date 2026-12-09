@@ -72,7 +72,9 @@ MUTATIONS = [
      "                                    marker=g.marker_for(qhash)),", "                                    marker=\"\"),"),
 
     ("the person is not mentioned", ASKS,
+     "        facts={\"note\": tl_voice.say(tl_voice.NARRATION, \"ask.asked\", lang,\n"
      "                                    mention=_mention(tracker, requester), questions=qs_text,",
+     "        facts={\"note\": tl_voice.say(tl_voice.NARRATION, \"ask.asked\", lang,\n"
      "                                    mention=\"\", questions=qs_text,"),
 
     ("a card that names nobody is parked and asked anyway", ASKS,
@@ -113,16 +115,18 @@ MUTATIONS = [
      "        if v.verdict == \"asked\":", "        if v.verdict == \"asked_\":", TEMPORAL_ASKED),
 
     # ── the person's answer ────────────────────────────────────────────────────────────────────
-    ("the person's answer is a fact about nothing, not a decision on the requirement", ACT,
-     "            **({\"requirement\": int(number)} if number.isdigit() else {}))", "            )"),
+    ("the person's answer is a fact about nothing, not a decision on the requirement", ASKS,
+     "        **({\"requirement\": int(number)} if number.isdigit() else {}))", "        )"),
 
-    ("the person's answer is not written on the card", ACT,
-     "        if trigger:\n            _write_the_answer_on_the_card(", 
-     "        if False:\n            _write_the_answer_on_the_card("),
+    ("the person's answer is not written on the card", ASKS,
+     "    write_the_answer_on_the_card(tracker, ref, question=question, answer=answer, who=who,\n"
+     "                                 lang=lang)\n",
+     "    pass\n"),
 
     # ── the person's answer to a park resumes the parked job (one site, on the next tick) ──────
-    ("the sweep never says a resume is due", ACT,
-     "        if trigger == ask_module.REQUIREMENT_PARK:", "        if False:"),
+    ("the sweep never says a resume is due", ASKS,
+     "              if ctx.get(\"trigger\", \"\") == knowledge_ask.REQUIREMENT_PARK else None)",
+     "              if False else None)"),
 
     ("the watch round never pays the resume debt", ACT,
      "    due_rows = await _resume_what_is_due(client, project_name, ledger, parked_now)",

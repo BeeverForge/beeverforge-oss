@@ -2414,6 +2414,93 @@ def file_document(*, docs_repo: str, clone_url: str, name: str, data: bytes, mes
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _in_the_context_repository(*, docs_repo: str, clone_url: str, base: str, message: str,
+                               change) -> WriteResult:
+    """One commit to the context repository: a shallow clone, `change(tmp) -> (ref, refusal)`,
+    the commit and the push. `ref` is what the caller is told on success; a `refusal` is a
+    `WriteResult` that wrote nothing, said by the change itself in the person's language."""
+    tmp = Path(tempfile.mkdtemp(prefix="beeverforge-document-"))
+    try:
+        rc, out = _git(gitpin.pinned(["clone", "--no-local", "--depth", "1", "--branch", base,
+                                      "--", clone_url, str(tmp)]))
+        if rc != 0:
+            return WriteResult(ok=False, refusal=NOT_REFUSED,
+                               detail=f"could not clone {docs_repo}: {_tail(out)}")
+        ref, refused = change(tmp)
+        if refused is not None:
+            return refused
+        rc, out = _git(["commit", "-m", message], cwd=tmp)
+        if rc != 0:
+            return WriteResult(ok=False, detail=f"nothing to commit: {_tail(out)}",
+                               refusal=NOT_REFUSED)
+        rc, out = _git(gitpin.pinned(["push", "--", clone_url, f"HEAD:{base}"]), cwd=tmp)
+        if rc != 0:
+            return WriteResult(ok=False, refusal=NOT_REFUSED,
+                               detail=f"the repository does not take a direct commit "
+                                      f"({_scrub(out)[-120:]})")
+        return WriteResult(ok=True, ref=ref)
+    finally:
+        import shutil
+
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _inside(root: Path, path: str) -> Path | None:
+    """`path` under `root`, or None for one that climbs out of it or is a link."""
+    where = (root / path).resolve()
+    try:
+        where.relative_to(root.resolve())
+    except ValueError:
+        return None
+    return None if (root / path).is_symlink() else where
+
+
+def move_document(*, docs_repo: str, clone_url: str, path: str, new_path: str, message: str,
+                  base: str = "main", language: str | None = None) -> WriteResult:
+    """Move one document inside the context repository (`git mv`), committed — who may read a
+    document is where it sits (`documents/record.py`), so changing it moves the file and keeps its
+    history. Refused, writing nothing, for a document that is not there, a destination that is
+    taken, and a path that leaves the repository. `ref` is the new path."""
+    from beeverforge.product.voice import document_said
+
+    def change(tmp: Path):
+        source, target = _inside(tmp, path), _inside(tmp, new_path)
+        if source is None or target is None or not source.is_file():
+            return "", WriteResult(ok=False, refusal=NOT_FOUND, detail=document_said(
+                "not_a_document", path=path, repo=docs_repo, language=language))
+        if target.exists():
+            return "", WriteResult(ok=False, refusal=NOT_VALID, detail=document_said(
+                "taken", path=new_path, repo=docs_repo, language=language))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        rc, out = _git(["mv", "--", path, new_path], cwd=tmp)
+        return (new_path, None) if rc == 0 else (
+            "", WriteResult(ok=False, refusal=NOT_REFUSED,
+                            detail=f"git could not move it: {_tail(out)}"))
+
+    return _in_the_context_repository(docs_repo=docs_repo, clone_url=clone_url, base=base,
+                                      message=message, change=change)
+
+
+def remove_document(*, docs_repo: str, clone_url: str, path: str, message: str,
+                    base: str = "main", language: str | None = None) -> WriteResult:
+    """Remove one document from the context repository, committed. Its history stays in git; it is
+    gone from the tree. Refused, writing nothing, for one that is not there."""
+    from beeverforge.product.voice import document_said
+
+    def change(tmp: Path):
+        source = _inside(tmp, path)
+        if source is None or not source.is_file():
+            return "", WriteResult(ok=False, refusal=NOT_FOUND, detail=document_said(
+                "not_a_document", path=path, repo=docs_repo, language=language))
+        rc, out = _git(["rm", "-q", "--", path], cwd=tmp)
+        return (path, None) if rc == 0 else (
+            "", WriteResult(ok=False, refusal=NOT_REFUSED,
+                            detail=f"git could not remove it: {_tail(out)}"))
+
+    return _in_the_context_repository(docs_repo=docs_repo, clone_url=clone_url, base=base,
+                                      message=message, change=change)
+
+
 #: What a decision cell may never contain unescaped: a pipe would split one decision into two
 #: cells and shift every later column, so the row renders as a different sentence than the person
 #: approved. Escaped rather than rejected — refusing a decision because it contains a "|" would be

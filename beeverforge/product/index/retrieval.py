@@ -18,8 +18,8 @@ searches a round.
 EVERY SEARCH IS RECORDED (D8): who formulated it — the engine or the role — the query, the hits
 (their ids, sources, dates and standing, never their text) and the conversation, as a digest, in
 `<product_state_dir>/searches.jsonl`. A wrong answer is then traceable to what was found. The query
-is a person's words, so the record keeps the transcript's retention (`RETENTION_DAYS`) and forgets
-past it. A log line per search carries the counts and never the words.
+is a person's words, so the record keeps the transcript's retention (the operator's bound, none
+by default) and forgets past it. A log line per search carries the counts and never the words.
 
 A PRIVATE CONVERSATION'S LINES COME BACK ONLY TO IT, and a room is searched for everybody in it: the
 audience is the turn's (`documents/record.py::turn_audience`), and a pack another conversation's
@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.contracts.document import INTERNAL
@@ -46,6 +46,7 @@ from beeverforge.product.index.items import (
     DISTILLATE,
     DOCUMENT,
     DROPPED,
+    MEMORY,
     OPEN,
     PUBLISHED_KINDS,
     REQUIREMENT,
@@ -118,10 +119,25 @@ def said_of(project) -> list:
     return out
 
 
+def remembered(project):
+    """What the role remembers, as the log stands (`memory/people.py`) - or None when the log could
+    not be read, which leaves the index's memory as it was: said in the log, never as an empty
+    memory (a removal the next sync would make from a failed read)."""
+    from beeverforge.memory import people
+
+    try:
+        return people.live(project)
+    except Exception as exc:  # noqa: BLE001 - the index keeps the memory it had
+        log.warning("BEEVERFORGE_MEMORY_UNREAD product=%s (%s) - the index keeps what it held of "
+                    "the role's memory", getattr(project, "name", "?"), str(exc)[:160])
+        return None
+
+
 def refresh(project, *, corpus=None, requirements_dir: str = "requirements", cards=None,
             said=None, embed_limit: int | None = EMBED_PER_TURN) -> Synced:
     """The product's index brought up to what this caller has read: its document records always,
-    and the corpus, the board and the conversations when handed."""
+    the role's memory always (it is one read of its own log), and the corpus, the board and the
+    conversations when handed."""
     from beeverforge.product.documents.store import Store
     from beeverforge.product.key import product_key
 
@@ -129,7 +145,18 @@ def refresh(project, *, corpus=None, requirements_dir: str = "requirements", car
     row, why = embedder()
     return sync(Index(key), records=Store(key), corpus=corpus, requirements_dir=requirements_dir,
                 cards=cards, member=str(getattr(project, "name", "") or ""), said=said,
-                embedder=row, degraded=why, embed_limit=embed_limit)
+                memory=remembered(project), embedder=row, degraded=why, embed_limit=embed_limit)
+
+
+def refresh_memory(project, *, embed_limit: int | None = 200) -> Synced:
+    """The role's memory alone brought into the index - what the turn does before it builds its
+    confidence block, so what was distilled a moment ago is found at once."""
+    from beeverforge.product.key import product_key
+
+    key = product_key(project)
+    row, why = embedder()
+    return sync(Index(key), memory=remembered(project), embedder=row, degraded=why,
+                embed_limit=embed_limit)
 
 
 # ── the searches ────────────────────────────────────────────────────────────────────────────────
@@ -348,6 +375,9 @@ def _hit_lines(n: int, hit: Hit) -> list[str]:
         lines.append(f"- status: {_STANDING[hit.status]}")
     elif hit.kind == TURN:
         lines.append("- status: evidence of what was said — never name who said it")
+    elif hit.kind == MEMORY:
+        lines.append("- status: what the role remembered - evidence, never a requirement or a "
+                     "decision of the product; use it to stay coherent and never name who said it")
     elif hit.kind == DISTILLATE:
         lines.append("- status: a model's reading of a conversation — evidence of what was said, "
                      "agreed or asked, with its date; never a requirement or a decision of the "
@@ -432,7 +462,7 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
            now: datetime | None = None) -> None:
     """Append one search to the product's record, and forget what is past retention. Never raises:
     a record that could not be written is an ERROR line, and the search still answers."""
-    from beeverforge.memory.transcript import RETENTION_DAYS
+    from beeverforge.memory.transcript import retention_cutoff
     from beeverforge.util.filelock import Waited, lock_beside
 
     when = now or datetime.now(UTC)
@@ -445,7 +475,8 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
         "hits": [_entry(h) for h in found.hits]},
         ensure_ascii=False, sort_keys=True)
     path = searches_path(key)
-    cutoff = (when - timedelta(days=RETENTION_DAYS)).isoformat(timespec="seconds")
+    bound = retention_cutoff(when)
+    cutoff = bound.isoformat(timespec="seconds") if bound is not None else ""
     lock = lock_beside(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -458,7 +489,8 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
                 handle.write(line + "\n")
             return
         try:
-            _forget_old(path, cutoff)
+            if cutoff:
+                _forget_old(path, cutoff)
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(line + "\n")
         finally:

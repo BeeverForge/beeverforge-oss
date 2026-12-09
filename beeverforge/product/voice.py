@@ -1054,6 +1054,26 @@ _STAGE = {
         "writing": "registrando",
         "card_draft": "escrevendo o cartão",
         "card_review": "revisando o cartão ({step}/{of})",
+        # WHAT THE MODEL IS DOING WHILE ITS ANSWER IS WRITTEN (#76586), read off the tools it
+        # reaches for — never a path, never a tool's name
+        "requirements": "lendo os requisitos",
+        "looking": "consultando a documentação",
+        "composing": "escrevendo a resposta",
+    },
+    # EUROPEAN PORTUGUESE SAYS ITS PROGRESSIVE WITH "a" + INFINITIVE, and `to_pt_pt` converts a
+    # gerund only after estar/ficar/continuar - a bare status line would read in Brazilian forms
+    "pt-PT": {
+        "reading": "a ler a conversa",
+        "answering": "a pensar na resposta",
+        "board": "a ler o quadro",
+        "drafting": "a escrever a proposta",
+        "breaking_down": "a dividir o requisito em cartões",
+        "writing": "a registar",
+        "card_draft": "a escrever o cartão",
+        "card_review": "a rever o cartão ({step}/{of})",
+        "requirements": "a ler os requisitos",
+        "looking": "a consultar a documentação",
+        "composing": "a escrever a resposta",
     },
     "en": {
         "reading": "reading the conversation",
@@ -1064,7 +1084,23 @@ _STAGE = {
         "writing": "writing it down",
         "card_draft": "writing the card",
         "card_review": "reviewing the card ({step} of {of})",
+        "requirements": "reading the requirements",
+        "looking": "looking through the documentation",
+        "composing": "writing the answer",
     },
+}
+#: A MESSAGE SENT WHILE THE ROLE IS ANSWERING is kept, in its place, and says so on one status line
+#: (#76586). It names nobody: whose answer is in progress is not the sender's to know (D5).
+_QUEUED = {
+    "pt-BR": "na fila — a resposta em curso termina primeiro",
+    "en": "queued — the answer in progress finishes first",
+}
+#: THE PLATFORM'S OWN LINE when a person ended an answer (#76546), recorded and shown after what
+#: had been written. It says what is true — and the one thing the person needs to know: nothing the
+#: turn might have staged or written was.
+_STOPPED = {
+    "pt-BR": "Parado. Nada foi registrado.",
+    "en": "Stopped. Nothing was recorded.",
 }
 #: How it introduces itself. Named or not, and never with a gendered article — "meu nome é Nina"
 #: reads correctly for any name a client picks, "sou a Nina" does not.
@@ -1280,6 +1316,50 @@ def manual_verify_question(*, ref: str, criteria: list[str], language: str | Non
 
 def manual_verify_accepted(*, ref: str, language: str | None = None) -> str:
     return _pick(_MANUAL_VERIFY_ACCEPTED, language).format(ref=ref_label(ref))
+
+
+#: YOUR ANSWER FOR THE TECH LEAD (flow v2 lot 5, PBI 76633): the one confirmation the role stages in
+#: a needs-action conversation when it holds the person's answer — and what is said when given.
+_TL_ANSWER_ASK = {
+    "pt-BR": "Isto é o que vou passar ao Tech Lead sobre {ref}:\n\n> {text}{files}\n\n"
+             "Posso enviar? Diga sim para enviar, ou me corrija e eu reescrevo.",
+    "en": "This is what I will pass to the Tech Lead about {ref}:\n\n> {text}{files}\n\n"
+          "Shall I send it? Say yes to send it, or correct me and I will write it again.",
+}
+_TL_ANSWER_FILES = {"pt-BR": "\n\nDocumentos: {files}", "en": "\n\nDocuments: {files}"}
+_TL_ANSWER_SAID = {
+    "given": {
+        "pt-BR": "Entreguei ao Tech Lead. {ack}",
+        "en": "I gave it to the Tech Lead. {ack}",
+    },
+    "already": {
+        "pt-BR": "Isto já estava resolvido: {where}. Nada mais a fazer aqui.",
+        "en": "This was already settled: {where}. Nothing more to do here.",
+    },
+    "not_recorded": {
+        "pt-BR": "Não consegui registrar a sua resposta agora, então nada mudou. Diga sim de novo "
+                 "em um instante.",
+        "en": "I could not record your answer just now, so nothing changed. Say yes again in a "
+              "moment.",
+    },
+    "no_session": {
+        "pt-BR": "Esta conversa não está ligada a uma pergunta do Tech Lead, então não há a quem "
+                 "entregar.",
+        "en": "This conversation is not tied to a question of the Tech Lead, so there is nobody "
+              "to give it to.",
+    },
+}
+
+
+def tl_answer_confirmation(*, ref: str, text: str, files: list[str],
+                           language: str | None = None) -> str:
+    named = (_pick(_TL_ANSWER_FILES, language).format(files=", ".join(files)) if files else "")
+    return _pick(_TL_ANSWER_ASK, language).format(ref=ref_label(ref), text=" ".join(
+        str(text or "").split())[:600], files=named)
+
+
+def tl_answer_said(kind: str, *, language: str | None = None, **params: str) -> str:
+    return _pick(_TL_ANSWER_SAID[kind], language).format(**params)
 
 
 #: A DELIVERABLE THAT IS NOT A CARD FOR THE BUILDER (S3, PBI 76562): a business document or a
@@ -1509,7 +1589,17 @@ def cannot_draft(*, alerted: bool, language: str | None = None) -> str:
     return _pick(_CANNOT_DRAFT_ALERTED if alerted else _CANNOT_DRAFT, language)
 
 
-_OWN_VOICE = {"broke": _BROKE, "unavailable": _UNAVAILABLE,
+def stopped(*, language: str | None = None) -> str:
+    """The line a stopped turn ends with (#76546)."""
+    return _pick(_STOPPED, language)
+
+
+def queued_status(*, language: str | None = None) -> str:
+    """The status line of a message that waits behind the answer in progress (#76586)."""
+    return _pick(_QUEUED, language)
+
+
+_OWN_VOICE = {"stopped": _STOPPED, "broke": _BROKE, "unavailable": _UNAVAILABLE,
               "cannot_answer": _CANNOT_ANSWER, "cannot_answer_alerted": _CANNOT_ANSWER_ALERTED,
               "cannot_draft": _CANNOT_DRAFT, "cannot_draft_alerted": _CANNOT_DRAFT_ALERTED}
 
@@ -2902,6 +2992,24 @@ _RECORD_SAID = {
         "en": ("I could not write the survey just now. Nothing was recorded — the team has been "
                "told and will sort it out.")},
 }
+
+
+#: WHAT A DOCUMENT'S MOVE OR REMOVAL REFUSES WITH, in the person's language: the document is not
+#: one of the product's, its new place is taken, or the audience is not one of the two.
+_DOCUMENT_SAID = {
+    "not_a_document": {"pt-BR": "{path} não é um documento de {repo}.",
+                       "en": "{path} is not a document of {repo}."},
+    "taken": {"pt-BR": "{path} já está ocupado.", "en": "{path} is already taken."},
+    "not_an_audience": {"pt-BR": "{audience} não é quem pode ler um documento - diga {audiences}.",
+                        "en": "{audience} is not who may read a document - say {audiences}."},
+}
+
+
+def document_said(reason: str, *, path: str = "", repo: str = "", audience: str = "",
+                  audiences: str = "", language: str | None = None) -> str:
+    """What a document's move or removal answers for itself, in the person's language."""
+    return _pick(_DOCUMENT_SAID[reason], language).format(
+        path=path, repo=repo, audience=audience, audiences=audiences)
 
 
 def record_said(reason: str, *, number: object = "", term: str = "", body: str = "",

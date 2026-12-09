@@ -716,6 +716,11 @@ def remember(thread: str, entry: dict, *, lang=None, project=None, person: str =
     in ANOTHER conversation, the line that says so without a name (`_sequenced`) — every staging
     site says it because every staging site already says what this returns.
     """
+    # A TURN A PERSON STOPPED STAGES NOTHING (#76546): the engine reached here with a proposal in
+    # hand — the model had written its marker — and the person had already said stop
+    from beeverforge.product import stop
+
+    stop.checkpoint()
     # THE PRODUCT IT WAS STAGED FOR (#471), before the sequence and the mirror's freeze, so the
     # durable row carries it too; the summary, and so the token, never reads it
     entry = _stamp({**entry, "staged_at": time.time()}, project)

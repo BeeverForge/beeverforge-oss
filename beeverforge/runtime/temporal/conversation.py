@@ -86,6 +86,7 @@ with workflow.unsafe.imports_passed_through():
         ConversationInput,
         OverheardInput,
         ReportInput,
+        StopAsk,
         TurnInput,
         TurnProgress,
     )
@@ -198,6 +199,11 @@ class ConversationWorkflow:
         #: the moment the turn starts until its answer is published — past the bound too. Not
         #: carried across continue-as-new: a run never continues while a turn of its own works.
         self._working: dict[str, dict] = {}
+        #: WHOSE EACH TURN STILL WORKING IS, and which of them a person ended (#76546). Stopping is
+        #: asked of a turn that works — the one running, or one past its bound whose answer has not
+        #: come back — and the worker running it asks (`stop_asked`) on its own short clock.
+        self._owner: dict[str, str] = {}
+        self._stopped: dict[str, str] = {}
 
     # ── the door's signal ───────────────────────────────────────────────────────────────────────
 
@@ -227,7 +233,7 @@ class ConversationWorkflow:
             answered = ((self._covers_of(arrival.in_reply_to) or [arrival.in_reply_to])
                         if arrival.in_reply_to else [])
             # the late answer of a turn past its bound: its stage goes as its answer arrives (#395)
-            self._working.pop(arrival.in_reply_to, None)
+            self._forget(arrival.in_reply_to)
             self._joined = True
             self._publish([*answered, arrival.id], list(arrival.replies), final=True)
             return
@@ -258,7 +264,27 @@ class ConversationWorkflow:
         dropped: a status must never outlive the answer it stood in for."""
         if step.turn not in self._working:
             return
-        self._working[step.turn] = {"stage": step.stage, "words": step.words}
+        said = self._working[step.turn]
+        # the stage is the latest told; the TEXT only ever moves forward (#76586): a signal that
+        # overtook a later one is the older one it is, and is not shown over it
+        if step.n >= int(said.get("n") or 0) and step.partial:
+            said.update({"partial": step.partial, "n": step.n})
+        if step.stage or step.words:
+            said.update({"stage": step.stage, "words": step.words})
+
+    @workflow.signal
+    def stop(self, ask: StopAsk) -> None:
+        """A PERSON ENDED THIS TURN (#76546), as the door checked they may. Only a turn that works
+        can be ended — one answered, or never started here, is nothing to stop — and the worker
+        running it hears it on its next look (`stop_asked`)."""
+        if ask.turn in self._working:
+            self._stopped[ask.turn] = ask.by or "?"
+
+    def _forget(self, turn: str) -> None:
+        """A turn works no more: its stage, its text, its owner and a stop asked of it go."""
+        self._working.pop(turn, None)
+        self._owner.pop(turn, None)
+        self._stopped.pop(turn, None)
 
     # ── what the door and the transports read ───────────────────────────────────────────────────
 
@@ -303,6 +329,18 @@ class ConversationWorkflow:
                 "replies": list(replies or [])}
 
     @workflow.query
+    def stop_asked(self, turn: str) -> bool:
+        """Whether a person ended this turn — what the worker running it asks, a few times a second,
+        so a Stop is not heard at the next heartbeat but within a moment."""
+        return turn in self._stopped
+
+    @workflow.query
+    def working_for(self) -> dict:
+        """The turns that work and whose they are — `{turn id: speaker}` — which the door reads to
+        decide who may stop them. The speaker's id, to a caller that is the engine's own."""
+        return dict(self._owner)
+
+    @workflow.query
     def watch(self, cursor: int) -> dict:
         """EVERYTHING A TRANSPORT SUBSCRIBED TO THIS CONVERSATION HAS NOT BEEN HANDED YET, and the
         role's presence in it now (#266 slice 5, ADR-0051 D13, D15).
@@ -331,9 +369,27 @@ class ConversationWorkflow:
 
     def _presence(self) -> dict:
         groups = _people_waiting(self._pending)
-        return {"running": bool(self._running), "fast": len(self._fast) + len(self._answering),
-                "waiting": [speaker for speaker, _project in groups],
-                "working": len(self._working), "stage": self._stage_now()}
+        out = {"running": bool(self._running), "fast": len(self._fast) + len(self._answering),
+               "waiting": [speaker for speaker, _project in groups],
+               "working": len(self._working), "stage": self._stage_now()}
+        shown = self._shown_now()
+        if shown is not None:
+            turn, said = shown
+            out["turn"] = turn
+            if said.get("partial"):
+                out["partial"] = {"turn": turn, "text": said["partial"], "n": int(said["n"])}
+        return out
+
+    def _shown_now(self) -> tuple[str, dict] | None:
+        """The turn whose status and text a surface shows (#76586): the running turn's when it has
+        said anything, else the latest turn past its bound that has — ONE, like the stage."""
+        running = self._running[-1].id if self._running else ""
+        order = ([running] if running else []) + list(reversed(list(self._working)))
+        for turn in order:
+            said = self._working.get(turn)
+            if said and (said.get("words") or said.get("partial")):
+                return turn, said
+        return None
 
     def _stage_now(self) -> str:
         """The words of the stage a surface shows (#395): the running turn's when it has said one,
@@ -502,6 +558,7 @@ class ConversationWorkflow:
         ids = [a.id for a in turn]
         last = turn[-1]
         self._working[work.id] = {"stage": "", "words": ""}
+        self._owner[work.id] = last.speaker
         handle = workflow.start_activity(
             conversation_turn, work, start_to_close_timeout=TURN_CEILING,
             heartbeat_timeout=HEARTBEAT, retry_policy=TURN_RETRY)
@@ -521,7 +578,7 @@ class ConversationWorkflow:
             self._running = []
             return
         self._running = []
-        self._working.pop(work.id, None)
+        self._forget(work.id)
         self._publish(ids, self._replies_of(handle, last), final=True)
 
     def _replies_of(self, handle, last: Arrival) -> list[dict]:
@@ -559,7 +616,7 @@ class ConversationWorkflow:
         finally:
             # however it ended — reported, published here, or nothing to say — the turn works no
             # more, and a stage left behind would say it did (#395)
-            self._working.pop(work.id, None)
+            self._forget(work.id)
             self._busy -= 1
 
     # ── what is not addressed to the role: kept, never turned ───────────────────────────────────

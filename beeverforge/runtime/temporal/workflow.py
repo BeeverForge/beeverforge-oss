@@ -67,6 +67,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.runtime import ci_park
     from beeverforge.runtime.temporal.activities import (
         adjust_pr,
+        back_up_product_state,
         card_adjusted,
         card_question_sweep,
         check_ci_status,
@@ -1071,6 +1072,20 @@ class MetricsPurgeWorkflow:
         return await workflow.execute_activity(
             purge_expired_records,
             start_to_close_timeout=timedelta(minutes=10),
+            retry_policy=_ONCE,
+        )
+
+
+@workflow.defn
+class MetricsBackupWorkflow:
+    """Today's dated archive of what cannot be rebuilt (`beeverforge/backup.py`), once a day, only
+    on a deployment that set `BEEVERFORGE_BACKUP_DIR` (`schedule.ensure_metrics_backup`)."""
+
+    @workflow.run
+    async def run(self) -> str:
+        return await workflow.execute_activity(
+            back_up_product_state,
+            start_to_close_timeout=timedelta(minutes=30),
             retry_policy=_ONCE,
         )
 

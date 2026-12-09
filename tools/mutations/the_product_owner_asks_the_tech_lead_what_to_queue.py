@@ -1,0 +1,85 @@
+"""The product owner sees the board and asks the Tech Lead what to queue and in which order
+(flow v2 lot 5, PBI 76631).
+
+The claims, each held by a test this plan cuts under:
+
+  - a backlog card carries the start check's verdict, and a card nobody checked is not called
+    ready; a queued card carries its place and what it waits for;
+  - the Tech Lead queues a ready card and refuses one that is not ready, with the plain reason; a
+    check only a person can settle is put to the person first;
+  - a reorder is refused when the card would go before one it waits for (or after one that waits
+    for it), and is otherwise applied on the side the person asked for;
+  - every request is kept, closed once answered, listed newest first and bounded; an ask is "in
+    flight" only while it is recent.
+"""
+
+TEST = "tests/test_the_product_owner_asks_the_tech_lead_what_to_queue.py"
+ASKS = "beeverforge/product/techlead_asks.py"
+VIEW = "beeverforge/product/board_view.py"
+CATALOG = "beeverforge/actions/catalog.py"
+
+MUTATIONS = [
+    ("the start check is skipped, and a card that cannot start is queued", ASKS,
+     "    if verdict is not None:\n        return _refused(world, ticket, verdict)\n",
+     "    pass\n"),
+
+    ("a problem only a person can settle is never put to the person", ASKS,
+     "    if not (set(verdict.kinds) & PERSON_KINDS):\n",
+     "    if True:\n"),
+
+    ("a reorder is never checked against what the card waits for", ASKS,
+     "    broken = _violation(new, waits, ref)\n",
+     "    broken = None\n"),
+
+    ("a dependency is read backwards, and a card goes before the one it waits for", ASKS,
+     "if dep in place and place[dep] > place[_shown(ref)] and moved in (ref, _bare(dep)):",
+     "if dep in place and place[dep] < place[_shown(ref)] and moved in (ref, _bare(dep)):"),
+
+    ("`after` puts the card before the other one", ASKS,
+     "    at = rest.index(other) + (0 if side == \"before\" else 1)\n",
+     "    at = rest.index(other)\n"),
+
+    ("a request is never closed, and stays open for ever", ASKS,
+     "        world.write_ledger(closing)\n",
+     "        pass\n"),
+
+    ("an ask stays in flight for ever", ASKS,
+     "        if timedelta(0) <= age <= timedelta(minutes=IN_FLIGHT_MINUTES):\n",
+     "        if timedelta(0) <= age:\n"),
+
+    ("the requests are listed oldest first", ASKS,
+     "key=lambda x: x.ts,\n                  reverse=True)",
+     "key=lambda x: x.ts,\n                  reverse=False)"),
+
+    ("the list of requests is not bounded", ASKS,
+     "    for loop in mine[:max(1, min(int(limit), MAX_LISTED))]:\n",
+     "    for loop in mine:\n"),
+
+    ("a card nobody checked is called ready", VIEW,
+     "            card[\"ready\"], card[\"reason\"] = None, \"\"\n",
+     "            card[\"ready\"], card[\"reason\"] = True, \"\"\n"),
+
+    ("a card the check refused is called ready", VIEW,
+     "            card[\"ready\"] = verdict is None\n",
+     "            card[\"ready\"] = True\n"),
+
+    ("a queued card says it waits for nothing", VIEW,
+     "        card[\"waits_for\"] = waits.get(card[\"ref\"], [])\n",
+     "        card[\"waits_for\"] = []\n"),
+
+    ("a queued card has no place", VIEW,
+     "        card[\"position\"] = place\n",
+     "        card[\"position\"] = 0\n"),
+
+    ("the finished cards are not bounded", VIEW,
+     "reverse=True)[:MAX_DONE]",
+     "reverse=True)"),
+
+    ("the queue is chained from the wrong card, and the order is not the one asked", CATALOG,
+     "            previous = str(ref)\n        forget_board(self.proj.name)\n",
+     "            previous = None\n        forget_board(self.proj.name)\n"),
+
+    ("a board that will not place a card is read as having placed it", CATALOG,
+     "                return False, f\"the board did not place #{ref}\"\n",
+     "                continue\n"),
+]

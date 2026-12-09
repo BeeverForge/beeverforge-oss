@@ -69,8 +69,9 @@ MUTATIONS = [
      "            feedback = problems"),
 
     ("the card is drafted without the conversation", ENGINE,
-     "    ex.conversation = said\n    said = _with_elsewhere(",
-     '    ex.conversation = ""\n    said = _with_elsewhere('),
+     # RE-PINNED 2026-12-09 (lot 6): the turn is counted after the conversation is kept
+     "    ex.conversation = said\n    from beeverforge.product import turn_log\n",
+     '    ex.conversation = ""\n    from beeverforge.product import turn_log\n'),
 
     ("the confirmation shows the title alone", ENGINE,
      "    ask = ticket_confirmation(title=title, card=composed.card, unjudged=composed.unjudged,",

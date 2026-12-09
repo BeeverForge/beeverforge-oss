@@ -154,6 +154,26 @@ class Proposal(BaseModel):
     summary: list[str] = []
     #: every related requirement with its whole explanation, in the record's words
     relations: list[Relation] = []
+    #: what the draft replaces (by number) and the areas it says it affects, verbatim
+    supersedes: list[int] = []
+    affects: list[str] = []
+
+    def framed(self) -> dict:
+        """This proposal as the panel's frames carry it (`events.Proposal`)."""
+        return proposal_frame(self.model_dump(mode="json")) or {}
+
+
+def proposal_frame(dumped: dict | None) -> dict | None:
+    """A dumped `Proposal` as a frame says it: `relations` is what it supersedes and affects, and
+    `related` the requirements it relies on, narrows, repeats or reverses, whole. A proposal that
+    is already framed, or none, is handed back as it came."""
+    if not dumped or isinstance(dumped.get("relations"), dict):
+        return dumped or None
+    framed = {k: v for k, v in dumped.items() if k not in ("relations", "supersedes", "affects")}
+    framed["relations"] = {"supersedes": list(dumped.get("supersedes") or []),
+                           "affects": list(dumped.get("affects") or [])}
+    framed["related"] = list(dumped.get("relations") or [])
+    return framed
 
 
 class Reply(BaseModel):
@@ -299,6 +319,9 @@ class Exchange:
         #: conversation — never what `_with_elsewhere` adds from others, which must not reach a card
         #: on the board.
         self.conversation = ""
+        #: How many characters of the conversation stood after the summary's cut when the role
+        #: read it (lot 6): near `thread.THRESHOLD`, the turn ends by asking for a summary.
+        self.thread_tail = 0
         self.intake = ""
         #: THE DRAFT THIS TURN MAY REPLACE (#661): the proposal still waiting for this person's
         #: yes, or the one this message's "no" just took off the table. A draft written after it
@@ -371,7 +394,7 @@ class Exchange:
 
 
 def turn(project, message: Message, *, module=None, again: bool = False,
-         progress=None) -> list[Reply]:
+         progress=None, partial=None, halt=None) -> list[Reply]:
     """One message to the product role. Returns every reply it earned, receipts first.
 
     `again` says this message was being answered before, by an attempt that did not finish — the
@@ -394,14 +417,26 @@ def turn(project, message: Message, *, module=None, again: bool = False,
     `progress` is the sink the turn's stages are told to while it works (#395): `(stage, counts)`,
     one of `product.progress.STAGES`. The worker's turn hands its conversation one, so the panel
     can say "lendo o quadro…" in place of minutes of nothing; a caller that hands none (a chat
-    add-on calling directly, a test) gets exactly the turn it always got."""
+    add-on calling directly, a test) gets exactly the turn it always got.
+
+    `partial` is the sink the answer's text is told to WHILE THE MODEL WRITES IT (#76586): the
+    text so far, whole, throttled (`product/streaming.py`). The final reply is what it always was.
+
+    `halt` is the turn's stop (#76546, `product/stop.py`): a person ended it. The harness is
+    killed, the turn's next step raises `TurnStopped` — at the model call, and at the staging door
+    — and this answers with what the person had been shown, marked as stopped, and the platform's
+    line. Nothing the turn had not recorded is recorded: no reply is, no draft, no proposal."""
     from beeverforge.memory import transcript
+    from beeverforge.product import stop, streaming, turn_log
 
     name = getattr(project, "name", "?")
     if message.project != name:
         raise ValueError(f"a message for {message.project!r} was handed the project {name!r}")
     text, user, thread, channel = message.text, message.speaker, message.conversation, message.room
+    # WHAT THIS TURN SPENDS is counted from here to its end and said in one line (lot 6)
+    spent, spending = turn_log.begin()
     reply: Reply | str | None = None
+    halted: list[Reply] = []
     ex: Exchange | None = None
     # ADR-0024 layer 0, the PERSON's turn: recorded on ARRIVAL, not after the reply. An answer here
     # can take minutes (a model call, a checkout), and a follow-up message that lands meanwhile
@@ -429,8 +464,13 @@ def turn(project, message: Message, *, module=None, again: bool = False,
     try:
         ex = Exchange(project, message, module)
         # THE STAGES ARE TOLD FOR AS LONG AS THE STAGES RUN, and not a moment after (#395)
-        with _progress.reporting(progress):
+        with _progress.reporting(progress), streaming.partials(partial), stop.holding(halt):
             reply = _answer(ex, arrival_ts=arrival_ts)
+    except stop.TurnStopped as ended:
+        # A PERSON ENDED THE TURN: no reply to record, nothing staged — what was shown, and the
+        # platform's line
+        reply = None
+        halted = stopped_replies(project, message, shown=ended.shown, again=again)
     except Exception:  # noqa: BLE001 — a bad message must never kill the socket
         # SILENCE IS THE WORST ANSWER. Returning None here meant the person wrote to their PO and
         # got nothing — indistinguishable from being ignored, and invisible to us until they
@@ -451,11 +491,94 @@ def turn(project, message: Message, *, module=None, again: bool = False,
             # proposal she made, whichever way it reaches the person
             _answered(project, message, reply, again=again)
         release(ex.module if ex is not None else module)
+        turn_log.finish(spent, spending, project=name)
     said = list(ex.replies) if ex is not None else []
+    said.extend(halted)
     if reply:
         said.append(reply if isinstance(reply, Reply) else Reply(text=str(reply)))
+    if ex is not None and ex.thread_tail >= thread_memory_headroom():
+        _keep_the_thread(project, thread, channel)
     return [r.model_copy(update={"addressed_to": user, "in_reply_to": message.id,
                                  "conversation": thread}) for r in said]
+
+
+def stopped_replies(project, message: Message, *, shown: str = "", again: bool = False,
+                    arrived: bool = True) -> list[Reply]:
+    """What a stopped turn says and keeps (#76546): the words the person had been shown, recorded
+    as the role's line and marked `stopped`, and the platform's own line in the person's language —
+    the two replies, and the two rows the transcript keeps.
+
+    THE ONLY THINGS A STOPPED TURN WRITES. `arrived` is False for a turn stopped before the engine
+    began (it waited for a slot), whose arrival line was never written: it is written here, under
+    the moment it was said, as `turn` writes it."""
+    from beeverforge.memory import transcript
+    from beeverforge.product import voice
+
+    if not arrived:
+        project, _ = held_in(project, message, None)    # `turn` has done this for one that began
+    line = voice.stopped(language=getattr(project, "language", None))
+    text = str(shown or "").strip()
+    try:
+        if not arrived:
+            transcript.record(project, thread=message.conversation, role="person",
+                              text=message.text, actor=message.speaker, channel=message.room,
+                              message_id=message.id, in_reply_to=message.in_reply_to,
+                              at=message.at, **_files_of(message))
+        if again:
+            transcript.supersede(project, thread=message.conversation, answering=message.id)
+        for said in ([text] if text else []) + [line]:
+            transcript.record(project, thread=message.conversation, role="agent", text=said,
+                              channel=message.room, in_reply_to=message.id, kind=STOPPED)
+    except Exception:  # noqa: BLE001 — the stop is the answer; a record that failed is logged
+        log.warning("[%s] could not record the stopped turn", getattr(project, "name", "?"),
+                    exc_info=True)
+    return [Reply(text=said, addressed_to=message.speaker, in_reply_to=message.id,
+                  conversation=message.conversation)
+            for said in ([text] if text else []) + [line]]
+
+
+#: The kind a stopped turn's lines are recorded as: neither the role's answer nor a platform line a
+#: later turn should read as one it said.
+STOPPED = "stopped"
+
+
+def thread_memory_headroom() -> int:
+    """How near `thread.THRESHOLD` a conversation's tail must be, after this turn's own line and its
+    reply have been added, for the turn to end by asking for a summary: a turn's two lines are a
+    few thousand characters at the most, and a conversation further from it cannot be due."""
+    from beeverforge.memory import thread as thread_memory
+
+    return thread_memory.THRESHOLD - thread_memory.HEADROOM
+
+
+def _keep_the_thread(project, thread: str, channel: str) -> None:
+    """Fold the conversation's oldest turns into its summary when they are due — OFF THE TURN'S
+    PATH: the replies are returned, and a thread of its own reads the conversation, and when it has
+    outgrown `thread.THRESHOLD` asks a cheap model for the summary (`memory/thread.py`). Never
+    raises, never waits: a summary that did not get written is read as far as it fits."""
+    try:
+        from beeverforge.memory import thread as thread_memory
+
+        if not (thread or channel):
+            return
+        thread_memory.after_the_reply(
+            project, thread=thread or channel, channel=channel if thread else "",
+            ask_with=lambda: _summariser(project), keep=_not_the_platform)
+    except Exception:  # noqa: BLE001 — the summary is a convenience of the next turn
+        log.warning("[%s] could not start the conversation's summary",
+                    getattr(project, "name", "?"), exc_info=True)
+
+
+def _summariser(project):
+    """The call that writes a summary: the judge's harness — the reviewer axis, a cheaper model
+    than the planner's — in a room of its own, metered as `thread.PHASE`. Raises when the
+    deployment has none, and the caller says so."""
+    from beeverforge.adapters.agent.registry import build_asker
+    from beeverforge.memory import thread as thread_memory
+    from beeverforge.product import cards
+
+    return cards.in_a_room(project, build_asker(project, role=cards.JUDGE_ROLE),
+                           thread_memory.PHASE)
 
 
 def _answered(project, message: Message, reply: Reply | str, *, again: bool) -> None:
@@ -604,7 +727,7 @@ def _stages(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     # is the only route from a conversation to something written down, and without it the whole
     # write path is unreachable from the conversation: every message would get a polite answer and
     # nothing would ever be recorded. A GESTURE the role read comes first, in its own order.
-    offered = gestures(ex, answer) or staging(ex, answer)
+    offered = _offer_the_answer(ex, answer) or gestures(ex, answer) or staging(ex, answer)
     if offered:
         # returned WHOLE and untouched, so the confirmation it carries survives: interpolating a
         # proposal into a sentence here is exactly what once posted it twice
@@ -1178,23 +1301,35 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
 
     ONE RENDERING FOR THE ANSWER AND FOR THE CARD LOOP'S RESUMPTION (#383), which skips the answer
     and still drafts from the conversation."""
+    from beeverforge.memory import thread as thread_memory
     from beeverforge.memory import transcript
     from beeverforge.product import clock
 
     project = ex.project
     agent_name = getattr(getattr(project, "product", None), "agent_name", "")
+    # THE WHOLE CONVERSATION, READ BY ITS KEY (lot 6, PBI 76670). It used to be the newest turns
+    # within 6,000 characters, cut from the product's newest 300 rows of every conversation; the
+    # role lost its line of reasoning in a quiet conversation of a busy product. Above
+    # `thread.THRESHOLD` the oldest turns are one rolling summary and the thread's notes, and the
+    # recent ones stay verbatim (`memory/thread.py`).
     # the CURRENT message is excluded by the ts it was recorded under: it is already the
     # "## Question" of this prompt, and history is strictly what came before it. Excluded BEFORE
     # the budget (#713): after it, the arrival took the newest slot and the role's long reply was
-    # dropped — and what the budget still leaves out is named in the block (ADR-0056)
+    # dropped — and what the budget still leaves out is named in the block (ADR-0056). AND AN
+    # EARLIER ATTEMPT'S ANSWER TO IT IS NOT HISTORY EITHER: `answering` is the message's id, and a
+    # retry (`again`) does not read the answer of the attempt that did not finish.
     window = transcript.recent_window(project, thread=ex.thread, channel=ex.channel,
-                                      excluding=arrival_ts)
+                                      excluding=arrival_ts, whole=True,
+                                      answering=getattr(getattr(ex, "message", None), "id", "")
+                                      or "")
     before = _not_the_platform(window.turns)
+    got = thread_memory.reading(before, thread_memory.read(project, ex.thread or ex.channel))
+    ex.thread_tail = sum(len(t.text) for t in got.verbatim)
     # WHEN EACH LINE WAS SAID, AND WHEN THIS TURN IS (`product/clock.py`): without them five days
     # of silence read as one sitting, and the role said "ontem" about last week
     zone, _zone_name = clock.zone_of(project)
-    said = transcript.render(
-        before,
+    said = thread_memory.render(
+        got,
         agent_name=agent_name,
         # THE CLIENT'S LANGUAGE, said here rather than welded into the renderer (#168). This block
         # is read by a model that is answering a pt-BR client; the tech-lead's identical block is
@@ -1202,8 +1337,7 @@ def _this_conversation(ex: Exchange, *, arrival_ts: str = "") -> tuple[str, list
         heading=engine_said("conversation", language=ex.lang),
         you=engine_said("you", language=ex.lang),
         somebody=engine_said("somebody", language=ex.lang),
-        stamp=lambda ts: clock.stamp(ts, zone),
-        left_out=(window.left_out_turns, window.left_out_chars))
+        stamp=lambda ts: clock.stamp(ts, zone))
     return said, before
 
 
@@ -1274,7 +1408,23 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
     # AND WHAT WAS SAID ABOUT IT ELSEWHERE IN THE PROJECT (#33 hole 3) — the panel's turn carried
     # this block alone for a year; one engine carries it for every surface.
     ex.conversation = said
-    said = _with_elsewhere(project, said, text, own=thread, agent_name=agent_name or "")
+    from beeverforge.product import turn_log
+
+    turn_log.note_conversation(len(said))
+    # …KEPT APART FROM THE CONVERSATION (lot 6): the conversation only grows at its end between two
+    # turns and sits where a prompt cache keeps it; what was said elsewhere changes with the
+    # question, and goes with the volatile blocks. A module that does not take it is handed both,
+    # joined, as it always was.
+    merged = _with_elsewhere(project, said, text, own=thread, agent_name=agent_name or "")
+    elsewhere = _the_elsewhere(said, merged)
+    apart = bool(elsewhere) and _accepts(module.answer, "elsewhere")
+    if not apart:
+        said, elsewhere = merged, ""
+    # AND WHAT THE ROLE REMEMBERS of this person and of the product, and what other people's
+    # private conversations taught it (lot 6, ADR-0060): ONE block, apart from the conversation,
+    # appended to the volatile part (`_with_memory`) - the elsewhere block, or the joined text of a
+    # module that takes no such block
+    memory = _memory_of_the_turn(ex, before=ex.conversation)
     ex.close_decisions_if_she_reads_this()
 
     # WHAT IS STILL WAITING — the fact whose absence let her announce five registered requirements
@@ -1303,17 +1453,21 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
         answering_in(thread)
     _hand_the_plan(project, thread, module)
     ex.progress("answering")
-    answer = module.answer(text, conversation=said,
-                           pending=_proposal_summary(waiting) if waiting else "",
-                           **({"speaker": ex.person} if _accepts(module.answer, "speaker") else {}),
-                           **({"now": now} if _accepts(module.answer, "now") else {}),
-                           **({"attachments": list(ex.message.attachments)}
-                              if ex.message.attachments and _accepts(module.answer, "attachments")
-                              else {}),
-                           **({"private": is_direct(ex.message)}
-                              if _accepts(module.answer, "private") else {}),
-                           **_looking_at(ex, module),
-                           **({"intake": intake} if intake and _accepts_intake(module) else {}))
+    def ask(carried: str):
+        # `carried` is what `_guarded` hands over: the volatile text with the memory block on it
+        return module.answer(
+            text, conversation=said if apart else carried,
+            **({"elsewhere": carried} if apart and carried else {}),
+            pending=_proposal_summary(waiting) if waiting else "",
+            **({"speaker": ex.person} if _accepts(module.answer, "speaker") else {}),
+            **({"now": now} if _accepts(module.answer, "now") else {}),
+            **({"attachments": list(ex.message.attachments)}
+               if ex.message.attachments and _accepts(module.answer, "attachments") else {}),
+            **({"private": is_direct(ex.message)} if _accepts(module.answer, "private") else {}),
+            **_looking_at(ex, module),
+            **({"intake": intake} if intake and _accepts_intake(module) else {}))
+
+    answer = _guarded(ex, ask, elsewhere if apart else said, memory)
     if not answer.ok:
         return _could_not(project, getattr(answer, "error", ""), step="answer", language=lang)
     _answered_again(project)
@@ -1379,6 +1533,19 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
     return answer
 
 
+def _the_elsewhere(conversation: str, merged: str) -> str:
+    """What `_with_elsewhere` added to `conversation` to make `merged`: "" when it added nothing,
+    and when `merged` is not the conversation followed by something (a double that returns what it
+    likes) — then it is the conversation's, whole, as before."""
+    if merged == conversation:
+        return ""
+    if not conversation:
+        return merged
+    if merged.startswith(conversation):
+        return merged[len(conversation):].strip("\n")
+    return ""
+
+
 def _with_elsewhere(project, conversation: str, message: str, *, own: str,
                     agent_name: str = "") -> str:
     """The conversation in front of the role, plus what was said about the same thing ELSEWHERE in
@@ -1410,6 +1577,59 @@ def _with_elsewhere(project, conversation: str, message: str, *, own: str,
     if not elsewhere:
         return conversation
     return f"{conversation}\n\n{elsewhere}" if conversation else elsewhere
+
+
+def _memory_of_the_turn(ex: Exchange, *, before: str):
+    """What the role remembers for THIS turn (`product/confidence.py`): never raises, and gives an
+    empty memory - which the check passes - when there is none or it could not be read."""
+    from beeverforge.product import confidence
+
+    return confidence.of_the_turn(ex.project, thread=ex.thread, user=ex.user, message=ex.text,
+                                  before=before, module=ex.module)
+
+
+def _with_memory(conversation: str, memory) -> str:
+    """The turn's ONE memory block appended to what the role is handed: the person's card, the
+    product's memory and, apart, `Held in confidence` - the only prompt addition of lot 6."""
+    block = getattr(memory, "block", "")
+    if not block:
+        return conversation
+    return f"{conversation}\n\n{block}" if conversation else block
+
+
+def _guarded(ex: Exchange, ask, elsewhere: str, memory):
+    """The role's answer, checked before it is sent (ADR-0060 C1 to C3): a reply that reproduces
+    private material, names another person or says that a private conversation took place is
+    asked again ONCE with the rule named, then asked again WITHOUT the confidence block, and when
+    that fails too the platform says it would rather not - never the failing text, which is logged
+    nowhere. A reply that is not an answer passes untouched."""
+    from beeverforge.product import confidence
+    from beeverforge.product.role import ProductAnswer
+
+    answer = ask(_with_memory(elsewhere, memory))
+    if not getattr(answer, "ok", False) or not memory.guarded:
+        return answer
+    verdict = confidence.check(answer.text or "", memory, asker=ex.user)
+    if verdict.ok:
+        return answer
+    confidence.breach(ex.project, verdict.rule, step="reply")
+    noted = _with_memory(elsewhere, memory) + "\n\n" + confidence.reask_note(verdict.rule)
+    again = ask(noted)
+    if getattr(again, "ok", False):
+        verdict = confidence.check(again.text or "", memory, asker=ex.user)
+        if verdict.ok:
+            return again
+        confidence.breach(ex.project, verdict.rule, step="asked-again")
+    bare = memory.without_confidence()
+    last = ask(_with_memory(elsewhere, bare))
+    if getattr(last, "ok", False):
+        verdict = confidence.check(last.text or "", bare, asker=ex.user)
+        if verdict.ok:
+            log.warning("BEEVERFORGE_PRIVATE_GUARD_WITHOUT_BLOCK project=%s - the reply was sent "
+                        "after a run without the confidence block", ex.project.name)
+            return last
+        confidence.breach(ex.project, verdict.rule, step="without-the-block")
+    return ProductAnswer(ok=True, text=confidence.held_back(ex.lang))
 
 
 # ── stage 4: gestures — what the role read the message as asking FOR ────────────────────────────
@@ -1574,6 +1794,59 @@ def gestures(ex: Exchange, answer) -> Reply | str | None:
             # and the proposal went out twice.
             return proposed
     return None
+
+
+def _offer_the_answer(ex: Exchange, answer) -> Reply | str | None:
+    """The person's answer in a needs-action conversation, staged as ONE confirmation, "your answer
+    for the Tech Lead" (flow v2 lot 5, PBI 76633) — or None when this message is no such answer.
+
+    A NEEDS-ACTION CONVERSATION IS AN ORDINARY ONE: the person's messages are ordinary turns of the
+    role, with the question for context, and a question put to the role is a conversation and not
+    an answer. The role's reply stays in front; what is staged is the person's own words (and the
+    files they attached), which they confirm before the Tech Lead is given anything."""
+    from beeverforge.product import action_sessions, shared
+    from beeverforge.product.voice import tl_answer_confirmation
+
+    if not str(ex.thread or "").startswith(shared.PREFIX):
+        return None
+    session = action_sessions.session_of(ex.project, ex.thread)
+    if session is None or session.about.get("settled_at"):
+        return None
+    text = " ".join(str(ex.text or "").split())
+    files = [{"id": str(f.get("id") or ""), "name": str(f.get("name") or "")}
+             for f in (ex.message.attachments or ()) if isinstance(f, dict)]
+    if not text and not files:
+        return None
+    if text.endswith("?") and not files:
+        return None
+    card = str(session.about.get("card") or "")
+    ref = card or (f"REQ-{int(session.about['requirement']):04d}"
+                   if str(session.about.get("requirement") or "").isdigit() else "")
+    # COMPOSED BY THE PO FROM THE WHOLE DIALOGUE, not the latest line (flow v2 lot 5): one model
+    # call that judges whether the person has settled the point and, if so, writes what will be
+    # passed on in the record's language and in the person's. A correction composes it again.
+    from beeverforge.product.language import recorded
+
+    try:
+        composed = action_sessions.compose_answer(
+            ex.project, ex.module, question=str(session.about.get("question") or ""),
+            dialogue=str(getattr(ex, "conversation", "") or ""), latest=text or "(a file)",
+            record_language=recorded(ex.project), person_language=ex.lang or "")
+        if composed is None:
+            return None
+    except Exception:  # noqa: BLE001 — the person's own words are the answer, and it is said
+        log.warning("[%s] could not compose the answer for the Tech Lead — the person's own "
+                    "words are offered", getattr(ex.project, "name", "?"), exc_info=True)
+        composed = {"record": text, "shown": text}
+    replaced = remember(ex.key, {"kind": "tl_answer", "thread": ex.thread, "card": card,
+                                 "text": composed["record"], "shown": composed["shown"],
+                                 "attachments": files, "seq": ex.seen, "source": ex.source or "",
+                                 "channel": ex.channel},
+                        lang=ex.lang, project=ex.project, person=ex.user)
+    ask = tl_answer_confirmation(ref=ref, text=composed["shown"],
+                                 files=[f["name"] for f in files], language=ex.lang)
+    preamble = (answer.text + "\n\n") if getattr(answer, "text", "") else ""
+    return offer(ex.project, ex.key, replaced + preamble + ask)
 
 
 def _offer_adjust(ex: Exchange, answer) -> Reply | str | None:
@@ -1968,6 +2241,8 @@ def proposal_of(entry: dict, project=None) -> Proposal | None:
                     questions=[str(q) for q in getattr(draft, "questions", None) or []],
                     record_language=recorded(project) if project is not None else "",
                     summary=_told_briefly(draft),
+                    supersedes=[int(n) for n in getattr(draft, "supersedes", None) or []],
+                    affects=[str(a) for a in getattr(draft, "affects", None) or []],
                     relations=[Relation(number=c.requirement, kind=c.kind, text=c.explanation)
                                for c in getattr(draft, "conflicts", None) or []])
 

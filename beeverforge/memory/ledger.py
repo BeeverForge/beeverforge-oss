@@ -104,8 +104,16 @@ RESUME_DUE = "resume_due"
 #: round (answered, contradictory, could-not), so it is no promise about a card and is not a
 #: `CARD_QUESTION` — that kind is the question put to the requester, which the card's door owns.
 PO_ROUND = "po_round"
+#: WHAT THE PRODUCT OWNER ASKED THE TECH LEAD ABOUT THE QUEUE, and what it answered (flow v2 lot 5,
+#: PBI 76631): "queue #10", "move #22 before #20". `subject` is the card, `about` the request's own
+#: id, `context` the kind of request (`queue` | `reorder`), who asked, what was asked, the answer
+#: and its outcome — each cut to a bound (`techlead_asks.MAX_TEXT`). The row is opened when the
+#: request arrives (an ask in flight, only while it is recent) and closed in the same breath the
+#: answer is composed, so it is never a promise about the card: the Tech Lead answers in place.
+#: Its own kind, for the reason `PO_ROUND` is: it has no board finding to be absent from.
+TL_REQUEST = "tl_request"
 KINDS = (REMEDY, FINDING, QUESTION, DELIVERY, ACCEPTANCE, DECISION, CONTEXT, CARD_QUESTION,
-         UNFILED, RESUME_DUE, PO_ROUND)
+         UNFILED, RESUME_DUE, PO_ROUND, TL_REQUEST)
 
 #: How a loop about a card ends when THE CARD IS GONE — closed as not delivered, withdrawn or
 #: removed (ADR-0055 D10). Outcomes are each kind's own words; this one is shared because the

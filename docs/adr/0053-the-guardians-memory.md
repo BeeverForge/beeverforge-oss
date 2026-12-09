@@ -234,7 +234,9 @@ projects and two indexes would answer "was this done?" from half of itself.
 ### D6 — Retention per client; the distillate is permanent
 
 - The raw conversation's retention is set per client. The default is unchanged: `RETENTION_DAYS`,
-  180 days.
+  180 days. **Amended 2026-12-09:** the default is now no expiry; a client's bound is
+  `BEEVERFORGE_CONVERSATION_RETENTION_DAYS`, and a conversation is kept until a person deletes it
+  (ADR-0025, "Amended 2026-12-09").
 - The distillate is permanent in the context repository (decision 12).
 - Evidence derived from a conversation forgets what the conversation forgets. When a row expires or
   is deleted (`beeverforge project forget-conversations`), what the index holds of it goes too — as
@@ -316,6 +318,11 @@ D14).
   person.
 - A private conversation keeps its own rule: what it holds comes back only to its person, as
   `memory/recall.py` already does.
+
+**Amended (2026-12-09, lot 6, ADR-0060):** a private conversation's WORDS come back only to its
+person. What the role learned from it comes back to every turn as a nameless paraphrase in a
+separate block (ADR-0060), with its origin kept on every item and every vector, and it is withheld
+from any reply that reproduces, names or reveals it.
 
 *Why:* the role knows more than some of the people it talks to may open (ADR-0052,
 *Consequences*), and a disclosure through retrieval is a disclosure. A filter applied after ranking
@@ -619,3 +626,8 @@ way a two-week project is.
   internal document as of any other. A document keeps its label as what it says of itself. What
   stays private is a person's conversation — its lines and its summary — which the product does
   not expose.
+
+## Amended by ADR-0060
+
+D10's private-conversation rule is now "sealing", not "forgetting": see ADR-0060 §1 to §3. D14 stands:
+private-origin memory is evidence, never a requirement or a decision without a person's confirmation.

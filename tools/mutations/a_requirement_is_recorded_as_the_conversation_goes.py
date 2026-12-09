@@ -55,7 +55,8 @@ MUTATIONS = [
 
     ("a person off the allowlist is refused at their own yes",
      "beeverforge/product/confirm.py",
-     "    if _their_own_draft(entry, user) or _their_own_question(entry, user):\n"
+     "    if (_their_own_draft(entry, user) or _their_own_question(entry, user)\n"
+     "            or _their_own_answer(entry, user)):\n"
      "        return \"\"\n",
      "    if False:\n        return \"\"\n"),
 
@@ -135,7 +136,7 @@ MUTATIONS = [
      "criteria=[str(c) for c in getattr(draft, \"must_be_true\", None) or []][:2],", PROPOSAL),
 
     ("the chat API's data drops the proposal", "beeverforge/actions/catalog.py",
-     "                proposal=(answer.proposal.model_dump(mode=\"json\")\n"
+     "                proposal=(answer.proposal.framed()\n"
      "                          if answer is not None and answer.proposal else None))",
      "                proposal=None)", PROPOSAL),
 

@@ -15,9 +15,11 @@
       "presence": "#/$defs/PresenceEvent",
       "refused": "#/$defs/RefusedEvent",
       "reply": "#/$defs/ReplyEvent",
+      "reply_partial": "#/$defs/ReplyPartialEvent",
       "resync": "#/$defs/ResyncEvent",
       "said": "#/$defs/SaidEvent",
       "staged": "#/$defs/StagedEvent",
+      "status": "#/$defs/StatusEvent",
       "subscribed": "#/$defs/SubscribedEvent",
       "update": "#/$defs/UpdateEvent"
     },
@@ -47,6 +49,12 @@
     },
     {
       "$ref": "#/$defs/ReplyEvent"
+    },
+    {
+      "$ref": "#/$defs/ReplyPartialEvent"
+    },
+    {
+      "$ref": "#/$defs/StatusEvent"
     },
     {
       "$ref": "#/$defs/StagedEvent"
@@ -176,6 +184,67 @@
         "data"
       ],
       "title": "AckEvent",
+      "type": "object"
+    },
+    "Audience": {
+      "additionalProperties": true,
+      "description": "WHO WILL READ A CONVERSATION, read before a person writes: what\n`product.shared.audience` says. `audience` is `project`, `owner` or `unknown`; `kind` is\n`room`, `shared` or `private`; `readers` is one plain sentence for the page's header; the\nrest only for a shared conversation.",
+      "properties": {
+        "audience": {
+          "title": "Audience",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "readers": {
+          "title": "Readers",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "shared_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shared By"
+        },
+        "shared_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shared At"
+        }
+      },
+      "required": [
+        "audience",
+        "kind",
+        "readers"
+      ],
+      "title": "Audience",
       "type": "object"
     },
     "ByeData": {
@@ -701,6 +770,8 @@
             "earlier",
             "said",
             "reply",
+            "reply_partial",
+            "status",
             "staged",
             "presence",
             "ack",
@@ -1592,6 +1663,62 @@
       "title": "ProjectRow",
       "type": "object"
     },
+    "Proposal": {
+      "additionalProperties": true,
+      "description": "THE WHOLE REQUIREMENT behind a short proposal, so a page can draw its card: the title,\nevery criterion in the record's words, the open questions, the summary the person was shown,\nthe language the record is written in and its relations.",
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "criteria": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Criteria",
+          "type": "array"
+        },
+        "questions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Questions",
+          "type": "array"
+        },
+        "summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Summary",
+          "type": "array"
+        },
+        "record_language": {
+          "title": "Record Language",
+          "type": "string"
+        },
+        "relations": {
+          "$ref": "#/$defs/Relations"
+        },
+        "related": {
+          "items": {
+            "$ref": "#/$defs/Related"
+          },
+          "title": "Related",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "criteria",
+        "questions",
+        "summary",
+        "record_language",
+        "relations",
+        "related"
+      ],
+      "title": "Proposal",
+      "type": "object"
+    },
     "RefusedData": {
       "additionalProperties": true,
       "description": "What the page asked was refused, and why.",
@@ -1674,9 +1801,67 @@
       "title": "RefusedEvent",
       "type": "object"
     },
+    "Related": {
+      "additionalProperties": true,
+      "description": "A requirement the proposal relies on, narrows, repeats or reverses, in the record's words.",
+      "properties": {
+        "number": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Number"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "kind",
+        "text"
+      ],
+      "title": "Related",
+      "type": "object"
+    },
+    "Relations": {
+      "additionalProperties": true,
+      "description": "What a proposed requirement replaces, and the areas it says it touches.",
+      "properties": {
+        "supersedes": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Supersedes",
+          "type": "array"
+        },
+        "affects": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affects",
+          "type": "array"
+        }
+      },
+      "required": [
+        "supersedes",
+        "affects"
+      ],
+      "title": "Relations",
+      "type": "object"
+    },
     "ReplyData": {
       "additionalProperties": true,
-      "description": "The role answered. `options` is its proposal's confirmation, or `null` without one.",
+      "description": "The role answered. `options` is its proposal's confirmation, or `null` without one;\n`proposal` is the requirement it stages, whole, or `null`.",
       "properties": {
         "seq": {
           "title": "Seq",
@@ -1708,6 +1893,16 @@
             }
           ]
         },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Proposal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "final": {
           "title": "Final",
           "type": "boolean"
@@ -1720,6 +1915,7 @@
         "type",
         "in_reply_to",
         "options",
+        "proposal",
         "final"
       ],
       "title": "ReplyData",
@@ -1771,6 +1967,84 @@
         "data"
       ],
       "title": "ReplyEvent",
+      "type": "object"
+    },
+    "ReplyPartialData": {
+      "additionalProperties": true,
+      "description": "The role is writing its answer: `text` is what it has written so far, WHOLE — not a\nfragment, so a frame lost is made up for by the next — for the conversation's message `turn`\n(the id of the message being answered, the `in_reply_to` its `reply` will carry). `n` only\ngrows. The `reply` that follows is the answer, and replaces this; a page that ignores these\nshows the answer when it arrives.",
+      "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
+        "turn": {
+          "title": "Turn",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "n": {
+          "title": "N",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "conversation",
+        "turn",
+        "text",
+        "n"
+      ],
+      "title": "ReplyPartialData",
+      "type": "object"
+    },
+    "ReplyPartialEvent": {
+      "properties": {
+        "kind": {
+          "const": "reply_partial",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        },
+        "product": {
+          "minLength": 1,
+          "title": "Product",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/ReplyPartialData"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "at",
+        "product",
+        "data"
+      ],
+      "title": "ReplyPartialEvent",
       "type": "object"
     },
     "ResyncData": {
@@ -1934,7 +2208,7 @@
     },
     "Staged": {
       "additionalProperties": true,
-      "description": "What waits for the person's answer in this conversation: the proposal's token, and the\nwords of its two buttons.",
+      "description": "What waits for the person's answer in this conversation: the proposal's token, and the\nwords of its two buttons. `proposal` is the requirement a draft stages, whole — `null` for a\nproposal that is not one (a defect, a fact, a card), so a page reloaded draws the card again.",
       "properties": {
         "token": {
           "title": "Token",
@@ -1947,6 +2221,17 @@
         "reject": {
           "title": "Reject",
           "type": "string"
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Proposal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2145,9 +2430,82 @@
       "title": "StagedSuggestion",
       "type": "object"
     },
+    "StatusData": {
+      "additionalProperties": true,
+      "description": "ONE plain line, in the person's language, of what the role is doing for the message `turn`:\nreading the requirements, looking at the board, writing — or that a message of the person's\nwaits behind the answer in progress. The page replaces it in place; `text` is empty when the\nline goes. Never a path, a tool or a person.",
+      "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
+        "turn": {
+          "title": "Turn",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "conversation",
+        "turn",
+        "text"
+      ],
+      "title": "StatusData",
+      "type": "object"
+    },
+    "StatusEvent": {
+      "properties": {
+        "kind": {
+          "const": "status",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        },
+        "product": {
+          "minLength": 1,
+          "title": "Product",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/StatusData"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "at",
+        "product",
+        "data"
+      ],
+      "title": "StatusEvent",
+      "type": "object"
+    },
     "SubscribedData": {
       "additionalProperties": true,
-      "description": "The socket follows a conversation now: the room, or one of the person's own.",
+      "description": "The socket follows a conversation now: the room, or one of the person's own. Its own\n`kind` is `subscribed`; who reads the conversation is `audience`, nested.",
       "properties": {
         "project": {
           "title": "Project",
@@ -2166,83 +2524,15 @@
           "type": "string"
         },
         "audience": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Audience"
-        },
-        "kind": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Kind"
-        },
-        "readers": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Readers"
-        },
-        "name": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Name"
-        },
-        "shared_by": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Shared By"
-        },
-        "shared_at": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Shared At"
+          "$ref": "#/$defs/Audience"
         }
       },
       "required": [
         "project",
         "private",
         "room",
-        "session"
+        "session",
+        "audience"
       ],
       "title": "SubscribedData",
       "type": "object"

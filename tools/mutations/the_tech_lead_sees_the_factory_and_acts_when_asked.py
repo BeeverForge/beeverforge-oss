@@ -65,8 +65,16 @@ MUTATIONS = [
     ("a card that will stop is said again in every round", WATCH,
      "WILL_STOP: 1e9}", "WILL_STOP: 0.0}", SEES),
     ("a card that passes the start check is announced as one that will stop", SIGHT,
-     "            if blocking:\n                out.append(NotReady(",
-     "            if True:\n                out.append(NotReady(", SEES),
+     "            out[ref] = (NotReady(ref=ref, title=str(getattr(card, \"title\", \"\") or \"\"),\n"
+     "                                 reason=module.start_reason(blocking, language),\n"
+     "                                 kinds=tuple(p.kind for p in blocking),\n"
+     "                                 about=tuple(tuple(p.refs) for p in blocking))\n"
+     "                        if blocking else None)\n",
+     "            out[ref] = (NotReady(ref=ref, title=str(getattr(card, \"title\", \"\") or \"\"),\n"
+     "                                 reason=module.start_reason(blocking, language),\n"
+     "                                 kinds=tuple(p.kind for p in blocking),\n"
+     "                                 about=tuple(tuple(p.refs) for p in blocking))\n"
+     "                        if True else None)\n", SEES),
     # -- seeing
     ("an unreadable queue reads as an empty one", SIGHT,
      '    if cards is None:\n        return ("# The TO-DO queue\\n\\nThe queue could not be read"',

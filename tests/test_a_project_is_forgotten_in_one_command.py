@@ -570,6 +570,8 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     from typing import get_args
 
     from beeverforge.identity.people import KIND as PEOPLE
+    from beeverforge.memory import people as role_memory
+    from beeverforge.memory import thread
     from beeverforge.memory.store import LEDGER_KIND
     from beeverforge.memory.transcript import TRANSCRIPT_KIND
     from beeverforge.observability.metrics import MetricKind
@@ -585,7 +587,10 @@ def test_every_kind_it_forgets_is_one_the_store_knows_and_never_the_people():
     # EVERY KIND IS DECIDED, NOT ONLY THE ONES LISTED: #477 added `preview_shape` — who allowed a
     # change its own shape — and nothing forgot it. A new kind is forgotten by a layer or kept by
     # name here, never left out of both.
-    forgotten = set(forget.RECORD_KINDS) | {LEDGER_KIND, TRANSCRIPT_KIND}
+    # the role's own memory of a product - the conversations' summaries and what it remembers of
+    # its people - goes with the conversations (`forget.conversations`)
+    forgotten = set(forget.RECORD_KINDS) | {LEDGER_KIND, TRANSCRIPT_KIND, thread.KIND,
+                                            role_memory.KIND}
     assert known == forgotten | kept | {PEOPLE}, sorted(known - forgotten - kept - {PEOPLE})
 
 

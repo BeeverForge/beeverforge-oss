@@ -14,7 +14,11 @@ FOUR SOURCES, EACH READ WHERE IT ALREADY IS, NONE READ TWICE:
     replaced, its state with it;
   - the CONVERSATIONS as the product's recall index holds them (`memory/recall.py`), which the
     turn refreshed a moment before — the recall index of #33 joins the product's (ADR-0053 D5).
-    A line older than the transcript's retention leaves the index as it leaves the store (D6).
+    A line older than the transcript's retention leaves the index as it leaves the store (D6);
+  - WHAT THE ROLE REMEMBERED (lot 6, ADR-0060): the append-only `memory` events of the metrics
+    store (`memory/people.py`), folded into one item per live entry. They are a source of truth of
+    their own, so the index holds nothing of them that a rebuild cannot make again - the marks
+    (origin, person, conversation) are written into the events themselves.
 
 EVERY SOURCE IS THE PRODUCT'S OWN. The documents come from the store keyed by the product, which
 reads back only records of that product; the corpus and the board from the product's own checkout
@@ -36,12 +40,13 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from beeverforge.product.index.items import (
     digest_of,
     from_card,
+    from_memory,
     from_record,
     from_requirement,
     from_turn,
@@ -98,7 +103,7 @@ def is_requirement_file(path: str, requirements_dir: str) -> bool:
 
 
 def sync(index: Index, *, records=None, corpus=None, requirements_dir: str = "requirements",
-         cards=None, member: str = "", said=None, embedder=None, degraded: str = "",
+         cards=None, member: str = "", said=None, memory=None, embedder=None, degraded: str = "",
          embed_limit: int | None = EMBED_PER_TURN, now: datetime | None = None,
          wait: float = SYNC_WAIT_SECONDS) -> Synced:
     """Bring `index` up to the sources handed in — a source left as None is not read this time.
@@ -126,6 +131,8 @@ def sync(index: Index, *, records=None, corpus=None, requirements_dir: str = "re
                 _cards(index, con, cards, member, done)
             if said is not None:
                 _said(index, con, said, done)
+            if memory is not None:
+                _memory(index, con, memory, done)
             _forget(con, now or datetime.now(UTC), done)
             if embedder is not None:
                 _embed(con, embedder, embed_limit, done)
@@ -222,11 +229,36 @@ def _said(index: Index, con, said, done: Synced) -> None:
             done.changed += 1
 
 
-def _forget(con, now: datetime, done: Synced) -> None:
-    """The lines the transcript has forgotten, forgotten here too (ADR-0053 D6)."""
-    from beeverforge.memory.transcript import RETENTION_DAYS
+def _memory(index: Index, con, memory, done: Synced) -> None:
+    """The role's memory folded into items: one group per live entry, and a group whose entry was
+    corrected, withdrawn or erased leaves the index with it - which is how a deleted conversation
+    and a person's correction reach the vectors."""
+    wanted = {}
+    for entry in memory:
+        item = from_memory(entry, product=index.key)
+        wanted[item.grp] = (item, digest_of(item.text, item.origin_kind, item.person,
+                                            item.conversation))
+    known = Index.groups(con, "mem:")
+    with con:
+        gone = [grp for grp in known if grp not in wanted]
+        Index.drop_groups(con, gone)
+        done.removed += len(gone)
+        for grp, (item, version) in wanted.items():
+            if known.get(grp) == version:
+                continue
+            index.replace_group(con, grp, version, [item])
+            done.changed += 1
 
-    cutoff = (now - timedelta(days=RETENTION_DAYS)).isoformat()
+
+def _forget(con, now: datetime, done: Synced) -> None:
+    """The lines the transcript has forgotten, forgotten here too (ADR-0053 D6) - which, with no
+    bound set by the operator, is none: a conversation is kept until a person deletes it."""
+    from beeverforge.memory.transcript import retention_cutoff
+
+    bound = retention_cutoff(now)
+    if bound is None:
+        return
+    cutoff = bound.isoformat()
     old = [str(r[0]) for r in con.execute(
         "SELECT grp FROM items WHERE kind = 'turn' AND json_extract(extra, '$.ts') < ?",
         (cutoff,))]

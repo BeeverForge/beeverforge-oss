@@ -53,7 +53,17 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # What happened to a card, one row per transition and one per effect's
                      # outcome (ADR-0055 D4) — written only through `KeyedSink`, under keys the
                      # card's lifecycle chooses (`lifecycle/record.py`), never under a time.
-                     "card_transition"]
+                     "card_transition",
+                     # A conversation's rolling summary and thread notes (`memory/thread.py`, lot
+                     # 6): one row per conversation, beside its transcript rows, replaced as the
+                     # cut moves forward. Read only by the role's own read of that conversation.
+                     "thread_summary",
+                     # What the product role REMEMBERS of its people and its product, one append-
+                     # only event per row (`memory/people.py`, lot 6, ADR-0060): a card entry, a
+                     # correction, a tombstone, the span a distiller has read. They are produced by
+                     # a model or a person and cannot be recomputed from the lines, so they are a
+                     # source of truth beside the conversation rows - and they carry NO expiry.
+                     "memory"]
 
 
 class MetricRecord(BaseModel):
@@ -73,6 +83,14 @@ class MetricRecord(BaseModel):
     num_turns: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # The CACHE side of the input (lot 6, PBI 76670). The CLI's `input_tokens` leaves these out, so
+    # the cost dashboard under-counted input and nobody could say whether a prefix cache worked:
+    # the share of a turn's input the cache served is `cache_read / (input + cache_read +
+    # cache_creation)`. None is "not measured" (a harness that does not say), never zero.
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
+    #: the characters of the prompt this run was handed — what a turn's prompt weighs, measured
+    prompt_chars: int | None = None
     # What the pass DID, not only what it cost (`observability.trajectory`). Cost and turns say how
     # much was spent; these say on what — the instruments for "is the factory fast" and "is it
     # cheap", whose raw material was parsed on every pass and thrown away.
@@ -226,6 +244,36 @@ class TicketReadingSink(Protocol):
         """Rows of `kind` under `ticket` for `project`, oldest first, keeping the most RECENT
         `limit` whose key comes before `before` (a row's `sk`; `""` = up to now)."""
         ...
+
+
+@runtime_checkable
+class KindScanningSink(Protocol):
+    """A sink that reads ONE KIND of a project in key order, a page at a time, from a cursor - the
+    whole table at any size, which `records_of_kind` (the newest `limit`) cannot say.
+
+    A SEPARATE PROTOCOL, like `TicketReadingSink`: a store added from outside declares it by
+    implementing the method, and one that does not is read by widening `records_of_kind` until
+    it comes back short (`transcript.scan`). RAISES `query.StoreUnreadable` when the store will not
+    answer."""
+
+    def records_of_kind_after(self, project: str, kind: str, *, after: tuple[str, str] = ("", ""),
+                              limit: int = 1000) -> list[dict]:
+        """Rows of `kind`, oldest first, strictly after the cursor `(ts, sk)` of the last row
+        read - at most `limit`."""
+        ...
+
+
+@runtime_checkable
+class TicketDeletingSink(Protocol):
+    """A sink that DELETES one ticket's rows of a kind, completely and by the ticket - the delete
+    of a conversation, which no longer reads a window and blanks what it sees.
+
+    RAISES ON FAILURE, like `ForgettingSink`: "0 rows" from a store that threw reads as a
+    conversation that was already gone. The rows' bytes are scrubbed from the store's files where
+    the store keeps files."""
+
+    def delete_ticket(self, project: str, kind: str, ticket: str, *, mark: str | None = None,
+                      unmarked: bool = True) -> int: ...
 
 
 class NullMetricsSink:

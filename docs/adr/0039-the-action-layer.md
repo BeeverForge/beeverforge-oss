@@ -200,3 +200,24 @@ past what their credential cannot press, and a refusal (`DENIED`) names the peop
   discard #56", issue #966) never maps to a verb. A deterministic guard in the floor matcher answers
   with one fixed question and nothing is done. A question, a long message and an `adjust` sentence
   are not doubts: they go on to the tech-lead.
+
+## Amended 2026-12-09 (lot 5, PBI 76631)
+
+- Four rows for the product area's view of the board: `product_board_columns` (the read: six
+  columns, the backlog's readiness verdict, the queue with each card's place and what it waits for,
+  the needs-action conversation of a stopped card, the project's lane), `product_ask_queue`,
+  `product_ask_reorder` and `product_requests`. All four are in the product scope and none needs an
+  admin: whoever may use the product area may ASK.
+- The asks are the one place where the actor that performs differs from the actor that asked, on
+  purpose: the person asks, and the Tech Lead performs through `perform` with its own actor, so the
+  scope and admin checks of `card_move` are applied to the Tech Lead and a person without the power
+  to queue cannot gain it by asking. The request names the person in the ledger.
+- The Documents area (PBI 76635) has five more: `product_documents` and `product_document` (reads),
+  `product_document_upload` (anybody in the product area adds a file sent in their conversation,
+  through the one filing function and with the record of who added it), `product_document_audience`
+  and `product_document_delete` (an admin's, decided by the module: who may read a document is where
+  it sits, so changing it MOVES the file and its id does not change; a delete answers first what
+  uses the document and is performed by the second call, with `yes`, which repeats it).
+- A needs-action conversation (PBI 76633) adds no row: `product_sessions` lists them, `product_thread`
+  and `product_say` read and write them like any shared conversation, and a conversation that is
+  not the caller's is "not found" (ADR-0048).

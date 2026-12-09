@@ -68,7 +68,8 @@ ENDED = "ended"
 
 #: Every kind, in the order the description lists them.
 Kind = Literal["hello", "update", "bye", "subscribed", "history", "earlier", "said", "reply",
-               "staged", "presence", "ack", "refused", "resync", "jobs", "log", "ended"]
+               "reply_partial", "status", "staged", "presence", "ack", "refused", "resync",
+               "jobs", "log", "ended"]
 KINDS: tuple[str, ...] = get_args(Kind)
 
 #: The kinds that answer what a page sent on the product chat's socket, and carry the `product`
@@ -76,15 +77,16 @@ KINDS: tuple[str, ...] = get_args(Kind)
 ANSWER_KINDS = ("ack", "refused")
 
 #: The kinds that are about one product's conversation, and so carry its `product`.
-PRODUCT_KINDS = ("subscribed", "history", "earlier", "said", "reply", "staged", "presence",
-                 "resync")
+PRODUCT_KINDS = ("subscribed", "history", "earlier", "said", "reply", "reply_partial", "status",
+                 "staged", "presence", "resync")
 
 #: Which kinds each of today's streams emits. A socket's frame names its kind; an event stream's
 #: does not, so its unnamed frame is the first kind here and its named `ended` event the second.
 STREAMS: dict[str, tuple[str, ...]] = {
     "/api/stream": ("hello", "update", "bye"),
     "/api/product/stream": ("hello", "subscribed", "history", "earlier", "said", "reply",
-                            "staged", "presence", "ack", "refused", "resync", "bye"),
+                            "reply_partial", "status", "staged", "presence", "ack", "refused",
+                            "resync", "bye"),
     "/api/temporal/stream": ("jobs", ENDED),
     "/api/jobs/{project}/{issue}/stream": ("log", ENDED),
 }
@@ -185,35 +187,80 @@ class Turn(EventData):
     attachments: list[dict[str, Any]] | None = None
 
 
-class Staged(EventData):
-    """What waits for the person's answer in this conversation: the proposal's token, and the
-    words of its two buttons."""
+class Relations(EventData):
+    """What a proposed requirement replaces, and the areas it says it touches."""
+
+    supersedes: list[int]
+    affects: list[str]
+
+
+class Related(EventData):
+    """A requirement the proposal relies on, narrows, repeats or reverses, in the record's words."""
+
+    number: int | None
+    kind: str
+    text: str
+
+
+class Proposal(EventData):
+    """THE WHOLE REQUIREMENT behind a short proposal, so a page can draw its card: the title,
+    every criterion in the record's words, the open questions, the summary the person was shown,
+    the language the record is written in and its relations."""
+
+    title: str
+    criteria: list[str]
+    questions: list[str]
+    summary: list[str]
+    record_language: str
+    relations: Relations
+    related: list[Related]
+
+
+class Buttons(EventData):
+    """The proposal's token, and the words of its two buttons."""
 
     token: str
     approve: str
     reject: str
 
 
-class ConfirmationOptions(Staged):
+class Staged(Buttons):
+    """What waits for the person's answer in this conversation: the proposal's token, and the
+    words of its two buttons. `proposal` is the requirement a draft stages, whole — `null` for a
+    proposal that is not one (a defect, a fact, a card), so a page reloaded draws the card again."""
+
+    proposal: Proposal | None = None
+
+
+class ConfirmationOptions(Buttons):
     """A proposal's confirmation, including the sentence for an answer typed without buttons."""
 
     typed: str
 
 
+class Audience(EventData):
+    """WHO WILL READ A CONVERSATION, read before a person writes: what
+    `product.shared.audience` says. `audience` is `project`, `owner` or `unknown`; `kind` is
+    `room`, `shared` or `private`; `readers` is one plain sentence for the page's header; the
+    rest only for a shared conversation."""
+
+    audience: str
+    kind: str
+    readers: str
+    name: str | None = None
+    shared_by: str | None = None
+    shared_at: str | None = None
+
+
 class SubscribedData(EventData):
-    """The socket follows a conversation now: the room, or one of the person's own."""
+    """The socket follows a conversation now: the room, or one of the person's own. Its own
+    `kind` is `subscribed`; who reads the conversation is `audience`, nested."""
 
     project: str
     private: bool
     room: bool
     session: str
-    # WHO WILL READ IT (#76570): what `product.shared.audience` says, read before a person writes.
-    audience: str | None = None
-    kind: str | None = None
-    readers: str | None = None
-    name: str | None = None
-    shared_by: str | None = None
-    shared_at: str | None = None
+    audience: Audience
 
 
 class HistoryData(EventData):
@@ -246,7 +293,8 @@ class SaidData(EventData):
 
 
 class ReplyData(EventData):
-    """The role answered. `options` is its proposal's confirmation, or `null` without one."""
+    """The role answered. `options` is its proposal's confirmation, or `null` without one;
+    `proposal` is the requirement it stages, whole, or `null`."""
 
     seq: int
     id: str
@@ -254,7 +302,32 @@ class ReplyData(EventData):
     type: str
     in_reply_to: str
     options: ConfirmationOptions | None
+    proposal: Proposal | None
     final: bool
+
+
+class ReplyPartialData(EventData):
+    """The role is writing its answer: `text` is what it has written so far, WHOLE — not a
+    fragment, so a frame lost is made up for by the next — for the conversation's message `turn`
+    (the id of the message being answered, the `in_reply_to` its `reply` will carry). `n` only
+    grows. The `reply` that follows is the answer, and replaces this; a page that ignores these
+    shows the answer when it arrives."""
+
+    conversation: str
+    turn: str
+    text: str
+    n: int
+
+
+class StatusData(EventData):
+    """ONE plain line, in the person's language, of what the role is doing for the message `turn`:
+    reading the requirements, looking at the board, writing — or that a message of the person's
+    waits behind the answer in progress. The page replaces it in place; `text` is empty when the
+    line goes. Never a path, a tool or a person."""
+
+    conversation: str
+    turn: str
+    text: str
 
 
 class StagedData(EventData):
@@ -367,6 +440,16 @@ class ReplyEvent(_Owned):
     data: ReplyData
 
 
+class ReplyPartialEvent(_Owned):
+    kind: Literal["reply_partial"]
+    data: ReplyPartialData
+
+
+class StatusEvent(_Owned):
+    kind: Literal["status"]
+    data: StatusData
+
+
 class StagedEvent(_Owned):
     kind: Literal["staged"]
     data: StagedData
@@ -410,7 +493,8 @@ class EndedEvent(_Unowned):
 #: Any event, read by its `kind`.
 Event = Annotated[
     HelloEvent | UpdateEvent | ByeEvent | SubscribedEvent | HistoryEvent | EarlierEvent
-    | SaidEvent | ReplyEvent | StagedEvent | PresenceEvent | AckEvent | RefusedEvent
+    | SaidEvent | ReplyEvent | ReplyPartialEvent | StatusEvent | StagedEvent | PresenceEvent
+    | AckEvent | RefusedEvent
     | ResyncEvent | JobsEvent | LogEvent | EndedEvent,
     Field(discriminator="kind")]
 
@@ -420,7 +504,8 @@ _EVENT: TypeAdapter[Any] = TypeAdapter(Event)
 DATA_MODELS: dict[str, type[EventData]] = {
     "hello": HelloData, "update": UpdateData, "bye": ByeData, "subscribed": SubscribedData,
     "history": HistoryData, "earlier": EarlierData, "said": SaidData, "reply": ReplyData,
-    "staged": StagedData, "presence": PresenceData, "ack": AckData, "refused": RefusedData,
+    "reply_partial": ReplyPartialData, "status": StatusData, "staged": StagedData,
+    "presence": PresenceData, "ack": AckData, "refused": RefusedData,
     "resync": ResyncData, "jobs": JobsData, "log": LogData, "ended": EndedData,
 }
 

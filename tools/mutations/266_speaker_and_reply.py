@@ -38,7 +38,7 @@ MUTATIONS = [
     ("an allowlist that cannot be read makes everybody an approver", SPEAKER,
      "        approver = False\n", "        approver = True\n"),
     ("the engine never tells the answer who is speaking", ENGINE,
-     '                           **({"speaker": ex.person} if _accepts(module.answer, "speaker") '
+     '            **({"speaker": ex.person} if _accepts(module.answer, "speaker") '
      "else {}),\n",
      ""),
     ("the module drops the speaker on the way to the role", MODULE,

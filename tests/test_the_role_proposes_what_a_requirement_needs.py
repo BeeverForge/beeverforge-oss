@@ -361,7 +361,9 @@ STILL_BY_A_SENTENCE: dict[str, str] = {}
 #: THE KINDS THE FACTORY ITSELF STAGES, never the model and never a sentence (flow v2 S3): the
 #: question after the Tech Lead's cards, chained behind a first yes (`confirm._what_waits_after_the_cards`) —
 #: the requester's plain yes to it is what `confirm._confirm_manual_verify` writes into the card.
-STAGED_BY_THE_FACTORY = {"manual_verify"}
+#: And the person's answer in a needs-action conversation (flow v2 lot 5), staged by the engine for
+#: the confirmation "your answer for the Tech Lead" (`engine._offer_the_answer`).
+STAGED_BY_THE_FACTORY = {"manual_verify", "tl_answer"}
 
 
 def test_every_staging_marker_says_what_it_stages():

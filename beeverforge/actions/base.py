@@ -321,6 +321,13 @@ PARAMS: dict[str, str] = {
     "promote": "`true` to carry the change on through the promotion chain after it lands",
     "sandbox": "`true` to run the job without letting it write anywhere real",
     "durable": "`true` to run on the durable engine rather than in this process",
+    # the product's documents, the card's memory and the Tech Lead's queue (flow v2 lots 5 and 6)
+    "id": "the document's id, as the product's documents list gives it",
+    "audience": "who may read the document: `internal` (the product's own people) or `client`",
+    "entry": "the id of one entry of your card, as the memory list gives it",
+    "forget_all": "`true` to have everything on your card forgotten, with the yes of the person",
+    "card": "the card's number on the board, digits only",
+    "after": "the number of the queued card to put it right after - empty to put it first",
     # the product role
     "token": "the token identifying the proposal being answered — copy it from the proposal",
     "thread": "the conversation this turn belongs to, if continuing one",

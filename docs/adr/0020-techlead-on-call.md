@@ -143,3 +143,24 @@ arrive are worth reading, because they are the ones nothing automatic could fix.
 - "The strongest action it takes is to press the button a human would have pressed" stands, with
   one more door: when a person asks in the chat, in words, for an action on a card, it performs it
   through the action layer (ADR-0039) with that person's own credential (see ADR-0039).
+
+## Amended 2026-12-09 (lot 5, PBI 76631)
+
+- The product owner SEES the board and has no power to put a card in To do; the Tech Lead says what
+  is ready. A person asks it to queue a backlog card or to move a queued card before or after
+  another one (`product_ask_queue`, `product_ask_reorder`), and it answers in place, in the person's
+  language, with ITS authority (an admin of the floor named `techlead`) and never the asker's: the
+  moves go through the same door the panel's buttons use (`card_move`) and the board's own ranking.
+- To queue, the Tech Lead runs the start check (`product/readiness.py`, with the project's gates, as
+  its seam does for the queue). A ready card is queued and its number in the queue is said; a card
+  that is not ready is refused with the plain reason. What only a person can settle (a criterion no
+  check proves, material the builder cannot open, a manual verification nobody accepted) goes first
+  through the ask-first flow of ADR-0048, and becomes a needs-action conversation.
+- A reorder is refused, with the reason, when the card would go before one it waits for or after
+  one that waits for it; otherwise it is applied to the To do column.
+- Every request and its answer is kept in the ledger (`TL_REQUEST`, bounded, closed in the breath it
+  is answered) and listed newest first (`product_requests`). An ask counts as in flight only while
+  it is recent.
+- The `will-stop` finding is also a conversation: a queued card failing the start check on
+  something only a person can settle opens a `soon` needs-action session (ADR-0048), once per card
+  and situation, and the session is settled when the card starts or the block clears.

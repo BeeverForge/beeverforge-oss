@@ -421,11 +421,11 @@ def test_every_search_is_recorded_with_who_asked_the_query_the_hits_and_the_conv
         "what retrieval costs a turn is measured: a line per file, with its size"
 
 
-def test_the_record_forgets_what_the_transcript_forgets(tmp_path):
-    from beeverforge.memory.transcript import RETENTION_DAYS
+def test_the_record_forgets_what_the_transcript_forgets(tmp_path, monkeypatch):
     from beeverforge.product.index.search import Found, Query
 
-    old = datetime.now(UTC) - timedelta(days=RETENTION_DAYS + 5)
+    monkeypatch.setenv("BEEVERFORGE_CONVERSATION_RETENTION_DAYS", "180")
+    old = datetime.now(UTC) - timedelta(days=185)
     retrieval.record(bed.KEY, by=retrieval.ENGINE, found=Found(query=Query(text="old words"),
                                                                 hits=[]), now=old)
     retrieval.record(bed.KEY, by=retrieval.ENGINE, found=Found(query=Query(text="new words"),

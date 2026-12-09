@@ -774,6 +774,21 @@ class TurnProgress(BaseModel):
     turn: str
     stage: str
     words: str = ""
+    #: THE TEXT THE TURN HAS WRITTEN SO FAR (#76586), whole, and how many times it has been told:
+    #: a signal that arrives out of order is read as the older one it is. Presence like the stage —
+    #: shown to the transports watching, never published, recorded or read back to the model, and
+    #: gone with the turn's answer. "" and 0 for a stage told alone.
+    partial: str = ""
+    n: int = 0
+
+
+class StopAsk(BaseModel):
+    """A PERSON ENDED A TURN (#76546): `turn` is the turn's id (`TurnInput.id`), `by` who asked —
+    the door has checked that they may (`door.stop`). The conversation records it; the worker
+    running the turn asks for it on its own short clock and ends the harness."""
+
+    turn: str
+    by: str = ""
 
 
 class ReportInput(BaseModel):

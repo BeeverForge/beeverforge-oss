@@ -792,6 +792,24 @@ def _foreign_refusal(foreign: str, provider: str | None) -> str:
             + "  · another vendor: see docs/setup/ for the ones that are supported")
 
 
+@app.command("backup")
+def backup_command() -> None:
+    """Write today's backup of what cannot be rebuilt - the metrics store, the product state and the
+    shared-conversations registry - into `BEEVERFORGE_BACKUP_DIR`, and keep the last
+    `BEEVERFORGE_BACKUP_KEEP_DAYS` days of them (30 by default). The index, the search record and
+    the recall index are derived and are not in it. A restore is in
+    `docs/rotation-and-retention.md`.
+    """
+    from beeverforge import backup
+
+    try:
+        report = backup.run()
+    except backup.NotConfigured as exc:
+        typer.echo(f"error: {exc}", err=True)
+        raise typer.Exit(1) from None
+    typer.echo(report.said())
+
+
 @app.command("init")
 def init_deployment(
     runtime: str = typer.Option(None, help="Where the FACTORY runs — `local` (three processes on "

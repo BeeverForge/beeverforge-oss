@@ -72,12 +72,12 @@ MUTATIONS = [
 
     # ── the ceiling ──────────────────────────────────────────────────────────────────────────────
     ("a turn takes no slot at all — the ceiling is gone", ACTIVITIES,
-     "    with ceiling().hold(inp.product, abandoned=abandoned):\n",
-     "    if abandoned is not None:\n"),
+     "        with cap.ceiling().hold(inp.product, abandoned=_Either(abandoned, halt)):\n",
+     "        if abandoned is not None:\n"),
     ("the ceiling is kept per REGISTRY project, so one product's two projects each get their own",
      ACTIVITIES,
-     "    with ceiling().hold(inp.product, abandoned=abandoned):\n",
-     "    with ceiling().hold(inp.project, abandoned=abandoned):\n"),
+     "        with cap.ceiling().hold(inp.product, abandoned=_Either(abandoned, halt)):\n",
+     "        with cap.ceiling().hold(inp.project, abandoned=_Either(abandoned, halt)):\n"),
     ("every product shares one product's slots — the ceiling orders products behind each other",
      CAP,
      "        mine = self._of(product)\n",

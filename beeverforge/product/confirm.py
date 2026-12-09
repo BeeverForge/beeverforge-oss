@@ -1013,6 +1013,22 @@ def _confirm_manual_verify(project, entry, *, module, user, lang) -> str:
     return manual_verify_accepted(ref=entry["card"], language=lang)
 
 
+def _confirm_tl_answer(project, entry, *, module, user, lang) -> str:
+    """The person's answer to the Tech Lead's question, given from the needs-action conversation
+    (flow v2 lot 5, PBI 76633): the module does what the sweep does for an answer on the card —
+    the decision on the requirement, the answer on the card, the card requeued or resumed — and
+    appends the Tech Lead's acknowledgement to the conversation."""
+    from beeverforge.product.voice import tl_answer_said
+
+    result = module.answer_the_tech_lead(entry, by=user)
+    if not result.ok:
+        return _refused(result, lang, project=project)
+    already = getattr(result, "already", "")
+    if already:
+        return tl_answer_said("already", language=lang, where=already)
+    return tl_answer_said("given", language=lang, ack=getattr(result, "ack", "") or "")
+
+
 def _bare_id(decorated: str) -> str:
     return str(decorated or "").strip("<@>")
 
@@ -1037,6 +1053,7 @@ _EXECUTORS = {
     "breakdown": _confirm_breakdown,
     "refine": _confirm_refine,
     "manual_verify": _confirm_manual_verify,
+    "tl_answer": _confirm_tl_answer,
 }
 
 #: THE PROPOSALS A CARD'S OWN REQUESTER MAY SAY YES TO, though no allowlist names them (#448). The
@@ -1085,6 +1102,16 @@ def _their_own_question(entry: dict, user: str) -> bool:
             and not is_guest(user) and _is_requester(entry, user))
 
 
+def _their_own_answer(entry: dict, user: str) -> bool:
+    """Whether this is the answer to the Tech Lead's question that THIS person gave in their own
+    needs-action conversation (flow v2 lot 5): the one asked is the one who confirms what they
+    said, whether or not an allowlist names them. A guest is nobody."""
+    from beeverforge.product.speaker import is_guest
+
+    return (str(entry.get("kind") or "") == "tl_answer" and bool(user) and not is_guest(user)
+            and _is_requester(entry, user))
+
+
 def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> str:
     """The refusal of this person's yes before anything is consumed — "" when it may go ahead.
     AUTHZ BEFORE POP, as `confirm` says: asked of the entry the caller read."""
@@ -1094,7 +1121,8 @@ def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> s
         return ""
     if _their_delivery_did_not_work(entry, user):
         return ""
-    if _their_own_draft(entry, user) or _their_own_question(entry, user):
+    if (_their_own_draft(entry, user) or _their_own_question(entry, user)
+            or _their_own_answer(entry, user)):
         return ""
     if str(entry.get("kind") or "") in _THE_REQUESTERS_OWN and user:
         if module is None:
