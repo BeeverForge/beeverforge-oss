@@ -53,6 +53,7 @@ from beeverforge.adapters.forge.base import (
     ChangeRequestPage,
     Claimed,
     ClaimFailed,
+    ClaimUnanswered,
     CommentsNotListed,
     ForgeAdapter,
     HeldBy,
@@ -329,6 +330,16 @@ def _ci_status_from_evaluations(evaluations: list[dict]) -> str:
 def _vendor_length(text: str) -> int:
     """How long Azure DevOps says `text` is: a .NET string length, in UTF-16 code units (#433)."""
     return len(text.encode("utf-16-le")) // 2
+
+def _raise_if_unanswered(exc: Exception, card: str, target: str) -> None:
+    """Raise `ClaimUnanswered` when `exc` is Azure DevOps NOT ANSWERING a claim — a 5xx, or no
+    status at all (`AzureDevOpsError.status`, #515) — which the engine asks again; return for a
+    refusal (a 4xx, or a body that was no answer), which the caller raises as `ClaimFailed`."""
+    status = getattr(exc, "status", 0) if isinstance(exc, AzureDevOpsError) else 0
+    if status is None or (isinstance(status, int) and status >= 500):
+        raise ClaimUnanswered(f"Azure DevOps did not answer the claim of {card} in {target} "
+                              f"({str(exc)[:200]}) — it is asked again") from exc
+
 
 class AzureReposForge(ForgeAdapter):
     """One Azure DevOps organisation/project/repository triple, as the forge axis."""
@@ -1988,8 +1999,10 @@ class AzureReposForge(ForgeAdapter):
 
         A REFUSAL IS SETTLED BY READING THE CLAIM: the push answers an error both when the ref
         exists and for any other reason, and when no ACK came the push may have gone through. So a
-        claim that is there names who holds it, this deployment included; no claim there is a
-        failure, raised with the server's words — never a win."""
+        claim that is there names who holds it, this deployment included. No claim there is a
+        failure, raised with the server's words — never a win: `ClaimUnanswered`, asked again by
+        the engine, when the server did not answer (a 5xx, or no status at all — #515's line between
+        a refused call and one whose outcome is not known); `ClaimFailed` for a refusal (a 4xx)."""
         target = self._repo_or_self(repo)
         message = holder.message()
         try:
@@ -2002,6 +2015,7 @@ class AzureReposForge(ForgeAdapter):
         except (AzureDevOpsError, ValueError) as exc:
             existing = self.claim_holder(card, repo=repo)
             if existing is None:
+                _raise_if_unanswered(exc, card, target)
                 raise ClaimFailed(f"Azure DevOps refused the claim of {card} in {target} "
                                   f"({str(exc)[:200]}) — the card is not worked until it can be "
                                   f"claimed") from exc
@@ -2021,6 +2035,7 @@ class AzureReposForge(ForgeAdapter):
             refs = client.values(f"git/repositories/{urllib.parse.quote(target)}/refs",
                                  params={"filter": wanted.removeprefix("refs/")})
         except (AzureDevOpsError, ValueError) as exc:
+            _raise_if_unanswered(exc, card, target)
             raise ClaimFailed(f"Azure DevOps did not answer the claim of {card} in {target} "
                               f"({str(exc)[:200]})") from exc
         row = next((r for r in refs if isinstance(r, dict) and r.get("name") == wanted), None)
@@ -2030,6 +2045,7 @@ class AzureReposForge(ForgeAdapter):
             commit = client.call("GET", f"git/repositories/{urllib.parse.quote(target)}/commits/"
                                         f"{urllib.parse.quote(str(row.get('objectId') or ''))}")
         except (AzureDevOpsError, ValueError) as exc:
+            _raise_if_unanswered(exc, card, target)
             raise ClaimFailed(f"Azure DevOps did not answer the claim of {card} in {target} "
                               f"({str(exc)[:200]})") from exc
         found = Holder.read(str(commit.get("comment") or ""))

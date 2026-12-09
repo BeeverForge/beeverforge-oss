@@ -17,7 +17,10 @@ WORKER ONLY (the claim activity, the scan): whoever starts a job stamps whether 
 (`JobParams.shared_board`), never as whom, so a panel or a CLI run with another environment cannot
 claim a card under a name the worker does not answer to. Two deployments on two engines that both
 use the namespace `default` derive the SAME id, so `doctor` refuses a shared board whose id is
-derived and wants the variable set.
+derived and wants the variable set. AND DOCTOR JUDGES THE WORKER'S ID: the worker records the id it
+claims as when it starts (`record_the_workers_deployment`, in the state directory both halves
+share), and a doctor that is not the worker — the panel's — reads that record
+(`the_workers_deployment`); with none, it cannot know the id, and refuses the setting.
 
 ON THE ENGINE ONLY. The claim is the durable job's first step; a card worked without the engine
 (the panel's non-durable `start`, `beeverforge run`, `beeverforge poll`) would claim nothing, so a
@@ -57,6 +60,59 @@ def deployment_id() -> str:
 def deployment_id_configured() -> bool:
     """Whether the id comes from configuration (`BEEVERFORGE_DEPLOYMENT`), not derived."""
     return bool((os.environ.get(DEPLOYMENT_VARIABLE) or "").strip())
+
+
+#: The worker's record of the id it claims as, in the state directory both halves share.
+WORKER_DEPLOYMENT_FILE = "deployment-worker.json"
+
+
+def _this_is_the_worker() -> bool:
+    """Whether this process is the worker, by the role its service declares (`BEEVERFORGE_ROLE`,
+    set by `docker-compose.yml` on both halves)."""
+    return (os.environ.get("BEEVERFORGE_ROLE") or "").strip().lower() == "worker"
+
+
+def record_the_workers_deployment(*, where: str = "") -> None:
+    """Record THIS worker's claim id and whether it is configured, for a doctor run elsewhere —
+    the panel's — to judge the id the claims name, not its own environment's. Best-effort, like
+    `namespace.announce_build`: a worker whose state directory is read-only still works, and a
+    doctor that finds no record refuses a shared board rather than guess."""
+    import json
+
+    from beeverforge.namespace import _state_dir
+
+    root = _state_dir(where)
+    if not root.is_dir():
+        # NO SHARED STATE DIRECTORY, NONE MADE — `announce_build`'s reason: a checkout has no
+        # second half to read it, and creating `/var/lib/beeverforge` on a laptop records nothing
+        return
+    try:
+        (root / WORKER_DEPLOYMENT_FILE).write_text(json.dumps(
+            {"id": deployment_id(), "configured": deployment_id_configured()}), encoding="utf-8")
+    except OSError as exc:
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "could not record the id this worker claims cards as (%s) — a doctor run outside the "
+            "worker refuses shared_board until it can read it", exc)
+
+
+def the_workers_deployment(*, where: str = "") -> tuple[str, bool] | None:
+    """`(id, configured)` — the id the WORKER claims cards as: this process's own when it is the
+    worker, else the one the worker recorded at its last start. None when neither is known: the
+    caller must not take its own environment for the worker's."""
+    import json
+
+    from beeverforge.namespace import _state_dir
+
+    if _this_is_the_worker():
+        return deployment_id(), deployment_id_configured()
+    try:
+        data = json.loads((_state_dir(where) / WORKER_DEPLOYMENT_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    named = str((data or {}).get("id") or "").strip() if isinstance(data, dict) else ""
+    return (named, data.get("configured") is True) if named else None
 
 
 def shared_board(project) -> bool:

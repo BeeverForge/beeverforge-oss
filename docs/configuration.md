@@ -572,18 +572,23 @@ in **each** deployment's registry entry (`shared_board: true`; off by default):
   <deployment>` line in the worker's log and one line in the card's journal. A claim the
   deployment itself holds (a resume, its own card started again) is its own, and the job goes on.
   A claim that cannot be decided, a refusal other than "already exists", ends the job as failed
-  with the forge's words, and the card is not worked. A forge that does not answer (a 5xx) is not
-  a refusal: the claim is read back, and asked again when none is there.
+  with the forge's words, and the card is not worked. A forge that does not answer (a 5xx on
+  GitHub; a 5xx or no answer at all on Azure Repos) is not a refusal: the claim is read back, and
+  asked again when none is there.
 - **A scan leaves a card another deployment claimed in the column**, before the lane and the floor
   count it, so it takes no slot here. The scan reads one claim per card it would start; with
   `shared_board` off it reads nothing.
 - **A deployment is named by `BEEVERFORGE_DEPLOYMENT` on its worker**, or, unset, by its engine
   namespace and task queue (`<namespace>/beeverforge-jobs`). The worker that runs the claim names
-  it; the panel or the CLI that started the job does not, so their environment need not match the
-  worker's. Set it on each deployment's worker: two engines that both use a namespace called
-  `default` would otherwise hold each other's claims, so `doctor` refuses `shared_board` while the
-  id is derived. It prints the id on its `deployment` line and the setting on each project's
-  `shared_board` line.
+  it; the panel or the CLI that started the job does not. Set it in `.env.compose`, which both
+  halves read, on each deployment: two engines that both use a namespace called `default` would
+  otherwise hold each other's claims, so `doctor` refuses `shared_board` while the worker's id is
+  derived. Doctor judges the WORKER'S id wherever it runs: the worker records the id it claims as
+  each time it starts, in the state directory both halves share, and a doctor run in the panel
+  reads that record. With no record (a worker that has not started since, or halves that share no
+  state directory) it refuses `shared_board` and says to run it on the worker (`docker compose
+  exec worker beeverforge doctor`). It prints the id on its `deployment` line and the setting on
+  each project's `shared_board` line.
 - **Only a durable job claims.** A card worked without the engine claims nothing, so on a project
   with `shared_board` on the panel's non-durable start, `beeverforge run` and `beeverforge poll`
   refuse, naming the setting: start the card durably instead.

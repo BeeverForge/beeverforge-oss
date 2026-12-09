@@ -438,6 +438,11 @@ async def main() -> None:
     from beeverforge import namespace as _ns
 
     log.info("this worker runs build %s", _ns.announce_build(WORKER_ROLE) or "(not a built image)")
+    # AND THE ID IT CLAIMS CARDS AS (#749), where a doctor run in the panel reads it: the claim
+    # reads `BEEVERFORGE_DEPLOYMENT` here, so the panel's own environment cannot say it
+    from beeverforge.runtime.claims import record_the_workers_deployment
+
+    record_the_workers_deployment()
 
     from beeverforge.runtime.temporal.schedule import decide_former, ensure_all
 

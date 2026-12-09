@@ -546,13 +546,12 @@ def test_doctor_off_the_worker_with_no_id_recorded_fails_closed(monkeypatch, tmp
 
 
 def test_the_worker_records_the_id_it_claims_as_when_it_starts(monkeypatch, tmp_path):
+    from beeverforge.runtime import claims
+    from beeverforge.runtime.temporal import schedule
     from tests.test_an_openfactory_0_7_deployments_temporal_work_is_picked_up import (
         _boot_faked,
         _decided_upgrade,
     )
-
-    from beeverforge.runtime import claims
-    from beeverforge.runtime.temporal import schedule
 
     worker = _boot_faked(monkeypatch)
     monkeypatch.setattr(schedule, "decide_former", _decided_upgrade, raising=False)

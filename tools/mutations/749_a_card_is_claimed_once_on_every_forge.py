@@ -17,6 +17,10 @@ THE CLAIMS:
   8. GitHub: a 5xx is not a refusal — the claim is read back (Claimed or HeldBy), and with none
      there `ClaimUnanswered` is raised, which is retried, never `ClaimFailed`.
   9. Two different cards never share a claim key; a Holder cannot be changed.
+ 10. Azure DevOps: a 5xx or no answer is not a refusal — read back, else `ClaimUnanswered`; a 4xx
+     stays `ClaimFailed`.
+ 11. `doctor` judges the id the WORKER claims as: its own on the worker, else the worker's record,
+     and fails closed with none; the worker records it when it starts.
 """
 
 TEST = "tests/test_a_card_is_claimed_once_on_every_forge.py"
@@ -25,6 +29,7 @@ GH = "beeverforge/adapters/forge/github.py"
 ADO = "beeverforge/adapters/forge/azure_devops.py"
 LOCAL = "beeverforge/adapters/forge/local.py"
 CLAIMS = "beeverforge/runtime/claims.py"
+WORKER = "beeverforge/runtime/temporal/worker.py"
 DOCTOR = "beeverforge/doctor.py"
 
 MUTATIONS = [
@@ -65,11 +70,11 @@ MUTATIONS = [
 
     ("Azure DevOps: a refusal with no claim there is a win",
      ADO,
+     # re-pinned: an unanswered push is asked again before a refusal is raised (review, #749)
      "            if existing is None:\n"
-     "                raise ClaimFailed(",
+     "                _raise_if_unanswered(exc, card, target)\n",
      "            if existing is None:\n"
-     "                return Claimed(holder=holder)\n"
-     "                raise ClaimFailed("),
+     "                return Claimed(holder=holder)\n"),
 
     ("Azure DevOps: the first ref the prefix filter answers is the card's claim",
      ADO,
@@ -127,7 +132,8 @@ MUTATIONS = [
 
     ("doctor passes a shared board while the deployment id is derived",
      DOCTOR,
-     "    if not deployment_id_configured():\n        return Finding(\n",
+     # re-pinned: doctor judges the worker's id, not its own process's (review, #749)
+     "    if not configured:\n        return Finding(\n",
      "    if False:\n        return Finding(\n"),
 
     ("GitHub: a 5xx on the ref's create is refused without reading the claim back",
@@ -164,6 +170,70 @@ MUTATIONS = [
      BASE,
      "    model_config = ConfigDict(frozen=True)\n\n    deployment: str",
      "    deployment: str"),
+
+    ("Azure DevOps: a push not answered with no claim there is a refusal, never asked again",
+     ADO,
+     "                _raise_if_unanswered(exc, card, target)\n"
+     "                raise ClaimFailed(f\"Azure DevOps refused the claim",
+     "                raise ClaimFailed(f\"Azure DevOps refused the claim"),
+
+    ("Azure DevOps: a claim read not answered is a refusal, never asked again",
+     ADO,
+     "            _raise_if_unanswered(exc, card, target)\n            raise ClaimFailed(f\"Azure "
+     "DevOps did not answer the claim of {card} in {target} \"\n"
+     "                              f\"({str(exc)[:200]})\") from exc\n        row = ",
+     "            raise ClaimFailed(f\"Azure "
+     "DevOps did not answer the claim of {card} in {target} \"\n"
+     "                              f\"({str(exc)[:200]})\") from exc\n        row = "),
+
+    ("Azure DevOps: no answer at all (no status) is read as a refusal",
+     ADO,
+     "    if status is None or (isinstance(status, int) and status >= 500):\n",
+     "    if isinstance(status, int) and status >= 500:\n"),
+
+    ("Azure DevOps: a 5xx is read as a refusal",
+     ADO,
+     "    if status is None or (isinstance(status, int) and status >= 500):\n",
+     "    if status is None:\n"),
+
+    ("Azure DevOps: a 4xx is asked again, as if not answered",
+     ADO,
+     "    if status is None or (isinstance(status, int) and status >= 500):\n",
+     "    if status is None or (isinstance(status, int) and status >= 400):\n"),
+
+    ("doctor off the worker judges its own environment, not the worker's record",
+     CLAIMS,
+     "    if _this_is_the_worker():\n        return deployment_id(), deployment_id_configured()\n",
+     "    if True:\n        return deployment_id(), deployment_id_configured()\n"),
+
+    ("doctor with no worker's id known passes a shared board",
+     DOCTOR,
+     "    known = the_workers_deployment()\n    if known is None:\n        return Finding(\n"
+     "            \"shared_board\", False,",
+     "    known = the_workers_deployment()\n    if known is None:\n        return Finding(\n"
+     "            \"shared_board\", True,"),
+
+    ("the worker records a derived id as configured",
+     CLAIMS,
+     '{"id": deployment_id(), "configured": deployment_id_configured()}',
+     '{"id": deployment_id(), "configured": True}'),
+
+    ("the worker's record is read as configured whatever it says",
+     CLAIMS,
+     'return (named, data.get("configured") is True) if named else None',
+     "return (named, True) if named else None"),
+
+    ("the worker does not record its id when it starts",
+     WORKER,
+     "    record_the_workers_deployment()\n",
+     ""),
+
+    ("doctor's deployment line names this process's id, not the worker's",
+     DOCTOR,
+     '    return Finding("deployment", True, f"this deployment\'s worker is {named} ({source})")',
+     '    from beeverforge.runtime.claims import deployment_id\n'
+     '    return Finding("deployment", True, f"this deployment\'s worker is {deployment_id()} '
+     '({source})")'),
 
     ("doctor's probe says off for a project that has it on",
      DOCTOR,

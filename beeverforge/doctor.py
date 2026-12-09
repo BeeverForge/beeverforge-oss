@@ -2103,24 +2103,37 @@ def _rounds(p: Probes) -> Finding:
 
 
 def _deployment() -> Finding:
-    """This deployment's stable id (#749) — always a pass, and always said: it is the holder every
-    claim this deployment takes names, and two deployments sharing a board are told apart by it."""
+    """The id the WORKER claims cards as (#749) — always a pass, and always said: it is the holder
+    every claim this deployment takes names. Off the worker (the panel's doctor) it is the id the
+    worker recorded at its last start, never this process's own environment, which the claim does
+    not read; with none recorded the line says so."""
     from beeverforge.observability.logs import DEPLOYMENT_VARIABLE
-    from beeverforge.runtime.claims import deployment_id, deployment_id_configured
+    from beeverforge.runtime.claims import the_workers_deployment
 
-    source = (f"from {DEPLOYMENT_VARIABLE}" if deployment_id_configured()
+    known = the_workers_deployment()
+    if known is None:
+        return Finding("deployment", True,
+                       "the id this deployment's worker claims cards as is not known here: this is "
+                       "not the worker, and no worker has recorded its id in the state directory")
+    named, configured = known
+    source = (f"from {DEPLOYMENT_VARIABLE}" if configured
               else "derived from its engine namespace and task queue")
-    return Finding("deployment", True, f"this deployment is {deployment_id()} ({source})")
+    return Finding("deployment", True, f"this deployment's worker is {named} ({source})")
 
 
 def _shared_board(p: Probes) -> Finding:
     """Whether the project shares its board with another deployment, and whether its forge can
     keep them off one card (#749). REFUSED, naming why, for a forge that reports claims:
     unsupported — two deployments could both start one card there, which the setting exists to
-    prevent — and for a deployment id that is DERIVED: two engines that both use the namespace
-    `default` derive the same id and would each read the other's claim as their own."""
+    prevent — and for a WORKER'S id that is derived, or not known here.
+
+    THE WORKER'S ID, NOT THIS PROCESS'S. The claim reads `BEEVERFORGE_DEPLOYMENT` on the worker;
+    the panel's doctor runs in the panel, whose environment may differ. So it judges the id the
+    worker recorded (`claims.the_workers_deployment`), and with none it cannot know the id and
+    FAILS CLOSED: two engines that both use the namespace `default` derive the same id and would
+    each read the other's claim as their own, and passing on the panel's own name would hide it."""
     from beeverforge.observability.logs import DEPLOYMENT_VARIABLE
-    from beeverforge.runtime.claims import deployment_id, deployment_id_configured
+    from beeverforge.runtime.claims import the_workers_deployment
 
     on, claims, forge = p.shared_board() if p.shared_board else (False, "", "")
     if not on:
@@ -2132,17 +2145,27 @@ def _shared_board(p: Probes) -> Finding:
             f"shared_board is on, but {forge} reports claims: unsupported — it has no create "
             f"only one deployment can win, so two deployments could both start one card",
             "turn shared_board off for this project, or work its board from one deployment only")
-    if not deployment_id_configured():
+    known = the_workers_deployment()
+    if known is None:
         return Finding(
             "shared_board", False,
-            f"shared_board is on, but this deployment's id, {deployment_id()}, is derived from its "
-            f"engine namespace — another engine with the same namespace name derives the same id "
-            f"and would work the cards this one holds",
-            f"set {DEPLOYMENT_VARIABLE} to a name of its own on each deployment that shares this "
-            f"board")
+            "shared_board is on, but the id this deployment's worker claims cards as is not known "
+            "here — this is not the worker, and no worker has recorded its id",
+            f"set {DEPLOYMENT_VARIABLE} in the worker's environment (`.env.compose`, which both "
+            f"halves read), start the worker, and run doctor again — or run it on the worker "
+            f"(`docker compose exec worker beeverforge doctor`)")
+    named, configured = known
+    if not configured:
+        return Finding(
+            "shared_board", False,
+            f"shared_board is on, but the worker's id, {named}, is derived from its engine "
+            f"namespace — another engine with the same namespace name derives the same id and "
+            f"would work the cards this one holds",
+            f"set {DEPLOYMENT_VARIABLE} to a name of its own in the worker's environment on each "
+            f"deployment that shares this board, and restart the worker")
     return Finding("shared_board", True,
-                   f"shared_board is on — each card is claimed in {forge} as {deployment_id()} "
-                   f"before its job works it")
+                   f"shared_board is on — each card is claimed in {forge} as {named} before its "
+                   f"job works it")
 
 
 def _board(p: Probes) -> Finding:
