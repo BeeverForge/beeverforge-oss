@@ -1625,17 +1625,14 @@ async def export_memory(name: str, request: Request) -> Response:
     if not outcome.ok:
         return _memory_refusal(outcome)
     written = Path(str(outcome.data["path"]))
+    # A FILE RESPONSE, read from disk a chunk at a time, NOT AN EVENT STREAM: it ends when the file
+    # does, so it needs none of `_event_stream`'s re-checks of the credential. The copy on the
+    # server is deleted once the last chunk is sent
+    from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
 
-    def _chunks():
-        try:
-            with written.open("rb") as archive:
-                while chunk := archive.read(1 << 16):
-                    yield chunk
-        finally:
-            written.unlink(missing_ok=True)
-
-    return StreamingResponse(_chunks(), media_type="application/gzip", headers={
-        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(written.name)}",
+    return FileResponse(written, media_type="application/gzip", filename=written.name,
+                        background=BackgroundTask(written.unlink, missing_ok=True), headers={
         "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
         "X-Archive-Digest": str(outcome.data.get("digest") or "")})
 
