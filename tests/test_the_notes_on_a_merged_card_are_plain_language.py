@@ -8,7 +8,7 @@ import pytest
 from beeverforge import after_merge
 from beeverforge.after_merge import OPERATOR
 
-DEPLOY = type("Deploy", (), {"workflow": "ENX.CF.TAR", "env": "live", "timeout_minutes": 45})()
+DEPLOY = type("Deploy", (), {"workflow": "web-trunk", "env": "live", "timeout_minutes": 45})()
 
 NOTES = {
     "nothing follows": after_merge.NOTHING_FOLLOWS,
