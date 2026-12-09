@@ -22,8 +22,8 @@ MUTATIONS = [
     ("a problem has no sentence for a person in Portuguese", CARDS,
      '        "wrong_language": "o cartão não está escrito na língua da conversa",\n', ""),
     ("a problem's fields are not filled in", CARDS,
-     "    told = [by_kind[p.kind].format(**p.fields) for p in feedback[:3]",
-     "    told = [by_kind[p.kind] for p in feedback[:3]"),
+     "            told.append(by_kind[p.kind].format(**p.fields))",
+     "            told.append(by_kind[p.kind])"),
 
     # 2. the floor's refusal
     ("TODAY'S RUN: the floor's refusal is told as the redraft's instruction", CARDS,
@@ -56,6 +56,7 @@ MUTATIONS = [
 
     # 5. the redraft
     ("the redraft reads the person's words instead of the findings", CARDS,
-     "            feedback = list(said.findings) or list(said.because)\n        if attempt == ATTEMPTS",
-     "            feedback = list(said.told) or list(said.because)\n        if attempt == ATTEMPTS"),
+     # re-pinned for #993: `only_length` now sits between the feedback and the attempt bound
+     "            feedback = list(said.findings) or list(said.because)\n        only_length",
+     "            feedback = list(said.told) or list(said.because)\n        only_length"),
 ]

@@ -350,7 +350,7 @@ OWNED = {
     "ProductModule": "product_status/product_requirements/product_propose/"
                      "product_accept/product_break_down/product_drop/product_queue/product_promote/"
                      "product_close_card/product_align_card/product_refine_card/"
-                     "product_correct_card/"
+                     "product_correct_card/product_correct_split/"
                      # #384: the product view's cards, and the control on a card, reach the role
                      # through the same seam — the module decides who may drop a card
                      "product_board/product_withdraw_card/"
@@ -375,6 +375,8 @@ OWNED = {
                      # a person's conversations (#335) are listed through the same seam, so the
                      # owner rule is the module's and never a front end's
                      "product_sessions/product_session_rename/product_session_delete/"
+                     # shared conversations (#76584, #76570), through the same seam
+                     "product_shared_create/product_session_share/product_conversation/"
                      # filing a conversation's file (#336) writes through the module's semaphore
                      "product_file_attachment/product_discard_attachment/"
                      # confirming a capability (#268 slice 3) is a write through the same seam
@@ -2072,7 +2074,7 @@ async def test_diagnose_produces_an_analysis_and_publishes_NOTHING(monkeypatch):
                                  "attention": True, "action": {"note": "gates failed"}}])
     seen = {}
 
-    def _diagnose(project, *, issue, state, note, tracker=None):
+    def _diagnose(project, *, issue, state, note, tracker=None, branch=""):
         seen.update(project=project.name, issue=issue, state=state, note=note)
         return _HandOff()
 

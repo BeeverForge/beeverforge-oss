@@ -172,6 +172,14 @@ class CiDecision(BaseModel):
     #: whole answer, not a pull request nobody has looked at yet, and the merge watch does not
     #: wait on it. False on every other forge, and in every history recorded before it existed.
     nothing_expected: bool = False
+    #: The checks a repair is about, typed — name, link and failure log — so a park can say WHICH
+    #: check, WHICH step and WHY (#76564). Bounded (`MOST_KEPT`): `checks` still names every one.
+    #: Empty on every decision recorded before it, which then parks with its first line alone.
+    failing: list[Check] = Field(default_factory=list)
+
+
+#: How many failing checks a decision carries whole, with their logs: the history stores them.
+MOST_KEPT = 6
 
 
 def _names(checks: list[Check]) -> str:
@@ -207,7 +215,7 @@ def decide(checks: list[Check]) -> CiDecision:
         return CiDecision(
             verdict="failure", action=REPAIR, checks=[c.name for c in fixable],
             evidence="\n\n".join(dict.fromkeys(c.evidence.strip() for c in fixable)),
-            advisory=advisory)
+            advisory=advisory, failing=fixable[:MOST_KEPT])
 
     process = [c for c in failing if c.kind == PROCESS]
     blind = [c for c in failing if c.kind != PROCESS]

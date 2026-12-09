@@ -469,6 +469,22 @@ def conversation_for(actor, project, asked: dict) -> tuple[str, str]:
     if key is None:
         return "", ("that conversation is one person's alone — name the project's room, or "
                     "nothing for your own.")
+    # A SHARED CONVERSATION IS ONE THIS PRODUCT REGISTERED (#76584): `room:<id>` is a room in every
+    # rule, and a room is any thread a caller names — so the name alone opens nothing. An id the
+    # product never minted, or another product's, is "not there", whoever asks.
+    from beeverforge.product import shared
+
+    if key.startswith(shared.PREFIX):
+        from beeverforge.product.key import product_key
+
+        try:
+            known = shared.get(product_key(project), key) if shared.is_shared_key(key) else None
+        except Exception:  # noqa: BLE001 — the page is told, and the log says why
+            log.warning("BEEVERFORGE_SHARED_CONVERSATIONS_UNREADABLE product=%s",
+                        product_key(project), exc_info=True)
+            return "", "the shared conversations could not be read just now — try again."
+        if known is None:
+            return "", "there is no such conversation in this project."
     return key or room, ""
 
 
@@ -578,12 +594,15 @@ async def serve(ws, *, actor, watch, close_code) -> None:
                          generation=generation)
         state["sub"] = sub
         state["project"] = project
+        from beeverforge.product import shared
         from beeverforge.product.conversation import session_of
 
+        # WHO WILL READ IT, SAID BEFORE A PERSON WRITES (#76570)
+        who = await asyncio.to_thread(shared.audience, project, key)
         await frames.put((generation, {"kind": "subscribed", "project": project.name,
                                        "private": is_private(key),
                                        "room": key == project.name,
-                                       "session": session_of(key)}))
+                                       "session": session_of(key), **who}))
         await fan.subscribe(sub)
         # THE CATCH-UP IS THE TRANSCRIPT, read once the subscription is live
         turns, earlier = await asyncio.to_thread(_history, project, key, actor.id)

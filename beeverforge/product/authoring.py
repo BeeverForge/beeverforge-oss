@@ -945,7 +945,10 @@ def requirement_file(requirement, *, requirements_dir: str = "") -> str:
     return f"{directory}/{name}" if directory and name else name
 
 
-def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "") -> list[str]:
+def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
+                            depends_on: tuple[str, ...] | list[str] = (), *,
+                            deliverable: str = "", manual_verify: bool = False,
+                            proves_with: tuple[str, ...] = ()) -> list[str]:
     """`requester:` (and `requester_forge:`) as YAML front matter — the machine-readable half of
     `Pedido por`.
 
@@ -957,15 +960,30 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "") -> 
     YAML string, whatever it starts with. `forge` is the same person in the tracker's namespace,
     written only when the deployment could resolve one (`Project.people`, read backwards).
     `belongs_to` is the repository a card filed outside it belongs to (#665), read back by the
-    queue, the pickup and the pre-flight so that it is never run in another one."""
+    queue, the pickup and the pre-flight so that it is never run in another one.
+    `depends_on` is the cards this one waits for, written once they are filed (lot 3 S2): the
+    pickup reads it (`scan_todo`), where the prose `## Waiting on` is read by nobody.
+
+    THE READINESS KEYS (S1): `deliverable:` when the card delivers something other than code,
+    `manual_verify: true` when a criterion is verified by a person, and `proves_with:` (one entry
+    per criterion, in order) when any criterion names its check. Written only when set, so a card
+    that says none of them is the body it always was."""
     who = (who or "").strip()
     forge = (forge or "").strip()
     belongs_to = (belongs_to or "").strip()
-    if not who and not forge and not belongs_to:
-        return []
+    waits = list(dict.fromkeys(str(d).strip() for d in depends_on or () if str(d).strip()))
     keys = ([f"requester: {json.dumps(who, ensure_ascii=False)}"] if who else []) + (
         [f"requester_forge: {json.dumps(forge, ensure_ascii=False)}"] if forge else []) + (
-        [f"belongs_to: {json.dumps(belongs_to, ensure_ascii=False)}"] if belongs_to else [])
+        [f"belongs_to: {json.dumps(belongs_to, ensure_ascii=False)}"] if belongs_to else []) + (
+        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits else [])
+    if deliverable and deliverable != "code":
+        keys.append(f"deliverable: {json.dumps(deliverable)}")
+    if manual_verify:
+        keys.append("manual_verify: true")
+    if any(proves_with):
+        keys.append(f"proves_with: {json.dumps(list(proves_with), ensure_ascii=False)}")
+    if not keys:
+        return []
     return ["---\n" + "\n".join(keys) + "\n---"]
 
 
@@ -1339,6 +1357,64 @@ def filed_by_the_product_role(body: str) -> str:
     return ""
 
 
+def norm_criterion(text: str) -> str:
+    """A criterion as a comparison reads it (lot 3 S2): without its bullet or checkbox, whitespace
+    collapsed, case and a closing full stop ignored. Two cards carry the same criterion when this
+    is equal; anything looser is a judgement, and `correct_split` refuses to make one."""
+    said = re.sub(r"^\s*(?:[-*+]\s*)?(?:\[[ xX]\]\s*)?", "", str(text or ""))
+    return " ".join(said.split()).rstrip(".").casefold()
+
+
+def must_be_true(requirement_body: str) -> list[str]:
+    """The criteria a requirement lists under `What must be true`, one text per bullet — `[]` when
+    it lists none. What a card's `## Source` link says the card executes (lot 3 S2)."""
+    found = re.search(r"^##\s+What must be true\s*$(.*?)(?=^##\s|\Z)", requirement_body or "",
+                      re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    if not found:
+        return []
+    items: list[str] = []
+    for line in found.group(1).splitlines():
+        bullet = re.match(r"^\s*[-*+]\s+(?:\[[ xX]\]\s*)?(.*\S)\s*$", line)
+        if bullet:
+            items.append(bullet.group(1))
+        elif line.startswith((" ", "\t")) and items and line.strip():
+            items[-1] += " " + line.strip()
+    return items
+
+
+def with_depends_on(body: str, refs: list[str] | tuple[str, ...]) -> str:
+    """`body` with its fence's `depends_on` set to `refs` (removed when none), every other key and
+    every line after the fence as it was (lot 3 S2). A body with no fence gains one.
+
+    Raises `ValueError` when the fence cannot be read: a card whose front matter does not parse is
+    body text to every reader, so writing a key into it would not be read either."""
+    from beeverforge.util import yaml_io
+
+    waits = list(dict.fromkeys(str(r).strip() for r in refs or () if str(r).strip()))
+    text = (body or "").replace("\r\n", "\n")
+    front: dict = {}
+    rest = text
+    if text.startswith("---"):
+        parts = text.split("---", 2)
+        if len(parts) == 3:
+            try:
+                loaded = yaml_io.load(parts[1]) or {}
+            except Exception as exc:  # noqa: BLE001 — named in the refusal
+                raise ValueError(f"the front matter of the card does not parse ({exc})") from exc
+            if not isinstance(loaded, dict):
+                raise ValueError("the front matter of the card is not a mapping")
+            front, rest = loaded, parts[2]
+    if waits:
+        front["depends_on"] = waits
+    else:
+        front.pop("depends_on", None)
+    if not front:
+        return rest.lstrip("\n") if text.startswith("---") else rest
+    fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
+                                   allow_unicode=True) + "---"
+    return fence + (rest if rest.startswith("\n") else "\n" + rest)
+
+
 def requirement_a_card_executes(body: str) -> int | None:
     """The number of the requirement a card of this role's carries out (0 when its body names
     none), or None for a card that carries out none: the one the correction act refuses."""
@@ -1350,7 +1426,8 @@ def requirement_a_card_executes(body: str) -> int | None:
 
 def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
                commit: str = "", docs_url: str = "", awaiting: str = "",
-               requester: str = "", requester_forge: str = "", belongs_to: str = "") -> str:
+               requester: str = "", requester_forge: str = "", belongs_to: str = "",
+               depends_on: tuple[str, ...] | list[str] = ()) -> str:
     """An issue that cites the requirement it executes — path, and the commit it was read from.
 
     The citation is what makes the issue a unit of EXECUTION rather than a second, drifting copy of
@@ -1367,7 +1444,13 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
     one thing that makes an authored issue auditable, so a wrong link there is strictly worse than
     none — and only the caller, which can reach the project's forge, knows the right one
     (`ProductModule._docs_url`)."""
-    parts = [*_requester_front_matter(requester, requester_forge, belongs_to),
+    checks = tuple((draft.proves_with + [""] * len(draft.acceptance_criteria))
+                   [:len(draft.acceptance_criteria)])
+    parts = [*_requester_front_matter(
+                 requester, requester_forge, belongs_to,
+                 tuple(dict.fromkeys([*(depends_on or ()), *draft.depends_on])),
+                 deliverable=draft.deliverable,
+                 manual_verify=any("manual" in c.lower() for c in checks), proves_with=checks),
              f"## Objective\n\n{draft.objective.strip()}", ""]
     if draft.acceptance_criteria:
         parts += ["## Acceptance criteria", ""]

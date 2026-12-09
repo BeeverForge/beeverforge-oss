@@ -60,10 +60,11 @@ with workflow.unsafe.imports_passed_through():
     # #1004 — an asked refresh's bounds, beside the pass they bound: plain `timedelta`s
     from beeverforge.product.refresh import PASS_CEILING as KNOWLEDGE_PASS_CEILING
     from beeverforge.product.refresh import PASS_HEARTBEAT as KNOWLEDGE_PASS_HEARTBEAT
+    from beeverforge.review.verdict import of_result, still_admits_the_merge
 
     # #448 slice 3: whether the reading standing now still admits a merge nobody presses — pure,
     # on the `verdict` query's own shape, so replay reads the same answer it recorded
-    from beeverforge.review.verdict import of_result, still_admits_the_merge
+    from beeverforge.runtime import ci_park
     from beeverforge.runtime.temporal.activities import (
         adjust_pr,
         card_adjusted,
@@ -2424,7 +2425,10 @@ class JobWorkflow:
                 if attempts >= _CI_REPAIR_MAX:
                     return RunResult(
                         ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=result.pr_url,
-                        note=f"CI still failing after {attempts} repair attempt(s) — needs a human",
+                        # THE FAILING CHECKS, WITH THEIR STEP, LINK AND LOG LINES (#76564): the
+                        # typed `asked` was in hand and the note dropped it, so nobody could say
+                        # what failed. The first line is the old sentence, unchanged.
+                        note=ci_park.note(attempts, asked),
                         # THE PARK SAYS WHAT IT IS (see `RunResult.hold_cause`). The repair passes
                         # are spent and the checks are still red: that is the change's problem and
                         # an engineer's, and no rule in the classifier matched this sentence — it
@@ -3209,7 +3213,10 @@ class JobWorkflow:
         None → fit/degraded/error: run the job exactly as before;
         SPLIT → the ticket was SPLIT (children created, parent closed): complete, free floor;
         NEEDS_REFINEMENT → unclear: a preformed result the caller parks (Resume re-runs after
-        the human clarifies — preflight runs again then, judging the improved text)."""
+        the human clarifies — preflight runs again then, judging the improved text);
+        SKIPPED → `not_ready`: the card cannot start (a dependency it does not declare, material
+        the builder cannot open, a criterion no check can prove, a deliverable that is not code),
+        returned with its reason and without holding the floor."""
         try:
             v = await workflow.execute_activity(
                 preflight_check,
@@ -3223,6 +3230,12 @@ class JobWorkflow:
                                     "ungated, so an oversized ticket will not be caught here",
                                     params.issue, exc)
             return None
+        if v.verdict == "not_ready":
+            # THE CARD IS RETURNED WITH ITS REASON AND THE FLOOR IS FREE (S1): the activity wrote
+            # the reason on the card; this ends the run as SKIPPED, like the gather's question,
+            # so the next card in the queue starts instead of waiting behind a park.
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
+                             note=f"not ready to start: {v.reasons}"[:400])
         if v.verdict == "unclear":
             qs = "; ".join(v.questions)[:300] or v.reasons[:300]
             return RunResult(ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
@@ -3708,7 +3721,9 @@ class JobWorkflow:
                         await workflow.execute_activity(
                             diagnose_impediment,
                             HoldSyncInput(project=params.project, issue=params.issue,
-                                          state=parked.state.value, note=parked.note or ""),
+                                          state=parked.state.value, note=parked.note or "",
+                                          pr_url=parked.pr_url or "",
+                                          branch=job_branch(params.issue, change=params.change)),
                             start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
                         # THE ONE THAT COST EIGHTEEN HOURS. When this failed it took the only Slack
@@ -3723,7 +3738,7 @@ class JobWorkflow:
                 # @mention later (same API). New command → its own patch guard.
                 if workflow.patched("park-says-needs-action"):
                     who = f" @{author}" if author else ""
-                    note = (parked.note or "needs your input")[:200]
+                    note = ci_park.short(parked.note or "needs your input")
                     # THE ALERT, and it no longer DEPENDS on the diagnosis above having worked.
                     # That diagnosis is best-effort and its failure is swallowed by design, so
                     # routing the only Slack message through it made a parked job silent whenever

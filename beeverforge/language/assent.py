@@ -28,7 +28,7 @@ import re
 #: Single words that ASSERT assent, per language. Adding a language is a row here.
 CORE: dict[str, tuple[str, ...]] = {
     "en": ("yes", "yep", "yeah", "sure", "ok", "okay", "confirm", "confirmed", "approved",
-           "approve", "agreed", "go", "proceed", "lgtm"),
+           "approve", "agreed", "go", "proceed", "lgtm", "exactly"),
     # `tá` CARRIES ITS ACCENT ON PURPOSE — see the note beside `ta` in FILLER. It is how a
     # Brazilian answers a yes/no question, and it was dropped into FILLER when these three tables
     # were consolidated (c9096d7, mine): the pilot typing a bare `tá` beside a staged merge button
@@ -45,7 +45,7 @@ CORE: dict[str, tuple[str, ...]] = {
 #: is nothing but "go ahead". Matched as a whole message, never searched inside one.
 CORE_PHRASES: dict[str, tuple[str, ...]] = {
     "en": ("go ahead", "do it", "ship it", "sounds good", "sure thing", "that's right",
-           "thats right"),
+           "thats right", "that's it", "thats it", "that is it"),
     "pt-br": ("pode seguir", "pode ir", "pode prosseguir", "pode mandar", "manda ver",
               "segue o baile", "vai lá", "vá lá", "tá bom", "ta bom", "isso aí", "isso ai"),
 }
@@ -53,13 +53,19 @@ CORE_PHRASES: dict[str, tuple[str, ...]] = {
 #: Words a yes may CARRY without being one: an echo of the question, a politeness, a hedge.
 FILLER: dict[str, tuple[str, ...]] = {
     "en": ("please", "ahead", "right", "thats", "that's", "it", "then", "now", "also", "and",
-           "do", "just"),
+           "do", "just",
+           # what a person says when the question was "shall I record it?": the verb the
+           # proposal itself asked with (#76528). Filler only — "record it later" has no core
+           "record", "register", "save", "write", "up"),
     # NO PHRASE-ONLY WORDS HERE. `seguir`, `mandar`, `bom` and friends exist only inside
     # CORE_PHRASES, which is matched as a WHOLE message — putting them here would let them
     # accompany a yes anywhere, and it did: "isso mesmo, pode mandar" became a fast-path approval
     # and promoted a queue the judge never saw. The existing money guard caught it in one run.
     "pt-br": ("certo", "correto", "mesmo", "registrar", "registra", "anotar", "anota", "vai",
-              "lá", "la", "aí", "ai", "por", "favor", "então", "entao", "e", "depois", "agora",
+              "lá", "la", "aí", "ai",
+              # the European spelling of what the proposal asks ("registar"), and its imperatives
+              "registar", "regista", "guardar", "guarda", "salvar", "salva",
+              "por", "favor", "então", "entao", "e", "depois", "agora",
               # `ta` — NOT `tá` — because in British English a bare "ta" is *thanks*, and
               # thanking a bot is not approving a merge. The accented form collides with no
               # catalogued language, so it lives in CORE above. This is the collision discipline,

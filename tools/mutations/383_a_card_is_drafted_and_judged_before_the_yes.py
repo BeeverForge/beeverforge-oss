@@ -39,10 +39,8 @@ MUTATIONS = [
      "    if False:"),
 
     ("the pickup gate's own verdict is not asked", CARDS,
-     "    refused = spec_verdict(parse_ticket_body(id=\"draft\", title=draft.title, body=body, repo=\"\"))\n"
-     "    if refused:",
-     "    refused = spec_verdict(parse_ticket_body(id=\"draft\", title=draft.title, body=body, repo=\"\"))\n"
-     "    if False:"),
+     "    if refused:\n        problems.append(_problem(\"gate_refuses\",",
+     "    if False:\n        problems.append(_problem(\"gate_refuses\","),
 
     # RE-PINNED 2026-10-12 (#677): a problem carries its kind, for the person's sentence
     ("a draft with no description clears the floor", CARDS,

@@ -287,6 +287,28 @@ def forget_conversation(project, conversation: str) -> int:
     return len(plans) - len(kept)
 
 
+def move_conversation(project, old: str, new: str) -> int:
+    """The plan of conversation `old` now belongs to `new` — how many moved, 0 or 1. A private
+    conversation shared with the project takes its plan with it (#76570). RAISES like
+    `forget_conversation`: a move that did not run is never reported as done."""
+    from beeverforge.util.filelock import lock_beside, replace_atomically
+
+    path = _path(project)
+    if path is None or not path.is_file() or not old or not new:
+        return 0
+    with lock_beside(path).held(timeout=_STORE_WAIT_SECONDS):
+        plans = _read(path)
+        moved = 0
+        for one in plans:
+            if one.conversation == old:
+                one.conversation = new
+                moved += 1
+        if moved:
+            replace_atomically(path, json.dumps({"plans": [p.model_dump() for p in plans]},
+                                                ensure_ascii=False))
+    return moved
+
+
 def next_unwritten(plan: Plan | None) -> PlanItem | None:
     """The first item, in plan order, still to write — None when every one is written."""
     return next((i for i in (plan.items if plan else []) if i.state == TO_WRITE), None)

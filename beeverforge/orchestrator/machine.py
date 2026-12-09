@@ -1540,6 +1540,26 @@ def _spec_gate(ticket: Ticket) -> None:
     # TODO(next): referenced docs/deps exist (repo-dependent) + optional LLM judge score.
 
 
+def _changed_nothing(ticket: Ticket, branch: str) -> str:
+    """The park note of a pass that changed nothing: ONE plain sentence that names the deliverable
+    nobody delivered (S1). It used to say the card might be "a configuration or verification task,
+    which this factory does not perform" — a guess about the card, over a platform's three lines of
+    hedging. The card says what it delivers (`readiness.deliverable_of`), and the sentence says
+    which of the two it is: a document or a decision, which belongs with the requirements, or a
+    change to the code that the agent did not make or that is already true."""
+    from beeverforge.product.readiness import deliverable_of
+
+    title = " ".join((ticket.title or ticket.id).split())[:90]
+    kind = deliverable_of(ticket)
+    if kind != "code":
+        return (f"the agent changed nothing on `{branch}` because “{title}” delivers a {kind}, "
+                f"which belongs with the requirements and not in this repository — write it "
+                f"there, and close or re-scope this card to the change the code needs.")
+    return (f"the agent finished its pass and changed nothing on `{branch}`, so “{title}” has no "
+            f"change delivered and no pull request: name the file or behaviour that should change, "
+            f"or close the card if what it asks for is already true.")
+
+
 def spec_verdict(ticket: Ticket) -> str:
     """What pickup would say about this ticket: `""` when the gate takes it, its refusal otherwise.
 
@@ -2688,15 +2708,8 @@ class JobRunner:
             # from "the agent found nothing to do", and asserting either would be inventing the
             # half a human is being asked for.
             if not diff.strip():
-                return self._hold(
-                    ticket, owner,
-                    f"the agent finished its pass and changed nothing — there is no commit on "
-                    f"`{branch}`, so nothing was pushed and no pull request was opened. Either "
-                    f"this ticket does not need code (a configuration or verification task, which "
-                    f"this factory does not perform), or what it asks for is already true in the "
-                    f"repository. Re-scope it into the change you want made, or do it by hand and "
-                    f"close it.",
-                    JobState.NEEDS_REFINEMENT, branch=branch)
+                return self._hold(ticket, owner, _changed_nothing(ticket, branch),
+                                  JobState.NEEDS_REFINEMENT, branch=branch)
             result.added_suppressions = _added_suppressions(diff)
             result.suppression_details = _suppression_details(diff)
 

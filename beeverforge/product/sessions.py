@@ -20,8 +20,13 @@ and each is told:
 WHAT THE CONVERSATION ALREADY BECAME STAYS: a requirement it drafted, a decision it recorded, a
 fact it taught, a card it opened, a summary filed into the context repository — those are the
 product's now, written with a person's yes, and the deletion says so rather than pretending
-otherwise. The ROOM is everybody's and is never deleted by one of them; only one's own private
-conversations are, and only by their owner.
+otherwise. The ROOM is everybody's and is never deleted by one of them; one's own private
+conversations are, by their owner alone — the first one included — and a SHARED conversation
+(`product/shared.py`, #76584) by the person who opened it and the product's admins. A proposal
+still waiting in the conversation is dropped with it, unrecorded: nothing was written.
+
+SHARING A PRIVATE CONVERSATION IS ITS OWN VERB (#76570, `share`): the lines move to a shared
+conversation, and the private ones are erased.
 """
 
 from __future__ import annotations
@@ -100,26 +105,41 @@ def rename(key: str, owner: str, session: str, title: str) -> str:
     return name
 
 
+#: What a deletion leaves, in the words the page shows beside the confirmation: the conversation's
+#: words go, and what it already became in the product — written with a person's yes — stays.
+ERASED = ("the lines said in it", "what the role remembered of it", "its place in the product's "
+          "index and the searches made in it", "its files", "the plan laid out in it",
+          "a proposal still waiting in it, which was never recorded", "its name")
+STAYS = ("requirements it drafted and a person confirmed", "decisions it recorded",
+         "facts it taught the product", "cards it opened", "documents filed from it")
+
+
 @dataclass(frozen=True)
 class Deleted:
     """What deleting one conversation erased, store by store — and whether every line of it was
-    within reach (`complete`), which is what the person is told."""
+    within reach (`complete`), which is what the person is told. `erased` and `stays` are the two
+    lists the page shows BEFORE and AFTER the click: what goes, and what the conversation already
+    became in the product and so does not."""
 
     lines: int
     remembered: int
     indexed: int
     searches: int
     complete: bool
+    erased: tuple[str, ...] = ERASED
+    stays: tuple[str, ...] = STAYS
 
 
 def delete(project, *, conversation: str) -> Deleted:
-    """Erase `conversation` — see the module's table. The caller has already decided it is the
-    caller's own private one. RAISES `filelock.Waited` when a store stayed locked past the wait:
-    a deletion that did not run everywhere is never reported as done."""
+    """Erase `conversation` — see the module's table. The caller has already decided the caller may
+    (one's own private one, or a shared one the caller opened or administers; the room never).
+    RAISES `filelock.Waited` when a store stayed locked past the wait: a deletion that did not run
+    everywhere is never reported as done."""
     from beeverforge.memory import transcript
     from beeverforge.memory.recall import forget_conversation as forget_remembered
     from beeverforge.paths import project_memory_dir
-    from beeverforge.product.conversation import owner_of, session_of
+    from beeverforge.product import shared
+    from beeverforge.product.conversation import is_private, owner_of, session_of
     from beeverforge.product.index.retrieval import forget_conversation as forget_searches
     from beeverforge.product.index.store import Index
     from beeverforge.product.key import product_key
@@ -136,15 +156,96 @@ def delete(project, *, conversation: str) -> Deleted:
     from beeverforge.product.plans import forget_conversation as forget_plan
 
     planned = forget_plan(project, conversation)
-    owner = owner_of(conversation)
-    names = titles(key, owner)
-    if names.pop(session_of(conversation), None) is not None:
-        _write(key, owner, names)
+    dropped = _drop_what_waits(project, conversation)
+    if is_private(conversation):
+        owner = owner_of(conversation)
+        names = titles(key, owner)
+        if names.pop(session_of(conversation), None) is not None:
+            _write(key, owner, names)
+    else:
+        shared.forget(key, conversation)
     log.warning("BEEVERFORGE_PRODUCT_CONVERSATION_DELETED product=%s lines=%d remembered=%d "
-                "indexed=%d searches=%d files=%d plans=%d complete=%s", key, lines, remembered,
-                indexed, searches, files, planned, complete)
+                "indexed=%d searches=%d files=%d plans=%d waiting=%d complete=%s", key, lines,
+                remembered, indexed, searches, files, planned, dropped, complete)
     return Deleted(lines=lines, remembered=remembered, indexed=indexed, searches=searches,
                    complete=complete)
+
+
+def _drop_what_waits(project, conversation: str) -> int:
+    """A proposal staged in a conversation that is gone has nobody to answer it: dropped from this
+    process's staging, never recorded. How many — the durable row is left to expire on its own
+    clock (`staging.PROPOSAL_TTL_SECONDS`), and a click on it finds the conversation deleted."""
+    from beeverforge.product import staging
+
+    dropped = 0
+    try:
+        if staging.forget(conversation) is not None:
+            dropped += 1
+    except Exception as exc:  # noqa: BLE001 — the deletion stands; the log says what stayed
+        log.warning("BEEVERFORGE_PRODUCT_STAGING_NOT_DROPPED product=%s conversation=%s (%s)",
+                    getattr(project, "name", "?"), conversation, exc)
+    return dropped
+
+
+@dataclass(frozen=True)
+class Shared:
+    """What sharing a private conversation did — the new conversation, and how many lines moved."""
+
+    thread: str
+    lines: int
+    files: int
+    private_erased: bool
+
+
+def share(project, *, conversation: str, name: str, by: str) -> Shared:
+    """Share `by`'s private `conversation` with the project (#76570): its lines are written under
+    a new shared conversation called `name`, its files and plan follow, and the private lines are
+    erased — one conversation, never a copy that goes on privately beside the shared one.
+
+    The caller has decided `conversation` is `by`'s own and that nothing waits in it. RAISES when a
+    store could not be written: the registry entry and the copy are taken back, and the private
+    conversation is untouched. If only the erasure of the private lines fails afterwards, the share
+    stands and `private_erased` says so — the lines are then in both places and an operator is
+    told by the log."""
+    from beeverforge.memory import transcript
+    from beeverforge.memory.recall import forget_conversation as forget_remembered
+    from beeverforge.paths import project_memory_dir
+    from beeverforge.product import attachments, plans, shared
+    from beeverforge.product.conversation import owner_of, session_of
+    from beeverforge.product.index.retrieval import forget_conversation as forget_searches
+    from beeverforge.product.index.store import Index
+    from beeverforge.product.key import product_key
+
+    key = product_key(project)
+    item = shared.create(key, name=name, by=by, from_private=True)
+    try:
+        lines = transcript.move(project, source=conversation, target=item.key)
+        files = attachments.move_conversation(key, conversation, item.key)
+        plans.move_conversation(project, conversation, item.key)
+    except Exception:
+        log.warning("BEEVERFORGE_PRODUCT_CONVERSATION_NOT_SHARED product=%s", key, exc_info=True)
+        transcript.erase(project, thread=item.key)
+        attachments.move_conversation(key, item.key, conversation)
+        shared.forget(key, item.key)
+        raise
+    erased = True
+    try:
+        transcript.erase(project, thread=conversation)
+        forget_remembered(str(getattr(project, "name", "") or ""), conversation,
+                          index_dir=project_memory_dir(project))
+        Index(key).forget_conversation(conversation, wait=WAIT_SECONDS)
+        forget_searches(key, conversation)
+        owner = owner_of(conversation)
+        names = titles(key, owner)
+        if names.pop(session_of(conversation), None) is not None:
+            _write(key, owner, names)
+    except Exception:  # noqa: BLE001 — the share stands; the log says what stayed behind
+        erased = False
+        log.warning("BEEVERFORGE_PRODUCT_PRIVATE_LINES_NOT_ERASED product=%s shared=%s", key,
+                    item.key, exc_info=True)
+    log.warning("BEEVERFORGE_PRODUCT_CONVERSATION_SHARED product=%s shared=%s lines=%d files=%d "
+                "private_erased=%s", key, item.key, lines, files, erased)
+    return Shared(thread=item.key, lines=lines, files=files, private_erased=erased)
 
 
 def forget_names(key: str) -> int:
@@ -154,12 +255,13 @@ def forget_names(key: str) -> int:
     every conversation at once. Under each file's own lock, as `_write` takes it; RAISES on a
     lock or a file that will not be had."""
     from beeverforge.paths import product_state_dir
+    from beeverforge.product import shared
     from beeverforge.util.filelock import lock_beside
 
+    gone = 1 if shared.forget_product(key) else 0  # the registry of shared conversations
     folder = product_state_dir(key) / "sessions"
     if not folder.is_dir():
-        return 0
-    gone = 0
+        return gone
     for one in sorted(folder.glob("*.json")):
         lock = lock_beside(one)
         lock.acquire(timeout=WAIT_SECONDS)
@@ -171,5 +273,5 @@ def forget_names(key: str) -> int:
     return gone
 
 
-__all__ = ["FIRST", "MAX_TITLE", "Deleted", "clean_title", "delete", "forget_names", "rename",
-           "titles"]
+__all__ = ["ERASED", "FIRST", "MAX_TITLE", "STAYS", "Deleted", "Shared", "clean_title", "delete",
+           "forget_names", "rename", "share", "titles"]

@@ -15,9 +15,8 @@ ACTS = "beeverforge/runtime/temporal/activities.py"
 MUTATIONS = [
     ("a running prerequisite no longer holds its dependent (the `d in running` clause)",
      ACTS,
-     "and ((d in in_column and not waits_back(d, me))\n"
-     "                                       or d in running)), None)\n",
-     "and ((d in in_column and not waits_back(d, me)))), None)\n"),
+     "and ((d in in_column and not waits_back(d, me)) or d in running)]\n",
+     "and ((d in in_column and not waits_back(d, me)))]\n"),
 
     ("only an ADMITTED prerequisite holds (`admitted` instead of `in_column`): a box-gated card "
      "holds nothing",

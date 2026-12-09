@@ -1,0 +1,77 @@
+"""The PO answers in the language the person writes (#76582).
+
+Run:  .venv/bin/python tools/mutate.py tools/mutations/the_po_answers_in_the_persons_language.py
+
+Row 1 is the turn held with the project's language again, the defect itself. Rows 2 to 4 are the
+detector: no history for a bare "sim", the history asked before the message, European Portuguese
+read as Brazilian. Rows 5 and 6 are the record: cards written in the person's language, the role
+not told which language it is recorded in. Row 7 is the model answering in the project's language.
+"""
+
+TEST = "tests/test_the_po_answers_in_the_persons_language.py"
+
+ENGINE = "beeverforge/product/engine.py"
+LANGUAGE = "beeverforge/product/language.py"
+SPOKEN = "beeverforge/language/spoken.py"
+MODULE = "beeverforge/product/module.py"
+ROLE = "beeverforge/product/role.py"
+VOICE = "beeverforge/product/voice.py"
+PTPT = "beeverforge/language/pt_pt.py"
+PT_TEST = "tests/test_a_pt_pt_reader_gets_pt_pt_platform_sentences.py"
+
+MUTATIONS = [
+    ("the turn is held with the project's language, as before", ENGINE,
+     "    project, module = held_in(project, message, module)\n    try:\n        ex = Exchange",
+     "    try:\n        ex = Exchange"),
+
+    ("a bare word forgets what the conversation spoke", SPOKEN,
+     "        for earlier in before:\n            found = read(earlier)",
+     "        for earlier in ():\n            found = read(earlier)"),
+
+    ("the message is not read, only the history", SPOKEN,
+     "    found = read(text)\n    if found is None:\n        for earlier",
+     "    found = None\n    if found is None:\n        for earlier"),
+
+    ("European Portuguese is read as Brazilian", SPOKEN,
+     "    if european > brazilian:\n        return \"pt-PT\"", "    if False:\n        return \"pt-PT\""),
+
+    ("the card is composed in the person's language", MODULE,
+     "        lang = language or recorded(self.project)\n        ctx = self.context()",
+     "        lang = language or getattr(self.project, \"language\", None)\n        ctx = self.context()"),
+
+    ("the role is not told which language the record is in", ROLE,
+     "                note = record_language_note(self.spoken, self.language)",
+     "                note = \"\""),
+
+    ("the model answers in the project's language", ROLE,
+     "language_rules(self.spoken if briefed and self.spoken else self.language,",
+     "language_rules(self.language,"),
+
+    # European Portuguese reads European Portuguese platform sentences (rows 8 to 15)
+    ("a pt-PT reader is served the Brazilian sentence", VOICE,
+     "    if found and _for_portugal(language, key):", "    if False:", PT_TEST),
+
+    ("a table written in European Portuguese is rendered again", VOICE,
+     '        and variant.spelled(key) != "pt-pt"', "", PT_TEST),
+
+    ("the gerund is left as the Brazilian says it", PTPT,
+     "    text = _RULES[\"gerund\"].sub(_gerund, text)\n", "", PT_TEST),
+
+    ("what the person wrote in *italics*, backticks or links is rewritten", PTPT,
+     "    for kept in _KEEP.finditer(text):", "    for kept in ():", PT_TEST),
+
+    ("a placeholder is rewritten before it is filled", PTPT,
+     r'|\*[^*\n]*\*|\{[^}]*\}")', r'|\*[^*\n]*\*")', PT_TEST),
+
+    ("the article does not follow the new gender", PTPT,
+     "        out.append(_article(article, _RULES[\"to_feminine\"]))\n    if possessive:",
+     "        out.append(article)\n    if possessive:", PT_TEST),
+
+    ("the case of the word is lost", PTPT,
+     "    return new[:1].upper() + new[1:] if old[:1].isupper() else new", "    return new", PT_TEST),
+
+    ("\"a gente\" becomes \"nós\" everywhere", PTPT,
+     r'"a_gente": re.compile(r"\b(para|por|de|entre|sem)\s+a\s+gente\b", re.IGNORECASE),',
+     r'"a_gente": re.compile(r"\b(para|por|de|entre|sem|)\s*a\s+gente\b", re.IGNORECASE),',
+     PT_TEST),
+]

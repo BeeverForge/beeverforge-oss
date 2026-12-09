@@ -299,6 +299,18 @@ STAGED_AFTER_YOUR_REPLY = (
     "draft it later, and do NOT ask them to confirm: the platform prepares it from this "
     "conversation right after your reply and shows it to them whole, with its own question.")
 
+#: WHEN A REQUIREMENT IS PROPOSED (#76528). A conversation became a requirement only when the person
+#: took a separate step, and people do not take it: conversations ended with nothing recorded. The
+#: role proposes as soon as the need can be said in a few lines — the platform shows the proposal
+#: with "reply yes" and a plain yes records it — a vague need gets ONE question, then a proposal.
+REQUEST_WHEN = (
+    "WHEN TO PROPOSE: as soon as you can say in a few lines what they need, end with the marker "
+    "in that same reply — do not wait for a complete specification, and do not run a discovery. "
+    "If the need is too vague to say in a few lines, ask ONE question, the most useful one, "
+    "and when they answer, propose: never a second round of questions (what is still open goes "
+    "in the proposal's own questions). A person who agrees with your summary has asked for it "
+    "to be recorded: never send them to look for a button or a command.")
+
 #: WHERE A REQUEST STOPS AND A CARD BEGINS, for one kind of change (#669). "The date shows as
 #: 2026-11-03, we read dd/mm/aaaa — can you fix it?" was argued into a requirement: written on one
 #: yes, agreed on a second, and only then broken down into a card, so nothing reached the board for
@@ -514,6 +526,44 @@ class IssueDraft(BaseModel):
     #: the list, or the front's own, is read as no dependency (`issues_for`, which logs it).
     builds_on: list[int] = Field(default_factory=list)
 
+    #: WHAT THIS CARD DELIVERS: `code` (the default, and what every draft before this field was),
+    #: `document` (a business document that belongs with the requirements) or `decision` (something
+    #: a person decides). The last two are not for the builder, which can only change the code
+    #: repository (`product/readiness.py`); an ADR or a runbook of the code repository is `code`.
+    deliverable: str = "code"
+    #: THE CHECK THAT PROVES EACH ACCEPTANCE CRITERION, one entry each, in order: `gate:<name>`
+    #: (a gate the project declares), `new test: <path>` (the card adds its own test) or
+    #: `manual-verify` (a person verifies it, and must accept that before the card starts). An
+    #: entry that is missing or empty names none — which an old draft never did.
+    proves_with: list[str] = Field(default_factory=list)
+    #: THE CARDS OF THE BOARD THIS ONE WAITS ON, as the tracker spells them (`#12`): what a
+    #: criterion
+    #: that needs another card's work declares. Written to the card's `depends_on`, which the queue
+    #: honours; the positions of `builds_on` are fronts of this same breakdown, not cards yet.
+    depends_on: list[str] = Field(default_factory=list)
+
+    @field_validator("deliverable", mode="before")
+    @classmethod
+    def _one_of_the_deliverables(cls, v):
+        """`code`, `document` or `decision`, whatever the case; anything else is code, which is
+        what a draft without the field was — and said, because a deliverable the model invented
+        would otherwise turn a card into one nobody builds."""
+        said = str(v or "code").strip().lower()
+        if said in ("code", "document", "decision"):
+            return said
+        log.warning("BEEVERFORGE_DELIVERABLE_UNKNOWN %r is not code, document or decision: "
+                    "reading the card as code", str(v)[:40])
+        return "code"
+
+    @field_validator("proves_with", "depends_on", mode="before")
+    @classmethod
+    def _entries_as_text(cls, v):
+        """A list of strings: a model answers `12` as often as `"#12"`, and `null` for none."""
+        if not isinstance(v, list):
+            return []
+        return ["" if item is None else (f"#{item}" if isinstance(item, int) else str(item).strip())
+                for item in v]
+
     @field_validator("builds_on", mode="before")
     @classmethod
     def _positions(cls, v):
@@ -708,7 +758,9 @@ _ISSUES_SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences):
 {"issues": [{"title": str, "objective": str, "acceptance_criteria": [str],
              "out_of_scope": [str], "target_repo": str, "cites": int,
-             "already_on_board": str|null, "builds_on": [int]}]}
+             "already_on_board": str|null, "builds_on": [int],
+             "deliverable": "code"|"document"|"decision", "proves_with": [str],
+             "depends_on": [str]}]}
 Each issue must be ONE cohesive, independent, testable outcome. If describing it honestly needs the
 word "and", split it. Every issue cites the requirement number it executes.
 
@@ -721,7 +773,25 @@ so say it whenever it is true, and only then.
 will be reused instead of created — keep the entry, it is how the requirement gets linked to the
 work. Use it whenever an open card covers the same outcome, EVEN IF it is worded differently or in
 another language; matching by title is not the test, matching by outcome is. Leave it null when the
-work is genuinely new."""
+work is genuinely new.
+
+`deliverable` says what the card hands over. `code` is a change to the code repository (an ADR or a
+runbook that lives there is code). `document` is a business document and `decision` something a
+person decides — both belong with the requirements, not with the builder, who only changes the code
+repository: do not write a card for them, write `document` or `decision` so they are told apart.
+
+`proves_with` has ONE entry per acceptance criterion, in order, naming the check of the project
+that will EXECUTE it: `gate:<name>` for a gate the repositories above declare, or `new test: <path>`
+when the card adds its own test. A criterion no gate can execute (a layout in a project with no
+browser test, a comparison by eye) is first rewritten into one that can be, or the card gets its
+test; only when neither is possible, write `manual-verify` — a person must then accept it before
+the card starts. Never leave a criterion with no check named.
+
+`depends_on` lists the cards of the BOARD (`#12`) whose delivered work a criterion needs. A
+criterion that names another card without declaring it lets this one start first and fail at the
+end: move the criterion to the card that delivers it, or declare the card. A card that cites a
+table, a section or an attachment of a document the builder cannot open must quote the part it
+needs on the card itself."""
 
 
 def _issues_schema() -> str:
@@ -730,9 +800,10 @@ def _issues_schema() -> str:
     spent its only redraft on its length. The number is the floor's own, read at call time."""
     from beeverforge.product.cards import TITLE_LIMIT
 
-    return (_ISSUES_SCHEMA + f"\n\nEach `title` is at most {TITLE_LIMIT} characters: write a "
-            "shorter one, never a cut one. A longer title is sent back to be written again, and a "
-            "front with no title within the bound is not opened.")
+    return (_ISSUES_SCHEMA + f"\n\nEach `title` is at most {TITLE_LIMIT} characters, counting "
+            "everything in it, a `REQ-NNNN: ` prefix included: "
+            "write a shorter one, never a cut one. A longer title is sent back to be written again,"
+            " and a front with no title within the bound is not opened.")
 
 
 _SURVEY_SCHEMA = """\
@@ -1078,6 +1149,9 @@ class ProductRole:
                  #: along and never passed: the first real conversation came back in European
                  #: Portuguese to a Brazilian reader.
                  language: str = "",
+                 #: THE LANGUAGE THE PERSON WRITES IN (#76582), when it is not the project's: an
+                 #: answer is in it, and what the role proposes to record stays in `language`
+                 spoken: str = "",
                  #: The situation now, rendered for the conversation this turn answers
                  #: (`product/briefing.py`, #267 slice 2) — or None when the switch is off or
                  #: there is no read model. Carried by `answer` alone.
@@ -1106,6 +1180,7 @@ class ProductRole:
         self.pending_proposal = pending_proposal
         self.intake = intake
         self.language = language
+        self.spoken = spoken
         self.briefing = briefing
         self.agent = agent
         self.corpus = corpus or Corpus()
@@ -1158,9 +1233,10 @@ class ProductRole:
         the conversation (#381, marked `earlier`): where its reading or the image itself is in the
         facts pack, or why it could not be read — beside the question."""
         prompt = self._prompt(
-            "Answer the message below. Be concise and concrete; no preamble, no fenced JSON, no "
-            "markdown headers. Point at the REQUIREMENT NUMBER behind every factual claim — that "
-            "is shared vocabulary — but never at a file path or a ticket, and say plainly when you "
+            "Answer the message below the way \"How you talk\" says: a few sentences and one "
+            "question at most; no preamble, no fenced JSON, no markdown headers. Point at the "
+            "REQUIREMENT NUMBER behind every factual claim — that is shared vocabulary — but "
+            "never at a file path or a ticket, and say plainly when you "
             "cannot tell from what you have.\n\n"
             "TIME IS READ, NEVER ASSUMED. The `## When` section says what day and time it is and "
             "how long ago this conversation's previous message was; every line of the conversation "
@@ -1176,7 +1252,8 @@ class ProductRole:
             "asked a question, or were "
             "discussing something already decided, do not add it. The marker is how a conversation "
             "turns into a written requirement, so a missing one loses the request and a spurious "
-            f"one asks somebody to confirm a requirement they never made.\n\n{PLAN_RULE}\n\n"
+            f"one asks somebody to confirm a requirement they never made. {REQUEST_WHEN}"
+            f"\n\n{PLAN_RULE}\n\n"
             "IF THEY TRIED A CHANGE THAT IS WAITING ON THEM — a card whose change is built and "
             "waits for a person to look at it before it goes into the product, its preview or "
             "the change itself — and they say what is STILL WRONG with it, or what they want "
@@ -1298,8 +1375,8 @@ class ProductRole:
             "NOT this gesture — those are the other markers or no marker at all.\n\n"
             "IF WHAT THEY REPORT IS THE SYSTEM WORKING AS DESIGNED — the knowledge bundle holds a "
             "concept whose rule produces exactly the behaviour they describe, and a requirement "
-            "promises it — register no defect and draft no request: TEACH. Say how it works today, "
-            "name the file that does it (from the concept's `sources`) and the requirement that "
+            "promises it — register no defect and draft no request: TEACH. Say how it works today "
+            "in business words, name the requirement that "
             "promises it, and end with [[USO: <concept file>; REQ-<n>]] on its own line. If the "
             "concept describes it but no requirement promises it, say that too — it may be a "
             "promise worth making.\n\n"
@@ -1318,7 +1395,8 @@ class ProductRole:
             "nobody is reminded and it is gone the moment it scrolls away.\n"
             "Write the label so it still makes sense to somebody reading it in a week with none "
             "of this conversation in front of them: name the cards or requirement numbers it is "
-            "about. Length is not a problem — being self-contained matters more than being short. "
+            "about. The label may be as long as it needs — being self-contained matters more than "
+            "being short here, and only here: never your reply. "
             "Add nothing when you asked for nothing: a decision recorded that nobody was asked "
             "for gets chased at a person who has no idea what it refers to."
             + self._search_instruction(),
@@ -1845,7 +1923,7 @@ class ProductRole:
                 "own, observed by a machine from a requirement that names several repositories: "
                 "it walks the components and interfaces between them and cites the code of every "
                 "part. When a question spans services, open its flow first, then the code of each "
-                "part it cites — and cite all of them."]
+                "part it cites — and say what each part does, never where it is."]
         return lines
 
     def _capabilities_section(self) -> list[str]:
@@ -1865,9 +1943,10 @@ class ProductRole:
             return []
         lines = ["", "# Where the map is thin (checked against the code mounted for this turn)",
                  "",
-                 "Say it in a clause whenever an answer rests on one of these — \"that part has no "
-                 "map yet; what I say comes from reading its code just now\" — and never give it "
-                 "more confidence than that. A concept named STALE here no longer matches the "
+                 "Say it, in one short clause and only when it changes what the person should "
+                 "believe, whenever an answer rests on one of these — \"that part has not been "
+                 "described yet; I am going by how it works today\" — and never give it more "
+                 "confidence than that. A concept named STALE here no longer matches the "
                  "code: never state what it says as what the product does today; open the code, "
                  "and say the description is out of date if you mention it.", ""]
         lines += [f"- {line}" for line in sight.blind]
@@ -1933,9 +2012,10 @@ class ProductRole:
         lines = ["", "# What you can open",
                  f"- the documentation repository, at `{docs}/` — requirements, domain notes",
                  "- **the product's source code**, one directory per repository it is built from "
-                 "— read it. A claim about what the product does today is worth far more when you "
-                 "have opened the file than when you inferred it from a title. Cite the file you "
-                 "read, and the repository it is in:"]
+                 "— read it to understand. A claim about what the product does today is worth "
+                 "far more when you have opened the file than when you inferred it from a "
+                 "title. Say what the product does, never the file or the repository it is in: "
+                 "they are for you, not for the person you are talking to:"]
         for m in present:
             what = f"the repository `{m.repo}`" if m.repo else "the product's source code"
             lines.append(f"  - `{m.path}/` — {what}"
@@ -2152,7 +2232,8 @@ class ProductRole:
         lines = ["", "# The situation now (the briefing — read for this message)", "",
                  "What the product's owner would carry in their head this morning, read from the "
                  "platform for this message. Each line ends with where it came from and how old "
-                 "it is: say \"as of\" that age rather than asserting a present you did not see. "
+                 "it is: say \"as of\" that age when it matters, rather than asserting a "
+                 "present you did not see. "
                  "A line saying something could not be read is not an absence — say the platform "
                  "could not look.", "",
                  *(f"- {line}" for line in self.briefing.lines), ""]
@@ -2393,9 +2474,17 @@ class ProductRole:
             from beeverforge.product.voice import language_rules
 
             parts += ["", AUDIENCE_RULES]
-            rules = language_rules(self.language, replying=True)
+            rules = language_rules(self.spoken if briefed and self.spoken else self.language,
+                                   replying=True)
             if rules:
                 parts += ["", rules]
+            if briefed:
+                from beeverforge.product.voice import ANSWER_REGISTER, record_language_note
+
+                parts += ["", ANSWER_REGISTER]
+                note = record_language_note(self.spoken, self.language)
+                if note:
+                    parts += ["", note]
         column = self._breakdown_column()
         parts += ["", "# Task", instruction, "",
                  "# Requirements index (where to look — open the files that matter)",

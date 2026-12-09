@@ -75,6 +75,12 @@ _SUPERSEDES_RE = _field_re("Supersedes")
 #: `evidence == "of"`, and accepting what a person asked for filed nothing (#182).
 _EVIDENCE_RE = _field_re("Evidence")
 _OBSERVED_AT_RE = _field_re("Observed at commit")
+#: `- **Dropped by:** ana on 2026-12-01 — the client left`, the line `authoring._set_status_dropped`
+#: writes under the status. The reason is optional and follows an em dash; anything that is not
+#: this shape reads as empty fields, never an error.
+_DROPPED_BY_RE = _field_re("Dropped by")
+_DROPPED_VALUE_RE = re.compile(r"^(?P<by>.+?)\s+on\s+(?P<day>\d{4}-\d{2}-\d{2})"
+                               r"(?:\s+—\s*(?P<reason>.*))?$")
 
 #: The first section heading. Everything above it is where a requirement states its own fields —
 #: the writers', the template's and a hand-edited file's alike — and everything below is its text.
@@ -163,6 +169,11 @@ class Requirement(BaseModel):
     title: str = ""
     status: str = PROPOSED
     superseded_by: int | None = None
+    #: who dropped it, the day, and why — the `- **Dropped by:**` line a drop writes. "" for a
+    #: requirement that was not dropped, or whose file carries no such line.
+    dropped_by: str = ""
+    dropped_on: str = ""
+    dropped_reason: str = ""
     #: whether this superseded text had been AGREED when it was retired — the `(was accepted)`
     #: suffix of its status line (#488). Never a promise of its own: `carried_agreements` credits
     #: it to the live revision that replaced it, for what the head says beside its promise count,
@@ -344,6 +355,16 @@ def _status_of(text: str, path: str) -> tuple[str, int | None, list[Finding]]:
                 f"`superseded-by NNNN`. Treated as `proposed`.")]
 
 
+def _dropped_by_of(head: str) -> tuple[str, str, str]:
+    """`(who, day, reason)` from the `Dropped by:` line, or three empty strings when the file has
+    none or an odd one. It never raises: a history line must not cost a requirement its row."""
+    m = _DROPPED_BY_RE.search(head)
+    d = _DROPPED_VALUE_RE.match(m.group("value").strip()) if m else None
+    if not d:
+        return "", "", ""
+    return d.group("by").strip(), d.group("day"), (d.group("reason") or "").strip()
+
+
 def _was_accepted(status: str, text: str) -> bool:
     """Whether a superseded text's status line carries the `(was accepted)` stamp of a retired
     agreement (#488)."""
@@ -418,10 +439,12 @@ def parse_requirement(
     evidence, evidence_findings = _evidence_of(head, name)
     findings += evidence_findings
     observed_at = _OBSERVED_AT_RE.search(head)
+    dropped_by, dropped_on, dropped_reason = _dropped_by_of(head)
 
     req = Requirement(
         number=number, slug=slug, path=name, title=title, status=status,
         superseded_by=superseded_by,
+        dropped_by=dropped_by, dropped_on=dropped_on, dropped_reason=dropped_reason,
         was_accepted=_was_accepted(status, text),
         asked_by=_clean(asked.group("value") if asked else ""),
         date=_clean(date.group("value") if date else ""),

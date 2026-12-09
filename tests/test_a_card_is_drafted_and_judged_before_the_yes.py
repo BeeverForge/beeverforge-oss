@@ -518,7 +518,7 @@ def test_an_unjudged_card_is_shown_with_the_warning(_earlier_turns):
 
     assert "Não consegui revisar este cartão" in said
     assert pc.find_waiting(KEY, KEY, project=_project())[1]["judged"] == {"unjudged": True,
-                                                       "rubric": "product-card-quality@1.0.0"}
+                                                       "rubric": "product-card-quality@1.1.0"}
 
 
 def test_the_confirmation_without_a_card_is_the_title_one(lang="pt-BR"):
@@ -892,6 +892,61 @@ def test_a_requirements_card_the_judge_blocks_twice_is_not_filed_and_says_why():
     # THE PERSON'S WORDS, NOT THE REDRAFT'S (#677)
     assert kept is None and why == "; ".join(cards.review_said([], None, None)), why
     assert "name the file format" not in why
+
+
+# ── readiness is part of the floor of a requirement's card (S1) ───────────────────────────────
+
+def _vet_ready(fields, *, gates=None, board=None, judge=None, redraft=None):
+    return cards.vet_issue(fields, body_of=_body, source=SOURCE, rubric=load_rubric(),
+                           judge=judge or (lambda p: _judge_says(5)), redraft=redraft,
+                           project_name="books", gates=gates, board=board, language="pt-BR")
+
+
+def test_a_card_whose_criterion_names_an_undeclared_card_is_redrafted_before_any_judge():
+    judged, asked = [], []
+
+    def redraft(prompt):
+        asked.append(prompt)
+        return {"acceptance_criteria": ["A CSV traz uma linha por lançamento do mês"]}
+
+    bad = {**ISSUE, "acceptance_criteria": ["O CSV traz o que o card #29 grava"]}
+    kept, why = _vet_ready(bad, judge=lambda p: judged.append(p) or _judge_says(5),
+                           redraft=redraft)
+
+    assert why == "" and kept["acceptance_criteria"] == ["A CSV traz uma linha por lançamento do mês"]
+    assert len(judged) == 1, "the floor refused the first draft without spending the judge"
+    assert "#29" in asked[0] and "depends_on" in asked[0]
+
+
+def test_the_same_card_with_the_dependency_declared_goes_to_the_judge():
+    declared = {**ISSUE, "acceptance_criteria": ["O CSV traz o que o card #29 grava"],
+                "depends_on": ["#29"]}
+    kept, why = _vet_ready(declared)
+    assert why == "" and kept == declared
+
+
+def test_a_card_for_a_decision_is_not_filed_and_the_person_is_told_why_in_their_language():
+    kept, why = _vet_ready({**ISSUE, "deliverable": "decision"}, redraft=lambda p: None)
+    assert kept is None
+    assert "decisão" in why.lower() or "requisito" in why.lower()
+    assert "builder" not in why, "the person's words, never the redraft's English"
+
+
+def test_a_layout_card_with_no_browser_gate_is_refused_only_when_the_gates_are_known():
+    layout = {**ISSUE, "acceptance_criteria": ["Os dois painéis ficam alinhados na tela"]}
+    kept, why = _vet_ready(layout, gates=["test: pytest -q"], redraft=lambda p: None)
+    assert kept is None and why
+    kept, why = _vet_ready(layout, gates=["test: pytest -q", "e2e: npx playwright test"])
+    assert why == "" and kept == layout
+    kept, why = _vet_ready(layout, gates=None)
+    assert why == "", "gates not read: the card is not judged on what is not known"
+
+
+def test_a_manual_verify_card_is_written_and_waits_for_its_acceptance():
+    manual = {**ISSUE, "acceptance_criteria": ["Os dois painéis ficam alinhados na tela"],
+              "proves_with": ["manual-verify"]}
+    kept, why = _vet_ready(manual, gates=["test: pytest -q"])
+    assert why == "" and kept == manual
 
 
 def test_the_breakdown_files_nothing_the_review_refuses_and_says_which_front(tmp_path):

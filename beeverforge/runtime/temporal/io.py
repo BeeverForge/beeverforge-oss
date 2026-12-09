@@ -197,7 +197,7 @@ class PreflightVerdict(BaseModel):
     (cache, agent, parsing) yields verdict='fit' with `degraded` set — the job then runs
     exactly as it would have without preflight; the gate can only ever help, never block."""
 
-    verdict: str = "fit"  # fit | split | unclear
+    verdict: str = "fit"  # fit | split | unclear | not_ready (reasons: the one plain sentence)
     estimated_files: int | None = None
     reasons: str = ""
     children: list[dict] = []  # [{title, objective, criteria:[...]}] — only for split
@@ -835,6 +835,9 @@ class HoldSyncInput(BaseModel):
     #: the card is not parked a second time. `""` — a park the workflow made itself (a crash, a
     #: timeout, the merge watch), or an input recorded before this field — decides afresh.
     event_id: str = ""
+    #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
+    #: main line (#76564). `""` for an input recorded before this field: the base, as before.
+    branch: str = ""
 
 
 class ReadyForYouInput(BaseModel):

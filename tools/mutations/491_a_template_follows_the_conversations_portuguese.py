@@ -76,8 +76,8 @@ _ANOTHER = "    return codes.get(product) or (codes[same[0]] if same else \"\")\
 
 MUTATIONS = [
     ("TODAY'S DEFECT: `_pick` matches the language key exactly", VOICE,
-     "    found = catalogue.get(variant.serving(catalogue, language or DEFAULT_LANGUAGE))\n",
-     "    found = catalogue.get((language or DEFAULT_LANGUAGE).strip())\n",
+     "    key = variant.serving(catalogue, language or DEFAULT_LANGUAGE)\n",
+     "    key = (language or DEFAULT_LANGUAGE).strip()\n",
      PICK),
 
     ("a Brazilian template says the European \"registado\" again", TECHLEAD,

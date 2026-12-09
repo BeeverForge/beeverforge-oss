@@ -577,6 +577,15 @@ def _depends_on(fm: dict, card_id: str) -> list[str]:
     return []
 
 
+def _with_their_checks(items: list[str], fm: dict) -> list[AcceptanceCriterion]:
+    """The criteria, each with the check its writer named (`proves_with:` in the fence, one entry
+    per criterion in order; an entry that is empty or missing names none)."""
+    named = fm.get("proves_with")
+    named = [str(n).strip() for n in named] if isinstance(named, list) else []
+    return [AcceptanceCriterion(text=t, verified_by=(named[i] if i < len(named) else "") or None)
+            for i, t in enumerate(items)]
+
+
 def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
     fm, md = _split_front_matter(body)
     s = _split_sections(md)
@@ -590,11 +599,13 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
                           if norm.startswith(carried) and text), None),
         in_scope=_list_items(s.get("in scope", "")),
         out_of_scope=_list_items(s.get("out of scope", "")),
-        acceptance_criteria=[
-            AcceptanceCriterion(text=t) for t in _criteria_items(s.get("acceptance criteria", ""))
-        ],
+        acceptance_criteria=_with_their_checks(
+            _criteria_items(s.get("acceptance criteria", "")), fm),
         depends_on=_depends_on(fm, id),
         relevant_docs=list(fm.get("relevant_docs", []) or []),
+        deliverable=str(fm.get("deliverable") or "").strip().lower() or None,
+        manual_verify=fm.get("manual_verify") is True,
+        manual_verify_accepted_by=str(fm.get("manual_verify_accepted_by") or "").strip() or None,
         repo=repo,
         base_branch=fm.get("base_branch"),
         belongs_to=str(fm.get("belongs_to") or "").strip() or None,

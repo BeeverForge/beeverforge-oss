@@ -209,7 +209,10 @@ def test_an_unauthorised_yes_does_NOT_consume_the_draft():
     mod = _Module(draft=_draft_answer())
     engine.offer_draft(_project(), request="x", user=CLIENT, thread="t1", module=mod)
 
-    reply = chat_turn(_project(), text="sim", user=CLIENT, thread="t1", module=mod)
+    # ADR-0047 (Amended 2026-12-09, #76528): the requester's own yes records their draft as
+    # `proposed`, so the unauthorised yes here is a stranger's: somebody who neither asked for the
+    # draft nor may approve. That yes is refused and consumes nothing.
+    reply = chat_turn(_project(), text="sim", user="U0STRANGER", thread="t1", module=mod)
     assert mod.proposed == []
     assert reply and "aprova" in reply.lower()
     assert pc.pending_for("t1", project=_project()) is not None      # still there

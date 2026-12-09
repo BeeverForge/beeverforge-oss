@@ -25,7 +25,8 @@ judged artefacts of this platform already run (ADR-0006's review → repair):
    product role — a judge sharing its author's model shares its blind spots.
 4. **Verdict in code** — the average, the floor and the critical failures are computed here, never
    by the model, so a verdict is one a person can recompute from the scores in the log.
-5. **One redraft** with the floor's problems or the judge's findings. A second failure files
+5. **One redraft** with the floor's problems or the judge's findings (a title that is only too
+   long gets up to `TITLE_REDRAFTS` rewrites, every other problem one). A last failure files
    nothing: the role asks the person the question the judge said is missing.
 
 A card that clears is shown WHOLE in the confirmation, so the yes approves the body that will be
@@ -52,6 +53,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.language import variant
+from beeverforge.product import readiness
 from beeverforge.util import utf8, yaml_io
 from beeverforge.util.bounded import BoundedDict
 
@@ -70,6 +72,11 @@ OPEN_QUESTION = "decides_open_question"
 #: One draft, and one redraft with what the floor or the judge found — ADR-0006's bound. A third try
 #: at the same conversation is a loop; what is missing then is information only the person has.
 ATTEMPTS = 2
+
+#: A title over `TITLE_LIMIT` is sent back to be written shorter this many times (#993): the
+#: model's first rewrite often still carried the `REQ-NNNN: ` it writes in front, and one rewrite
+#: dropped the card. Length is the one problem a model fixes by itself, so it gets more tries.
+TITLE_REDRAFTS = 3
 
 #: The phases of the two model calls, metered like every other product call.
 DRAFT_PHASE = "product_card_draft"
@@ -251,16 +258,28 @@ def review_said(feedback: list[str], said: Ruling | None, language: str | None) 
     if said is not None and said.told:
         return list(said.told[:3])
     by_kind = _pick(_FLOOR_SAID, language)
-    told = [by_kind[p.kind].format(**p.fields) for p in feedback[:3]
-            if isinstance(p, Problem) and p.kind in by_kind]
+    told = []
+    for p in feedback[:3]:
+        if isinstance(p, Problem) and p.kind in by_kind:
+            told.append(by_kind[p.kind].format(**p.fields))
+        elif isinstance(p, Problem) and "problem" in p.fields:
+            told.append(readiness.said(p.fields["problem"], language))   # the readiness kinds
     return told or [_pick(_REVIEW_UNSAID, language)]
 
 
 def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
-          described: bool = True, language: str | None = None) -> list[str]:
+          described: bool = True, language: str | None = None, ready: bool = False,
+          gates: list[str] | None = None, board: dict | None = None) -> list[str]:
     """What is wrong with `draft` before any model looks at it — `[]` when nothing is.
 
-    Written for the drafting model to read on its redraft, so each problem says what to change."""
+    Written for the drafting model to read on its redraft, so each problem says what to change.
+
+    `ready` ASKS THE READINESS QUESTION TOO (S1, `product/readiness.py`): an undeclared card
+    reference, material the builder cannot open, a criterion no gate can execute, a deliverable
+    that is not code. Asked for the cards of a requirement, whose writer can declare a dependency
+    and name a check; the conversation's card has no field for either. `gates` and `board` are what
+    the caller knows (None: not read, so nothing is judged on them). A card marked for a person to
+    verify is written, and waits for its acceptance at the start (`readiness.WRITE_REFUSES`)."""
     from beeverforge.adapters.tracker.parse import parse_ticket_body
     from beeverforge.orchestrator.machine import spec_verdict
 
@@ -297,7 +316,12 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
         problems.append(_problem(
             "quote_not_said", "the quote in source_quote is not in the conversation — quote the "
             "person's words exactly, or leave it empty"))
-    refused = spec_verdict(parse_ticket_body(id="draft", title=draft.title, body=body, repo=""))
+    ticket = parse_ticket_body(id="draft", title=draft.title, body=body, repo="")
+    refused = spec_verdict(ticket)
+    if ready:
+        for found in readiness.readiness(ticket, board=board, gates=gates):
+            if found.kind in readiness.WRITE_REFUSES:
+                problems.append(_problem(found.kind, found.text, problem=found))
     if refused:
         problems.append(_problem("gate_refuses",
                                  f"the factory's pickup gate would refuse this card: {refused}"))
@@ -1127,7 +1151,9 @@ def _pick(catalogue: dict[str, str], language: str | None) -> str:
 
 def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubric: Rubric,
               judge: Judge | None, redraft: Callable[[str], dict | None] | None,
-              project_name: str = "", language: str | None = None) -> tuple[dict | None, str]:
+              project_name: str = "", language: str | None = None,
+              gates: list[str] | None = None,
+              board: dict | None = None) -> tuple[dict | None, str]:
     """One card of a requirement's breakdown, checked by the floor and the judge before it is
     filed — `(fields, "")` to file (possibly redrafted once), `(None, why)` to refuse (#392).
 
@@ -1136,16 +1162,18 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
     the tracker. `fields` is the issue as the role drafted it (title, objective,
     acceptance_criteria, out_of_scope); `body_of` renders the body the tracker will receive, so the
     floor's pickup-gate check reads exactly that. No person is in this loop, so a card the judge
-    still blocks after one redraft is NOT filed: the breakdown says which front and why."""
+    still blocks after its redraft (a title only too long: after `TITLE_REDRAFTS` rewrites) is
+    NOT filed: the breakdown says which front and why."""
     ask = "Break the requirement into cards; this card executes one front of it."
     feedback: list[str] = []
-    for attempt in range(1, ATTEMPTS + 1):
+    for attempt in range(1, TITLE_REDRAFTS + 2):
         card = CardDraft(title=str(fields.get("title") or "").strip(),
                          objective=str(fields.get("objective") or "").strip(),
                          done_when=[str(c) for c in fields.get("acceptance_criteria") or []],
                          out_of_scope=[str(c) for c in fields.get("out_of_scope") or []])
         body = body_of(fields)
-        problems = floor(card, body, request=ask, conversation=source, described=False)
+        problems = floor(card, body, request=ask, conversation=source, described=False,
+                         ready=True, gates=gates, board=board)
         said = None
         if problems:
             log_verdict(project_name, attempt, rubric, floor=problems)
@@ -1170,7 +1198,9 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
             if said.passed:
                 return fields, ""
             feedback = list(said.findings) or list(said.because)
-        if attempt == ATTEMPTS or redraft is None:
+        only_length = bool(problems) and all(
+            isinstance(f, Problem) and f.kind == "title_too_long" for f in feedback)
+        if attempt >= (TITLE_REDRAFTS + 1 if only_length else ATTEMPTS) or redraft is None:
             break
         again = redraft(
             "Rewrite this ONE card of the requirement below so it can be filed. Change exactly "
@@ -1179,12 +1209,14 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
             + f"\n\n## The card as drafted\n\n{json.dumps(fields, ensure_ascii=False)}"
             f"\n\n## The requirement\n\n{source.strip()}\n\n## Answer\n\nAnswer at once with "
             "ONLY a JSON object (no prose, no code fences): {\"title\": str, \"objective\": str, "
-            "\"acceptance_criteria\": [str], \"out_of_scope\": [str]}")
+            "\"acceptance_criteria\": [str], \"out_of_scope\": [str], \"proves_with\": [str], "
+            "\"depends_on\": [str]}")
         if not isinstance(again, dict):
             # the same input would reach the same verdict: a judge call spent for nothing
             break
         fields = {**fields, **{k: again[k] for k in
-                               ("title", "objective", "acceptance_criteria", "out_of_scope")
+                               ("title", "objective", "acceptance_criteria", "out_of_scope",
+                                "proves_with", "depends_on")
                                if k in again}}
     return None, _refused_why(feedback, said, language)
 

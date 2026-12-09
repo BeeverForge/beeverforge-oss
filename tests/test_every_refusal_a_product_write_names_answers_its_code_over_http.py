@@ -62,6 +62,8 @@ ROWS: dict[str, tuple[dict[str, object], str]] = {
     "product_drop": ({"number": "7", "reason": "not needed", "yes": True}, "drop"),
     "product_close_card": ({"number": "7", "yes": True}, "close_card"),
     "product_correct_card": ({"number": "7", "text": "Lock it", "yes": True}, "correct_card"),
+    "product_correct_split": ({"number": "7", "depends_on": "#3", "yes": True},
+                              "correct_split"),
     "product_adjust": ({"number": "7", "instruction": "make it monthly"}, "send_back"),
     "product_accept_change": ({"number": "7"}, "accept_change"),
     "product_resume_parked": ({"number": "7", "instruction": "try again"}, "resume_parked"),

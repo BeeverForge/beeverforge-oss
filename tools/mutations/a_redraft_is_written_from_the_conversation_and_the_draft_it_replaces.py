@@ -31,13 +31,13 @@ MUTATIONS = [
      'conversation=ex.conversation, reply="",\n'
      "                              replacing=the_draft_it_replaces"),
     ("the requested card is not shown the draft it replaces", ENGINE,
-     "                           language=ex.lang, **_replacing(ex, compose))\n"
+     "                           language=recorded(ex.project), **_replacing(ex, compose))\n"
      "        return _offer_card(ex, composed, request=text, preamble=preamble)",
      "                           language=ex.lang)\n"
      "        return _offer_card(ex, composed, request=text, preamble=preamble)"),
     ("the defect is not shown the draft it replaces", ENGINE,
-     "                               language=ex.lang, **_replacing(ex, compose))",
-     "                               language=ex.lang)"),
+     "                               language=recorded(ex.project), **_replacing(ex, compose))",
+     "                               language=recorded(ex.project))"),
     ("a draft a no took off the table is not what the redraft is written from", ENGINE,
      "    ex.replacing = waiting or settled.rejected\n", "    ex.replacing = waiting\n"),
     ("a draft still on the table is not what the redraft is written from", ENGINE,

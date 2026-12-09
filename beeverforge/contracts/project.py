@@ -473,6 +473,12 @@ class Project(BaseModel):
     #: the decision where anybody can read it.
     language: str = "en"
 
+    #: THE LANGUAGE WHAT IS RECORDED IS WRITTEN IN, set only on the copy of a project a TURN is
+    #: held with (#76582): `language` is then the language of the message being answered, and this
+    #: one is what the project declared, which requirements, cards and decisions keep. Never in the
+    #: registry and never dumped — "" means `language` is both (`product/language.py::recorded`).
+    recorded_language: str = Field(default="", exclude=True)
+
     # ADR-0019 — the PRODUCT MODULE (the PO/BA role that turns a conversation into a requirement),
     # opt-in per client:
     #

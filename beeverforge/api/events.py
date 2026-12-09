@@ -207,6 +207,13 @@ class SubscribedData(EventData):
     private: bool
     room: bool
     session: str
+    # WHO WILL READ IT (#76570): what `product.shared.audience` says, read before a person writes.
+    audience: str | None = None
+    kind: str | None = None
+    readers: str | None = None
+    name: str | None = None
+    shared_by: str | None = None
+    shared_at: str | None = None
 
 
 class HistoryData(EventData):

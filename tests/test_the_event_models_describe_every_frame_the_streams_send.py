@@ -389,6 +389,12 @@ def test_an_answer_takes_the_product_its_frame_names_onto_the_envelope():
 APP = ROOT / "beeverforge" / "api" / "app.py"
 PRODUCT_CHAT = ROOT / "beeverforge" / "api" / "product_chat.py"
 STAGING = ROOT / "beeverforge" / "product" / "staging.py"
+SHARED = ROOT / "beeverforge" / "product" / "shared.py"
+
+#: The modules a frame's spread may call a function of as `module.function`, and where that module
+#: is read from: `**await asyncio.to_thread(shared.audience, …)` is the `subscribed` frame's
+#: audience (#76570), and its keys are the ones `shared.audience` returns.
+SPREAD_MODULES = {"shared": SHARED}
 
 #: (the function a frame is written in, the name it spreads) → where that name's keys are read.
 UNREAD_SPREADS = {
@@ -475,6 +481,29 @@ def _called(value: ast.AST) -> str | None:
     if (isinstance(value.func, ast.Attribute) and value.func.attr == "to_thread"
             and value.args and isinstance(value.args[0], ast.Name)):
         return value.args[0].id
+    if (isinstance(value.func, ast.Attribute) and value.func.attr == "to_thread"
+            and value.args and _of_a_named_module(value.args[0])):
+        return value.args[0].attr
+    if _of_a_named_module(value.func):
+        return value.func.attr
+    return None
+
+
+def _of_a_named_module(node: ast.AST) -> bool:
+    """`node` is `module.function` for a module in `SPREAD_MODULES`."""
+    return (isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name)
+            and node.value.id in SPREAD_MODULES)
+
+
+def _module_of(value: ast.AST) -> Path | None:
+    """The file a `module.function` call in `value` is read from, or None for this module's own."""
+    if isinstance(value, ast.Await):
+        value = value.value
+    if not isinstance(value, ast.Call):
+        return None
+    for node in (value.func, *value.args[:1]):
+        if _of_a_named_module(node):
+            return SPREAD_MODULES[node.value.id]
     return None
 
 
@@ -538,7 +567,8 @@ def _spread(tree: ast.AST, inside: list[ast.AST], value: ast.AST, used: set) -> 
         return _either(_spread(tree, inside, value.body, used),
                        _spread(tree, inside, value.orelse, used))
     if (called := _called(value)) is not None:
-        return set(), _made_by(tree, called, used)
+        home = _module_of(value)
+        return set(), _made_by(_tree(home) if home else tree, called, used)
     if isinstance(value, ast.Name):
         for depth, fn in enumerate(inside):
             if (fn.name, value.id) in UNREAD_SPREADS:

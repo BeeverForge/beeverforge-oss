@@ -51,10 +51,15 @@ from beeverforge.util import scratch
 log = logging.getLogger("beeverforge.techlead")
 
 
-def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=None):
+def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=None,
+             branch: str = "", ci_log: str = ""):
     """The tech-lead's `HandOff` for a parked job, or None when it could not produce a readable one.
 
-    Publishes NOTHING. The caller decides who should see it — see the module docstring."""
+    Publishes NOTHING. The caller decides who should see it — see the module docstring.
+
+    `branch` IS THE CARD'S OWN (#76564): a card parked on a failing pipeline is broken on ITS
+    branch, and the main line the clone used to be is green — the diagnosis read the wrong code.
+    `ci_log` is the failing log the forge holds for its pull request, "" when there is none."""
     from beeverforge.adapters.agent import build_techlead
     from beeverforge.adapters.sandbox.base import Workspace
     from beeverforge.adapters.sandbox.registry import judging_worktree
@@ -62,9 +67,14 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
 
     num = str(issue or "").lstrip("#")
     ref = f"#{num}"
-    situation = _situation(project, issue=issue, state=state, note=note, tracker=tracker)
-    tmp, cloned = _checkout(project, ref)
+    situation = _situation(project, issue=issue, state=state, note=note, tracker=tracker,
+                           ci_log=ci_log)
+    tmp, cloned = _checkout(project, ref, branch=branch)
+    on_branch = bool(branch) and cloned and _on_branch(tmp, branch)
     situation += (
+        f"The repository is checked out at the workspace root, on the card's branch `{branch}` "
+        "(the pull request's code, not the main line) — OPEN the relevant files and verify what "
+        "actually happened before concluding.\n\n" if on_branch else
         "The repository is checked out at the workspace root — OPEN the relevant files and "
         "verify what actually happened before concluding.\n\n" if cloned else
         "(The repo could not be checked out — reason from the failure + ticket.)\n\n"
@@ -72,7 +82,8 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
     try:
         res = build_techlead(project).diagnose(
             sandbox=judging_worktree(project, root=tmp),
-            workspace=Workspace(path=tmp, branch="main", base_branch="main"),
+            workspace=Workspace(path=tmp, branch=branch if on_branch else "main",
+                                base_branch="main"),
             situation=situation)
         # `issue=num`: any suggested command must target THIS ticket, or it is dropped — an
         # operator is never instructed, in the factory's voice, to act on a hallucinated ref.
@@ -97,12 +108,29 @@ def diagnose(project, *, issue: str, state: str = "", note: str = "", tracker=No
 _COMMENTS_READ = 4
 
 
-def _situation(project, *, issue: str, state: str, note: str, tracker=None) -> str:
+def _on_branch(tmp: Path, branch: str) -> bool:
+    """Whether the checkout is on `branch` — it is not when the branch could not be cloned and the
+    base stood in (`_checkout` says so in the log)."""
+    try:
+        done = subprocess.run(gitpin.argv(["-C", str(tmp), "rev-parse", "--abbrev-ref", "HEAD"]),
+                              capture_output=True, text=True, timeout=15, check=False)
+    except Exception as exc:  # noqa: BLE001 — a checkout that cannot say is read as the base
+        log.warning("could not tell which branch the diagnosis checkout is on (%s)", str(exc)[:120])
+        return False
+    return (done.stdout or "").strip() == branch
+
+
+def _situation(project, *, issue: str, state: str, note: str, tracker=None,
+               ci_log: str = "") -> str:
     """Everything the tech-lead is told before it opens a file."""
     num = str(issue or "").lstrip("#")
     ref = f"#{num}"
     parts = [f"A job PARKED on an impediment (state={state}) on ticket {ref} and needs a human.\n\n"
              f"Raw failure / note:\n{note}\n\n"]
+    if ci_log.strip():
+        parts.append("The failing CI log of its pull request (the lines around each error; say "
+                     "which step failed and why, and who has to act):\n"
+                     f"```\n{ci_log[-6000:]}\n```\n\n")
     # ONE TRACKER FOR BOTH READS. The build resolves a credential and, on a GitHub App deployment,
     # mints an installation token; doing it twice in one diagnosis pays that twice for the same
     # answer. It moved up here out of `_ticket_text` when the second read arrived — a helper that
@@ -205,7 +233,7 @@ _URL_CREDENTIAL = re.compile(r"(https://)[^@/\s]+@")
 _CLONE_FAILURE_MOST = 800
 
 
-def _checkout(project, ref: str) -> tuple[Path, bool]:
+def _checkout(project, ref: str, *, branch: str = "") -> tuple[Path, bool]:
     """A shallow clone so Read/Grep/Glob work against the ACTUAL code — the whole point of this
     role, as opposed to the advisory coordinator that reasons from the text alone.
 
@@ -228,7 +256,14 @@ def _checkout(project, ref: str) -> tuple[Path, bool]:
         # function's contract is `(tmp, False)` on anything going wrong — never an exception into a
         # diagnosis whose only job is to explain one.
         url = clone_url_for(project, repo, token=token)
-        _clone(url, tmp)
+        try:
+            _clone(url, tmp, branch)
+        except Exception as exc:  # noqa: BLE001 — the branch may be gone; the base is a thinner read
+            if not branch:
+                raise
+            log.warning("diagnosing %s on the base: the branch %s could not be cloned (%s)", ref,
+                        branch, str(exc)[:160])
+            _clone(url, tmp)
         # Scrub the tokened URL from .git/config — the read-only agent CAN read that file, and
         # nothing fetches or pushes this throwaway checkout again. Derived from the URL actually
         # used, because asking the registry for a token-free one does not give one: the Azure row
@@ -248,13 +283,14 @@ def _checkout(project, ref: str) -> tuple[Path, bool]:
         return tmp, False
 
 
-def _clone(url: str, tmp: Path) -> None:
+def _clone(url: str, tmp: Path, branch: str = "") -> None:
     """The one-commit clone of `url` into `tmp`. THE PERSON'S REPOSITORY IS SERVED BY ITS OWNER
     (#733): on the compose stack the worker is root and git refused it a local project's
     repository, so the diagnosis ran without the code. A failed clone raises with git's own
     words, which a `CalledProcessError` never held, and a refusal as it is."""
     with gitowner.upload_pack(url) as served:
-        done = subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", *served, "--",
+        done = subprocess.run(gitpin.argv(["clone", "--no-local", "--depth", "1", *served,
+                                           *(["--branch", branch] if branch else []), "--",
                                            url, str(tmp)]),
                               capture_output=True, text=True, timeout=120, check=False,
                               env=gitcredential.forge_env(url))

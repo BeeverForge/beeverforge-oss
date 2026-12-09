@@ -4368,6 +4368,11 @@ function refreshProject(){
         fc.innerHTML=`<span class="badge ${rl?"b-run":"b-err"}" style="margin-right:8px;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:inline-block;vertical-align:middle" title="${esc(whyFull)}">⏸ #${esc(parked.issue)} ${rl?"paused (usage limit)":"needs you"}: ${why}</span>`+
           `<button class="btn sm" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="resume" title="${rl?"retry now instead of waiting for the backoff":"you fixed the ticket — re-run it from the top"}">▶ ${rl?"Retry now":"Resume"}</button> `+
           `<button class="btn sm ghost" data-act="actJob" data-p="${esc(name)}" data-i="${esc(parked.issue)}" data-k="skip" title="give up on this ticket — free the floor and move the queue on">⏭ Skip</button>`;
+        // THE EVIDENCE A PARK CARRIES (#76564): a failing pipeline's note has the failing check,
+        // its step, its link and the log lines under its first line. The banner above keeps one
+        // line; the rest is shown whole, as text (the link is read, never followed blindly).
+        const ev=whyFull.split("\n").slice(1).join("\n").trim();
+        if(ev)fc.innerHTML+=`<pre data-park-evidence style="margin:8px 0 0;white-space:pre-wrap;word-break:break-word;font:var(--t-xs) var(--mono,monospace);color:var(--dim);max-height:180px;overflow:auto">${esc(ev)}</pre>`;
       }
     } else {
       // A WEDGED JOB — running, at no gate, past the hour any real pass takes (#127). Nothing

@@ -300,9 +300,9 @@ class _Module:
         return INTRODUCED
 
     # ── the writes: recorded, never performed ───────────────────────────────────────────────────
-    def propose(self, answer, *, actor, asked_by="", date="", source=""):
+    def propose(self, answer, *, actor, asked_by="", date="", source="", on_own_behalf=False):
         self._record("propose", answer=answer, actor=actor, asked_by=asked_by, date=date,
-                     source=source)
+                     source=source, **({"on_own_behalf": True} if on_own_behalf else {}))
         return WriteResult(ok=True, url="https://forge.example/pull/5", number=5,
                            merged=self.merged)
 
@@ -472,6 +472,11 @@ ASKED_FOR = ProductAnswer(ok=True, text="Hoje não exportamos em PDF.", is_reque
 #: conversation — the handler's own words, not the voice's.
 DISPLACED = ("(Deixei de lado o que estava aguardando confirmação nesta conversa — se ainda "
              "quiser aquilo, me peça de novo depois.)\n\n")
+#: …and when what it set aside was a requirement draft, which it names and can bring back (#76528)
+DRAFT_DISPLACED = ("(Deixei de lado a proposta *Exportar o extrato em PDF*, que aguardava "
+                   "confirmação nesta conversa — para trazê-la de volta, diga *registrar*.)\n\n")
+LAPSED_LINE = ("(Sua proposta *Exportar o extrato em PDF* expirou e nada foi registrado. Diga "
+               "*registrar* para trazê-la de volta.)")
 
 
 def _asking(project, **kw) -> _Module:
@@ -817,23 +822,19 @@ def test_a_yes_is_gated_by_the_admin_list_AND_by_who_asked(table, ledger):
     talk = _Conversation(project, module)
     talk.say(REQUEST, user=CLIENT)
 
-    refused = talk.say("sim", user=CLIENT)
-
-    assert refused == unauthorized_message(project)
-    assert not module.asked("propose")
-
     not_theirs = talk.say("sim", user=ADMIN)
 
     assert not_theirs == voice.only_the_requester_confirms(language=LANG)
     assert not module.asked("propose"), "an admin's yes confirmed a draft somebody else asked for"
     assert _staged() is not None, "the refused yes consumed the draft"
 
-    talk.say(REQUEST, user=ADMIN)
-    talk.say("sim", user=ADMIN)
+    # AMENDED BY #76528 (ADR-0047 §1): the requester off the admin list RECORDS their own request
+    # as `proposed`, on their own behalf — only the acceptance stays an admin's
+    talk.say("sim", user=CLIENT)
 
-    assert [(p["actor"], p["asked_by"]) for p in module.asked("propose")] == [
-        (ADMIN, ADMIN)]
-    assert _staged() is not None, "the admin's own yes performed the client's draft"
+    assert [(p["actor"], p["asked_by"], p.get("on_own_behalf")) for p in module.asked("propose")
+            ] == [(CLIENT, CLIENT, True)]
+    assert _staged() is None, "no second yes is staged for somebody who cannot give it"
 
 
 def test_where_the_product_allows_it_an_admin_confirms_on_the_requester_s_behalf(table, ledger):
@@ -907,7 +908,9 @@ def test_a_yes_after_the_proposal_aged_out_hears_so_ONCE_and_writes_nothing(tabl
     again = talk.say("sim", user=ADMIN)
     no = talk.say("não", user=CLIENT)
 
-    assert (again, no) == (PLAIN.text, PLAIN.text)
+    # …AND THE REQUESTER'S OWN "não" IS AN ORDINARY MESSAGE, answered, with the ONE line that their
+    # proposal expired after it (#76528) — the lapsed draft never takes over a message
+    assert (again, no) == (PLAIN.text, PLAIN.text + "\n\n" + LAPSED_LINE)
     assert len(module.asked("answer")) == 3
     assert not module.asked("propose")
 
@@ -992,9 +995,10 @@ def test_with_no_durable_row_to_bring_it_back_the_expiry_notice_is_said_once(tab
     assert not module.asked("propose")
 
 
-def test_a_no_after_the_proposal_aged_out_hears_so_too(table, ledger, monkeypatch):
-    """A late "não" is a late answer to the same question: it hears that the proposal expired,
-    not a conversational reply."""
+def test_a_no_after_the_proposal_aged_out_is_answered_and_hears_so_in_one_line(table, ledger,
+                                                                             monkeypatch):
+    """A late "não" from the requester is an ordinary message (#76528): it is answered, and ONE
+    line after the answer says the proposal expired — it never takes over the message."""
     project = _project()
     module = _asking(project)
     talk = _Conversation(project, module)
@@ -1003,8 +1007,8 @@ def test_a_no_after_the_proposal_aged_out_hears_so_too(table, ledger, monkeypatc
 
     reply = talk.say("não", user=CLIENT)
 
-    assert reply == voice.proposal_expired(language=LANG)
-    assert len(module.asked("answer")) == 1
+    assert reply == PLAIN.text + "\n\n" + LAPSED_LINE
+    assert len(module.asked("answer")) == 2
 
 
 def test_with_a_delivery_open_a_late_yes_answers_the_delivery_not_the_expiry(table, ledger,
@@ -1709,7 +1713,7 @@ def test_a_defect_that_displaces_a_waiting_draft_says_so_first(table, ledger):
 
     reply = talk.say(BROKEN, user=CLIENT)
 
-    assert reply == (DISPLACED + f"{READ_AS_DEFECT.text}\n\n"
+    assert reply == (DRAFT_DISPLACED + f"{READ_AS_DEFECT.text}\n\n"
                      + voice.defect_confirmation(violates=4, language=LANG)
                      + _admins_note("o registro"))
     assert _staged()["kind"] == "defect"

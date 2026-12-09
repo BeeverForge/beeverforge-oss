@@ -184,3 +184,31 @@ each job stays as simple as it is today.
 - **The role can be wrong about whose problem an item is.** A technical impediment misread as a
   requirement defect costs a message and a redirect. The path back must exist from the start rather
   than being discovered.
+
+## Amended 2026-12-09 — §6: the two agents exchange questions in writing, through the card (card readiness, S1)
+
+§6 said "no feasibility RPC between the two agents" and that they communicate through artifacts. The
+second paragraph is replaced by the following; the first sentence of §6 (one read-only `ask()`
+primitive, the product role reads the code itself) stands.
+
+> The tech-lead and the product role may exchange questions about a card, **in writing, through the
+> card**, and never without a bound or an owner. The tech-lead writes a business question on the
+> card; the product role answers only from the record and cites it; a question the record cannot
+> answer goes to the person who asked for the work. A question is exchanged at most once per round and
+> twice per requirement before a person is called. There is still no synchronous request between the
+> agents, and every answer is an artifact (a comment, a decision).
+
+**What this slice builds of it.** Only the first half: the *card* now says what stops it from
+starting, and a card that cannot start is returned with that reason instead of being built and
+stopped. `product/readiness.py` is pure (no model) and is asked twice, by the same function, at
+writing (the floor of ADR-0054) and at starting (the pre-flight, before the sizer). A card that
+cannot start is returned `SKIPPED` with one plain sentence on the card and does not hold the floor.
+The exchange itself (the tech-lead asking the product role, a bounded number of rounds) is not built
+here.
+
+**§1/§2/§9, as far as this slice touches them.** The product role records requirements. A card whose
+deliverable is a business document or a decision (`IssueDraft.deliverable: document | decision`)
+belongs with the requirements and is not a card for the builder, who can only change the code
+repository; an ADR or a runbook of the code repository is code and stays a card. Who writes the
+technical cards of a confirmed requirement (the tech-lead, per the proposed §1/§2/§9) is not changed
+by this slice.

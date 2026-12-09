@@ -2202,6 +2202,7 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
     import asyncio
 
     from beeverforge.contracts import handoff_to_plain
+    from beeverforge.namespace import job_branch
     from beeverforge.runtime.temporal import view as tv
 
     # ALIASED. Unaliased, this line SHADOWS the module-level `from beeverforge import namespace`,
@@ -2231,7 +2232,8 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
 
     ho = await asyncio.to_thread(diagnosis.diagnose, found, issue=ref,
                                  state=str(job.get("state") or ""),
-                                 note=str(act.get("note") or ""))
+                                 note=str(act.get("note") or ""),
+                                 branch=job_branch(ref))
     if ho is None:
         return refused(
             FAILED,
@@ -2873,6 +2875,10 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     (ADR-0019) — and a surface that showed two states would invite exactly the confirmation the
     `observed` status exists to withhold.
 
+    `superseded_by` AND `dropped_reason` ARE THE HISTORY'S OWN WORDS. A surface that shows a
+    requirement's History must say what replaced it, or why it was dropped, without reading the
+    files: the number is null and the reason empty when there is none.
+
     READ-ONLY, so `needs_admin` is False: seeing what a client's product promises is not authority
     to change it, and a business analyst who cannot list them cannot use the writes either.
     """
@@ -2898,6 +2904,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
+             "superseded_by": r.superseded_by, "dropped_reason": r.dropped_reason,
              "filed": filed.get(r.number, nothing_filed)}
             for r in sorted(corpus.requirements, key=lambda r: r.number)]
     return done(corpus.summary(), project=proj.name, requirements=rows,
@@ -3511,7 +3518,7 @@ async def _product_announce(*, project: str, by: Actor) -> Outcome:
     return done(strip_markup(str(text or "")), project=proj.name, measured_on=_measured_on(by))
 
 
-def _conversation_key(thread: str, by: Actor) -> tuple[str, Outcome | None]:
+def _conversation_key(thread: str, by: Actor, proj=None) -> tuple[str, Outcome | None]:
     """The conversation a product turn belongs to — ONE rule for `ask`, `say` and `thread`.
 
     The thread the caller named, else the actor's own (`Actor.conversation`, #33 slice 3); and a
@@ -3524,6 +3531,15 @@ def _conversation_key(thread: str, by: Actor) -> tuple[str, Outcome | None]:
     if key is None:
         return "", refused(DENIED, "that conversation is one person's alone — name the project's "
                                    "room, or nothing for your own.")
+    # A SHARED CONVERSATION IS ONE THE PRODUCT REGISTERED (#76584): `room:<id>` is a room in every
+    # rule, and a room is any thread a caller names, so the spelling alone opens nothing — an id
+    # this product never minted is "not found", which is also what another product is told
+    from beeverforge.product import shared
+
+    if proj is not None and key.startswith(shared.PREFIX):
+        _item, bad = _shared_conversation(proj, key)
+        if bad:
+            return "", bad
     return key, None
 
 
@@ -3573,6 +3589,21 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
     room = proj.name
     room_last: dict = {}
     sessions: dict[str, dict] = {}
+    # THE PROJECT'S SHARED CONVERSATIONS (#76584), as its registry holds them: an id nobody minted
+    # is not one, whatever the transcript says of it
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    registered: dict[str, dict] = {}
+    shared_readable = True
+    try:
+        for item in shared.listed(product_key(proj)):
+            registered[item.key] = {**shared.as_data(item), "turns": 0, "last_ts": item.created_at,
+                                    "last": "", "audience": "project"}
+    except Exception as exc:  # noqa: BLE001 — said; the room and the person's own still list
+        shared_readable = False
+        log.warning("[%s] could not read the shared conversations to list them (%s)", proj.name,
+                    exc)
     # OLDEST FIRST, whatever the store handed back: a title is the FIRST thing asked
     for row in sorted(found, key=lambda r: str(r.get("ts", "") or "")):
         key = str(row.get("ticket", "") or "")
@@ -3584,6 +3615,11 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
             continue  # an erased line: its conversation was deleted
         if key == room:
             room_last = {"ts": ts, "text": text[:160], "role": role}
+            continue
+        if key in registered:
+            one = registered[key]
+            one["turns"] += 1
+            one["last_ts"], one["last"] = ts, text[:160]
             continue
         if not own or not is_private(key) or owner_of(key) != own:
             continue
@@ -3604,8 +3640,18 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
         item["named"] = bool(named.get(item["session"]))
         item["title"] = named.get(item["session"]) or item["title"] or "Untitled conversation"
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
-    return done(f"{len(listed)} conversation(s) of yours with the product role",
-                room={"key": room, **room_last}, sessions=listed, keyed=bool(own), agent=agent)
+    from beeverforge.product.module import may_act
+
+    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    for item in listed:
+        item["audience"] = "owner"
+    held = sorted(registered.values(), key=lambda it: it["last_ts"], reverse=True)
+    for one in held:
+        one["can_manage"] = bool(by.id) and (one["created_by"] == by.id or admin)
+    return done(f"{len(listed)} conversation(s) of yours with the product role, and "
+                f"{len(held)} shared with the project",
+                room={"key": room, "audience": "project", **room_last}, sessions=listed,
+                shared=held, shared_readable=shared_readable, keyed=bool(own), agent=agent)
 
 
 def _listed(value: object) -> list[str]:
@@ -3635,15 +3681,79 @@ def _own_conversation(by: Actor, session: str) -> tuple[str, Outcome | None]:
     return key, None
 
 
+def _shared_conversation(proj, thread: str):
+    """`(Shared, None)` for the shared conversation `thread` of THIS product, or `(None, why)`.
+
+    NOT FOUND for every name this product did not register — an id never minted, one of another
+    product's, a name that is not a shared conversation's at all — so a person of another project
+    learns nothing of what this one holds (a 404, never a 403)."""
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    gone = refused(NOT_FOUND, "there is no such conversation in this project.")
+    thread = str(thread or "").strip()
+    if not shared.is_shared_key(thread):
+        return None, gone
+    try:
+        found = shared.get(product_key(proj), thread)
+    except Exception as exc:  # noqa: BLE001 — logged by the registry; the answer says so
+        log.warning("[%s] could not read the shared conversations (%s)", proj.name, exc)
+        return None, refused(UNAVAILABLE, "I could not read the project's shared conversations "
+                                          "just now — try again in a moment.")
+    return (found, None) if found is not None else (None, gone)
+
+
+def _may_manage(proj, by: Actor, item) -> bool:
+    """Who may rename or delete a shared conversation: the person who opened it (or shared it),
+    and the product's admins — the people the project allows (`module.may_act`)."""
+    from beeverforge.product.module import may_act
+
+    return bool(by.id) and (item.created_by == by.id
+                            or may_act(proj, by.id, via=getattr(by, "via", "") or "api"))
+
+
+def _manageable(proj, by: Actor, thread: str, *, verb: str):
+    """`(Shared, None)` — the shared conversation `thread` and the caller allowed to `verb` it — or
+    `(None, refusal)`. The project's room is never renamed or deleted: it is the project's."""
+    if str(thread or "").strip() == proj.name:
+        return None, refused(DENIED, f"the project's room is everybody's — it cannot be {verb}d.")
+    item, why = _shared_conversation(proj, thread)
+    if why:
+        return None, why
+    if not _may_manage(proj, by, item):
+        return None, refused(DENIED, f"only the person who opened this conversation, or a product "
+                                     f"admin, may {verb} it.")
+    return item, None
+
+
 async def _product_session_rename(*, project: str, by: Actor, session: str = "",
-                                  title: str = "") -> Outcome:
+                                  title: str = "", thread: str = "") -> Outcome:
     """Name one of your conversations, the way every chat lets you (#335) — or clear the name,
-    and it is titled by its first question again. Yours only: the room is everybody's."""
+    and it is titled by its first question again. EVERY ONE OF YOUR OWN, THE FIRST INCLUDED
+    (#76584): `session` empty is the first. `thread` names a SHARED conversation instead, and the
+    people the project allows rename it — whoever opened it, and the product's admins; its name
+    is never cleared, because it is how the project finds it. The room is the project's: no."""
     import asyncio
 
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
+    if str(thread or "").strip():
+        item, why = _manageable(proj, by, thread, verb="rename")
+        if why:
+            return why
+        from beeverforge.product import shared
+        from beeverforge.product.key import product_key
+
+        if not shared.clean_name(title):
+            return refused(INVALID, "a shared conversation needs a name — it is how the project "
+                                    "finds it.")
+        try:
+            name = await asyncio.to_thread(shared.rename, product_key(proj), item.key, title)
+        except Exception as exc:  # noqa: BLE001 — said, never a stack trace on the page
+            log.warning("[%s] could not rename a shared conversation (%s)", proj.name, exc)
+            return refused(UNAVAILABLE, "I could not keep that name just now — try again.")
+        return done(f"named “{name}”", thread=item.key, title=name)
     conversation, why = _own_conversation(by, session)
     if why:
         return why
@@ -3661,19 +3771,29 @@ async def _product_session_rename(*, project: str, by: Actor, session: str = "",
                 session=session_of(conversation), title=name)
 
 
-async def _product_session_delete(*, project: str, by: Actor, session: str = "") -> Outcome:
+async def _product_session_delete(*, project: str, by: Actor, session: str = "",
+                                  thread: str = "") -> Outcome:
     """Delete one of your conversations — ERASED, not hidden (`product/sessions.py`): what you
     said in it leaves the transcript, the product's memory and its index, and the role never reads
     it again. What it already became in the product — a requirement, a decision, a card — stays,
-    and the answer says so. Yours only: the room is everybody's and nobody deletes it."""
+    and the answer says so, as lists (`erased`, `stays`). Every private conversation of yours, the
+    first included (#76584); `thread` names a SHARED one instead, deleted by whoever opened it or
+    a product admin. The room is everybody's and nobody deletes it."""
     import asyncio
 
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    conversation, why = _own_conversation(by, session)
-    if why:
-        return why
+    named = str(thread or "").strip()
+    if named:
+        item, why = _manageable(proj, by, named, verb="delete")
+        if why:
+            return why
+        conversation = item.key
+    else:
+        conversation, why = _own_conversation(by, session)
+        if why:
+            return why
     from beeverforge.product.conversation import session_of
     from beeverforge.product.sessions import delete
     from beeverforge.util.filelock import Waited
@@ -3687,13 +3807,135 @@ async def _product_session_delete(*, project: str, by: Actor, session: str = "")
         log.warning("[%s] could not delete a conversation (%s)", proj.name, exc)
         return refused(UNAVAILABLE, "I could not delete that conversation just now, and nothing "
                                     "is reported deleted — try again.")
-    said = ("deleted: what you said in it is erased and the role will not read it again. What it "
+    said = ("deleted: what was said in it is erased and the role will not read it again. What it "
             "already became in the product — a requirement, a decision, a card — stays.")
     if not gone.complete:
         said += (" Older lines may lie beyond what one read reaches; ask an operator to "
                  "confirm the rest.")
-    return done(said, session=session_of(conversation), lines=gone.lines,
-                complete=gone.complete)
+    return done(said, session=session_of(conversation), thread=named, lines=gone.lines,
+                complete=gone.complete, erased=list(gone.erased), stays=list(gone.stays))
+
+
+async def _product_shared_create(*, project: str, by: Actor, title: str = "") -> Outcome:
+    """Open a conversation the whole project shares (#76584), called `title`: anybody in the project
+    opens it, reads it and writes in it, and the role answers in it as it does in the room — its
+    audience is the client's, never one person's. `thread` is the key to open it by."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    if not shared.clean_name(title):
+        return refused(INVALID, "name the conversation — the project finds it by its name.")
+    try:
+        item = await asyncio.to_thread(shared.create, product_key(proj), name=title, by=by.id)
+    except Exception as exc:  # noqa: BLE001 — said, never a stack trace on the page
+        log.warning("[%s] could not open a shared conversation (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not open that conversation just now — try again.")
+    return done(f"“{item.name}” is open to everybody in the project",
+                **{**shared.as_data(item), **shared.audience(proj, item.key)})
+
+
+async def _product_session_share(*, project: str, by: Actor, session: str = "",
+                                 title: str = "") -> Outcome:
+    """Share one of your private conversations with the project (#76570), the first included. Its
+    lines, files and plan MOVE to a shared conversation — the people of the project read it and
+    continue it, and it says who shared it and when — and the private ones are erased: there is
+    never one conversation read by one person and continued by all. Yours only. A proposal waiting
+    for your answer in it must be answered first: it would be left behind."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    conversation, why = _own_conversation(by, session)
+    if why:
+        return why
+    from beeverforge.memory import transcript
+    from beeverforge.product import shared, staging
+    from beeverforge.product.conversation import owner_of, session_of
+    from beeverforge.product.key import product_key
+    from beeverforge.product.sessions import share, titles
+
+    if staging.waiting_in(proj, conversation, by.id) is not None:
+        return refused(CONFLICT, "a proposal in this conversation is waiting for your answer — "
+                                 "confirm or reject it first, then share.")
+    try:
+        turns, _earlier = await asyncio.to_thread(transcript.page, proj, thread=conversation)
+    except Exception as exc:  # noqa: BLE001 — said; nothing was shared
+        log.warning("[%s] could not read a conversation to share it (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read that conversation just now — nothing was "
+                                    "shared; try again.")
+    spoken = [t for t in turns if t.text.strip()]
+    if not spoken:
+        return refused(INVALID, "nothing was said in this conversation yet — there is nothing to "
+                                "share.")
+    title = shared.clean_name(title)
+    if not title:
+        named = titles(product_key(proj), owner_of(conversation)).get(session_of(conversation), "")
+        first = next((t.text for t in spoken if t.role != "agent"), "")
+        title = named or _session_title(first) or "Shared conversation"
+    from beeverforge.util.filelock import Waited
+
+    try:
+        out = await asyncio.to_thread(share, proj, conversation=conversation, name=title,
+                                      by=by.id)
+    except Waited:
+        return refused(UNAVAILABLE, "the product's memory is busy writing — nothing was shared; "
+                                    "try again in a moment.")
+    except Exception as exc:  # noqa: BLE001 — said; the private conversation is untouched
+        log.warning("[%s] could not share a conversation (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not share that conversation just now, and it is "
+                                    "still yours alone — try again.")
+    item, _gone = _shared_conversation(proj, out.thread)
+    said = (f"“{title}” is shared with the project: everybody in it can read it and continue it, "
+            f"and it says you shared it.")
+    if not out.private_erased:
+        said += (" Your private copy could not be erased just now; an operator was told by the "
+                 "log.")
+    return done(said, **{**(shared.as_data(item) if item else {"thread": out.thread}),
+                         **shared.audience(proj, out.thread)},
+                lines=out.lines, files=out.files, private_erased=out.private_erased)
+
+
+async def _product_conversation(*, project: str, by: Actor, session: str = "",
+                                thread: str = "") -> Outcome:
+    """WHO WILL BE ABLE TO READ a conversation, and what the caller may do with it — said before a
+    person writes (#76570): `audience` ("project" or "owner"), the sentence for the page's
+    header, whether it is the room, a shared conversation or a private one, who shared it and
+    when, `can_rename`, `can_delete`, `can_share`, and what a deletion would erase and leave
+    (`on_delete`). `thread` names the room or a shared conversation; `session` one of the caller's
+    own, "" the first. Anything else — a conversation of another project, one nobody opened,
+    somebody's private one — is not found."""
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import shared
+    from beeverforge.product.sessions import ERASED, STAYS
+
+    named = str(thread or "").strip()
+    if named:
+        if named == proj.name:
+            kind, item, key = "room", None, named
+        else:
+            item, why = _shared_conversation(proj, named)
+            if why:
+                return why
+            kind, key = "shared", item.key
+    else:
+        key, why = _own_conversation(by, session)
+        if why:
+            return why
+        kind, item = "private", None
+    manage = kind == "shared" and _may_manage(proj, by, item)
+    return done(shared.audience(proj, key)["readers"],
+                **shared.audience(proj, key),
+                can_rename=kind == "private" or manage, can_delete=kind == "private" or manage,
+                can_share=kind == "private",
+                on_delete={"erased": list(ERASED), "stays": list(STAYS)} if kind != "room" else {})
 
 
 async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
@@ -3806,7 +4048,7 @@ async def _product_thread(*, project: str, by: Actor, thread: str = "",
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     from beeverforge.memory import transcript
@@ -3918,7 +4160,7 @@ async def _product_cases(*, project: str, by: Actor, thread: str = "") -> Outcom
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     from beeverforge.product.case import open_cases, render_case
@@ -4060,7 +4302,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     # THE CONVERSATION TRAVELS (#33): the key `_conversation_key` resolves — the thread the caller
     # named, else the actor's own, else the project's room; never somebody else's private
     # conversation, refused here before the door is asked.
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     key = key or proj.name
@@ -5080,6 +5322,56 @@ async def _product_correct_card(*, project: str, number: str, by: Actor, text: s
     result = await asyncio.to_thread(
         lambda: module.correct_card(ref, actor=by.id, text=wanted_text, title=wanted_title))
     return _write_outcome(result, did=f"corrected #{ref}", project=proj.name)
+
+
+async def _product_correct_split(*, project: str, number: str, by: Actor, criteria: object = None,
+                                 depends_on: object = None, verified_by: object = None,
+                                 yes: object = False) -> Outcome:
+    """Correct how the work of a requirement is split on one of its cards — the criteria it
+    carries, how each is verified, which cards it waits for — with the requirement untouched
+    (lot 3 S2, PBI 76542).
+
+    THE ONE DOOR for the panel, the CLI and the Tech Lead. What the product promises is still
+    changed in the requirement (`product_align_card` follows); this is the other half. It spends no
+    agent pass. `criteria` is a list or one criterion per line, `depends_on` a list or
+    comma-separated refs, `verified_by` a mapping or one `criterion => how` per line."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(number or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card to correct.")
+    if not _said_yes(yes):
+        return refused(INVALID, f"nothing was changed: #{ref} stays as it is without `yes`.")
+    bar = [c.strip() for c in (criteria if isinstance(criteria, (list, tuple))
+                               else str(criteria or "").splitlines()) if str(c).strip()]
+    waits = _listed(depends_on)
+    if isinstance(verified_by, dict):
+        how = {str(k).strip(): str(v).strip() for k, v in verified_by.items()}
+    else:
+        how = {}
+        for line in str(verified_by or "").splitlines():
+            what, arrow, said = line.partition("=>")
+            if arrow and what.strip() and said.strip():
+                how[what.strip()] = said.strip()
+    if not bar and not waits and not how and not _clears_the_waits(depends_on):
+        return refused(INVALID, f"say what to change on #{ref}: its criteria, how each is "
+                                f"verified or what it waits for — a correction with none changes "
+                                f"nothing.")
+    result = await asyncio.to_thread(lambda: module.correct_split(
+        ref, actor=by.id, criteria=bar or None,
+        depends_on=waits if (waits or _clears_the_waits(depends_on)) else None,
+        verified_by=how or None))
+    return _write_outcome(result, did=f"corrected the split of #{ref}", project=proj.name)
+
+
+def _clears_the_waits(value: object) -> bool:
+    """Whether `depends_on` was given AS EMPTY — the card then waits for nothing — and not left
+    out: `[]` or `""` given on purpose, never `None`."""
+    return value is not None and not _listed(value) and (
+        isinstance(value, (list, tuple)) or str(value).strip() == "")
 
 
 async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
@@ -11017,23 +11309,60 @@ CATALOG: dict[str, ActionSpec] = {
             name="product_session_rename",
             scope=PRODUCT,
             needs_code=False,
-            summary="name one of your conversations with the product role, or clear its name",
+            summary="name one of your conversations with the product role (the first included), "
+                    "or a shared one you opened or administer",
             run=_product_session_rename,
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
-            optional=("session", "title"),
+            optional=("session", "title", "thread"),
             needs_admin=False,
         ),
         ActionSpec(
             name="product_session_delete",
             scope=PRODUCT,
             needs_code=False,
-            summary="delete one of your conversations with the product role — what you said in "
-                    "it is erased; what it became in the product stays",
+            summary="delete one of your conversations with the product role (the first "
+                    "included), or a shared one you opened or administer — what was said in it "
+                    "is erased; what it became in the product stays, and the answer lists both",
             run=_product_session_delete,
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
-            optional=("session",),
+            optional=("session", "thread"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_shared_create",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="open a named conversation with the product role that the whole project "
+                    "shares — anybody in it reads it and writes in it",
+            run=_product_shared_create,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "title"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_session_share",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="share one of your private conversations with the project — the people of "
+                    "the project read it and continue it, and it says who shared it and when",
+            run=_product_session_share,
+            refuses=(CONFLICT, INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "title"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_conversation",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="who will be able to read a conversation with the product role, and what you "
+                    "may do with it — said before anybody writes",
+            run=_product_conversation,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "thread"),
             needs_admin=False,
         ),
         ActionSpec(
@@ -11205,6 +11534,21 @@ CATALOG: dict[str, ActionSpec] = {
             choose_when="when a card the product role opened from a request or a defect says the "
                         "wrong thing and the factory has not taken it up — the board refuses to "
                         "edit those cards, and this is the product owner's way to change one",
+        ),
+        ActionSpec(
+            name="product_correct_split",
+            scope=PRODUCT,
+            summary="correct how the work of a requirement is split on one of its cards — the "
+                    "criteria it carries, how each is verified, which cards it waits for — "
+                    "without changing the requirement",
+            run=_product_correct_split,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "number"),
+            optional=("criteria", "depends_on", "verified_by", "yes"),
+            choose_when="when a card of a requirement should carry other criteria, be verified "
+                        "another way or wait for another card, and what the product promises is "
+                        "the same — a criterion no other card carries is never dropped; a change "
+                        "of promise goes through the requirement and `product_align_card`",
         ),
         ActionSpec(
             name="product_align_card",

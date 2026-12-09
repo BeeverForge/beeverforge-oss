@@ -567,7 +567,7 @@ async def test_promoting_says_what_did_NOT_start(monkeypatch, resolvable_product
 
 
 #: The verbs that were a branch of `product_channel._handle` and existed nowhere else.
-WRITE_ROWS = ("product_close_card", "product_align_card", "product_refine_card",
+WRITE_ROWS = ("product_close_card", "product_correct_split", "product_align_card", "product_refine_card",
               "product_record_decision", "product_note_fact", "product_file_defect")
 
 
