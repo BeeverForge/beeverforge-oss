@@ -4495,7 +4495,10 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
                 asks=options is not None,
                 token=options.token if options else "",
                 approve=options.approve if options else "",
-                reject=options.reject if options else "")
+                reject=options.reject if options else "",
+                # THE WHOLE REQUIREMENT behind a short proposal, for a page to show collapsed
+                proposal=(answer.proposal.model_dump(mode="json")
+                          if answer is not None and answer.proposal else None))
 
 
 async def _waiting_on_a_human(project: str) -> list[dict] | None:

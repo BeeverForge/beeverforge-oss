@@ -58,8 +58,8 @@ MUTATIONS = [
 
     ("the phrase stops forbidding the offer",
      ROLE,
-     '    "Before the marker, say in your reply what you understood; do NOT offer to write it up or "\n',
-     '    "Before the marker, say in your reply what you understood; you may offer to write it up or "\n'),
+     '    "nothing the summary repeats; do NOT offer to write it up or "\n',
+     '    "nothing the summary repeats; you may offer to write it up or "\n'),
 
     # ── claim 2: the frame claims no more than the marker carried ────────────────────────────
     ("the short frame claims a promise whether or not the marker named one",

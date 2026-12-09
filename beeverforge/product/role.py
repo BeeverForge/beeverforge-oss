@@ -295,7 +295,9 @@ _ACT_SHAPED_RE = re.compile(
 #: carried by every marker in `STAGING_MARKERS`, so a new one cannot be added without it
 #: (`tests/test_the_frame_and_the_prose_agree_on_the_next_step.py`).
 STAGED_AFTER_YOUR_REPLY = (
-    "Before the marker, say in your reply what you understood; do NOT offer to write it up or "
+    "Before the marker, say in your reply what you understood, in at most two sentences: what "
+    "you understood that the proposal's summary will not say (an open point, for example), and "
+    "nothing the summary repeats; do NOT offer to write it up or "
     "draft it later, and do NOT ask them to confirm: the platform prepares it from this "
     "conversation right after your reply and shows it to them whole, with its own question.")
 
@@ -309,7 +311,8 @@ REQUEST_WHEN = (
     "If the need is too vague to say in a few lines, ask ONE question, the most useful one, "
     "and when they answer, propose: never a second round of questions (what is still open goes "
     "in the proposal's own questions). A person who agrees with your summary has asked for it "
-    "to be recorded: never send them to look for a button or a command.")
+    "to be recorded: never send them to look for a button or a command. When you propose, your "
+    "reply is at most two sentences: the proposal's own summary says the rest.")
 
 #: WHERE A REQUEST STOPS AND A CARD BEGINS, for one kind of change (#669). "The date shows as
 #: 2026-11-03, we read dd/mm/aaaa — can you fix it?" was argued into a requirement: written on one
@@ -462,7 +465,11 @@ class Conflict(BaseModel):
     requirement: int | None = None
     #: `contradicts` · `duplicates` · `narrows` · `depends_on`
     kind: str = "contradicts"
+    #: the whole explanation, in the record's language: what is recorded and what "show it" says
     explanation: str = ""
+    #: ONE line of it in the language the PERSON speaks, what the chat says in its place. Never
+    #: recorded; a draft written before it existed has none, and the chat then says the kind.
+    gist: str = ""
 
 
 class RequirementDraft(BaseModel):
@@ -484,6 +491,28 @@ class RequirementDraft(BaseModel):
     #: when the product has a template; a name it does not declare is ignored.
     fields: dict[str, str] = Field(default_factory=dict)
     sections: dict[str, str] = Field(default_factory=dict)
+    #: WHAT THIS WOULD MEAN, in two to four short bullets in the language the PERSON speaks (not
+    #: the record's), at most about 45 words in all. It is what the proposal tells a person before
+    #: they ask for the whole text (`voice.short_confirmation`). Never recorded: the requirement is
+    #: its criteria. A draft written before it existed has none, and `told_briefly` falls back to
+    #: its first two criteria.
+    summary: list[str] = Field(default_factory=list)
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def _bullets(cls, v):
+        """A list of bullets: a model answers one string as often as a list, and `null` for none."""
+        if isinstance(v, str):
+            v = [line.strip(" \t-•*") for line in v.splitlines()]
+        if not isinstance(v, list):
+            return []
+        return [str(item).strip() for item in v if item is not None and str(item).strip()]
+
+    def told_briefly(self) -> list[str]:
+        """The bullets a person is shown: the summary the drafter wrote, else the first two
+        criteria — what the requirement says first, never nothing."""
+        first = [str(c).strip() for c in self.must_be_true[:2] if str(c).strip()]
+        return list(self.summary) or first
 
 
 class IssueDraft(BaseModel):
@@ -727,10 +756,11 @@ Return ONLY a JSON object (no prose, no code fences):
   "affects": [str],
   "questions": [str],
   "ask_first": [str],
+  "summary": [str],
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
                  "kind": "contradicts"|"duplicates"|"narrows"|"depends_on",
-                 "explanation": str}]
+                 "explanation": str, "gist": str}]
 }
 Leave a list empty rather than inventing entries. If the request contradicts an existing
 requirement, `conflicts` must say so — that is more important than producing a draft.
@@ -752,7 +782,16 @@ change what `must_be_true` says — a choice between two readings the conversati
 person is NOT shown a proposal: they are asked, and you write the draft again from their answer. So
 never answer such a question yourself in `must_be_true` and also list it — that is the proposal
 that chose for the person while saying it needed them. Everything else you would like to know goes
-in `questions`, which stays in the requirement as an open question."""
+in `questions`, which stays in the requirement as an open question.
+
+`summary` IS WHAT THE PERSON READS BEFORE THE FULL TEXT: two to four short bullets, at most about
+45 words in all, saying what this requirement would mean for them — what they would get, not how
+the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
+language of the rest; it is never recorded.
+
+A conflict's `explanation` is written whole, in the language of the record. Its `gist` is ONE short
+line of it (what it ties to, or what it would change), in the language the person speaks: the chat
+says that and keeps the explanation for whoever asks for the whole text."""
 
 _ISSUES_SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences):
@@ -1710,7 +1749,7 @@ class ProductRole:
                if replacing.strip() else "")
             + (f"\n\n## Asked by\n{asked_by}" if asked_by else "")
             + (f"\n\n{asked}" if asked else ""),
-            _DRAFT_SCHEMA,
+            _DRAFT_SCHEMA + self._summary_is_spoken(),
             audience="client",
         )
         res = self._ask(sandbox, workspace, prompt, "product_draft")
@@ -1732,6 +1771,21 @@ class ProductRole:
                 error="the draft has no title or nothing that must be true, so it states no "
                       "testable outcome. Refusing it here beats a job parking on it later.")
         return ProductAnswer(ok=True, draft=draft, raw=raw)
+
+    def _summary_is_spoken(self) -> str:
+        """The language of the draft's `summary`: the person's (`spoken`), told by name and with
+        its dialect rule, because the rest of the draft is written in the record's. "" when the
+        role was told neither."""
+        from beeverforge.language import variant
+        from beeverforge.product.voice import dialect_rule
+
+        spoken = self.spoken or self.language
+        if not spoken:
+            return ""
+        rule = dialect_rule(spoken)
+        return (f"\n\nWrite `summary` and each conflict's `gist` in the language this person is "
+                f"speaking ({variant.named(spoken)})"
+                + (f". Its dialect rule: {rule}" if rule else "."))
 
     def issues_for(self, *, sandbox, workspace, requirement: Requirement,
                    sources: list[str], carrying=None, rules=None,
@@ -2298,6 +2352,11 @@ class ProductRole:
                  "present you did not see. "
                  "A line saying something could not be read is not an absence — say the platform "
                  "could not look.", "",
+                 "Say the situation in business words: what is being built, what waits for whom, "
+                 "what is delivered — never the engine, the poller, a version of the factory, who "
+                 "operates it, or a column's name in capitals. If nothing is being built because "
+                 "the factory is paused, say \"nothing is being built right now; the factory is "
+                 "paused\" and stop there.", "",
                  *(f"- {line}" for line in self.briefing.lines), ""]
         if where:
             lines.append(f"The detail behind any line is in the files: `{where}/now.md` (what is "

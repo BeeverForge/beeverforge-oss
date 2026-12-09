@@ -510,6 +510,25 @@ class Project(BaseModel):
     #: registry and never dumped — "" means `language` is both (`product/language.py::recorded`).
     recorded_language: str = Field(default="", exclude=True)
 
+    #: WHICH PORTUGUESE A PERSON IS ANSWERED IN WHEN THEIR WORDS DO NOT SAY (2026-12-09): `pt-PT` or
+    #: `pt-BR`, "" when the installation says nothing. A message with no word that only one
+    #: variant uses ("Olá, preciso de ajuda") reads as plain `pt`, and the default for plain `pt`
+    #: is Brazilian — which answered a person in Portugal with "registrado", "você" and "time".
+    #: The order is the conversation's own last variant, then this, then `BEEVERFORGE_PORTUGUESE`,
+    #: then the default (`product/language.py`). A value that names neither is refused at load.
+    portuguese: str = ""
+
+    @field_validator("portuguese", mode="before")
+    @classmethod
+    def _a_portuguese_that_is_one_of_the_two(cls, value):
+        spelled = str(value or "").strip().replace("_", "-").casefold()
+        if not spelled:
+            return ""
+        named = {"pt-pt": "pt-PT", "pt-br": "pt-BR"}.get(spelled)
+        if named is None:
+            raise ValueError(f"portuguese is `pt-PT` or `pt-BR`, not {value!r}")
+        return named
+
     # ADR-0019 — the PRODUCT MODULE (the PO/BA role that turns a conversation into a requirement),
     # opt-in per client:
     #

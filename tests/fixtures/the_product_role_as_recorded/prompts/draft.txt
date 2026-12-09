@@ -260,10 +260,11 @@ Return ONLY a JSON object (no prose, no code fences):
   "affects": [str],
   "questions": [str],
   "ask_first": [str],
+  "summary": [str],
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
                  "kind": "contradicts"|"duplicates"|"narrows"|"depends_on",
-                 "explanation": str}]
+                 "explanation": str, "gist": str}]
 }
 Leave a list empty rather than inventing entries. If the request contradicts an existing
 requirement, `conflicts` must say so — that is more important than producing a draft.
@@ -286,3 +287,14 @@ person is NOT shown a proposal: they are asked, and you write the draft again fr
 never answer such a question yourself in `must_be_true` and also list it — that is the proposal
 that chose for the person while saying it needed them. Everything else you would like to know goes
 in `questions`, which stays in the requirement as an open question.
+
+`summary` IS WHAT THE PERSON READS BEFORE THE FULL TEXT: two to four short bullets, at most about
+45 words in all, saying what this requirement would mean for them — what they would get, not how
+the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
+language of the rest; it is never recorded.
+
+A conflict's `explanation` is written whole, in the language of the record. Its `gist` is ONE short
+line of it (what it ties to, or what it would change), in the language the person speaks: the chat
+says that and keeps the explanation for whoever asks for the whole text.
+
+Write `summary` and each conflict's `gist` in the language this person is speaking (en). Its dialect rule: Write in English.

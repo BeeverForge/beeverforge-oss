@@ -18,6 +18,8 @@ ROLE = "beeverforge/product/role.py"
 VOICE = "beeverforge/product/voice.py"
 PTPT = "beeverforge/language/pt_pt.py"
 PT_TEST = "tests/test_a_pt_pt_reader_gets_pt_pt_platform_sentences.py"
+PROJECT = "beeverforge/contracts/project.py"
+VARIANT_TEST = "tests/test_a_plain_portuguese_takes_the_installations_variant.py"
 
 MUTATIONS = [
     ("the turn is held with the project's language, as before", ENGINE,
@@ -74,4 +76,36 @@ MUTATIONS = [
      r'"a_gente": re.compile(r"\b(para|por|de|entre|sem)\s+a\s+gente\b", re.IGNORECASE),',
      r'"a_gente": re.compile(r"\b(para|por|de|entre|sem|)\s*a\s+gente\b", re.IGNORECASE),',
      PT_TEST),
+
+    # A Portuguese the words do not place takes this installation's variant (rows 16 to 23)
+    ("the installation's setting is never read for a plain Portuguese", SPOKEN,
+     "        if portuguese in (\"pt-PT\", \"pt-BR\"):\n            return portuguese\n", "",
+     VARIANT_TEST),
+
+    ("the setting beats what the conversation last showed", SPOKEN,
+     "    if found == \"pt\":\n        for earlier in (text, *before):",
+     "    if found == \"pt\" and portuguese in (\"pt-PT\", \"pt-BR\"):\n        return portuguese\n"
+     "    if found == \"pt\":\n        for earlier in (text, *before):", VARIANT_TEST),
+
+    ("the environment is never read", LANGUAGE,
+     "    raw = os.environ.get(PORTUGUESE_ENV, \"\").strip()", "    raw = \"\"", VARIANT_TEST),
+
+    ("the environment beats the project's own setting", LANGUAGE,
+     "    named = str(getattr(project, \"portuguese\", \"\") or \"\")\n    if named:\n        return named\n",
+     "    named = \"\"\n", VARIANT_TEST),
+
+    ("the turn forgets the installation's variant", LANGUAGE,
+     "    plain = installation_portuguese(project)\n", "    plain = \"\"\n", VARIANT_TEST),
+
+    ("a value that names no variant is accepted at load", PROJECT,
+     "        named = {\"pt-pt\": \"pt-PT\", \"pt-br\": \"pt-BR\"}.get(spelled)\n        if named is None:",
+     "        named = {\"pt-pt\": \"pt-PT\", \"pt-br\": \"pt-BR\"}.get(spelled, spelled)\n        if named is None:",
+     VARIANT_TEST),
+
+    ("the European rule stops naming \"registar\"", VOICE,
+     "\"\\\"tela\\\"), \\\"registar\\\" (never \\\"registrar\\\"), \\\"a fazer\\\" for what is under \"",
+     "\"\\\"tela\\\"), \\\"a fazer\\\" for what is under \"", VARIANT_TEST),
+
+    ("the European rule lets the Brazilian gerund through", VOICE,
+     "way, and never the Brazilian gerund (", "way, and the Brazilian form is fine (", VARIANT_TEST),
 ]

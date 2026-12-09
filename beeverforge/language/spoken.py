@@ -136,13 +136,16 @@ def read(text: str) -> str | None:
     return best
 
 
-def speaking(text: str, *, before: list[str] = (), project: str | None = None) -> str:
+def speaking(text: str, *, before: list[str] = (), project: str | None = None,
+             portuguese: str | None = None) -> str:
     """THE LANGUAGE A REPLY TO `text` IS IN: what the message says, else what the conversation was
     already speaking (`before`: the person's earlier messages, newest first), else the project's.
 
     A change of language is followed at once, because a message with evidence decides before the
-    history is asked. A Portuguese that names no variant takes the first variant the conversation
-    showed, then the project's own when it is Portuguese, then Brazilian."""
+    history is asked. A Portuguese that names no variant takes the variant the conversation last
+    showed, then `portuguese` (what the installation says: the project's setting, else the
+    environment's, `product/language.py::installation_portuguese`), then the project's own
+    language when it is Portuguese, then Brazilian."""
     found = read(text)
     if found is None:
         for earlier in before:
@@ -156,6 +159,8 @@ def speaking(text: str, *, before: list[str] = (), project: str | None = None) -
             variant = _portuguese(earlier)
             if variant:
                 return variant
+        if portuguese in ("pt-PT", "pt-BR"):
+            return portuguese
         mine = (project or "").replace("_", "-")
         return mine if mine.lower().startswith("pt-") else "pt-BR"
     return found

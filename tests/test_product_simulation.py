@@ -181,8 +181,9 @@ def test_a_request_becomes_a_draft_and_the_CONFLICT_comes_first(nina, project):
                       user=CLIENT, thread="t1", module=mod)
 
     assert "requisito 7" in reply
-    assert reply.index("requisito 7") < reply.index("Entendi certo")
-    assert "mudança de ideia" in reply
+    assert reply.index("requisito 7") < reply.index("Responda *sim*")
+    # said short in the chat (a warning and a sentence); the whole frame says "mudança de ideia"
+    assert "Antes de confirmar" in reply and "vai contra" in reply
     assert jargon_in(reply) == []
     assert pc.pending_for(_CLIENTS, project=project) is not None
 
@@ -390,7 +391,7 @@ def test_scenario_asking_for_something_that_ALREADY_EXISTS(nina, project):
     _, reply = _ask(nina, project, "quero que conciliado não possa ser editado",
                     answer=f"Isso já está garantido.\n{REQUEST_MARKER}", draft=draft)
     assert "requisito 7" in reply
-    assert reply.index("requisito 7") < reply.index("Entendi certo")
+    assert reply.index("requisito 7") < reply.index("Responda *sim*")
     assert jargon_in(reply) == []
 
 
@@ -402,11 +403,12 @@ def test_scenario_asking_for_something_that_REVERSES_a_decision(nina, project):
         "must_be_true": ["um administrador pode corrigir"],
         "conflicts": [{"requirement": 7, "kind": "contradicts",
                        "explanation": "o requisito 7 diz que conciliado não muda, inclusive "
-                                      "para admin"}]})
+                                      "para admin",
+                       "gist": "hoje um conciliado não muda, nem para admin"}]})
     _, reply = _ask(nina, project, "admin tem que poder corrigir conciliado",
                     answer=f"Hoje não dá.\n{REQUEST_MARKER}", draft=draft)
-    assert "mudança de ideia" in reply
-    assert "não muda" in reply
+    assert "Antes de confirmar" in reply and "não muda" in reply
+    assert reply.index("não muda") < reply.index("Responda *sim*")
 
 
 def test_scenario_asking_for_something_with_IMPACT_elsewhere(nina, project):
@@ -420,7 +422,8 @@ def test_scenario_asking_for_something_with_IMPACT_elsewhere(nina, project):
                                       "os extratos conciliados dentro dele"}]})
     _, reply = _ask(nina, project, "precisamos poder reabrir um período fechado",
                     answer=f"Dá pra fazer, mas tem consequência.\n{REQUEST_MARKER}", draft=draft)
-    assert "requisito 7" in reply and "mexe no que" in reply
+    assert "Liga-se ao requisito 7, sem o alterar." in reply
+    assert reply.index("requisito 7") < reply.index("Responda *sim*")
 
 
 def test_scenario_a_VAGUE_request_is_refused_while_the_person_is_still_there(nina, project):

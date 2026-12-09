@@ -74,6 +74,33 @@ FILLER: dict[str, tuple[str, ...]] = {
 }
 
 
+#: THE WORDS THAT ASK TO READ A STAGED REQUIREMENT IN FULL (ADR-0047, amended 2026-12-09), as the
+#: WHOLE of a message. The proposal a person is first shown is short; this is the step to the whole
+#: text, so it is a word list and never a model's reading of a sentence: a message that merely
+#: contains one of these ("mostra o relatório de ontem") is not it. Adding a language is a row.
+SHOW_IT: dict[str, tuple[str, ...]] = {
+    "en": ("show it", "show me", "show it all", "show me all", "show all", "show everything",
+           "show me everything", "show the full text", "full text", "the full text", "see it all",
+           "see everything", "show the whole thing"),
+    "pt-br": ("mostra", "mostre", "mostrar", "mostra tudo", "mostre tudo", "mostrar tudo",
+              "mostra me", "mostra me tudo", "mostra o texto completo",
+              "mostre o texto completo", "mostrar o texto completo", "texto completo",
+              "ver tudo", "ver o texto completo", "quero ver tudo"),
+}
+
+#: what may stand before the request without changing it
+_SHOW_IT_POLITE = ("please", "por favor", "pode", "podes")
+
+
+def asks_to_see_all(text: str) -> bool:
+    """The whole message asks to read the staged requirement in full: one of `SHOW_IT`, with
+    punctuation and a politeness ("please", "por favor") allowed around it. No model."""
+    body = " ".join(words_of(text))
+    for polite in _SHOW_IT_POLITE:
+        body = body.removeprefix(polite + " ").removesuffix(" " + polite)
+    return body in _flat(SHOW_IT)
+
+
 def _flat(table: dict[str, tuple[str, ...]]) -> frozenset[str]:
     """THE UNION, NOT THE CONFIGURED LANGUAGE'S ROW — for the reason #157 measured: the pilot's
     project is configured `en` and he answers in Portuguese, because people reply in their own
