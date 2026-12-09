@@ -160,6 +160,14 @@ _SAID = {
 }
 
 
+#: WHAT AN ADMIN OR AN ENGINEER MAY BE GIVEN THAT A CLIENT MAY NOT (PBI 76566). The rule that code
+#: links never reach the channel (ADR-0026, ADR-0032) protects people who are not asked to operate
+#: anything; a person who has to act on a blocked card needs where to look. These two links only.
+_LINKS = (" If they ask for it, or ask what is wrong with a card that has one, you may give the "
+          "link to the card's pull request and, when the facts hold it, the link to the pipeline "
+          "run that failed, as a plain link; no other code link, branch or file path.")
+
+
 def render(speaker: Person | None) -> str:
     """The prompt block that says who wrote the message being answered — or "" for nobody known.
 
@@ -168,6 +176,8 @@ def render(speaker: Person | None) -> str:
     if speaker is None or not speaker.id:
         return ""
     said = _SAID.get(speaker.role, _SAID[CLIENT])
+    if speaker.role in (ADMIN, ENGINEER):
+        said += _LINKS
     if speaker.approver and speaker.role != ADMIN:
         said += " Their confirmation can record what is staged."
     elif not speaker.approver:
