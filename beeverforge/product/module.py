@@ -5820,6 +5820,18 @@ class ProductModule:
             return None
         return only_in(closing, staying)
 
+    def requirement_a_card_carries_out(self, number: str) -> int | None:
+        """The requirement card `number` carries out (0 when its body names none), or None when it
+        carries out none or could not be read. A correction of such a card is refused after the
+        yes (`correct_card`), so the engine asks before it stages one."""
+        from beeverforge.product.authoring import requirement_a_card_executes
+
+        tickets, error = self._read_board()
+        if error:
+            return None
+        card = next((t for t in tickets if t.number == canonical_ref(number)), None)
+        return requirement_a_card_executes(card.body or "") if card is not None else None
+
     def close_card(self, number: str, *, actor: str, in_favour_of: str | None = None,
                    reason: str = "") -> WriteResult:
         """Close one card, naming the one that stays — the hand behind a decision already taken.

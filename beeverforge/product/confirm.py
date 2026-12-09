@@ -652,7 +652,13 @@ def _confirm_correct(project, entry, *, module, user, lang) -> str:
     result = module.correct_card(entry["number"], actor=user, text=entry.get("text", ""),
                                  title=entry.get("new_title", ""))
     if not result.ok:
-        return _refused(result, lang, project=project)
+        # SAID FIRST THAT NOTHING WAS APPLIED: the refusal's own sentence ("it carries out a
+        # requirement") does not say what happened to the correction the person just confirmed
+        from beeverforge.product.voice import correction_not_applied
+
+        refused = _refused(result, lang, project=project)
+        return Refused(correction_not_applied(number=entry["number"], why=str(refused),
+                                              language=lang), refusal=refused.refusal)
     from beeverforge.product.voice import card_corrected
 
     cfg = getattr(project, "product", None)

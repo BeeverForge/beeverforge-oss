@@ -2337,8 +2337,15 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
         if len(text) > DICTATED_LIMIT:
             return said(engine_said("too_long_to_record", language=lang, length=len(text),
                                     limit=DICTATED_LIMIT))
-        from beeverforge.product.voice import correct_confirmation
+        from beeverforge.product.voice import correct_confirmation, correction_through_requirement
 
+        # THE RULE `correct_card` REFUSES BY, ASKED BEFORE THE QUESTION: a card that carries out a
+        # requirement is not corrected, and a yes to it would be refused (PBI 76540, 12 times)
+        follows = getattr(module, "requirement_a_card_carries_out", None)
+        requirement = follows(number) if follows is not None else None
+        if requirement is not None:
+            return said(correction_through_requirement(number=number, requirement=requirement,
+                                                       language=lang))
         body = remember(thread, {"kind": "correct", "number": number, "text": text,
                                  "new_title": new_title, "channel": channel,
                                  "asked_by": user or ""},

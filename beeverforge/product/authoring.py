@@ -1339,6 +1339,15 @@ def filed_by_the_product_role(body: str) -> str:
     return ""
 
 
+def requirement_a_card_executes(body: str) -> int | None:
+    """The number of the requirement a card of this role's carries out (0 when its body names
+    none), or None for a card that carries out none: the one the correction act refuses."""
+    if filed_by_the_product_role(body) != "requirement":
+        return None
+    found = re.search(r"Executes \*\*REQ-0*(\d+)\*\*", body or "")
+    return int(found.group(1)) if found else 0
+
+
 def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
                commit: str = "", docs_url: str = "", awaiting: str = "",
                requester: str = "", requester_forge: str = "", belongs_to: str = "") -> str:

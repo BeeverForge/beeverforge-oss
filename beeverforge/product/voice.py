@@ -4320,6 +4320,38 @@ def correction_refused(reason: str, *, number: str, column: str = "",
                                                                column=column)
 
 
+#: A card that carries out a requirement is not corrected: said BEFORE any confirmation, with the
+#: path that exists (a new version of the requirement, then `[[ALINHAR]]`), and after a yes that
+#: could not be applied, saying so first (PBI 76540).
+_CORRECTION_THROUGH_REQUIREMENT = {
+    "pt-BR": ("o {card} segue {requirement}, então não corrijo o cartão direto: a mudança é feita "
+              "no requisito. Me diga o que muda nele, que eu proponho o texto novo; depois de "
+              "acordado, eu alinho o cartão a ele."),
+    "en": ("{card} follows {requirement}, so I do not correct the card directly: the change is "
+           "made in the requirement. Tell me what changes in it and I will propose the new text; "
+           "once it is agreed, I realign the card to it."),
+}
+_THE_REQUIREMENT_A_CARD_FOLLOWS = {"pt-BR": "o requisito {number}", "en": "requirement {number}"}
+_A_REQUIREMENT = {"pt-BR": "um requisito", "en": "a requirement"}
+_CORRECTION_NOT_APPLIED = {
+    "pt-BR": "Não apliquei a correção do {card}: {why}",
+    "en": "I did not apply the correction of {card}: {why}",
+}
+
+
+def correction_through_requirement(*, number: str, requirement: int,
+                                   language: str | None = None) -> str:
+    # a card whose body does not name its requirement still follows one
+    named = _pick(_THE_REQUIREMENT_A_CARD_FOLLOWS, language).format(number=requirement or "")
+    named = named.strip() if requirement else _pick(_A_REQUIREMENT, language)
+    return _pick(_CORRECTION_THROUGH_REQUIREMENT, language).format(card=ref_label(number),
+                                                                   requirement=named)
+
+
+def correction_not_applied(*, number: str, why: str, language: str | None = None) -> str:
+    return _pick(_CORRECTION_NOT_APPLIED, language).format(card=ref_label(number), why=why)
+
+
 #: The note a correction leaves on the card: who asked, what changed, and what it said before.
 _CORRECTION_NOTE = {
     "pt-BR": "{sig} Corrigi {what} deste cartão a pedido de {actor}.",
