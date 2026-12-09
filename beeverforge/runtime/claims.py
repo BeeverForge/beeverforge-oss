@@ -216,12 +216,15 @@ async def claim_kept(client, project, card: str, holder: Holder) -> bool | None:
     (`contracts.state.KEEPS_ITS_CLAIM`) and kept the claim at its exit. That ending is read from
     the CARD'S JOURNAL (`query.last_ending`), the line the job's own exit wrote
     (`record_outcome`) — not from the engine, which forgets a closed job after its retention
-    window, so a card parked for a week would be read as gone at the worker's next restart."""
+    window, so a card parked for a week would be read as gone at the worker's next restart.
+
+    A CANCELLED JOB IS NO PARK, though it is journalled `on_hold` (`A_CANCELLED_JOB`): its exit
+    released its claim, so a claim it left behind is one whose release failed — gone, and freed."""
     import asyncio
 
     from temporalio.service import RPCError, RPCStatusCode
 
-    from beeverforge.contracts.state import KEEPS_ITS_CLAIM
+    from beeverforge.contracts.state import A_CANCELLED_JOB, KEEPS_ITS_CLAIM
     from beeverforge.observability.query import last_ending
     from beeverforge.runtime.temporal import view as tv
 
@@ -241,11 +244,11 @@ async def claim_kept(client, project, card: str, holder: Holder) -> bool | None:
     if described is not None and tv.status_label(described.status) == "running":
         return tv.chain_of(described) == holder.run
     try:
-        ended = await asyncio.to_thread(last_ending, project, card)
+        ended, why = await asyncio.to_thread(last_ending, project, card)
     except OSError as exc:
         log.info("the journal of %s#%s could not be read (%s)", project.name, card, str(exc)[:160])
         return None
-    return ended in {state.value for state in KEEPS_ITS_CLAIM}
+    return ended in {state.value for state in KEEPS_ITS_CLAIM} and why != A_CANCELLED_JOB
 
 
 async def orphans(project, deployment: str, *, forge, client) -> list[tuple[str, Holder]]:

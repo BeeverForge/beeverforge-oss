@@ -616,7 +616,9 @@ the others (`project_set_rounds`, [the front-end API](reference/the-front-end-ap
 - **Not while a person is on the card.** A job parked on hold, needing refinement or blocked keeps
   its claim, so another deployment never takes a card somebody is answering — across a restart
   too: the boot and `doctor` read the park from the card's journal, the ending line the job's own
-  exit wrote, because the engine keeps a closed job only for its retention window. A person who
+  exit wrote, because the engine keeps a closed job only for its retention window. A cancelled
+  job is no park, though its journal says `on_hold`: a claim one left behind (its release failed)
+  is released at the next boot and named by `doctor`. A person who
   moves the card back to the pickup column starts it again on the deployment that holds it: the
   new job releases the old claim and claims the card in its own name.
 - **At the worker's boot**, every claim the deployment holds for a job that is gone — its run not

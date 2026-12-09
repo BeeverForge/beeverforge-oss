@@ -50,7 +50,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from beeverforge.contracts.project import ADJUST_PASSES
     from beeverforge.contracts.run import FROM_THE_FORGE
-    from beeverforge.contracts.state import KEEPS_ITS_CLAIM
+    from beeverforge.contracts.state import A_CANCELLED_JOB, KEEPS_ITS_CLAIM
     from beeverforge.lifecycle.handed_back import recorded_park
     from beeverforge.namespace import job_branch
 
@@ -1964,8 +1964,8 @@ class JobWorkflow:
             result = await self._lifecycle(params)
         except asyncio.CancelledError:
             await self._cleanup(params, shield=True)  # workflow cancelled → stop tasks
-            await self._journal_outcome(params, JobState.ON_HOLD.value,
-                                        "the workflow was cancelled or terminated", shield=True)
+            await self._journal_outcome(params, JobState.ON_HOLD.value, A_CANCELLED_JOB,
+                                        shield=True)
             await self._release_claim(params, shield=True)  # stopped: the card is free (#750)
             raise
         except Exception as exc:

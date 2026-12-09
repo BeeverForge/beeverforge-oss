@@ -245,18 +245,37 @@ MUTATIONS = [
 
     ("a card parked on a person loses its claim at the next boot",
      CLAIMS,
-     "    return ended in {state.value for state in KEEPS_ITS_CLAIM}\n",
+     "    return ended in {state.value for state in KEEPS_ITS_CLAIM} and why != A_CANCELLED_JOB\n",
      "    return False\n"),
+
+    ("a cancelled job's on_hold is read as a park, and its left-behind claim kept for ever",
+     CLAIMS,
+     "    return ended in {state.value for state in KEEPS_ITS_CLAIM} and why != A_CANCELLED_JOB\n",
+     "    return ended in {state.value for state in KEEPS_ITS_CLAIM}\n"),
+
+    ("a cancelled job's ending no longer says it was cancelled",
+     WF,
+     "            await self._journal_outcome(params, JobState.ON_HOLD.value, A_CANCELLED_JOB,\n",
+     '            await self._journal_outcome(params, JobState.ON_HOLD.value, "cancelled",\n'),
 
     ("the boot reads the park from the engine, which forgets it",
      CLAIMS,
-     "        ended = await asyncio.to_thread(last_ending, project, card)\n",
-     '        ended = ""\n'),
+     "        ended, why = await asyncio.to_thread(last_ending, project, card)\n",
+     '        ended, why = "", ""\n'),
 
     ("the journal's ending is not read back",
      QUERY,
-     '            said = str(event.get("message") or "").strip()\n',
-     "            pass\n"),
+     '            said = (str(event.get("message") or "").strip(),\n',
+     '            said = ("",\n'),
+
+    ("a release that fails at a job's exit fails the job",
+     WF,
+     "        except Exception:  # noqa: BLE001 — never mask the ending this follows\n"
+     "            workflow.logger.warning(\n"
+     "                \"#%s ended and its claim could not be released",
+     "        except ZeroDivisionError:\n"
+     "            workflow.logger.warning(\n"
+     "                \"#%s ended and its claim could not be released"),
 
     ("the boot releases any run of its deployment, not the one it listed",
      CLAIMS,

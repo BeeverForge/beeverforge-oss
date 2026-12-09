@@ -92,6 +92,13 @@ PAST_THE_MERGE = frozenset(
 KEEPS_ITS_CLAIM = frozenset({JobState.ON_HOLD, JobState.NEEDS_REFINEMENT, JobState.BLOCKED,
                              JobState.PAUSED, JobState.CLAIMED_ELSEWHERE})
 
+#: THE REASON A CANCELLED JOB'S ENDING CARRIES (`JobWorkflow.run`): it is journalled `on_hold`, so
+#: the panel holds it for a person to dismiss, and IT IS NO PARK — nobody is answering a job that
+#: was cancelled, and its exit released its claim. So a claim left behind by one (its release
+#: failed) is a job that is gone, which the worker's boot releases and doctor names
+#: (`runtime/claims.claim_kept`). One constant, so the line written and the line read agree.
+A_CANCELLED_JOB = "the workflow was cancelled or terminated"
+
 
 #: THE BOX'S PROGRESS MARKS (ADR-0055 D7, #414) — the states a job writes on its card ITSELF, from
 #: wherever it runs, because they say how far the job is and nothing follows them. While a job
