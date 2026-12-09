@@ -731,8 +731,8 @@ def _issues_schema() -> str:
 
     return (_ISSUES_SCHEMA + f"\n\nEach `title` is at most {TITLE_LIMIT} characters, counting "
             "everything in it, a `REQ-NNNN: ` prefix included: "
-            "write a shorter one, never a cut one. A longer title is sent back to be written again, and a "
-            "front with no title within the bound is not opened.")
+            "write a shorter one, never a cut one. A longer title is sent back to be written again, "
+            "and a front with no title within the bound is not opened.")
 
 
 _SURVEY_SCHEMA = """\
