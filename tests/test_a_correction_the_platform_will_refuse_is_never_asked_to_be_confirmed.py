@@ -31,24 +31,24 @@ from tests.test_closing_correcting_and_aligning_are_acts_the_role_proposes impor
 class _Board(_Role):
     """The turn's module double, reading the board the way `ProductModule` does."""
 
-    def __init__(self, said, body):
+    def __init__(self, said, body, state="open"):
         super().__init__(said)
-        self.body, self.asked = body, 0
+        self.body, self.state, self.asked = body, state, 0
 
     def answer(self, question, **_):
         """The model proposes the correction once; a bare yes is not a new request."""
         self.asked += 1
         return super().answer(question) if self.asked == 1 else read_answer("Certo.")
 
-    def requirement_a_card_carries_out(self, number):
-        return ProductModule.requirement_a_card_carries_out(
+    def correction_blocked(self, number):
+        return ProductModule.correction_blocked(
             SimpleNamespace(_read_board=lambda: ([SimpleNamespace(
-                number=number, body=self.body)], "")), number)
+                number=number, body=self.body, state=self.state)], "")), number)
 
 
 FROM_REQUIREMENT = ("## Source\n\nExecutes **REQ-0007** in `a/docs` — `0007-x.md`.\n\n"
                     "Nothing in this issue may go beyond that requirement. If the work needs.")
-FROM_REQUEST = "## What was asked\n\nExecutes nothing.\n\nFrom a request by somebody.\n"
+FROM_REQUEST = "**Type:** requested task\n\n## What was asked\n\nSomething somebody asked.\n"
 
 CORRECTION = "Corrijo o #56.\n[[CORRIGIR: #56; o novo texto]]"
 
@@ -95,3 +95,38 @@ def test_a_correction_refused_after_the_yes_says_it_was_not_applied():
     said = _say(role, "sim")
 
     assert "não apliquei" in said.lower() or "nada foi aplicado" in said.lower(), said
+
+
+def test_a_card_the_role_did_not_open_is_not_offered_for_a_yes_and_the_refusal_is_said():
+    role = _Board(CORRECTION, "## Objective\n\nWritten straight on the board.\n")
+
+    said = _say(role, "corrige o 56 para dizer o novo texto")
+
+    assert _staged() is None, "a confirmation was asked for a card the role did not open"
+    assert "escrito direto no quadro" in said, said
+    assert role.wrote == []
+
+
+def test_a_closed_card_is_not_offered_for_a_yes_and_the_refusal_is_said():
+    role = _Board(CORRECTION, FROM_REQUEST, state="closed")
+
+    said = _say(role, "corrige o 56 para dizer o novo texto")
+
+    assert _staged() is None, "a confirmation was asked for a card that is closed"
+    assert "já está fechado" in said, said
+
+
+def test_a_close_reason_over_the_limit_is_refused_before_anything_is_staged():
+    role = _Board("Fecho.\n[[FECHAR: #56; " + "x" * 4001 + "]]", FROM_REQUEST)
+
+    said = _say(role, "fecha o 56")
+
+    assert _staged() is None and "4001" in said and "4000" in said, said
+
+
+def test_a_correction_text_over_the_limit_is_refused_before_anything_is_staged():
+    role = _Board("Corrijo.\n[[CORRIGIR: #56; " + "x" * 4001 + "]]", FROM_REQUEST)
+
+    said = _say(role, "corrige o 56")
+
+    assert _staged() is None and "4001" in said and "4000" in said, said
