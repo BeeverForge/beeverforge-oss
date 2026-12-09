@@ -73,9 +73,13 @@ def _ask_the_worker() -> tuple[str, bool]:
     none. Run off any event loop — `doctor` runs in a thread of its own in the panel."""
     import asyncio
 
-    async def ask() -> tuple[str, bool]:
+    # AN INSTALL WITHOUT THE ENGINE'S CLIENT has no worker to ask: the id is unknown, said as such
+    try:
         from beeverforge.runtime.temporal import view as tv
+    except ImportError as exc:
+        raise RuntimeError(f"the engine's client is not installed here ({exc})") from exc
 
+    async def ask() -> tuple[str, bool]:
         return await tv.worker_claim_id(await tv.connect())
 
     return asyncio.run(ask())
