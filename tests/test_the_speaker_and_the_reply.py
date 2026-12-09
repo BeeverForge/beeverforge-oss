@@ -647,6 +647,31 @@ def test_the_role_s_prompt_says_who_is_speaking_and_in_which_role(monkeypatch):
     assert as_client.index("## Who is speaking") < as_client.index("## Question")
 
 
+def test_an_admin_or_an_engineer_may_be_given_the_pull_request_and_pipeline_links_a_client_never_is(
+        monkeypatch):
+    monkeypatch.setattr(ProductRole, "_meter", lambda *a, **k: None)
+    role = ProductRole(_Harness(), language=LANG)
+    project = _project(engineers=(EDU,))
+
+    as_client = _ask(role, speaker=speaker.person(project, CAIO))
+    as_admin = _ask(role, speaker=speaker.person(project, ANA))
+    as_engineer = _ask(role, speaker=speaker.person(project, EDU))
+
+    for prompt in (as_admin, as_engineer):
+        assert "link to the card's pull request" in prompt
+        assert "link to the pipeline run" in prompt
+    assert "link to the card's pull request" not in as_client
+
+
+def test_the_facts_a_job_hands_the_role_hold_its_pull_request_link():
+    from beeverforge.product import model
+
+    job = {"issue": "7", "state": "pr_open", "status": "running",
+           "detail": {"pr_url": "https://forge.example/acme/pulls/7"}}
+
+    assert "https://forge.example/acme/pulls/7" in "\n".join(model._render_job("acme", job, live=True))
+
+
 def test_a_speaker_the_registry_cannot_answer_for_is_a_client(monkeypatch):
     """An unreadable allowlist makes a client — the role with the fewest assumptions — and never
     costs the turn."""
