@@ -6955,7 +6955,9 @@ class ProductModule:
         # this very pass stripped from the body above
         try:
             earlier = [c.body for c in tracker.comments(f"#{number}") or []]
-        except Exception:  # noqa: BLE001 — a thread that cannot be read repeats, it never blocks
+        except Exception as exc:  # noqa: BLE001 — an unread thread repeats, it never blocks
+            log.info("BEEVERFORGE_PRODUCT_ALIGN_THREAD_UNREAD card=#%s (%s) — its open questions "
+                     "are listed again, the earlier ones could not be read", number, exc)
             earlier = []
         try:
             tracker.comment(f"#{number}", align_note(
