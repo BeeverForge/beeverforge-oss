@@ -10,8 +10,8 @@ after the yes says first that the correction was not applied.
 
 Rows 1-3 are the engine's three outcomes (no question asked at all, the requirement answer, the
 other refusals). Rows 4-6 are the predicate: a closed card, the requirement/board split, the
-requirement's number. Row 7 is `correct_card` using it (its closed-card branch is not pinned by
-any test). Row 9 is the requirement read from the
+requirement's number. Row 7 is `correct_card` using it, and its closed-card branch is pinned by
+`tests/test_card_maintenance.py`. Row 9 is the requirement read from the
 body. Rows 10-12 are the sentences the tests pin.
 """
 
@@ -48,9 +48,12 @@ MUTATIONS = [
     ("the answer does not know which requirement the card follows", MODULE,
      "        return why, carried or 0", "        return why, 0"),
 
-    # NOT CUT: `correct_card`'s own `if blocked == "closed":` branch. Without it a closed card is
-    # still refused, by the next `if blocked:`, but with the board sentence and NOT_VALID instead of
-    # the closed one and ALREADY_CLOSED — and no test reads `correct_card` on a closed card.
+    ("`correct_card` refuses a closed card as a card of the board, not as closed", MODULE,
+     '        if blocked == "closed":\n'
+     '            return WriteResult(ok=False, refusal=ALREADY_CLOSED',
+     '        if False:\n            return WriteResult(ok=False, refusal=ALREADY_CLOSED',
+     "tests/test_card_maintenance.py::"
+     "test_a_closed_card_is_refused_as_closed_not_as_a_card_of_the_board"),
 
     ("`correct_card` calls a requirement's card one the role did not open", MODULE,
      '"requirement" if blocked == "requirement" else "board", number=number,',

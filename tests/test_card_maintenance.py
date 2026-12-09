@@ -1648,6 +1648,23 @@ def test_a_card_that_is_not_the_product_owners_to_correct_HERE_is_left_alone(wor
     assert world.tracker.bodies == world.tracker.comments == world.tracker.titles == []
 
 
+def test_a_closed_card_is_refused_as_closed_not_as_a_card_of_the_board(world):
+    """The closed refusal has its own sentence and code: a closed card the product role opened is
+    not "written straight on the board", and a person told so would look for it there."""
+    world.board._add(708, "Relatório", _asked(), state="closed")
+    mod, _ = world()
+
+    res = mod.correct_card(708, actor=ADMIN, text="outra coisa")
+
+    from beeverforge.product.authoring import ALREADY_CLOSED
+    from beeverforge.product.voice import correction_refused
+
+    assert res.ok is False and res.refusal == ALREADY_CLOSED, res
+    assert res.detail == correction_refused("closed", number="708",
+                                            language=_project().language), res.detail
+    assert world.tracker.bodies == world.tracker.comments == world.tracker.titles == []
+
+
 def test_a_correction_is_gated_like_every_other_write(world):
     world.board._add(706, "Relatório", _asked())
     mod, _ = world()
