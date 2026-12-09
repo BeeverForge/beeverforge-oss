@@ -5,8 +5,8 @@ Run:  .venv/bin/python tools/mutate.py \
 
 The claims:
 
-  · `align_card` reads the card's earlier comments and the open-questions section the NEW body still carries, and
-    hands both to the note as what is already written;
+  · `align_card` reads the card's earlier comments and hands them to the note as what is already written (the
+    Open questions section is replaced by the realignment, so a question only there is listed);
   · a question one of those texts already says as a `- ` line is not listed again, whether it
     differs in case, in spacing, or in a closing stop, question mark or other stop;
   · the questions that are new are listed; with none earlier the note is as it was;
@@ -26,12 +26,8 @@ MUTATIONS = [
 
     ("the note is not told what is written", MOD,
      "                agent_name=self._name(), retitled=retitled,\n"
-     "                written=(*earlier, _section_of(body, \"Open questions\"))))",
+     "                written=earlier))",
      "                agent_name=self._name(), retitled=retitled))"),
-
-    ("the section the new body no longer has is counted as written (the vanished question)", MOD,
-     "written=(*earlier, _section_of(body, \"Open questions\"))))",
-     "written=(*earlier, _section_of(card.body or \"\", \"Open questions\"))))"),
 
     ("a thread answered with None is read as an empty one, silently", MOD,
      "            thread = tracker.comments(f\"#{number}\")\n"

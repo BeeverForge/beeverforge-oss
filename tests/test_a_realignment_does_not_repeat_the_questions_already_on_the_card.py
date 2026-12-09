@@ -2,29 +2,20 @@
 
 THE DEFECT. Every realignment of a card posted "What I could not determine:" with the same five
 questions as the comment before it. A question already written on the card, in an earlier comment
-or in its open-questions section, and still open, is said as "N earlier questions are still open,
-above" and not listed again; the questions that are new are the only ones listed.
+and still open, is said as "N earlier questions are still open, above" and not listed again; the
+questions that are new are the only ones listed. The open-questions section is replaced by the
+realignment, so a question that lived only there is listed in the note: nothing is lost.
 """
 
 from __future__ import annotations
 
 import json
 
-from beeverforge.adapters.tracker.base import TicketComment
-from tests.test_card_maintenance import ADMIN, _card_body
+from tests.test_card_maintenance import ADMIN, _card_body, _Thread
 from tests.test_card_maintenance import world as world  # noqa: F401 — the fixture, reused
 
 
-class _Thread(list):
-    """The tracker's comments as the port reads them: the fake's list, callable."""
-
-    def __call__(self, ref, *, limit=0):
-        return [TicketComment(author="Nina", body=b) for r, b in self if r == ref]
-
-
 def _realign(world, number, questions):
-    world.tracker.comments = world.tracker.comments if callable(
-        world.tracker.comments) else _Thread(world.tracker.comments)
     mod, _ = world(json.dumps({"criteria": ["o aviso diz o que fazer"], "out_of_scope": [],
                                "questions": questions}))
     assert mod.align_card(number, requirement=6, actor=ADMIN).ok

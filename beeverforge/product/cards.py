@@ -25,7 +25,8 @@ judged artefacts of this platform already run (ADR-0006's review → repair):
    product role — a judge sharing its author's model shares its blind spots.
 4. **Verdict in code** — the average, the floor and the critical failures are computed here, never
    by the model, so a verdict is one a person can recompute from the scores in the log.
-5. **One redraft** with the floor's problems or the judge's findings. A second failure files
+5. **One redraft** with the floor's problems or the judge's findings (a title that is only too
+   long gets up to `TITLE_REDRAFTS` rewrites, every other problem one). A last failure files
    nothing: the role asks the person the question the judge said is missing.
 
 A card that clears is shown WHOLE in the confirmation, so the yes approves the body that will be
@@ -1141,7 +1142,8 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
     the tracker. `fields` is the issue as the role drafted it (title, objective,
     acceptance_criteria, out_of_scope); `body_of` renders the body the tracker will receive, so the
     floor's pickup-gate check reads exactly that. No person is in this loop, so a card the judge
-    still blocks after one redraft is NOT filed: the breakdown says which front and why."""
+    still blocks after its redraft (a title only too long: after `TITLE_REDRAFTS` rewrites) is
+    NOT filed: the breakdown says which front and why."""
     ask = "Break the requirement into cards; this card executes one front of it."
     feedback: list[str] = []
     for attempt in range(1, TITLE_REDRAFTS + 2):

@@ -268,7 +268,8 @@ def test_the_decomposition_is_told_the_bound_counts_the_whole_title(tmp_path):
 
     mod.file_issues(REQ, actor="U0ADMIN", tracker=_Tracker())
 
-    assert "REQ-NNNN: " in harness.prompts[0], harness.prompts[0][-1500:]
+    assert ("counting everything in it, a `REQ-NNNN: ` prefix included"
+            in harness.prompts[0]), harness.prompts[0][-1500:]
 
 
 def test_a_title_still_too_long_after_one_rewrite_is_rewritten_again(tmp_path, monkeypatch):

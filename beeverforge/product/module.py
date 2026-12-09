@@ -6950,11 +6950,11 @@ class ProductModule:
         forget_board(getattr(self.project, "name", ""))
         detail = criteria_counted(len(criteria), language=lang)
         retitled = self._follow_the_requirement(tracker, card, requirement)
-        # WHAT THE CARD STILL SAYS, so a question is asked once: the comments, and the section only
-        # if the NEW body keeps it — `_rewritten` drops it, and a question counted as "still open,
-        # above" while its only copy was just deleted would vanish from the card. A thread that
-        # cannot be read (an exception, or `None` by the port's contract) is not an empty one: the
-        # questions are posted as before and the log says why.
+        # WHAT THE CARD STILL SAYS, so a question is asked once: the comments only. `_rewritten`
+        # always drops the Open questions section, so a question whose only copy was there is
+        # listed in the note — counting it "still open, above" would let it vanish from the card.
+        # A thread that cannot be read (an exception, or `None` by the port's contract) is not an
+        # empty one: the questions are posted as before and the log says why.
         try:
             thread = tracker.comments(f"#{number}")
             if thread is None:
@@ -6968,7 +6968,7 @@ class ProductModule:
             tracker.comment(f"#{number}", align_note(
                 requirement=requirement, questions=answer.get("questions") or (), language=lang,
                 agent_name=self._name(), retitled=retitled,
-                written=(*earlier, _section_of(body, "Open questions"))))
+                written=earlier))
         except Exception as exc:  # noqa: BLE001 — the card was rewritten; the note explains it
             log.warning("BEEVERFORGE_PRODUCT_ALIGN_UNEXPLAINED card=#%s requirement=%s (%s) — the "
                         "criteria were replaced and nothing on the card says so", number,
