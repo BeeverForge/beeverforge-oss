@@ -30,16 +30,20 @@ MUTATIONS = [
      '_TITLE_PREFIX_RE = re.compile(r"^\\s*(REQ-9999)(?=\\s*[:—–-])")'),
 
     ("a closed card is renamed too", MOD,
-     '        if card.state == "closed" or not found',
-     '        if not found'),
+     '        if (card.state == "closed" or not found or rename is None',
+     '        if (not found or rename is None'),
 
     ("a title with no prefix is renamed anyway", MOD,
-     '        if card.state == "closed" or not found or found[1] == new or rename is None:',
-     '        if card.state == "closed" or found[1] == new or rename is None:'),
+     '        if (card.state == "closed" or not found or rename is None',
+     '        if (card.state == "closed" or rename is None'),
 
     ("a card already on the new number is renamed and reported", MOD,
-     'or not found or found[1] == new or rename is None:',
-     'or not found or rename is None:'),
+     "                or int(found[1][4:]) == requirement):",
+     "                or False):"),
+
+    ("the number is compared as text, so REQ-4 is not REQ-0004", MOD,
+     "                or int(found[1][4:]) == requirement):",
+     "                or found[1] == new):"),
 
     # a tracker with no `update_title` called anyway raises a TypeError the `except` below turns
     # into the same "nothing changed": the two guards are one behaviour, so no row cuts the first

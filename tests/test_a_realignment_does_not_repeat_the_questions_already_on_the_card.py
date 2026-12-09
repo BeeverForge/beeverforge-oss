@@ -116,6 +116,15 @@ def test_a_thread_that_answers_none_is_said_in_the_log_and_every_question_is_pos
     assert "BEEVERFORGE_PRODUCT_ALIGN_THREAD_UNREAD" in caplog.text
 
 
+def test_one_earlier_question_is_counted_in_the_singular(world):
+    _card(world)
+    world.tracker.comments = _Thread([("#701", "- Quem assina o aviso?")])
+
+    note = _realign(world, 701, ["Quem assina o aviso?", "Qual o prazo?"])
+
+    assert "1 earlier question is still open, above" in note and "- Qual o prazo?" in note
+
+
 def test_a_card_with_no_earlier_questions_lists_them_all(world):
     _card(world)
 

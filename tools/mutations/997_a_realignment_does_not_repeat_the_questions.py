@@ -5,7 +5,7 @@ Run:  .venv/bin/python tools/mutate.py \
 
 The claims:
 
-  · `align_card` reads the card's earlier comments and the open-questions section of its body, and
+  · `align_card` reads the card's earlier comments and the open-questions section the NEW body still carries, and
     hands both to the note as what is already written;
   · a question one of those texts already says as a `- ` line is not listed again, whether it
     differs in case, in spacing, or in a closing stop, question mark or other stop;
@@ -21,17 +21,29 @@ VOICE = "beeverforge/product/voice.py"
 
 MUTATIONS = [
     ("the realignment does not read the card's earlier comments (the defect)", MOD,
-     "            earlier = [c.body for c in tracker.comments(f\"#{number}\") or []]",
+     "            earlier = [c.body for c in thread]",
      "            earlier = []"),
-
-    ("the realignment does not read the card's open-questions section", MOD,
-     "                written=(*earlier, _section_of(card.body or \"\", \"Open questions\"))))",
-     "                written=(*earlier,)))"),
 
     ("the note is not told what is written", MOD,
      "                agent_name=self._name(), retitled=retitled,\n"
-     "                written=(*earlier, _section_of(card.body or \"\", \"Open questions\"))))",
+     "                written=(*earlier, _section_of(body, \"Open questions\"))))",
      "                agent_name=self._name(), retitled=retitled))"),
+
+    ("the section the new body no longer has is counted as written (the vanished question)", MOD,
+     "written=(*earlier, _section_of(body, \"Open questions\"))))",
+     "written=(*earlier, _section_of(card.body or \"\", \"Open questions\"))))"),
+
+    ("a thread answered with None is read as an empty one, silently", MOD,
+     "            thread = tracker.comments(f\"#{number}\")\n"
+     "            if thread is None:\n"
+     "                raise RuntimeError(\"the tracker answered None: the thread could not be read\")\n",
+     "            thread = tracker.comments(f\"#{number}\") or []\n"),
+
+    ("a * bullet is not read as a question already written", VOICE,
+     '_BULLETS = ("- ", "* ", "• ")', '_BULLETS = ("- ", "• ")'),
+
+    ("a • bullet is not read as a question already written", VOICE,
+     '_BULLETS = ("- ", "* ", "• ")', '_BULLETS = ("- ", "* ")'),
 
     ("a thread that cannot be read stops the realignment from posting", MOD,
      "        except Exception as exc:  # noqa: BLE001 — an unread thread repeats, it never blocks",
@@ -54,7 +66,7 @@ MUTATIONS = [
      '    return " ".join(text.casefold().split()).rstrip(" ?")'),
 
     ("an earlier line without its bullet is read as a question", VOICE,
-     "if line.startswith(\"- \")}",
+     "if line.startswith(_BULLETS)}",
      "}"),
 
     ("an earlier question is compared with its bullet on", VOICE,

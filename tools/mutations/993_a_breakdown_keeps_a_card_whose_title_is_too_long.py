@@ -61,17 +61,26 @@ MUTATIONS = [
      "head_with_existing\").format(board=filed,"),
 
     ("the cards just opened are said as the ones already there", VOICE,
-     "                                             filed=filed, existing=len(already))",
-     "                                             filed=len(already), existing=len(already))"),
+     "                                             filed=filed, existing=len(already),",
+     "                                             filed=len(already), existing=len(already),"),
 
     ("the English head says filed, not what is on the board", VOICE,
      "\"en\": (\"{board} of {total} on the board now: {filed} just opened, {existing} already \"\n"
-     "               \"there.\")},",
+     "               \"there ({refs}).\")},",
      "\"en\": (\"{filed} of {total} filed.\")},"),
 
     ("the Portuguese head loses what was already there", VOICE,
      "{board} de {total} no quadro agora: {filed} abertos agora, {existing} já \"\n"
-     "                  \"estavam lá.\"",
+     "                  \"estavam lá ({refs}).\"",
      "{board} de {total} no quadro agora: {filed} abertos agora.\"\n"
      "                  \"\""),
+
+    ("the refs of the cards already there are said after what was not filed, not in the head", VOICE,
+     "                                             refs=_joined([ref_label(r) for r in already],\n"
+     "                                                          said(\"and\")))",
+     "                                             refs=\"\")"),
+
+    ("the English head names no refs", VOICE,
+     "{existing} already \"\n               \"there ({refs}).\")},",
+     "{existing} already \"\n               \"there.\")},"),
 ]
