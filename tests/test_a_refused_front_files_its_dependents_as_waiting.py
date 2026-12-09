@@ -343,13 +343,13 @@ def test_a_front_already_on_the_board_is_not_recorded_as_waiting(tmp_path, monke
 
 def test_a_front_already_on_the_board_is_said_as_already_there_not_as_filed(tmp_path,
                                                                              monkeypatch):
-    """"k of n filed" counts the cards this breakdown filed; a card already on the board is said in
-    its own sentence, by its ref."""
+    """The head counts what is on the board now, then how many were opened and how many were
+    already there — never "0 of 2 filed" over a board that holds one of the two (PBI 76538)."""
     results, _ = _with_history_on_the_board(tmp_path, monkeypatch)
 
     assert _told(results) == (
-        f"0 of 2 filed. Not filed: '{STORAGE}', because {WHY}. "
-        f"Already on the board: {ON_THE_BOARD}.")
+        f"1 of 2 on the board now: 0 just opened, 1 already there. "
+        f"Not filed: '{STORAGE}', because {WHY}. Already on the board: {ON_THE_BOARD}.")
 
 
 # ── 8. a card filed waiting is not counted as ready work (review of PR #867) ─────────────────────

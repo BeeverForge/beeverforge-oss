@@ -250,3 +250,73 @@ def test_the_tracker_never_receives_a_cut_title(tmp_path, monkeypatch):
         assert results[1].ok, results[1].detail
         _never_cut(tracker, LONG, STILL_LONG)
         assert all(len(t) <= TITLE_LIMIT for t, _ in tracker.created)
+
+
+# ── 4. the bound counts the whole title, and a title still too long is rewritten again (PBI 76538) ─
+
+PREFIXED = ("REQ-0007: Confirmar, substituir e escolher à mão as ações na página do pedido de "
+            "relatório")
+PREFIXED_STILL = "REQ-0007: Confirmar, substituir e escolher à mão as ações na página do relatório"
+PREFIXED_SHORT = "REQ-0007: Escolher à mão as ações na página do pedido"
+
+
+def test_the_decomposition_is_told_the_bound_counts_the_whole_title(tmp_path):
+    from tests.test_breakdown_reuses_what_exists import REQ, _module, _Tracker, _with_board
+
+    mod, harness = _module(tmp_path, answer='{"issues": []}')
+    _with_board(mod, [])
+
+    mod.file_issues(REQ, actor="U0ADMIN", tracker=_Tracker())
+
+    assert "REQ-NNNN: " in harness.prompts[0], harness.prompts[0][-1500:]
+
+
+def test_a_title_still_too_long_after_one_rewrite_is_rewritten_again(tmp_path, monkeypatch):
+    assert len(PREFIXED) > TITLE_LIMIT and len(PREFIXED_STILL) > TITLE_LIMIT
+    assert len(PREFIXED_SHORT) <= TITLE_LIMIT
+    prefixed = {**FRONT, "title": PREFIXED}
+
+    results, tracker, prompts = _break_down(
+        tmp_path, monkeypatch, [prefixed], {**prefixed, "title": PREFIXED_STILL},
+        {**prefixed, "title": PREFIXED_SHORT})
+
+    assert len(prompts) == 2
+    assert [title for title, _ in tracker.created] == [PREFIXED_SHORT]
+    assert [r.ok for r in results] == [True]
+
+
+def test_the_rewrites_of_a_title_are_bounded(tmp_path, monkeypatch):
+    still = {**FRONT, "title": PREFIXED_STILL}
+
+    results, tracker, prompts = _break_down(tmp_path, monkeypatch, [still],
+                                            *[still] * 10)
+
+    assert len(prompts) == cards.TITLE_REDRAFTS
+    assert not results[0].ok and tracker.created == []
+
+
+def test_the_summary_says_what_is_on_the_board_before_what_was_not_filed():
+    from beeverforge.product.voice import breakdown_summary
+
+    refs = [f"#{n}" for n in range(81, 90)]
+    one_failed = [("REQ-0012: Assigned EA completes triage", "its title is too long", [], "", "")]
+
+    said = breakdown_summary(0, 10, one_failed, "en", already=refs)
+    assert said.startswith("9 of 10 on the board now: 0 just opened, 9 already there. Not filed: ")
+    assert "0 of 10 filed" not in said
+
+    said = breakdown_summary(2, 10, one_failed, "pt-BR", already=refs[:7])
+    assert said.startswith("9 de 10 no quadro agora: 2 abertos agora, 7 já estavam lá. "
+                           "Não registrei: ")
+
+
+def test_a_breakdown_of_new_and_existing_cards_with_none_failed_says_both():
+    from beeverforge.product.confirm import _breakdown_reply
+    from beeverforge.product.authoring import WriteResult
+
+    rows = [WriteResult(ok=True, ref="#90", front="A"),
+            WriteResult(ok=True, ref="#81", existed=True, front="B")]
+
+    said = _breakdown_reply(rows, 7, "", "en")
+
+    assert "#90" in said and "#81" in said and "already" in said.lower(), said
