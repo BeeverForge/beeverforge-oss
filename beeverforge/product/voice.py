@@ -4322,7 +4322,7 @@ def correction_refused(reason: str, *, number: str, column: str = "",
 
 #: A card that carries out a requirement is not corrected: said BEFORE any confirmation, with the
 #: path that exists (a new version of the requirement, then `[[ALINHAR]]`), and after a yes that
-#: could not be applied, saying so first (PBI 76540).
+#: could not be applied, saying so first (#994).
 _CORRECTION_THROUGH_REQUIREMENT = {
     "pt-BR": ("o {card} segue {requirement}, então não corrijo o cartão direto: a mudança é feita "
               "no requisito. Me diga o que muda nele, que eu proponho o texto novo; depois de "

@@ -1,6 +1,6 @@
-"""What a person dictates is recorded whole, or refused before it is asked (PBI 76544).
+"""What a person dictates is recorded whole, or refused before it is asked (#995).
 
-Run:  .venv/bin/python tools/mutate.py tools/mutations/flow2_dictated_text_never_cut.py
+Run:  .venv/bin/python tools/mutate.py tools/mutations/995_what_a_person_dictates_is_never_cut_without_notice.py
 
 The claims: a decision, the reason of a drop or of a close and the text of a card's correction are
 recorded WHOLE up to `engine.DICTATED_LIMIT` (4000) and refused above it, before any confirmation,

@@ -1,6 +1,6 @@
-"""A correction the platform will refuse is never asked to be confirmed (PBI 76540).
+"""A correction the platform will refuse is never asked to be confirmed (#994).
 
-Run:  .venv/bin/python tools/mutate.py tools/mutations/flow2_correction_refused_before_the_yes.py
+Run:  .venv/bin/python tools/mutate.py tools/mutations/994_a_correction_the_platform_refuses_is_never_asked.py
 
 The claims: before a card correction is staged the engine asks the module (`correction_blocked`,
 built on `_correction_blocked_by`: closed / requirement / board / "") and answers for a card that

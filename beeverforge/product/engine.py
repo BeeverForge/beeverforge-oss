@@ -2343,7 +2343,7 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
             correction_through_requirement,
         )
 
-        # WHAT `correct_card` REFUSES AFTER THE YES, ASKED BEFORE THE QUESTION (PBI 76540: twelve
+        # WHAT `correct_card` REFUSES AFTER THE YES, ASKED BEFORE THE QUESTION (#994: twelve
         # confirmed corrections were refused). Who may is still checked after the yes, as ever.
         blocked = getattr(module, "correction_blocked", None)
         why, requirement = blocked(number) if blocked is not None else ("", 0)

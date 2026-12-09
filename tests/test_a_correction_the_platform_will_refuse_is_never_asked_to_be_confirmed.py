@@ -1,4 +1,4 @@
-"""A correction of a card that carries out a requirement is not staged for a yes (PBI 76540).
+"""A correction of a card that carries out a requirement is not staged for a yes (#994).
 
 THE RUN. The role proposed correcting a card, the person confirmed, and the platform answered
 "#56 carries out a requirement, so its text is not what changes" and applied nothing: twelve

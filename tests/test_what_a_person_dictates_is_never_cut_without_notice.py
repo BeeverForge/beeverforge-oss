@@ -1,4 +1,4 @@
-"""What a person dictates to be recorded is recorded whole, or refused before it is asked (PBI 76544).
+"""What a person dictates to be recorded is recorded whole, or refused before it is asked (#995).
 
 THE RUN. A decision of 450 characters was shown back ending in the middle of a word ("...both
 disabled and enabled behaviour, includi") and recorded that way: the engine cut it at 400 with
