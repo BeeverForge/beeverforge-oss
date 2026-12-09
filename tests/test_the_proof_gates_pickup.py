@@ -557,3 +557,7 @@ def test_and_a_manifest_that_READS_is_still_judged_on_its_commands(project, monk
     _a_valid_proof(project, monkeypatch)
 
     assert gate_reason(project, sandbox="container") is None
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")

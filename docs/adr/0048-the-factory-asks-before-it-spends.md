@@ -1,6 +1,7 @@
 # ADR 0048 — The factory asks before it spends, and the question goes to the person who asked
 
-- **Status:** **Accepted** (2026-09-06) — the product owner's decision, designed against the code
+- **Status:** **Accepted** (2026-09-06) — the product owner's decision, designed against the code;
+  §2 and §5 amended 2026-12-09 (flow v2 S4, see "Amended")
 - **Date:** 2026-09-06
 - **Related:** ADR-0044/#33 (the two roles; decision 2), ADR-0046 (the knowledge gate), ADR-0047
   (two yeses, the requester), ADR-0040/0041 (the plan is sized before it is started), ADR-0042
@@ -175,3 +176,26 @@ Three critics, one synthesis, 2026-09-06, every point verified against the tree:
 25. "Comment after the question" is unsound without the platform's own identity and the loop's
     own timestamp.
 26. The in-memory tracker of the suite could host neither half as it stood.
+
+## Amended (2026-12-09, flow v2 S4) — the Tech Lead asks the product role first
+
+**§2.** The question before the work is on by default and does not depend on the knowledge gate.
+`preflight.gather` and `okf_gate: enforce` still govern the *gather* (the files nothing describes);
+they do not govern the Tech Lead's question about a **card**, which is asked when (a) the card cites
+material the builder cannot open and nothing else stops it (readiness, `uncited_material`), (b) the
+sizer cannot size it (`unclear`), or (c) a job is parked for the requirement.
+
+**§5.** The question to the requester is asked only after the product role could not answer it from
+the record. The role answers only from the record — a decision row, a glossary term, a requirement's
+criterion or a document's passage — and quotes the passage; an answer is kept only when every
+passage it quotes is found in that record by the code (never on the role's own grade), and at least
+one is quoted. A record that says two different things, an answer nobody could give, an answer that
+quotes nothing the record holds, and a role that is away all go to the person. The question is
+exchanged at most once per round and twice per requirement before a person is called: one round with
+the role per question, two questions per requirement, the third going straight to the person. The
+counts are kept in the ledger, on the card's own rows, so a restart cannot reset them. The rest of
+§5 stands: ONE comment, marker first, to the requester the tracker knows, the card parked and the
+run ended `skipped`, the hourly sweep, one chase at 48 hours; and §6: the person's answer is
+recorded as a decision on the requirement (so the role answers it alone next time), written on the
+card, and the card returns to TO-DO. What the record settles is written on the card the same way,
+and the card returns to TO-DO without anybody being asked.

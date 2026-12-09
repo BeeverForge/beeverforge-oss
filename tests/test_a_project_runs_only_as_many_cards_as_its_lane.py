@@ -1,5 +1,6 @@
 """A project runs only as many cards at once as its lane allows (`BEEVERFORGE_JOBS_PER_PROJECT`,
-#473).
+#473; the lane is now the project's own, and ONE unless it says otherwise: see
+`test_a_projects_lane_is_its_own_and_nothing_bypasses_it.py`).
 
 THE DEFECT. The floor (`BEEVERFORGE_MAX_CONCURRENT_JOBS`) is shared by every project, and the
 poller takes TO-DO cards in board order until the floor is full. With a floor above 1, one
@@ -24,8 +25,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from beeverforge.runtime.lanes import lane_of
 from beeverforge.runtime.temporal import activities as act
-from beeverforge.runtime.temporal import jobs_per_project
 
 LANE = "BEEVERFORGE_JOBS_PER_PROJECT"
 FLOOR = "BEEVERFORGE_MAX_CONCURRENT_JOBS"
@@ -69,13 +70,21 @@ def _floor(monkeypatch, slots: int) -> None:
     monkeypatch.setenv(FLOOR, str(slots))
 
 
+@pytest.fixture(autouse=True)
+def _the_state_directory(monkeypatch, tmp_path):
+    """What the poller leaves for the board is written under the state directory."""
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path / "state"))
+
+
 @pytest.fixture
 def world(monkeypatch):
     def _set(running: list[str], lane: str | None):
         _engine(monkeypatch, running)
+        names = [SimpleNamespace(name=n, lane=None) for n in NAMES]
         monkeypatch.setattr(act, "ProjectRegistry",
-                            lambda: SimpleNamespace(list=lambda: [SimpleNamespace(name=n)
-                                                                  for n in NAMES]))
+                            lambda: SimpleNamespace(list=lambda: names,
+                                                    get=lambda n: next(p for p in names
+                                                                       if p.name == n)))
         _lane(monkeypatch, lane)
     return _set
 
@@ -156,19 +165,23 @@ def test_a_lane_that_cannot_be_counted_starts_nothing(world, monkeypatch):
 
 
 @pytest.mark.parametrize("lane", [None, "", " ", "0", "-1", "many"])
-def test_without_a_lane_the_floor_alone_decides(world, lane):
-    world(["beeverforge-web-1", "beeverforge-web-2"], lane)
+def test_without_a_lane_a_project_runs_one_card_at_a_time(world, lane):
+    """A deployment that sets no lane, or one that is not a lane, gets ONE: the floor alone no
+    longer decides (a deliberate change, ADR-0007 amended)."""
+    world([], lane)
 
-    assert _cut("web", ["3", "4"]) == ["3", "4"]
+    assert _cut("web", ["3", "4"]) == ["3"]
+    world(["beeverforge-web-1"], lane)
+    assert _cut("web", ["3", "4"]) == []
 
 
 @pytest.mark.parametrize("value", [None, "", " ", "0", "-1", "-7", "many"])
-def test_a_lane_the_reference_calls_none_reads_as_zero(monkeypatch, value):
+def test_a_lane_the_reference_calls_none_reads_as_one(monkeypatch, value):
     """What the configuration reference promises of the value itself: unset, empty, `0`, below `0`
-    and not a whole number all read as `0`, never as a negative width a reader could compute with."""
+    and not a whole number all read as `1`, never as a width a reader could compute with."""
     _lane(monkeypatch, value)
 
-    assert jobs_per_project() == 0
+    assert lane_of(SimpleNamespace(lane=None)) == 1
 
 
 def test_a_wider_lane_lets_that_many_run(world):
@@ -214,8 +227,8 @@ def test_a_lane_with_room_for_every_card_says_nothing(world, caplog):
 def test_a_lane_that_is_not_a_number_is_said_in_the_log(monkeypatch, caplog):
     _lane(monkeypatch, "many")
 
-    with caplog.at_level("WARNING", logger="beeverforge.runtime.temporal"):
-        assert jobs_per_project() == 0
+    with caplog.at_level("WARNING", logger="beeverforge.lanes"):
+        assert lane_of(SimpleNamespace(lane=None)) == 1
 
     assert LANE in caplog.text and "many" in caplog.text
 
@@ -276,13 +289,16 @@ def test_the_poller_reads_the_queue_through_the_lane(monkeypatch, tmp_path):
     assert _scan() == []
 
 
-def test_without_a_lane_the_poller_reads_the_whole_queue(monkeypatch, tmp_path):
+def test_without_a_lane_the_poller_starts_one_card(monkeypatch, tmp_path):
     _a_project_with_three_cards_in_todo(monkeypatch, tmp_path)
     _lane(monkeypatch, None)
-    _floor(monkeypatch, 4)  # three slots free beside the one job running, one for each card
-    _engine(monkeypatch, ["beeverforge-shop-1"])
+    _floor(monkeypatch, 4)  # the floor has room for every card: the default lane of one cuts
+    _engine(monkeypatch, [])
 
-    assert _scan() == ["1", "2", "3"]
+    assert _scan() == ["1"]
+
+    _engine(monkeypatch, ["beeverforge-shop-1"])
+    assert _scan() == []
 
 
 def test_the_floors_free_slots_cut_what_the_lane_lets_through(monkeypatch, tmp_path):
@@ -313,9 +329,10 @@ def test_the_lane_keeps_the_card_the_projects_pickup_priority_puts_first(monkeyp
     assert _scan() == ["3", "1"]
 
 
-def test_without_a_lane_the_floor_alone_cuts_the_pollers_read(monkeypatch, tmp_path):
+def test_a_wide_lane_leaves_the_floor_to_cut_the_pollers_read(monkeypatch, tmp_path):
+    """An explicit large lane is the way to say "as many as the floor allows"."""
     _a_project_with_three_cards_in_todo(monkeypatch, tmp_path)
-    _lane(monkeypatch, None)
+    _lane(monkeypatch, "99")
     _floor(monkeypatch, 3)
     _engine(monkeypatch, ["beeverforge-shop-9"])
 
@@ -332,6 +349,7 @@ def test_without_a_lane_the_floor_alone_cuts_the_pollers_read(monkeypatch, tmp_p
 from beeverforge import actions  # noqa: E402
 from tests.test_the_action_layer import (  # noqa: E402
     _AsyncReturns,
+    _CardsThatWaitOn,
     _FakeBoard,
     _FakeTemporalClient,
     _scan_project,
@@ -360,6 +378,8 @@ def button(monkeypatch):
     monkeypatch.setattr("beeverforge.credentials.tracker_token", lambda: "tok")
     monkeypatch.setattr("beeverforge.factory.resolve_box_image",
                         lambda *_a, **_kw: "beeverforge-python")
+    monkeypatch.setattr("beeverforge.runtime.temporal.activities._tracker_for",
+                        lambda p: _CardsThatWaitOn())
 
     def _set(todo: list[str], running: list[str], lane: str | None, *, floor: int = 3,
              started_since_the_count: tuple[str, ...] = ()) -> _FakeTemporalClient:
@@ -439,8 +459,16 @@ async def test_a_full_floor_is_named_as_the_floor_even_with_a_lane(button):
     assert out.data["started"] == [] and out.message.startswith("Floor busy")
 
 
-async def test_without_a_lane_the_button_fills_the_floor(button):
+async def test_without_a_lane_the_button_starts_one_card(button):
     button(["1", "2", "3"], [], None)
+
+    out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
+
+    assert out.data["started"] == ["1"]
+
+
+async def test_a_wide_lane_lets_the_button_fill_the_floor(button):
+    button(["1", "2", "3"], [], "99")
 
     out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
 
@@ -492,8 +520,8 @@ async def test_the_button_names_no_lane_when_the_floor_held_the_cards_it_left(bu
     assert "2 left in TO-DO" in out.message and "lane" not in out.message
 
 
-async def test_without_a_lane_the_button_names_none(button):
-    button(["1", "2", "3", "4"], [], None)
+async def test_a_wide_lane_names_none_when_the_floor_held_the_card_it_left(button):
+    button(["1", "2", "3", "4"], [], "99")
 
     out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
 

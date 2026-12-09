@@ -39,6 +39,8 @@ async def main() -> None:
     ap.add_argument("issue")
     ap.add_argument("--sandbox", default="container", choices=["worktree", "container", "fargate"])
     ap.add_argument("--promote", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="start beyond the project's lane (recorded in the log)")
     args = ap.parse_args()
 
     # #863: only the working directory's own `.env`, never one found by searching upwards from
@@ -56,6 +58,22 @@ async def main() -> None:
         client = await connect_at_birth()  # dev-server or Temporal Cloud, per env
     except (EngineNotListening, EngineNotDeclared) as exc:
         raise logs.exiting(log, f"starter: {exc}") from None
+
+    # THE LANE HOLDS HERE TOO: a shell on the host may force it, and the log says so.
+    from beeverforge.runtime import lanes
+
+    project = ProjectRegistry().get(args.project)
+    ids = [wf.id async for wf in client.list_workflows(
+        'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"')]
+    mine = lanes.refs_running(ids, args.project, [p.name for p in ProjectRegistry().list()])
+    lane = lanes.lane_of(project)
+    if args.issue not in mine and len(mine) >= lane:
+        if not args.force:
+            raise logs.exiting(log, "starter: " + lanes.said_waits(
+                args.project, lane, args.issue, [str(r) for r in mine if r],
+                language=getattr(project, "language", None)) + " Pass --force to start it now.")
+        log.warning("%s %s #%s started beyond its lane of %d (%d running) — forced from the "
+                    "command line", lanes.LANE_FORCED, args.project, args.issue, lane, len(mine))
 
     wf_id = f"beeverforge-{args.project}-{args.issue}"
     handle = await client.start_workflow(

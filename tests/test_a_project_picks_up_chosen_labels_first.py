@@ -153,7 +153,9 @@ def _local(monkeypatch, tmp_path, *, priority=None, cards=()):
     extra = {"pickup_priority": list(priority)} if priority is not None else {}
     registry = ProjectRegistry()
     registry.add(Project(name=ROOM, repo_path=str(tmp_path),
-                         tracker=ProviderRef(kind="local", repo=ROOM, options={}), **extra))
+                         tracker=ProviderRef(kind="local", repo=ROOM, options={}),
+                         lane=5,  # wide: these rows are about the order, not about the lane
+                         **extra))
     project = registry.get(ROOM)
     LocalBoardSetup().create(project=project, owner="", title=ROOM, token=None)
     tracker = build_tracker(project)
@@ -243,7 +245,7 @@ def _two_repositories(monkeypatch, tmp_path, *, cards, unproven=("acme/web",)):
                       tracker=ProviderRef(kind="github", repo="acme/api",
                                           options={"board_owner": "acme", "board_number": "1"}),
                       forge=ProviderRef(kind="github", repo="acme/api"),
-                      pickup_priority=["hotfix"])
+                      pickup_priority=["hotfix"], lane=5)
     monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
     tickets = {ref: Ticket(id=ref, title=f"Card {ref}", objective="x", repo="acme/api",
                            state="open", depends_on=list(waits))
@@ -357,3 +359,7 @@ def test_with_the_setting_empty_a_scan_makes_the_same_calls_it_always_made(monke
     # THE BASELINE, measured on the tree before the setting existed: one column read, then each
     # card read once to know it is open and once to know which repository it belongs to
     assert calls == ["board.items_in_status"] + ["tracker.get_ticket"] * 6, calls
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")

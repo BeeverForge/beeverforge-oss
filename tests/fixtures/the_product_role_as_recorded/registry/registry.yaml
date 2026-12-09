@@ -4,6 +4,8 @@ projects:
     adjust_passes: 2
     admins: []
     box: null
+    cards:
+      author: techlead
     channel: ''
     channel_options: {}
     ci:
@@ -18,6 +20,7 @@ projects:
       repo: tidewater/tidewater
     harness: null
     knowledge_experiment: false
+    lane: null
     language: en
     manifest_path: .beeverforge/project.yaml
     model: null

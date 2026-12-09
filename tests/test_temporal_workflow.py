@@ -737,6 +737,85 @@ async def test_a_card_that_is_not_ready_is_skipped_with_its_reason_and_the_next_
     assert merged.state == JobState.MERGED
 
 
+async def test_a_card_the_tech_lead_asked_about_is_skipped_and_the_next_card_starts(
+        env: WorkflowEnvironment):
+    # S4: `asked` frees the floor like `not_ready`: the product role settled the card's questions
+    # from the record (it is back in TO-DO) or its requester was asked on the card. No job runs
+    # for it; the next card starts and merges.
+    ran: list[str] = []
+
+    @activity.defn(name="preflight_check")
+    async def first_was_asked_about(inp: PreflightInput) -> PreflightVerdict:
+        if inp.issue == "10":
+            return PreflightVerdict(
+                verdict="asked", reasons="asked the product's record first: 0 settled, 1 put to "
+                                         "the requester")
+        return PreflightVerdict(verdict="fit")
+
+    @activity.defn(name="run_job")
+    async def record_run(inp: RunJobInput) -> RunResult:
+        ran.append(inp.issue)
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1")
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[first_was_asked_about, record_run, SEAL_CHECK, mock_status_merged,
+                    mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
+                    mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        first = await _start(env.client, JobParams(project="p", issue="10", promote=False))
+        skipped = await first.result()
+        second = await _start(env.client, JobParams(project="p", issue="11", promote=False))
+        merged = await second.result()
+    assert skipped.state == JobState.SKIPPED
+    assert skipped.note.startswith("asked before starting") and "requester" in skipped.note
+    assert ran == ["11"], "the card that was asked about never reached the builder"
+    assert merged.state == JobState.MERGED
+
+
+async def test_a_question_nobody_answers_is_chased_once_after_48_hours_and_never_again(
+        env: WorkflowEnvironment, monkeypatch):
+    # S4 / ADR-0048 §6: the hourly sweep, on Temporal's skipped time. The activity itself runs on
+    # the real clock, so the sweep's clock (`_utcnow`) is read from the engine's: the question is
+    # asked at time T, the sweep runs at T, T+47h, T+49h and T+73h.
+    from datetime import UTC
+
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.runtime.temporal.activities import card_question_sweep
+    from beeverforge.runtime.temporal.workflow import CardQuestionSweepWorkflow
+    from tests.test_the_tech_lead_asks_the_po_first import _sweep, _sweep_loop
+
+    asked_at = await env.get_current_time()
+    loops = [_sweep_loop(ts=asked_at.astimezone(UTC).isoformat())]
+    s = _sweep(monkeypatch, loops, [])
+    clock = {"now": asked_at}
+    monkeypatch.setattr(acts, "_utcnow", lambda: clock["now"])
+
+    async def sweep(n: int) -> str:
+        # the engine skips time whenever a workflow waits (the activity's own timeout is a timer),
+        # so the clock is read and the sweep run with the skipping off: only `env.sleep` moves it
+        with env.auto_time_skipping_disabled():
+            clock["now"] = await env.get_current_time()
+            return await env.client.execute_workflow(
+                CardQuestionSweepWorkflow.run, "acme", id=f"sweep-{uuid.uuid4()}-{n}",
+                task_queue=TQ)
+
+    async with Worker(env.client, task_queue=TQ, workflows=[CardQuestionSweepWorkflow],
+                      activities=[card_question_sweep]):
+        assert await sweep(1) == "answered:0 chased:0 open:1"
+        await env.sleep(timedelta(hours=47))
+        assert await sweep(2) == "answered:0 chased:0 open:1", "47 hours is not yet two days"
+        assert s.tracker.said == []
+        await env.sleep(timedelta(hours=2))
+        assert await sweep(3) == "answered:0 chased:1 open:1", "49 hours: the one chase"
+        assert len(s.tracker.said) == 1 and "@mara" in s.tracker.said[0][1]
+        loops.extend(s.written)         # the chase is in the ledger now
+        await env.sleep(timedelta(hours=24))
+        assert await sweep(4) == "answered:0 chased:0 open:1", "chased once, never again"
+    assert len(s.tracker.said) == 1
+
+
 async def test_resumable_hold_resume_continues_with_the_handle(env: WorkflowEnvironment):
     # ADR-0013 D1: hold with a handle → operator Resume threads the handle into the re-run
     # (continue), instead of clearing it (the old always-fresh semantics).

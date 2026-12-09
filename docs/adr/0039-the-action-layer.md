@@ -184,3 +184,19 @@ for.
 - **What this does not do:** it does not authenticate anybody (C-26), it does not move the
   tech-lead's brain (C-24), and four of the ten actions are still implemented in `api/app.py`. All
   three are visible in the catalog rather than in somebody's head.
+
+## Amended 2026-12-09 (lot 3, slice S5(c), PBI 76580)
+
+The tech-lead performs, through the action layer and the asker's own credential, what the asker
+names in words, and says what it did ("I did X: result"). It is `perform`, so a person cannot type
+past what their credential cannot press, and a refusal (`DENIED`) names the people who may.
+
+- At once, because the person typed the verb and the card: `resume`, `skip`, `requeue` (the card's
+  move to the queue), `reorder`, `recheck` (a fresh watch of a merged card's deploy; the new row).
+- Confirmed once, in one sentence, through the existing staged proposal (`run_staged`): `merge`,
+  `discard`, `stop`. What spends or cannot be undone is asked before.
+- Never: approving a production release. It is not in the floor grammar and a sentence cannot add it.
+- A sentence that is negated or names several different verbs ("Do not resume, skip, merge or
+  discard #56", issue #966) never maps to a verb. A deterministic guard in the floor matcher answers
+  with one fixed question and nothing is done. A question, a long message and an `adjust` sentence
+  are not doubts: they go on to the tech-lead.

@@ -232,6 +232,7 @@ SENTENCES = {
     "breakdown_said('unbroken')": "NOT_REFUSED",
     "breakdown_said('unstamped')": "NOT_REFUSED",
     "breakdown_said('file_failed')": "NOT_REFUSED",
+    "breakdown_said('not_accepted')": "NOT_REFUSED",
     "card_said('board_unreadable')": "NOT_REFUSED",
     "card_said('no_criteria')": "NOT_REFUSED",
     "card_said('no_criteria_from')": "NOT_REFUSED",

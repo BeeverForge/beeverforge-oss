@@ -1069,6 +1069,92 @@ def cards_opened_awaiting(*, cards: list[str], number: int, language: str | None
         backlog=column_said(backlog, "backlog"))
 
 
+#: THE FILES A FIRST YES KEPT WITH THE PRODUCT (S3, PBI 76560): where each one is now, said to the
+#: person who gave them, so nobody has to ask for the content to be copied into a card.
+_DOCUMENT_FILED = {
+    "pt-BR": "Guardei {name} com o produto, em `{path}`: os cartões que dependem dele usam o "
+             "trecho de que precisam.",
+    "en": "I kept {name} with the product, at `{path}`: the cards that depend on it carry the "
+          "part they need.",
+}
+_DOCUMENT_NOT_FILED = {
+    "pt-BR": "Não consegui guardar {name} com o produto ({why}) — os cartões não terão o trecho "
+             "dele.",
+    "en": "I could not keep {name} with the product ({why}) — the cards will not carry its text.",
+}
+
+
+def documents_filed(documents, *, language: str | None = None) -> str:
+    """One sentence per file the first yes filed, or could not: the path the person is told."""
+    lines = []
+    for doc in documents:
+        if getattr(doc, "path", ""):
+            lines.append(_pick(_DOCUMENT_FILED, language).format(name=doc.name, path=doc.path))
+        else:
+            lines.append(_pick(_DOCUMENT_NOT_FILED, language).format(
+                name=doc.name, why=str(getattr(doc, "why", "") or "").rstrip(".")))
+    return "\n".join(lines)
+
+
+#: THE QUESTION ASKED ONCE PER CARD WRITTEN WITH A CRITERION A PERSON VERIFIES (S3): no check of
+#: the project executes it, and the card does not start until the requester says it may.
+_MANUAL_VERIFY_QUESTION = {
+    "pt-BR": "Em {ref}, o critério {criteria} será verificado por uma pessoa, porque nenhuma "
+             "verificação do projeto o executa. Começar assim?",
+    "en": "On {ref}, criterion {criteria} will be verified by a person, because no check of the "
+          "project executes it. Start anyway?",
+}
+_MANUAL_VERIFY_ACCEPTED = {
+    "pt-BR": "Anotado em {ref}: uma pessoa verifica à mão, e o cartão pode começar.",
+    "en": "Noted on {ref}: a person verifies it by hand, and the card may start.",
+}
+
+
+def manual_verify_question(*, ref: str, criteria: list[str], language: str | None = None) -> str:
+    return _pick(_MANUAL_VERIFY_QUESTION, language).format(
+        ref=ref_label(ref), criteria="; ".join(f"“{c}”" for c in criteria))
+
+
+def manual_verify_accepted(*, ref: str, language: str | None = None) -> str:
+    return _pick(_MANUAL_VERIFY_ACCEPTED, language).format(ref=ref_label(ref))
+
+
+#: A DELIVERABLE THAT IS NOT A CARD FOR THE BUILDER (S3, PBI 76562): a business document or a
+#: decision, which the tech-lead handed to the product role to record with the requirements.
+_ROUTED_TO_THE_REQUIREMENTS = {
+    "pt-BR": "“{title}” é {kind}, não código: não abri cartão para a fábrica, e proponho "
+             "registrá-lo junto dos requisitos.",
+    "en": "“{title}” is {kind}, not code: I opened no card for the factory, and I propose "
+          "recording it with the requirements.",
+}
+_ROUTED_KIND = {
+    "pt-BR": {"document": "um documento", "decision": "uma decisão"},
+    "en": {"document": "a document", "decision": "a decision"},
+}
+_ROUTED_IN_A_BREAKDOWN = {
+    "pt-BR": "Não viraram cartão, porque são {kinds} e não código: {titles}. Peça para eu "
+             "registrá-los junto dos requisitos.",
+    "en": "These did not become cards, because they are {kinds} and not code: {titles}. Ask me to "
+          "record them with the requirements.",
+}
+
+
+def routed_to_the_requirements(*, title: str, kind: str, language: str | None = None) -> str:
+    kinds = _pick(_ROUTED_KIND, language)
+    return _pick(_ROUTED_TO_THE_REQUIREMENTS, language).format(
+        title=title, kind=kinds.get(kind, kinds["document"]))
+
+
+def breakdown_routed(titles: list[str], kinds: list[str], *,
+                     language: str | None = None) -> str:
+    """The breakdown's own sentence about its fronts that were not cards (a panel or an
+    acceptance's breakdown has no conversation to stage the proposal in)."""
+    words = _pick(_ROUTED_KIND, language)
+    said = sorted({words.get(k, words["document"]) for k in kinds})
+    return _pick(_ROUTED_IN_A_BREAKDOWN, language).format(
+        kinds=" / ".join(said), titles="; ".join(f"“{t}”" for t in titles))
+
+
 def acceptance_stamp(*, number: int, actor: str, day: str, where: str, requester: str = "",
                      language: str | None = None, agent_name: str = "") -> str:
     """The comment posted on the card: who accepted, when, from where — and for whom, when the
@@ -2903,6 +2989,9 @@ _BREAKDOWN_SAID = {
         "en": "requirement {number} no longer stands — I did not open any card for it"},
     "unstamped": {"pt-BR": "não consegui registrar o aceite no {ref}",
                   "en": "I could not record the agreement on {ref}"},
+    "not_accepted": {"pt-BR": "não consegui registrar sua autorização no {ref}; ele continua "
+                              "esperando por ela",
+                     "en": "I could not record your go-ahead on {ref}; it keeps waiting for it"},
 }
 
 

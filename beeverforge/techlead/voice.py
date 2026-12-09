@@ -303,6 +303,22 @@ FINDING: dict[str, dict[str, str]] = {
     "idle.action": {
         "en": "this should not happen — the queue should be being pulled",
         "pt-BR": "isso não deveria acontecer — a fila deveria estar sendo puxada"},
+    "held.detail": {
+        "en": "stopped, and {n} cards wait behind it",
+        "pt-BR": "parado, e {n} cartões esperam atrás dele"},
+    "held.action": {
+        "en": "the queue does not move until it is answered — reply `resume #{ticket}` to run it "
+              "again, or `skip #{ticket}` to free the queue",
+        "pt-BR": "a fila não anda até ele ser respondido — responda `resume #{ticket}` para "
+                 "rodar de novo, ou `skip #{ticket}` para liberar a fila"},
+    "willstop.detail": {
+        "en": "is in the queue{title} and will stop when it starts: {reason}",
+        "pt-BR": "está na fila{title} e vai parar quando começar: {reason}"},
+    "willstop.action": {
+        "en": "correct the card before it is picked up, or say `requeue #{ticket}` once it is "
+              "fixed",
+        "pt-BR": "corrija o cartão antes de ele ser pego, ou diga `requeue #{ticket}` quando "
+                 "estiver corrigido"},
     "recurring.detail": {
         "en": "{times} different tickets failed for {cause}",
         "pt-BR": "{times} tickets diferentes falharam por {cause}"},
@@ -663,6 +679,70 @@ NARRATION: dict[str, dict[str, str]] = {
               "it is answered.",
         "pt-BR": "{mention} — continuo esperando a resposta à pergunta acima; o cartão fica "
                  "com você até ela ser respondida."},
+    # ── the Tech Lead asks the product role first, and the person only what the record cannot
+    # settle (ADR-0048 as amended, flow v2 S4). The CONTRADICTION token is the protocol's, never
+    # translated: the code reads it back from the role's answer.
+    "ask.material-question": {
+        "en": "What does {what} say? The card depends on it, and whoever builds the card can only "
+              "open the code repository, not that material.",
+        "pt-BR": "O que diz {what}? O cartão depende disso, e quem constrói o cartão só consegue "
+                 "abrir o repositório do código, não esse material."},
+    "ask.po-instruction": {
+        "en": "Answer ONLY from the product's record (decisions taken, glossary, requirement "
+              "criteria, documents). Quote the exact passage between double quotes and say where "
+              "it is. If the record says two different things, start the answer with "
+              "{contradiction} and quote both. If the record does not say, say that and nothing "
+              "else.",
+        "pt-BR": "Responda SOMENTE a partir do registro do produto (decisões tomadas, glossário, "
+                 "critérios dos requisitos, documentos). Cite o trecho exato entre aspas duplas e "
+                 "diga onde ele está. Se o registro diz duas coisas diferentes, comece a resposta "
+                 "com {contradiction} e cite as duas. Se o registro não diz, diga isso e mais "
+                 "nada."},
+    "ask.where.decision": {
+        "en": "decision recorded on {ref}", "pt-BR": "decisão registrada em {ref}"},
+    "ask.where.glossary": {
+        "en": "glossary term {ref}", "pt-BR": "termo do glossário {ref}"},
+    "ask.where.criterion": {
+        "en": "criterion of {ref}", "pt-BR": "critério de {ref}"},
+    "ask.where.document": {
+        "en": "document {ref}", "pt-BR": "documento {ref}"},
+    "ask.card-heading.record": {
+        "en": "What the product's record says", "pt-BR": "O que o registro do produto diz"},
+    "ask.card-heading.person": {
+        "en": "What {who} answered", "pt-BR": "O que {who} respondeu"},
+    "ask.card-qa": {
+        "en": "Q: {question} — A: {answer}", "pt-BR": "P: {question} — R: {answer}"},
+    "ask.answered-by-record": {
+        "en": "Before starting, the product's record settled this:\n{facts}\n\nThe card now "
+              "carries it, and goes back to TO-DO.",
+        "pt-BR": "Antes de começar, o registro do produto resolveu isto:\n{facts}\n\nO cartão "
+                 "agora traz isso e volta para TO-DO."},
+    "ask.asked": {
+        "en": "{marker}\n{mention} — before this card can start I looked in the product's "
+              "record and it does not settle:\n{questions}\n\nAnswer here, on the card. I will "
+              "write your answer on the card and in the product's record, and put the card back "
+              "in the queue; nothing is being built until then.",
+        "pt-BR": "{marker}\n{mention} — antes de começar este cartão, procurei no registro do "
+                 "produto e ele não resolve:\n{questions}\n\nResponda aqui, no cartão. Escrevo "
+                 "a sua resposta no cartão e no registro do produto e devolvo o cartão à fila; "
+                 "nenhuma construção começa até lá."},
+    "ask.contradiction": {
+        "en": "The record says two different things about this: {quotes}. Which one holds?",
+        "pt-BR": "O registro diz duas coisas diferentes sobre isto: {quotes}. Qual vale?"},
+    "ask.unaddressed": {
+        "en": "Before starting, the product's record did not settle:\n{questions}\n\nThe card "
+              "names nobody this tracker can notify; whoever knows, answer here and I will "
+              "record it.",
+        "pt-BR": "Antes de começar, o registro do produto não resolveu:\n{questions}\n\nO "
+                 "cartão não nomeia ninguém que este tracker consiga notificar; quem souber, "
+                 "responda aqui no cartão que eu anoto."},
+    "ask.park-question": {
+        "en": "The work on this card stopped because: {note} What should be done?",
+        "pt-BR": "O trabalho neste cartão parou porque: {note} O que deve ser feito?"},
+    "ask.nothing-asked": {
+        "en": "asked the product's record first: {answered} settled, {asked} put to the requester",
+        "pt-BR": "perguntei antes ao registro do produto: {answered} resolvida(s), {asked} para o "
+                 "solicitante"},
     "preflight.too-large": {
         "en": "Pre-flight: too large for one ticket ({why})\nProposed split:\n{children}",
         "pt-BR": "Pré-voo: grande demais para um ticket só ({why})\nDivisão proposta:"

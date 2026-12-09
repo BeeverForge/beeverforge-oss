@@ -97,6 +97,14 @@ NAMED: dict[tuple[str, str, str], str] = {
      "beeverforge.runtime.temporal.view"):
         "takes a CONNECTED engine client; its one caller (`gather_jobs._run`) wraps it in a `try` "
         "and is itself only called under one",
+    # ADDED 2026-12-09 (lot 3, 76603): the lane's cut counts a project's running jobs from the
+    # workflow ids the engine lists. Its two callers are the engine's own — the poller's starter
+    # (`runtime/temporal/starter.py`) and the Scan button's body, an action row whose catch-all
+    # names the install — and the ids it parses come from a connected client.
+    ("beeverforge/runtime/lanes.py", "refs_running", "beeverforge.runtime.temporal.view"):
+        "reads the ids of the engine's running workflows, which only a connected client lists; "
+        "called by the poller's starter and by the Scan action row, whose catch-all names the "
+        "install, and by nothing a page serves",
     ("beeverforge/testing/local_flow.py", "run_flow",
      "beeverforge.runtime.temporal.activities"):
         "the offline harness for the WORKER's own pre-flight and split activities — it is the "

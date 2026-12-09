@@ -1179,7 +1179,9 @@ WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
           "accept_change": "accept_change",
           # #565 slice c: the two that wrote on a matched sentence alone — the breakdown's yes
           # starts it on the worker (#563 slice 18b), the refine's writes the criteria
-          "breakdown": "breaking.start_now", "refine": "refine"}
+          "breakdown": "breaking.start_now", "refine": "refine",
+          # flow v2 S3: the requester's yes on a card a person verifies, written into the card
+          "manual_verify": "accept_manual_verify"}
 
 
 def _entry(kind: str) -> dict:
@@ -1187,7 +1189,7 @@ def _entry(kind: str) -> dict:
 
     return {"kind": kind, "numbers": ["1"], "restated": "it breaks", "title": "a card",
             "number": 1, "requirement": 2, "decision": "we decided", "term": "t", "body": "b",
-            "text": "t", "answer": ProductAnswer(ok=True, draft=RequirementDraft(
+            "text": "t", "card": "REQ-1/1", "answer": ProductAnswer(ok=True, draft=RequirementDraft(
                 title="x", must_be_true=["y"]))}
 
 

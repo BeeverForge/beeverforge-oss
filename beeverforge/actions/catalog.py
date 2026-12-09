@@ -558,7 +558,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
     from beeverforge.factory import resolve_box_image
     from beeverforge.runtime.claims import shared_board
-    from beeverforge.runtime.temporal import TASK_QUEUE, jobs_per_project, max_concurrent_jobs
+    from beeverforge.runtime.temporal import TASK_QUEUE, max_concurrent_jobs
     from beeverforge.runtime.temporal.io import JobParams, default_sandbox
 
     proj, bad = _project(project)
@@ -608,25 +608,38 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     # button on an idle floor started a project's whole TO-DO at once. This project's jobs are
     # counted as the poller counts them — the longest registered name first, so a job of
     # `web-admin` is never `web`'s.
-    lane, mine = jobs_per_project(), 0
-    already: set[str | None] = set()  # with a lane: the refs of this project's running jobs
-    if lane > 0:
-        from beeverforge.registry import ProjectRegistry
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import lanes
 
-        names = [p.name for p in ProjectRegistry().list()]
-        theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=names)
-                                        for wf_id in ids) if name == proj.name]
-        mine, already = len(theirs), set(theirs)
-        slots = min(slots, max(0, lane - mine))
+    lane = lanes.lane_of(proj)
+    names = [p.name for p in ProjectRegistry().list()]
+    theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=names)
+                                    for wf_id in ids) if name == proj.name]
+    mine, already = len(theirs), set(theirs)  # the refs of this project's running jobs
+    slots = min(slots, max(0, lane - mine))
 
     if not todo:
         msg = "Nothing in TO-DO to run."
         if running:
             msg += f" (#{running[0]} is already running.)"
         return done(msg, started=[], skipped=[], todo=[], running=running)
+    # A CARD WAITS FOR THE CARDS IT `depends_on`, HERE AS FOR THE POLLER (lot 3 S2): the same
+    # hold (`activities._not_while_a_prerequisite_is_open`), asked with this button's own engine
+    # client. Without it a lane above one started a dependent card beside its prerequisite. THE BOX
+    # GATE AND `pickup_priority` ARE NOT HERE: the gate needs the per-repository proofs the poller
+    # reads and the priority reorders the queue, and neither is a cheap addition to this read.
+    from beeverforge.runtime.temporal import activities as pickup
+
+    tracker = pickup._tracker_for(proj)
+    cards: dict[str, object] = {}
+    open_refs = await pickup._open_refs(tracker, todo, read=cards)
+    ready = set(await pickup._not_while_a_prerequisite_is_open(
+        proj.name, open_refs, list(open_refs), cards, tracker=tracker, engine=client))
+    waiting_on_a_card = {ref for ref in open_refs if ref not in ready}
+
     if slots <= 0:
         held = (f"{proj.name} already runs {mine} of its lane of {lane}"
-                if lane > 0 and mine >= lane else f"Floor busy ({running_all} in flight)")
+                if mine >= lane else f"Floor busy ({running_all} in flight)")
         return done(
             f"{held} — TO-DO will be picked up one at a time as each finishes.",
             started=[], skipped=todo, todo=todo, running=running,
@@ -660,6 +673,9 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 # A job the count did NOT see is still refused by the engine and still claims.
                 skipped.append(issue)
                 continue
+            if issue in waiting_on_a_card:
+                skipped.append(issue)  # its prerequisite is open: it starts when that is delivered
+                continue
             if claimed >= slots:
                 skipped.append(issue)  # deferred — floor full, a later scan/tick picks it up
                 continue
@@ -692,7 +708,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             # floor had free. On an idle floor of three with a lane of one this said "(one at a
             # time)" of two cards the floor had room for.
             held = (f"{proj.name}'s lane of {lane} holds them"
-                    if lane > 0 and lane - mine <= floor_free else "one at a time")
+                    if lane - mine <= floor_free else "one at a time")
             msg += f" — {len(skipped)} left in TO-DO ({held})."
     else:
         msg = "All TO-DO items are already running."
@@ -702,7 +718,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
 # ── start — one job for one ticket ──────────────────────────────────────────────────────────────
 
 async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
-                 promote: bool = False, durable: bool = False) -> Outcome:
+                 promote: bool = False, durable: bool = False, force: object = None) -> Outcome:
     """Start one job for one ticket. `durable` picks the ENGINE, not just a flag:
 
         durable=False (default)   `trigger_job` — a detached subprocess (`beeverforge run …`), the
@@ -739,7 +755,8 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     sandbox = (sandbox or "").strip().lower() or default_sandbox()
 
     if durable:
-        return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote)
+        return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote,
+                                    force=_said_yes(force))
 
     # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached `beeverforge run`
     # claims nothing, so on a board another deployment works it could work a card that deployment
@@ -776,7 +793,53 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
                 project=found.name, issue=issue, sandbox=sandbox, durable=False)
 
 
-async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool) -> Outcome:
+async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor,
+                               force: bool) -> tuple[Outcome | None, str]:
+    """`(refusal, note)` for a start by name: the lane and the floor, asked as the poller and the
+    scan ask them (ADR-0007, amended 2026-12-09).
+
+    A START BY NAME WAITS ITS TURN: past the project's lane it is refused with the sentence naming
+    the card it waits behind, and the card starts from TO-DO when the lane frees. `force=yes`, an
+    admin's (`_a_product_admin`), starts it beyond the lane, says so in the answer (`note`) and
+    leaves `BEEVERFORGE_LANE_FORCED` in the log. THE FLOOR IS NOT LIFTED BY IT: the floor is the
+    deployment's one budget of agent slots, and a lane is the project's own business. A floor of 0
+    pauses pickup, and a start by name is not pickup, so it reads no floor. A job that already runs
+    is the engine's to refuse as a duplicate."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import lanes
+    from beeverforge.runtime.temporal import max_concurrent_jobs
+
+    names = [p.name for p in ProjectRegistry().list()]
+    ids = [wf.id async for wf in client.list_workflows(
+        'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"')]
+    mine = lanes.refs_running(ids, found.name, names)
+    if issue in mine:
+        return None, ""
+    language = getattr(found, "language", None)
+    slots = max_concurrent_jobs()
+    if slots >= 1 and len(ids) >= slots:
+        return refused(CONFLICT, lanes.said_the_floor_is_full(issue, len(ids), slots,
+                                                              language=language)), ""
+    lane = lanes.lane_of(found)
+    if len(mine) < lane:
+        return None, ""
+    if not force:
+        said = lanes.said_waits(found.name, lane, issue, [str(r) for r in mine if r],
+                                language=language)
+        return refused(CONFLICT, f"{said} {lanes.said_how_to_go_on(language=language)}",
+                       waiting_behind=[str(r) for r in mine if r], lane=lane), ""
+    may_force = _a_product_admin(found, by)
+    if not may_force:
+        return refused(DENIED, f"only a product admin of {found.name} (`product.admins`) may "
+                               "force a card beyond its lane."), ""
+    note = lanes.said_forced(found.name, lane, issue, str(by), language=language)
+    log.warning("%s %s #%s started beyond its lane of %d (%d running) — %s forced it",
+                lanes.LANE_FORCED, found.name, issue, lane, len(mine), by)
+    return None, note
+
+
+async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool,
+                         force: bool = False) -> Outcome:
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.factory import resolve_box_image
     from beeverforge.runtime.claims import shared_board
@@ -808,15 +871,19 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
                            shared_board=shared_board(found))  # #749
     except ValueError as exc:
         return refused(INVALID, str(exc))
+    bad, forced_note = await _the_lane_of_a_start(client, found, issue, by=by, force=force)
+    if bad is not None:
+        return bad
     try:
         wf_id = await tv.start_job(client, params)
     except Exception as exc:
         if "AlreadyStarted" in type(exc).__name__:
             return refused(CONFLICT, f"a job for #{issue} is already running.")
         raise
-    return done(f"#{issue}: durable job started ({wf_id}) — {by} asked.",
+    return done(f"#{issue}: durable job started ({wf_id}) — {by} asked."
+                + (f" {forced_note}" if forced_note else ""),
                 project=found.name, issue=issue, sandbox=sandbox, durable=True,
-                workflow_id=wf_id)
+                workflow_id=wf_id, forced=bool(forced_note))
 
 
 # ── a preview of the product, on demand (ADR-0050 D6; the design on #265, §5.5) ─────────────────
@@ -1549,6 +1616,68 @@ async def _review(*, project: str, issue: str, by: Actor) -> Outcome:
         f"on the card is replaced by what this pass finds. The gate re-opens when it is done.",
         project=project, issue=issue, answer="review", pr_url=(gate or {}).get("pr_url"),
         by=str(by))
+
+
+async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
+    """Read the deploy of a card whose change merged once more (PBI 76580).
+
+    A FRESH WATCH ON THE MERGE COMMIT, the one the job started when it merged: its green settles a
+    card the first watch left in Needs Action, its red says so again. It changes no code and no
+    card by itself, and it never gates the floor. For a pull request that is still open, the CI
+    check is re-read by `resume` on the park that waits for it -- this row refuses that case by
+    name rather than watching a deploy that has not happened."""
+    import asyncio
+    import uuid
+
+    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.util.causes import first_message
+
+    try:
+        proj, manifest, forge = await asyncio.to_thread(_forge_and_manifest, project)
+    except KeyError:
+        return refused(NOT_FOUND, f"there is no project called {project!r} on this deployment.")
+    except FileNotFoundError as exc:
+        return refused(UNAVAILABLE, f"{project}'s manifest could not be read here "
+                                    f"({first_message(exc, limit=120)}), so its deploy is unknown.")
+    watch = getattr(manifest, "post_merge_deploy", None)
+    if watch is None:
+        return refused(INVALID, f"{proj.name} declares no deploy to watch (`post_merge_deploy`), "
+                                f"so there is nothing to check again.")
+    try:
+        pr = await asyncio.to_thread(forge.pr_for_head, job_branch(issue))
+        merged = bool(pr) and await asyncio.to_thread(forge.pr_merged, pr=pr)
+    except Exception as exc:  # noqa: BLE001 — the forge not answering is said, not guessed
+        return refused(UNAVAILABLE, f"the forge did not answer about #{issue}'s pull request "
+                                    f"({first_message(exc, limit=120)}) — nothing was started.")
+    if not pr:
+        return refused(NOT_FOUND, f"no pull request was found for #{issue} on {proj.name}.")
+    if not merged:
+        return refused(CONFLICT, f"#{issue}'s pull request is not merged, so there is no deploy "
+                                 f"to check. If a check on it is what holds the job, `resume` "
+                                 f"reads it again.")
+    client, bad = await _connected()
+    if bad:
+        return bad
+    from beeverforge.runtime.temporal.io import DeployWatchInput
+    from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow
+
+    try:
+        await client.start_workflow(
+            DeployWatchWorkflow.run,
+            DeployWatchInput(project=proj.name, issue=str(issue), pr_url=str(pr),
+                             workflow=watch.workflow, env=watch.env,
+                             timeout_minutes=watch.timeout_minutes,
+                             url=getattr(watch, "url", "") or "",
+                             delivers=not getattr(manifest, "environments", None)),
+            id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{uuid.uuid4().hex[:8]}",
+            task_queue=TASK_QUEUE)
+    except Exception as exc:  # noqa: BLE001
+        return refused(FAILED, f"the deploy watch could not be started "
+                               f"({first_message(exc, limit=140)}) — nothing was checked.")
+    return done(f"#{issue}: reading the {watch.env} deploy ({watch.workflow}) on its merge commit "
+                f"again for {by} — what it finds is said on the card's channel.",
+                project=proj.name, issue=str(issue), pr_url=str(pr), by=str(by))
 
 
 async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
@@ -3969,29 +4098,20 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
     data = files.data_of(key, found) if found else None
     if found is None or data is None:
         return refused(NOT_FOUND, "that file is not one sent in this conversation.")
-    already = next((f["filed"] for f in files.listed_in(key, conversation)
-                    if f["id"] == found.id and f["filed"]), "")
-    if already:
-        return done(f"{found.name} is already the product's, at {already}.", path=already,
-                    filed=True)
-    written = await asyncio.to_thread(module.file_document, name=found.name, data=data,
-                                      brought_by=by.id, conversation=conversation)
-    if not written.ok or not written.ref:
-        return refused(UNAVAILABLE, written.detail or "the document could not be filed just now.")
-    files.mark_filed(key, found.id, written.ref)
-    # READ AT ONCE, from a checkout that holds the commit just made: the role finds it in the next
-    # turn of any conversation, and the conversation it was brought from is told it was read
-    from beeverforge.product.documents.ingest import ingest
+    from beeverforge.product import from_chat
 
-    ctx = await asyncio.to_thread(module.context, refresh=True)
-    read = ""
-    if ctx.docs_path:
-        report = await asyncio.to_thread(
-            ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit, paths=[written.ref],
-            terms=[fact.term for fact in ctx.domain.live()], conversation=conversation,
-            budget_seconds=PRODUCT_INGEST_SECONDS)
-        read = "" if written.ref in report.ingested else " It will be read on the next pass."
-    return done(f"{found.name} is the product's now, at {written.ref}.{read}", path=written.ref,
+    # THE ONE FUNCTION a requirement's first yes files its cited attachments with too (S3)
+    filing = await asyncio.to_thread(from_chat.file_attachment, module, proj, key=key,
+                                     conversation=conversation, found=found, data=data,
+                                     by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
+                                     filer=module.file_document)
+    if filing.already:
+        return done(f"{found.name} is already the product's, at {filing.path}.", path=filing.path,
+                    filed=True)
+    if not filing.ok:
+        return refused(UNAVAILABLE, filing.why or "the document could not be filed just now.")
+    read = "" if filing.read else " It will be read on the next pass."
+    return done(f"{found.name} is the product's now, at {filing.path}.{read}", path=filing.path,
                 filed=True)
 
 
@@ -4422,7 +4542,53 @@ async def _waiting_on_a_human(project: str) -> list[dict] | None:
         return None
 
 
-async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor) -> Outcome | None:
+#: What a typed instruction costs when it cannot be undone, in the clause the one-sentence
+#: confirmation carries (PBI 76580). These three are confirmed once; production is never typed.
+_CONFIRMED_ONCE = {
+    "merge": "lands the pull request on the main branch",
+    "discard": "closes the pull request without merging",
+    "stop": "ends the running job, which cannot resume",
+}
+
+
+def _language_of(project: str) -> str:
+    """The project's language for a fixed sentence, `en` when it cannot be read."""
+    try:
+        found, bad = _project(project)
+        return str(getattr(found, "language", "") or "en") if not bad else "en"
+    except Exception as exc:  # noqa: BLE001 — a sentence in the default language beats none
+        log.info("could not read %s's language for a fixed sentence (%s)", project, str(exc)[:80])
+        return "en"
+
+
+def _who_may(project: str) -> str:
+    """The people a refusal names: the project's admins as the platform knows them."""
+    try:
+        found, bad = _project(project)
+        names = [str(a) for a in (getattr(getattr(found, "product", None), "admins", None) or [])
+                 if str(a).strip()] if not bad else []
+    except Exception as exc:  # noqa: BLE001
+        log.info("could not read %s's admins for a refusal (%s)", project, str(exc)[:80])
+        names = []
+    return (f"Who may: {', '.join(names)}." if names
+            else "Who may: an admin of this project (the panel lists them).")
+
+
+def _said_done(intent: str, subject: str, outcome: Outcome, project: str, extra: dict) -> Outcome:
+    """What an instruction performed in the chat answers: what was done and its result, or that it
+    was not and why -- naming who may when the door said DENIED (PBI 76580)."""
+    if outcome.ok:
+        said = f"I did {intent} {subject}: {outcome.message}"
+    else:
+        said = f"I did not {intent} {subject}: {outcome.message}"
+        if outcome.code == DENIED:
+            said += f" {_who_may(project)}"
+    return Outcome(ok=outcome.ok, message=said, code=outcome.code,
+                   data={**dict(outcome.data), "read_as": intent, **extra})
+
+
+async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
+                                  confirm_first: bool = True) -> Outcome | None:
     """The floor row a typed sentence asks for, performed — or None (#120).
 
     THE SIBLING OF THE PRODUCT SIDE'S INTENT ROUTING — `_say_as_an_intent`, which #266 slice 2
@@ -4441,12 +4607,52 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor) -> Outc
     WHICH JOB, ASKED RATHER THAN ASSUMED. One waiting → that one. None → hand the sentence to the
     tech-lead, who can say why nothing is waiting. More than one → say so and list them, because
     merging the wrong pull request is not a mistake a rephrase can undo."""
-    from beeverforge.actions.floor_intents import FLOOR_ROWS, match_floor_intent
+    from beeverforge.actions.floor_intents import (
+        FIXED_QUESTION,
+        FLOOR_ROWS,
+        doubt_of,
+        match_floor_intent,
+        names_production,
+    )
 
+    # THE TECH LEAD'S OWN DOOR (PBI 76580, `confirm_first`): the chat answers what it did, asks once
+    # before what cannot be undone, never guesses a negated or ambiguous sentence, and never
+    # approves production. THE DEFAULT IS THE SAFE PATH for every caller and transport: a caller
+    # that forgot the flag still asks before a merge, a discard or a stop. No caller has already
+    # obtained the confirmation (`run_staged` performs through `perform`, not through this
+    # function), so none passes `False`.
+    if confirm_first:
+        if doubt_of(said):
+            language = _language_of(project)
+            return refused(INVALID, FIXED_QUESTION["pt-BR" if language.lower().startswith("pt")
+                                                   else "en"],
+                           read_as="doubt", performed=None)
+        if names_production(said):
+            return refused(DENIED, "I did not approve anything: a production release is approved "
+                                   "by a person, on the panel, and never by me for somebody "
+                                   "else.", read_as="production", performed=None)
     matched = match_floor_intent(said)
     if not matched:
         return None
     intent, captures = matched
+    from beeverforge import actions as _acts
+
+    if confirm_first and intent in ("requeue", "recheck", "reorder"):
+        # AT ONCE: the person typed the verb and the card, and their words are the confirmation.
+        if intent == "reorder":
+            numbers = list(captures.get("numbers") or [])
+            outcome = await _acts.perform("product_reorder", by=by, project=project,
+                                          numbers=numbers, yes=True)
+            return _said_done("reorder", " ".join(f"#{n}" for n in numbers), outcome, project,
+                              {"performed": "product_reorder"})
+        ref = str(captures.get("ref") or "").lstrip("#")
+        row, extra = (("card_move", {"column": "todo"}) if intent == "requeue"
+                      else ("recheck", {}))
+        outcome = await _acts.perform(row, by=by, project=project, issue=ref, **extra)
+        return _said_done(intent, f"#{ref}", outcome, project,
+                          {"performed": row, "issue": ref})
+    if intent in ("requeue", "recheck", "reorder"):
+        return None  # only reachable with the confirmation switched off, which nothing does
     # A JOB THAT IS NOT AT A GATE IS NOT IN THE MERGE-WAIT LIST (#127). `stop` exists precisely for
     # the job no gate can reach, so resolving it through "what is waiting on a human" would refuse
     # every sentence it was written for. Its matcher REQUIRES a ref for the same reason the row is
@@ -4461,7 +4667,12 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor) -> Outc
             return None
         from beeverforge import actions
 
+        if confirm_first and intent == "stop":
+            return _confirm_once(project, intent, ref)
         outcome = await actions.perform(FLOOR_ROWS[intent], by=by, project=project, issue=ref)
+        if confirm_first:
+            return _said_done(intent, f"#{ref}", outcome, project,
+                              {"performed": FLOOR_ROWS[intent], "issue": ref})
         return Outcome(ok=outcome.ok, message=outcome.message, code=outcome.code,
                        data={**dict(outcome.data), "read_as": intent,
                              "performed": FLOOR_ROWS[intent], "issue": ref})
@@ -4512,14 +4723,28 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor) -> Outc
              project, intent, row, issue, by)
     from beeverforge import actions
 
+    if confirm_first and intent in _CONFIRMED_ONCE:
+        return _confirm_once(project, intent, str(issue))
     extra = {"instruction": captures["instruction"]} if intent == "adjust" else {}
     outcome = await actions.perform(row, by=by, project=project, issue=issue, **extra)
+    if confirm_first:
+        return _said_done(intent, f"#{issue}", outcome, project, {"performed": row,
+                                                                  "issue": issue})
     # THE ROUTE TRAVELS WITH THE ANSWER, exactly as the product side does: a surface can then say
     # "I read that as a merge" instead of leaving somebody wondering why a question about the
     # board produced a merged pull request.
     return Outcome(ok=outcome.ok, message=outcome.message, code=outcome.code,
                    data={**dict(outcome.data), "read_as": intent, "performed": row,
                          "issue": issue})
+
+
+def _confirm_once(project: str, intent: str, ref: str) -> Outcome:
+    """Stage the act and ask for the one yes, in one sentence (PBI 76580). The proposal rides the
+    thread exactly as the Tech Lead's own suggestions do, so a typed "yes" or the button reaches
+    `run_staged` -- the same door, the same credential check, the same record."""
+    _remember(project, f"{intent.title()} #{ref}", factory=True, suggestion=(intent, ref))
+    return done(f"{intent.title()} #{ref}: it {_CONFIRMED_ONCE[intent]}. Say yes and I do it.",
+                project=project, issue=ref, read_as=intent, performed=None, staged=True)
 
 
 async def _product_propose(*, project: str, by: Actor, answer: object = None,
@@ -10990,6 +11215,18 @@ CATALOG: dict[str, ActionSpec] = {
                         "on a verdict that is already current",
         ),
         ActionSpec(
+            name="recheck",
+            summary="read the watched deploy of a merged card again, on its merge commit",
+            run=_recheck,
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "issue"),
+            choose_when="when a card's change merged and its deploy was not seen green — the watch "
+                        "timed out, the trigger never fired, or the project's start check gave up "
+                        "while the build was fine. It changes nothing by itself: a green read "
+                        "settles the card the first watch left in Needs Action, a red one says "
+                        "so again",
+        ),
+        ActionSpec(
             name="discard",
             summary="close the PR without merging and free the floor — the branch is untouched",
             run=_discard,
@@ -11040,9 +11277,9 @@ CATALOG: dict[str, ActionSpec] = {
             name="start",
             summary="start one job for one ticket",
             run=_start,
-            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, DENIED, UNAVAILABLE),
             required=("project", "issue"),
-            optional=("sandbox", "promote", "durable"),
+            optional=("sandbox", "promote", "durable", "force"),
         ),
         ActionSpec(
             name="approve_prod",
@@ -11064,10 +11301,11 @@ CATALOG: dict[str, ActionSpec] = {
             name="ask",
             summary="ask the tech-lead a question about a project and get its read-only answer",
             run=_ask,
-            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             # what a typed instruction or a staged proposal can perform: the operator grammar and
             # the floor's matcher, whose refusals come back as this row's own
-            relays=("resume", "skip", "review", "merge", "adjust", "discard", "stop"),
+            relays=("resume", "skip", "review", "merge", "adjust", "discard", "stop",
+                    "card_move", "product_reorder", "recheck"),
             required=("project", "question"),
             needs_admin=False,
         ),

@@ -13,7 +13,7 @@ Reading is open to the channel, as it is for the tech-lead (ADR-0016): asking wh
 already promises is not a privileged operation. Writing is not. An empty allowlist means nobody can
 act — the safe default, so enabling the module never silently hands out authoring rights.
 
-WHAT WRITES WITHOUT ASKING `may_act` ALONE, AND ON WHOSE AUTHORITY. Nine methods here change a
+WHAT WRITES WITHOUT ASKING `may_act` ALONE, AND ON WHOSE AUTHORITY. Ten methods here change a
 client's board or their documentation without the gate alone deciding. They are LISTED, rather than
 left to be found by reading all of them, because a deliberate exception nobody wrote down is
 indistinguishable from a forgotten one — the reason the tracker contract declares `link_child` and
@@ -65,6 +65,14 @@ indistinguishable from a forgotten one — the reason the tracker contract decla
                                           shown writes it as `proposed`: text that promises nothing.
                                           Only the executor sets it, after `not_theirs` said the
                                           proposal is theirs; `accept` keeps asking `may_act`.
+
+    accept_manual_verify                  THE REQUESTER'S OWN ANSWER (flow v2 S3). A card with
+                                          a criterion no check executes is put to the person who
+                                          asked for the work, once; their yes is written into the
+                                          card (`manual_verify_accepted_by`). The conversation
+                                          checked it was theirs (`confirm._their_own_question`) —
+                                          a requester is on no product allowlist — and the write
+                                          only records it: the card may start, nothing is spent.
 
 Adding another is not forbidden. Leaving it off this list is.
 
@@ -810,6 +818,20 @@ def _one_source(repo: str, mounted: dict, missing: dict, *, project, own: str):
                     "conventions and gates could not be read, so the breakdown sizes without them",
                     getattr(project, "name", "?"), repo, exc_info=True)
         return sizing.unread(repo, _SIZING_READER_BROKE)
+
+
+def _gates_known(rules) -> list[str] | None:
+    """The project's blocking checks as `name: command`, from the rules the breakdown read for its
+    prompt — or None when they were not read, which says nothing to the floor (readiness check (c)
+    must never judge on what is not known: a false positive starves the queue)."""
+    if not rules:
+        return None
+    named: list[str] = []
+    for source in rules:
+        if source.gates_unread or source.no_manifest:
+            return None
+        named += [f"{g.name}: {g.command}" for g in source.gates]
+    return named
 
 
 def _the_view_s_gap(module) -> list[str]:
@@ -1784,7 +1806,7 @@ class ProductModule:
 
     def __init__(self, project, *, token: str | None = None, context: ProductContext | None = None,
                  agent=None, tracker=None, board=None, via: str = "api",
-                 card_judge=None) -> None:
+                 card_judge=None, techlead_agent=None) -> None:
         self.project = project
         #: WHERE the actor of every write below is speaking from. Provenance, never permission —
         #: `authz.may` compares the id against the allowlist and never reads this. It exists
@@ -1797,6 +1819,11 @@ class ProductModule:
         self._token = token
         self._context = context
         self._agent = agent
+        #: THE TECH-LEAD'S HARNESS when a module is handed one (flow v2 S3): what writes a
+        #: requirement's cards under `cards.author: techlead`. Handed nothing, a module handed an
+        #: `agent` uses that one for the cards too (its double answers every prompt alike), and one
+        #: handed neither builds the tech-lead's own (`build_asker(role="techlead")`).
+        self._techlead_agent = techlead_agent
         #: adapters supplied at CONSTRUCTION, for the same reason `context` and `agent` can be:
         #: the operations that write must be drivable without a forge behind them. These are the
         #: module's own — `_tracker`/`_board` watch them — unlike one handed in at a call site.
@@ -2018,8 +2045,26 @@ class ProductModule:
                                       language=getattr(self.project, "language", None)),
                           act="read the requirements", cause=reason)
 
-    def _role(self, *, pending: str = "", intake: str = "") -> ProductRole:
-        agent = self._agent
+    def _techlead_harness(self):
+        """The model that writes a requirement's cards when the tech-lead is their author: the one
+        handed to this module, else — for a module handed only an `agent` — that agent, else the
+        project's tech-lead harness on the judging axis (read-only `ask()`)."""
+        if self._techlead_agent is not None:
+            return self._techlead_agent
+        if self._agent is not None:
+            return self._agent
+        from beeverforge.adapters.agent import build_asker
+
+        return build_asker(self.project, role="techlead")
+
+    def _role(self, *, pending: str = "", intake: str = "", author: str = "") -> ProductRole:
+        """The product role over the harness the conversation asks — or, for `author="techlead"`,
+        the same role over the tech-lead's harness reading its own instructions
+        (`techlead_cards.md`), which is how a requirement's cards are drafted."""
+        from beeverforge.product import cards
+
+        writing = author == cards.AUTHOR_TECHLEAD
+        agent = self._techlead_harness() if writing else self._agent
         if agent is None:
             from beeverforge.adapters.agent import build_product
 
@@ -2064,6 +2109,7 @@ class ProductModule:
                            # every source of the product, the missing ones with why, and each
                            # one's checked module map; the documents the onboarding wrote (#268)
                            mounts=self.mounts(),
+                           prompt_role="techlead_cards" if writing else "product",
                            onboarding=self.onboarding(),
                            # the map checked against the code this turn mounted, what is stale and
                            # blind, and the capabilities (#268 slice 3)
@@ -3685,7 +3731,8 @@ class ProductModule:
                               act="record an answer given on the card", cause=exc)
 
     def file_issues(self, requirement, *, actor: str, tracker=None, board=_UNSET,
-                    conversation: str = "", requester: str = "") -> list[WriteResult]:
+                    conversation: str = "", requester: str = "",
+                    documents=None) -> list[WriteResult]:
         """Break a requirement into issues and file them into Backlog, each citing its source.
 
         One result per issue, in order, so a partial failure is visible per item rather than
@@ -3693,7 +3740,14 @@ class ProductModule:
 
         `conversation` and `requester` are where, and by whom, the requirement was asked for — read
         off what they staged (`confirm._whose`) — so its delivery is announced there (#267 slice
-        3). A filing that knows neither — a panel button, a CLI verb — is announced to the room."""
+        3). A filing that knows neither — a panel button, a CLI verb — is announced to the room.
+
+        WHO WRITES THE CARDS IS `cards.author` (flow v2 S3, ADR-0054 as amended): the tech-lead's
+        harness with its own instructions by default, the product role under `author: product`.
+        The floor and the judge are the same either way, and the judge is on the reviewer's axis,
+        so it is never the author. `documents` are what a person gave in the conversation and the
+        requirement depends on (`from_chat.FiledDocument`), handed to the breakdown so a card
+        carries the part it needs."""
         ctx = self.context()
         if not ctx.available:
             return [self._cannot_see_the_product()]
@@ -3749,11 +3803,18 @@ class ProductModule:
             known_open = known_open | {t.number for t in carrying or []}
 
         sandbox, ws = self._workspace()
-        issues_for = self._role().issues_for
+        from beeverforge.product.cards import AUTHOR_TECHLEAD, author_of
+
+        author = author_of(getattr(self, "project", None))
+
+        issues_for = (self._role(author=author) if author == AUTHOR_TECHLEAD
+                      else self._role()).issues_for
         sources = self._sources()
+        inputs = _breakdown_inputs(self, issues_for, carrying, sources)
+        if documents and _takes(issues_for, "documents"):
+            inputs["documents"] = documents
         drafts = issues_for(
-            sandbox=sandbox, workspace=ws, requirement=requirement, sources=sources,
-            **_breakdown_inputs(self, issues_for, carrying, sources))
+            sandbox=sandbox, workspace=ws, requirement=requirement, sources=sources, **inputs)
         if not drafts.ok:
             # the ROLE's own words about its harness, and they used to be the client's sentence
             return [_could_not(breakdown_said("unbroken", language=lang),
@@ -3766,7 +3827,15 @@ class ProductModule:
         held = self._born_in_the_queue(tracker, board, act="break a requirement into work")
         if held is not None:
             return [held]
-        vet = self._vetter(requirement, tracker)
+        # THE FLOOR KNOWS WHAT THE PROJECT CAN PROVE AND WHAT IS ON THE BOARD (S1 check (c), wired
+        # in S3): the gates the sources declared, read once for the prompt above, and the board
+        # this breakdown already read. Handed only to a vetter that takes them.
+        wanted = {"gates": _gates_known(inputs.get("rules")),
+                  "board": None if shown is None else {str(t.number): str(t.state or "")
+                                                       for t in shown},
+                  "author": author}
+        vet = self._vetter(requirement, tracker,
+                           **{k: v for k, v in wanted.items() if _takes(self._vetter, k)})
         from beeverforge.product.cards import BREAKDOWN_BUDGET_SECONDS
 
         started = time.monotonic()
@@ -4309,6 +4378,39 @@ class ProductModule:
                                           language=getattr(self.project, "language", None)),
                               act="file a document", cause=exc)
 
+    def file_cited_documents(self, text: str, *, conversation: str, brought_by: str) -> list:
+        """The attachments of `conversation` that `text` names, filed into the product's documents
+        and read (`from_chat.file_cited`) — the first yes of a requirement that cites them, which
+        is the requester's and authorises it: no admin is asked (S3, owner's decision of
+        2026-12-09). Internal by default (`documents/record.py`). One `FiledDocument` each; a file
+        that could not be filed carries why. Nothing named, nothing filed."""
+        from beeverforge.product import from_chat
+
+        return from_chat.file_cited(self, self.project, text, conversation=conversation,
+                                    by=brought_by)
+
+    def accept_manual_verify(self, ref: str, *, by: str) -> WriteResult:
+        """A person accepted that a card's criteria are verified by hand: written into the card's
+        front matter by the tracker's own edit (`readiness.accept_manual_verify`), ONCE PER CARD —
+        a card already accepted is left as it is. The card does not start without it.
+
+        WHOSE YES IS A CONFIRMATION'S: the requester's, on the question the conversation asked them
+        for this card (`confirm._confirm_manual_verify`); this writes what they said."""
+        from beeverforge.product import readiness
+        from beeverforge.product.voice import breakdown_said
+
+        lang = getattr(self.project, "language", None)
+        try:
+            tracker = self._tracker()
+            body = str(tracker.get_ticket(ref).raw or "")
+            accepted = readiness.accept_manual_verify(body, by)
+            if accepted != body:
+                tracker.update_body(ref, accepted)
+        except Exception as exc:  # noqa: BLE001 — the card keeps waiting for its acceptance
+            return _could_not(breakdown_said("not_accepted", ref=ref, language=lang),
+                              act=f"accept manual verification on {ref}", cause=exc, ref=str(ref))
+        return WriteResult(ok=True, ref=str(ref), existed=accepted == body)
+
     # ---- an import (#993) ---------------------------------------------------------------------
 
     def _may_import(self, brought) -> WriteResult | None:
@@ -4722,14 +4824,20 @@ class ProductModule:
                      "the citation is only in this line", claimed, requirement.number, exc)
         return claimed
 
-    def _vetter(self, requirement, tracker):
+    def _vetter(self, requirement, tracker, *, gates=None, board=None, author: str = ""):
         """The check every card of this requirement passes before it is filed (#392): the floor
         and the judge of `cards.vet_issue`, over the body `_issue_body` renders, with one redraft
-        on the product role's engine in a room with nothing to open."""
+        on the AUTHOR's engine in a room with nothing to open — the tech-lead's for the cards it
+        writes (`author="techlead"`), the product role's otherwise.
+
+        `gates` and `board` are what readiness check (c) and the undeclared-reference check need
+        at writing time (S1, wired in S3): the project's blocking checks as `name: command`, and
+        the cards the board holds by their tracker state. None — not read — says nothing on them.
+        THE JUDGE IS NOT THE AUTHOR'S: `_card_judge` builds it on the reviewer's axis."""
         from beeverforge.product import cards
 
         ctx = self.context()
-        harness = self._agent
+        harness = self._techlead_harness() if author == cards.AUTHOR_TECHLEAD else self._agent
         if harness is None:
             from beeverforge.adapters.agent import build_product
 
@@ -4747,7 +4855,7 @@ class ProductModule:
                 body_of=lambda f: self._issue_body(draft.model_copy(update=f), requirement,
                                                    tracker),
                 project_name=getattr(self.project, "name", "") or "",
-                language=getattr(self.project, "language", None))
+                language=getattr(self.project, "language", None), gates=gates, board=board)
             return (None if kept is None else draft.model_copy(update=kept)), why
 
         return vet
@@ -4794,6 +4902,20 @@ class ProductModule:
             return WriteResult(ok=True, ref=f"#{reused}", existed=True,
                                detail=breakdown_said("already_carried", ref=reused,
                                                      language=lang))
+        # A DELIVERABLE THAT BELONGS WITH THE REQUIREMENTS IS NOT A CARD FOR THE BUILDER (S3, PBI
+        # 76562): no ticket is created. The product role is handed the text to record through
+        # `propose`, confirmed by the person (`confirm._confirm_draft`). Nothing is checked or
+        # judged here: no card is written, and the document has its own confirmation.
+        from beeverforge.product import readiness
+
+        kind = readiness.deliverable_of(draft)
+        if kind in readiness.NOT_FOR_THE_BUILDER:
+            log.info("BEEVERFORGE_PRODUCT_FRONT_ROUTED_TO_PRODUCT project=%s req=%s kind=%s — the "
+                     "deliverable is not for the builder; no card was created",
+                     getattr(self.project, "name", "?"), getattr(requirement, "number", "?"), kind)
+            return WriteResult(ok=True, routed={
+                "kind": kind, "title": draft.title.strip(), "objective": draft.objective.strip(),
+                "criteria": [str(c) for c in draft.acceptance_criteria]})
         # EVERY CARD OF A REQUIREMENT IS CHECKED BEFORE THE BOARD SEES IT (#392) — the floor and
         # the judge a requested card and a defect already pass; one the judge still blocks after a
         # redraft is not filed, and the breakdown says which front and why
@@ -4843,6 +4965,11 @@ class ProductModule:
         if not written.ok or written.existed:
             return written
         ref = written.ref
+        # THE CRITERIA A PERSON VERIFIES, said on the result so the conversation can ask the
+        # requester once (S3, readiness's `manual-verify`): never a card started without it
+        from beeverforge.product.readiness import manual_criteria
+
+        verified_by_a_person = manual_criteria(draft.acceptance_criteria, draft.proves_with)
 
         if board is not None:
             # A PLACEMENT THAT RAISED AND ONE THAT ANSWERED `False` ARE ONE STATE — a card with no
@@ -4862,7 +4989,8 @@ class ProductModule:
                 log.warning("BEEVERFORGE_PRODUCT_CARD_NOT_PLACED ref=%r reason=no-ref — the "
                             "tracker answered no ref for the card it filed", ref)
                 return WriteResult(ok=True, ref=str(ref),
-                                   detail=breakdown_said("unplaced_no_ref", language=lang))
+                                   detail=breakdown_said("unplaced_no_ref", language=lang),
+                                   manual_verify=verified_by_a_person)
         placed, column = self._filed_through_the_door(str(ref), by=filing.by, tracker=tracker,
                                                       board=board)
         if board is not None and not placed:
@@ -4870,8 +4998,10 @@ class ProductModule:
                         "but has no column, so the queue cannot see it until a person places it",
                         ref, column)
             return WriteResult(ok=True, ref=str(ref),
-                               detail=breakdown_said("unplaced", language=lang))
-        return WriteResult(ok=True, ref=str(ref), detail=elsewhere)
+                               detail=breakdown_said("unplaced", language=lang),
+                               manual_verify=verified_by_a_person)
+        return WriteResult(ok=True, ref=str(ref), detail=elsewhere,
+                           manual_verify=verified_by_a_person)
 
     def _born_in_the_queue(self, tracker, board, *, act: str) -> WriteResult | None:
         """The refusal to file, when a card filed now would be BORN in the pickup column — `None`
@@ -5197,7 +5327,7 @@ class ProductModule:
                       language=getattr(self.project, "language", None), columns=words), ""
 
     def open_cards_for(self, number: int, *, actor: str, tracker=None, board=_UNSET,
-                       conversation: str = "", requester: str = ""):
+                       conversation: str = "", requester: str = "", documents=None):
         """The official card(s) for a requirement the conversation has just written — BEFORE the
         promise (ADR-0047 §2). Gated: this writes.
 
@@ -5206,7 +5336,8 @@ class ProductModule:
         decide on — it lands in Backlog, inert, saying on its face whose acceptance it awaits, and
         the second yes is given on it. A requirement that is off the table gets nothing.
 
-        `conversation` and `requester` are handed to the filing (`file_issues`)."""
+        `conversation` and `requester` are handed to the filing (`file_issues`), and so are the
+        `documents` the first yes filed (what a person gave and the requirement depends on)."""
         from beeverforge.product.voice import breakdown_said, requirement_not_found
 
         lang = getattr(self.project, "language", None)
@@ -5223,7 +5354,8 @@ class ProductModule:
                                                                 language=lang),
                                 refusal=NOT_WAITING)]
         return self.file_issues(requirement, actor=actor, tracker=tracker, board=board,
-                                conversation=conversation, requester=requester)
+                                conversation=conversation, requester=requester,
+                                **({"documents": documents} if documents else {}))
 
     def stamp_acceptance(self, number: int, cards: list[str], *, actor: str, requester: str = "",
                          where: str = "", tracker=None, today: str | None = None):

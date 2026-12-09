@@ -131,6 +131,18 @@ def test_merge_it_does_not_read_it_as_a_ticket():
 
 # ── 2. the routing: the same row, through the same gate ─────────────────────────────────────────
 
+@pytest.fixture(autouse=True)
+def staged(monkeypatch):
+    """What a merge, discard or stop stages for its one confirmation (the default since PBI 76580):
+    recorded here instead of written to the message store."""
+    from beeverforge.actions import catalog
+
+    rows: list[tuple] = []
+    monkeypatch.setattr(catalog, "_remember", lambda project, text, **kw: rows.append(
+        (text, kw.get("suggestion"))))
+    return rows
+
+
 @pytest.fixture
 def floor(monkeypatch):
     """One job waiting at the merge gate, and a `perform` that records instead of acting."""
@@ -154,7 +166,7 @@ def floor(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_typed_merge_performs_the_row_the_button_performs(floor):
+async def test_a_typed_merge_stages_the_row_the_button_performs(floor, staged):
     from beeverforge.actions import catalog
     from beeverforge.actions.base import Actor
 
@@ -162,8 +174,9 @@ async def test_a_typed_merge_performs_the_row_the_button_performs(floor):
     out = await catalog._floor_say_as_an_intent("pode fazer o merge", project="podbeam", by=by)
 
     assert out is not None and out.ok
-    assert floor == [{"row": "merge", "by": by, "project": "podbeam", "issue": "87"}], (
-        "the sentence did not reach the same row the panel's Merge button posts to")
+    assert floor == [], "a merge ran on a sentence, with nobody's confirmation"
+    assert staged == [("Merge #87", ("merge", "87"))], (
+        "the sentence did not stage the row the panel's Merge button posts to")
     assert out.data.get("read_as") == "merge", "the answer does not say how it was read"
 
 
@@ -221,7 +234,7 @@ async def test_the_refusals_dictated_reply_actually_works(floor, monkeypatch):
     dictated = re.search(r'"([^"]+)"', refusal.message).group(1)   # what it told them to type
 
     out = await catalog._floor_say_as_an_intent(dictated, project="podbeam", by=by)
-    assert out is not None and out.ok, (
+    assert out is not None and out.ok and out.data.get("staged"), (
         f"the refusal dictated {dictated!r} and typing it back produced {out and out.message!r} — "
         f"an instruction loop with no exit")
     assert out.data["issue"] == "87"
@@ -258,7 +271,8 @@ async def test_a_NAMED_ref_is_binding_never_a_suggestion(monkeypatch):
         "the refusal neither echoes what was asked nor names what is actually waiting")
 
     ok = await catalog._floor_say_as_an_intent("merge #87", project="podbeam", by=by)
-    assert ok is not None and ok.ok and performed == ["87"]
+    assert ok is not None and ok.ok and performed == [] and ok.data["issue"] == "87", (
+        "a merge is staged for its confirmation, never performed on the sentence")
 
 
 @pytest.mark.asyncio

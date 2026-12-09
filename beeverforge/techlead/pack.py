@@ -52,7 +52,9 @@ def write_pack(root: Path, *, floor: str, board: str, thread: str,
                comments: dict[str, str], verdicts: dict[str, str],
                diffs: dict[str, str] | None = None,
                gaps: list[str] | None = None,
-               bundle: Path | None = None) -> Path | None:
+               bundle: Path | None = None,
+               extras: dict[str, str] | None = None,
+               record: Path | None = None) -> Path | None:
     """Write the pack and return its directory, or None if it could not be written.
 
     NONE IS A REAL ANSWER AND THE CALLER MUST HONOUR IT: an unwritable pack means the full inline
@@ -66,6 +68,12 @@ def write_pack(root: Path, *, floor: str, board: str, thread: str,
     file-by-file, because the index's links are relative — a partial copy would hand the role an
     index whose entries do not open. `None` means the caller had no bundle to give, and the
     difference between that and "there is none" is the caller's to state in `gaps`.
+
+    `extras` ARE THE WHOLE-FACTORY FACTS (PBI 76578): the queue with each card's start verdict, what
+    waits for what, what each stop holds. Written at the top like `floor.md`. `record` IS THE
+    PRODUCT'S RECORD (requirements, decisions, documents), copied whole into `record/` for the same
+    reason the bundle is: the Tech Lead clones the code, and what the product recorded lives in
+    another repository.
     """
     try:
         into = pack_dir(root)
@@ -77,7 +85,8 @@ def write_pack(root: Path, *, floor: str, board: str, thread: str,
         (into / "diffs").mkdir(parents=True)
 
         written: list[str] = []
-        for name, body in (("floor.md", floor), ("board.md", board), ("thread.md", thread)):
+        for name, body in (("floor.md", floor), ("board.md", board), ("thread.md", thread),
+                           *sorted((extras or {}).items())):
             if body and len(body.strip()) >= _MIN_BODY:
                 (into / name).write_text(body, encoding="utf-8")
                 written.append(name)
@@ -97,6 +106,11 @@ def write_pack(root: Path, *, floor: str, board: str, thread: str,
             shutil.copytree(Path(bundle), into / "okf", dirs_exist_ok=True)
             index = into / "okf" / "index.md"
             written.append("okf/index.md" if index.is_file() else "okf/")
+
+        if record is not None and Path(record).is_dir():
+            shutil.copytree(Path(record), into / "record", dirs_exist_ok=True)
+            written += sorted(str(p.relative_to(into)) for p in (into / "record").rglob("*")
+                              if p.is_file())
 
         (into / "README.md").write_text(manifest(into.name, written, gaps or []),
                                         encoding="utf-8")

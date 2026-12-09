@@ -98,15 +98,16 @@ MUTATIONS = [
      "                         ready=False, gates=gates, board=board)", DRAFTED),
 
     ("the pre-flight sizes a card that cannot start", "beeverforge/runtime/temporal/activities.py",
-     "    if unready:\n        _pf_emit(", "    if False:\n        _pf_emit("),
+     "    if unready:\n        # S4: material", "    if False:\n        # S4: material"),
 
     ("the card is left in the queue, to be returned again every poll",
      "beeverforge/runtime/temporal/activities.py",
      "        if not moved.refused:\n            return", "        if True:\n            return"),
 
     ("a failure to ask is a verdict", "beeverforge/runtime/temporal/activities.py",
-     '                                       f"it is sized as before", logging.WARNING)\n        return ""',
-     '                                       f"it is sized as before", logging.WARNING)\n        return "x"'),
+     '                                       f"it is sized as before", logging.WARNING)\n        return []',
+     '                                       f"it is sized as before", logging.WARNING)\n'
+     '        return [readiness.Problem(readiness.NOT_CODE, "x")]'),
 
     ("a card that is not ready holds the floor", "beeverforge/runtime/temporal/workflow.py",
      '        if v.verdict == "not_ready":', '        if False:', WORKFLOW_TEST),

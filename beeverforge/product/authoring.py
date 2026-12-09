@@ -27,7 +27,7 @@ import re
 import subprocess
 import tempfile
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from beeverforge import gitcredential, gitowner, gitpin
@@ -193,6 +193,16 @@ class WriteResult:
     waiting_at: int = 0
     question: str = ""
     proposed: str = ""
+
+    #: A BREAKDOWN'S FRONT THAT IS NOT A CARD FOR THE BUILDER (S3, PBI 76562): its deliverable is a
+    #: business document or a decision, which belongs with the requirements. Nothing was created on
+    #: the board (`ok` with no `ref`); this is what the product role is handed to record, through
+    #: `propose`, confirmed by the person: `{"kind", "title", "objective", "criteria"}`. None for
+    #: every result that is a card.
+    routed: dict | None = None
+    #: THE CRITERIA OF THE CARD JUST WRITTEN THAT A PERSON VERIFIES (`manual-verify`, S1/S3): the
+    #: requester is asked, once per card, whether to start without a check that executes them.
+    manual_verify: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         # the same shape as `actions.base.refused`'s check: a word outside the vocabulary is a

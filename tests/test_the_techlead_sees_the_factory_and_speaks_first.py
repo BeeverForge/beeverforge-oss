@@ -1,0 +1,352 @@
+"""The Tech Lead sees the whole factory and speaks first (S5(b), PBI 76578).
+
+What it said it did not know was in the product's record, which it never read; what waited behind
+a stop, which queued card would stop at its start, and what a card waits for were facts nobody
+handed it. And it spoke only when asked. These are the pure halves: the rounds' two new findings,
+the facts it is handed as files, and the seam through which the readiness verdict arrives.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from beeverforge.techlead import pack, sight
+from beeverforge.techlead.watch import (
+    HELD_QUEUE,
+    WILL_STOP,
+    FloorState,
+    Parked,
+    WillStop,
+    report,
+    watch,
+    worth_saying,
+)
+
+NEEDS_A_PERSON = "decision needed - which export format?"
+
+
+def _kinds(findings) -> list[str]:
+    return [f.kind for f in findings]
+
+
+# -- a park that holds the queue ------------------------------------------------------------------
+
+def test_a_park_holding_five_cards_is_said_once_and_not_every_round():
+    state = FloorState(parked=[Parked(ticket="56", hours=1, note=NEEDS_A_PERSON, holds=5)],
+                       queued=["57", "58", "59", "60", "61"])
+    found = [f for f in watch(state) if f.kind == HELD_QUEUE]
+    assert len(found) == 1 and found[0].ticket == "56"
+    assert "5" in found[0].detail, "the finding does not say how many cards wait behind the stop"
+    assert "skip #56" in found[0].action and "resume #56" in found[0].action, (
+        "it does not say the one action it recommends, in words the chat accepts")
+
+    first, remembered = worth_saying(found, {})
+    assert first == found
+    again, _ = worth_saying(watch(state), remembered)
+    assert HELD_QUEUE not in _kinds(again), "the same situation was said again in the next round"
+
+
+def test_a_park_holding_two_cards_is_not_news():
+    state = FloorState(parked=[Parked(ticket="56", hours=1, note=NEEDS_A_PERSON, holds=2)])
+    assert HELD_QUEUE not in _kinds(watch(state))
+
+
+def test_a_stop_that_grows_worse_is_said_again():
+    held = lambda n: FloorState(parked=[Parked(ticket="56", hours=1, note=NEEDS_A_PERSON, holds=n)])  # noqa: E731
+    _, seen = worth_saying([f for f in watch(held(5)) if f.kind == HELD_QUEUE], {})
+    again, _ = worth_saying([f for f in watch(held(12)) if f.kind == HELD_QUEUE], seen)
+    assert _kinds(again) == [HELD_QUEUE]
+
+
+def test_a_park_that_wakes_by_itself_does_not_claim_the_queue():
+    from datetime import UTC, datetime, timedelta
+
+    wakes = (datetime.now(UTC) + timedelta(minutes=20)).isoformat()
+    state = FloorState(parked=[Parked(ticket="56", hours=1, note="rate limit", kind="rate_limit",
+                                      wakes_at=wakes, holds=6)])
+    assert HELD_QUEUE not in _kinds(watch(state)), (
+        "a wait the engine owns was announced as a stop a person has to clear")
+
+
+def test_the_held_queue_is_said_in_the_projects_language():
+    state = FloorState(parked=[Parked(ticket="56", hours=1, note=NEEDS_A_PERSON, holds=5)])
+    text = report([f for f in watch(state, language="pt-BR") if f.kind == HELD_QUEUE],
+                  agent_name="Tech lead", language="pt-BR")
+    assert "5" in text and "fila" in text and "skip #56" in text
+
+
+# -- a queued card that will stop -----------------------------------------------------------------
+
+def test_a_queued_card_failing_readiness_is_said_before_it_starts():
+    state = FloorState(queued=["91", "92"],
+                       will_stop=[WillStop(ticket="91", title="Import the B8 table",
+                                           reason="It cannot start yet: it cites table B8 of "
+                                                  "the decision package, which the builder "
+                                                  "cannot open.")])
+    found = [f for f in watch(state) if f.kind == WILL_STOP]
+    assert len(found) == 1 and found[0].ticket == "91"
+    assert "table B8" in found[0].detail
+    say, remember = worth_saying(found, {})
+    assert say == found
+    again, _ = worth_saying(found, remember)
+    assert again == [], "the same card was announced again in the next round"
+
+
+def test_what_the_tech_lead_says_first_reads_like_this():
+    """Rendered, for the people who read the channel."""
+    state = FloorState(
+        parked=[Parked(ticket="56", hours=1, note=NEEDS_A_PERSON, holds=5)],
+        queued=["57", "58", "59", "60", "91"],
+        will_stop=[WillStop(ticket="91", title="Import the B8 table",
+                            reason="It cannot start yet: it cites table B8, which the builder "
+                                   "cannot open.")])
+    text = report(watch(state), agent_name="Tech lead")
+    print("\n" + text)
+    assert "#56" in text and "#91" in text and "5 cards" in text
+
+
+# -- the seam to readiness ------------------------------------------------------------------------
+
+class _Card:
+    def __init__(self, ref, title="t"):
+        self.id, self.title, self.state = ref, title, "open"
+        self.acceptance_criteria, self.depends_on = [], []
+
+
+class _Problem:
+    def __init__(self, kind):
+        self.kind, self.refs, self.text = kind, ("B8",), "cites B8"
+
+
+class _FakeReadiness:
+    START_BLOCKS = frozenset({"uncited_material"})
+
+    def readiness(self, card, siblings=(), board=None, gates=None, builder_reach=None):
+        return [_Problem("uncited_material")] if card.id == "91" else [_Problem("warn_only")]
+
+    def start_reason(self, problems, language=None):
+        return "It cannot start yet: it cites B8."
+
+
+def test_a_card_failing_the_start_gate_is_returned_by_the_seam(monkeypatch):
+    monkeypatch.setattr(sight, "_readiness_module", lambda: _FakeReadiness())
+    got = sight.queue_not_ready(None, [_Card("91"), _Card("92")])
+    assert [(n.ref, n.reason) for n in got] == [("91", "It cannot start yet: it cites B8.")]
+
+
+def test_without_the_readiness_module_the_seam_says_nothing_will_stop(monkeypatch):
+    monkeypatch.setattr(sight, "_readiness_module", lambda: None)
+    assert sight.queue_not_ready(None, [_Card("91")]) == []
+
+
+def test_the_seam_finds_nothing_when_the_module_is_not_installed():
+    import importlib.util
+
+    if importlib.util.find_spec("beeverforge.product.readiness") is not None:
+        pytest.skip("readiness is merged here; the absence is proven through the monkeypatch")
+    assert sight.queue_not_ready(None, [_Card("91")]) == []
+
+
+def test_a_readiness_that_raises_is_logged_and_is_not_a_verdict(monkeypatch, caplog):
+    class Broken:
+        START_BLOCKS = frozenset()
+
+        def readiness(self, *a, **k):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(sight, "_readiness_module", lambda: Broken())
+    with caplog.at_level("WARNING", logger="beeverforge.techlead"):
+        assert sight.queue_not_ready(None, [_Card("91")]) == []
+    assert "boom" in caplog.text, "a failed read of readiness left no trace"
+
+
+# -- the facts the Tech Lead is handed -------------------------------------------------------------
+
+def test_the_queue_file_lists_each_card_with_its_verdict_and_what_it_waits_for():
+    cards = [_Card("91", "Import the table"), _Card("92", "Report")]
+    cards[1].depends_on = ["91"]
+    text = sight.render_queue(cards, {"91": "It cannot start yet: it cites B8."})
+    assert "#91" in text and "cannot start yet" in text
+    assert "#92" in text and "ready" in text.lower()
+    edges = sight.render_edges(cards)
+    assert "#92" in edges and "#91" in edges and "waits" in edges.lower()
+
+
+def test_what_a_park_holds_behind_it_is_a_file():
+    text = sight.render_holds([{"issue": "56", "title": "Export", "waiting": "a decision"}],
+                              ["57", "58"])
+    assert "#56" in text and "#57" in text and "#58" in text and "2" in text
+
+
+def test_an_unreadable_queue_is_a_named_gap_and_never_an_empty_queue():
+    text = sight.render_queue(None, {}, why="the board did not answer")
+    assert "could not be read" in text and "board did not answer" in text
+
+
+def test_the_pack_carries_the_queue_the_edges_and_the_product_record(tmp_path):
+    record = tmp_path / "record-src"
+    (record / "requirements").mkdir(parents=True)
+    (record / "requirements" / "REQ-0001.md").write_text("# REQ-1\nThe export has a CSV format.\n")
+    root = tmp_path / "checkout"
+    root.mkdir()
+    into = pack.write_pack(
+        root, floor="floor of the project, long enough", board="board of the project", thread="",
+        comments={}, verdicts={},
+        extras={"queue.md": "# The TO-DO queue\n- #91 ready\n",
+                "dependencies.md": "# What waits for what\n- #92 waits for #91\n",
+                "holds.md": "# What each stop holds\n- #56 holds 2 cards\n"},
+        record=record)
+    assert into is not None
+    for name in ("queue.md", "dependencies.md", "holds.md", "record/requirements/REQ-0001.md"):
+        assert (into / name).is_file(), f"{name} is not in the pack"
+    readme = (into / "README.md").read_text()
+    assert "queue.md" in readme and "record/requirements/REQ-0001.md" in readme
+
+
+def test_a_product_record_that_could_not_be_read_is_a_gap_in_the_manifest(tmp_path):
+    root = tmp_path / "checkout"
+    root.mkdir()
+    into = pack.write_pack(root, floor="floor of the project, long enough", board="", thread="",
+                           comments={}, verdicts={},
+                           gaps=["the product's record could not be read - this is NOT 'the "
+                                 "product recorded nothing'"])
+    assert "NOT 'the product recorded nothing'" in (into / "README.md").read_text()
+
+
+def test_the_product_record_is_mounted_from_its_checkout(tmp_path, monkeypatch):
+    docs = tmp_path / "docs"
+    (docs / "requirements").mkdir(parents=True)
+    (docs / "requirements" / "REQ-0002.md").write_text("# REQ-2\nDecision: CSV only.\n")
+    (docs / "domain").mkdir()
+    (docs / "domain" / "glossary.md").write_text("# Glossary\nB8: the table of limits.\n")
+    (docs / "secrets").mkdir()
+    (docs / "secrets" / "x.md").write_text("not for the Tech Lead")
+
+    class Ctx:
+        available = True
+        reason = ""
+        docs_path = str(docs)
+        requirements_dir = "requirements"
+
+    monkeypatch.setattr(sight, "_product_context", lambda project: Ctx())
+    got, gaps = sight.product_record_for(object())
+    try:
+        assert gaps == []
+        assert (got / "requirements" / "REQ-0002.md").is_file()
+        assert (got / "domain" / "glossary.md").is_file()
+        assert not (got / "secrets").exists(), "a folder nobody named was mounted"
+    finally:
+        sight.discard_record(got)
+
+
+def test_a_product_that_is_off_is_not_a_gap_but_a_read_that_failed_is(monkeypatch):
+    class Off:
+        available = False
+        reason = "no product module here"
+        docs_path = ""
+        requirements_dir = "requirements"
+
+    monkeypatch.setattr(sight, "_product_context", lambda project: Off())
+    got, gaps = sight.product_record_for(object())
+    assert got is None and gaps == []
+
+    def broken(project):
+        raise OSError("clone failed")
+
+    monkeypatch.setattr(sight, "_product_context", broken)
+    got, gaps = sight.product_record_for(object())
+    assert got is None and gaps and "NOT" in gaps[0]
+
+
+def test_the_guidance_sends_the_tech_lead_to_the_record_before_it_says_it_does_not_know():
+    from beeverforge.techlead.conversation import _guidance
+
+    text = _guidance()
+    assert "record/" in text and "queue.md" in text and "dependencies.md" in text
+    assert "I do not know" in text, "the rule does not name the sentence it forbids"
+
+
+def test_the_role_file_no_longer_forbids_the_actions_the_catalogue_performs():
+    role = Path(__file__).resolve().parents[1] / "beeverforge/org_defaults/roles/techlead.md"
+    text = role.read_text(encoding="utf-8")
+    assert "Never claim to have taken an action" not in text
+    assert "never say you did something you did not" in text.lower()
+
+
+# -- the seam judges the gate checks ------------------------------------------------------------------
+
+def test_the_seam_hands_the_projects_gates_to_the_check(monkeypatch):
+    seen: dict = {}
+
+    class Mod(_FakeReadiness):
+        def gates_of(self, manifest):
+            return [f"{n}: x" for n in manifest.names]
+
+        def readiness(self, card, siblings=(), board=None, gates=None, builder_reach=None):
+            seen["gates"] = gates
+            return []
+
+    class Manifest:
+        names = ["test", "lint"]
+
+    monkeypatch.setattr(sight, "_readiness_module", lambda: Mod())
+    monkeypatch.setattr(sight, "_manifest_of", lambda project: Manifest())
+    sight.queue_not_ready(None, [_Card("91")])
+    assert seen["gates"] == ["test: x", "lint: x"]
+
+
+def test_a_layout_card_in_a_project_with_no_browser_gate_will_stop(monkeypatch):
+    """The check itself is S1's; here it is the real one when merged, else a stand-in that judges
+    the gates it is given: a layout criterion with no browser gate is a card that will stop."""
+
+    class Layout(_FakeReadiness):
+        START_BLOCKS = frozenset({"no_check"})
+
+        def gates_of(self, manifest):
+            return list(manifest.gates)
+
+        def readiness(self, card, siblings=(), board=None, gates=None, builder_reach=None):
+            browser = any("playwright" in g or "e2e" in g for g in gates or [])
+            return [] if gates is None or browser else [_Problem("no_check")]
+
+        def start_reason(self, problems, language=None):
+            return "It cannot start yet: no check of the project can run its layout criterion."
+
+    class NoBrowser:
+        gates = ["test: pytest", "lint: ruff"]
+
+    class WithBrowser:
+        gates = ["test: pytest", "e2e: playwright test"]
+
+    monkeypatch.setattr(sight, "_readiness_module", lambda: Layout())
+    monkeypatch.setattr(sight, "_manifest_of", lambda project: NoBrowser())
+    got = sight.queue_not_ready(None, [_Card("91", "Align the header")])
+    assert [n.ref for n in got] == ["91"] and "layout" in got[0].reason
+    monkeypatch.setattr(sight, "_manifest_of", lambda project: WithBrowser())
+    assert sight.queue_not_ready(None, [_Card("91")]) == []
+    state = FloorState(will_stop=[WillStop(ticket="91", reason="layout")])
+    assert WILL_STOP in [f.kind for f in watch(state)]
+
+
+def test_a_manifest_that_cannot_be_read_leaves_the_gates_unjudged_and_says_so(monkeypatch, caplog):
+    seen: dict = {}
+
+    class Mod(_FakeReadiness):
+        def gates_of(self, manifest):
+            raise AssertionError("no manifest to read")
+
+        def readiness(self, card, siblings=(), board=None, gates=None, builder_reach=None):
+            seen["gates"] = gates
+            return []
+
+    def broken(project):
+        raise OSError("no checkout")
+
+    monkeypatch.setattr(sight, "_readiness_module", lambda: Mod())
+    monkeypatch.setattr(sight, "_manifest_of", broken)
+    with caplog.at_level("WARNING", logger="beeverforge.techlead"):
+        sight.queue_not_ready(None, [_Card("91")])
+    assert seen["gates"] is None, "an unread manifest was judged as a project with no gates"
+    assert "no checkout" in caplog.text

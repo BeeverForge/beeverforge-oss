@@ -793,7 +793,6 @@ def _confirm_fact(project, entry, *, module, user, lang) -> str:
 def _confirm_draft(project, entry, *, module, user, lang) -> str:
     """a yes on a pending draft: the requirement itself."""
     from beeverforge.product.module import approvers_of, may_act
-    from beeverforge.product.staging import requester_of
     from beeverforge.product.voice import written_up
 
     # RECORDED ON THEIR OWN BEHALF when the person is not on the allowlist (#76528): `proposed`,
@@ -807,6 +806,12 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
     if not result.ok:
         return _refused(result, lang, project=project)
     number = getattr(result, "number", 0) or entry.get("number") or 0
+    if entry.get("document"):
+        # A DOCUMENT THE TECH LEAD ROUTED HERE (S3): recorded with the requirements and nothing
+        # more — no cards are opened for it, and the requirement it came from still waits for its
+        # second yes (`then`, staged by `confirm` after this)
+        return written_up(title=entry["answer"].draft.title, url=result.url,
+                          merged=getattr(result, "merged", True), number=number, language=lang)
     said = written_up(title=entry["answer"].draft.title, url=result.url,
                       # "landed in the base" and "still a proposal nobody merged" are different
                       # facts and get different sentences — the second one also warns that she
@@ -844,27 +849,26 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
     from beeverforge.contracts.project import before_its_code
 
     code_less = before_its_code(project)
+    results: list = []
     if code_less:
         from beeverforge.product.voice import written_before_code
 
         said, cards = said + "\n\n" + written_before_code(number=number, language=lang), []
     else:
-        said, cards = _the_official_cards(module, number, user, project, lang, said, entry=entry)
-    if cards or code_less:
-        entry["next"] = {"kind": "accept", "number": number, "cards": cards,
-                         "asked_by": entry.get("asked_by", ""),
-                         "channel": entry.get("channel", ""),
-                         "title": entry["answer"].draft.title,
-                         # THE SAME PERSON'S SECOND YES (ADR-0047 §4, #266 slice 4): staged under
-                         # the first's key, for the requester, in their conversation — whoever
-                         # gave the first yes on their behalf
-                         "requester": requester_of(entry),
-                         "conversation": entry.get("conversation", "")}
+        # THE DOCUMENTS THE DRAFT CITES ARE FILED AT THIS YES (S3, PBI 76560), before the cards are
+        # written, so the Tech Lead's breakdown is handed their text and the person is told where
+        documents, said = _the_documents(module, project, entry, user, lang, said)
+        said, cards = _the_official_cards(module, number, user, project, lang, said, entry=entry,
+                                          documents=documents, into=results)
+    follow = _what_waits_after_the_cards(project, entry, results, number, cards, code_less, lang)
+    if follow:
+        said += "".join(text for _entry, text in follow)
+        entry["next"] = _chained([e for e, _text in follow])
     return said
 
 
 def _the_official_cards(module, number: int, user: str, project, lang, said: str, *,
-                        entry: dict | None = None):
+                        entry: dict | None = None, documents=None, into: list | None = None):
     """`said` plus the card sentence, and the refs of the cards opened for a just-written
     requirement — ([], unchanged) when none could be. `entry` is the draft that was confirmed:
     where it was asked, and by whom, is where its delivery is announced (`_whose`).
@@ -877,13 +881,16 @@ def _the_official_cards(module, number: int, user: str, project, lang, said: str
     from beeverforge.product.voice import cards_opened_awaiting
 
     try:
-        results = module.open_cards_for(number, actor=user,
-                                        **_whose(module.open_cards_for, entry or {}))
+        results = module.open_cards_for(
+            number, actor=user, **_whose(module.open_cards_for, entry or {}),
+            **({"documents": documents} if documents else {}))
     except Exception:  # noqa: BLE001 — the requirement is written; the card is the second act
         log.error("BEEVERFORGE_PRODUCT_CARDS_NOT_OPENED project=%s req=%s — the requirement is "
                   "written and no card was opened for it; the acceptance can still be given on "
                   "the requirement", getattr(project, "name", "?"), number, exc_info=True)
         return said, []
+    if into is not None:
+        into.extend(results)
     cards = [str(r.ref) for r in results if getattr(r, "ok", False) and getattr(r, "ref", "")]
     if cards:
         said += "\n\n" + cards_opened_awaiting(cards=cards, number=number, language=lang,
@@ -892,6 +899,118 @@ def _the_official_cards(module, number: int, user: str, project, lang, said: str
         if getattr(result, "ok", False):
             said = _still_to_say(said, result, lang, project=project)
     return said, cards
+
+
+def _the_documents(module, project, entry: dict, user: str, lang, said: str):
+    """`(documents, said)` — the attachments the draft cites, filed at the first yes (S3, PBI
+    76560): into the product's documents (`from-chat/`, internal by default) by the one function
+    the catalogue's row uses, the person told where each one is, and the documents handed back so
+    the breakdown carries the part of them a card needs. NEVER COSTS THE WRITE: a module that does
+    not file (a double), or a file that cannot be, is said and the requirement stands."""
+    filer = getattr(module, "file_cited_documents", None)
+    conversation = str(entry.get("conversation") or "")
+    if not callable(filer) or not conversation:
+        return [], said
+    try:
+        documents = list(filer(_what_the_draft_says(entry["answer"].draft),
+                               conversation=conversation, brought_by=user))
+    except Exception:  # noqa: BLE001 — the requirement is written; the file is the second act
+        log.error("BEEVERFORGE_PRODUCT_DOCUMENTS_NOT_FILED project=%s — the requirement is "
+                  "written and the files it cites were not filed", getattr(project, "name", "?"),
+                  exc_info=True)
+        return [], said
+    if documents:
+        from beeverforge.product.voice import documents_filed
+
+        said += "\n\n" + documents_filed(documents, language=lang)
+    return [d for d in documents if getattr(d, "path", "")], said
+
+
+def _what_the_draft_says(draft) -> str:
+    """Every sentence of a requirement draft, as one text — what names the files it cites."""
+    parts = [draft.title, draft.why, *draft.must_be_true, *draft.out_of_scope, *draft.affects,
+             *draft.questions, *draft.fields.values(), *draft.sections.values()]
+    return "\n".join(str(p) for p in parts if p)
+
+
+def _what_waits_after_the_cards(project, entry: dict, results, number: int, cards, code_less,
+                                lang) -> list[tuple[dict, str]]:
+    """What the conversation asks next, in order, each with the words it is asked in: the
+    requester's question about each card verified by a person, ONCE PER CARD (S3, readiness's
+    `manual-verify`); each deliverable the Tech Lead routed to the product role, as a requirement
+    draft to confirm; and the requirement's own second yes — the same one as before, last.
+
+    A card that already existed is not asked about again: it was asked when it was written."""
+    from beeverforge.product.staging import requester_of
+    from beeverforge.product.voice import (
+        confirmation_request,
+        manual_verify_question,
+        routed_to_the_requirements,
+    )
+
+    who = {"asked_by": entry.get("asked_by", ""), "channel": entry.get("channel", ""),
+           # THE SAME PERSON'S YES (ADR-0047 §4): staged under the first's key, for the
+           # requester, in their conversation — whoever gave the first yes on their behalf
+           "requester": requester_of(entry), "conversation": entry.get("conversation", "")}
+    out: list[tuple[dict, str]] = []
+    for r in results:
+        marked = list(getattr(r, "manual_verify", None) or [])
+        if marked and getattr(r, "ok", False) and getattr(r, "ref", "") and not getattr(
+                r, "existed", False):
+            out.append(({"kind": "manual_verify", "card": str(r.ref), "criteria": marked,
+                         "number": number, **who},
+                        "\n\n" + manual_verify_question(ref=str(r.ref), criteria=marked,
+                                                          language=lang)))
+    for r in results:
+        routed = getattr(r, "routed", None)
+        if routed:
+            out.append((_the_routed_draft(routed, number, entry, who),
+                        "\n\n" + routed_to_the_requirements(
+                            title=routed["title"], kind=routed["kind"], language=lang)
+                        + "\n\n" + confirmation_request(
+                            title=routed["title"], must_be_true=_must_be_true(routed),
+                            language=lang)))
+    if cards or code_less:
+        out.append(({"kind": "accept", "number": number, "cards": cards,
+                     "title": entry["answer"].draft.title, **who}, ""))
+    return out
+
+
+def _must_be_true(routed: dict) -> list[str]:
+    return [str(c) for c in routed.get("criteria") or [] if str(c).strip()] or [
+        str(routed.get("objective") or routed["title"])]
+
+
+def _the_routed_draft(routed: dict, number: int, entry: dict, who: dict) -> dict:
+    """A deliverable that belongs with the requirements, as a requirement draft staged for the
+    person's yes — recorded through `propose` like any requirement, and opening no card."""
+    from beeverforge.product.role import ProductAnswer, RequirementDraft
+
+    draft = RequirementDraft(title=routed["title"], why=str(routed.get("objective") or ""),
+                             must_be_true=_must_be_true(routed))
+    return {"kind": "draft", "document": True, "answer": ProductAnswer(ok=True, draft=draft),
+            "from_requirement": number, "date": entry.get("date", ""),
+            "source": entry.get("source", ""), **who}
+
+
+def _chained(entries: list[dict]) -> dict:
+    """`entries` as one staged question, the others waiting behind it: each entry's `then` is the
+    next. A yes performs the entry and stages `then`; a no drops it and stages `then` too, so a
+    question the person declines never loses the requirement's second yes (`staging.consume`)."""
+    head, *rest = entries
+    nxt = _chained(rest) if rest else None
+    return {**head, "then": nxt} if nxt else dict(head)
+
+
+def _confirm_manual_verify(project, entry, *, module, user, lang) -> str:
+    """the requester's yes on a card whose criteria a person verifies (S3): written into the card
+    by the tracker's own edit (`readiness.accept_manual_verify`); only then may it start."""
+    result = module.accept_manual_verify(entry["card"], by=user)
+    if not result.ok:
+        return _refused(result, lang, project=project)
+    from beeverforge.product.voice import manual_verify_accepted
+
+    return manual_verify_accepted(ref=entry["card"], language=lang)
 
 
 def _bare_id(decorated: str) -> str:
@@ -917,6 +1036,7 @@ _EXECUTORS = {
     "fact": _confirm_fact,
     "breakdown": _confirm_breakdown,
     "refine": _confirm_refine,
+    "manual_verify": _confirm_manual_verify,
 }
 
 #: THE PROPOSALS A CARD'S OWN REQUESTER MAY SAY YES TO, though no allowlist names them (#448). The
@@ -955,6 +1075,16 @@ def _their_own_draft(entry: dict, user: str) -> bool:
             and _is_requester(entry, user))
 
 
+def _their_own_question(entry: dict, user: str) -> bool:
+    """Whether this is the question about a card verified by hand that was asked of THIS person,
+    the requester of the work (S3): whoever asked for it is the one who may start it that way,
+    whether or not an allowlist names them. A guest is nobody."""
+    from beeverforge.product.speaker import is_guest
+
+    return (str(entry.get("kind") or "") == "manual_verify" and bool(user)
+            and not is_guest(user) and _is_requester(entry, user))
+
+
 def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> str:
     """The refusal of this person's yes before anything is consumed — "" when it may go ahead.
     AUTHZ BEFORE POP, as `confirm` says: asked of the entry the caller read."""
@@ -964,7 +1094,7 @@ def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> s
         return ""
     if _their_delivery_did_not_work(entry, user):
         return ""
-    if _their_own_draft(entry, user):
+    if _their_own_draft(entry, user) or _their_own_question(entry, user):
         return ""
     if str(entry.get("kind") or "") in _THE_REQUESTERS_OWN and user:
         if module is None:
@@ -1064,7 +1194,7 @@ def confirm(project, *, key: str, entry: dict, fingerprint: str = "", module, us
     # THE SECOND YES IS STAGED BY THE FIRST (ADR-0047). An executor that leaves `next` on what it
     # performed is asking the conversation one more question; it waits under the same key, so the
     # person's next yes finds it exactly where this one was found.
-    follow = performed.get("next")
+    follow = performed.get("next") or performed.get("then")
     if isinstance(follow, dict) and follow:
         from beeverforge.product.staging import remember
 
@@ -1268,9 +1398,20 @@ def _breakdown_reply(results, number: int, name: str, lang=None, project=None, *
     (`WriteResult.front`), "k of n filed", each front not filed with its cause, and the fronts filed
     waiting on it — `_summary`. A row that carries no front (an older worker's) is said as before.
     """
-    from beeverforge.product.voice import column_said
+    from beeverforge.product.voice import breakdown_routed, column_said
 
     head = f"{name}: " if name else ""
+    # A FRONT THAT WAS A DELIVERABLE FOR THE REQUIREMENTS AND NOT A CARD (S3) is said in its own
+    # sentence, and is never counted among the cards
+    routed = [r for r in results if getattr(r, "routed", None)]
+    if routed:
+        cards = [r for r in results if not getattr(r, "routed", None)]
+        said_of_them = breakdown_routed([r.routed["title"] for r in routed],
+                                        [r.routed["kind"] for r in routed], language=lang)
+        if not cards:
+            return head + said_of_them
+        return _breakdown_reply(cards, number, name, lang, project, backlog=backlog,
+                                marked=marked) + " " + said_of_them
     failed = [r for r in results if not r.ok]
     if _in_one_summary(failed, results):
         return _summary(results, head, lang, project=project)

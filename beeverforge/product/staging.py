@@ -642,6 +642,9 @@ def _freeze(entry: dict) -> str:
         if isinstance(value, BaseModel):
             out[key] = {"__model__": type(value).__name__,
                         "data": value.model_dump(mode="json")}
+        elif key == "then" and isinstance(value, dict):
+            # THE QUESTION BEHIND THIS ONE is an entry too, and may carry a model (S3)
+            out[key] = json.loads(_freeze(value))
         else:
             out[key] = value
     return json.dumps(out, ensure_ascii=False, default=str)
@@ -675,6 +678,11 @@ def _thaw(payload: str) -> dict | None:
                                 "to half-load it", value["__model__"])
                     return None
                 out[key] = model(**value["data"])
+            elif key == "then" and isinstance(value, dict):
+                behind = _thaw(json.dumps(value))
+                if behind is None:
+                    return None
+                out[key] = behind
             else:
                 out[key] = value
         return out
@@ -917,6 +925,12 @@ def consume(key: str, verified: dict | None, *, fingerprint: str = "",
         # taken from the store while another product's copy holds the slot (#471): that copy
         # stays, for its own page's yes
         _pop_if(key, verified)
+    # A QUESTION THE PERSON DECLINES NEVER LOSES THE ONE BEHIND IT (S3): a no to what was asked
+    # about a card verified by hand, or to a document routed to the requirements, stages what
+    # waits after it — above all the requirement's own second yes. A yes stages it in `confirm`.
+    behind = verified.get("then")
+    if not approved and isinstance(behind, dict) and behind:
+        remember(key, behind, project=project)
     # NO LONGER A DRAFT WAITING IN ITS CONVERSATION (#266 slice 3): another conversation asking
     # for the same thing must stop hearing that something close is staged, and the write this
     # answer leads to bumps the sequence on its own

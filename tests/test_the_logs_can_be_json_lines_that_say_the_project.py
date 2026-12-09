@@ -509,11 +509,11 @@ LINE_LEVELS = {
     # lot 3 S1: a card returned unread-ready is the decision the card itself is told, and a
     # manifest without a gate only warns: both are said for the record. What could not be asked
     # is a degraded path and never silent.
-    ("beeverforge/runtime/temporal/activities.py", "_not_ready",
+    ("beeverforge/runtime/temporal/activities.py", "_what_stops_it",
      "BEEVERFORGE_NOT_READY: "): SAID_FOR_THE_RECORD,
-    ("beeverforge/runtime/temporal/activities.py", "_not_ready",
+    ("beeverforge/runtime/temporal/activities.py", "_what_stops_it",
      "BEEVERFORGE_READINESS_WARNING: "): SAID_FOR_THE_RECORD,
-    ("beeverforge/runtime/temporal/activities.py", "_not_ready",
+    ("beeverforge/runtime/temporal/activities.py", "_what_stops_it",
      "BEEVERFORGE_READINESS_DEGRADED: could not ask whether "): NEVER_SILENT,
     ("beeverforge/adapters/sandbox/container.py", "ContainerSandbox._start",
      "BEEVERFORGE: removing the leftover box "): NEVER_SILENT,

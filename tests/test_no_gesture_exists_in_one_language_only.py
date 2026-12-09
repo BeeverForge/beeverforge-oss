@@ -57,6 +57,16 @@ FLOOR: dict[str, dict[str, str]] = {
     "stop":    {"pt-BR": "mata o job 106", "en": "stop job 106"},
     "resume":  {"pt-BR": "retoma o 106", "en": "resume 106"},
     "skip":    {"pt-BR": "pula o 106", "en": "skip 106"},
+    # PBI 76580: what the Tech Lead performs when asked in words. Each intent has two shapes, and
+    # each shape is its own row of the matcher, so each is stated here in both languages: the
+    # loanword and the "put it back in the queue" sentence; the "re-verify" verb and the
+    # "check the deploy ... again" sentence; and the backlog's order, which is the list as said.
+    "requeue": {"pt-BR": "requeue o #56", "en": "requeue #56"},
+    "requeue/put": {"pt-BR": "volta o #56 pra fila", "en": "put #56 back in the queue"},
+    "recheck": {"pt-BR": "reverifica o #56 de novo", "en": "recheck the deploy of #56"},
+    "recheck/again": {"pt-BR": "confere o deploy do #56 de novo",
+                      "en": "check the deploy of #56 again"},
+    "reorder": {"pt-BR": "reordena #3, #1, #2", "en": "reorder #3, #1, #2"},
 }
 
 #: The product role's, including the SHAPES that are separate rows: an imperative, a first-person

@@ -264,7 +264,7 @@ def test_the_PROPOSABLE_set_is_exactly_what_it_should_be():
     proposable list is a red test, not a surprise on somebody's floor."""
     offered = set(actions.proposable(Actor(id="a", admin=True)))
 
-    assert offered == {"resume", "skip", "merge", "adjust", "discard", "stop", "review"}, offered
+    assert offered == {"resume", "skip", "merge", "adjust", "discard", "stop", "review", "recheck"}, offered
     assert not (offered & {"approve_prod", "promote", "product_release", "release_prod"}), (
         "a row that spends money or ships to users became proposable")
     assert "adjust" in __import__(
