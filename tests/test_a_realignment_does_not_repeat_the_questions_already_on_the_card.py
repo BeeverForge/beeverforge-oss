@@ -61,15 +61,59 @@ def test_three_realignments_list_each_question_once_and_count_what_remains(world
     assert "- " not in third and "2 earlier questions are still open, above" in third
 
 
-def test_a_question_in_the_cards_open_questions_section_is_not_posted_again(world):
+def test_a_question_only_in_the_open_questions_section_is_listed_because_the_section_is_dropped(
+        world):
+    """The realignment rewrites the body and removes that section, so a question that was only
+    there is visible nowhere else: it is listed in the note, never counted as "still open, above"."""
     body = _card_body(objective="x", cites=4, criteria=["y"]) + (
         "\n## Open questions\n\n- Quem assina o aviso?\n")
     world.board._add(702, "Frente", body)
 
     note = _realign(world, 702, ["Quem assina o aviso?", "Qual o prazo?"])
 
-    assert "Quem assina" not in note and "- Qual o prazo?" in note
-    assert "1 earlier question is still open, above" in note
+    written = world.tracker.bodies[-1][1]
+    assert "Open questions" not in written and "Quem assina" not in written
+    assert "- Quem assina o aviso?" in note and "- Qual o prazo?" in note
+    assert "still open" not in note
+
+
+def test_a_portuguese_open_questions_section_is_dropped_and_its_question_is_listed(world):
+    body = _card_body(objective="x", cites=4, criteria=["y"]) + (
+        "\n## Em aberto\n\n- Quem assina o aviso?\n")
+    world.board._add(702, "Frente", body)
+
+    note = _realign(world, 702, ["Quem assina o aviso?"])
+
+    assert "Em aberto" not in world.tracker.bodies[-1][1]
+    assert "- Quem assina o aviso?" in note and "still open" not in note
+
+
+def test_every_bullet_style_of_an_earlier_comment_counts_as_written(world):
+    _card(world)
+    world.tracker.comments = _Thread([("#701", "* Quem assina o aviso?\n• Qual o prazo?\n"
+                                                "- Há limite de itens?")])
+
+    note = _realign(world, 701, ["Quem assina o aviso?", "Qual o prazo?", "Há limite de itens?"])
+
+    assert "- " not in note and "3 earlier questions are still open, above" in note
+
+
+def test_a_thread_that_answers_none_is_said_in_the_log_and_every_question_is_posted(world, caplog):
+    _card(world)
+
+    class _None(_Thread):
+        def __call__(self, ref, *, limit=0):
+            return None
+
+    world.tracker.comments = _None()
+    mod, _ = world(json.dumps({"criteria": ["o aviso diz o que fazer"], "out_of_scope": [],
+                               "questions": ["Quem assina o aviso?"]}))
+
+    with caplog.at_level("INFO", logger="beeverforge.product"):
+        assert mod.align_card(701, requirement=6, actor=ADMIN).ok
+
+    assert "- Quem assina o aviso?" in world.tracker.comments[-1][1]
+    assert "BEEVERFORGE_PRODUCT_ALIGN_THREAD_UNREAD" in caplog.text
 
 
 def test_a_card_with_no_earlier_questions_lists_them_all(world):

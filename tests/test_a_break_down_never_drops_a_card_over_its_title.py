@@ -302,12 +302,14 @@ def test_the_summary_says_what_is_on_the_board_before_what_was_not_filed():
     one_failed = [("REQ-0012: Assigned EA completes triage", "its title is too long", [], "", "")]
 
     said = breakdown_summary(0, 10, one_failed, "en", already=refs)
-    assert said.startswith("9 of 10 on the board now: 0 just opened, 9 already there. Not filed: ")
+    assert said.startswith("9 of 10 on the board now: 0 just opened, 9 already there (#81, #82, #83, #84, "
+        "#85, #86, #87, #88 and #89). Not filed: ")
     assert "0 of 10 filed" not in said
 
     said = breakdown_summary(2, 10, one_failed, "pt-BR", already=refs[:7])
-    assert said.startswith("9 de 10 no quadro agora: 2 abertos agora, 7 já estavam lá. "
-                           "Não registrei: ")
+    assert said.startswith("9 de 10 no quadro agora: 2 abertos agora, 7 já estavam lá "
+                           "(#81, #82, #83, #84, #85, #86 e #87). Não registrei: ")
+    assert said.count("#81") == 1
 
 
 def test_a_breakdown_of_new_and_existing_cards_with_none_failed_says_both():

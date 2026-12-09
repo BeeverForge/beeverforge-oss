@@ -92,3 +92,14 @@ def test_the_note_says_the_change_in_the_persons_language():
     note = align_note(requirement=6, language="pt-BR", retitled=("REQ-0004", "REQ-0006"))
 
     assert "Troquei no título REQ-0004 por REQ-0006" in note, note
+
+
+def test_a_title_citing_the_number_unpadded_is_not_renamed_nor_announced(world):
+    _card(world, 701, f"REQ-6: {REASSIGN}")
+    mod, _ = world(ANSWER)
+
+    mod.align_card(701, requirement=6, actor=ADMIN)
+
+    assert world.tracker.titles == []
+    [(_, note)] = world.tracker.comments
+    assert "REQ-6" not in note and "title" not in note, note
