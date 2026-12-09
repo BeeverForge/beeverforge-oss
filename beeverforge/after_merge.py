@@ -32,7 +32,7 @@ def nothing_follows(*, deploy: object = None, environments: object = (), promote
 
 #: WHAT A PRODUCT OWNER READS comes first in every note here, in words that name no setting; what
 #: only whoever runs the factory needs (an exact command, a file to edit) follows on its own line,
-#: after this introduction, so a reader can stop before it (PBI 76554).
+#: after this introduction, so a reader can stop before it (#998).
 OPERATOR = "\nFor whoever runs the factory: "
 
 #: What a project that declares neither is told.

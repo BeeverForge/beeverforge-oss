@@ -1,7 +1,7 @@
 """The PO may give a product admin or an engineer the link to a card's pull request and, when the
-facts hold it, to the pipeline run that failed; a client is never offered either (PBI 76566).
+facts hold it, to the pipeline run that failed; a client is never offered either (#999).
 
-Run:  .venv/bin/python tools/mutate.py tools/mutations/flow2_links_for_admins.py
+Run:  .venv/bin/python tools/mutate.py tools/mutations/999_an_admin_is_given_a_cards_pull_request_link.py
 
 The claims:
 

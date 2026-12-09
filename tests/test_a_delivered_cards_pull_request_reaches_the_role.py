@@ -1,6 +1,6 @@
 """A product admin asked the role for the link of a delivered card's pull request and was told the card
 had none: the engine's last row of a delivered job (`done`) carries no `pr_url`, while the job's own
-record kept it at `pr_open` and at the merge (PBI 76566, measured on a real deployment on
+record kept it at `pr_open` and at the merge (#999, measured on a real deployment on
 2026-12-09). The card the role reads names the pull request its job opened."""
 from beeverforge.product import model as m
 

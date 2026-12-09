@@ -1,7 +1,7 @@
 """The notes the factory writes on a card at the merge and at the deploy say, in plain words, what
-happened, whether the change is live and who acts (PBI 76554).
+happened, whether the change is live and who acts (#998).
 
-Run:  .venv/bin/python tools/mutate.py tools/mutations/flow2_merge_notes_in_plain_language.py
+Run:  .venv/bin/python tools/mutate.py tools/mutations/998_the_merge_and_deploy_notes_are_plain_language.py
 
 The claims:
 

@@ -160,7 +160,7 @@ _SAID = {
 }
 
 
-#: WHAT AN ADMIN OR AN ENGINEER MAY BE GIVEN THAT A CLIENT MAY NOT (PBI 76566). The rule that code
+#: WHAT AN ADMIN OR AN ENGINEER MAY BE GIVEN THAT A CLIENT MAY NOT (#999). The rule that code
 #: links never reach the channel (ADR-0026, ADR-0032) protects people who are not asked to operate
 #: anything; a person who has to act on a blocked card needs where to look. These two links only.
 _LINKS = (" If they ask for it, or ask what is wrong with a card that has one, you may give the "
