@@ -10,9 +10,10 @@ after the yes says first that the correction was not applied.
 
 Rows 1-3 are the engine's three outcomes (no question asked at all, the requirement answer, the
 other refusals). Rows 4-6 are the predicate: a closed card, the requirement/board split, the
-requirement's number. Row 7 is `correct_card` using it, and its closed-card branch is pinned by
-`tests/test_card_maintenance.py`. Row 9 is the requirement read from the
-body. Rows 10-12 are the sentences the tests pin.
+requirement's number. Rows 7-8 are `correct_card` using it, pinned by
+`tests/test_card_maintenance.py`. Row 9 is the requirement read from the body. Rows 10-13 are the
+refusal after the yes and the sentences the tests pin. Row 14 is the lookup of the card on the real
+board, and row 15 the refusal with no detail.
 """
 
 TEST = "tests/test_a_correction_the_platform_will_refuse_is_never_asked_to_be_confirmed.py"
@@ -73,4 +74,12 @@ MUTATIONS = [
     ("the refusal after the yes does not say it was not applied (sentence)", VOICE,
      '"pt-BR": "Não apliquei a correção do {card}: {why}",',
      '"pt-BR": "{card}: {why}",'),
+
+    ("the module does not find the card on the real board", MODULE,
+     "(t for t in tickets if t.number == canonical_ref(number)), None)",
+     "(t for t in tickets if t.number == \"\"), None)", CARD_MAINTENANCE),
+
+    ("a refusal with no detail ends in a dangling colon", VOICE,
+     '    return said if (why or "").strip() else said.rstrip().removesuffix(":").rstrip() + "."',
+     "    return said"),
 ]

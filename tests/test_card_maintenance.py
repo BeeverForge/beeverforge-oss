@@ -1732,3 +1732,14 @@ def test_a_tracker_that_cannot_rename_refuses_a_title_before_writing_anything(wo
 
     assert res.ok is False and "cannot change a card's title" in res.detail, res.detail
     assert world.tracker.bodies == [], "the text was corrected under a title that could not be"
+
+
+def test_a_correction_is_judged_on_the_real_tickets_whose_numbers_are_ints(world):
+    """The board's tickets carry their number as it came (an int), the module is asked with the
+    canonical string: a lookup that compares them as they are finds no card and lets every
+    correction through to be refused after the yes."""
+    mod, _ = world()
+
+    assert mod.correction_blocked("512") == ("requirement", 4)
+    assert mod.correction_blocked("601")[0] == "closed"
+    assert mod.correction_blocked("288") == ("board", 0)

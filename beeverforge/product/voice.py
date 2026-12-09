@@ -4349,7 +4349,9 @@ def correction_through_requirement(*, number: str, requirement: int,
 
 
 def correction_not_applied(*, number: str, why: str, language: str | None = None) -> str:
-    return _pick(_CORRECTION_NOT_APPLIED, language).format(card=ref_label(number), why=why)
+    said = _pick(_CORRECTION_NOT_APPLIED, language).format(card=ref_label(number), why=why)
+    # A refusal that came with no detail would end "...of #56: " — the colon promises a reason
+    return said if (why or "").strip() else said.rstrip().removesuffix(":").rstrip() + "."
 
 
 #: The note a correction leaves on the card: who asked, what changed, and what it said before.

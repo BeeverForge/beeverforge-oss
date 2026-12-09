@@ -13,10 +13,13 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 import beeverforge.product.channel as pc
 from beeverforge.product.authoring import WriteResult
 from beeverforge.product.module import ProductModule
 from beeverforge.product.role import read_answer
+from beeverforge.product.voice import correction_not_applied
 from tests.test_closing_correcting_and_aligning_are_acts_the_role_proposes import (
     ADMIN,
     KEY,
@@ -130,3 +133,33 @@ def test_a_correction_text_over_the_limit_is_refused_before_anything_is_staged()
     said = _say(role, "corrige o 56")
 
     assert _staged() is None and "4001" in said and "4000" in said, said
+
+
+@pytest.mark.parametrize("length", [2001, 4000])
+def test_a_close_reason_up_to_the_limit_is_staged_whole_and_closed_whole(length):
+    reason = "x" * length
+    role = _Board("Fecho.\n[[FECHAR: #56; " + reason + "]]", FROM_REQUEST)
+
+    _say(role, "fecha o 56")
+    assert _staged() and _staged()["reason"] == reason
+
+    _say(role, "sim")
+    assert role.wrote[0][0] == "close_card" and role.wrote[0][2]["reason"] == reason, role.wrote
+
+
+@pytest.mark.parametrize("length", [2001, 4000])
+def test_a_correction_text_up_to_the_limit_is_staged_whole_and_applied_whole(length):
+    text = "x" * length
+    role = _Board("Corrijo.\n[[CORRIGIR: #56; " + text + "]]", FROM_REQUEST)
+
+    _say(role, "corrige o 56")
+    assert _staged() and _staged()["text"] == text
+
+    _say(role, "sim")
+    assert role.wrote[0][0] == "correct_card" and role.wrote[0][2]["text"] == text, role.wrote
+
+
+def test_a_refusal_with_no_detail_ends_cleanly_without_a_dangling_colon():
+    for language in ("pt-BR", "en"):
+        said = correction_not_applied(number="56", why="", language=language)
+        assert said == said.rstrip() and not said.endswith(":"), repr(said)
