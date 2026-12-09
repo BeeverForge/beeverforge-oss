@@ -25,6 +25,8 @@ THE CLAIMS:
 """
 
 TEST = "tests/test_a_card_is_claimed_once_on_every_forge.py"
+#: the live worker's answer runs on the engine, in the two-deployments file
+WORKFLOW_TEST = "tests/test_two_deployments_that_share_one_board_never_both_work_a_card.py"
 BASE = "beeverforge/adapters/forge/base.py"
 GH = "beeverforge/adapters/forge/github.py"
 ADO = "beeverforge/adapters/forge/azure_devops.py"
@@ -220,13 +222,15 @@ MUTATIONS = [
      ACTS,
      "    return ClaimId(deployment=claims.deployment_id(), "
      "configured=claims.deployment_id_configured())\n",
-     "    return ClaimId(deployment=claims.deployment_id(), configured=True)\n"),
+     "    return ClaimId(deployment=claims.deployment_id(), configured=True)\n",
+     WORKFLOW_TEST),
 
     ("the probe reads the worker's answer as configured whatever it says",
      VIEW,
      '    return str(getattr(said, "deployment", "") or ""), getattr(said, "configured", False) '
      'is True\n',
-     '    return str(getattr(said, "deployment", "") or ""), True\n'),
+     '    return str(getattr(said, "deployment", "") or ""), True\n',
+     WORKFLOW_TEST),
 
     ("doctor off the worker reads a record on disk, not the live worker",
      CLAIMS,
