@@ -78,7 +78,7 @@ import os
 import re
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from beeverforge import namespace
@@ -2721,6 +2721,12 @@ class ProductModule:
         self._parked_register = register_of(speaker, private=private)
         # AND WHAT THE ENGINE SEARCHES THE PRODUCT'S MEMORY FOR BEFORE THE TURN (#269 slice 2): the
         # message, and the lines before it when it is too short to carry its subject
+        # WHETHER OTHERS MAY READ THE REPLY goes with the speaker into their block, which gives a
+        # card's pull request link only in private (`speaker._LINKS`)
+        from beeverforge.product.speaker import Person
+
+        if isinstance(speaker, Person):
+            speaker = replace(speaker, private=bool(private))
         self._question = question
         self._said_before = conversation
         self._attachments = list(attachments or ())
