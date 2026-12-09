@@ -241,6 +241,9 @@ class AzureRepos:
         self.comments: dict[str, str] = {}
         self.bodies: list[dict] = []
         self.refuse = ""  # a refusal for every push, whatever the ref
+        self.refuse_status: int | None = 403  # the status that refusal carries
+        self.answer_after_push: int | None = 0  # a status a push that WENT THROUGH answers with
+        self.refuse_reads: int | None = 0  # a status every refs read answers with, when set
         self.lock = threading.Lock()
 
     def call(self, method, path, *, body=None, params=None, project_scoped=True,
@@ -249,7 +252,7 @@ class AzureRepos:
             if method == "POST" and path == "git/repositories/fx-ado/pushes":
                 self.bodies.append(body)
                 if self.refuse:
-                    raise AzureDevOpsError(self.refuse, status=403)
+                    raise AzureDevOpsError(self.refuse, status=self.refuse_status)
                 update = body["refUpdates"][0]
                 if update["oldObjectId"] == self.ZERO and update["name"] in self.refs:
                     raise AzureDevOpsError(
@@ -258,8 +261,14 @@ class AzureRepos:
                 sha = f"{len(self.comments) + 1:040d}"
                 self.comments[sha] = body["commits"][0]["comment"]
                 self.refs[update["name"]] = sha
+                if self.answer_after_push != 0:
+                    raise AzureDevOpsError("the push's answer was lost",
+                                           status=self.answer_after_push)
                 return {"pushId": len(self.comments)}
             if method == "GET" and path == "git/repositories/fx-ado/refs":
+                if self.refuse_reads != 0:
+                    raise AzureDevOpsError("the refs read was not answered",
+                                           status=self.refuse_reads)
                 prefix = "refs/" + params["filter"]
                 return {"value": [{"name": n, "objectId": s} for n, s in sorted(self.refs.items())
                                   if n.startswith(prefix)], "count": 0}
@@ -309,6 +318,52 @@ def test_an_azure_claim_refused_with_no_claim_there_is_an_error_never_a_win():
 
     with pytest.raises(ClaimFailed, match="Azure DevOps refused the claim of 41"):
         claim_card(repos.azure(), "41", A)
+
+
+# A 5XX, OR NO ANSWER, IS AZURE NOT ANSWERING (`AzureDevOpsError.status`, #515): the push may
+# have gone through, so the claim is read back; with none there it is asked again
+# (`ClaimUnanswered`, retried by the engine). A 4xx is the server refusing: `ClaimFailed`.
+
+@pytest.mark.parametrize("status", [503, 500, None])
+def test_an_azure_claim_answered_5xx_with_nothing_there_is_asked_again_never_failed(status):
+    from beeverforge.adapters.forge.base import ClaimUnanswered
+
+    repos = AzureRepos()
+    repos.refuse, repos.refuse_status = "the server did not answer", status
+
+    with pytest.raises(ClaimUnanswered) as raised:
+        claim_card(repos.azure(), "41", A)
+    assert not isinstance(raised.value, ClaimFailed), "a ClaimFailed is never retried"
+
+
+@pytest.mark.parametrize("status", [503, None])
+def test_an_azure_claim_whose_push_went_through_but_was_not_answered_is_claimed(status):
+    repos = AzureRepos()
+    repos.answer_after_push = status
+
+    assert claim_card(repos.azure(), "41", A) == Claimed(holder=A)
+
+
+@pytest.mark.parametrize("status", [502, None])
+def test_an_azure_claim_that_could_not_be_read_for_no_answer_is_asked_again(status):
+    from beeverforge.adapters.forge.base import ClaimUnanswered
+
+    repos = AzureRepos()
+    repos.refuse_reads = status
+
+    with pytest.raises(ClaimUnanswered):
+        claim_holder_of(repos.azure(), "41")
+
+
+def test_an_azure_claim_refused_4xx_stays_a_failure():
+    from beeverforge.adapters.forge.base import ClaimUnanswered
+
+    repos = AzureRepos()
+    repos.refuse, repos.refuse_status = "404: the repository is not there", 404
+
+    with pytest.raises(ClaimFailed) as raised:
+        claim_card(repos.azure(), "41", A)
+    assert not isinstance(raised.value, ClaimUnanswered)
 
 
 # ── the local forge: a unique insert into board.db ────────────────────────────────────────────
@@ -396,6 +451,7 @@ def _doctor(shared: tuple[bool, str, str]):
 
 
 def test_doctor_says_the_deployment_and_shared_board_per_project(monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_ROLE", "worker")
     monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "eu-west")
 
     off = _doctor((False, "", ""))
@@ -409,6 +465,7 @@ def test_doctor_says_the_deployment_and_shared_board_per_project(monkeypatch):
 def test_doctor_refuses_shared_board_on_a_derived_deployment_id(monkeypatch):
     """Two engines that both use the namespace `default` derive the same id and would hold each
     other's claims: a shared board wants the id set, and says how."""
+    monkeypatch.setenv("BEEVERFORGE_ROLE", "worker")
     monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT", raising=False)
     monkeypatch.setenv("TEMPORAL_NAMESPACE", "default")
 
@@ -418,6 +475,96 @@ def test_doctor_refuses_shared_board_on_a_derived_deployment_id(monkeypatch):
     assert "BEEVERFORGE_DEPLOYMENT" in found.remedy
 
     assert _doctor((False, "", ""))["shared_board"].ok, "off needs no id"
+
+
+# DOCTOR JUDGES THE ID THE WORKER USES (review of the second cut). The claim reads
+# `BEEVERFORGE_DEPLOYMENT` on the worker only, and the panel's `doctor` runs in the panel. So a
+# doctor that is not the worker judges the id the worker recorded at its last start, in the state
+# directory both halves share; with none recorded it cannot know the id, and fails closed.
+
+def _not_the_worker(monkeypatch, tmp_path, *, own: str = "") -> None:
+    monkeypatch.setenv("BEEVERFORGE_ROLE", "panel")
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
+    if own:
+        monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", own)
+    else:
+        monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT", raising=False)
+
+
+def _the_worker_recorded(monkeypatch, tmp_path, *, named: str = "", namespace: str = "") -> None:
+    """The worker's start, in its own environment: it records the id it claims as."""
+    from beeverforge.runtime import claims
+
+    with monkeypatch.context() as worker_env:
+        worker_env.setenv("BEEVERFORGE_ROLE", "worker")
+        if named:
+            worker_env.setenv("BEEVERFORGE_DEPLOYMENT", named)
+        else:
+            worker_env.delenv("BEEVERFORGE_DEPLOYMENT", raising=False)
+        worker_env.setenv("TEMPORAL_NAMESPACE", namespace or "default")
+        claims.record_the_workers_deployment(where=str(tmp_path))
+
+
+def test_doctor_off_the_worker_refuses_the_workers_derived_id_whatever_its_own_says(
+        monkeypatch, tmp_path):
+    """The panel has the variable, the worker does not: the claims name `default/…`, which another
+    engine on the namespace `default` derives too — doctor must not pass on the panel's name."""
+    _not_the_worker(monkeypatch, tmp_path, own="the-panels-own-name")
+    _the_worker_recorded(monkeypatch, tmp_path)
+
+    found = _doctor((True, "atomic", "GitHub"))
+    assert not found["shared_board"].ok
+    assert "default/beeverforge-jobs" in found["shared_board"].message
+    assert "BEEVERFORGE_DEPLOYMENT" in found["shared_board"].remedy
+    assert "worker" in found["shared_board"].remedy
+    assert "default/beeverforge-jobs" in found["deployment"].message
+    assert "the-panels-own-name" not in found["deployment"].message
+
+
+def test_doctor_off_the_worker_passes_the_workers_configured_id_whatever_its_own_says(
+        monkeypatch, tmp_path):
+    """The worker has the variable, the panel does not: a correct setup, passed, naming the
+    worker's id."""
+    _not_the_worker(monkeypatch, tmp_path)
+    _the_worker_recorded(monkeypatch, tmp_path, named="eu-west")
+
+    found = _doctor((True, "atomic", "GitHub"))
+    assert found["shared_board"].ok, found["shared_board"].message
+    assert "eu-west" in found["shared_board"].message and "eu-west" in found["deployment"].message
+
+
+def test_doctor_off_the_worker_with_no_id_recorded_fails_closed(monkeypatch, tmp_path):
+    _not_the_worker(monkeypatch, tmp_path, own="the-panels-own-name")
+
+    found = _doctor((True, "atomic", "GitHub"))
+    assert not found["shared_board"].ok
+    assert "BEEVERFORGE_DEPLOYMENT" in found["shared_board"].remedy
+    assert "worker" in found["shared_board"].remedy
+    assert found["deployment"].ok, "the id line says what it does not know; it refuses nothing"
+    assert "the-panels-own-name" not in found["deployment"].message
+    assert _doctor((False, "", ""))["shared_board"].ok, "off needs no id"
+
+
+def test_the_worker_records_the_id_it_claims_as_when_it_starts(monkeypatch, tmp_path):
+    from tests.test_an_openfactory_0_7_deployments_temporal_work_is_picked_up import (
+        _boot_faked,
+        _decided_upgrade,
+    )
+
+    from beeverforge.runtime import claims
+    from beeverforge.runtime.temporal import schedule
+
+    worker = _boot_faked(monkeypatch)
+    monkeypatch.setattr(schedule, "decide_former", _decided_upgrade, raising=False)
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("BEEVERFORGE_DEPLOYMENT", "eu-west")
+    import asyncio
+
+    asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
+
+    monkeypatch.setenv("BEEVERFORGE_ROLE", "panel")
+    monkeypatch.delenv("BEEVERFORGE_DEPLOYMENT")
+    assert claims.the_workers_deployment() == ("eu-west", True)
 
 
 def test_doctor_refuses_shared_board_on_a_forge_that_cannot_claim(monkeypatch):
