@@ -1300,7 +1300,7 @@ credential for your production is the last thing an autonomous system should hol
 
 **And by default it does not even watch.** A project whose manifest says nothing about
 environments is finished at the merge: the card moves to Done and the ticket says, in as many
-words, that nothing here is watching a deploy and nobody will be asked to validate one. That
+words, that the factory is not watching any deploy, so it cannot say whether the change is live. That
 sentence exists because the alternative is worse than a missing feature — a factory that quietly
 does nothing looks exactly like a factory whose next step has not arrived yet, and you would sit
 waiting for a validation request that was never coming.
