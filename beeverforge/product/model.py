@@ -1531,7 +1531,8 @@ def _pull_requests_of_finished(project: str, finished: list[dict]) -> None:
         return
     found: dict[str, list[str]] = {}
     for rec in records:
-        issue = str(rec.get("issue") or "").lstrip("#")
+        # the record names the card `ticket` (the job's `issue` is the engine's word for it)
+        issue = str(rec.get("ticket") or rec.get("issue") or "").lstrip("#")
         url = str(rec.get("pr_url") or "").strip()
         if issue in missing and url and url not in found.setdefault(issue, []):
             found[issue].append(url)
