@@ -2337,15 +2337,21 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
         if len(text) > DICTATED_LIMIT:
             return said(engine_said("too_long_to_record", language=lang, length=len(text),
                                     limit=DICTATED_LIMIT))
-        from beeverforge.product.voice import correct_confirmation, correction_through_requirement
+        from beeverforge.product.voice import (
+            correct_confirmation,
+            correction_refused,
+            correction_through_requirement,
+        )
 
-        # THE RULE `correct_card` REFUSES BY, ASKED BEFORE THE QUESTION: a card that carries out a
-        # requirement is not corrected, and a yes to it would be refused (PBI 76540, 12 times)
-        follows = getattr(module, "requirement_a_card_carries_out", None)
-        requirement = follows(number) if follows is not None else None
-        if requirement is not None:
+        # WHAT `correct_card` REFUSES AFTER THE YES, ASKED BEFORE THE QUESTION (PBI 76540: twelve
+        # confirmed corrections were refused). Who may is still checked after the yes, as ever.
+        blocked = getattr(module, "correction_blocked", None)
+        why, requirement = blocked(number) if blocked is not None else ("", 0)
+        if why == "requirement":
             return said(correction_through_requirement(number=number, requirement=requirement,
                                                        language=lang))
+        if why:
+            return said(correction_refused(why, number=number, language=lang))
         body = remember(thread, {"kind": "correct", "number": number, "text": text,
                                  "new_title": new_title, "channel": channel,
                                  "asked_by": user or ""},

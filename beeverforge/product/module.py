@@ -5820,17 +5820,22 @@ class ProductModule:
             return None
         return only_in(closing, staying)
 
-    def requirement_a_card_carries_out(self, number: str) -> int | None:
-        """The requirement card `number` carries out (0 when its body names none), or None when it
-        carries out none or could not be read. A correction of such a card is refused after the
-        yes (`correct_card`), so the engine asks before it stages one."""
+    def correction_blocked(self, number: str) -> tuple[str, int]:
+        """`(why, requirement)` a correction of card `number` would be refused after the yes: the
+        word of `_CORRECTION_REFUSED` (`closed`, `requirement`, `board`) and, for `requirement`,
+        the number the card carries out (0 when its body names none); `("", 0)` when nothing is
+        known against it or the card could not be read. Asked by the engine BEFORE it stages the
+        correction, with the predicates `correct_card` itself uses."""
         from beeverforge.product.authoring import requirement_a_card_executes
 
         tickets, error = self._read_board()
-        if error:
-            return None
-        card = next((t for t in tickets if t.number == canonical_ref(number)), None)
-        return requirement_a_card_executes(card.body or "") if card is not None else None
+        card = None if error else next(
+            (t for t in tickets if t.number == canonical_ref(number)), None)
+        if card is None:
+            return "", 0
+        why = _correction_blocked_by(card)
+        carried = requirement_a_card_executes(card.body or "")
+        return why, carried or 0
 
     def close_card(self, number: str, *, actor: str, in_favour_of: str | None = None,
                    reason: str = "") -> WriteResult:
@@ -6176,18 +6181,19 @@ class ProductModule:
             return WriteResult(ok=False, detail=correction_refused("not_found", number=number,
                                                                    language=lang),
                                refusal=NOT_FOUND)
-        if card.state != "open":
+        blocked = _correction_blocked_by(card)
+        if blocked == "closed":
             return WriteResult(ok=False, refusal=ALREADY_CLOSED, existed=True, ref=f"#{number}",
                                detail=correction_refused("closed", number=number, language=lang))
         # STILL THIS PROJECT'S (#122), as `_close_one` asks
         outside = self._outside_the_slice(number, act=f"correct #{number}", language=lang)
         if outside is not None:
             return outside
-        kind = filed_by_the_product_role(card.body or "")
-        if kind not in _WHAT_WAS_ASKED:
+        if blocked:
             return WriteResult(ok=False, ref=f"#{number}", detail=correction_refused(
-                "requirement" if kind == "requirement" else "board", number=number, language=lang),
-                               refusal=NOT_VALID)
+                "requirement" if blocked == "requirement" else "board", number=number,
+                language=lang), refusal=NOT_VALID)
+        kind = filed_by_the_product_role(card.body or "")
         column = (card.column or "").strip()
         if column:
             # THE SAME SEAM THE BOARD'S OWN GATE USES (#231). This asked `key_for` for the key with
@@ -7216,6 +7222,16 @@ def _without_section(body: str, heading: str) -> str:
 #: and `_section_re` reads it under every name in `_ALSO_CALLED` — the card templates write it in
 #: the conversation's language, so a correction finds it in whichever one the card was written in.
 _WHAT_WAS_ASKED = {"request": "What was asked", "defect": "What is happening"}
+
+
+def _correction_blocked_by(card) -> str:
+    """Why a card cannot be corrected whatever its column: `closed`, `requirement` (it carries
+    out one) or `board` (the role did not open it) — `""` when it can. One rule, asked by
+    `correct_card` after the yes and by the engine before the question."""
+    if card.state != "open":
+        return "closed"
+    kind = filed_by_the_product_role(card.body or "")
+    return "" if kind in _WHAT_WAS_ASKED else "requirement" if kind == "requirement" else "board"
 
 
 def may_narrow(body: str) -> bool:

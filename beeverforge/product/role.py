@@ -229,9 +229,10 @@ _CLOSE_RE = re.compile(
     rf"\[\[FECHAR:\s*(?P<number>{_CARD})\s*"
     rf"(?:;\s*(?:em\s+favor\s+d[oae]|in\s+favou?r\s+of)\s+(?P<in_favour_of>{_CARD})\s*)?"
     rf"(?:;\s*(?P<reason>{_THEIR_WORDS}*))?\]\]", re.IGNORECASE)
-#: The corrected text may run over lines — it is a card's description — and ends at the `]]`.
+#: The corrected text may run over lines — it is a card's description — and ends at the `]]`. NO
+#: UPPER BOUND: one over it lost the marker and the person was told nothing; the engine refuses it.
 _CORRECT_RE = re.compile(
-    rf"\[\[CORRIGIR:\s*(?P<number>{_CARD})\s*;\s*(?P<text>(?:(?!\]\])[\s\S]){{3,2000}})\]\]",
+    rf"\[\[CORRIGIR:\s*(?P<number>{_CARD})\s*;\s*(?P<text>(?:(?!\]\])[\s\S]){{3,}})\]\]",
     re.IGNORECASE)
 _RETITLE_RE = re.compile(
     rf"\[\[TITULO:\s*(?P<number>{_CARD})\s*;\s*(?P<title>{_THEIR_WORDS}{{2,200}})\]\]",
