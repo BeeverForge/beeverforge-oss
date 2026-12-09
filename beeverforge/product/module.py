@@ -6950,11 +6950,16 @@ class ProductModule:
         forget_board(getattr(self.project, "name", ""))
         detail = criteria_counted(len(criteria), language=lang)
         retitled = self._follow_the_requirement(tracker, card, requirement)
-        # WHAT THE CARD ALREADY SAYS, so a question is asked once: the comments (a tracker that
-        # cannot be read answers nothing, and the questions are posted as before) and the section
-        # this very pass stripped from the body above
+        # WHAT THE CARD STILL SAYS, so a question is asked once: the comments, and the section only
+        # if the NEW body keeps it — `_rewritten` drops it, and a question counted as "still open,
+        # above" while its only copy was just deleted would vanish from the card. A thread that
+        # cannot be read (an exception, or `None` by the port's contract) is not an empty one: the
+        # questions are posted as before and the log says why.
         try:
-            earlier = [c.body for c in tracker.comments(f"#{number}") or []]
+            thread = tracker.comments(f"#{number}")
+            if thread is None:
+                raise RuntimeError("the tracker answered None: the thread could not be read")
+            earlier = [c.body for c in thread]
         except Exception as exc:  # noqa: BLE001 — an unread thread repeats, it never blocks
             log.info("BEEVERFORGE_PRODUCT_ALIGN_THREAD_UNREAD card=#%s (%s) — its open questions "
                      "are listed again, the earlier ones could not be read", number, exc)
@@ -6963,7 +6968,7 @@ class ProductModule:
             tracker.comment(f"#{number}", align_note(
                 requirement=requirement, questions=answer.get("questions") or (), language=lang,
                 agent_name=self._name(), retitled=retitled,
-                written=(*earlier, _section_of(card.body or "", "Open questions"))))
+                written=(*earlier, _section_of(body, "Open questions"))))
         except Exception as exc:  # noqa: BLE001 — the card was rewritten; the note explains it
             log.warning("BEEVERFORGE_PRODUCT_ALIGN_UNEXPLAINED card=#%s requirement=%s (%s) — the "
                         "criteria were replaced and nothing on the card says so", number,
@@ -6979,7 +6984,9 @@ class ProductModule:
         found = _TITLE_PREFIX_RE.match(card.title or "")
         rename = getattr(tracker, "update_title", None)
         new = f"REQ-{requirement:04d}"
-        if card.state == "closed" or not found or found[1] == new or rename is None:
+        # THE NUMBER, NOT THE TEXT: `REQ-4` and `REQ-0004` are the same requirement
+        if (card.state == "closed" or not found or rename is None
+                or int(found[1][4:]) == requirement):
             return "", ""
         try:
             rename(f"#{card.number}", card.title[:found.start(1)] + new + card.title[found.end(1):])

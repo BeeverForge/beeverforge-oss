@@ -2870,9 +2870,9 @@ _BREAKDOWN_SUMMARY = {
     # holds 9 of the 10 reads as a breakdown that failed
     "head_with_existing": {
         "pt-BR": ("{board} de {total} no quadro agora: {filed} abertos agora, {existing} já "
-                  "estavam lá."),
+                  "estavam lá ({refs})."),
         "en": ("{board} of {total} on the board now: {filed} just opened, {existing} already "
-               "there.")},
+               "there ({refs}).")},
     "not_filed": {"pt-BR": " Não registrei: '{title}', porque {because}.",
                   "en": " Not filed: '{title}', because {because}."},
     "asks": {
@@ -2883,7 +2883,6 @@ _BREAKDOWN_SUMMARY = {
     "asks_only": {"pt-BR": " {question} Me diga, e peça a quebra de novo.",
                   "en": " {question} Tell me, and ask for the breakdown again."},
     "waiting": {"pt-BR": " Esperando por ela: {titles}.", "en": " Waiting on it: {titles}."},
-    "already": {"pt-BR": " No quadro desde antes: {refs}.", "en": " Already on the board: {refs}."},
     "and": {"pt-BR": "e", "en": "and"},
 }
 
@@ -2906,12 +2905,14 @@ def breakdown_summary(filed: int, total: int, not_filed, language: str | None = 
     `(title, because, waiting_titles, question, proposed)`, in the decomposition's order — with
     its cause, its open question and proposed answer when it has one, and the fronts filed waiting
     on it. `filed` counts the cards this breakdown wrote; `already` names, by ref, the fronts whose
-    card was on the board before it, in a sentence of their own (review of PR #867)."""
+    card was on the board before it, in the head, before what was not filed (#993)."""
     def said(key: str) -> str:
         return _pick(_BREAKDOWN_SUMMARY[key], language)
 
     out = (said("head_with_existing").format(board=filed + len(already), total=total,
-                                             filed=filed, existing=len(already))
+                                             filed=filed, existing=len(already),
+                                             refs=_joined([ref_label(r) for r in already],
+                                                          said("and")))
            if already else said("head").format(filed=filed, total=total))
     for title, because, waiting, question, proposed in not_filed:
         out += said("not_filed").format(title=title, because=_without_stop(because))
@@ -2921,8 +2922,6 @@ def breakdown_summary(filed: int, total: int, not_filed, language: str | None = 
         if waiting:
             out += said("waiting").format(
                 titles=_joined([f"'{t}'" for t in waiting], said("and")))
-    if already:
-        out += said("already").format(refs=_joined([ref_label(r) for r in already], said("and")))
     return out
 
 
@@ -5170,6 +5169,10 @@ _STILL_OPEN_ABOVE = {
 }
 
 
+#: The list markers a person or a forge writes a question under.
+_BULLETS = ("- ", "* ", "• ")
+
+
 def _same_question(text: str) -> str:
     """A question as it is compared with an earlier one: case, spacing and a closing stop apart
     do not make it another question."""
@@ -5182,7 +5185,7 @@ def align_note(*, requirement: int, questions=(), language: str | None = None,
     """`written` is the text already on the card — its earlier comments and its open-questions
     section — and a question one of its `- ` lines already says is counted, not listed again."""
     known = {_same_question(line[2:]) for text in written for line in text.splitlines()
-             if line.startswith("- ")}
+             if line.startswith(_BULLETS)}
     new = [q for q in questions if _same_question(q) not in known]
     open_above = len(questions) - len(new)
     note = _pick(_ALIGN_NOTE, language).format(sig=signature(agent_name, language=language),
