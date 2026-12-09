@@ -137,4 +137,11 @@ MUTATIONS = [
      WORKER,
      "    claim_card, the_claim_id,\n",
      "    claim_card,\n"),
+
+    ("the real worker does not register doctor's deployment probe",
+     WORKER,
+     "                   GateKeyProbeWorkflow,\n"
+     "                   # `beeverforge doctor`'s other question: which id does this worker claim as?\n"
+     "                   DeploymentProbeWorkflow],",
+     "                   GateKeyProbeWorkflow],"),
 ]

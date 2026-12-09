@@ -380,6 +380,28 @@ def test_the_deployment_probe_is_registered_on_the_worker():
     assert act.the_claim_id in WORKER_ACTIVITIES
 
 
+def test_the_real_worker_registers_the_deployment_probe_workflow(monkeypatch):
+    """`worker.main()` booted with the engine faked: the worker on this deployment's queue runs
+    `DeploymentProbeWorkflow`. Without it no worker answers doctor's question, and the panel's
+    doctor refuses every shared board, the ones set up correctly included."""
+    from beeverforge.runtime.temporal import TASK_QUEUE, schedule
+    from beeverforge.runtime.temporal.workflow import DeploymentProbeWorkflow
+    from tests.test_an_openfactory_0_7_deployments_temporal_work_is_picked_up import (
+        _boot_faked,
+        _decided_upgrade,
+        _Worker,
+    )
+
+    worker = _boot_faked(monkeypatch)
+    monkeypatch.setattr(schedule, "decide_former", _decided_upgrade, raising=False)
+    asyncio.run(asyncio.wait_for(worker.main(), timeout=10))
+
+    ours = [w for w in _Worker.built if w.kwargs.get("task_queue") == TASK_QUEUE]
+    assert ours, "no worker was built on this deployment's queue"
+    assert DeploymentProbeWorkflow in ours[0].kwargs["workflows"]
+    assert act.the_claim_id in ours[0].kwargs["activities"]
+
+
 # ── what starts a job stamps whether it claims ────────────────────────────────────────
 
 class _Starter:
