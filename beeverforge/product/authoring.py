@@ -1339,6 +1339,15 @@ def filed_by_the_product_role(body: str) -> str:
     return ""
 
 
+def requirement_a_card_executes(body: str) -> int | None:
+    """The number of the requirement a card of this role's carries out (0 when its body names
+    none), or None for a card that carries out none: the one the correction act refuses."""
+    if filed_by_the_product_role(body) != "requirement":
+        return None
+    found = re.search(r"Executes \*\*REQ-0*(\d+)\*\*", body or "")
+    return int(found.group(1)) if found else 0
+
+
 def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
                commit: str = "", docs_url: str = "", awaiting: str = "",
                requester: str = "", requester_forge: str = "", belongs_to: str = "") -> str:
@@ -2319,8 +2328,10 @@ def file_document(*, docs_repo: str, clone_url: str, name: str, data: bytes, mes
 _CELL_UNSAFE = str.maketrans({"|": "\\|", "\n": " ", "\r": " "})
 
 
-def _cell(value: str, limit: int = 400, language: str | None = None) -> str:
-    return (value or "").translate(_CELL_UNSAFE).strip()[:limit] or _w(language, "undeclared")
+def _cell(value: str, language: str | None = None) -> str:
+    # NO LENGTH CUT: what a person dictated is refused when too long (`engine.DICTATED_LIMIT`),
+    # never shortened here with nobody told.
+    return (value or "").translate(_CELL_UNSAFE).strip() or _w(language, "undeclared")
 
 
 def add_decision_row(text: str, *, day: str, decision: str, who: str,
@@ -2342,7 +2353,7 @@ def add_decision_row(text: str, *, day: str, decision: str, who: str,
     start, end = span
     body = text[start:end]
     row = (f"| {day} | {_cell(decision, language=language)} | "
-           f"{_cell(who + (f' — {where}' if where else ''), 200, language=language)} |")
+           f"{_cell(who + (f' — {where}' if where else ''), language=language)} |")
     if row.strip() in {line.strip() for line in body.splitlines()}:
         # the same decision, the same day, the same person: a retried confirmation, not a second
         # decision. Writing it twice would make one act look like two in the only record that

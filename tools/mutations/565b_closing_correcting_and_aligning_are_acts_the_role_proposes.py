@@ -57,9 +57,9 @@ MUTATIONS = [
      "        in_favour_of = None"),
     ("a close stages no reason", ENGINE,
      '        in_favour_of = canonical_ref(captures.get("in_favour_of")) or None\n'
-     '        reason = (captures.get("reason") or "").strip()[:300]',
+     '        reason = (captures.get("reason") or "").strip()\n        if not number:',
      '        in_favour_of = canonical_ref(captures.get("in_favour_of")) or None\n'
-     '        reason = ""'),
+     '        reason = ""\n        if not number:'),
     ("a new title alone stages nothing", ENGINE,
      '        new_title = (captures.get("title") or "").strip()[:200]', '        new_title = ""'),
     ("a breakdown of a requirement not agreed is staged anyway", ENGINE,
