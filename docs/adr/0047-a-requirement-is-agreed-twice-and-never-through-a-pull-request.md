@@ -169,3 +169,34 @@ exactly the staged text.** What changes is where the whole text is read:
 The readers of a staged proposal that have room (`product pending`, `act product_pending`, the
 panel's pending rows) still show every criterion, numbered (#305). ADR-0054 D5 is not amended:
 a card is still shown whole before its yes.
+
+## Amended 2026-12-09 — §4: the gate gates, and an answered question is no longer open
+
+A real-model run showed two things that could not both be true. A requirement proposed with four
+open questions opened a needs-action conversation ("REQ-0001 cannot be accepted until this is
+settled"), and an admin then accepted it with all four still open. And when the person answered two
+of them, the decision was recorded and the document still listed all four.
+
+- **An answered question leaves the open ones.** A decision taken in the requirement's own gate
+  conversation (a staged decision the person confirmed, or the answer for the Tech Lead,
+  `tl_answer`) moves the questions it answers from `## Open questions` to `## Answered questions`,
+  each with a pointer to the decision register, in the same commit as the register row. WHICH
+  questions is said by the model call that composes the answer, by INDEX into the numbered open
+  questions, never by comparing words; an index that names nothing settles nothing, and a model
+  that cannot be asked records the decision and leaves the questions open, in the log
+  (`BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED`). The questions the conversation keeps are the ones
+  still open: when none is left the session is settled with the closing line ("All questions on
+  REQ-0001 are settled; it can be accepted."); while some are, the PO says the next one, alone, in
+  the person's language, with a count of the rest.
+- **The gate gates.** While a requirement has open questions in an unsettled gate conversation,
+  `accept` refuses with a typed refusal (`questions_open`, HTTP 409), in the person's language,
+  naming the count and pointing at the conversation (`data.thread`): "REQ-0001 still has 2 open
+  questions; settle them in Needs action first." The chat's second yes meets the same refusal.
+- **An admin may force it.** `product_accept` takes `force`. The acceptance goes through, the
+  decision register says it was accepted with N questions still open, and the conversation is
+  settled as "accepted with questions open". The questions are not pretended answered.
+- **The page knows before the click.** `product_requirement` carries `can_accept`, `why_not` (the
+  refusal's own sentence; `why` is the requirement's own promise) and `gate_thread`, and `answered_questions` beside `questions`.
+- **What does not change.** A requirement with open questions and no gate conversation (its
+  conversation could not be opened, or was settled) is not held: the questions stay in the
+  document, and the gate is the conversation.

@@ -61,8 +61,8 @@ MUTATIONS = [
 
     # re-pinned 2026-12-01: the line follows whether this pass's pack holds the file (review of #661)
     ("the prompt names the file of passages for a pack that does not hold it", ROLE,
-     '            *_knowledge_line(where, reads="knowledge" in self.mounted),',
-     "            *_knowledge_line(where, reads=True),", OFF),
+     '            *_knowledge_line(where, reads="knowledge" in self.mounted),\n            "  - looked up',
+     "            *_knowledge_line(where, reads=True),\n            \"  - looked up", OFF),
 
     ("every pack is said to hold the source's file", MODULE,
      "        self._knowledge_said = bool(into) and bool(known or known_gaps)\n",

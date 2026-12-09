@@ -26,27 +26,27 @@ VOICE = "beeverforge/product/voice.py"
 MUTATIONS = [
     # ── claim 1: every staging marker says what comes after the reply ────────────────────────
     ("THE DEFECT ITSELF: the defect marker's instruction no longer says a card follows",
-     ROLE,
+     "beeverforge/product/acts.py",
      '            f"design. {STAGED_AFTER_YOUR_REPLY}\\n\\n"\n',
      '            "design.\\n\\n"\n'),
 
     ("the request marker's instruction loses the phrase",
-     ROLE,
+     "beeverforge/product/acts.py",
      '            f"that is a card they asked for, below. {STAGED_AFTER_YOUR_REPLY} If they "\n',
      '            f"that is a card they asked for, below. If they "\n'),
 
     ("the ticket marker's instruction loses the phrase",
-     ROLE,
+     "beeverforge/product/acts.py",
      '            f"{STAGED_AFTER_YOUR_REPLY} A card is not a promise: "\n',
      '            "A card is not a promise: "\n'),
 
     ("the order marker's instruction loses the phrase",
-     ROLE,
+     "beeverforge/product/acts.py",
      '            f"top first, exactly as they said them. {STAGED_AFTER_YOUR_REPLY} Writing the "\n',
      '            "top first, exactly as they said them. Writing the "\n'),
 
     ("the queue marker's instruction loses the phrase",
-     ROLE,
+     "beeverforge/product/acts.py",
      '            f"{STAGED_AFTER_YOUR_REPLY} "\n            "The marker is what puts',
      '            "The marker is what puts'),
 

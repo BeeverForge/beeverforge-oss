@@ -379,7 +379,9 @@ def test_turn_k_plus_one_starts_with_turn_ks_bytes_through_the_conversation(book
     assert second.startswith(first[:through]), "the prefix cache would lose the conversation"
     # the order: rules, the conversation, then everything that moves every turn
     assert first.index("# Task") < first.index(k)
-    for volatile in ("## Current state", ".beeverforge-facts-0000/README.md",
+    # the pack's map is the same every turn, so it is ABOVE the conversation now (lot 6, slice 2)
+    assert first.index(".beeverforge-facts-0000/README.md") < first.index(k)
+    for volatile in ("## Current state", "# Requirements (the index is a file)",
                      "## Said elsewhere", "## When\nnow k", "## Question\nquestion k"):
         assert first.index(volatile) > through, f"{volatile!r} sits before the conversation"
 
@@ -393,8 +395,8 @@ def test_the_conversation_is_in_the_prompt_once_and_every_block_is_still_there(b
 
     [prompt] = harness.prompts
     assert prompt.count(said) == 1
-    for block in ("# Your name", "# Task", "# Requirements index", "# What THIS reply can and "
-                  "cannot do", "# What you can open", "## Said elsewhere", "## When", "## Question"):
+    for block in ("# Your name", "# Task", "# Requirements (the index is a file)", "# What THIS "
+                  "reply can and cannot do", "# Where things are", "## Said elsewhere", "## When", "## Question"):
         assert block in prompt, block
 
 

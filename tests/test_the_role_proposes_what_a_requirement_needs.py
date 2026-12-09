@@ -335,10 +335,10 @@ def test_every_act_is_taught_with_the_sentence_that_says_what_comes_next():
 
 
 def test_the_prompt_asks_for_one_act_per_reply():
-    from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "beeverforge" / "product" /
-           "role.py").read_text(encoding="utf-8")
+    from tests.the_po_turn_bed import role_source
+
+    src = role_source()
 
     assert "never from a fixed sentence. ONE ACT PER REPLY: when they ask" in src
     assert "end with the first and say in your reply that the other comes after" in src

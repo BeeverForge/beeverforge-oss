@@ -562,9 +562,19 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                             tools=_READONLY_TOOLS, model=self.planner_model, context=context)
 
     def ask(
-        self, *, sandbox: SandboxAdapter, workspace: Workspace, prompt: str, phase: str = "ask"
+        self, *, sandbox: SandboxAdapter, workspace: Workspace, prompt: str, phase: str = "ask",
+        system: str = ""
     ) -> AgentRunResult:
         """Run a READ-ONLY prompt against the checkout and return the text (see roles.py).
+
+        `system` IS THE PART OF THE PROMPT THAT IS THE SAME EVERY TURN (lot 6, slice 2): it goes
+        to the CLI as an appended system prompt, which the API caches as a block of its own,
+        instead of as the first bytes of one user message, where nothing short of the whole
+        message can be a cache hit. Measured on a real conversation: a cache that read exactly
+        the CLI's own fixed system prompt (2,604 tokens) on every turn, and wrote 20,000 new ones.
+        The CLI's per-machine sections (its working directory, which is a view named per turn)
+        move into the user message with it (`--exclude-dynamic-system-prompt-sections`), so they
+        no longer sit in front of what is cached.
 
         Read-only here is enforced twice: `--tools` restricts the available set AND the mutating
         tools are explicitly denied, because the two flags have been honoured differently across
@@ -574,7 +584,8 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
 
         ctx = AgentContext(ticket=Ticket(id=phase, title=phase, objective=phase, repo=""))
         return self._invoke(sandbox, workspace, prompt, phase,
-                            tools=_READONLY_TOOLS, model=self.planner_model, context=ctx)
+                            tools=_READONLY_TOOLS, model=self.planner_model, context=ctx,
+                            system=system)
 
     def size(
         self, *, sandbox: SandboxAdapter, workspace: Workspace, context: AgentContext
@@ -776,7 +787,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
     def _cli(
         self, prompt: str, *, harness: str, tools: list[str], model: str | None,
         resume_session: str = "", phase: str = "", prompt_path: str | None = None,
-        partial: bool = False
+        partial: bool = False, system: str = "", system_path: str | None = None
     ) -> str:
         # `harness` is the ABSOLUTE path the box chose — never a bare name,
         # which `PATH` inside the client's image would resolve (ADR-0037 D2).
@@ -805,6 +816,12 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             *(shlex.quote(a) for a in NO_MCP_SERVERS),
             "--max-turns", str(_CHAT_MAX_TURNS if phase == "chat" else self.max_turns),
         ]
+        if system or system_path:
+            # THE STABLE PART OF THE PROMPT, as a system prompt the API caches on its own; staged
+            # as a file like the prompt when the box has the channel, on argv otherwise
+            cmd += (["--append-system-prompt-file", shlex.quote(system_path)] if system_path
+                    else ["--append-system-prompt", shlex.quote(system)])
+            cmd += ["--exclude-dynamic-system-prompt-sections"]
         if resume_session:  # C2: continue the paused session instead of a cold start
             cmd += ["--resume", shlex.quote(resume_session)]
         if tools:
@@ -896,6 +913,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         model: str | None,
         context: AgentContext,
         resume_session: str | None = None,
+        system: str = "",
     ) -> AgentRunResult:
         """Run the agent, failing over CYCLICALLY through the credential pool. On a rate-limit /
         auth stop we rotate to the next token — wrapping around, so a job that starts on token 2
@@ -933,13 +951,22 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
                                        project=context.ticket.repo if context else "")
         except PromptTooLarge as exc:
             return prompt_too_large_result(exc, model=model, harness="claude_code")
+        system_path = None
+        if system:
+            try:
+                system_path = stage_prompt(sandbox, workspace, system, phase=phase,
+                                           project=context.ticket.repo if context else "")
+            except PromptTooLarge as exc:
+                return prompt_too_large_result(exc, model=model, harness="claude_code")
         attempts = 0
         saw_rate, first_retry = False, None  # lap-wide: any rate-limited token → resumable
         while True:
             self._apply_token()
             res = self._invoke_once(sandbox, workspace, prompt, phase, tools=tools,
                                     model=model, context=context, resume_session=resume_session,
-                                    prompt_path=prompt_path)
+                                    prompt_path=prompt_path,
+                                    **({"system": system, "system_path": system_path}
+                                       if system else {}))
             attempts += 1
             if res.pause_reason == "rate_limit":
                 saw_rate, first_retry = True, (first_retry or res.retry_at)
@@ -1041,12 +1068,15 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         context: AgentContext,
         resume_session: str = "",
         prompt_path: str | None = None,
+        system: str = "",
+        system_path: str | None = None,
     ) -> AgentRunResult:
         listened = live_mod.current()
         streamed = listened is not None and listened.text is not None
         command = self._cli(prompt, harness=sandbox.harness_path("claude"), tools=tools,
                             phase=phase, prompt_path=prompt_path,
-                            model=model, resume_session=resume_session, partial=streamed)
+                            model=model, resume_session=resume_session, partial=streamed,
+                            system=system, system_path=system_path)
         timeout = _CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT
         if listened is None:
             rc, out = sandbox.run(workspace=workspace, command=command, timeout=timeout)

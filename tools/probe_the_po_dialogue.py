@@ -238,13 +238,16 @@ def _door(project_name: str):
     project = ProjectRegistry().get(project_name)
     person = "probe"
     conversation = f"person:{person}~probe-{secrets.token_hex(3)}"
-    actor = actions.Actor(id=person, display="probe", via="cli", admin=False)
+    # THE CONVERSATION IS THE ACTOR'S, never a `thread=`: the door refuses a person's private
+    # conversation passed as a thread ("that conversation is one person's alone")
+    actor = actions.Actor(id=person, display="probe", via="cli", admin=False,
+                          conversation=conversation)
     began = time.time()
 
     def say(text: str) -> str:
         known = len(transcript.of_conversation(project, conversation))
         outcome = asyncio.run(actions.perform("product_say", by=actor, project=project_name,
-                                              message=text, thread=conversation))
+                                              message=text, wait=True))
         if not outcome.ok:
             raise RuntimeError(f"the door refused a message: {outcome.message}")
         if not (outcome.data or {}).get("pending"):

@@ -25,8 +25,8 @@ CASE = "beeverforge/product/case.py"
 MUTATIONS = [
     ("TODAY'S DEFECT: the row is keyed by the moment of the write, so a retry is a second row",
      TRANSCRIPT,
-     "        now = _said_at(at) or datetime.now(UTC)\n",
-     "        now = datetime.now(UTC)\n"),
+     "        said = _said_at(at) or clock()\n",
+     "        said = clock()\n"),
 
     ("a message is not stamped with when it arrived", ENGINE,
      "    at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())\n",

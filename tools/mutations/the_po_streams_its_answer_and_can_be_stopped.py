@@ -137,16 +137,16 @@ MUTATIONS = [
      '''    except stop.TurnStopped as ended:''', '''    except ZeroDivisionError as ended:''', STREAMS),
 
     ("a stopped turn records and says nothing of what was shown", ENGINE,
-     '''        halted = stopped_replies(project, message, shown=ended.shown, again=again)''',
-     '''        halted = stopped_replies(project, message, shown="", again=again)''', STREAMS),
+     '''        halted = stopped_replies(project, message, shown=ended.shown, again=again,''',
+     '''        halted = stopped_replies(project, message, shown="", again=again,''', STREAMS),
 
     ("a stopped turn's lines are recorded as the role's answer", ENGINE,
-     '''                              channel=message.room, in_reply_to=message.id, kind=STOPPED)''',
-     '''                              channel=message.room, in_reply_to=message.id)''', STREAMS),
+     '''                              channel=message.room, in_reply_to=message.id, kind=STOPPED,''',
+     '''                              channel=message.room, in_reply_to=message.id,''', STREAMS),
 
     ("the platform's line is not said", ENGINE,
-     '''            for said in ([text] if text else []) + [line]]''',
-     '''            for said in ([text] if text else [])]''', STREAMS),
+     '''    lines = ([text] if text else []) + [line]\n''',
+     '''    lines = ([text] if text else [])\n''', STREAMS),
 
     ("the stopped line is not in the person's language", VOICE,
      '''    return _pick(_STOPPED, language)''', '''    return _STOPPED["en"]''', STREAMS),

@@ -171,6 +171,15 @@ ADDRESSED_MARK = "addressed"
 KIND_MARK = "kind"
 ANSWER = "answer"
 
+#: The keys in a row's `extra` that say how long the conversation took (PBI 76548, ADR-0024
+#: amended 2026-12-09). An ANSWER carries `took_s`: the seconds from the person's message being
+#: received to the reply being written. A PERSON'S line carries `after_s`: the seconds since the
+#: role's previous answer in the same conversation - `None` for the first message and when the line
+#: before it is a person's own, which is a measured "nothing to measure" and not an unknown. A row
+#: written before this has neither KEY, and every reader says unknown for it, never zero.
+TOOK_MARK = "took_s"
+AFTER_MARK = "after_s"
+
 #: How many characters of one turn the raw log keeps (#713). It was a bare `text[:8000]`, an
 #: arbitrary number that cut a long reply mid-word, silently, on the page and in the role's own
 #: copy. The bound that has to stay is the stores': a row must stay far under the item-size limit
@@ -215,6 +224,10 @@ class Turn:
     addressed: bool = True
     #: The files the line carried (#336): `{id, name, type, size}` each.
     attachments: tuple = ()
+    #: HOW LONG THE ROLE'S ANSWER TOOK, in seconds (PBI 76548): from the person's message to the
+    #: moment the reply was written. `None` for a line that is not an answer, and for every row
+    #: written before it was measured - unknown, never zero.
+    took_s: float | None = None
 
 
 @dataclass(frozen=True)
@@ -289,10 +302,27 @@ def _where(project, *, members: bool = True) -> Partition:
     return partition(project)
 
 
+def clock() -> datetime:
+    """THE MOMENT NOW, in UTC - the one clock a row is stamped by and an answer's duration is
+    measured on, so a test that sets it knows every second the log says."""
+    return datetime.now(UTC)
+
+
+def seconds_between(earlier: str | datetime, later: str | datetime) -> float | None:
+    """Seconds from `earlier` to `later` (each an ISO moment or a datetime), to the millisecond -
+    or `None` when either is not a moment or `later` is before `earlier`: a duration that cannot be
+    said is unknown, never zero and never negative."""
+    first = earlier if isinstance(earlier, datetime) else _said_at(earlier)
+    last = later if isinstance(later, datetime) else _said_at(later)
+    if first is None or last is None or last < first:
+        return None
+    return round((last - first).total_seconds(), 3)
+
+
 def record(project, *, thread: str, role: str, text: str, actor: str = "",
            channel: str = "", message_id: str = "", in_reply_to: str = "",
            addressed: bool = True, attachments: list | None = None, at: str = "",
-           kind: str = ANSWER) -> str:
+           kind: str = ANSWER, received: str = "") -> str:
     """Append one turn; returns the `ts` it was written under, or "" when nothing was.
 
     `at` is WHEN IT WAS SAID — the moment the message arrived, stamped once where it came in
@@ -318,6 +348,12 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
     platform sentence to a model and a span whose only role lines are platform sentences becomes no
     distillate.
 
+    `received` is the moment the person's message was received - the `ts` `record` returned for it
+    - on the role's ANSWER to it (PBI 76548): the row says how long it took (`TOOK_MARK`), from that
+    moment to the one this row is written under. A person's line says how long after the role's
+    previous answer it came (`AFTER_MARK`), read from the conversation. Either that cannot be
+    measured is left off the row and said in the log: unknown, never zero.
+
     `project` is the registry project the turn was said on — recorded under its PRODUCT's
     partition, with the mark (see the module's docstring) — or a partition named outright.
 
@@ -334,9 +370,11 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
         from beeverforge.observability.metrics import MetricRecord
         from beeverforge.observability.registry import deployment_metrics_sink
 
-        now = _said_at(at) or datetime.now(UTC)
-        ts = now.isoformat()
+        said = _said_at(at) or clock()
+        ts = said.isoformat()
         extra = {**_stored_text(text, where.key, thread), "actor": actor, "channel": channel}
+        extra.update(_durations(project, thread=thread, role=role, said=said, received=received,
+                                addressed=addressed))
         if message_id:
             extra["id"] = str(message_id)
         if in_reply_to:
@@ -360,13 +398,90 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
             ts=ts,
             kind=TRANSCRIPT_KIND,
             role=role,
-            expires_at=_expiry(now),
+            expires_at=_expiry(said),
             extra=extra,
         ))
         return ts
     except Exception as exc:  # noqa: BLE001 — never fail a reply because the log did
         log.warning("[%s] could not record a turn of thread %s (%s)", where.key, thread, exc)
         return ""
+
+
+def _durations(project, *, thread: str, role: str, said: datetime, received: str,
+               addressed: bool) -> dict:
+    """The duration a row carries (PBI 76548): an answer's `took_s` when it is given the moment of
+    the message it answers, a person's `after_s` when it is addressed to the role - and nothing
+    else. A duration that cannot be measured is left off, and the log says why."""
+    if role == "agent" and received:
+        took = seconds_between(received, said)
+        if took is None:
+            log.warning("[%s] could not measure how long the answer took in thread %s: it was "
+                        "received at %r and written at %s - a reply cannot be said before the "
+                        "message it answers, so it says nothing of its duration", _key_of(project),
+                        thread, received, said.isoformat())
+            return {}
+        return {TOOK_MARK: took}
+    if role == "person" and addressed:
+        try:
+            return {AFTER_MARK: _since_the_answer(project, thread, said)}
+        except Exception as exc:  # noqa: BLE001 — the line is kept; its wait is unknown
+            log.warning("[%s] could not measure how long after the answer a message of thread %s "
+                        "came (%s) - its row says nothing of it", _key_of(project), thread, exc)
+    return {}
+
+
+#: How many of a conversation's newest rows are read to find the line before a new one: the
+#: withdrawn and the empty ones are skipped, so a handful is plenty.
+BEFORE_ROWS = 8
+
+
+def _since_the_answer(project, thread: str, said: datetime) -> float | None:
+    """Seconds from the role's previous answer in `thread` to `said`, or `None` when the line right
+    before `said` is not the role's: the first message of a conversation, or a person writing
+    twice (their own line, or another person's in a room, is not an answer to wait for)."""
+    previous = None
+    for row in newest_rows(project, thread, limit=BEFORE_ROWS):
+        when = _said_at(str(row.get("ts", "")))
+        if when is None or when >= said or not str((row.get("extra") or {}).get("text", "")
+                                                    ).strip():
+            continue
+        if previous is None or when >= previous[0]:
+            previous = (when, row)
+    if previous is None or str(previous[1].get("role", "")) != "agent":
+        return None
+    return seconds_between(previous[0], said)
+
+
+def newest_rows(project, thread: str, *, limit: int) -> list[dict]:
+    """The newest `limit` rows of one conversation, oldest first, read BY ITS KEY across the
+    product's partitions by the same rule as every read of it (`rows`) - withdrawn lines
+    included. RAISES what the store raises."""
+    from beeverforge.observability.metrics import TicketReadingSink
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    where = _where(project)
+    sink = deployment_metrics_sink()
+    if not isinstance(sink, TicketReadingSink):
+        found = _rows_of_conversation(project, thread)
+    else:
+        found = [row for name in _partitions_of(where)
+                 for row in sink.records_of_ticket(name, TRANSCRIPT_KIND, thread, before="",
+                                                   limit=limit)
+                 if _of_this_product(where, name, row)]
+    found.sort(key=lambda r: (str(r.get("ts", "")), str(r.get("sk", ""))))
+    return found[-limit:]
+
+
+def _partitions_of(where: Partition) -> tuple[str, ...]:
+    """The partitions a product's conversations are read from: its own and its members'."""
+    return tuple(dict.fromkeys((where.key, *where.members))) if where.marked else (where.key,)
+
+
+def rows_of(project, thread: str) -> list[dict]:
+    """EVERY row of one conversation, oldest first, with its `extra` - the read that measures a
+    conversation (`product/time_spent.py`). RAISES what the store raises."""
+    return sorted(_once_each(_rows_of_conversation(project, thread)),
+                  key=lambda r: (str(r.get("ts", "")), str(r.get("sk", ""))))
 
 
 def _stored_text(text: str, key: str, thread: str) -> dict:
@@ -729,6 +844,12 @@ def _text_of(extra: dict) -> str:
     return text
 
 
+def _took_of(extra: dict) -> float | None:
+    """How long an answer took, as its row says - `None` for a row that does not (unknown)."""
+    took = extra.get(TOOK_MARK)
+    return float(took) if isinstance(took, (int, float)) and not isinstance(took, bool) else None
+
+
 def _turn(row: dict) -> Turn:
     """One stored row as the turn it records — the one reading `recent` and `page` share."""
     extra = row.get("extra") or {}
@@ -738,7 +859,8 @@ def _turn(row: dict) -> Turn:
                 id=str(extra.get("id", "") or ""),
                 in_reply_to=str(extra.get("in_reply_to", "") or ""),
                 addressed=_addressed(row),
-                attachments=tuple(extra.get("attachments") or ()))
+                attachments=tuple(extra.get("attachments") or ()),
+                took_s=_took_of(extra))
 
 
 #: How many turns one PAGE of a conversation holds, for the people in it (#566): the catch-up a

@@ -331,6 +331,14 @@ PARAMS: dict[str, str] = {
     # the product role
     "token": "the token identifying the proposal being answered — copy it from the proposal",
     "thread": "the conversation this turn belongs to, if continuing one",
+    # the time spent in the conversation with the product role (PBI 76548)
+    "period": "`day` (the default) or `week`: UTC days, or ISO weeks starting on Monday",
+    "since": "the first day, e.g. `2026-12-14`, or a moment; empty is from the start",
+    "until": "the last day, e.g. `2026-12-14`, which is included, or a moment, which is not; "
+             "empty is up to now",
+    "person": "only this person's rows, by their id; a product admin reads anybody's, anybody else "
+              "reads their own whatever they ask",
+    "format": "`json` (the default), or `csv`, which adds the same rows as a CSV text in `csv`",
     "before": "the cursor of an earlier page of a conversation — the `earlier` value the page "
               "after it handed back; empty for the newest page",
     "context": "what the person is looking at: `{page, project, card}` as the panel's page says "

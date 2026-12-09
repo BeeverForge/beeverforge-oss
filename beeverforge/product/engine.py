@@ -84,6 +84,8 @@ from beeverforge.product.language import held_in, recorded
 from beeverforge.product.staging import (
     _expired_recently,
     _proposal_summary,
+    asked_under,
+    asking,
     brings_back,
     consume,
     find_waiting,
@@ -197,6 +199,11 @@ class Reply(BaseModel):
     addressed_to: str = ""
     in_reply_to: str = ""
     conversation: str = ""
+    #: HOW LONG THIS ANSWER TOOK, in seconds (PBI 76548): from the person's message being received
+    #: to the moment the reply was written, as the transcript's row for it says. `None` for a reply
+    #: that is not recorded as an answer (a receipt, a hand-off) and for one whose duration could
+    #: not be measured - unknown, never zero.
+    took_s: float | None = None
 
 
 class Message(BaseModel):
@@ -470,7 +477,8 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         # A PERSON ENDED THE TURN: no reply to record, nothing staged — what was shown, and the
         # platform's line
         reply = None
-        halted = stopped_replies(project, message, shown=ended.shown, again=again)
+        halted = stopped_replies(project, message, shown=ended.shown, again=again,
+                                 received=arrival_ts or message.at)
     except Exception:  # noqa: BLE001 — a bad message must never kill the socket
         # SILENCE IS THE WORST ANSWER. Returning None here meant the person wrote to their PO and
         # got nothing — indistinguishable from being ignored, and invisible to us until they
@@ -489,7 +497,12 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         if reply:
             # recorded from the TEXT even when it carries options — her memory must hold the
             # proposal she made, whichever way it reaches the person
-            _answered(project, message, reply, again=again)
+            # AND HOW LONG IT TOOK (PBI 76548): from the person's line to this reply
+            took = _answered(project, message, reply, again=again,
+                             received=arrival_ts or message.at)
+            if took is not None:
+                reply = (reply if isinstance(reply, Reply) else Reply(text=str(reply))
+                         ).model_copy(update={"took_s": took})
         release(ex.module if ex is not None else module)
         turn_log.finish(spent, spending, project=name)
     said = list(ex.replies) if ex is not None else []
@@ -503,38 +516,50 @@ def turn(project, message: Message, *, module=None, again: bool = False,
 
 
 def stopped_replies(project, message: Message, *, shown: str = "", again: bool = False,
-                    arrived: bool = True) -> list[Reply]:
+                    arrived: bool = True, received: str = "") -> list[Reply]:
     """What a stopped turn says and keeps (#76546): the words the person had been shown, recorded
     as the role's line and marked `stopped`, and the platform's own line in the person's language —
     the two replies, and the two rows the transcript keeps.
 
     THE ONLY THINGS A STOPPED TURN WRITES. `arrived` is False for a turn stopped before the engine
     began (it waited for a slot), whose arrival line was never written: it is written here, under
-    the moment it was said, as `turn` writes it."""
+    the moment it was said, as `turn` writes it.
+
+    `received` is the moment the person's line was recorded (what `turn` holds as its arrival),
+    so each line says how long it took (PBI 76548): the LAST line, the platform's own, is the
+    answer, and the one the person's time is read from. Empty is the message's own moment."""
     from beeverforge.memory import transcript
     from beeverforge.product import voice
 
+    received = received or message.at
     if not arrived:
         project, _ = held_in(project, message, None)    # `turn` has done this for one that began
     line = voice.stopped(language=getattr(project, "language", None))
     text = str(shown or "").strip()
+    lines = ([text] if text else []) + [line]
+    took: list[float | None] = []
     try:
         if not arrived:
-            transcript.record(project, thread=message.conversation, role="person",
-                              text=message.text, actor=message.speaker, channel=message.room,
-                              message_id=message.id, in_reply_to=message.in_reply_to,
-                              at=message.at, **_files_of(message))
+            received = transcript.record(
+                project, thread=message.conversation, role="person", text=message.text,
+                actor=message.speaker, channel=message.room, message_id=message.id,
+                in_reply_to=message.in_reply_to, at=message.at,
+                **_files_of(message)) or received
         if again:
             transcript.supersede(project, thread=message.conversation, answering=message.id)
-        for said in ([text] if text else []) + [line]:
+        for said in lines:
+            moment = transcript.clock()
             transcript.record(project, thread=message.conversation, role="agent", text=said,
-                              channel=message.room, in_reply_to=message.id, kind=STOPPED)
+                              channel=message.room, in_reply_to=message.id, kind=STOPPED,
+                              at=moment.isoformat(), received=received)
+            took.append(transcript.seconds_between(received, moment))
     except Exception:  # noqa: BLE001 — the stop is the answer; a record that failed is logged
         log.warning("[%s] could not record the stopped turn", getattr(project, "name", "?"),
                     exc_info=True)
+    took += [None] * (len(lines) - len(took))
     return [Reply(text=said, addressed_to=message.speaker, in_reply_to=message.id,
-                  conversation=message.conversation)
-            for said in ([text] if text else []) + [line]]
+                  conversation=message.conversation, took_s=how_long)
+            for said, how_long in zip(lines, took, strict=True)]
 
 
 #: The kind a stopped turn's lines are recorded as: neither the role's answer nor a platform line a
@@ -581,20 +606,28 @@ def _summariser(project):
                            thread_memory.PHASE)
 
 
-def _answered(project, message: Message, reply: Reply | str, *, again: bool) -> None:
-    """Record the role's answer to `message` — ONE answer per message (#394).
+def _answered(project, message: Message, reply: Reply | str, *, again: bool,
+              received: str = "") -> float | None:
+    """Record the role's answer to `message` — ONE answer per message (#394) — and return how long
+    it took in seconds (PBI 76548), or `None` when that could not be measured.
 
     A turn run again answers again, and the conversation publishes only this attempt's answer; an
     earlier attempt's, recorded before its worker died, is withdrawn first so it is not kept as
     something the person was told. Only on a retry: a first attempt has nothing to withdraw, and
-    the read it would cost is paid by the rare turn that needs it."""
+    the read it would cost is paid by the rare turn that needs it.
+
+    HOW LONG IT TOOK is measured from `received` - the moment the person's line was recorded - to
+    the moment THIS line is written: the final reply, whatever streamed before it. The line is
+    written under that moment, so the row and the number the reply carries are one."""
     from beeverforge.memory import transcript
 
     if again:
         transcript.supersede(project, thread=message.conversation, answering=message.id)
+    moment = transcript.clock()
     transcript.record(project, thread=message.conversation, role="agent",
                       text=_text_of(reply), channel=message.room, in_reply_to=message.id,
-                      kind=_reply_kind(reply))
+                      kind=_reply_kind(reply), at=moment.isoformat(), received=received)
+    return transcript.seconds_between(received, moment) if received else None
 
 
 def _text_of(reply: Reply | str) -> str:
@@ -804,6 +837,7 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
       model: a polite reply, and a delivery still recorded as unconfirmed;
       the expiry last — with a delivery loop open, a bare "sim" answers "did it work?".
     """
+    from beeverforge.product.followup import reads_as_a_reply
     from beeverforge.product.module import may_act, unauthorized_message
 
     lang = getattr(project, "language", None)
@@ -825,6 +859,15 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
         return Settled(offer(project, waiting_key, _the_whole_proposal(project, waiting)),
                        waiting)
 
+    # …AND THE QUESTIONS A DRAFT WAITS ON, when nothing is staged (#670): the chat asked one, the
+    # whole list is the same step away.
+    if not waiting and asks_to_see_all(without_the_roles_address(text, project)):
+        from beeverforge.product.voice import asked_all
+
+        waits = asked_under(thread, channel, person=user)
+        if waits:
+            return Settled(asked_all(questions=waits, language=lang), None)
+
     # A REPLY THE WORD LIST CANNOT READ IS NOT A "NO". `is_yes` is deliberately narrow (it accepts
     # "sim", "pode registrar", and nothing needing interpretation); everything else used to fall
     # straight through to conversation, so "Sim — registre." wrote nothing while the reply said it
@@ -834,7 +877,8 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # assigned when the model is consulted at all
     judged_yes = judged_no = False
     rejected = None
-    if waiting and not is_yes(text, project=project) and not is_no(text, project=project):
+    if (waiting and not is_yes(text, project=project) and not is_no(text, project=project)
+            and reads_as_a_reply(text)):
         verdict = "neither"
         try:
             verdict = module.confirmed(text, proposal=_proposal_summary(waiting))
@@ -1166,10 +1210,12 @@ def fast(project, message: Message, *, module=None, again: bool = False) -> list
     thread, channel = message.conversation, message.room
     reply: Reply | str | None = None
     ex: Exchange | None = None
+    arrival_ts = ""
     try:
-        transcript.record(project, thread=thread, role="person", text=message.text,
-                          actor=message.speaker, channel=channel, message_id=message.id,
-                          in_reply_to=message.in_reply_to, at=message.at, **_files_of(message))
+        arrival_ts = transcript.record(
+            project, thread=thread, role="person", text=message.text, actor=message.speaker,
+            channel=channel, message_id=message.id,
+            in_reply_to=message.in_reply_to, at=message.at, **_files_of(message)) or ""
     except Exception:  # noqa: BLE001 — the record must never cost the person their answer
         log.warning("[%s] could not record the incoming turn", name, exc_info=True)
     try:
@@ -1186,7 +1232,11 @@ def fast(project, message: Message, *, module=None, again: bool = False) -> list
         reply = broke(language=getattr(project, "language", None))
     finally:
         if reply:
-            _answered(project, message, reply, again=again)
+            took = _answered(project, message, reply, again=again,
+                             received=arrival_ts or message.at)
+            if took is not None:
+                reply = (reply if isinstance(reply, Reply) else Reply(text=str(reply))
+                         ).model_copy(update={"took_s": took})
         release(ex.module if ex is not None else module)
     said = list(ex.replies) if ex is not None else []
     if reply:
@@ -1831,15 +1881,19 @@ def _offer_the_answer(ex: Exchange, answer) -> Reply | str | None:
         composed = action_sessions.compose_answer(
             ex.project, ex.module, question=str(session.about.get("question") or ""),
             dialogue=str(getattr(ex, "conversation", "") or ""), latest=text or "(a file)",
-            record_language=recorded(ex.project), person_language=ex.lang or "")
+            record_language=recorded(ex.project), person_language=ex.lang or "",
+            # THE REQUIREMENT'S OPEN QUESTIONS, for the same call to say which the answer settles
+            questions=[] if card else action_sessions.session_questions(session))
         if composed is None:
             return None
     except Exception:  # noqa: BLE001 — the person's own words are the answer, and it is said
         log.warning("[%s] could not compose the answer for the Tech Lead — the person's own "
                     "words are offered", getattr(ex.project, "name", "?"), exc_info=True)
-        composed = {"record": text, "shown": text}
+        composed = {"record": text, "shown": text, "settles": [], "spoken": {}}
     replaced = remember(ex.key, {"kind": "tl_answer", "thread": ex.thread, "card": card,
                                  "text": composed["record"], "shown": composed["shown"],
+                                 "settles": composed.get("settles") or [],
+                                 "spoken": composed.get("spoken") or {},
                                  "attachments": files, "seq": ex.seen, "source": ex.source or "",
                                  "channel": ex.channel},
                         lang=ex.lang, project=ex.project, person=ex.user)
@@ -2304,7 +2358,20 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
 
         log.info("BEEVERFORGE_PRODUCT_DRAFT_ASKS_FIRST project=%s questions=%d",
                  getattr(project, "name", "?"), len(first))
-        return preamble + asked_first(questions=_not_yet_asked(first, preamble), language=lang)
+        # ONE QUESTION, IN THE PERSON'S LANGUAGE (#670): the first still unanswered — the drafter
+        # is written again from every answer, so its first entry is always the next one — said as
+        # the drafter said it for the person (`ask_first_spoken`), the record's own words when it
+        # gave none. The rest wait behind it, counted, and "show it" lists all of them.
+        spoken = [str(q).strip() for q in (getattr(draft, "ask_first_spoken", None) or [])
+                  if str(q).strip()] or first
+        asking(thread, spoken)
+        # A LEAD THAT ALREADY ASKS ONE OF THEM IS THE QUESTION: nothing is appended to it, and the
+        # line counts only what it has not asked.
+        unasked = _not_yet_asked(spoken, preamble)
+        shown = unasked[:1] if len(unasked) == len(spoken) else []
+        return preamble + asked_first(
+            questions=shown, more=len(unasked) - len(shown), language=lang)
+    asking(thread, None)
     replaced = remember(thread, {"answer": answer, "asked_by": asked_by or user, "date": "",
                                  "source": source, "kind": "draft", "channel": channel,
                                  "seq": seen,

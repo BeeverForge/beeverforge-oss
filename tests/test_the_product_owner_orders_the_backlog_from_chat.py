@@ -52,7 +52,9 @@ def test_the_prompt_teaches_the_marker_between_the_card_and_the_queue():
     """Born in the prompt, like the other markers; placed between the card paragraph and the
     queue one, and it says the two things a person needs: top first as they said it, and nothing
     starts."""
-    src = (ROOT / "beeverforge" / "product" / "role.py").read_text(encoding="utf-8")
+    from tests.the_po_turn_bed import role_source
+
+    src = role_source()
     ticket_at = src.index("A card is not a promise")
     order_at = src.index("[[ORDEM: 7, 3, 9]]", ticket_at)
     queue_at = src.index("IF THEY ASKED TO START THE WORK", order_at)

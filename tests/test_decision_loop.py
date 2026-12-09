@@ -325,7 +325,9 @@ def test_the_prompt_demands_one_marker_per_decision():
 
     # the instruction lives in `answer()`'s task text, which is where the marker is asked for —
     # asserting on the generic `_prompt()` would pass while the real prompt said nothing
-    task = inspect.getsource(ProductRole.answer)
+    from tests.the_po_turn_bed import role_source
+
+    task = inspect.getsource(ProductRole.answer) + role_source()
     assert "ONE MARKER PER DECISION" in task
     assert "six marker lines" in task, "the instruction does not make the count explicit"
     assert "The label may be as long as it needs" in task, "the prompt still implies labels must be short"

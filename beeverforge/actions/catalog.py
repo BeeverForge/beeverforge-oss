@@ -29,6 +29,7 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -2767,6 +2768,7 @@ _REFUSAL_CODE: Mapping[str, str] = {
     "already_closed": CONFLICT,
     "already_there": CONFLICT,
     "not_valid": INVALID,
+    "questions_open": CONFLICT,
 }
 
 
@@ -2796,6 +2798,10 @@ def _write_outcome(result, *, did: str, **data) -> Outcome:
                    number=int(getattr(result, "number", 0) or 0),
                    merged=bool(getattr(result, "merged", False)),
                    existed=bool(getattr(result, "existed", False)))
+    if getattr(result, "thread", ""):
+        # THE CONVERSATION A REFUSAL POINTS AT (`questions_open`): where the open questions are
+        # settled, for the panel's link
+        payload["thread"] = str(result.thread)
     if not ok:
         said = detail or (f"could not {did}, and the module said nothing about why — which is "
                           f"itself a defect worth reporting.")
@@ -3109,7 +3115,35 @@ async def _product_requirement(*, project: str, by: Actor, number: object = "") 
         gaps.append("the documents it cites could not be read")
     one = requirement_view.read(found, tickets=tickets, stages=stages, documents=documents,
                                 gaps=gaps)
+    # WHETHER THE ACCEPT BUTTON WORKS, AND IF NOT WHY (ADR-0047, 2026-12-09): `product_accept`
+    # refuses while the requirement's gate conversation holds open questions, and the page says so
+    # before the click, in the same words
+    one.update(await asyncio.to_thread(_can_accept, proj, found))
     return done(f"REQ-{wanted:04d} — {found.title}", project=proj.name, **one)
+
+
+def _can_accept(proj, req) -> dict:
+    """`{can_accept, why_not, gate_thread}` of requirement `req`: `why_not` is the sentence the
+    refusal would say, in the project's language, and `gate_thread` the conversation that settles
+    it — "" when nothing holds it. A requirement already agreed, or no longer in force, cannot be
+    accepted either, and says so."""
+    from beeverforge.product import action_sessions
+    from beeverforge.product.voice import engine_said, questions_still_open
+
+    lang = getattr(proj, "language", None)
+    number = int(req.number)
+    if req.is_promise:
+        return {"can_accept": False, "gate_thread": "",
+                "why_not": engine_said("already_agreed", language=lang, number=number)}
+    if not req.is_live:
+        return {"can_accept": False, "gate_thread": "",
+                "why_not": engine_said("accept_dropped", language=lang, number=number)}
+    gate = action_sessions.gate_of(proj, number, str(req.body or ""))
+    if gate is None:
+        return {"can_accept": True, "why_not": "", "gate_thread": ""}
+    return {"can_accept": False, "gate_thread": gate.thread,
+            "why_not": questions_still_open(number=number, count=len(gate.questions),
+                                            language=lang)}
 
 
 def _corpus_findings(module, corpus, name: str) -> list:
@@ -4145,6 +4179,28 @@ async def _product_session_share(*, project: str, by: Actor, session: str = "",
                 lines=out.lines, files=out.files, private_erased=out.private_erased)
 
 
+def _named_conversation(proj, by: Actor, *, session: str, thread: str):
+    """The conversation a read names, if the caller may read it: `(kind, item, key, None)` with
+    `kind` "room", "shared" or "private", or `(None, None, "", refusal)`. `thread` names the room
+    or a shared conversation, `session` one of the caller's own ("" the first); anything else - a
+    conversation of another project, one nobody opened, somebody's private one - is not found."""
+    named = str(thread or "").strip()
+    if named:
+        if named == proj.name:
+            return "room", None, named, None
+        item, why = _shared_conversation(proj, named)
+        if why:
+            return None, None, "", why
+        if not _may_read_it(proj, by, item):
+            return None, None, "", refused(NOT_FOUND, "there is no such conversation in this "
+                                                      "project.")
+        return "shared", item, item.key, None
+    key, why = _own_conversation(by, session)
+    if why:
+        return None, None, "", why
+    return "private", None, key, None
+
+
 async def _product_conversation(*, project: str, by: Actor, session: str = "",
                                 thread: str = "") -> Outcome:
     """WHO WILL BE ABLE TO READ a conversation, and what the caller may do with it — said before a
@@ -4160,28 +4216,96 @@ async def _product_conversation(*, project: str, by: Actor, session: str = "",
     from beeverforge.product import shared
     from beeverforge.product.sessions import ERASED, STAYS
 
-    named = str(thread or "").strip()
-    if named:
-        if named == proj.name:
-            kind, item, key = "room", None, named
-        else:
-            item, why = _shared_conversation(proj, named)
-            if why:
-                return why
-            if not _may_read_it(proj, by, item):
-                return refused(NOT_FOUND, "there is no such conversation in this project.")
-            kind, key = "shared", item.key
-    else:
-        key, why = _own_conversation(by, session)
-        if why:
-            return why
-        kind, item = "private", None
+    kind, item, key, why = _named_conversation(proj, by, session=session, thread=thread)
+    if why:
+        return why
     manage = kind == "shared" and _may_manage(proj, by, item)
     return done(shared.audience(proj, key)["readers"],
                 **shared.audience(proj, key),
                 can_rename=kind == "private" or manage, can_delete=kind == "private" or manage,
                 can_share=kind == "private",
                 on_delete={"erased": list(ERASED), "stays": list(STAYS)} if kind != "room" else {})
+
+
+async def _product_time(*, project: str, by: Actor, period: str = "day", since: str = "",
+                        until: str = "", person: str = "", format: str = "json") -> Outcome:  # noqa: A002
+    """HOW MUCH TIME THE PEOPLE SPEND WITH THE PO, per person and per UTC day or ISO week (PBI
+    76548): the PO's total answering time, and the person's total time in the conversation, with
+    the rule for pauses stated in the answer - `rule`, `rows`, `totals`, `unknown` (rows from
+    before the durations were written, counted in no figure) and `gaps`. `format="csv"` adds
+    `csv`, the same rows as a UTF-8 text with a header.
+
+    A PRODUCT ADMIN READS EVERYBODY'S; ANYBODY ELSE READS THEIR OWN, and is shown nothing of another
+    person's whoever they ask for. READ-ONLY, from the transcript every conversation is kept in."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.memory import transcript
+    from beeverforge.product import time_spent
+    from beeverforge.product.module import may_act
+
+    period, shape = str(period or "day").strip().lower(), str(format or "json").strip().lower()
+    if period not in time_spent.PERIODS:
+        return refused(INVALID, f"{period!r} is not a period: ask for `day` or `week`.")
+    if shape not in time_spent.FORMATS:
+        return refused(INVALID, f"{shape!r} is not a format: ask for `json` or `csv`.")
+    try:
+        start, end = time_spent.window(since, until)
+    except ValueError as exc:
+        return refused(INVALID, str(exc))
+    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    lookback = (start - timedelta(days=1)).isoformat() if start is not None else ""
+
+    def _read() -> list[dict]:
+        return [row for page in transcript.scan(proj, since=lookback) for row in page]
+
+    try:
+        found = await asyncio.to_thread(_read)
+    except Exception as exc:  # noqa: BLE001 — said: an unreadable record is not an empty one
+        log.warning("[%s] could not read the conversations to measure their time (%s)", proj.name,
+                    exc)
+        return refused(UNAVAILABLE, "I could not read the conversations just now, so no time "
+                                    "was measured — try again in a moment.")
+    from beeverforge.product.engine import _name_of
+
+    figures = time_spent.report(
+        found, period=period, pause_s=time_spent.pause_minutes() * 60, since=start, until=end,
+        person=str(person or "").strip(), only=None if admin else by.id,
+        display=lambda who: _name_of(who) or who, language=getattr(proj, "language", None))
+    extra = {"csv": time_spent.to_csv(figures)} if shape == "csv" else {}
+    return done(f"time spent in the conversation with the product role of {proj.name}, per "
+                f"{period}: {len(figures['rows'])} row(s)", project=proj.name, **figures, **extra)
+
+
+async def _product_conversation_time(*, project: str, by: Actor, session: str = "",
+                                     thread: str = "") -> Outcome:
+    """THE HEADER LINE OF A CONVERSATION (PBI 76548): how long the PO took to answer and how long
+    the people in it took to reply, on average - `po_answered_avg_s`, `person_replied_avg_s`
+    (`null` with nothing measured behind it), how many `answers` and `messages` they are made of
+    and how many messages were a `paused` gap, which the average leaves out. Readable by whoever
+    may read the conversation (`product_conversation`'s rule), and by nobody else."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.memory import transcript
+    from beeverforge.product import time_spent
+
+    _kind, _item, key, why = _named_conversation(proj, by, session=session, thread=thread)
+    if why:
+        return why
+    try:
+        found = await asyncio.to_thread(transcript.rows_of, proj, key)
+    except Exception as exc:  # noqa: BLE001 — said: an unreadable conversation is not a quick one
+        log.warning("[%s] could not read a conversation to measure its time (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read the conversation just now — try again in a "
+                                    "moment.")
+    figures = time_spent.conversation_figures(found, pause_s=time_spent.pause_minutes() * 60)
+    return done("how long the product role took to answer here, and how long the person took to "
+                "reply", **figures)
 
 
 async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
@@ -5303,7 +5427,7 @@ async def _product_propose(*, project: str, by: Actor, answer: object = None,
 
 
 async def _product_accept(*, project: str, number: str, by: Actor,
-                          yes: object = False) -> Outcome:
+                          yes: object = False, force: object = False) -> Outcome:
     """Turn a written requirement into a PROMISE the factory defends (ADR-0032).
 
     The single most consequential act on this surface: after it, the factory ARGUES FROM this
@@ -5328,7 +5452,11 @@ async def _product_accept(*, project: str, number: str, by: Actor,
             INVALID,
             f"nothing was accepted: after this the factory argues FROM requirement {num}, and "
             f"refuses work that contradicts it. That needs `yes`.")
-    result = await asyncio.to_thread(lambda: module.accept(num, actor=by.id))
+    # THE GATE GATES (ADR-0047, 2026-12-09): a requirement with open questions in an unsettled
+    # needs-action conversation is refused, pointing at the conversation (`data["thread"]`). `force`
+    # accepts anyway, and the module records that in the decision register.
+    result = await asyncio.to_thread(
+        lambda: module.accept(num, actor=by.id, force=_said_yes(force)))
     accepted = _write_outcome(result, did=f"accepted requirement {num}", project=proj.name)
     if not accepted.ok:
         return accepted
@@ -12360,6 +12488,30 @@ CATALOG: dict[str, ActionSpec] = {
             needs_admin=False,
         ),
         ActionSpec(
+            name="product_time",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="how much time people spend with the product role, per person and per day "
+                    "or week: its answering time, theirs, and the rule for pauses",
+            run=_product_time,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("period", "since", "until", "person", "format"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_conversation_time",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="how long the product role took to answer in a conversation, and how long "
+                    "the person took to reply, on average — the line for its header",
+            run=_product_conversation_time,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "thread"),
+            needs_admin=False,
+        ),
+        ActionSpec(
             name="product_documents",
             scope=PRODUCT,
             needs_code=False,
@@ -12491,7 +12643,11 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_accept,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
-            optional=("yes",),
+            optional=("yes", "force"),
+            params={"force": "`true` to accept although the requirement still has open "
+                             "questions in its needs-action conversation: it is recorded in the "
+                             "decision register, and the conversation is settled as accepted "
+                             "with questions open"},
         ),
         ActionSpec(
             name="product_break_down",

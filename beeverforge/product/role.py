@@ -20,6 +20,7 @@ artefact is far worse than from a visible error.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import time
 from datetime import UTC, datetime
@@ -348,6 +349,10 @@ _SEARCH_RE = re.compile(r"\[\[BUSCA:\s*(?P<query>(?:(?!\]\])[^\n]){2,})\]\]")
 #: a role that is lost, and the answer it owes the person is better than another search.
 SEARCH_ROUNDS = 2
 SEARCHES_PER_ROUND = 3
+#: The switch of the lean answer prompt (lot 6, slice 2): anything but an off word leaves it on.
+LEAN_ENV = "BEEVERFORGE_PRODUCT_LEAN"
+#: …and of handing the stable part of it over as a system prompt, which the API can cache.
+SYSTEM_PREFIX_ENV = "BEEVERFORGE_PRODUCT_SYSTEM_PREFIX"
 
 #: THE PLAN THE ROLE LAYS OUT (#485): `[[PLANO: <item> | <item> | …]]`, the requirements it says
 #: it will write in this conversation, in order. The engine records it (`product/plans.py`) and
@@ -485,6 +490,10 @@ class RequirementDraft(BaseModel):
     #: would change `must_be_true`. Any entry and nothing is staged — the person is asked, and the
     #: draft is written from their answer. `questions` stays the requirement's open questions.
     ask_first: list[str] = Field(default_factory=list)
+    #: `ask_first` SAID IN THE LANGUAGE THE PERSON SPEAKS, entry for entry — what the chat asks
+    #: (one at a time). `ask_first` stays in the record's language. Never recorded; a draft
+    #: without it is asked in the record's.
+    ask_first_spoken: list[str] = Field(default_factory=list)
     conflicts: list[Conflict] = Field(default_factory=list)
     supersedes: list[int] = Field(default_factory=list)
     #: the product's own fields and sections (`template.yaml`, ADR-0058), by name. Written only
@@ -756,6 +765,7 @@ Return ONLY a JSON object (no prose, no code fences):
   "affects": [str],
   "questions": [str],
   "ask_first": [str],
+  "ask_first_spoken": [str],
   "summary": [str],
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
@@ -788,6 +798,9 @@ in `questions`, which stays in the requirement as an open question.
 45 words in all, saying what this requirement would mean for them — what they would get, not how
 the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
 language of the rest; it is never recorded.
+
+`ask_first_spoken` IS `ask_first` IN THE LANGUAGE THE PERSON SPEAKS: the same questions, the same
+order, one short sentence each, as you would ask them aloud. The chat asks ONE of them at a time.
 
 A conflict's `explanation` is written whole, in the language of the record. Its `gist` is ONE short
 line of it (what it ties to, or what it would change), in the language the person speaks: the chat
@@ -885,6 +898,26 @@ _CLAIM_MUST_BE_EARNED = [
     "you can name it: the path you opened and what came back. With no failed attempt to name, "
     "there is nothing to report — read what is there and answer the question.",
 ]
+
+
+def _how_tos() -> dict[str, str]:
+    """`how-to/*.md`: the three procedures of the role file that an answer does not need on every
+    turn — how a requirement is written, what to do with requirements imported from elsewhere,
+    and what a card is — cut out of `product.md` by their headings, so there is one text."""
+    wanted = {"When you write a requirement": "write-a-requirement.md",
+              "When requirements arrived from somewhere else": "imported-requirements.md",
+              "Cards": "cards.md"}
+    out: dict[str, str] = {}
+    heading, body = "", []
+    for line in [*(role_prompt("product") or "").splitlines(), "# "]:
+        if line.startswith("# "):
+            if heading in wanted:
+                out[f"how-to/{wanted[heading]}"] = (f"# {heading}\n\n"
+                                                    + "\n".join(body).strip() + "\n")
+            heading, body = line[2:].strip(), []
+        else:
+            body.append(line)
+    return out
 
 
 def requirement_index(corpus: Corpus, *, include_superseded: bool = False,
@@ -1332,174 +1365,17 @@ class ProductRole:
         conversations of the product (`engine._with_elsewhere`): the first is append-only between
         two turns and sits where a prompt cache can keep it; the second changes with the question
         and sits with the rest of the volatile blocks."""
+        from beeverforge.product import acts
+
+        lean = self._lean()
+        where = self.mounted.get("facts") or ""
+        # THE RULEBOOK IS PAID WHERE IT IS USED (lot 6, slice 2): a pack that holds the act files
+        # gets the grammar and `always`; a pack that does not gets every paragraph, as ever
+        instruction = ("\n\n".join((acts.head(), acts.time(), acts.grammar(where),
+                                    acts.always(where))) if lean else acts.inline())
         prompt = self._prompt(
-            "Answer the message below the way \"How you talk\" says: a few sentences and one "
-            "question at most; no preamble, no fenced JSON, no markdown headers. Point at the "
-            "REQUIREMENT NUMBER behind every factual claim — that is shared vocabulary — but "
-            "never at a file path or a ticket, and say plainly when you "
-            "cannot tell from what you have.\n\n"
-            "TIME IS READ, NEVER ASSUMED. The `## When` section says what day and time it is and "
-            "how long ago this conversation's previous message was; every line of the conversation "
-            "carries when it was said. Words like \"today\", \"yesterday\", \"last week\" or "
-            "\"a moment ago\", in whatever language, are true only when those dates make them "
-            "true — a conversation picked up "
-            "after five days was left five days ago, not yesterday. When the dates do not settle "
-            "it, name the date instead of a relative word.\n\n"
-            "THEN decide what the person was doing. If they ASKED FOR SOMETHING the product does "
-            "not do yet — a need, a change, a complaint that implies one — end your reply with the "
-            f"marker {REQUEST_MARKER} on its own line — NOT for a change to {SHOWN_OR_WORDED}: "
-            f"that is a card they asked for, below. {STAGED_AFTER_YOUR_REPLY} If they "
-            "asked a question, or were "
-            "discussing something already decided, do not add it. The marker is how a conversation "
-            "turns into a written requirement, so a missing one loses the request and a spurious "
-            f"one asks somebody to confirm a requirement they never made. {REQUEST_WHEN}"
-            f"\n\n{PLAN_RULE}\n\n"
-            "IF THEY TRIED A CHANGE THAT IS WAITING ON THEM — a card whose change is built and "
-            "waits for a person to look at it before it goes into the product, its preview or "
-            "the change itself — and they say what is STILL WRONG with it, or what they want "
-            "different before it goes in, end with [[AJUSTE: #N]] on its own line, N the card's "
-            f"number. {STAGED_AFTER_YOUR_REPLY} What is prepared is what the next pass on that "
-            "same change must do, and the card's criteria as they must read now — the bar the "
-            "pass is judged against. Say in your reply what you understood is still wrong and "
-            "which criterion was loose, if one was. It is NOT a defect nor a new request: what "
-            "they tried has not gone into the product yet. Do NOT use it for a card no change of "
-            "which waits on them, nor when they are happy with what they tried.\n\n"
-            "IF THEY TRIED A CHANGE THAT IS WAITING ON THEM AND SAY IT IS RIGHT — what they tried "
-            "is what they asked for, \"that's it\", \"it works the way I asked\" — end with "
-            "[[ACEITE: #N]] on its own line, N the card's number. "
-            f"{STAGED_AFTER_YOUR_REPLY} What is prepared is their yes, recorded against the "
-            "version they tried in its preview. Do NOT use it when they still want something "
-            "different (that is [[AJUSTE: #N]]), nor for a card no change of which waits on them, "
-            "nor for agreeing to a requirement.\n\n"
-            "THE ACTS ON A REQUIREMENT below are read from what they mean, in whatever language "
-            "and words they use — never from a fixed sentence. ONE ACT PER REPLY: when they ask "
-            "for two at once, end with the first and say in your reply that the other comes after "
-            "they answer this one.\n\n"
-            "IF THEY SAY A REQUIREMENT IS AGREED — \"you can accept 66\", \"yes, I agree with "
-            "requirement 66\", \"done, 66 is agreed\" — end with [[ACORDO: REQ-NNNN]] on its own "
-            f"line, NNNN the requirement's number. {STAGED_AFTER_YOUR_REPLY} Agreeing turns the "
-            "written text into a promise the factory defends and builds from, the most "
-            "consequential act in this conversation: use it only when they SAY it is agreed. NOT "
-            "for a question about it (\"is 66 good to go?\"), a plan (\"we will accept 66 "
-            "tomorrow\"), a refusal (\"do not accept 66 yet\"), nor for a change they tried in "
-            "its preview (that is [[ACEITE: #N]]).\n\n"
-            "IF THEY SAY A REQUIREMENT IS NO LONGER WANTED — \"you can throw 66 away\", \"we are "
-            "not doing requirement 2 any more\", \"2 is out of scope\" — end with [[DESCARTE: "
-            "REQ-NNNN; <why, in their words>]] on its own line, nothing after the `;` when they "
-            f"gave no reason. {STAGED_AFTER_YOUR_REPLY} It takes the requirement off the table "
-            "with nothing in its place, and the reason is written on the record and read back "
-            "months later, so it is theirs, never yours. NOT for a question or a doubt (\"drop 2? "
-            "does it still make sense?\"), nor for a requirement they want written differently — "
-            "that is a new request.\n\n"
-            "IF THEY STATE A DECISION TO BE WRITTEN INTO A REQUIREMENT — \"record on requirement "
-            "6 that the cut-off is the 25th\", \"note on 6: the owner's draw is a fixed "
-            "expense\" — end with [[REGISTRO: REQ-NNNN; <the decision, in their words>]] on its "
-            f"own line. {STAGED_AFTER_YOUR_REPLY} The sentence is written into the requirement's "
-            "register of decisions as you put it, under their name, and nobody edits that "
-            "register afterwards: carry their words, never a paraphrase or a conclusion of yours. "
-            "It does not change what the requirement promises. NOT for a decision you need FROM "
-            "them (that is [[DECISAO: …]]), nor for one still being discussed.\n\n"
-            "IF THEY DICTATE A FACT ABOUT THE BUSINESS FOR YOU TO KEEP — \"note that the firm "
-            "uses Primavera\", \"for the record: closing is always on the 5th\" — end with "
-            f"[[FATO: <the fact, in their words>]] on its own line. {STAGED_AFTER_YOUR_REPLY} "
-            "Only what they TOLD you to note down: never a fact you inferred, a hypothesis being "
-            "discussed, or a question (\"remember the system went down last week?\"). A decision "
-            "about one requirement is [[REGISTRO: …]], not this.\n\n"
-            "IF THEY ASK FOR AN AGREED REQUIREMENT'S CARDS — \"you can write the cards for 66\", "
-            "\"put 66 on the board\", \"break 66 into tasks\" — end with [[QUEBRAR: REQ-NNNN]] on "
-            f"its own line. {STAGED_AFTER_YOUR_REPLY} It files the requirement's cards where new "
-            "work waits; starting any of them is still a person's decision. NOT for a requirement "
-            "not agreed yet (agreeing comes first), and never a single free-standing card for an "
-            "agreed requirement's work: its cards come from its breakdown alone.\n\n"
-            "THE ACTS ON A CARD below are read the same way, and a card is named as the board "
-            "spells it — #1000009, DAR-7, acme/web#1 — in full, never by its last digits.\n\n"
-            "IF THEY ASK TO CLOSE A CARD — \"close #1000009\", \"you can close the one ending in "
-            "9\", \"511 is a duplicate of 288\" — end with [[FECHAR: <card>]] on its own line, "
-            "[[FECHAR: <card>; em favor de <card>]] when its work moved to another card, and "
-            "`; <why, in their words>` after either when they said why. "
-            f"{STAGED_AFTER_YOUR_REPLY} Closed in favour of another card, its work goes on there; "
-            "closed on its own, the work is not being done. NOT for a requirement (that is "
-            "[[DESCARTE: …]]), for a question about a card, nor for one they say NOT to close "
-            "(\"don't close 511 yet\").\n\n"
-            "IF THEY CORRECT WHAT A CARD SAYS — a card you opened from their request or report — "
-            "end with [[CORRIGIR: <card>; <what it should say, in their words>]] on its own line, "
-            "or [[TITULO: <card>; <the new title>]] when only its title changes. "
-            f"{STAGED_AFTER_YOUR_REPLY} The text replaces what the card says, under their name: "
-            "carry their words, never yours. A card that carries out a requirement (its text says "
-            "\"Executes REQ-NNNN\") is never corrected this way, and the platform answers for you "
-            "that the change starts in the requirement: do not announce a correction for it.\n\n"
-            "IF THEY ASK TO WRITE A CARD'S CRITERIA FROM AN AGREED REQUIREMENT — \"align #288 to "
-            "requirement 6\" — end with [[ALINHAR: <card>; REQ-NNNN]] on its own line. "
-            f"{STAGED_AFTER_YOUR_REPLY} It replaces what the card must satisfy with what the "
-            "requirement promises, and cites it.\n\n"
-            "IF THEY ASK TO WRITE THE CRITERIA OF A CARD THAT HAS NONE — \"write the criteria for "
-            "#412\", \"refine 412\" — end with [[REFINAR: <card>]] on its own line. "
-            f"{STAGED_AFTER_YOUR_REPLY} It writes criteria only where there are none; a card that "
-            "has them and no longer says what was agreed is aligned, not refined.\n\n"
-            "If instead they REPORTED THAT SOMETHING IS NOT WORKING — a MALFUNCTION: a control "
-            "or content cut off, hidden or unreachable, an error, lost or wrong data, something "
-            "that does not respond, a layout that breaks — end with [[DEFEITO:REQ-NNNN]] naming "
-            "the requirement it breaks, or [[DEFEITO]] alone when no requirement names it. A "
-            "DEFECT NEEDS NO WRITTEN REQUIREMENT: the promise every product makes is that it "
-            "works, and most of what exists was never written down. \"No requirement mentions "
-            "it\" is NOT a reason to call a malfunction a wish; when the person calls it a bug "
-            "and it is a malfunction, it is a defect. A REQUEST is something the product does "
-            "not do yet, or a change to how it is designed to behave — that one is argued into a "
-            "requirement. Do NOT use the defect marker for a new capability or a change of "
-            f"design. {STAGED_AFTER_YOUR_REPLY}\n\n"
-            "IF THEY ASKED YOU TO OPEN A CARD — \"abre um ticket\", \"cria um card\", \"registra "
-            "uma tarefa\", any way of asking for work to be PUT ON THE BOARD as they described "
-            "it, rather than discussed into a requirement — end with [[TICKET: <title>]] on its "
-            "own line, the title in their words, at most 80 characters, naming the part of the "
-            "product and the problem — never cut, never the request itself. The same marker "
-            f"when they ask to change {SHOWN_OR_WORDED} (\"can you fix it?\"). "
-            f"{STAGED_AFTER_YOUR_REPLY} A card is not a promise: "
-            "it carries no requirement and starts nothing by itself. Do NOT use it for a wish "
-            "you should argue into a requirement, nor for a broken promise, NOR FOR THE WORK OF "
-            "AN AGREED REQUIREMENT, which its breakdown files (the index's `breakdown` column).\n\n"
-            "IF THEY GAVE THE BACKLOG AN ORDER — \"coloca nessa ordem: 7, 3, 9\", \"primeiro o "
-            "7, depois o 3\", \"prioriza o 9\", any way of saying which cards come FIRST — end "
-            "with [[ORDEM: 7, 3, 9]] on its own line, the cards as the board names them — "
-            "7, CONT-412, acme/web#1 — in the order they want, "
-            f"top first, exactly as they said them. {STAGED_AFTER_YOUR_REPLY} Writing the "
-            "order spends nothing and starts "
-            "nothing: the next start follows it. Do NOT use it when they merely mentioned cards, "
-            "and NOT to start work — that is the gesture below.\n\n"
-            "IF THEY ASKED TO START THE WORK that is already agreed — \"can we go ahead?\", "
-            "\"you can start\", \"let's carry on\", \"go for it\", any way of asking for the "
-            f"work to BEGIN rather than to be discussed — end with {QUEUE_MARKER} on its own line. "
-            f"{STAGED_AFTER_YOUR_REPLY} "
-            "The marker is what puts a proposed queue in front of them, and "
-            "an approver's yes on that queue is what SPENDS MONEY. So: a plan (\"let's start "
-            "discussing the report\"), a question about status, or a request for something new is "
-            "NOT this gesture — those are the other markers or no marker at all.\n\n"
-            "IF WHAT THEY REPORT IS THE SYSTEM WORKING AS DESIGNED — the knowledge bundle holds a "
-            "concept whose rule produces exactly the behaviour they describe, and a requirement "
-            "promises it — register no defect and draft no request: TEACH. Say how it works today "
-            "in business words, name the requirement that "
-            "promises it, and end with [[USO: <concept file>; REQ-<n>]] on its own line. If the "
-            "concept describes it but no requirement promises it, say that too — it may be a "
-            "promise worth making.\n\n"
-            "WHATEVER YOU READ THE MESSAGE AS — a broken promise, a wish, or working as designed — "
-            "add [[EVIDENCIA: <the concept files you relied on>; <the REQ-n you relied on>; <the "
-            "code files you opened, as `src/…` paths>]] on its own line, empty when you relied on "
-            "nothing. The confidence the person is shown "
-            "is bounded by what that evidence can be checked against — a concept that is in the "
-            "bundle and fresh, a requirement that exists — never by how sure you sound.\n\n"
-            "FINALLY: if your reply ASKS A PERSON TO DECIDE SOMETHING — anything you cannot do "
-            "without a human choosing — add one line per decision at the very end:\n"
-            "    [[DECISAO: <the decision, in one self-contained sentence>]]\n"
-            "ONE MARKER PER DECISION, and one for EVERY decision you asked for — if your reply "
-            "lists six things you need decided, there are six marker lines. A decision you wrote "
-            "in prose and did not mark is invisible to everything except that one chat message: "
-            "nobody is reminded and it is gone the moment it scrolls away.\n"
-            "Write the label so it still makes sense to somebody reading it in a week with none "
-            "of this conversation in front of them: name the cards or requirement numbers it is "
-            "about. The label may be as long as it needs — being self-contained matters more than "
-            "being short here, and only here: never your reply. "
-            "Add nothing when you asked for nothing: a decision recorded that nobody was asked "
-            "for gets chased at a person who has no idea what it refers to."
-            + self._search_instruction(),
+            instruction
+            + self._search_instruction(lean=lean),
             # ORDER IS LOAD-BEARING (ADR-0024 §2): stable first, volatile last. Prompt caching
             # works by prefix, so anything that changes every turn must sit after everything that
             # does not — the conversation and the question are the only two that do.
@@ -1517,8 +1393,14 @@ class ProductRole:
             briefed=True,
             conversation=conversation,
         )
-        res = self._searched(sandbox, workspace, prompt,
-                             self._ask(sandbox, workspace, prompt, "product_answer"))
+        # the part of this prompt that is the same every turn, which `_ask` may hand over as a
+        # system prompt; an attribute and not an argument, so a double of `_ask` still fits
+        self._system_chars = self.stable_chars if lean else 0
+        try:
+            res = self._searched(sandbox, workspace, prompt,
+                                 self._ask(sandbox, workspace, prompt, "product_answer"))
+        finally:
+            self._system_chars = 0
         # A FAILED RUN IS NOT AN ANSWER. The harness prints its own error to stdout, so a run that
         # could not authenticate produced text — and publishing it put "Your organization has
         # disabled Claude subscription access · Use an Anthropic API key" into a client's channel,
@@ -1536,7 +1418,51 @@ class ProductRole:
         return read_answer(_full_answer(res) or "", raw=res.raw_output or "",
                            harness=getattr(res, "harness", None) or "")
 
-    def _search_instruction(self) -> str:
+    #: Whether the lookup files this role names could be written beside the pack. The module says
+    #: False when they could not, and the prompt then carries what it always did (`_lean`).
+    lookup_written: bool = True
+    #: The characters of each block of the last prompt this role wrote, by name (`_prompt`): what
+    #: the benchmark in `tests/test_the_po_turn_is_lean_and_cached.py` prints and holds.
+    blocks: dict[str, int] = {}
+    #: How many characters of the last LEAN prompt are the same for every turn of the product: the
+    #: part a harness may take as a system prompt (`_asked`). 0 for a prompt that is not lean.
+    stable_chars: int = 0
+
+    def _lean(self) -> bool:
+        """WHETHER THIS ANSWER'S PROMPT IS THE LEAN ONE (lot 6, slice 2): an identity, the grammar
+        of the acts, and a map of files, with the acts' procedures, the requirements index, the
+        glossary and the capabilities opened from the pack when a question needs them. ONLY WITH A
+        PACK TO OPEN THEM FROM — `mounted["facts"]` — and only while its lookup files were written;
+        with neither, and with `BEEVERFORGE_PRODUCT_LEAN=off` (the "without" arm of the
+        evaluation, like the briefing's switch), the prompt is the one it was."""
+        off = str(os.environ.get(LEAN_ENV, "") or "on").strip().lower() in {"off", "0", "false",
+                                                                           "no"}
+        return bool(self.mounted.get("facts")) and self.lookup_written and not off
+
+    def lookup_files(self) -> dict[str, str]:
+        """THE FILES THIS ROLE'S LEAN PROMPT SENDS THE MODEL TO, by their place in the pack: the
+        requirements index, the glossary, the capabilities, each act's procedure and the how-tos.
+        Deterministic: the same product writes the same bytes, so what the model reads does not
+        move under a cache. The module writes them beside the pack (`facts.add_lookup`)."""
+        from beeverforge.product import acts
+
+        files: dict[str, str] = {}
+        column = self._breakdown_column()
+        index = requirement_index(self.corpus, breakdowns=column)
+        files["index.md"] = (index + (f"\n\n{_BREAKDOWN_COLUMN}" if column is not None else "")
+                             + "\n")
+        if self.domain is not None and self.domain.facts:
+            from beeverforge.product.domain import glossary_index
+
+            files["glossary.md"] = glossary_index(self.domain) + "\n"
+        capabilities = self._capabilities_section()
+        if capabilities:
+            files["capabilities.md"] = "\n".join(capabilities).lstrip("\n") + "\n"
+        files.update(acts.files())
+        files.update(_how_tos())
+        return files
+
+    def _search_instruction(self, *, lean: bool = False) -> str:
         """The marker, offered only when the engine can run it — a role told it may search, on a
         turn where nothing would search, would wait for hits that never come."""
         if self.search is None:
@@ -1550,7 +1476,10 @@ class ProductRole:
             "words>]] on its own line and nothing else. The engine searches, writes what it found "
             "as a file beside the others, and asks you again. Search for the exact thing when you "
             "have it — a requirement number, a card number, a client's name. At most "
-            f"{SEARCHES_PER_ROUND} searches at once, and {SEARCH_ROUNDS} rounds this turn.")
+            f"{SEARCHES_PER_ROUND} searches at once, and {SEARCH_ROUNDS} rounds this turn."
+            + (" Every search is another run of you: open what the engine found, and the "
+               "requirement itself, first, and search only for what they do not hold." if lean
+               else ""))
 
     def _searched(self, sandbox, workspace, prompt: str, res):
         """THE ROLE'S `[[BUSCA: …]]` ROUNDS (#269 slice 2, ADR-0053 D8): while the model's answer is
@@ -1791,8 +1720,8 @@ class ProductRole:
         if not spoken:
             return ""
         rule = dialect_rule(spoken)
-        return (f"\n\nWrite `summary` and each conflict's `gist` in the language this person is "
-                f"speaking ({variant.named(spoken)})"
+        return (f"\n\nWrite `summary`, `ask_first_spoken` and each conflict's `gist` in the "
+                f"language this person is speaking ({variant.named(spoken)})"
                 + (f". Its dialect rule: {rule}" if rule else "."))
 
     def issues_for(self, *, sandbox, workspace, requirement: Requirement,
@@ -2592,7 +2521,11 @@ class ProductRole:
         battery's "without" arm is the prompt as it was. Every other section stays: none of them
         is a fact the briefing carries — what this reply can do and what it has staged, where the
         documents and the code are, the bundle, the files, the glossary, the requirements index."""
-        role = role_prompt(self.prompt_role) or _FALLBACK
+        # THE LEAN ANSWER (lot 6, slice 2): the identity file, no audience block pasted beside it
+        lean = briefed and audience == "client" and self.prompt_role == "product" and self._lean()
+        role = (role_prompt("product_dialogue") if lean else None) \
+            or role_prompt(self.prompt_role) or _FALLBACK
+        lean = lean and role != (role_prompt(self.prompt_role) or _FALLBACK)
         parts = [role]
         if self.agent_name:
             parts += ["", f"# Your name\n\nYou are called {self.agent_name}. People in the "
@@ -2602,7 +2535,8 @@ class ProductRole:
         if audience == "client":
             from beeverforge.product.voice import language_rules
 
-            parts += ["", AUDIENCE_RULES]
+            if not lean:
+                parts += ["", AUDIENCE_RULES]
             rules = language_rules(self.spoken if briefed and self.spoken else self.language,
                                    replying=True)
             if rules:
@@ -2616,6 +2550,10 @@ class ProductRole:
                     parts += ["", note]
         column = self._breakdown_column()
         parts += ["", "# Task", instruction]
+        fixed = len("\n".join(parts))
+        if lean:
+            return self._lean_prompt(parts, body, schema, conversation=conversation,
+                                     column=column)
         index = ["", "# Requirements index (where to look — open the files that matter)",
                  requirement_index(self.corpus, breakdowns=column)]
         if column is not None:
@@ -2678,7 +2616,191 @@ class ProductRole:
         parts += ["", body]
         if schema:
             parts += ["", schema]
+        self.blocks = {"prompt": len("\n".join(parts)), "identity+task": fixed,
+                       "sources": len("\n".join(sources)), "bundle": len("\n".join(bundle)),
+                       "system": len("\n".join(system)), "conversation": len(conversation),
+                       "requirements": len("\n".join(index)), "agency": len("\n".join(agency)),
+                       "board": len("\n".join(board)), "map": len("\n".join(mapped)),
+                       "capabilities": len("\n".join(capabilities)),
+                       "blind": len("\n".join(blind)), "glossary": len("\n".join(glossary)),
+                       "facts": len("\n".join(facts)), "briefing": len("\n".join(briefing)),
+                       "question": len(body) + len(schema)}
         return "\n".join(parts)
+
+    def _lean_prompt(self, parts: list[str], body: str, schema: str, *, conversation: str,
+                     column) -> str:
+        """THE ANSWER'S PROMPT WHEN THE PACK HOLDS THE FILES (lot 6, slice 2), in the order a prefix
+        cache needs: what is the same for every turn of the product, the conversation, then what
+        moves under it. `parts` arrives with the identity, the language, the register and the
+        task already in it.
+
+        EVERYTHING ABOVE THE CONVERSATION IS A FUNCTION OF THE PRODUCT'S SETUP: the mounted
+        sources, the pack's one name, the map's paths. Nothing of the turn (no date, no count of
+        requirements, no state of the board) is above it; a test holds the bytes
+        (`test_the_po_turn_is_lean_and_cached.py`)."""
+        fixed = len("\n".join(parts))
+        stable = "\n".join([*parts, *self._where_things_are(), *self._map_section()])
+        self.stable_chars = len(stable)
+        sections = {
+            "where_things_are": self._where_things_are(), "map": self._map_section(),
+            "conversation": ["", conversation] if conversation else [],
+            "requirements": self._requirements_pointer(column), "agency": self._agency_section(),
+            "board": self._board_pointer(),
+            "capabilities": self._capabilities_pointer(), "blind": self._blind_spots_section(),
+            "glossary": self._glossary_pointer(), "briefing": self._briefing_section(),
+            "parked": self._parked_briefed(),
+            "question": ["", body] + (["", schema] if schema else [])}
+        # what the benchmark reads: the characters of each block, as the prompt carries them
+        self.blocks = {"identity+task": fixed,
+                       **{name: len("\n".join(lines)) for name, lines in sections.items()}}
+        for lines in sections.values():
+            parts += lines
+        prompt = "\n".join(parts)
+        self.blocks["prompt"] = len(prompt)
+        return prompt
+
+    def _where_things_are(self) -> list[str]:
+        """WHERE THE DOCUMENTS, THE CODE, THE KNOWLEDGE AND THE FACTS ARE, in one stable section:
+        what `_sources_section`, `_bundle_section`, `_system_section` and `_facts_section` said at
+        length, and the lookup files that replace the tables the prompt used to carry. Every line
+        is a path or a rule about a path; none is the state of anything."""
+        where = self.mounted.get("facts") or ""
+        docs = self.mounted.get("docs") or "."
+        mounts = self.mounts
+        if mounts is None:
+            code = self.mounted.get("code") or ""
+            mounts = [SimpleNamespace(repo="", path=code, why="", own=True, left_out=())] \
+                if code else []
+        present = [m for m in mounts if m.path]
+        absent = [m for m in mounts if not m.path]
+        lines = ["", "# Where things are (all read-only: open what a question needs, never "
+                     "everything)", "",
+                 f"- `{docs}/` — the documentation repository: requirements, domain notes"]
+        if present:
+            lines.append("- the product's source code, one directory per repository: read it to "
+                         "understand, and say what the product does, never the file or the "
+                         "repository:")
+            for m in present:
+                what = f"the repository `{m.repo}`" if m.repo else "the product's source code"
+                lines.append(f"  - `{m.path}/` — {what}"
+                             + (", this project's own" if m.own and m.repo and len(present) > 1
+                                else "")
+                             + (f"; left out, as holding only pictures, fonts, archives or "
+                                f"binaries: {', '.join(f'`{d}/`' for d in m.left_out)}"
+                                if m.left_out else ""))
+            lines.append("  You stand at the root of these, which holds real files, so a short "
+                         "listing there is a healthy mount, never an empty one.")
+        else:
+            lines.append("- **NOT the source code**: it could not be checked out for this "
+                         "conversation. Say so plainly if asked what the product does today: "
+                         "you cannot verify behaviour you cannot read, and guessing is worse.")
+        if absent:
+            lines += ["", "**These repositories of the product could NOT be opened for this "
+                          "conversation**: when a question lands in one of them, say you could "
+                          "not look, and never conclude anything about code you did not see:"]
+            lines += [f"- `{m.repo}` — {m.why}" for m in absent]
+            lines += ["", "Do NOT ask the person to restore your access or describe how you are "
+                          "assembled: the platform has already raised it with the team. Say in "
+                          "one clause that you could not open that code, so what follows comes "
+                          "from what is written, and answer with what you DO have.", ""]
+        okf = self.mounted.get("okf") or ""
+        if okf:
+            from beeverforge.knowledge.okf import OKF_INDEX_FILE
+
+            lines.append(f"- `{okf}/{OKF_INDEX_FILE}` — what a machine read out of the source: "
+                         "what each area does, the rules it enforces, and what could NOT be "
+                         "established (every rule cites `file:line`). **It describes what the "
+                         "system DOES and promises nothing**: never turn a concept into an "
+                         "accepted requirement, never say the product guarantees something "
+                         "because a concept describes it, and where a concept contradicts an "
+                         "accepted requirement the REQUIREMENT wins, and say so.")
+        system = self.mounted.get("system") or ""
+        if system:
+            from beeverforge.knowledge.system.render import INDEX_FILE
+
+            lines.append(f"- `{system}/{INDEX_FILE}` — the map of the whole product: components, "
+                         "APIs, events and databases, and what the map could not derive. It "
+                         "says where to look; the code says what is true.")
+        flows = self.mounted.get("flows") or ""
+        if flows:
+            lines.append(f"- `{flows}/index.md` — the flows that cross services; open one first "
+                         "when a question spans services, then the code of each part it cites.")
+        lines += [
+            f"- `{where}/README.md` lists the facts, as files in `{where}/`, and names what "
+            "could NOT be read: a FAILED READ is not an absence, say the platform could not "
+            "look. Open the file the question is about, not all of them:",
+            "  - `board.md` every card; `loops.md` what waits on a person; `decisions.md` what "
+            "you asked people to decide (OPEN is still theirs, REPLIED means none is recorded, "
+            "ANSWERED names where it is written); `now.md` the floor, the jobs and why, what "
+            "waits on whom (translate the engine's reasons, never diagnose again); `history.md` "
+            "what is in production and delivered; `requirements.md` who asked for each; `cards/`, "
+            "`pulls/`, `chain.md` (is a requirement in production, and the link that says so). "
+            "People in them are \"its requester\" or \"you\": never name anybody not in this "
+            "conversation",
+            f"  - `found/{_FOUND_BEFORE}` what the engine found in the product's memory for this "
+            "message before you were asked: open it when the question turns on anything older "
+            "than this conversation; a superseded item is history",
+            *_knowledge_line(where, reads="knowledge" in self.mounted),
+            "  - looked up, not pasted: `index.md` the requirements, `glossary.md`, "
+            "`capabilities.md`, `acts/<act>.md`, `how-to/` (write-a-requirement, "
+            "imported-requirements, cards)",
+            "",
+            "That you cannot open something is a CLAIM you earn by trying: never write that "
+            "something is empty, missing or unreadable unless an attempt failed and you can name "
+            "the path you opened and what came back.",
+        ]
+        return lines
+
+    def _requirements_pointer(self, column) -> list[str]:
+        where = self.mounted.get("facts") or ""
+        live = len(self.corpus.live())
+        if not live and not self.corpus.requirements:
+            return ["", "# Requirements", "(this product has no requirements written down yet)"]
+        return ["", "# Requirements (the index is a file)",
+                f"{live} live requirements. `{where}/index.md` is the index: number, status, "
+                "title, what each affects and the file to open"
+                + (", and each agreed requirement's breakdown into cards (how to read that "
+                   "column is at the end of the file)" if column is not None else "")
+                + ". Search it for a number or a word, then open the requirement itself."]
+
+    def _board_pointer(self) -> list[str]:
+        where = self.mounted.get("facts") or ""
+        if self.cards is None:
+            return ["", "# The board", "The board could not be read just now: say so if "
+                    "somebody asks about status, and do not guess what is where."]
+        if not self.cards:
+            return ["", "# The board", "The board is empty."]
+        count: dict[str, int] = {}
+        for card in self.cards:
+            count[card.column or "(no column)"] = count.get(card.column or "(no column)", 0) + 1
+        columns = ", ".join(f"{name} {n}" for name, n in sorted(count.items(),
+                                                                key=lambda kv: (-kv[1], kv[0])))
+        return ["", "# The board",
+                f"{len(self.cards)} cards as read for this message ({columns}). `{where}/board.md` "
+                "holds every one, with title and state: a card absent from it is absent from this "
+                "reading, which is not the same as absent from the product."]
+
+    def _capabilities_pointer(self) -> list[str]:
+        where = self.mounted.get("facts") or ""
+        if not self._capabilities_section():
+            return []
+        return ["", "# The product's capabilities",
+                f"`{where}/capabilities.md` lists them: the confirmed ones as the product's "
+                "word, the observed ones as observations, and every link that no longer holds."]
+
+    def _glossary_pointer(self) -> list[str]:
+        where = self.mounted.get("facts") or ""
+        if self.domain is None or not self.domain.facts:
+            return []
+        return [
+            "", "# What we have been told about this business",
+            f"{len(self.domain.live())} terms in `{where}/glossary.md`, each with how far to "
+            "trust it. `confirmado` may be stated as fact. `aprendido` came from a conversation "
+            "and is never authoritative: when you use one, say it is what you were told in a "
+            "conversation and has not been confirmed, and NEVER say who told you (the files "
+            "record a source for whoever maintains them, who may not be in this conversation). "
+            "If it contradicts a requirement, the requirement wins and the contradiction is "
+            "worth raising."]
 
     def _attached_block(self, attached: list | None) -> str:
         """The files the turn is handed (#336), for the role to open before it answers — each
@@ -2757,7 +2879,8 @@ class ProductRole:
         # THE ANSWER IS LISTENED TO while it is written (#76586) — and only the answer's: a judge
         # or a draft has no reader. With nobody listening and no stop in play this is a no-op.
         with streaming.listening(phase):
-            res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+            res = self._asked(sandbox, workspace, prompt, phase,
+                              getattr(self, "_system_chars", 0) if phase == "product_answer" else 0)
         # METERED BEFORE THE STOP IS HEARD: a run a person ended spent what its stream says it
         # spent, and a cost nobody counts is a cost nobody sees
         self._meter(res, phase, wall_s=round(time.monotonic() - started, 2),
@@ -2765,6 +2888,33 @@ class ProductRole:
         # …AND AFTER IT: the model finished as the person pressed Stop, with a marker in its
         # answer — nothing of it is read, drafted or staged
         stop.checkpoint()
+        return res
+
+    def _asked(self, sandbox, workspace, prompt: str, phase: str, system_chars: int):
+        """The harness's run, with the part of the prompt that is the same every turn handed over
+        as a SYSTEM prompt when the harness can take one (`ClaudeCodeAgent.ask(system=)`): the API
+        caches a system prompt as a block of its own, and a user message only as a whole, so a
+        prompt that is one message can never be a cache hit from one turn to the next. A harness
+        without the keyword, the switch off, or a CLI that does not know the flags (it says so, and
+        the run is made again whole) gets the prompt as it always was."""
+        import inspect
+
+        take = system_chars > 0 and str(os.environ.get(SYSTEM_PREFIX_ENV, "") or "on").strip(
+            ).lower() not in {"off", "0", "false", "no"}
+        try:
+            take = take and "system" in inspect.signature(self.agent.ask).parameters
+        except (TypeError, ValueError):
+            take = False
+        if not take:
+            return self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+        res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt[system_chars + 1:],
+                             phase=phase, system=prompt[:system_chars])
+        said = f"{getattr(res, 'raw_output', '')} {getattr(res, 'summary', '')}".lower()
+        if not getattr(res, "ok", True) and ("unknown option" in said
+                                             or "unknown argument" in said):
+            log.warning("BEEVERFORGE_PRODUCT_SYSTEM_PREFIX_REFUSED — this CLI does not take the "
+                        "system-prompt flags; the prompt goes whole, as a message")
+            return self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
         return res
 
     def _meter(self, res, phase: str, *, wall_s: float | None = None,

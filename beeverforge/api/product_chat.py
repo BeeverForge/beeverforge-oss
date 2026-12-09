@@ -191,6 +191,12 @@ def presence_for(raw: dict | None, person: str) -> dict:
             **({"stage": stage} if stage else {})}
 
 
+def _seconds(value) -> float | None:
+    """A duration a reply carries, or `None`: unknown is never zero."""
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) \
+        else None
+
+
 def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
     """The frames one numbered entry of the conversation becomes, for one subscriber."""
     seq = int(entry.get("seq") or 0)
@@ -214,7 +220,9 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
                     "in_reply_to": str(reply.get("in_reply_to") or ""),
                     "options": reply.get("options") or None,
                     "proposal": proposal_frame(reply.get("proposal")),
-                    "final": bool(entry.get("final", True))})
+                    "final": bool(entry.get("final", True)),
+                    # HOW LONG THE ANSWER TOOK, in seconds (PBI 76548) - `null` when not measured
+                    "took_s": _seconds(reply.get("took_s"))})
     return out
 
 
@@ -597,7 +605,7 @@ def _history(project, key: str, person: str, *, before: str = "") -> tuple[list[
     return [{"role": t.role, "actor": agent if t.role == "agent" else (t.actor or ""),
              "text": t.text, "ts": t.ts, "id": t.id, "in_reply_to": t.in_reply_to,
              "mine": t.role != "agent" and bool(t.actor) and t.actor == person,
-             "overheard": not t.addressed,
+             "overheard": not t.addressed, "took_s": t.took_s,
              **({"attachments": [_marked(f, held) for f in t.attachments]}
                 if t.attachments else {})}
             for t in turns], cursor

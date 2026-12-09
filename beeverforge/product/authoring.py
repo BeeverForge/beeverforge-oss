@@ -39,9 +39,11 @@ from beeverforge.product.corpus import (
     _DATE_RE,
     _STATUS_RE,
     ACCEPTED,
+    ANSWERED_QUESTIONS_HEADING,
     DECISIONS_HEADING,
     DROPPED,
     OBSERVED,
+    OPEN_QUESTIONS_HEADING,
     PROPOSED,
     SUPERSEDED,
     UNRECORDED,
@@ -100,9 +102,13 @@ ALREADY_CLOSED = "already_closed"
 ALREADY_THERE = "already_there"
 #: what was asked is not a thing this write takes (not a promise, not a capability, empty, too long)
 NOT_VALID = "not_valid"
+#: the requirement still has open questions in a gate conversation nobody has settled: accepting
+#: it now would be a promise over a text that says it cannot be accepted yet (ADR-0047, 2026-12-09)
+QUESTIONS_OPEN = "questions_open"
 
 #: Every word `WriteResult.refusal` may carry other than `NOT_REFUSED`.
-REFUSALS = frozenset({NOT_YOURS, NOT_FOUND, NOT_WAITING, ALREADY_CLOSED, ALREADY_THERE, NOT_VALID})
+REFUSALS = frozenset({NOT_YOURS, NOT_FOUND, NOT_WAITING, ALREADY_CLOSED, ALREADY_THERE, NOT_VALID,
+                      QUESTIONS_OPEN})
 
 #: NOBODY DECIDED THIS: the write was tried and did not happen — a failure, never a refusal. It is
 #: the default, and what a result from a worker older than this field decodes to, so a rolling
@@ -203,6 +209,9 @@ class WriteResult:
     #: THE CRITERIA OF THE CARD JUST WRITTEN THAT A PERSON VERIFIES (`manual-verify`, S1/S3): the
     #: requester is asked, once per card, whether to start without a check that executes them.
     manual_verify: list[str] = field(default_factory=list)
+    #: THE CONVERSATION A REFUSAL POINTS AT (`QUESTIONS_OPEN`): the needs-action thread where the
+    #: open questions are settled. "" for every other write.
+    thread: str = ""
 
     def __post_init__(self) -> None:
         # the same shape as `actions.base.refused`'s check: a word outside the vocabulary is a
@@ -1163,6 +1172,7 @@ _WRITES = {
         "no_decision": "não entendi qual foi a decisão para registrar",
         "decision_not_found": "não encontrei o requisito {number} para registrar a decisão",
         "decision_duplicate": "essa decisão já estava registrada hoje",
+        "answered_pointer": "respondida em {day}: ver o registro de decisões",
         "decision_no_section": (
             "o requisito {number} não tem a tabela de decisões no documento, então não consegui "
             "gravar lá. Avisei o time."),
@@ -1269,6 +1279,7 @@ _WRITES = {
         "no_decision": "I did not understand which decision to record",
         "decision_not_found": "I did not find requirement {number} to record the decision in",
         "decision_duplicate": "that decision was already recorded today",
+        "answered_pointer": "answered on {day}: see the decision register",
         "decision_no_section": (
             "requirement {number} has no decision table in its document, so I could not record it "
             "there. I told the team."),
@@ -2545,6 +2556,71 @@ def add_decision_row(text: str, *, day: str, decision: str, who: str,
     return text[:start] + "\n".join([*lines, row]) + "\n" + text[end:], "written"
 
 
+def _question_of(line: str) -> str | None:
+    """The question a line of `## Open questions` is, read as the corpus reads it (`_bullets`):
+    a bullet that is not a checkbox — or None."""
+    s = line.strip()
+    if s.startswith(("-", "*")) and len(s) > 2:
+        item = s[1:].strip().strip("`")
+        if item and not item.startswith("["):
+            return item
+    return None
+
+
+def _same_question(a: str, b: str) -> bool:
+    return " ".join(a.split()).casefold() == " ".join(b.split()).casefold()
+
+
+def _section_span(text: str, heading: str) -> tuple[int, int, int] | None:
+    """`(start, body_start, end)` of the `## heading` section, or None — the same finder the
+    corpus reads with."""
+    m = re.search(rf"^##\s+{re.escape(heading)}\s*$(?P<body>.*?)(?=^##\s|\Z)", text,
+                  re.MULTILINE | re.DOTALL | re.IGNORECASE)
+    return (m.start(), m.start("body"), m.end()) if m else None
+
+
+def settle_questions(text: str, settles, *, day: str,
+                     language: str | None = None) -> tuple[str, list[str]]:
+    """`(updated_text, moved)` — every open question of `text` that is one of `settles` moved out of
+    `## Open questions` into `## Answered questions`, each with a pointer to the decision register.
+
+    MATCHED BY THE QUESTION'S OWN TEXT, which the caller took from the INDEX the model named — never
+    by a guess on words. A question that is not open (answered meanwhile, or never asked) is left
+    out of `moved`, and nothing about it is written. The open section goes away when its last
+    question moves: an empty `## Open questions` would be a heading that says something is open."""
+    wanted = [q for q in (str(x) for x in settles or ()) if q.strip()]
+    span = _section_span(text, OPEN_QUESTIONS_HEADING)
+    if not wanted or span is None:
+        return text, []
+    start, body_start, end = span
+    kept: list[str] = []
+    moved: list[str] = []
+    for line in text[body_start:end].splitlines():
+        asked = _question_of(line)
+        if asked is not None and any(_same_question(asked, w) for w in wanted):
+            moved.append(asked)
+        else:
+            kept.append(line)
+    if not moved:
+        return text, []
+    pointer = _w(language, "answered_pointer", day=day)
+    bullets = [f"- {_one_line(q)} — {pointer}" for q in moved]
+    left = [line for line in kept if line.strip()]
+    still_open = any(_question_of(line) for line in left)
+    head = text[start:body_start]
+    rebuilt = (head + "\n\n" + "\n".join(left) + "\n\n") if still_open else ""
+    after = text[end:]
+    answered = _section_span(after, ANSWERED_QUESTIONS_HEADING)
+    if answered is not None:
+        a_start, _a_body, a_end = answered
+        section = after[a_start:a_end].rstrip("\n")
+        after = (after[:a_start] + section + "\n" + "\n".join(bullets) + "\n\n"
+                 + after[a_end:].lstrip("\n"))
+    else:
+        rebuilt += f"## {ANSWERED_QUESTIONS_HEADING}\n\n" + "\n".join(bullets) + "\n\n"
+    return text[:start] + rebuilt + after, moved
+
+
 def _requirement_text(target: Path, path: str, *,
                       missing: WriteResult) -> tuple[str, WriteResult | None]:
     """The requirement's text, or the writer's refusal: `missing` when there is no file, and the
@@ -2567,7 +2643,7 @@ def _unread(path: str, sentence: str) -> WriteResult:
 
 def record_decision(*, docs_repo: str, clone_url: str, path: str, number: int,
                     decision: str, decided_by: str, where: str = "", base: str = "main",
-                    today: str | None = None,
+                    today: str | None = None, settles=(),
                     language: str | None = None) -> WriteResult:
     """Write one decision into a requirement's register — THE WRITER THAT DID NOT EXIST.
 
@@ -2606,7 +2682,12 @@ a conversation that scrolls. The role said it better than anybody: *"if this onl
             return refused
         updated, outcome = add_decision_row(text, day=day, decision=decision,
                                             who=decided_by, where=where, language=language)
-        if outcome == "duplicate":
+        # THE QUESTIONS THIS DECISION ANSWERS leave `## Open questions` in the SAME commit as the
+        # row that answers them (`settles` are the questions' own texts, named by index by the
+        # model that composed the answer): a decision recorded and a question still open is the
+        # state a real run was left in
+        updated, moved = settle_questions(updated, settles, day=day, language=language)
+        if outcome == "duplicate" and not moved:
             return WriteResult(ok=True, ref=path, existed=True,
                                detail=_w(language, "decision_duplicate"))
         if outcome == "no-section":

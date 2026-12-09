@@ -12,19 +12,19 @@ TEST = "tests/test_a_malfunction_is_a_defect_without_a_written_promise.py"
 ROLE = "beeverforge/product/role.py"
 
 MUTATIONS = [
-    ("TODAY'S DEFECT: a defect is only what contradicts an accepted requirement", ROLE,
+    ("TODAY'S DEFECT: a defect is only what contradicts an accepted requirement", "beeverforge/product/acts.py",
      '"DEFECT NEEDS NO WRITTEN REQUIREMENT: the promise every product makes is that it "',
      '"defect contradicts an accepted requirement: the promise every product makes is that it "'),
 
-    ("\"no requirement mentions it\" may be read as a wish again", ROLE,
+    ("\"no requirement mentions it\" may be read as a wish again", "beeverforge/product/acts.py",
      '"it\\" is NOT a reason to call a malfunction a wish; when the person calls it a bug "',
      '"it\\" may mean it is a wish; when the person calls it a bug "'),
 
-    ("the malfunctions the role recognises are no longer named", ROLE,
+    ("the malfunctions the role recognises are no longer named", "beeverforge/product/acts.py",
      '"or content cut off, hidden or unreachable, an error, lost or wrong data, something "',
      '"or content, something "'),
 
-    ("a new capability may be filed as a defect", ROLE,
+    ("a new capability may be filed as a defect", "beeverforge/product/acts.py",
      '"requirement. Do NOT use the defect marker for a new capability or a change of "',
      '"requirement. Use the defect marker for anything they call a problem, even a change of "'),
 

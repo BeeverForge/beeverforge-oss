@@ -51,7 +51,7 @@ MUTATIONS = [
     ("the column is shown without what it means", ROLE,
      # RE-PINNED 2026-12-09 (lot 6): the index is gathered, then placed in the answer's order
      "        if column is not None:\n            index += [\"\", _BREAKDOWN_COLUMN]\n", ""),
-    ("the card marker is offered for an agreed requirement's work", ROLE,
+    ("the card marker is offered for an agreed requirement's work", "beeverforge/product/acts.py",
      '"you should argue into a requirement, nor for a broken promise, NOR FOR THE WORK OF "\n'
      '            "AN AGREED REQUIREMENT, which its breakdown files',
      '"you should argue into a requirement, nor for a broken promise, NOR FOR THE "\n'

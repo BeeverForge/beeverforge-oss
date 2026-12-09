@@ -89,8 +89,8 @@ MUTATIONS = [
 
     ("the facts pack reads its README as text again",
      _FACTS,
-     "    text, unread = utf8.decode(readme.read_bytes(), f\"{into.name}/README.md\")\n",
-     "    text, unread = readme.read_text(encoding=\"utf-8\"), \"\"\n"),
+     "\n    text, unread = utf8.decode(readme.read_bytes(), f\"{into.name}/README.md\")\n",
+     "\n    text, unread = readme.read_text(encoding=\"utf-8\"), \"\"\n"),
 
     ("the facts pack adds the file and rewrites a README it could not read, saying it was added",
      _FACTS,

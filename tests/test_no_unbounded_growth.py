@@ -283,6 +283,7 @@ _CACHES = {
     # PBI 76528 — the drafts that lapsed, offered again on the requester's next message; an evicted
     # one is only not offered again
     ("beeverforge/product/staging.py", "_LAPSED"): "BoundedDict(64)",
+    ("beeverforge/product/staging.py", "_ASKING"): "BoundedDict(64)",
     # PBI 76542 — what a card was told it waits for, said once per process; an evicted entry costs one
     # read of the card's thread, never a repeated comment
     ("beeverforge/runtime/temporal/activities.py", "_WAITS_SAID"): "BoundedDict(4096)",

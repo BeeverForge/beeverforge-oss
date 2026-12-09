@@ -17,7 +17,9 @@ ROLE = Path(__file__).resolve().parents[1] / "beeverforge" / "product" / "role.p
 
 
 def _paragraph() -> str:
-    src = ROLE.read_text(encoding="utf-8")
+    from tests.the_po_turn_bed import role_source
+
+    src = role_source()
     start = src.index("REPORTED THAT SOMETHING IS NOT WORKING")
     # the prompt as the model reads it: the source's adjacent string literals joined
     return re.sub(r'"\s*\n\s*"', "", src[start:src.index("IF THEY ASKED YOU TO OPEN A CARD", start)])

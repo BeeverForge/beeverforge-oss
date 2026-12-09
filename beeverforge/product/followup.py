@@ -562,6 +562,27 @@ _WORD = re.compile(r"[a-zà-ú']+")
 _ACCEPTANCE_MAX_WORDS = 10
 
 
+#: A REPLY IS SHORT, OR IT IS NOT AN ANSWER TO WHAT WAS JUST ASKED (lot 6, slice 2). Both judges
+#: below the word lists, the confirmation's and the acceptance's, read a message that the lexical
+#: gate could not classify, and each is one more full model run. They ran on EVERY message while a
+#: proposal was staged or a delivery was open, a question about the product included, and a
+#: question is never a yes, a no or a "worked": it is answered, and the proposal stays pending
+#: (their failing direction, which costs a message and never a write).
+_REPLY_MAX_WORDS = 60
+_QUESTION_AFTER_WORDS = 8
+
+
+def reads_as_a_reply(text: str) -> bool:
+    """Whether `text` could be a person ANSWERING what the role last asked (a confirmation, "did it
+    work?") and so is worth a judge: not a long message, and not a real question (a "?" after more
+    than a few words). "ok?", "works?" and "sim, mas muda o título" are replies."""
+    body = (text or "").strip()
+    words = len(_WORD.findall(body.lower()))
+    if not body or words > _REPLY_MAX_WORDS:
+        return False
+    return not ("?" in body and words > _QUESTION_AFTER_WORDS)
+
+
 def acceptance_verdict(text: str) -> str:
     """`worked` | `did-not-work` | "" — the client's own words, never inferred from silence.
 

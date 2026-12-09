@@ -80,6 +80,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_document_audience", "product_document_delete",
                 # the gaps the panel found: a requirement's body, what a conversation touched
                 "product_requirement", "product_conversation_context",
+                # PBI 76548 — the time spent in the conversation, per person and for its header
+                "product_time", "product_conversation_time",
                 # #448 — another pass on a card's change, from the card itself, and its other
                 # half: the requester's "that's it"
                 "product_adjust", "product_accept_change",

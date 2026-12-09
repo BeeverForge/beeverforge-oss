@@ -53,6 +53,16 @@ SUFFIX = re.compile(
     r"(just now|\d+ min ago|\d+ h ago|1 day ago|\d+ days ago)\)$")
 LEFT_OUT = re.compile(r"^(\d+) more lines? left out to keep this briefing short \((.+)\) — ")
 
+@pytest.fixture(autouse=True)
+def _the_prompt_that_pastes(monkeypatch):
+    """These guards read the sections the answer's prompt PASTES (the board, the capabilities, the
+    flows, the chain). The lean prompt (lot 6, slice 2) sends the model to files instead, which
+    `test_the_po_turn_is_lean_and_cached.py` holds, so the arm they were written against is the one
+    `BEEVERFORGE_PRODUCT_LEAN=off` keeps."""
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_LEAN", "off")
+
+
+
 
 @pytest.fixture
 def made(tmp_path, monkeypatch):

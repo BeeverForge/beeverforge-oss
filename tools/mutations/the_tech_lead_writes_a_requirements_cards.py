@@ -28,8 +28,8 @@ MUTATIONS = [
      "        issues_for = (self._role(author=author) if False"),
 
     ("the Tech Lead's harness reads the product role's instructions",
-     ROLE, "        role = role_prompt(self.prompt_role) or _FALLBACK",
-     '        role = role_prompt("product") or _FALLBACK'),
+     ROLE, "            or role_prompt(self.prompt_role) or _FALLBACK",
+     '            or role_prompt("product") or _FALLBACK'),
 
     ("a card the floor refuses is redrafted by the product role",
      MODULE, "        harness = self._techlead_harness() if author == cards.AUTHOR_TECHLEAD else self._agent",

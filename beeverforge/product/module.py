@@ -2118,6 +2118,13 @@ class ProductModule:
                            # an answer whose facts pack is on disk, where its hits are written
                            search=(getattr(self, "_search_for_the_role", None)
                                    if _may_search(self) else None))
+        # THE LOOKUP FILES the lean prompt sends the role to (lot 6, slice 2): the requirements
+        # index, the glossary, the capabilities, the acts' procedures. Written beside the pack the
+        # role was just told about; when they could not be, the role carries what it always did.
+        if getattr(self, "_facts_dir", None) and not writing:
+            from beeverforge.product import facts as _facts
+
+            role.lookup_written = _facts.add_lookup(Path(self._facts_dir), role.lookup_files())
         # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
         # progress"
         _hand_the_role_its_parked(role, self, register=getattr(self, "_parked_register", ""))
@@ -3205,7 +3212,11 @@ class ProductModule:
         ordinary message never pays for a model call — and with nothing awaiting it HERE
         (`_acceptances_here`), neither does a message in another conversation."""
         from beeverforge.memory import store as loop_store
+        from beeverforge.product.followup import reads_as_a_reply
 
+        # A QUESTION, OR A PARAGRAPH, IS NOT AN ANSWER TO "DID IT WORK?": no ledger read, no model
+        if not reads_as_a_reply(text):
+            return ""
         try:
             open_acc = _acceptances_here(self.project, loop_store.read(self.project.name),
                                          conversation)
@@ -3458,7 +3469,7 @@ class ProductModule:
         return requirement_file(requirement,
                                 requirements_dir=self.context().requirements_dir)
 
-    def accept(self, number: int, *, actor: str) -> WriteResult:
+    def accept(self, number: int, *, actor: str, force: bool = False) -> WriteResult:
         """Turn a written requirement into a PROMISE the factory defends (ADR-0032).
 
         The step that did not exist. `accepted` was read in four places and written by nothing, so
@@ -3474,8 +3485,12 @@ class ProductModule:
         made every channel acceptance fail this method's own re-gate; since #266 slice 6 nothing
         decorates it at all — the file names the person as the platform knows them.
         """
-        from beeverforge.product.authoring import accept_requirement
-        from beeverforge.product.voice import record_said, requirement_not_found
+        from beeverforge.product.authoring import QUESTIONS_OPEN, accept_requirement
+        from beeverforge.product.voice import (
+            questions_still_open,
+            record_said,
+            requirement_not_found,
+        )
 
         lang = getattr(self.project, "language", None)
         ctx = self.context()
@@ -3501,6 +3516,18 @@ class ProductModule:
                                      language=lang, project=self.project)
         if refused:
             return WriteResult(ok=False, refusal=NOT_YOURS, detail=refused)
+        # THE GATE GATES (ADR-0047, 2026-12-09). The needs-action conversation of a requirement says
+        # it "cannot be accepted until this is settled"; while it is open and the document still
+        # has an open question, this refuses — in the person's language, pointing at the
+        # conversation. An admin may FORCE it, which is recorded in the register below.
+        from beeverforge.product import action_sessions
+
+        gate = action_sessions.gate_of(self.project, number, req.body)
+        if gate is not None and not force:
+            return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,
+                               detail=questions_still_open(number=number,
+                                                           count=len(gate.questions),
+                                                           language=lang))
         try:
             # UNDER THE SEMAPHORE FOR ITS WRITE ALONE (ADR-0051 D7): an acceptance has nothing to
             # duplicate — the clone says "already" — but its push to the context repository
@@ -3523,10 +3550,36 @@ class ProductModule:
             # field and neither asks the role to break built behaviour into issues.
             if result.ok:
                 result.nothing_to_build = req.came_from_the_code
+            if result.ok and not result.existed and gate is not None:
+                result = self._forced_with_questions_open(number, actor, gate, result)
             return result
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("accept_failed", number=number, language=lang),
                               act=f"accept requirement {number}", cause=exc)
+
+    def _forced_with_questions_open(self, number: int, actor: str, gate,
+                                    result: WriteResult) -> WriteResult:
+        """An acceptance an admin forced past open questions: said in the decision register, and
+        the gate conversation settled as "accepted with questions open". The acceptance stands
+        whatever happens here — a register that could not be written is said in the log AND in the
+        result's sentence, never dropped."""
+        from beeverforge.product import action_sessions
+        from beeverforge.product.voice import accepted_with_questions_open, forced_not_recorded
+
+        noted = self.record_decision(
+            number, decision=accepted_with_questions_open(
+                count=len(gate.questions), language=recorded(self.project)),
+            actor=actor, where="product_accept force")
+        if not (noted.ok or noted.existed):
+            log.error("BEEVERFORGE_PRODUCT_FORCED_ACCEPT_NOT_RECORDED project=%s req=%s (%s) — the "
+                      "requirement is accepted with %d questions open and its register does not "
+                      "say so", getattr(self.project, "name", "?"), number,
+                      str(noted.detail)[:120], len(gate.questions))
+            said = forced_not_recorded(language=getattr(self.project, "language", None))
+            result.detail = f"{result.detail} {said}".strip()
+        action_sessions.settle_forced(self.project, number, by=actor,
+                                      language=getattr(self.project, "language", None))
+        return result
 
     def drop(self, number: int, *, actor: str, reason: str = "") -> WriteResult:
         """Record that a requirement will NOT be done — the act with no replacement.
@@ -3626,7 +3679,8 @@ class ProductModule:
                               act=f"confirm capability {wanted}", cause=exc)
 
     def record_decision(self, number: int, *, decision: str, actor: str,
-                        where: str = "", seen: int | None = None) -> WriteResult:
+                        where: str = "", seen: int | None = None,
+                        settles=()) -> WriteResult:
         """Write a decision taken AFTER the acceptance into the requirement's own register.
 
         Gated like every act that changes the document. Unlike `accept` and `drop` this adds to a
@@ -3635,6 +3689,9 @@ class ProductModule:
         and refusing to record those would push them back into the chat scrollback this exists to
         replace. A dropped or superseded requirement is refused, because writing into a document
         nobody is executing records a decision where nobody will look for it.
+
+        `settles` are the open questions the decision answers (their own texts, named by index by
+        the model that composed it): they leave `## Open questions` in the same commit.
         """
         from beeverforge.product.authoring import record_decision
         from beeverforge.product.voice import record_said, requirement_not_found
@@ -3670,7 +3727,7 @@ class ProductModule:
                 write=lambda: record_decision(
                     docs_repo=ctx.link.docs_repo, clone_url=self._clone_url(ctx.link.docs_repo),
                     path=self._requirement_path(req), number=number,
-                    decision=decision, decided_by=actor, where=where,
+                    decision=decision, decided_by=actor, where=where, settles=tuple(settles or ()),
                     base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),
                 saved=_saved_in_the_repository))
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
@@ -3678,7 +3735,8 @@ class ProductModule:
                               act=f"record a decision on requirement {number}", cause=exc)
 
     def record_answer(self, *, about: str, question: str, answer: str, said_by: str,
-                      where: str, requirement: int | None = None) -> WriteResult:
+                      where: str, requirement: int | None = None,
+                      settles=()) -> WriteResult:
         """A person answered, on the factory's own card, a question the factory asked there
         (ADR-0048 §6) — write it into the product's context in THEIR name.
 
@@ -3719,7 +3777,7 @@ class ProductModule:
                             clone_url=self._clone_url(ctx.link.docs_repo),
                             path=self._requirement_path(req), number=requirement,
                             decision=said, decided_by=who, where=where, base=base,
-                            language=recorded(self.project)),
+                            settles=tuple(settles or ()), language=recorded(self.project)),
                         saved=_saved_in_the_repository))
             term = (about or "").strip()[:120] or " ".join(question.split())[:120]
             existing = ctx.domain.get(term)

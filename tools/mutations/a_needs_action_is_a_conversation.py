@@ -11,10 +11,19 @@ The claims, each held by a test this plan cuts under:
     yes it does what the sweep does and the session is settled — and a card the door refused
     leaves the question open;
   - an answer on the card settles the conversation once;
-  - a question about a card in Backlog parks nothing and moves nothing.
+  - a question about a card in Backlog parks nothing and moves nothing;
+  - an answered question is no longer open: the model names which ones an answer settles, by
+    index, and they move to the answered section; the gate session is settled when none is left;
+  - a requirement with open questions in an unsettled gate session is not accepted, unless an
+    admin forces it, and the page says why (the second group of rows, run on
+    `tests/test_an_answered_question_leaves_the_open_ones_and_the_gate_gates.py`).
 """
 
 TEST = "tests/test_a_needs_action_is_a_conversation.py"
+GATE_TEST = "tests/test_an_answered_question_leaves_the_open_ones_and_the_gate_gates.py"
+AUTHORING = "beeverforge/product/authoring.py"
+MODULE = "beeverforge/product/module.py"
+CONFIRM = "beeverforge/product/confirm.py"
 SESSIONS = "beeverforge/product/action_sessions.py"
 SHARED = "beeverforge/product/shared.py"
 ENGINE = "beeverforge/product/engine.py"
@@ -83,4 +92,62 @@ MUTATIONS = [
     ("a question about a card in Backlog parks the card", ASKS,
      "    if not park:\n",
      "    if False:\n"),
+
+    # ── an answered question is no longer open; the gate gates ──────────────────────────────────
+    ("a decision leaves the questions it settles open", AUTHORING,
+     "        updated, moved = settle_questions(updated, settles, day=day, language=language)\n",
+     "        moved = []\n", GATE_TEST),
+
+    ("an index of zero names the last question", SESSIONS,
+     "        if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(questions):\n",
+     "        if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= len(questions):\n",
+     GATE_TEST),
+
+    ("the open section stays, empty, when its last question moves", AUTHORING,
+     "    rebuilt = (head + \"\\n\\n\" + \"\\n\".join(left) + \"\\n\\n\") if still_open else \"\"\n",
+     "    rebuilt = (head + \"\\n\\n\" + \"\\n\".join(left) + \"\\n\\n\")\n", GATE_TEST),
+
+    ("the composed answer does not say which questions it settles", SESSIONS,
+     "    return {\"record\": said, \"shown\": shown, \"settles\": settled_questions(got, questions),\n",
+     "    return {\"record\": said, \"shown\": shown, \"settles\": [],\n", GATE_TEST),
+
+    ("a decision taken in the gate conversation asks which questions it settles", CONFIRM,
+     "    settles, spoken = _the_questions_it_settles(project, module, entry, lang)\n",
+     "    settles, spoken = [], {}\n", GATE_TEST),
+
+    ("the gate session is not settled when no question is left", SESSIONS,
+     "        _settle(project, item, where=\"conversation\", by=by, answer=\"\")\n        return said\n",
+     "        return said\n", GATE_TEST),
+
+    ("the gate session goes on listing the questions already answered", SESSIONS,
+     "    shared.update_action(_product(project), item.key, question=\" / \".join(left), questions=left)\n",
+     "    pass\n", GATE_TEST),
+
+    ("the first answer settles a requirement's gate whatever is left open", SESSIONS,
+     "    if not card and number.isdigit():\n",
+     "    if False:\n", GATE_TEST),
+
+    ("accept does not look at the gate", MODULE,
+     "        if gate is not None and not force:\n",
+     "        if False:\n", GATE_TEST),
+
+    ("force is ignored by the module", MODULE,
+     "        if gate is not None and not force:\n",
+     "        if gate is not None:\n", GATE_TEST),
+
+    ("a forced acceptance is not written in the register", MODULE,
+     "            if result.ok and not result.existed and gate is not None:\n",
+     "            if False:\n", GATE_TEST),
+
+    ("the refusal does not point at the conversation", MODULE,
+     "            return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,\n",
+     "            return WriteResult(ok=False, refusal=QUESTIONS_OPEN,\n", GATE_TEST),
+
+    ("the action drops the force it was given", CATALOG,
+     "        lambda: module.accept(num, actor=by.id, force=_said_yes(force)))",
+     "        lambda: module.accept(num, actor=by.id))", GATE_TEST),
+
+    ("the page is told it can always accept", CATALOG,
+     "    gate = action_sessions.gate_of(proj, number, str(req.body or \"\"))\n",
+     "    gate = None\n", GATE_TEST),
 ]

@@ -1,0 +1,469 @@
+"""An answered question stops being open, and a requirement with open questions is not accepted.
+
+FOUND ON A REAL-MODEL RUN (2026-12-09). A person described a need; the PO proposed REQ-0001 with 4
+open questions and a needs-action conversation of group `gate` opened ("REQ-0001 cannot be
+accepted until this is settled"). The person answered two of the questions, the PO staged a
+decision, the person said yes — and then:
+
+  1. THE QUESTIONS STAYED OPEN: `product_requirement(1).questions` still listed all four, and the
+     gate session stayed unsettled with all four in its `question`;
+  2. THE GATE DID NOT GATE: an admin called `product_accept` and it was accepted — the session said
+     "cannot be accepted until this is settled" about something the platform then accepted.
+
+WHAT IS PROVEN HERE, on a real bare git repository as the context repository and a real registry
+of conversations:
+
+  · a decision recorded with the questions it settles moves exactly those out of `## Open
+    questions` into `## Answered questions`, with a pointer to the register, in ONE commit with the
+    decision row; the corpus's own parser reads both;
+  · the model call that composes the answer says WHICH questions it settles, by index — never by
+    text — and an index that names nothing is ignored;
+  · when the last question is answered the gate session is settled with the closing line; while
+    some remain the next one is said, and the session lists only what is left;
+  · `accept` refuses while an unsettled gate session holds open questions — a typed refusal that
+    points at the session's thread — and `force` accepts, records it in the register and settles
+    the session as "accepted with questions open";
+  · `product_requirement` says `can_accept` and `why_not` (`why` is the requirement's own), for the Accept button.
+"""
+
+# ruff: noqa: F811
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from beeverforge import actions
+from beeverforge.actions import catalog
+from beeverforge.actions.base import Actor
+from beeverforge.contracts.product import ProductConfig
+from beeverforge.contracts.project import Project
+from beeverforge.product import action_sessions as sessions
+from beeverforge.product import authoring, shared, voice
+from beeverforge.product.config import ProductLink
+from beeverforge.product.corpus import answered_questions, load_corpus, open_questions
+from beeverforge.product.key import product_key
+from beeverforge.product.loader import ProductContext
+from beeverforge.product.role import RequirementDraft
+from tests.test_the_semaphore_on_work import (  # noqa: F401 — the autouse fixture
+    ADMIN,
+    DOCS,
+    _git,
+    _module,
+    table,
+)
+from tests.the_git_bed import a_bare_origin, git_bed  # noqa: F401 — the fixture
+
+
+def _project() -> Project:
+    return Project(name="books", repo_path="/t", language="en",
+                   product=ProductConfig(docs_repo=DOCS, admins=[ADMIN], accept_on_behalf=True))
+
+
+QUESTIONS = ["Which currency are the fees charged in?", "Are the fees charged monthly?",
+             "Who may waive a fee?", "Does the fee include taxes?"]
+
+
+@pytest.fixture
+def docs_base(tmp_path, git_bed) -> Path:
+    """A bare context repository holding one requirement, with its four open questions."""
+    src = tmp_path / "src"
+    (src / "requirements").mkdir(parents=True)
+    (src / "requirements" / "0001-late-fees.md").write_text(authoring.render_requirement(
+        RequirementDraft(title="Late fees", must_be_true=["a late payment is charged"],
+                         questions=QUESTIONS), number=1), encoding="utf-8")
+    return a_bare_origin(git_bed, src, tmp_path / "bed")
+
+
+@pytest.fixture(autouse=True)
+def memory(tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
+    monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(tmp_path / "metrics.db"))
+    monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setattr("beeverforge.paths.project_memory_dir",
+                        lambda p: tmp_path / "memory" / p.name)
+
+
+def _fresh(project, base: Path):
+    """A module that reads the base as it is NOW, every time its context is asked for."""
+    module = _module(project, base)
+
+    def context(*, refresh=False):
+        checkout = base.parent / f"read-{len(list(base.parent.glob('read-*')))}"
+        _git("clone", "-q", str(base), str(checkout))
+        return ProductContext(link=ProductLink(active=True, docs_repo=project.product.docs_repo,
+                                               kind="ok"),
+                              corpus=load_corpus(checkout / "requirements"),
+                              requirements_dir="requirements")
+
+    module.context = context
+    return module
+
+
+def _text(base: Path) -> str:
+    return _git("show", "main:requirements/0001-late-fees.md", cwd=base)
+
+
+def _gate(project, language="en") -> str:
+    return sessions.open_requirement_session(project, number=1, title="Late fees",
+                                             questions=QUESTIONS, requester=ADMIN,
+                                             language=language)
+
+
+def _session(project, key):
+    return shared.get(product_key(project), key)
+
+
+def _lines(project, key):
+    from beeverforge.memory import transcript
+
+    rows, _ = transcript.rows(project, limit=100)
+    return sorted((r for r in rows if r.get("ticket") == key), key=lambda r: r["ts"])
+
+
+# ── 1. an answered question is no longer open ──────────────────────────────────────────────────
+
+def test_a_decision_moves_the_questions_it_settles_to_the_answered_section(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+
+    done = module.record_decision(1, decision="Fees are charged in euros, monthly.",
+                                  actor=ADMIN, settles=[QUESTIONS[0], QUESTIONS[1]])
+
+    assert done.ok, done.detail
+    text = _text(docs_base)
+    assert open_questions(text) == QUESTIONS[2:]
+    answered = answered_questions(text)
+    assert [a.split(" — ")[0] for a in answered] == QUESTIONS[:2]
+    assert all("decision register" in a for a in answered), answered
+    assert "Fees are charged in euros, monthly." in text, "the decision row is in the same commit"
+    log = _git("log", "--format=%s", "main", cwd=docs_base).splitlines()
+    assert len(log) == 2, "the seed and ONE commit: the decision and the questions together"
+
+
+def test_the_last_answered_question_leaves_no_open_questions_section(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    assert module.record_decision(1, decision="All of it, in euros.", actor=ADMIN,
+                                  settles=QUESTIONS).ok
+    text = _text(docs_base)
+    assert open_questions(text) == [] and len(answered_questions(text)) == 4
+    assert "## Open questions" not in text
+
+
+def test_a_decision_that_settles_nothing_leaves_the_questions_as_they_were(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    assert module.record_decision(1, decision="Reminders go out on day 3.", actor=ADMIN).ok
+    assert open_questions(_text(docs_base)) == QUESTIONS
+
+
+def test_a_question_that_is_not_open_is_not_moved(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    assert module.record_decision(1, decision="Euros.", actor=ADMIN,
+                                  settles=["A question nobody asked?"]).ok
+    assert open_questions(_text(docs_base)) == QUESTIONS and answered_questions(
+        _text(docs_base)) == []
+
+
+def test_the_requirement_view_reads_the_answered_questions_too(docs_base):
+    from beeverforge.product import requirement_view
+
+    project = _project()
+    module = _fresh(project, docs_base)
+    module.record_decision(1, decision="Euros.", actor=ADMIN, settles=[QUESTIONS[0]])
+    req = module.context().corpus.by_number(1)
+    one = requirement_view.read(req, tickets=[], stages={}, documents=[], gaps=[])
+    assert one["questions"] == QUESTIONS[1:]
+    assert len(one["answered_questions"]) == 1 and QUESTIONS[0] in one["answered_questions"][0]
+
+
+# ── 2. the model says WHICH questions it settles, by index ─────────────────────────────────────
+
+def _model(reply):
+    seen = []
+
+    def ask(project, module, prompt):
+        seen.append(prompt)
+        return json.dumps(reply)
+
+    ask.prompts = seen
+    return ask
+
+
+def test_the_composed_answer_names_the_questions_it_settles_by_index(monkeypatch):
+    model = _model({"settled": True, "record": "Euros, monthly.", "person": "Euros, por mês.",
+                    "settles": [1, 2]})
+    monkeypatch.setattr(sessions, "ask_the_model", model)
+    got = sessions.compose_answer(
+        _project(), None, question=" / ".join(QUESTIONS), dialogue="", latest="Euros, monthly.",
+        record_language="en", person_language="pt-PT", questions=QUESTIONS)
+    assert got["settles"] == QUESTIONS[:2]
+    assert "1. Which currency" in model.prompts[0] and "4. Does the fee" in model.prompts[0]
+
+
+@pytest.mark.parametrize("settles", [[], [0], [9], ["Which currency"], [True], None, "1"])
+def test_an_index_that_names_no_question_settles_nothing(monkeypatch, settles):
+    monkeypatch.setattr(sessions, "ask_the_model", _model(
+        {"settled": True, "record": "Euros.", "person": "Euros.", "settles": settles}))
+    got = sessions.compose_answer(
+        _project(), None, question="q", dialogue="", latest="Euros.", record_language="en",
+        person_language="en", questions=QUESTIONS)
+    assert got["settles"] == []
+
+
+def test_a_decision_in_the_conversation_asks_the_model_which_questions_it_settles(
+        docs_base, monkeypatch):
+    from beeverforge.product import confirm
+
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+    model = _model({"settles": [1, 2]})
+    monkeypatch.setattr(sessions, "ask_the_model", model)
+
+    said = confirm._confirm_decision(
+        project, {"kind": "decision", "number": 1, "decision": "Euros, charged monthly.",
+                  "conversation": key, "channel": ""},
+        module=module, user=ADMIN, lang="en")
+
+    assert open_questions(_text(docs_base)) == QUESTIONS[2:], said
+    assert "1. Which currency" in model.prompts[0]
+    assert "Next question on REQ-0001" in said and QUESTIONS[2] in said
+    assert "1 more" in said
+    assert not _session(project, key).about.get("settled_at")
+    assert _session(project, key).about["question"] == " / ".join(QUESTIONS[2:])
+
+
+def test_a_decision_in_another_conversation_asks_nothing_and_moves_nothing(docs_base,
+                                                                          monkeypatch):
+    from beeverforge.product import confirm
+
+    project = _project()
+    module = _fresh(project, docs_base)
+    _gate(project)
+    model = _model({"settles": [1]})
+    monkeypatch.setattr(sessions, "ask_the_model", model)
+    confirm._confirm_decision(project, {"kind": "decision", "number": 1, "decision": "Euros.",
+                                        "conversation": "some-chat", "channel": ""},
+                              module=module, user=ADMIN, lang="en")
+    assert model.prompts == [] and open_questions(_text(docs_base)) == QUESTIONS
+
+
+def test_a_model_that_cannot_be_asked_records_the_decision_and_says_so_in_the_log(
+        docs_base, monkeypatch, caplog):
+    from beeverforge.product import confirm
+
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+
+    def away(*_a):
+        raise RuntimeError("away")
+
+    monkeypatch.setattr(sessions, "ask_the_model", away)
+    said = confirm._confirm_decision(
+        project, {"kind": "decision", "number": 1, "decision": "Euros.", "conversation": key,
+                  "channel": ""}, module=module, user=ADMIN, lang="en")
+    assert "Euros." in _text(docs_base) and open_questions(_text(docs_base)) == QUESTIONS
+    assert "BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED" in caplog.text and said
+
+
+def test_the_answer_for_the_tech_lead_marks_the_questions_it_settles(docs_base, monkeypatch):
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+    module._tracker = lambda: SimpleNamespace()
+    monkeypatch.setattr("beeverforge.product.module.ProductModule",
+                        lambda *_a, **_k: module)
+    entry = {"thread": key, "card": "", "text": "Euros, monthly.", "shown": "Euros, monthly.",
+             "settles": QUESTIONS[:2]}
+
+    given = sessions.give_answer(project, module, entry, by=ADMIN)
+
+    assert given.ok, given.detail
+    assert open_questions(_text(docs_base)) == QUESTIONS[2:]
+    assert not _session(project, key).about.get("settled_at"), "two questions are still open"
+    assert QUESTIONS[2] in given.ack
+
+
+# ── 3. the session is settled when nothing is left ─────────────────────────────────────────────
+
+def test_the_last_answer_settles_the_gate_session_with_the_closing_line(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+    module.record_decision(1, decision="All of it.", actor=ADMIN, settles=QUESTIONS)
+
+    said = sessions.after_an_answer(project, module, 1, language="en")
+
+    assert said == "All questions on REQ-0001 are settled; it can be accepted."
+    about = _session(project, key).about
+    assert about["settled_at"] and about["settled_where"] == "conversation"
+    assert not about.get("question")
+    assert _lines(project, key)[-1]["extra"]["text"] == said
+
+
+def test_while_questions_remain_the_session_lists_only_those(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+    module.record_decision(1, decision="Euros.", actor=ADMIN, settles=QUESTIONS[:3])
+
+    said = sessions.after_an_answer(project, module, 1, language="en")
+
+    assert said.startswith("Next question on REQ-0001:") and QUESTIONS[3] in said
+    assert "more" not in said, "one left: nothing waits behind it"
+    about = _session(project, key).about
+    assert about["question"] == QUESTIONS[3] and not about.get("settled_at")
+
+
+def test_the_next_question_is_said_in_the_persons_language(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    _gate(project)
+    module.record_decision(1, decision="Euros.", actor=ADMIN, settles=QUESTIONS[:1])
+    said = sessions.after_an_answer(project, module, 1, language="pt-PT",
+                                    spoken={QUESTIONS[1]: "As taxas são cobradas por mês?"})
+    assert "Próxima pergunta do REQ-0001" in said and "As taxas são cobradas por mês?" in said
+    assert "mais 2 depois desta" in said
+
+
+@pytest.mark.parametrize("language,closing", [
+    ("en", "All questions on REQ-0001 are settled; it can be accepted."),
+    ("pt-BR", "Todas as perguntas do REQ-0001 estão resolvidas; ele já pode ser aceito."),
+    ("pt-PT", "Todas as perguntas do REQ-0001 estão resolvidas; já pode ser aceite."),
+])
+def test_the_closing_line_in_each_language(language, closing):
+    assert voice.questions_settled(number=1, language=language) == closing
+
+
+# ── 4. the gate gates ──────────────────────────────────────────────────────────────────────────
+
+def test_accept_refuses_while_the_gate_session_holds_open_questions(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+
+    refused = module.accept(1, actor=ADMIN)
+
+    assert not refused.ok and refused.refusal == "questions_open"
+    assert refused.detail == ("REQ-0001 still has 4 open questions; settle them in Needs action "
+                              "first.")
+    assert refused.thread == key
+    assert "Status:** accepted" not in _text(docs_base), "nothing was written"
+
+
+@pytest.mark.parametrize("language,said", [
+    ("en", "REQ-0001 still has 2 open questions; settle them in Needs action first."),
+    ("pt-BR", "O REQ-0001 ainda tem 2 perguntas em aberto; resolva-as primeiro em "
+              "*Needs action*."),
+    ("pt-PT", "O REQ-0001 ainda tem 2 perguntas em aberto; resolva-as primeiro em "
+              "*Needs action*."),
+])
+def test_the_refusal_is_said_in_the_persons_language(language, said):
+    assert voice.questions_still_open(number=1, count=2, language=language) == said
+
+
+def test_one_open_question_is_said_in_the_singular():
+    assert voice.questions_still_open(number=1, count=1, language="en") == (
+        "REQ-0001 still has 1 open question; settle it in Needs action first.")
+
+
+def test_accept_goes_through_once_the_questions_are_settled(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+    module.record_decision(1, decision="All of it.", actor=ADMIN, settles=QUESTIONS)
+    sessions.after_an_answer(project, module, 1, language="en")
+
+    assert module.accept(1, actor=ADMIN).ok
+    assert "Status:** accepted" in _text(docs_base)
+    assert _session(project, key).about["settled_where"] == "conversation"
+
+
+def test_accept_with_no_gate_session_is_not_blocked(docs_base):
+    project = _project()
+    assert _fresh(project, docs_base).accept(1, actor=ADMIN).ok
+
+
+def test_force_accepts_records_it_in_the_register_and_settles_the_session(docs_base):
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+
+    done = module.accept(1, actor=ADMIN, force=True)
+
+    assert done.ok, done.detail
+    text = _text(docs_base)
+    assert "Status:** accepted" in text
+    assert "Accepted with 4 questions still open" in text, "in the decision register"
+    about = _session(project, key).about
+    assert about["settled_at"] and about["settled_where"] == "forced"
+    assert "accepted with questions open" in _lines(project, key)[-1]["extra"]["text"]
+    assert open_questions(text) == QUESTIONS, "the questions are not pretended answered"
+
+
+# ── 5. the action layer and the panel ──────────────────────────────────────────────────────────
+
+def _by():
+    return Actor(id=ADMIN, via="panel", conversation=ADMIN, scopes=frozenset({"product"}),
+                 admin=True)
+
+
+async def test_product_accept_refuses_with_the_session_s_thread(docs_base, monkeypatch):
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+    monkeypatch.setattr(catalog, "_product_module", lambda name, **_k: (module, project, None))
+
+    out = await actions.perform("product_accept", by=_by(), project="books", number="1", yes=True)
+
+    assert not out.ok and out.code == actions.CONFLICT
+    assert out.data["refusal"] == "questions_open" and out.data["thread"] == key
+    assert "still has 4 open questions" in out.message
+
+
+async def test_product_accept_takes_force_as_a_parameter(docs_base, monkeypatch):
+    project = _project()
+    module = _fresh(project, docs_base)
+    _gate(project)
+    monkeypatch.setattr(catalog, "_product_module", lambda name, **_k: (module, project, None))
+    monkeypatch.setattr(catalog, "_with_the_work_filed",
+                        lambda accepted, **_k: _async(accepted))
+
+    out = await actions.perform("product_accept", by=_by(), project="books", number="1",
+                                yes=True, force="yes")
+
+    assert out.ok, out.message
+    assert "Status:** accepted" in _text(docs_base)
+
+
+async def _async(value):
+    return value
+
+
+async def test_product_requirement_says_why_the_accept_button_is_disabled(docs_base,
+                                                                         monkeypatch):
+    project = _project()
+    module = _fresh(project, docs_base)
+    key = _gate(project)
+    monkeypatch.setattr(catalog, "_product_module", lambda name, **_k: (module, project, None))
+    monkeypatch.setattr(catalog, "_the_whole_board", lambda proj: _async((None, {})))
+    monkeypatch.setattr("beeverforge.product.documents_view.documents_citing",
+                        lambda proj, n: ([], []))
+
+    out = await actions.perform("product_requirement", by=_by(), project="books", number="1")
+
+    assert out.ok and out.data["can_accept"] is False
+    assert out.data["why_not"] == "REQ-0001 still has 4 open questions; settle them in Needs action first."
+    assert out.data["gate_thread"] == key
+
+    module.record_decision(1, decision="All of it.", actor=ADMIN, settles=QUESTIONS)
+    sessions.after_an_answer(project, module, 1, language="en")
+    again = await actions.perform("product_requirement", by=_by(), project="books", number="1")
+    assert again.data["can_accept"] is True and again.data["why_not"] == ""
+    assert again.data["questions"] == [] and len(again.data["answered_questions"]) == 4

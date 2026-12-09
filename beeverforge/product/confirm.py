@@ -618,11 +618,15 @@ def _confirm_drop(project, entry, *, module, user, lang) -> str:
 
 def _confirm_decision(project, entry, *, module, user, lang) -> str:
     """the act that puts words in a person's mouth, for keeps."""
+    # A DECISION TAKEN IN THE GATE CONVERSATION OF ITS REQUIREMENT ANSWERS QUESTIONS: which ones is
+    # said by the model, by index, and they leave the document's open questions with the decision
+    settles, spoken = _the_questions_it_settles(project, module, entry, lang)
     result = module.record_decision(
         entry["number"], decision=entry.get("decision", ""), actor=user,
         # WHERE IT CAME FROM, which is half of what this register answers. A decision whose
         # provenance says only "a person" sends the next reader back to a Slack search.
         where=_where_it_came_from(project, entry.get("channel", "")),
+        **({"settles": settles} if settles else {}),
         **_checked(module.record_decision, entry))
     if not result.ok:
         return _refused(result, lang, project=project)
@@ -632,8 +636,43 @@ def _confirm_decision(project, entry, *, module, user, lang) -> str:
         f"the decision register of REQ-{int(entry['number']):04d}", entry.get("decision", "")),
         user=user, channel=entry.get("channel", ""))
     cfg = getattr(project, "product", None)
-    return decision_recorded(number=entry["number"], existed=result.existed, language=lang,
+    said = decision_recorded(number=entry["number"], existed=result.existed, language=lang,
                              agent_name=getattr(cfg, "agent_name", "") or "")
+    if settles:
+        from beeverforge.product import action_sessions
+
+        follow = action_sessions.after_an_answer(project, module, int(entry["number"]),
+                                                 language=lang, spoken=spoken, by=user)
+        if follow:
+            said += "\n\n" + follow
+    return said
+
+
+def _the_questions_it_settles(project, module, entry: dict, lang) -> tuple[list[str], dict]:
+    """`(the open questions a decision answers, them in the person's language)` — only for a
+    decision taken in the open gate conversation of its own requirement; `([], {})` for any other.
+    One model call names them by index. A call that fails is
+    `BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED` in the log: the decision is recorded and the
+    questions stay open, never guessed at."""
+    from beeverforge.product import action_sessions
+    from beeverforge.product.language import recorded
+
+    item = action_sessions.the_gate_of_a_conversation(
+        project, str(entry.get("conversation") or ""), entry.get("number"))
+    if item is None:
+        return [], {}
+    questions = action_sessions.session_questions(item)
+    if not questions:
+        return [], {}
+    try:
+        return action_sessions.which_it_settles(
+            project, module, number=int(entry["number"]), questions=questions,
+            decision=str(entry.get("decision") or ""), person_language=str(lang or ""),
+            record_language=recorded(project))
+    except Exception as exc:  # noqa: BLE001 — said; the decision is still recorded
+        log.warning("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED requirement=%s (%s) — the decision is "
+                    "recorded and its questions stay open", entry.get("number"), str(exc)[:120])
+        return [], {}
 
 
 def _confirm_close(project, entry, *, module, user, lang) -> str:
@@ -1746,11 +1785,12 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
     # the store now held it: after a reconnect the person saw it twice, once from the transcript
     # and once from the page (measured live, 2026-09-29). The id is the page's when it sent one.
     said_id = str(message_id or "").strip() or uuid.uuid4().hex
+    arrived = ""
     try:
         from beeverforge.memory import transcript
 
-        transcript.record(project, thread=where, role="person", text="sim", actor=user,
-                          channel=where, message_id=said_id)
+        arrived = transcript.record(project, thread=where, role="person", text="sim", actor=user,
+                                    channel=where, message_id=said_id) or ""
     except Exception:  # noqa: BLE001 — the record must never cost the person their answer
         log.warning("[%s] could not record the confirming turn", name, exc_info=True)
 
@@ -1793,8 +1833,9 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
         outcome = "refused"
     try:
         if sentence:
+            # HOW LONG THE CLICK'S ANSWER TOOK (PBI 76548), from the click to this line
             transcript.record(project, thread=where, role="agent", text=str(sentence),
-                              channel=where, in_reply_to=said_id, kind=kind)
+                              channel=where, in_reply_to=said_id, kind=kind, received=arrived)
     except Exception:  # noqa: BLE001 — the reply is already earned; the record must not eat it
         log.warning("[%s] could not record the answer to the confirmation", name, exc_info=True)
     return outcome, sentence

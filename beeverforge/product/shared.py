@@ -172,7 +172,8 @@ def create(product: str, *, name: str, by: str, from_private: bool = False,
 
 #: What a needs-action conversation's registry entry keeps of its question, each cut (a registry is
 #: read whole on every list).
-ABOUT_FIELDS = ("card", "cards", "requirement", "group", "kind", "question", "blocks", "requester",
+ABOUT_FIELDS = ("card", "cards", "requirement", "group", "kind", "question", "questions", "blocks",
+                "requester",
                 "asked_at", "marker", "trigger", "settled_at", "settled_by", "settled_where",
                 "answer")
 MAX_ABOUT = 600
@@ -232,6 +233,21 @@ def settle_action(product: str, key: str, **fields) -> Shared | None:
         if key not in found:
             return None
         about = {**(found[key].get("about") or {}), **_about(fields)}
+        found[key] = {**found[key], "about": about}
+        _write(product, found)
+    return _one(key, found[key])
+
+
+def update_action(product: str, key: str, **fields) -> Shared | None:
+    """Set fields of a needs-action conversation's `about` EXACTLY — an empty value clears the field
+    (`settle_action` keeps what it is given nothing for). The open questions of a gate session
+    shrink as they are answered, to nothing when the last is. None when it is not registered."""
+    with _locked(product):
+        found = _read(product)
+        if key not in found:
+            return None
+        about = {k: v for k, v in (found[key].get("about") or {}).items() if k not in fields}
+        about.update(_about(fields))
         found[key] = {**found[key], "about": about}
         _write(product, found)
     return _one(key, found[key])

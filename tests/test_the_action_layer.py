@@ -365,6 +365,8 @@ OWNED = {
                      # the gaps the panel found in the core: a requirement's body, and what a
                      # conversation touched — reads of the corpus and the conversation's records
                      "product_requirement/product_conversation_context/"
+                     # PBI 76548: the time spent in the conversation is read through the same seam
+                     "product_time/product_conversation_time/"
                      # #448: another pass from the card, through the same seam — the module
                      # decides who may send a card's change back
                      "product_adjust/"

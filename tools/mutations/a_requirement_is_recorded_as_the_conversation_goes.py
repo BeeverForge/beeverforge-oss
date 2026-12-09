@@ -22,6 +22,11 @@ ROWS 26 to 33 (2026-12-09, what it relies on is one line): the chat carries the 
 paragraph again; a reversal is not warned; the tie line is dropped or loses its numbers; the
 structured reply loses the relations or cuts their text; the drafter is not asked for the gist; the
 lead is not told to be short.
+ROWS 34 to 45 (2026-12-09, a draft that waits on an answer asks ONE question, in the person's
+language): every pending question is listed again; the questions are asked in the record's words
+though the person's were written; the drafter is not asked for them; Portugal reads Brazil's frame
+(the default "você", the pt-PT sentences gone); the count of those behind is dropped; a lead that
+already asks is asked again; "show it" no longer lists them all.
 
 NOT CUT: the requester test inside `_their_own_draft`. It is defence in depth behind `not_theirs`,
 which refuses somebody else's draft before anything is consumed; cutting one leaves the other, so
@@ -31,6 +36,7 @@ no test can tell (found by running this plan: the cut stayed green, and rightly)
 TEST = "tests/test_a_requirement_is_recorded_as_the_conversation_goes.py"
 PROPOSAL = "tests/test_a_staged_draft_shows_every_criterion.py"
 RELATIONS = "tests/test_a_proposal_says_what_it_relies_on_in_one_line.py"
+ASKING = "tests/test_no_proposal_is_staged_while_its_text_waits_on_an_answer.py"
 
 MUTATIONS = [
     ("\"that's it\" is no longer a plain yes",
@@ -44,7 +50,7 @@ MUTATIONS = [
      '"guardar", "guarda", "salvar", "salva",'),
 
     ("the role is not told when to propose",
-     "beeverforge/product/role.py",
+     "beeverforge/product/acts.py",
      'one asks somebody to confirm a requirement they never made. {REQUEST_WHEN}"',
      'one asks somebody to confirm a requirement they never made."'),
 
@@ -204,4 +210,48 @@ MUTATIONS = [
     ("the lead before a proposal is not told to be short", "beeverforge/product/role.py",
      "in at most two sentences: what \"\n    \"you understood", "what \"\n    \"you understood",
      RELATIONS),
+
+    # ── a draft that waits on an answer asks ONE question, in the person's language ──────────────
+    ("every pending question is listed again", "beeverforge/product/voice.py",
+     "        head = f\"{_pick(_ASKED_FIRST_LISTED, language)} {questions[0]}\"",
+     "        head = _pick(_ASKED_FIRST_LISTED, language) + \" \" + \" \".join(questions)",
+     ASKING),
+
+    ("the questions are asked in the record's words", "beeverforge/product/engine.py",
+     "                  if str(q).strip()] or first", "                  if str(q).strip()][:0] or first",
+     ASKING),
+
+    ("the drafter is not asked for the questions in the person's language",
+     "beeverforge/product/role.py", "  \"ask_first_spoken\": [str],\n", "", ASKING),
+
+    ("the drafter's spoken questions are not read", "beeverforge/product/role.py",
+     "    ask_first_spoken: list[str] = Field(default_factory=list)\n", "", ASKING),
+
+    ("Portugal is given Brazil's frame", "beeverforge/product/voice.py",
+     "    \"pt-PT\": (\"Ainda não escrevi a proposta: depende da sua resposta. Quando responder, escrevo \"\n"
+     "              \"o texto e mostro-lho para confirmar.\"),\n", "", ASKING),
+
+    ("Portugal's lead-in is Brazil's", "beeverforge/product/voice.py",
+     "_ASKED_FIRST_LISTED = {\"pt-BR\": \"Preciso saber:\", \"pt-PT\": \"Preciso de saber:\",",
+     "_ASKED_FIRST_LISTED = {\"pt-BR\": \"Preciso saber:\", \"pt-PT\": \"Preciso saber:\",", ASKING),
+
+    ("the line counting the questions behind is dropped", "beeverforge/product/voice.py",
+     "    if behind > 0:", "    if False:", ASKING),
+
+    ("the count behind is of every question", "beeverforge/product/engine.py",
+     "            questions=shown, more=len(unasked) - len(shown), language=lang)",
+     "            questions=shown, more=len(spoken), language=lang)", ASKING),
+
+    ("a lead that already asks is asked again", "beeverforge/product/engine.py",
+     "        shown = unasked[:1] if len(unasked) == len(spoken) else []",
+     "        shown = spoken[:1]", ASKING),
+
+    ("\"show it\" no longer lists the pending questions", "beeverforge/product/engine.py",
+     "        if waits:\n            return Settled(asked_all(", "        if False:\n            return Settled(asked_all(",
+     ASKING),
+
+    ("\"show it\" lists only the first question", "beeverforge/product/voice.py",
+     "    items = \"\\n\".join(f\"{n}. {q}\" for n, q in enumerate(questions, 1))\n    return f\"{_pick(_ASKED_FIRST_LISTED",
+     "    items = \"\\n\".join(f\"{n}. {q}\" for n, q in enumerate(questions[:1], 1))\n    return f\"{_pick(_ASKED_FIRST_LISTED",
+     ASKING),
 ]

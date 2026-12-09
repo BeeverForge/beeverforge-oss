@@ -19,8 +19,9 @@ THE RULE THIS FILE HOLDS, swept over every drafter a turn reaches — the requir
 card, the defect:
   1. a drafter that says its text waits on an answer stages nothing, and the person is asked;
      what was already on the table for them stays there;
-  2. every question the draft waits on reaches the person once: listed under the role's reply
-     unless the reply already carries it — read per question off the field, never by a scan of
+  2. ONE question the draft waits on reaches the person at a time, in their language: the first
+     still unanswered, a line counting those behind it, unless the reply already asks one;
+     "show it" lists them all. Read per question off the field, never by a scan of
      the prose for a question mark (review of #721);
   3. a requirement staged with questions still open says, under it, that they can be answered
      after the text;
@@ -126,12 +127,13 @@ def test_what_was_on_the_table_stays_when_its_redraft_waits_on_an_answer(convers
 
 # ── 2. the questions, listed when the reply did not ask them ───────────────────────────────────
 
-def test_the_questions_are_listed_when_the_reply_did_not_ask_them(conversation):
+def test_one_question_is_asked_when_the_reply_did_not_ask_them(conversation):
     said = str(chat_turn(_project(), text=ASKED, user=ADMIN, thread=KEY,
                          module=_Asking({"is_request": True}, reply="Certo, entendi o pedido.")))
 
     assert said.endswith(asked_first(questions=QUESTIONS, language="pt-BR")), said
-    assert f"1. {QUESTIONS[0]}" in said and f"2. {QUESTIONS[1]}" in said
+    assert QUESTIONS[0] in said and QUESTIONS[1] not in said
+    assert "(e mais 1 depois desta)" in said
 
 
 #: What the role may write above a draft that waits on an answer: asking nothing, asking something
@@ -156,15 +158,15 @@ def _flat(text: str) -> str:
 def test_REVIEW_OF_721_every_question_the_draft_waits_on_reaches_the_person_once(reply,
                                                                                conversation):
     """Read off the FIELD, per question: a reply that asked something else, or one of the two, left
-    the person with 0 or 1 of the questions the hold waits on, and the hold looped. Each question
-    the drafter cannot write without is shown — once: listed unless the reply already carries it."""
+    the person with none of the questions the hold waits on, and the hold looped. The person is
+    shown at least one, and none twice: the first, unless the reply already asks one."""
     said = str(chat_turn(_project(), text=ASKED, user=ADMIN, thread=KEY,
                          module=_Asking({"is_request": True}, reply=REPLIES[reply])))
 
     assert _waiting() is None
-    for question in QUESTIONS:
-        shown = _flat(said).count(_flat(question).rstrip("?"))
-        assert shown == 1, (reply, question, shown, said)
+    shown = [_flat(said).count(_flat(q).rstrip("?")) for q in QUESTIONS]
+    assert max(shown) == 1 and sum(shown) == (2 if reply == "asks all of them" else 1), (
+        reply, shown, said)
 
 
 # ── 3. a draft staged with questions open ──────────────────────────────────────────────────────
@@ -224,3 +226,84 @@ def test_a_card_that_waits_on_an_answer_asks_the_judges_question(conversation):
 
     assert card_needs(ask=QUESTIONS[0], language="pt-BR") in said
     assert GOOD["title"] not in said
+
+
+# ── 5. ONE question, in the person's language (the defect of the real-model run) ───────────────
+
+THREE = ["What should 'waiting' count from: the last state change, or the last action?",
+         "Who is told when it passes the limit?", "Does it apply to closed requests too?"]
+THREE_SPOKEN = ["Desde quando deve contar a espera: da última mudança de estado ou da última "
+                "ação?", "Quem é avisado quando passa o limite?",
+                "Aplica-se também aos pedidos fechados?"]
+
+
+def _portugal():
+    return _project().model_copy(update={"language": "en", "portuguese": "pt-PT"})
+
+
+def _three(spoken=THREE_SPOKEN, ask=THREE):
+    return WRITTEN.model_copy(update={"ask_first": list(ask), "ask_first_spoken": list(spoken)})
+
+
+PEDIDO = "Preciso que o sistema avise a equipa quando um pedido ficar à espera mais de cinco dias."
+RESPOSTA = "Quero que a equipa seja avisada quando um pedido ficar parado mais de cinco dias."
+
+
+def _turn(draft, text=PEDIDO, project=None):
+    return str(chat_turn(project or _portugal(), text=text, user=ADMIN, thread=KEY,
+                         module=_Asking({"is_request": True}, reply="Certo.", drafts=(draft,))))
+
+
+def test_a_pt_PT_conversation_on_an_english_record_gets_one_question_in_portuguese(conversation):
+    said = _turn(_three(THREE_SPOKEN[:1], THREE[:1]))
+
+    assert THREE_SPOKEN[0] in said and THREE[0] not in said, said
+    assert "você" not in said.casefold() and "mostro-lho" in said, said
+    assert "depois desta" not in said and "Preciso de saber:" in said
+
+
+def test_with_three_pending_exactly_one_is_shown_and_the_rest_counted(conversation):
+    said = _turn(_three())
+
+    assert THREE_SPOKEN[0] in said
+    assert THREE_SPOKEN[1] not in said and THREE_SPOKEN[2] not in said
+    assert said.count("(e mais 2 depois desta)") == 1, said
+    assert "1. " not in said
+
+
+def test_after_the_answer_the_next_question_is_the_one_shown(conversation):
+    first = _turn(_three())
+    again = _turn(_three(THREE_SPOKEN[1:], THREE[1:]), text=RESPOSTA)
+
+    assert THREE_SPOKEN[0] in first and THREE_SPOKEN[1] in again
+    assert THREE_SPOKEN[0] not in again and "(e mais 1 depois desta)" in again
+
+
+def test_show_it_lists_every_pending_question(conversation):
+    _turn(_three())
+
+    whole = str(chat_turn(_portugal(), text="mostrar tudo", user=ADMIN, thread=KEY,
+                          module=_Asking({}, reply="")))
+
+    for n, question in enumerate(THREE_SPOKEN, 1):
+        assert f"{n}. {question}" in whole, whole
+    assert "você" not in whole.casefold()
+
+
+def test_a_draft_without_spoken_questions_asks_in_the_records_words(conversation):
+    said = _turn(_three([], THREE))
+
+    assert THREE[0] in said and "(e mais 2 depois desta)" in said
+
+
+def test_the_drafter_is_asked_for_the_questions_in_the_persons_language():
+    from beeverforge.adapters.sandbox.base import Workspace
+
+    assert '"ask_first_spoken": [str]' in _DRAFT_SCHEMA
+    harness = _Harness(_three().model_dump_json())
+    answer = ProductRole(harness, spoken="pt-PT").draft(
+        sandbox=SimpleNamespace(run=lambda **k: (0, "")),
+        workspace=Workspace(path="/tmp", branch="main", base_branch="main"), request=PEDIDO)
+
+    assert "Write `summary`, `ask_first_spoken`" in harness.prompts[0]
+    assert answer.draft.ask_first_spoken == THREE_SPOKEN

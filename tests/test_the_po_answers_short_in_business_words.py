@@ -44,6 +44,10 @@ def test_the_instruction_of_the_answer_points_at_the_rule(answer):
     assert 'the way "How you talk" says: a few sentences and one question at most' in answer
 
 
+def test_the_source_is_read_and_never_cited(answer):
+    assert "say what the product does, never the file or the repository" in answer
+
+
 def test_the_answer_prompt_speaks_only_about_the_business(answer):
     assert "the problem, who has it, what must be true, what stays out" in answer
     assert "Never say a file name, a path, code" in answer
