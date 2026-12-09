@@ -56,5 +56,5 @@ MUTATIONS = [
 
     ("the remedy stops saying Entra ID credentials are the alternative to a key",
      _R, 'without a key the box must hold Entra ID "\n                       "credentials instead',
-     'without a key it fails"\n                       ""'),
+     'without a key it fails "\n                       "'),
 ]
