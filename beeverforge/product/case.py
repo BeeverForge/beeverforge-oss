@@ -519,6 +519,16 @@ def hook(event: str, project, thread: str, entry: dict | None = None, *,
         log.info("the case of %s could not be moved on %s", thread, event, exc_info=True)
 
 
+def drop_copies(project) -> None:
+    """This process's copy of `project`'s cases dropped, so its next read loads the file — after
+    the file was written from outside this store (`memory_archive`'s import). Without it, a
+    process that had read none would go on answering from the empty bucket it loaded."""
+    name = _name(project)
+    with _LOCK:
+        _CASES.pop(name, None)
+        _LOADED.pop(name, None)
+
+
 def _reset_for_tests() -> None:
     with _LOCK:
         _CASES.clear()
@@ -537,6 +547,7 @@ __all__ = [
     "Case",
     "block_for",
     "current",
+    "drop_copies",
     "forget_project",
     "hook",
     "note_turn",

@@ -140,7 +140,10 @@ OWNER = "product"
 PR_WAIT_HOURS = 48.0
 
 #: This module's record of what it told, beside the project's other memory.
-_STORE = "events.json"
+#: The file the record is kept in, in the project's memory directory — named for whoever carries it
+#: (`memory_archive`), so the name is written once.
+STORE_FILE = "events.json"
+_STORE = STORE_FILE
 #: How many told ids, and how many sighted gates, the record keeps — far past any retry.
 _KEEP = 512
 #: How long a telling waits for another's to finish. A telling is a read, a signal and a write.
@@ -960,6 +963,7 @@ def tried_and_right(project, *, card: str, run: str, where: str = "", who: str =
 
 __all__ = ["CARD_MOVED", "CI_RED", "DELIVERED", "DOCUMENT_INGESTED", "KINDS", "MERGED",
            "PREVIEW_UP", "PRODUCERS", "PR_WAITING", "PR_WAIT_HOURS", "READY_FOR_YOU", "STAGED",
+           "STORE_FILE",
            "TRIED", "card_moved", "ci_went_red", "conversation_for", "document_ingested",
            "forget_record", "issues_of", "merged_for_you", "preview_up",
            "pull_requests_at_the_gate", "ready_for_you", "ready_to_try",

@@ -486,6 +486,23 @@ def test_an_export_is_refused_while_a_model_call_runs_on_the_project(remembered,
     assert not list(carry.exports_root().glob("*")) if carry.exports_root().is_dir() else True
 
 
+def test_an_import_is_refused_while_a_job_runs_on_the_project(remembered, tmp_path,
+                                                              monkeypatch):
+    archive = _export(tmp_path)
+    remembered.on("b")
+
+    async def _running(_t, **_k):
+        return forget.Flight(jobs=("books #12",))
+
+    monkeypatch.setattr(forget, "in_flight", _running)
+
+    out = _act("project_memory_import", project="books", archive=str(archive))
+
+    assert not out.ok and out.code == "conflict", out
+    assert "job books #12" in out.message and "Nothing was imported" in out.message, out
+    assert not _answers()["recall"], "it imported under a running job"
+
+
 def test_an_export_is_refused_while_the_engine_cannot_say_what_runs(remembered, monkeypatch):
     async def _unread(_t, **_k):
         return forget.Flight(unread="the durable engine did not answer (connection refused)")
