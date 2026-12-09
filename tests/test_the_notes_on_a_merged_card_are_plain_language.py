@@ -37,3 +37,4 @@ def test_the_command_that_delivers_a_card_is_for_whoever_runs_the_factory():
     assert "`beeverforge act card_move -p tar -i 7 -P column=done`" in command
     assert "move this card to Done" in said or "moving this card to Done" in said
     assert "not live" in said
+    assert "Someone who runs the project's pipeline needs to check it" in said
