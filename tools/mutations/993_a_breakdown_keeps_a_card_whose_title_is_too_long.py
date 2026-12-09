@@ -1,7 +1,7 @@
 """A title over the limit no longer stops a breakdown, and the summary says what is on the board
-(PBI 76538).
+(#993).
 
-Run:  .venv/bin/python tools/mutate.py tools/mutations/flow2_title_over_the_limit.py
+Run:  .venv/bin/python tools/mutate.py tools/mutations/993_a_breakdown_keeps_a_card_whose_title_is_too_long.py
 
 The claims:
 
@@ -15,7 +15,7 @@ The claims:
     holds now, then how many were just opened and how many were already there — in both languages.
 
 The existing plan `476_a_breakdown_never_drops_a_card_over_its_title.py` still covers the length
-carried out of the floor and the review's sentence; this one holds what PBI 76538 added.
+carried out of the floor and the review's sentence; this one holds what #993 added.
 """
 
 TEST = "tests/test_a_break_down_never_drops_a_card_over_its_title.py"

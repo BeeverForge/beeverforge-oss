@@ -252,7 +252,7 @@ def test_the_tracker_never_receives_a_cut_title(tmp_path, monkeypatch):
         assert all(len(t) <= TITLE_LIMIT for t, _ in tracker.created)
 
 
-# ── 4. the bound counts the whole title, and a title still too long is rewritten again (PBI 76538) ─
+# ── 4. the bound counts the whole title, and a title still too long is rewritten again (#993) ─
 
 PREFIXED = ("REQ-0007: Confirmar, substituir e escolher à mão as ações na página do pedido de "
             "relatório")

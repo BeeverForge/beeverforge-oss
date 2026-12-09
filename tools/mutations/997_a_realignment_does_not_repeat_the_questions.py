@@ -1,7 +1,7 @@
-"""A realignment posts only the questions the card does not already carry (PBI 76552).
+"""A realignment posts only the questions the card does not already carry (#997).
 
 Run:  .venv/bin/python tools/mutate.py \
-          tools/mutations/flow2_realignment_does_not_repeat_questions.py
+          tools/mutations/997_a_realignment_does_not_repeat_the_questions.py
 
 The claims:
 

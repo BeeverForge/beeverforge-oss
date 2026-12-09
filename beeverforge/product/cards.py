@@ -71,7 +71,7 @@ OPEN_QUESTION = "decides_open_question"
 #: at the same conversation is a loop; what is missing then is information only the person has.
 ATTEMPTS = 2
 
-#: A title over `TITLE_LIMIT` is sent back to be written shorter this many times (PBI 76538): the
+#: A title over `TITLE_LIMIT` is sent back to be written shorter this many times (#993): the
 #: model's first rewrite often still carried the `REQ-NNNN: ` it writes in front, and one rewrite
 #: dropped the card. Length is the one problem a model fixes by itself, so it gets more tries.
 TITLE_REDRAFTS = 3

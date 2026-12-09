@@ -6973,7 +6973,7 @@ class ProductModule:
 
     def _follow_the_requirement(self, tracker, card, requirement: int) -> tuple[str, str]:
         """An OPEN card's `REQ-NNNN` title prefix moved to the requirement it now carries out
-        (PBI 76550) — `(old, new)`, or `("", "")` when nothing changed: a closed card keeps its
+        (#996) — `(old, new)`, or `("", "")` when nothing changed: a closed card keeps its
         title, a title with no such prefix has nothing to move, and a tracker that cannot rename
         leaves the card as it is."""
         found = _TITLE_PREFIX_RE.match(card.title or "")

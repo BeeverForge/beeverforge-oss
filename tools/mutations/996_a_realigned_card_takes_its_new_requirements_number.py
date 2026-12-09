@@ -1,7 +1,7 @@
 """An open card realigned to another requirement gets its `REQ-NNNN` title prefix changed
-(PBI 76550).
+(#996).
 
-Run:  .venv/bin/python tools/mutate.py tools/mutations/flow2_title_follows_the_requirement.py
+Run:  .venv/bin/python tools/mutate.py tools/mutations/996_a_realigned_card_takes_its_new_requirements_number.py
 
 The claims:
 

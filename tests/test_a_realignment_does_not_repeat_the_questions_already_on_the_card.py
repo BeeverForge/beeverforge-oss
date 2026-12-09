@@ -1,4 +1,4 @@
-"""A realignment posts only the questions the card does not already carry (PBI 76552).
+"""A realignment posts only the questions the card does not already carry (#997).
 
 THE DEFECT. Every realignment of a card posted "What I could not determine:" with the same five
 questions as the comment before it. A question already written on the card, in an earlier comment

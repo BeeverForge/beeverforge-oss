@@ -2866,7 +2866,7 @@ def breakdown_said(reason: str, *, ref: object = "", default: str = "",
 #: held B…" sentences, two of which cut every title at 80 characters. Titles are said WHOLE.
 _BREAKDOWN_SUMMARY = {
     "head": {"pt-BR": "{filed} de {total} registrados.", "en": "{filed} of {total} filed."},
-    # WHEN SOME FRONTS WERE ON THE BOARD ALREADY (PBI 76538): "0 of 10 filed" over a board that
+    # WHEN SOME FRONTS WERE ON THE BOARD ALREADY (#993): "0 of 10 filed" over a board that
     # holds 9 of the 10 reads as a breakdown that failed
     "head_with_existing": {
         "pt-BR": ("{board} de {total} no quadro agora: {filed} abertos agora, {existing} já "
@@ -5155,13 +5155,13 @@ def _undetermined(questions, language: str | None) -> str:
             if questions else "")
 
 
-#: A title that followed the requirement the card was realigned to (PBI 76550): said once, as a
+#: A title that followed the requirement the card was realigned to (#996): said once, as a
 #: fact, so the person is not asked about it.
 _ALIGN_RETITLED = {
     "pt-BR": " Troquei no título {old} por {new}, o requisito que o cartão agora executa.",
     "en": " I changed {old} to {new} in the title, the requirement the card now carries out.",
 }
-#: Questions already written on the card and still open (PBI 76552): counted, not listed again.
+#: Questions already written on the card and still open (#997): counted, not listed again.
 _STILL_OPEN_ABOVE = {
     "pt-BR": ("\n\n{n} perguntas anteriores continuam em aberto, acima.",
               "\n\n{n} pergunta anterior continua em aberto, acima."),

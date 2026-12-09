@@ -1,5 +1,5 @@
 """A card realigned to the requirement that replaced its own carries the new number in its title
-(PBI 76550).
+(#996).
 
 THE DEFECT. A card titled "REQ-0004: Reassign a request" was realigned to REQ-0009, which replaced
 REQ-0004, and kept its title: the PO then asked the person, in a comment, whether the title should

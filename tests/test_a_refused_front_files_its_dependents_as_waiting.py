@@ -344,7 +344,7 @@ def test_a_front_already_on_the_board_is_not_recorded_as_waiting(tmp_path, monke
 def test_a_front_already_on_the_board_is_said_as_already_there_not_as_filed(tmp_path,
                                                                              monkeypatch):
     """The head counts what is on the board now, then how many were opened and how many were
-    already there — never "0 of 2 filed" over a board that holds one of the two (PBI 76538)."""
+    already there — never "0 of 2 filed" over a board that holds one of the two (#993)."""
     results, _ = _with_history_on_the_board(tmp_path, monkeypatch)
 
     assert _told(results) == (
