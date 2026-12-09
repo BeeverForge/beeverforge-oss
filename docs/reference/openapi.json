@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "BeeverForge",
-    "version": "0.3.6"
+    "version": "0.3.7.dev0"
   },
   "paths": {
     "/api/v1/preview/{project}/{unit}": {
