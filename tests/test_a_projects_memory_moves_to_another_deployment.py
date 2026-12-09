@@ -255,16 +255,138 @@ def test_a_layer_forget_learns_and_the_archive_does_not_refuses_the_export(remem
 # ── no credential leaves ────────────────────────────────────────────────────────────────────────
 
 def test_the_archive_holds_no_credential(remembered, tmp_path):
+    from beeverforge.product import attachments
     from beeverforge.product.model import _CREDENTIAL_SHAPES, scrub_credentials
 
+    # and a file somebody sent, holding one too
+    attachments.store(product_key(_project_here()), conversation="sala", name="env.txt",
+                      data=ENV_FILE)
     archive = _export(tmp_path)
 
     with tarfile.open(archive) as tar:
         for member in tar.getmembers():
-            text = tar.extractfile(member).read().decode("utf-8", "replace")
-            assert scrub_credentials(text) == text, f"{member.name} holds what the redactor hides"
-            assert not _CREDENTIAL_SHAPES.search(text), member.name
-            assert DEPLOYMENT_SECRET not in text and PASTED_TOKEN not in text, member.name
+            raw = tar.extractfile(member).read()
+            for text in (raw.decode("utf-8", "replace"), raw.decode("latin-1")):
+                assert scrub_credentials(text) == text, f"{member.name} holds what the redactor hides"
+                assert not _CREDENTIAL_SHAPES.search(text), member.name
+                assert DEPLOYMENT_SECRET not in text and PASTED_TOKEN not in text, member.name
+
+
+#: A text file somebody sent holding a token, and a binary one holding the same.
+ENV_FILE = f"GITHUB_TOKEN={PASTED_TOKEN}\n".encode()
+SCREENSHOT = b"\x89PNG\r\n\x1a\n\x00\x00\xff" + PASTED_TOKEN.encode() + b"\x00\xfe\xff"
+
+
+def test_a_text_file_holding_a_credential_is_carried_redacted(remembered, tmp_path):
+    from beeverforge.memory import transcript
+    from beeverforge.product import attachments
+    from beeverforge.product.model import scrub_credentials
+
+    key = product_key(_project_here())
+    sent = attachments.store(key, conversation="sala", name="env.txt", data=ENV_FILE)
+    transcript.record(_project_here(), thread="sala", role="person", actor="ana",
+                      text="books: o arquivo", attachments=[sent.as_dict()])
+    archive = _export(tmp_path)
+
+    with tarfile.open(archive) as tar:
+        for member in tar.getmembers():
+            raw = tar.extractfile(member).read()
+            for text in (raw.decode("utf-8", "replace"), raw.decode("latin-1")):
+                assert scrub_credentials(text) == text, f"{member.name} holds a credential"
+            assert PASTED_TOKEN.encode() not in raw, member.name
+    remembered.on("b")
+    assert _import(archive).exit_code == 0
+    carried = next(f for f in attachments.listed_in(key, "sala") if f["name"] == "env.txt")
+    assert carried["id"] != sent.id, "the redacted file kept the digest of what was sent"
+    found = attachments.find(key, conversation="sala", ident=carried["id"])
+    assert attachments.data_of(key, found) == b"GITHUB_TOKEN=[credential withheld]\n"
+    said = [a for turn in transcript.recent(_project_here(), thread="sala")
+            for a in turn.attachments]
+    assert [a["id"] for a in said] == [carried["id"]], "the turn names a file nobody holds"
+
+
+def test_a_file_that_is_not_text_and_holds_a_credential_refuses_the_export_by_name(remembered):
+    from beeverforge.product import attachments
+    from beeverforge.product import memory_archive as carry
+
+    attachments.store(product_key(_project_here()), conversation="sala", name="shot.png",
+                      data=SCREENSHOT)
+
+    out = _act("project_memory_export", project="books")
+
+    assert not out.ok and out.code == "conflict", out
+    assert "shot.png" in out.message and "Nothing was exported" in out.message, out.message
+    assert "product_discard_attachment" in out.message, "the remedy is not named"
+    root = carry.exports_root()
+    assert not (root.is_dir() and list(root.glob("*.tar.gz"))), "an archive was left"
+
+
+def _forged(archive: Path, member: str, edit) -> Path:
+    """`archive` with `member`'s document edited and every digest written again, as anybody can
+    — the digests are a check of the archive's integrity, not of who wrote it."""
+    from beeverforge.product import memory_archive as carry
+
+    with tarfile.open(archive) as tar:
+        members = {m.name: tar.extractfile(m).read() for m in tar.getmembers()}
+    doc = json.loads(members[member])
+    edit(doc)
+    members[member] = json.dumps(doc).encode()
+    manifest = json.loads(members["manifest.json"])
+    manifest["members"][member] = carry.hashlib.sha256(members[member]).hexdigest()
+    manifest["digest"] = carry._digest(manifest)
+    members["manifest.json"] = json.dumps(manifest).encode()
+    out = archive.with_name("forged.tar.gz")
+    with tarfile.open(out, "w:gz") as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return out
+
+
+def _to_shop(doc):
+    for row in doc["rows"]:
+        row["project"] = row["pk"] = "shop"
+
+
+def _as_spend(doc):
+    for row in doc["rows"]:
+        row["kind"] = "agent_run"
+
+
+def _keyed_to_shop(doc):
+    for row in doc["rows"]:
+        row["pk"] = "shop"
+
+
+def _a_store_more(doc):
+    doc["registry"] = {"projects": []}
+
+
+@pytest.mark.parametrize(("member", "edit"), [
+    ("layers/loops.json", _to_shop),
+    ("layers/records.json", _to_shop),
+    ("layers/records.json", _as_spend),
+    ("layers/conversations.json", _to_shop),
+    ("layers/loops.json", _keyed_to_shop),
+    ("layers/intake.json", _a_store_more),
+], ids=["a loop into another project", "a record into another project",
+        "a record of a kind no layer carries", "a turn into another partition",
+        "a row keyed under another project", "an intake store the layer does not keep"])
+def test_a_row_the_layer_does_not_carry_for_this_project_is_refused(remembered, tmp_path,
+                                                                    member, edit):
+    from beeverforge.memory import store as loop_store
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    archive = _forged(_export(tmp_path), member, edit)
+    remembered.register("b", "shop")
+    shop_before = deployment_metrics_sink().records_under("shop", "")
+
+    out = _act("project_memory_import", project="books", archive=str(archive))
+
+    assert not out.ok and out.data["reason"] == "archive_mismatch", out
+    assert deployment_metrics_sink().records_under("shop", "") == shop_before, "shop was written"
+    assert not loop_store.read("books") and not _answers()["recall"], "a refused archive wrote"
 
 
 # ── it does not write over a memory ─────────────────────────────────────────────────────────────
