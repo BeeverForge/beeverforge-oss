@@ -113,8 +113,9 @@ class _Room(_Module):
         self._record("draft", request=request, asked_by=asked_by)
         return next(d for word, d in self.DRAFTS.items() if word in request)
 
-    def answer(self, question, *, speaker=None, private=False, now="", **kw):
-        # `private` (#267 slice 2) and `now` (#335) are the engine's to hand over and this
+    def answer(self, question, *, speaker=None, private=False, now="", elsewhere="", **kw):
+        # `private` (#267 slice 2), `now` (#335) and `elsewhere` (lot 6: what was said in another
+        # conversation, handed apart from this one) are the engine's to hand over and this
         # double's to ignore: the base double predates them, and forwarding them would be
         # keywords it does not declare
         self.speakers.append(speaker)

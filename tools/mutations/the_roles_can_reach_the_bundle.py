@@ -54,8 +54,9 @@ MUTATIONS = [
 
     ("the section is built and never joined to the prompt",
      "beeverforge/product/role.py",
-     "        parts += self._bundle_section()",
-     "        parts += []"),
+     # RE-PINNED 2026-12-09 (lot 6): the sections are gathered, then placed in the answer's order
+     "                                   self._bundle_section())",
+     "                                   [])"),
 
     ("the boundary goes unsaid — a concept becomes usable as an accepted requirement, which is "
      "how a bug gets frozen into a promise the factory then DEFENDS",

@@ -294,9 +294,9 @@ MUTATIONS = [
      "beeverforge/product/role.py",
      # re-pinned onto the rebase over #268 slice 1 and #267's briefing, where the facts section
      # takes whether the board is in the prompt
-     "        parts += self._facts_section(board_in_prompt=board_in_prompt)\n"
-     "        parts += self._system_section()\n",
-     "        parts += self._facts_section(board_in_prompt=board_in_prompt)\n",
+     # RE-PINNED 2026-12-09 (lot 6): the sections are gathered, then placed in the answer's order
+     "        system, capabilities = self._system_section(), self._capabilities_section()\n",
+     "        system, capabilities = [], self._capabilities_section()\n",
      PUBLISHED),
 
     ("`mounted` never reports the system map's door, even when it is on disk",

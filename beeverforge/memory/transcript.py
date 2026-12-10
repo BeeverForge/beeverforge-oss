@@ -574,7 +574,8 @@ def recent(project, *, thread: str, channel: str = "", budget: int = DEFAULT_BUD
 
 def recent_window(project, *, thread: str, channel: str = "", budget: int = DEFAULT_BUDGET,
                   overheard: bool = False, excluding: str = "",
-                  keep_last_reply: bool = True) -> Window:
+                  keep_last_reply: bool = True, whole: bool = False,
+                  answering: str = "") -> Window:
     """The prior turns of one conversation, oldest first, newest-biased within `budget` characters.
 
     THE ARRIVING MESSAGE IS TAKEN OUT BEFORE THE BUDGET (#713): `excluding` is the ts it was
@@ -599,12 +600,26 @@ def recent_window(project, *, thread: str, channel: str = "", budget: int = DEFA
     PRODUCT's memory — the rows of every registry project of that product, old and new; or a
     partition named outright.
 
+    `whole` is the role's read since lot 6 (slice 1): the conversation by its key, every turn of
+    it and no budget (`of_conversation`) — what a budget and a summary do with it is
+    `memory/thread.py`'s to say. `answering` is the id of the message this turn answers: an
+    earlier attempt's answer to it is not history, it is the reply being made again.
+
     Returns an empty window both when the conversation is new and when the store cannot be read —
     the two are indistinguishable to the caller ON PURPOSE, because the reply must go out either
     way. They are NOT indistinguishable in the log, which is where the difference is recoverable.
     """
     if not thread and not channel:
         return Window(turns=[])
+    if whole:
+        try:
+            return Window(turns=of_conversation(project, thread, channel=channel,
+                                                overheard=overheard, excluding=excluding,
+                                                excluding_answer_to=answering))
+        except Exception as exc:  # noqa: BLE001
+            log.warning("[%s] could not read the whole of %s (%s)",
+                        getattr(project, "name", project), thread, exc)
+            return Window(turns=[])
     try:
         found, _full = rows(project, limit=SCAN_ROWS)
     except Exception as exc:  # noqa: BLE001
@@ -620,6 +635,111 @@ def recent_window(project, *, thread: str, channel: str = "", budget: int = DEFA
     kept, left_turns, left_chars = _budgeted([_turn(r) for r in mine], budget,
                                              keep_last_reply=keep_last_reply)
     return Window(turns=kept, left_out_turns=left_turns, left_out_chars=left_chars)
+
+
+#: How many rows one page of the whole-conversation read asks for, and the most turns of one key it
+#: will read: a conversation past it is cut at its newest turns and the log says so — a bound that
+#: stays is said, never a silent slice.
+WHOLE_PAGE = 500
+WHOLE_CEILING = 5000
+
+
+def of_conversation(project, thread: str, *, channel: str = "", overheard: bool = False,
+                    excluding: str = "", excluding_answer_to: str = "") -> list[Turn]:
+    """EVERY turn of one conversation, oldest first, READ BY ITS KEY — the role's memory of it.
+
+    THE 300-ROW WINDOW WAS THE LOSS (#1035). `recent_window` looks for a conversation in
+    the product's newest `SCAN_ROWS` rows of ALL conversations, then cuts it to a character budget:
+    a quiet conversation in a busy product lost its first turns before the budget applied. This
+    asks the store for the conversation's own rows, through `TicketReadingSink` and its index on
+    the ticket (`metrics_by_ticket_key`), a page at a time; a store that cannot is walked as it
+    always was (`rows`, `SCAN_ROWS`), and the log says which.
+
+    A conversation is the THREAD plus, when `channel` is given, the room's own rolling exchange
+    (see `recent_window`). `excluding` is the ts of the arriving message. `excluding_answer_to` is
+    the id of the message being answered: THE ROLE'S OWN ANSWER TO IT, recorded by an earlier
+    attempt that did not finish (`engine.turn(again=…)`), is not something the person was told
+    before this question, and read back it would be the model answering with its own answer in
+    front of it. Lines said to somebody else in a room are left out unless `overheard`.
+
+    RAISES what the store raises: the caller decides what an unreadable memory costs it."""
+    keys = [k for k in dict.fromkeys((thread, channel)) if k]
+    if not keys:
+        return []
+    found: list[dict] = []
+    for key in keys:
+        found.extend(_rows_of_conversation(project, key))
+    mine = sorted((r for r in found
+                   if (overheard or _addressed(r))
+                   and not (excluding and str(r.get("ts", "")) == excluding)
+                   and not (excluding_answer_to and str(r.get("role", "")) == "agent"
+                            and str((r.get("extra") or {}).get("in_reply_to", ""))
+                            == excluding_answer_to)),
+                  key=lambda r: (str(r.get("ts", "")), str(r.get("sk", ""))))
+    return [t for t in (_turn(r) for r in _once_each(mine)) if t.text]
+
+
+def _once_each(found: list[dict]) -> list[dict]:
+    """The rows with no key twice: a row is `<ts>#<ticket>#<role>`, and a conversation that is also
+    the room's own (`thread == channel`, or a key read through two partitions) would hand a turn
+    over twice."""
+    seen: set[tuple] = set()
+    out = []
+    for row in found:
+        mark = (str(row.get("ts", "")), str(row.get("ticket", "")), str(row.get("role", "")))
+        if mark not in seen:
+            seen.add(mark)
+            out.append(row)
+    return out
+
+
+def _rows_of_conversation(project, ticket: str, *, kind: str = TRANSCRIPT_KIND,
+                          ceiling: int | None = None) -> list[dict]:
+    """Every row of `kind` under one ticket of the product's memory, oldest first, by the same rule
+    as every read of it (`rows`): a row marked with this product's key is its own, wherever it
+    sits; an unmarked one only under a member's name."""
+    ceiling = WHOLE_CEILING if ceiling is None else ceiling
+    from beeverforge.observability.metrics import TicketReadingSink
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    where = _where(project)
+    sink = deployment_metrics_sink()
+    if not isinstance(sink, TicketReadingSink):
+        log.info("[%s] the store cannot read %s by its key; walking the newest %d rows",
+                 where.key, ticket, SCAN_ROWS)
+        if kind == TRANSCRIPT_KIND:
+            every, _full = rows(project, limit=SCAN_ROWS)
+        else:
+            from beeverforge.observability.query import records_of_kind
+
+            every = []
+            for name in dict.fromkeys((where.key, *where.members)):
+                for row in records_of_kind(name, kind, limit=SCAN_ROWS):
+                    mark = (row.get("extra") or {}).get(PRODUCT_MARK)
+                    if mark == where.key or (not mark and name in where.members) \
+                            or not where.marked:
+                        every.append(row)
+        return [r for r in every if str(r.get("ticket", "")) == ticket]
+    names = tuple(dict.fromkeys((where.key, *where.members))) if where.marked else (where.key,)
+    out: list[dict] = []
+    for name in names:
+        before, read = "", 0
+        while read < ceiling:
+            want = min(WHOLE_PAGE, ceiling - read)
+            page = sink.records_of_ticket(name, kind, ticket, before=before, limit=want)
+            for row in page:
+                mark = (row.get("extra") or {}).get(PRODUCT_MARK)
+                if not where.marked or mark == where.key or (not mark and name in where.members):
+                    out.append(row)
+            read += len(page)
+            before = str(page[0].get("sk", "")) if page else ""
+            if len(page) < want or not before:
+                break
+        else:
+            log.warning("BEEVERFORGE_TRANSCRIPT_CONVERSATION_TRUNCATED product=%s thread=%s — read "
+                        "the newest %d rows of this conversation and no more", where.key, ticket,
+                        ceiling)
+    return out
 
 
 def _text_of(extra: dict) -> str:
@@ -972,6 +1092,15 @@ def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
     """
     if not turns:
         return ""
+    lines = render_lines(turns, agent_name=agent_name, you=you, somebody=somebody, stamp=stamp)
+    return (heading or "## The conversation so far (oldest first)") + "\n" + "\n".join(
+        _left_out_lines(len(lines), left_out) + lines)
+
+
+def render_lines(turns: list[Turn], *, agent_name: str = "", you: str = "", somebody: str = "",
+                 stamp=None) -> list[str]:
+    """One line per turn, as `render` prints them: when, who, what. The one place a turn becomes
+    a line, so a block that wraps them (the summary's, `memory/thread.py`) prints them the same."""
     me = agent_name or you or "you"
     other = somebody or "somebody"
 
@@ -979,10 +1108,8 @@ def render(turns: list[Turn], *, agent_name: str = "", heading: str = "",
         said = stamp(t.ts) if stamp else ""
         return f"[{said}] " if said else ""
 
-    lines = [f"{when(t)}{me}: {t.text}" if t.role == "agent" else
-             f"{when(t)}{t.actor or other}: {t.text}" for t in turns]
-    return (heading or "## The conversation so far (oldest first)") + "\n" + "\n".join(
-        _left_out_lines(len(lines), left_out) + lines)
+    return [f"{when(t)}{me}: {t.text}" if t.role == "agent" else
+            f"{when(t)}{t.actor or other}: {t.text}" for t in turns]
 
 
 def _left_out_lines(kept: int, left_out: tuple[int, int]) -> list[str]:

@@ -115,8 +115,9 @@ MUTATIONS = [
 
     ("the conversation's lines are handed to the model without their time", ENGINE,
      # RE-PINNED 2026-12-01 (#713): `left_out=` follows it now
-     "        stamp=lambda ts: clock.stamp(ts, zone),\n",
-     "        stamp=None,\n",
+     # RE-PINNED 2026-12-09 (lot 6): the block is `thread.render`'s now, and `stamp` ends it
+     "        stamp=lambda ts: clock.stamp(ts, zone))\n    return said, before",
+     "        stamp=None)\n    return said, before",
      CLOCK_TEST),
 
     ("the module drops the time on its way to the role", MODULE,

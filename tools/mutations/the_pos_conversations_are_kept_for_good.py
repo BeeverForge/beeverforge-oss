@@ -13,6 +13,7 @@ repeats or skips a tie, a move copies nothing.
 THE DELETE: a store that cannot delete by a key blanks nothing or is read back blank, a product's unmarked delete does nothing, it takes the whole product's rows or another
 product's, it leaves the freed pages or the log in the metrics file, the index forgets only the turns
 or is not scrubbed.
+THE SUMMARY: deleting a conversation leaves its rolling summary, or it is stamped to expire.
 THE BACKUP: nothing is pruned, everything is, derived files are archived, the store is not, the
 default is another number, the schedule exists with no directory or is never reconciled.
 """
@@ -25,6 +26,8 @@ RECALL = "beeverforge/memory/recall.py"
 INDEX = "beeverforge/product/index/store.py"
 BACKUP = "beeverforge/backup.py"
 SCHEDULE = "beeverforge/runtime/temporal/schedule.py"
+SESSIONS = "beeverforge/product/sessions.py"
+THREAD = "beeverforge/memory/thread.py"
 
 MUTATIONS = [
     ("a conversation row is still stamped a period", TRANSCRIPT,
@@ -118,6 +121,15 @@ MUTATIONS = [
      "                erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread, mark=where.key,\n"
      "                                             unmarked=name in where.members)",
      "                erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread)"),
+
+    ("deleting a conversation leaves its rolling summary", SESSIONS,
+     "    lines, complete = transcript.erase(project, thread=conversation)\n"
+     "    summaries = thread.forget(project, conversation)\n",
+     "    lines, complete = transcript.erase(project, thread=conversation)\n    summaries = 0\n"),
+
+    ("a summary is stamped with the old retention period", THREAD,
+     "    expires = transcript._expiry(datetime.now(UTC))",
+     "    expires = int(datetime.now(UTC).timestamp()) + 180 * 86400"),
 
     ("a blanked line is handed back to whoever reads the conversation", TRANSCRIPT,
      "    said = [t for t in turns if t.text]", "    said = list(turns)"),
