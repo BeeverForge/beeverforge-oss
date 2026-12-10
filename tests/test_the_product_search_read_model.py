@@ -126,7 +126,8 @@ def test_every_index_kind_is_classified_as_published_or_a_conversation():
     assert set(PUBLISHED_KINDS) | set(CONVERSATION_KINDS) == set(KINDS)
     assert not set(PUBLISHED_KINDS) & set(CONVERSATION_KINDS)
     assert set(PUBLISHED_KINDS) == {DOCUMENT, DECISION, REQUIREMENT, CARD}
-    assert set(CONVERSATION_KINDS) == {TURN, DISTILLATE}
+    # a memory (lot 6, ADR-0060) is what the role remembered of conversations: never published
+    assert set(CONVERSATION_KINDS) == {TURN, DISTILLATE, "memory"}
 
 
 def test_the_read_returns_published_kinds_and_never_a_conversation(served):

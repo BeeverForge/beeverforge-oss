@@ -230,6 +230,10 @@ name** of whoever the role is answering. More generally, the role never names a 
 outside the current conversation, in any message — including the requester a saved record names,
 when the role cites that record as a match found from another conversation (D9).
 
+**Amended (2026-12-09, lot 6, ADR-0060 slice 4):** ...nor says that a person outside the current
+conversation said or holds anything. A private conversation's content reaches a turn only as an
+unattributed paraphrase in the block `Held in confidence`.
+
 Inside a group, no one jumps the queue.
 
 *Why:* an acknowledgement is what makes a wait bearable; a name in it tells one person who else is
@@ -780,3 +784,9 @@ message it is answering. The core's contract stops naming a vendor.
     stores' locks are their own, not the semaphore (D11); `Message.project` is the registry project,
     resolved to its product at the door (D1); D14 is built in slice 4, with a criterion. The
     product owner then accepted the design with the review's recommendations, slice 0 first.
+
+## Amended by ADR-0060
+
+D5 gains the clause above, D9 is unchanged and is the rule the check of ADR-0060 §3 enforces, and
+D14's "addressed" includes every private conversation: memory distilled from addressed conversations
+may inform a turn under ADR-0060, and what was not addressed to the role still never does.
