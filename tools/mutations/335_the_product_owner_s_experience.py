@@ -109,8 +109,8 @@ MUTATIONS = [
      CLOCK_TEST),
 
     ("the engine never tells the module when the turn is", ENGINE,
-     '                           **({"now": now} if _accepts(module.answer, "now") else {}),',
-     "                           **({}),",
+     '            **({"now": now} if _accepts(module.answer, "now") else {}),',
+     "            **({}),",
      CLOCK_TEST),
 
     ("the conversation's lines are handed to the model without their time", ENGINE,

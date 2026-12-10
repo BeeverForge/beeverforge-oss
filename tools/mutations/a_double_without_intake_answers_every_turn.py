@@ -12,16 +12,16 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the keyword goes to every module once there is an intake — a legacy double mutes on turn two",
      "beeverforge/product/engine.py",
-     '                           **({"intake": intake} if intake and _accepts_intake(module) '
+     '            **({"intake": intake} if intake and _accepts_intake(module) '
      'else {}))\n',
-     '                           **({"intake": intake} if intake else {}))\n'),
+     '            **({"intake": intake} if intake else {}))\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the keyword goes to nobody — the shipped module loses its intake",
      "beeverforge/product/engine.py",
-     '                           **({"intake": intake} if intake and _accepts_intake(module) '
+     '            **({"intake": intake} if intake and _accepts_intake(module) '
      'else {}))\n',
-     '                           **({}))\n'),
+     '            **({}))\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("**kwargs does not count as declaring the intake",

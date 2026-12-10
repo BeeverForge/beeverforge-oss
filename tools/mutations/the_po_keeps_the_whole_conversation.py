@@ -114,8 +114,8 @@ MUTATIONS = [
      '                parts += ["", conversation]\n'),
 
     ("what was said elsewhere is joined to the conversation again", ENGINE,
-     '    if not elsewhere or not _accepts(module.answer, "elsewhere"):',
-     "    if True:"),
+     '    apart = bool(elsewhere) and _accepts(module.answer, "elsewhere")',
+     "    apart = False"),
 
     ("the volatile body carries the conversation a second time", ROLE,
      '            + (f"{elsewhere}\\n\\n" if elsewhere else "")',
