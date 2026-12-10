@@ -299,6 +299,18 @@ STAGED_AFTER_YOUR_REPLY = (
     "draft it later, and do NOT ask them to confirm: the platform prepares it from this "
     "conversation right after your reply and shows it to them whole, with its own question.")
 
+#: WHEN A REQUIREMENT IS PROPOSED (#1012). A conversation became a requirement only when the person
+#: took a separate step, and people do not take it: conversations ended with nothing recorded. The
+#: role proposes as soon as the need can be said in a few lines — the platform shows the proposal
+#: with "reply yes" and a plain yes records it — a vague need gets ONE question, then a proposal.
+REQUEST_WHEN = (
+    "WHEN TO PROPOSE: as soon as you can say in a few lines what they need, end with the marker "
+    "in that same reply — do not wait for a complete specification, and do not run a discovery. "
+    "If the need is too vague to say in a few lines, ask ONE question, the most useful one, "
+    "and when they answer, propose: never a second round of questions (what is still open goes "
+    "in the proposal's own questions). A person who agrees with your summary has asked for it "
+    "to be recorded: never send them to look for a button or a command.")
+
 #: WHERE A REQUEST STOPS AND A CARD BEGINS, for one kind of change (#669). "The date shows as
 #: 2026-11-03, we read dd/mm/aaaa — can you fix it?" was argued into a requirement: written on one
 #: yes, agreed on a second, and only then broken down into a card, so nothing reached the board for
@@ -1177,7 +1189,8 @@ class ProductRole:
             "asked a question, or were "
             "discussing something already decided, do not add it. The marker is how a conversation "
             "turns into a written requirement, so a missing one loses the request and a spurious "
-            f"one asks somebody to confirm a requirement they never made.\n\n{PLAN_RULE}\n\n"
+            f"one asks somebody to confirm a requirement they never made. {REQUEST_WHEN}"
+            f"\n\n{PLAN_RULE}\n\n"
             "IF THEY TRIED A CHANGE THAT IS WAITING ON THEM — a card whose change is built and "
             "waits for a person to look at it before it goes into the product, its preview or "
             "the change itself — and they say what is STILL WRONG with it, or what they want "

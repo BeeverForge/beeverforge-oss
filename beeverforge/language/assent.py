@@ -50,16 +50,29 @@ CORE_PHRASES: dict[str, tuple[str, ...]] = {
               "segue o baile", "vai lá", "vá lá", "tá bom", "ta bom", "isso aí", "isso ai"),
 }
 
+#: ASSENT ONLY THE CHANNEL READS (#1012): a person answering "shall I record it?" says "exactly" or
+#: "that's it", and the channel's bar accepts it beside a staged proposal. NOT in `CORE`: the
+#: FLOOR's bar (`is_bare_assent`) merges a pull request, and "exactly" after an opinion is
+#: agreement with the opinion, never a merge.
+CHANNEL_ONLY: dict[str, tuple[str, ...]] = {"en": ("exactly",)}
+CHANNEL_ONLY_PHRASES: dict[str, tuple[str, ...]] = {"en": ("that's it", "thats it", "that is it")}
+
 #: Words a yes may CARRY without being one: an echo of the question, a politeness, a hedge.
 FILLER: dict[str, tuple[str, ...]] = {
     "en": ("please", "ahead", "right", "thats", "that's", "it", "then", "now", "also", "and",
-           "do", "just"),
+           "do", "just",
+           # what a person says when the question was "shall I record it?": the verb the
+           # proposal itself asked with (#1012). Filler only — "record it later" has no core
+           "record", "register", "save", "write", "up"),
     # NO PHRASE-ONLY WORDS HERE. `seguir`, `mandar`, `bom` and friends exist only inside
     # CORE_PHRASES, which is matched as a WHOLE message — putting them here would let them
     # accompany a yes anywhere, and it did: "isso mesmo, pode mandar" became a fast-path approval
     # and promoted a queue the judge never saw. The existing money guard caught it in one run.
     "pt-br": ("certo", "correto", "mesmo", "registrar", "registra", "anotar", "anota", "vai",
-              "lá", "la", "aí", "ai", "por", "favor", "então", "entao", "e", "depois", "agora",
+              "lá", "la", "aí", "ai",
+              # the European spelling of what the proposal asks ("registar"), and its imperatives
+              "registar", "regista", "guardar", "guarda", "salvar", "salva",
+              "por", "favor", "então", "entao", "e", "depois", "agora",
               # `ta` — NOT `tá` — because in British English a bare "ta" is *thanks*, and
               # thanking a bot is not approving a merge. The accented form collides with no
               # catalogued language, so it lives in CORE above. This is the collision discipline,
@@ -83,6 +96,14 @@ def core_words() -> frozenset[str]:
 
 def core_phrases() -> frozenset[str]:
     return _flat(CORE_PHRASES)
+
+
+def channel_only_words() -> frozenset[str]:
+    return _flat(CHANNEL_ONLY)
+
+
+def channel_only_phrases() -> frozenset[str]:
+    return _flat(CHANNEL_ONLY_PHRASES)
 
 
 def filler_words() -> frozenset[str]:
@@ -128,8 +149,11 @@ def asserts_assent(text: str) -> bool:
         return False
     if is_bare_assent(body):
         return True  # a phrase the word tier cannot see ("vai lá", "go ahead")
+    if " ".join(body.strip().rstrip(".!…").strip().lower().split()) in channel_only_phrases():
+        return True
     words = words_of(body)
     if not words:
         return False
-    catalogued = core_words() | filler_words()
-    return all(w in catalogued for w in words) and any(w in core_words() for w in words)
+    core = core_words() | channel_only_words()
+    catalogued = core | filler_words()
+    return all(w in catalogued for w in words) and any(w in core for w in words)

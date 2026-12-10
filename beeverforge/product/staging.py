@@ -89,6 +89,16 @@ _NO = re.compile(r"^\s*(" + "|".join(map(re.escape, NO_OPENERS)) + r")\b|^\s*"
 #: forget to bound, in a process that never restarts.
 _EXPIRED_TOMBSTONES: BoundedDict[str, float] = BoundedDict(64)
 
+#: THE DRAFTS THAT WENT AWAY WITHOUT A YES, kept so the next message can say so and offer them again
+#: (#1012): `key -> (entry, why)`, `why` being "expired" or "set_aside". Only requirement drafts —
+#: the proposal a person was shown and might still want. Process memory, like the tombstones: a
+#: restart forgets the offer, never a recorded requirement.
+_LAPSED: BoundedDict[str, tuple[dict, str, bool]] = BoundedDict(64)
+
+
+def _is_draft(entry: dict | None) -> bool:
+    return bool(entry) and "answer" in entry and str(entry.get("kind") or "draft") == "draft"
+
 
 #: What joins a conversation to the person a proposal is staged for (`key_for`). The person
 #: travels as a digest (`speaker.sealed`), which never holds this character, so the key reads as
@@ -299,6 +309,8 @@ def pending_for(thread: str, *, project=None) -> dict | None:
             # the tombstone is what lets a late "sim" (or a late click) hear "that expired"
             # instead of a polite conversational answer to a confirmation of nothing
             _EXPIRED_TOMBSTONES[thread] = time.time()
+            if _is_draft(entry):
+                _LAPSED[thread] = (entry, "expired", False)
             # …laid on its CONVERSATION too (#266 slice 4): a click carries the key, but a typed
             # late "sim" is looked up by where it was typed, and a proposal keyed by its person is
             # found there by whoever read it expired — the notice is owed to that late yes, as it
@@ -520,6 +532,70 @@ def waiting_in(project, conversation: str, person: str = "", *,
     return None
 
 
+def _lapsed_keys(thread: str, channel: str, person: str) -> list[str]:
+    rooms = [k for k in dict.fromkeys((thread, channel)) if k]
+    return ([key_for(where, person) for where in rooms] if person else []) + rooms
+
+
+def peek_lapsed(thread: str, channel: str = "", *,
+                person: str = "") -> tuple[str, dict, str, bool] | None:
+    """`(key, entry, why, mentioned)` of a requirement draft that expired or was set aside for this
+    person in this conversation, left where it is — or None (#1012). `mentioned` is whether the
+    one line that says so was already said."""
+    with _PENDING_LOCK:
+        for key in _lapsed_keys(thread, channel, person):
+            held = _LAPSED.get(key)
+            if held is not None and (not person or requester_of(held[0]) in ("", person)):
+                return key, held[0], held[1], held[2]
+    return None
+
+
+def take_lapsed(thread: str, channel: str = "", *,
+                person: str = "") -> tuple[str, dict, str] | None:
+    """`(key, entry, why)` of the lapsed draft, taken — so it is offered once (#1012)."""
+    found = peek_lapsed(thread, channel, person=person)
+    if found is None:
+        return None
+    key, entry, why, _said = found
+    with _PENDING_LOCK:
+        _LAPSED.pop(key, None)
+    return key, entry, why
+
+
+def set_aside(key: str, entry: dict) -> bool:
+    """A requirement draft another draft is about to take the place of, kept to be brought back
+    like any draft set aside (#1012) — and marked said, because the reply that replaces it says so.
+    `remember` sets aside only what another KIND displaces: one draft over another is a revision,
+    except when "record it" brings a lapsed one back over the newer one the person just read.
+    Whether it was kept (only a draft is)."""
+    if not _is_draft(entry):
+        return False
+    with _PENDING_LOCK:
+        _LAPSED[key] = ({k: v for k, v in entry.items() if k != "staged_at"}, "set_aside", True)
+    return True
+
+
+def mention_lapsed(key: str) -> None:
+    """The one line about a lapsed draft was said: it stays to be brought back, and is never
+    mentioned again."""
+    with _PENDING_LOCK:
+        held = _LAPSED.get(key)
+        if held is not None:
+            _LAPSED[key] = (held[0], held[1], True)
+
+
+_BRING_BACK = re.compile(
+    r"^(please )?((record|register|save)( it| that)?|"
+    r"(registar|regista|registrar|registra|guardar|guarda)( isso| aquilo| a proposta)?)$")
+
+
+def brings_back(text: str) -> bool:
+    """Whether the whole message asks for the lapsed proposal back: "record it", "regista",
+    "registar isso". The whole message, never a sentence that happens to contain the word."""
+    said = " ".join(re.findall(r"[\w']+", (text or "").lower()))
+    return bool(_BRING_BACK.match(said))
+
+
 def _reset_for_tests() -> None:
     """Forget every staged proposal and every tombstone — the suite's isolation, in one place.
 
@@ -542,6 +618,7 @@ def _reset_for_tests() -> None:
     with _PENDING_LOCK:
         _PENDING.clear()
         _EXPIRED_TOMBSTONES.clear()
+        _LAPSED.clear()
 
 
 def _expired_recently(*keys: str, project=None) -> bool:
@@ -663,6 +740,8 @@ def remember(thread: str, entry: dict, *, lang=None, project=None, person: str =
         previous = _PENDING.get(thread)
         if _displaces(previous, entry):
             displaced = previous
+            if _is_draft(previous):
+                _LAPSED[thread] = (previous, "set_aside", False)
         if thread not in _PENDING and len(_PENDING) >= _MAX_PENDING:
             _PENDING.pop(next(iter(_PENDING)), None)
         _PENDING[thread] = entry
@@ -699,12 +778,20 @@ def remember(thread: str, entry: dict, *, lang=None, project=None, person: str =
     if displaced is None:
         return twins
     from beeverforge.product.voice import _pick
+    what = _what(displaced) if _is_draft(displaced) else ""
+    if what:
+        return _pick({
+            "pt-BR": f"(Deixei de lado a proposta *{what}*, que aguardava confirmação nesta "
+                     "conversa — para trazê-la de volta, diga *registrar*.)\n\n",
+            "en": f"(I set aside the proposal *{what}*, which was awaiting confirmation in this "
+                  "thread — say *record it* to bring it back.)\n\n",
+        }, lang) + twins
     return _pick({
         "pt-BR": "(Deixei de lado o que estava aguardando confirmação nesta conversa — se ainda "
                  "quiser aquilo, me peça de novo depois.)\n\n",
         "en": "(I set aside what was awaiting confirmation in this thread — if you still want "
               "it, ask me again afterwards.)\n\n",
-    }, lang) + twins
+}, lang) + twins
 
 
 def _what(entry: dict) -> str:

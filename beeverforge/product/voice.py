@@ -3468,6 +3468,68 @@ def proposal_gone(*, language: str | None = None) -> str:
     return _pick(_CLICK_GONE, language)
 
 
+#: A PROPOSAL THAT WENT AWAY WITHOUT A YES, said the next time the person writes, with the proposal
+#: shown again below it (#1012). It used to leave in silence: expired after two hours, or set aside
+#: by another act, and nobody was told.
+_PROPOSAL_LAPSED = {
+    "expired": {
+        "pt-BR": ("A proposta *{title}* esperou confirmação por tempo demais e expirou — nada foi "
+                  "registrado. Aqui está de novo; responda *sim* para registrar."),
+        "en": ("The proposal *{title}* waited too long for a yes and expired — nothing was "
+               "recorded. Here it is again; reply *yes* to record it."),
+    },
+    "set_aside": {
+        "pt-BR": ("A proposta *{title}* ficou de lado quando outra coisa pediu confirmação — nada "
+                  "foi registrado. Aqui está de novo; responda *sim* para registrar."),
+        "en": ("The proposal *{title}* was set aside when something else asked for a yes — "
+               "nothing was recorded. Here it is again; reply *yes* to record it."),
+    },
+}
+
+#: What a person off the allowlist reads after their own yes (#1012): the number, the state, and
+#: whose acceptance it waits for. Recording promises nothing, so it needs no allowlist; accepting
+#: does (ADR-0047 §4, amended).
+_WRITTEN_UP_AWAITING = {
+    "pt-BR": ("Registrei como *REQ-{number:04d}: {title}* — estado: **proposto**, aguardando "
+              "{names} aceitar. Ainda **não** é uma promessa e **nada está sendo construído**."),
+    "en": ("Recorded as *REQ-{number:04d}: {title}* — state: **proposed**, waiting for {names} to "
+           "accept it. It is **not** a promise yet and **nothing is being built**."),
+}
+
+
+_PROPOSAL_LAPSED_LINE = {
+    "expired": {
+        "pt-BR": ("(Sua proposta *{title}* expirou e nada foi registrado. Diga *registrar* para "
+                  "trazê-la de volta.)"),
+        "en": ("(Your proposal *{title}* expired and nothing was recorded. Say *record it* to "
+               "bring it back.)"),
+    },
+    "set_aside": {
+        "pt-BR": ("(Sua proposta *{title}* ficou de lado e nada foi registrado. Diga *registrar* "
+                  "para trazê-la de volta.)"),
+        "en": ("(Your proposal *{title}* was set aside and nothing was recorded. Say *record it* "
+               "to bring it back.)"),
+    },
+}
+
+
+def proposal_lapsed_line(*, title: str, why: str = "expired", language: str | None = None) -> str:
+    """The ONE line after an answer that says a proposal lapsed and how to bring it back."""
+    return _pick(_PROPOSAL_LAPSED_LINE.get(why, _PROPOSAL_LAPSED_LINE["expired"]),
+                 language).format(title=title)
+
+
+def proposal_lapsed(*, title: str, why: str = "expired", language: str | None = None) -> str:
+    return _pick(_PROPOSAL_LAPSED.get(why, _PROPOSAL_LAPSED["expired"]), language).format(
+        title=title)
+
+
+def written_up_awaiting(*, title: str, number: int, approvers: list[str],
+                        language: str | None = None) -> str:
+    return _naming(_pick(_WRITTEN_UP_AWAITING, language), approvers, language, title=title,
+                   number=number)
+
+
 def proposal_expired(*, language: str | None = None) -> str:
     return _pick(_PROPOSAL_EXPIRED, language)
 

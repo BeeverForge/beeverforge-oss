@@ -275,6 +275,9 @@ _CACHES = {
     ("beeverforge/product/staging.py", "_PENDING"): "_MAX_PENDING = 200, evicts oldest",
     ("beeverforge/product/staging.py", "_EXPIRED_TOMBSTONES"):
         "_MAX_TOMBSTONES = 64, evicts oldest",
+    # the drafts that lapsed, offered again on the requester's next message; an evicted
+    # one is only not offered again
+    ("beeverforge/product/staging.py", "_LAPSED"): "BoundedDict(64)",
     ("beeverforge/product/staging.py", "_ENTRY_MODELS"):
         "one per pydantic model class that can appear in a staged entry — a registry, not traffic",
     ("beeverforge/adapters/agent/registry.py", "NATIVE_REVIEWERS"):

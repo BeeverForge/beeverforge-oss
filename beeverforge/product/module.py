@@ -13,7 +13,7 @@ Reading is open to the channel, as it is for the tech-lead (ADR-0016): asking wh
 already promises is not a privileged operation. Writing is not. An empty allowlist means nobody can
 act — the safe default, so enabling the module never silently hands out authoring rights.
 
-WHAT WRITES WITHOUT ASKING `may_act` ALONE, AND ON WHOSE AUTHORITY. Eight methods here change a
+WHAT WRITES WITHOUT ASKING `may_act` ALONE, AND ON WHOSE AUTHORITY. Nine methods here change a
 client's board or their documentation without the gate alone deciding. They are LISTED, rather than
 left to be found by reading all of them, because a deliberate exception nobody wrote down is
 indistinguishable from a forgotten one — the reason the tracker contract declares `link_child` and
@@ -59,6 +59,12 @@ indistinguishable from a forgotten one — the reason the tracker contract decla
                                           by an operator the calling row vouches for. Nothing else
                                           widens: the stage gate stays with the rows, and edits
                                           stay the product owner's, in the conversation (#150).
+
+    propose (`on_own_behalf`)             A PERSON RECORDING THEIR OWN REQUEST (#1012, ADR-0047 §1
+                                          amended). The requester's yes on the draft they were
+                                          shown writes it as `proposed`: text that promises nothing.
+                                          Only the executor sets it, after `not_theirs` said the
+                                          proposal is theirs; `accept` keeps asking `may_act`.
 
 Adding another is not forbidden. Leaving it off this list is.
 
@@ -1718,7 +1724,7 @@ def _signal_gaps(module, answer) -> list[tuple[str, str]]:
         return []
 
 
-def _not_the_requester(cfg, *, actor: str, requester: str, language=None) -> str:
+def _not_the_requester(cfg, *, actor: str, requester: str, language=None, project=None) -> str:
     """The sentence refusing a second yes given by somebody other than the requester — or "" when
     the yes may proceed (ADR-0047 §4).
 
@@ -1738,6 +1744,13 @@ def _not_the_requester(cfg, *, actor: str, requester: str, language=None) -> str
     if (actor or "").strip().strip("<@>") == who:
         return ""
     if getattr(cfg, "accept_on_behalf", False):
+        return ""
+    # A REQUESTER WHO CANNOT ACCEPT HAS NOBODY TO DEFER TO (#1012, ADR-0047 §4 amended). A person
+    # off the allowlist records their own request as `proposed` (`propose(on_own_behalf=True)`);
+    # accepting is an admin's act, and the requester can never give it. Without this the
+    # requirement would wait for a yes nobody could give — the admin refused for not being the
+    # requester, the requester refused for not being an admin.
+    if project is not None and not may_act(project, who):
         return ""
     return only_the_requester_accepts(requester=who, language=language)
 
@@ -3282,7 +3295,8 @@ class ProductModule:
         return close[0]
 
     def propose(self, answer: ProductAnswer, *, actor: str, asked_by: str = "",
-                date: str = "", source: str = "", seen: int | None = None) -> WriteResult:
+                date: str = "", source: str = "", seen: int | None = None,
+                on_own_behalf: bool = False) -> WriteResult:
         """Record a drafted requirement as a pull request — the sign-off surface.
 
         Takes the ProductAnswer from `draft` rather than re-deriving one, so what a human saw in
@@ -3292,14 +3306,21 @@ class ProductModule:
         once used to mint one number — the second push was refused and landed on a `req/N-…`
         branch under the same N. `seen` is the sequence the staged draft's check saw: a
         requirement saved since, by another conversation, that is the same request is linked
-        instead of written again."""
+        instead of written again.
+
+        `on_own_behalf` IS A PERSON RECORDING THEIR OWN REQUEST, as `proposed` (ADR-0047 §1,
+        amended for #1012). Recording promises nothing, so it needs no allowlist; ACCEPTING does,
+        and `accept` still asks `may_act`. The executor sets it only for the requester's own yes
+        on the draft they were shown (`confirm.not_theirs`), and never for a guest."""
+        from beeverforge.product.speaker import is_guest
         from beeverforge.product.voice import just_asked_for_a_requirement, record_said
 
         lang = getattr(self.project, "language", None)
         ctx = self.context()
         if not ctx.available:
             return self._cannot_see_the_product()
-        if not may_act(self.project, actor, via=self._via):
+        own = bool(on_own_behalf and actor and not is_guest(actor))
+        if not own and not may_act(self.project, actor, via=self._via):
             return WriteResult(ok=False, detail=unauthorized_message(self.project),
                                refusal=NOT_YOURS)
         if not answer.ok or answer.draft is None:
@@ -3408,7 +3429,7 @@ class ProductModule:
                                nothing_to_build=req.came_from_the_code)
         cfg = getattr(self.project, "product", None)
         refused = _not_the_requester(cfg, actor=actor, requester=getattr(req, "asked_by", ""),
-                                     language=lang)
+                                     language=lang, project=self.project)
         if refused:
             return WriteResult(ok=False, refusal=NOT_YOURS, detail=refused)
         try:
@@ -5204,7 +5225,8 @@ class ProductModule:
                                 refusal=NOT_YOURS)]
         refused = _not_the_requester(getattr(self.project, "product", None), actor=actor,
                                      requester=requester,
-                                     language=getattr(self.project, "language", None))
+                                     language=getattr(self.project, "language", None),
+                                     project=self.project)
         if refused:
             return [WriteResult(ok=False, refusal=NOT_YOURS, detail=refused)]
         tracker = tracker or self._tracker()
