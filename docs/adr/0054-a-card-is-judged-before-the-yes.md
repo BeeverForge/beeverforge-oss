@@ -178,3 +178,44 @@ A card's `depends_on` is written from `builds_on` once the base card is filed, t
 cards a legacy card's criteria name, and `correct_split` lets the split of a requirement's cards (the
 criteria each carries, how each is verified, what each waits for) be corrected on the cards with the
 requirement untouched, refusing to drop a criterion that no other card of the requirement carries.
+
+## Amended 2026-12-09 — D1/D3: who writes a requirement's cards (the Tech Lead; flow v2 lot 3, S3)
+
+**D1/D3.** The author is the product role (a person's own request or defect, in a conversation) or
+the tech-lead (the cards of a confirmed requirement's breakdown). The judge is never the author's
+axis: it stays on the reviewer's, so the judge is not the author whichever of the two writes. The
+floor of D2 and the judge of D3 are the same for both.
+
+**What changed in the code.** `ProductModule.file_issues` drafts a requirement's cards with the
+tech-lead's harness (`build_asker(role="techlead")`, or the `techlead_agent` a module is handed) and
+its own instructions, `org_defaults/roles/techlead_cards.md`; the product role's `product.md` loses
+the breakdown. The redraft of a card the floor refuses is the author's too. A card's Objective stays
+in the language of the people who asked for the work; its criteria are technical. A person's own
+card (`file_ticket`, `file_defect`) is unchanged: it stays with the product role.
+
+**Rollback.** `cards.author: techlead | product` per project, default `techlead`. With `product`
+the breakdown is the product role's, with the instructions it always had
+(`role.PRODUCT_BREAKDOWN_AS_IT_WAS`).
+
+**The floor knows what the project can prove.** `_vetter` hands `cards.vet_issue` the project's
+blocking gates and the board, so readiness check (c) and the undeclared-reference check apply when
+the card is written, not only when it starts. Gates that were not read are unknown, never "none".
+
+**A deliverable that is not code is not a card.** A front whose `deliverable` is `document` or
+`decision` is not created on the board: the product role is handed it as a requirement draft, which
+the person confirms and `propose` records with the requirements.
+
+**`manual-verify` is asked once per card.** A card written with a criterion a person verifies makes
+the requester answer, in the conversation, "this will be verified by a person; start anyway?". Their
+yes is written into the card (`readiness.accept_manual_verify`, through the tracker's edit); the card
+never starts without it.
+
+**Documents.** At the first yes, the attachments the draft cites are filed into the product's
+documents (`from-chat/`, internal by default) by the function the catalogue's row uses, without
+asking an admin, and the person is told the path. The breakdown is handed the text, so a card
+carries the part it needs, quoted.
+
+**Not built here.** The first yes still opens the cards in the same request. Moving the breakdown to
+a queue (the acceptance staged when the cards exist) needs the workflow to open cards of a
+`proposed` requirement and to stage the second yes from the worker; the author changed without
+changing when.

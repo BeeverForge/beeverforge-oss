@@ -392,7 +392,7 @@ def _not_vetted(deployment, tracker, board, monkeypatch):  # noqa: F811
 
     module = _module_of(deployment)
     monkeypatch.setattr(module, "_reused_card", lambda *_a, **_k: None)
-    draft = SimpleNamespace(title="export the ledger nightly")
+    draft = SimpleNamespace(title="export the ledger nightly", deliverable="code")
     return module._file_one(draft, None, tracker, board,
                             vet=lambda d: (None, "no criterion says when"))
 

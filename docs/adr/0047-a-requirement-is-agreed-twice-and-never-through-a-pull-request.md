@@ -126,3 +126,10 @@ conversation goes. What changes, and only this:
   offer, never a recorded requirement.
 - **A plain yes** in more of the ways people say it (`that's it`, `exactly`, `ok, pode registar`,
   `yes, record it`) is read by the word list, without a model call.
+
+## Amended 2026-12-09 — §2: who opens the official cards (S3)
+
+The official cards of a confirmed requirement are written by the tech-lead (ADR-0054, as amended),
+and a card is never opened for a deliverable that belongs with the requirements. They are opened
+at the first yes and the second yes is asked when they exist, as before; a card written with a
+criterion a person verifies is first put to the requester, once, before it can start.

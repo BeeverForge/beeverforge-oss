@@ -1016,6 +1016,31 @@ def _say_lost_acts(markers: list[str]) -> None:
                   "dropped, so nothing was staged: %s", "; ".join(x[:200] for x in lost[:3]))
 
 
+#: WHAT THE PRODUCT ROLE WAS TOLD ABOUT BREAKING A REQUIREMENT DOWN, word for word, when it was in
+#: `product.md`. The breakdown's instructions moved to `techlead_cards.md` with the author (S3); a
+#: project that says `cards: {author: product}` is the product role writing them again, with the
+#: text it always had, in the task of the breakdown.
+PRODUCT_BREAKDOWN_AS_IT_WAS = (
+    '# When you turn a requirement into work\n'
+    '\n'
+    'Each issue is **one cohesive, independent, testable outcome** — a single thing that '
+    'can be built,\n'
+    'verified and shipped on its own. If what you are describing needs the word "and" to '
+    'be honest, it is\n'
+    'two issues.\n'
+    '\n'
+    'Every issue cites the requirement it comes from. Nothing may appear in an issue that '
+    'is not in a\n'
+    'requirement: if the work needs a decision nobody has written down, the decision '
+    'belongs in the\n'
+    'document first.\n'
+    '\n'
+    'Size by that judgment, never by counting files. A rename may touch fifty files and '
+    'still be one\n'
+    'issue; two unrelated fixes in one file are two.'
+)
+
+
 #: HOW BIG ONE CARD MAY BE (#486), stated in every breakdown whatever was read: a card too big for
 #: one change, or in conflict with an ADR of its repository, fails the gates, exhausts repair and
 #: parks — and the tech-lead's split advice then arrives after the failed job, not before filing.
@@ -1039,6 +1064,30 @@ def _sizing_section(rules) -> str:
     from beeverforge.product.sizing import rules_section
 
     return rules_section(rules)
+
+
+def _documents_section(documents) -> str:
+    """The documents a person gave in the conversation, for the breakdown's prompt — "" when there
+    are none. Each with the path it is kept at now and its text, bounded: a card that depends on a
+    part of one carries that part quoted, because the builder opens the repositories only."""
+    if not documents:
+        return ""
+    lines = ["## Documents given by the person",
+             "Kept with the product now. The builder cannot open them: a card that depends on part "
+             "of one quotes that part on the card itself (a block quote), and names the file."]
+    budget = DOCUMENTS_CHARS
+    for doc in documents:
+        text = str(getattr(doc, "text", "") or "").strip()
+        shown = text[:max(0, budget)]
+        budget -= len(shown)
+        cut = " (cut: the rest is in the file)" if len(shown) < len(text) else ""
+        lines += ["", f"### {doc.name} — kept at `{doc.path}`{cut}", "",
+                  shown or "(no text could be read)"]
+    return "\n".join(lines) + "\n\n"
+
+
+#: How much of the documents a person gave is handed to a breakdown, all of them together.
+DOCUMENTS_CHARS = 24000
 
 
 def _carrying_section(requirement, carrying) -> str:
@@ -1173,7 +1222,12 @@ class ProductRole:
                  search=None,
                  #: Each agreed requirement's breakdown as the module read it (#563 slice 18e) —
                  #: or None, and the index carries no breakdown column.
-                 breakdowns: Breakdowns | None = None) -> None:
+                 breakdowns: Breakdowns | None = None,
+                 #: WHICH ROLE FILE THIS ROLE READS AS ITS INSTRUCTIONS (`org_defaults/roles/`):
+                 #: `product` for the product role, `techlead_cards` when the tech-lead's harness
+                 #: writes a requirement's cards (flow v2 lot 3, S3).
+                 prompt_role: str = "product") -> None:
+        self.prompt_role = prompt_role
         self.search = search
         self.breakdowns = breakdowns
         self.project_name = project_name
@@ -1680,7 +1734,8 @@ class ProductRole:
         return ProductAnswer(ok=True, draft=draft, raw=raw)
 
     def issues_for(self, *, sandbox, workspace, requirement: Requirement,
-                   sources: list[str], carrying=None, rules=None) -> ProductAnswer:
+                   sources: list[str], carrying=None, rules=None,
+                   documents=None) -> ProductAnswer:
         """Break one requirement into units of work, each citing it — REUSING what already exists.
 
         The board is in this prompt (`_board_section`) and always was. What made `#511` a duplicate
@@ -1697,7 +1752,11 @@ class ProductRole:
         `rules` IS WHAT EACH SOURCE REPOSITORY DECIDED AND MUST PASS (#486): its ADRs and the gates
         its project.yaml declares, read by the platform beforehand (`product.sizing`), each said
         as unread when it could not be. The sizing rules (`BREAKDOWN_SIZING_RULES`) are stated
-        always; None — a caller that read nothing — says the repositories were not read."""
+        always; None — a caller that read nothing — says the repositories were not read.
+
+        `documents` ARE WHAT A PERSON GAVE IN THE CONVERSATION and the requirement depends on
+        (`from_chat.FiledDocument`: name, the path it was filed to, its text), so a card can carry
+        the part it needs: the builder cannot open a conversation's attachment (flow v2, S3)."""
         carried = _carrying_section(requirement, carrying)
         prompt = self._prompt(
             "Break the requirement below into issues. Each must be ONE cohesive, independent, "
@@ -1716,10 +1775,13 @@ class ProductRole:
                "carry; for a front one of them carries, set `already_on_board` to its number, "
                "open or closed: a closed one delivered its part, and filing it again would build "
                "delivered work twice." if carried else "")
-            + "\n\n" + BREAKDOWN_SIZING_RULES,
+            + "\n\n" + BREAKDOWN_SIZING_RULES
+            + ("\n\n" + PRODUCT_BREAKDOWN_AS_IT_WAS
+               if getattr(self, "prompt_role", "product") == "product" else ""),
             f"## Requirement REQ-{requirement.number:04d} — {requirement.title}\n"
             f"(file: {requirement.path})\n\n{requirement.body}\n\n"
             + carried
+            + _documents_section(documents)
             + "## Source repositories for this product\n"
             + "\n".join(f"- {s}" for s in sources or ["(none declared)"])
             + "\n\n" + _sizing_section(rules),
@@ -2463,7 +2525,7 @@ class ProductRole:
         battery's "without" arm is the prompt as it was. Every other section stays: none of them
         is a fact the briefing carries — what this reply can do and what it has staged, where the
         documents and the code are, the bundle, the files, the glossary, the requirements index."""
-        role = role_prompt("product") or _FALLBACK
+        role = role_prompt(self.prompt_role) or _FALLBACK
         parts = [role]
         if self.agent_name:
             parts += ["", f"# Your name\n\nYou are called {self.agent_name}. People in the "
