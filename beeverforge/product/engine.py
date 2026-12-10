@@ -78,6 +78,7 @@ from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref, ref_label
 from beeverforge.product import progress as _progress
 from beeverforge.product.confirm import _is_requester, receipt
 from beeverforge.product.confirm import confirm as confirm_staged
+from beeverforge.product.language import held_in, recorded
 from beeverforge.product.staging import (
     _expired_recently,
     _proposal_summary,
@@ -390,6 +391,9 @@ def turn(project, message: Message, *, module=None, again: bool = False,
                                        **_files_of(message)) or ""
     except Exception:  # noqa: BLE001 — the record must never cost the person their answer
         log.warning("[%s] could not record the incoming turn", name, exc_info=True)
+    # THE LANGUAGE OF THE MESSAGE, not the project's (#1028): the reply, the platform's sentences
+    # in it and the model's words follow the person; what is recorded keeps the project's
+    project, module = held_in(project, message, module)
     try:
         ex = Exchange(project, message, module)
         # THE STAGES ARE TOLD FOR AS LONG AS THE STAGES RUN, and not a moment after (#395)
@@ -1036,6 +1040,7 @@ def fast(project, message: Message, *, module=None, again: bool = False) -> list
                       "fast path was handed asks for more than a read", name, thread)
             reply = broke(language=getattr(project, "language", None))
         else:
+            project, module = held_in(project, message, module)
             ex = Exchange(project, message, module)
             reply = intents(ex)
     except Exception:  # noqa: BLE001 — a read that broke is said, never swallowed
@@ -1438,7 +1443,7 @@ def gestures(ex: Exchange, answer) -> Reply | str | None:
         if callable(compose):
             composed = compose(request=text, conversation=ex.conversation,
                                reply=answer.text or "", intake=ex.intake, kind="defect",
-                               language=ex.lang, **_replacing(ex, compose))
+                               language=recorded(ex.project), **_replacing(ex, compose))
             return _offer_card(ex, composed, request=text,
                                preamble=(answer.text + "\n\n") if answer.text else "",
                                kind="defect", extra={"violates": getattr(answer, "violates",
@@ -1515,7 +1520,7 @@ def gestures(ex: Exchange, answer) -> Reply | str | None:
             return _stage_ticket_as_said(ex, answer)
         composed = compose(request=text, conversation=ex.conversation, reply=answer.text or "",
                            intake=ex.intake, title=getattr(answer, "ticket_title", "") or "",
-                           language=ex.lang, **_replacing(ex, compose))
+                           language=recorded(ex.project), **_replacing(ex, compose))
         return _offer_card(ex, composed, request=text, preamble=preamble)
     if getattr(answer, "is_reorder", False) and getattr(answer, "order", None):
         # SHE READ AN ORDER FOR THE BACKLOG (#33 slice 9, the chat half of `reorder`). Staged like
@@ -1800,7 +1805,7 @@ def resume_card(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
                        title=held.draft.title,
                        answered=cards.Answered(question=held.ask, answer=ex.text,
                                                draft=held.draft, findings=held.findings),
-                       kind=held.kind, language=ex.lang)
+                       kind=held.kind, language=recorded(ex.project))
     # CLOSED NOW, WITH THE REDRAFT IN HAND (#452) — not when it was read: a worker that died in the
     # redraft's minutes left it for the turn's retry. Before `_offer_card`, which may hold the
     # question again under the same key, and that new hold must stay open.

@@ -20,7 +20,7 @@ ROLES = "beeverforge/adapters/agent/roles.py"
 MUTATIONS = [
     # 1. the product role's conversation
     ("TODAY'S RUN: the conversation's rule is the dialect rule alone", ROLE,
-     "            rules = language_rules(self.language, replying=True)\n",
+     "            rules = language_rules(self.spoken if briefed and self.spoken else self.language,\n                                   replying=True)\n",
      "            rules = language_rules(self.language)\n"),
     ("the reply clause leaves the conversation's rule", VOICE,
      '    said = ["# Language", "", REPLY_CLAUSE]\n', '    said = ["# Language", ""]\n'),
@@ -36,9 +36,9 @@ MUTATIONS = [
      "    if not replying:\n        return rule\n",
      "    if not replying or not rule:\n        return rule\n"),
     ("the role says the clause twice", ROLE,
-     '            rules = language_rules(self.language, replying=True)\n            if rules:\n'
+     '            rules = language_rules(self.spoken if briefed and self.spoken else self.language,\n                                   replying=True)\n            if rules:\n'
      '                parts += ["", rules]\n',
-     '            rules = language_rules(self.language, replying=True)\n            if rules:\n'
+     '            rules = language_rules(self.spoken if briefed and self.spoken else self.language,\n                                   replying=True)\n            if rules:\n'
      '                parts += ["", rules, "", rules]\n'),
 
     # 2. every harness, every phase a person reads

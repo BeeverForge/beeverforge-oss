@@ -119,6 +119,7 @@ from beeverforge.product.authoring import (
     waiting_section,
 )
 from beeverforge.product.corpus import requester_identity
+from beeverforge.product.language import recorded
 from beeverforge.product.loader import ProductContext, load_product_context
 from beeverforge.product.requester import forge_identity_for
 from beeverforge.product.role import ProductAnswer, ProductRole
@@ -2026,7 +2027,8 @@ class ProductModule:
         self._facts_dir = self._write_facts()
         role = ProductRole(agent, corpus=self.context().corpus,
                            project_name=getattr(self.project, "name", "") or "",
-                           language=getattr(self.project, "language", "") or "",
+                           language=recorded(self.project),
+                           spoken=getattr(self.project, "language", "") or "",
                            pending_proposal=pending,
                            intake=intake,
                            agent_name=getattr(cfg, "agent_name", "") or "",
@@ -3351,7 +3353,7 @@ class ProductModule:
                     # under the semaphore (`propose_requirement`)
                     number=self.next_requirement_number(),
                     requirements_dir=ctx.requirements_dir, asked_by=asked_by, date=date,
-                    source=source, base=cfg.docs_branch, language=lang),
+                    source=source, base=cfg.docs_branch, language=recorded(self.project)),
                 # a number minted is a number saved, landed or not: the next writer must see it
                 saved=lambda r: ((f"REQ-{r.number:04d}", r.url)
                                  if r.number and not r.existed else None),
@@ -3446,7 +3448,7 @@ class ProductModule:
                     number=number,
                     # decorated HERE, for the record alone — the raw id was what authorised the act
                     accepted_by=actor,
-                    base=getattr(cfg, "docs_branch", "main"), language=lang),
+                    base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),
                 saved=_saved_in_the_repository))
             # WHAT WAS JUST AGREED TO IS ALREADY BUILT, and the act says so itself (#182). Decided
             # on the requirement's own data — the evidence a baseline pass wrote into the file —
@@ -3495,7 +3497,7 @@ class ProductModule:
                     docs_repo=ctx.link.docs_repo, clone_url=self._clone_url(ctx.link.docs_repo),
                     path=self._requirement_path(req),
                     number=number, dropped_by=actor, reason=reason,
-                    base=getattr(cfg, "docs_branch", "main"), language=lang),
+                    base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),
                 saved=_saved_in_the_repository))
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("drop_failed", number=number, language=lang),
@@ -3550,7 +3552,7 @@ class ProductModule:
                 write=lambda: confirm_in_repository(
                     docs_repo=ctx.link.docs_repo, clone_url=self._clone_url(ctx.link.docs_repo),
                     slug=wanted, flow=flow, confirmed_by=actor,
-                    base=getattr(cfg, "docs_branch", "main"), language=lang),
+                    base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),
                 saved=_saved_in_the_repository))
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("capability_failed", term=wanted, language=lang),
@@ -3602,7 +3604,7 @@ class ProductModule:
                     docs_repo=ctx.link.docs_repo, clone_url=self._clone_url(ctx.link.docs_repo),
                     path=self._requirement_path(req), number=number,
                     decision=decision, decided_by=actor, where=where,
-                    base=getattr(cfg, "docs_branch", "main"), language=lang),
+                    base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),
                 saved=_saved_in_the_repository))
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("decision_failed", number=number, language=lang),
@@ -3650,7 +3652,7 @@ class ProductModule:
                             clone_url=self._clone_url(ctx.link.docs_repo),
                             path=self._requirement_path(req), number=requirement,
                             decision=said, decided_by=who, where=where, base=base,
-                            language=lang),
+                            language=recorded(self.project)),
                         saved=_saved_in_the_repository))
             term = (about or "").strip()[:120] or " ".join(question.split())[:120]
             existing = ctx.domain.get(term)
@@ -3669,7 +3671,7 @@ class ProductModule:
                 write=lambda: record_fact(
                     docs_repo=ctx.link.docs_repo, clone_url=self._clone_url(ctx.link.docs_repo),
                     term=term, body=text, said_by=who, where=where, base=base,
-                    language=lang),
+                    language=recorded(self.project)),
                 saved=_saved_in_the_repository)
         except Exception as exc:  # noqa: BLE001 — the sweep reads the result; never a traceback
             return _could_not(record_said("answer_failed", term=about, language=lang),
@@ -3828,7 +3830,7 @@ class ProductModule:
         the question under it."""
         from beeverforge.product import cards
 
-        lang = language or getattr(self.project, "language", None)
+        lang = language or recorded(self.project)
         ctx = self.context()
         if not ctx.available:
             return cards.Composed()
@@ -3979,7 +3981,8 @@ class ProductModule:
             made = tracker.create_ticket(
                 title=name,
                 body=ticket_body(described=described, reported_by=reported_by, source=source,
-                                 docs_repo=ctx.link.docs_repo, card=card, language=lang,
+                                 docs_repo=ctx.link.docs_repo, card=card,
+                                 language=recorded(self.project),
                                  requester_forge=forge_identity_for(
                                      getattr(self, "project", None), reported_by, tracker)))
             return WriteResult(ok=True, ref=str(made), url=self._issue_url(tracker, made))
@@ -4078,7 +4081,8 @@ class ProductModule:
             made = tracker.create_ticket(
                 title=title,
                 body=defect_body(restated=restated, reported_by=reported_by,
-                                 severity=severity, source=source, card=card, language=lang,
+                                 severity=severity, source=source, card=card,
+                                 language=recorded(getattr(self, "project", None)),
                                  linked=linked,
                                  requester_forge=forge_identity_for(
                                      getattr(self, "project", None), reported_by, tracker),
@@ -4223,7 +4227,8 @@ class ProductModule:
                     docs_repo=ctx.link.docs_repo,
                     clone_url=self._clone_url(ctx.link.docs_repo),
                     term=term, body=body, said_by=said_by, where=where,
-                    base=getattr(self.project.product, "docs_branch", "main"), language=lang),
+                    base=getattr(self.project.product, "docs_branch", "main"),
+                    language=recorded(self.project)),
                 saved=_saved_in_the_repository)
         except Exception as exc:  # noqa: BLE001
             return _could_not(record_said("fact_failed", term=term, language=lang),
@@ -4505,7 +4510,8 @@ class ProductModule:
                 clone_url=self._clone_url(ctx.link.docs_repo),
                 files=files, product=self.project.name,
                 observations=len(baseline.observations), covered=baseline.covered,
-                base=getattr(self.project.product, "docs_branch", "main"), language=lang)
+                base=getattr(self.project.product, "docs_branch", "main"),
+                language=recorded(self.project))
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("survey_failed", language=lang),
                               act="write the baseline", cause=exc)
