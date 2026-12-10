@@ -37,13 +37,13 @@ interesting surface is well-defined:
 
   So this paragraph cannot drift from the code again, here is the measurement. Of every
   credential-shaped variable this core reads, these
-  <!-- reach-count -->13<!-- /reach-count --> are the ones a worktree workload can read today:
+  <!-- reach-count -->12<!-- /reach-count --> are the ones a worktree workload can read today:
 
   <!-- reaches-the-agent -->
 
   | variable | what it is |
   |---|---|
-  | `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `AZURE_API_KEY` | the harness's own model credential. The agent has to reach a model; the deliberate line is that the *failover pool* does not travel with it — only the one active token does. |
+  | `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `OPENAI_API_KEY`, `AZURE_API_KEY` | the harness's own model credential. The agent has to reach a model; the deliberate line is that the *failover pool* does not travel with it — only the one active token does. |
   | `AZURE_DEVOPS_PAT`, `JIRA_API_TOKEN` | the shipped default credential for the two non-GitHub vendors. On an Azure DevOps deployment that PAT is the forge credential as well as the tracker's (`docs/setup/azure-devops.md` issues one PAT for both), so there a worktree workload can reach the repository with it — run those jobs in the container box. |
   | `BEEVERFORGE_PANEL_TOKEN`, `BEEVERFORGE_PANEL_TOKENS`, `BEEVERFORGE_PRODUCT_TOKEN`, `BEEVERFORGE_PRODUCT_TOKENS` | the panel's *inbound* sign-in tokens. They authenticate a person to this platform; holding one is being that person to the panel. |
   | `TEMPORAL_API_KEY`, `TEMPORAL_TLS_KEY` | the orchestrator connection's API key, and the path to its client key. |

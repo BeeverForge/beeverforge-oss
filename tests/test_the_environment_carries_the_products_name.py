@@ -50,6 +50,7 @@ from beeverforge.adapters.sandbox.worktree import (
     _AWS_CRED_VARS,
     _FORGE_CRED_VARS,
     _PANEL_SECRET_VARS,
+    _PROVIDER_ROUTE_VARS,
     _scrubbed_env,
 )
 from tests.the_tree_read_once import parsed
@@ -62,7 +63,8 @@ WORKTREE_MODULE = ROOT / "beeverforge" / "adapters" / "sandbox" / "worktree.py"
 #: Every name the worktree box's deny lists carry, in one place because the property under test is
 #: about the lists TOGETHER: three lists that each keep their own promise still leave a credential
 #: in reach if the fourth family has no list at all.
-DENIED = frozenset(_AWS_CRED_VARS + _FORGE_CRED_VARS + _AGENT_CRED_VARS + _PANEL_SECRET_VARS)
+DENIED = frozenset(_AWS_CRED_VARS + _FORGE_CRED_VARS + _AGENT_CRED_VARS + _PANEL_SECRET_VARS
+                   + tuple(_PROVIDER_ROUTE_VARS))
 
 
 def test_the_platform_answers_to_its_own_name():

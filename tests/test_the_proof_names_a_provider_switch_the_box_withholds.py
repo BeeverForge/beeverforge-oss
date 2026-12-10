@@ -19,6 +19,7 @@ finding and names `box.env`, and does not fail. Where the harness then cannot si
 
 from __future__ import annotations
 
+import re
 import shlex
 
 import pytest
@@ -204,3 +205,153 @@ def test_on_one_machine_the_proof_names_the_switch_only_for_the_project_that_doe
     auth = _the(unnamed, "harness auth")
     assert not auth.ok and auth.advisory and BEDROCK in auth.message
     assert unnamed.ok, [f.message for f in unnamed.failures()]
+
+
+# ── the rest of the provider's variables (#885) ─────────────────────────────────────────────────
+
+def test_a_gateway_url_the_box_withholds_is_named():
+    machine = {"ANTHROPIC_BASE_URL": "https://gw.example", "ANTHROPIC_AUTH_TOKEN": "t"}
+    route = resolve_route(_project(), env=machine)
+
+    proof = prove("p", "", _probes(auth_route=lambda: route, env_in_box=lambda names: {}))
+
+    auth = _the(proof, "harness auth")
+    assert not auth.ok and auth.advisory
+    assert "ANTHROPIC_BASE_URL" in auth.message and "box.env" in auth.remedy
+
+
+def _a_box_holding(*held: str):
+    return lambda names: {n: "1" for n in names if n in held}
+
+
+def _worker(**env: str):
+    return lambda: dict(env)
+
+
+def test_a_bedrock_box_holding_the_switch_but_no_region_names_the_region():
+    machine = {**ON_BEDROCK, "AWS_DEFAULT_REGION": "eu-west-2"}
+    route = resolve_route(_project(), env=machine)
+
+    proof = prove("p", "", _probes(auth_route=lambda: route,
+                                   worker_env=_worker(**machine),
+                                   env_in_box=_a_box_holding(BEDROCK)))
+
+    auth = _the(proof, "harness auth")
+    assert not auth.ok and auth.advisory
+    assert "AWS_REGION" in auth.message and "AWS_REGION" in auth.remedy
+    assert "box.env" in auth.remedy
+
+
+def test_a_gateway_box_with_the_url_but_no_token_names_the_token():
+    machine = {"ANTHROPIC_BASE_URL": "https://gw.example", "ANTHROPIC_AUTH_TOKEN": "t"}
+    route = resolve_route(_project(), env=machine)
+
+    proof = prove("p", "", _probes(auth_route=lambda: route, worker_env=_worker(**machine),
+                                   env_in_box=_a_box_holding("ANTHROPIC_BASE_URL")))
+
+    auth = _the(proof, "harness auth")
+    assert not auth.ok and auth.advisory
+    assert "ANTHROPIC_AUTH_TOKEN" in auth.remedy and "box.env" in auth.remedy
+
+
+@pytest.mark.parametrize("name", [
+    "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
+    "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_VERTEX_PROJECT_ID", "AWS_BEARER_TOKEN_BEDROCK",
+    "GOOGLE_APPLICATION_CREDENTIALS",
+])
+def test_a_provider_variable_set_on_the_worker_and_not_in_the_box_is_named(name):
+    """On the anthropic route none of these is in `requires`: the proof must still say so, and
+    say it of the machine, not of the route. A variable only the worker sets (its own SDK's
+    region, say) does not select the anthropic route, and naming it does nothing for a project
+    that reaches its model through anthropic (review of CORE!990)."""
+    route = resolve_route(_project(), env={})
+
+    proof = prove("p", "", _probes(auth_route=lambda: route, worker_env=_worker(**{name: "x"}),
+                                   env_in_box=lambda names: {}))
+
+    auth = _the(proof, "harness auth")
+    assert not auth.ok and auth.advisory
+    assert name in auth.message and name in auth.remedy and "box.env" in auth.remedy
+    assert f"this machine sets {name}" in auth.message, auth.message
+    assert "selects the anthropic route" not in auth.message, auth.message
+    assert "through anthropic" not in auth.remedy, auth.remedy
+
+
+def test_a_region_only_the_worker_sets_is_not_called_the_anthropic_routes():
+    """The review's own run: `AWS_REGION` on the worker, the anthropic route, an empty box."""
+    route = resolve_route(_project(), env={})
+
+    proof = prove("p", "", _probes(auth_route=lambda: route,
+                                   worker_env=_worker(AWS_REGION="eu-west-1"),
+                                   env_in_box=lambda names: {}))
+
+    auth = _the(proof, "harness auth")
+    assert "route with AWS_REGION" not in auth.message, auth.message
+    assert "this machine sets AWS_REGION" in auth.message, auth.message
+    assert "if this project uses AWS_REGION" in auth.remedy, auth.remedy
+
+
+def test_alternatives_the_route_accepts_are_offered_with_or():
+    """On Bedrock with only the switch in the box, either region will do: "AWS_REGION and
+    AWS_DEFAULT_REGION" asked for both, even of a worker that sets neither."""
+    route = resolve_route(_project(), env=ON_BEDROCK)
+
+    proof = prove("p", "", _probes(auth_route=lambda: route, worker_env=_worker(**{BEDROCK: "1"}),
+                                   env_in_box=_a_box_holding(BEDROCK)))
+
+    auth = _the(proof, "harness auth")
+    assert not auth.ok and auth.advisory
+    for text in (auth.message, auth.remedy):
+        assert "AWS_REGION or AWS_DEFAULT_REGION" in text, text
+        assert "AWS_REGION and AWS_DEFAULT_REGION" not in text, text
+
+
+def test_a_route_variable_and_a_worker_variable_are_each_said_their_own_way():
+    route = resolve_route(_project(), env=ON_BEDROCK)
+
+    proof = prove("p", "", _probes(auth_route=lambda: route,
+                                   worker_env=_worker(**ON_BEDROCK, ANTHROPIC_MODEL="m"),
+                                   env_in_box=_a_box_holding(BEDROCK)))
+
+    auth = _the(proof, "harness auth")
+    assert "the bedrock route" in auth.message and "AWS_REGION or AWS_DEFAULT_REGION" in auth.message
+    assert "this machine sets ANTHROPIC_MODEL" in auth.message, auth.message
+    assert "route with ANTHROPIC_MODEL" not in auth.message, auth.message
+
+
+def test_the_names_come_in_the_worktree_lists_order_every_run():
+    """They were read off a `set`, so their order changed with `PYTHONHASHSEED`."""
+    from beeverforge.adapters.sandbox.worktree import _PROVIDER_ROUTE_VARS
+
+    every = tuple(_PROVIDER_ROUTE_VARS)
+    route = resolve_route(_project(), env={})
+
+    proof = prove("p", "", _probes(auth_route=lambda: route,
+                                   worker_env=_worker(**{n: "x" for n in every}),
+                                   env_in_box=lambda names: {}))
+
+    said = [w for w in re.findall(r"[A-Z][A-Z0-9_]+", _the(proof, "harness auth").message)
+            if w in every]
+    assert list(dict.fromkeys(said)) == list(every)
+
+
+def test_a_provider_variable_that_reaches_the_box_is_not_named():
+    route = resolve_route(_project(), env={})
+
+    proof = prove("p", "", _probes(auth_route=lambda: route,
+                                   worker_env=_worker(ANTHROPIC_MODEL="m"),
+                                   env_in_box=_a_box_holding("ANTHROPIC_MODEL")))
+
+    auth = _the(proof, "harness auth")
+    assert "ANTHROPIC_MODEL" not in auth.message
+
+
+def test_a_box_that_isolates_does_not_name_worker_variables_as_withheld():
+    route = resolve_route(_project(), env={})
+
+    proof = prove("p", "an-image", _probes(honours_image=True, auth_route=lambda: route,
+                                           worker_env=_worker(ANTHROPIC_MODEL="m"),
+                                           env_in_box=lambda names: {}))
+
+    assert "ANTHROPIC_MODEL" not in _the(proof, "harness auth").message

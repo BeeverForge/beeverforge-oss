@@ -35,6 +35,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import (
+    FileResponse,
     HTMLResponse,
     JSONResponse,
     PlainTextResponse,
@@ -1606,6 +1607,96 @@ async def set_rounds(name: str, body: RoundsToggle, request: Request) -> dict:
     _raise_unless_ok(outcome)
     return {"ok": True, "rounds": outcome.data.get("rounds", body.rounds),
             "message": outcome.message}
+
+
+def _memory_refusal(outcome) -> JSONResponse:
+    """A memory row's refusal as `POST /api/act/{name}` answers one: the whole outcome, its status
+    mapped from its code, and its sentence in `detail`."""
+    return JSONResponse({"ok": False, "message": outcome.message, "code": outcome.code,
+                         "data": dict(outcome.data), "detail": outcome.message},
+                        status_code=_STATUS.get(outcome.code, 500))
+
+
+class _Archive(FileResponse):
+    """A project's memory archive, sent once: the file on the server is deleted when the send
+    ends, however it ends.
+
+    NOT A BACKGROUND TASK. Starlette runs a response's background only after the last chunk went
+    out: a caller who went away mid-stream raised out of the send first, and the archive — every
+    conversation of the project's, redacted or not — stayed on the server with nothing to remove
+    it. `finally` runs on that path too. A FILE RESPONSE, read from disk a chunk at a time, NOT AN
+    EVENT STREAM: it ends when the file does, so it needs none of `_event_stream`'s re-checks of
+    the credential."""
+
+    media_type = "application/gzip"
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            Path(self.path).unlink(missing_ok=True)
+
+
+def _archive_response(written: Path, *, digest: str) -> _Archive:
+    return _Archive(written, media_type="application/gzip", filename=written.name, headers={
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+        "X-Archive-Digest": digest})
+
+
+@app.get("/api/projects/{name}/memory", dependencies=_AUTH, response_class=_Archive)
+async def export_memory(name: str, request: Request) -> Response:
+    """What the product role remembers about a project, as one archive streamed to the caller —
+    the `project_memory_export` row's archive, deleted here once it is sent: the copy that leaves
+    is the caller's, and none is left behind on the server."""
+    outcome = await actions.perform("project_memory_export", by=_actor(request), project=name)
+    if not outcome.ok:
+        return _memory_refusal(outcome)
+    return _archive_response(Path(str(outcome.data["path"])),
+                             digest=str(outcome.data.get("digest") or ""))
+
+
+#: The largest archive the panel takes in one request. A product's files are capped per file
+#: (`attachments.MAX_BYTES_ENV`), not per product, so this is the deployment's to raise.
+MEMORY_ARCHIVE_MAX_BYTES_ENV = "BEEVERFORGE_MEMORY_ARCHIVE_MAX_BYTES"
+
+
+@app.post("/api/projects/{name}/memory", dependencies=_AUTH)
+async def import_memory(name: str, request: Request, replace: bool = False) -> JSONResponse:
+    """An archive `GET /api/projects/{name}/memory` streamed, sent back as this request's body and
+    restored by the `project_memory_import` row — kept in the deployment's import folder only
+    while the row reads it."""
+    import uuid
+
+    from beeverforge.product import memory_archive as carry
+
+    try:
+        limit = max(1, int(os.environ.get(MEMORY_ARCHIVE_MAX_BYTES_ENV) or 1 << 30))
+    except ValueError:
+        limit = 1 << 30
+    box = carry.inbox()
+    box.mkdir(parents=True, exist_ok=True)
+    held = box / f"memory-{uuid.uuid4().hex}.tar.gz"
+    fd = os.open(held, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        size = 0
+        with os.fdopen(fd, "wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit:
+                    return JSONResponse({"ok": False, "detail": f"the archive is larger than the "
+                                         f"{limit} bytes this panel takes "
+                                         f"({MEMORY_ARCHIVE_MAX_BYTES_ENV}) — import it from the "
+                                         f"shell, `beeverforge project import-memory`"},
+                                        status_code=413)
+                out.write(chunk)
+        outcome = await actions.perform("project_memory_import", by=_actor(request),
+                                        project=name, archive=held.name, replace=replace)
+    finally:
+        held.unlink(missing_ok=True)
+    if not outcome.ok:
+        return _memory_refusal(outcome)
+    return JSONResponse({"ok": True, "message": outcome.message, "code": outcome.code,
+                         "data": dict(outcome.data)})
 
 
 class NewProject(BaseModel):

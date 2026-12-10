@@ -393,6 +393,9 @@ class Probes:
     #: are absent". Defaulting to `{}` would read every route as missing every credential and
     #: refuse pickup for deployments that are configured correctly.
     env_in_box: Callable[[tuple[str, ...]], dict[str, str] | None] = lambda _names: None
+    #: The worker's own environment, which is where a provider variable the box withholds is set
+    #: (#885). Only names are read from it; a default of nothing says nothing of the worker.
+    worker_env: Callable[[], dict[str, str]] = dict
     #: For each trust-store variable SET inside the box, how many certificates the file it names
     #: actually contains: `-1` when the variable names a file that is not there, `None` (the value)
     #: when it could not be counted. `None` (the return) means this Probes cannot look inside.
@@ -1049,7 +1052,8 @@ def prove(project: str, image: str, p: Probes, *,
     # the worker's own environment — the route looks configured and the box runs without it. This
     # is the only place that difference can be seen, and it costs nothing to look.
     route = p.auth_route()
-    present = p.env_in_box(_route_names(route))
+    worker = p.worker_env()
+    present = p.env_in_box(_route_names(route) + _withheld_set_on(worker, route))
     missing = route.missing(present) if present is not None else []
     # A PROVIDER SWITCH IS NOT A TOKEN VARIABLE (#472). The route is read from this machine's
     # environment, and a box that runs no image hands the harness a switch only when the project's
@@ -1058,29 +1062,21 @@ def prove(project: str, image: str, p: Probes, *,
     # box does not use it. Measured through the real worktree box on 2026-12-02, with
     # `CLAUDE_CODE_USE_BEDROCK=1` on the machine and an empty `box.env`: the station passed with
     # "no CLAUDE_CODE_USE_BEDROCK inside the box, and this box needs none".
-    withheld = ([] if p.honours_image or present is None
-                else _switches_not_in(route, present))
+    withheld = (([], []) if p.honours_image or present is None
+                else _withheld_not_in(route, present, worker))
+    needed, others = withheld
     if present is None:
         proof.findings.append(Finding(
             "harness auth", True, f"the {route.name} route was not checked inside this box"))
-    elif withheld:
+    elif needed or others:
         # SAID, AND NOT A FAILURE, BECAUSE THE PROOF CANNOT TELL WHOSE SWITCH IT IS. On a person's
         # own machine it is theirs, and their jobs leave the route they chose. On a machine that
         # serves several projects it is another project's, this project is right not to name it,
         # and a failure here would refuse its pickup: the case the scrub was changed for. So both
         # readings are given, and the station below asks the harness itself.
-        names = " and ".join(withheld)
+        said, remedy = _withheld_sentences(route, needed, others)
         proof.findings.append(Finding(
-            "harness auth", False,
-            f"this machine's environment selects the {route.name} route with {names}, and this "
-            f"box does not hold {names}: it hands the harness a provider switch only when the "
-            f"project's `box.env` names it, so the harness in this box does not take the "
-            f"{route.name} route",
-            f"if this project reaches its model through {route.name}, name {names} in its "
-            f"`box.env` and run this again. If the switch is set for another project on this "
-            f"machine, change nothing: the harness in this box signs in with the login on this "
-            f"machine, or with a token variable that reaches it",
-            advisory=True))
+            "harness auth", False, said, remedy, advisory=True))
     elif missing and not p.honours_image:
         # THE LOGIN IS THE CREDENTIAL WHERE THE BOX RUNS NO IMAGE (ADR-0049 D9, and the same
         # reading `doctor` was taught in slice 4d). A token variable exists because a CLI has to
@@ -1130,15 +1126,17 @@ def prove(project: str, image: str, p: Probes, *,
             # THE ONE CAUSE THAT IS ABOUT THIS DEPLOYMENT, and the only one where the next
             # sentence is true.
             sign_in = _answer_auth_remedy(p, route)
-            if withheld:
+            if needed:
                 # THE SWITCH BEFORE THE LOGIN (#472). Where this machine's own harness answers
                 # through the switch, "run it yourself and sign in" sends the person to a login
                 # that is not what is missing: run by hand it answers, and the box still does not.
-                names = " and ".join(withheld)
-                sign_in = (f"{names} is set on this machine and is not inside this box, so the "
-                           f"harness here does not take the {route.name} route. If "
-                           f"`{p.harness_name()}` answers you on this machine through it, name "
-                           f"{names} in the project's `box.env` and re-run this. Otherwise: "
+                # Only what the route needs: a variable only the worker sets is not why the
+                # harness here takes another route (review of CORE!990).
+                need = _all_of(needed)
+                sign_in = (f"this box does not hold {need}, which the {route.name} route this "
+                           f"machine selects needs, so the harness here does not take that route. "
+                           f"If `{p.harness_name()}` answers you on this machine through it, name "
+                           f"{need} in the project's `box.env` and re-run this. Otherwise: "
                            f"{sign_in}")
             proof.findings.append(Finding(
                 "harness answer", False,
@@ -1289,18 +1287,96 @@ def trust_script(names: tuple[str, ...] = TRUST_VARS) -> str:
 
 def _route_names(route) -> tuple[str, ...]:
     """Every variable name the route would accept — asked about by NAME, answered by presence."""
-    return tuple(dict.fromkeys(name for group in route.requires for name in group))
+    names = [name for group in route.requires for name in group]
+    # the gateway is chosen by its URL, which no requirement lists, and the box withholds it (#885)
+    if route.name == "gateway":
+        names.insert(0, "ANTHROPIC_BASE_URL")
+    return tuple(dict.fromkeys(names))
 
 
-def _switches_not_in(route, present: dict[str, str]) -> list[str]:
-    """The provider switches the route requires that are not set inside the box.
+def _provider_vars() -> tuple[str, ...]:
+    """Every provider variable the worktree box withholds unless `box.env` names it (#472, #885)."""
+    from beeverforge.adapters.sandbox.worktree import _PROVIDER_ROUTE_VARS, _PROVIDER_SWITCH_VARS
 
-    The list is the worktree box's own (`worktree._PROVIDER_SWITCH_VARS`), so what this names is
-    what that box withholds and nothing else."""
-    from beeverforge.adapters.sandbox.worktree import _PROVIDER_SWITCH_VARS
+    return tuple(dict.fromkeys(_PROVIDER_SWITCH_VARS + tuple(_PROVIDER_ROUTE_VARS)))
 
-    return [name for name in _route_names(route)
-            if name in _PROVIDER_SWITCH_VARS and not (present.get(name) or "").strip()]
+
+def _withheld_set_on(worker: dict[str, str], route) -> tuple[str, ...]:
+    """The provider variables set on the worker, to be asked about inside the box."""
+    return tuple(n for n in _provider_vars() if (worker.get(n) or "").strip()
+                 and n not in _route_names(route))
+
+
+def _withheld_not_in(route, present: dict[str, str],
+                     worker: dict[str, str]) -> tuple[list[tuple[str, ...]], list[str]]:
+    """The provider variables the box withholds, named so the operator can put them in `box.env`.
+
+    Both readings are limited to the worktree box's own lists (`worktree._PROVIDER_SWITCH_VARS`
+    and `_PROVIDER_ROUTE_VARS`, #885), so this names what that box withholds and nothing else:
+
+    - `needed`, the route's requirement groups the box does not satisfy and that hold a withheld
+      name. A group is kept whole, because any one of its names will do;
+    - `others`, every other provider variable that IS set on the worker and is not set inside the
+      box. The route does not need it, so it is said of the machine, never of the route (review of
+      CORE!990, where `AWS_REGION` on the anthropic route was said to select it).
+
+    Both come in the lists' own order, never a set's, so the sentence reads the same every run."""
+    withheld = _provider_vars()
+    held = {name for name, value in present.items() if (value or "").strip()}
+    wanted = [group for group in route.requires if not held.intersection(group)]
+    if route.name == "gateway" and "ANTHROPIC_BASE_URL" not in held:
+        wanted.insert(0, ("ANTHROPIC_BASE_URL",))
+    needed = [group for group in wanted if any(name in withheld for name in group)]
+    asked = {name for group in needed for name in group}
+    others = [n for n in withheld
+              if (worker.get(n) or "").strip() and n not in held and n not in asked]
+    return needed, others
+
+
+def _either(group: tuple[str, ...]) -> str:
+    """One requirement group: any of its names will do, as `AuthRoute.missing` reads it."""
+    return group[0] if len(group) == 1 else "either " + " or ".join(group)
+
+
+def _and(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+def _all_of(needed: list[tuple[str, ...]]) -> str:
+    return _and([_either(group) for group in needed])
+
+
+def _withheld_sentences(route, needed: list[tuple[str, ...]],
+                        others: list[str]) -> tuple[str, str]:
+    """The `harness auth` advisory: a cause and a remedy for what the route needs, and a cause and
+    a remedy for what only this machine sets."""
+    said: list[str] = []
+    remedies: list[str] = []
+    if needed:
+        need = _all_of(needed)
+        said.append(
+            f"this machine's environment selects the {route.name} route, and this box does not "
+            f"hold {need}: it hands the harness a provider variable only when the project's "
+            f"`box.env` names it, so the harness in this box does not take the {route.name} route "
+            f"as this machine does")
+        remedies.append(
+            f"if this project reaches its model through {route.name}, name {need} in its "
+            f"`box.env` and run this again. If the switch is set for another project on this "
+            f"machine, change nothing: the harness in this box signs in with the login on this "
+            f"machine, or with a token variable that reaches it")
+    if others:
+        one = len(others) == 1
+        said.append(
+            f"this machine sets {_and(others)} and this box does not hold {'it' if one else 'them'}"
+            f": the box hands a provider variable over only when the project's `box.env` names it")
+        remedies.append(
+            f"if this project uses {others[0]}, name it in its `box.env` and run this again; if it "
+            f"is set for another project or for this machine's own tools, change nothing" if one
+            else f"name in the project's `box.env` each of {_and(others)} that this project uses "
+                 f"and run this again; one set for another project or for this machine's own tools "
+                 f"needs nothing")
+    return "; ".join(said), ". ".join(r[0].upper() + r[1:] if i else r
+                                     for i, r in enumerate(remedies))
 
 
 def _asks_the_harness(p: Probes, missing) -> bool:
@@ -2097,6 +2173,7 @@ def box_probes(project, image: str, *, repo_path: Path | None = None, manifest=N
                                   if box is not None else _harness_binary(project)),
             auth_route=_route,
             env_in_box=_env_in_box,
+            worker_env=lambda: dict(os.environ),
             trust_files=_trust_files,
             # WHY IT DID NOT START, for a caller that must not run anything in it. Every other
             # probe here answers through `_in_box`, which reports a missing box as exit 1 — right

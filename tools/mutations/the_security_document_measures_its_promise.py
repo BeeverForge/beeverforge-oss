@@ -53,8 +53,8 @@ MUTATIONS = [
     # re-pinned (#472): the loop's header now ends with `+ _PROVIDER_SWITCH_VARS`
     ("the scrub drops a whole credential family",
      WORKTREE,
-     "    for var in _AWS_CRED_VARS + _FORGE_CRED_VARS + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS:",
-     "    for var in _AWS_CRED_VARS + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS:"),
+     "    for var in (_AWS_CRED_VARS + _FORGE_CRED_VARS + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS",
+     "    for var in (_AWS_CRED_VARS + _AGENT_CRED_VARS + _PROVIDER_SWITCH_VARS"),
     ("the scrub removes exactly what the project asked to keep",
      WORKTREE,
      "        if var not in kept:",
@@ -101,8 +101,8 @@ MUTATIONS = [
      "  <!-- the credentials below -->"),
     ("the sentence keeps its shape and loses its count",
      SECURITY,
-     "<!-- reach-count -->13<!-- /reach-count -->",
-     "<!-- reach-count -->14<!-- /reach-count -->"),
+     "<!-- reach-count -->12<!-- /reach-count -->",
+     "<!-- reach-count -->13<!-- /reach-count -->"),
     ("the prose reassures about a credential the table says reaches the agent",
      SECURITY,
      "  Anything that lets workload code reach a credential outside that set is a vulnerability",
@@ -110,7 +110,7 @@ MUTATIONS = [
      "  Anything that lets workload code reach a credential outside that set is a vulnerability"),
     ("the sentence that carries the count is rewritten away",
      SECURITY,
-     "these\n  <!-- reach-count -->13<!-- /reach-count --> are the ones a worktree workload can "
+     "these\n  <!-- reach-count -->12<!-- /reach-count --> are the ones a worktree workload can "
      "read today:",
      "these are the credentials a worktree workload can read today:"),
     # ── and the derivation itself, since every row above trusts it ──────────────────────────────

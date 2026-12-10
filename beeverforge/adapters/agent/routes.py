@@ -112,7 +112,8 @@ def declared_route(project) -> str:
                 "azure": "azure", "openai": "openai"}.get(provider, "")
 
     names = set(getattr(getattr(project, "box", None), "env", None) or ())
-    for var, route in (("CLAUDE_CODE_USE_BEDROCK", "bedrock"),
+    for var, route in (("CLAUDE_CODE_USE_FOUNDRY", "foundry"),
+                       ("CLAUDE_CODE_USE_BEDROCK", "bedrock"),
                        ("ANTHROPIC_BASE_URL", "gateway"),
                        ("CLAUDE_CODE_USE_VERTEX", "vertex")):
         if var in names:
@@ -206,10 +207,28 @@ def resolve_route(project=None, env: dict[str, str] | None = None, *,
     kind = harness_kind(project, role)
 
     if kind == "claude_code":
+        if _truthy(e.get("CLAUDE_CODE_USE_FOUNDRY")):
+            # Claude Code reaches Claude on Microsoft Foundry natively, with no gateway. The
+            # switch decides, so a subscription token on the worker cannot turn it back into
+            # `anthropic`. The API key is not required: Entra ID credentials inside the box
+            # authenticate with no variable set, and demanding one would refuse that deployment.
+            resource = (e.get("ANTHROPIC_FOUNDRY_RESOURCE") or "").strip()
+            base_url = (e.get("ANTHROPIC_FOUNDRY_BASE_URL") or "").strip()
+            endpoint = base_url or (f"https://{resource}.services.ai.azure.com" if resource else "")
+            return AuthRoute(
+                name="foundry", endpoint=endpoint,
+                requires=(("CLAUDE_CODE_USE_FOUNDRY",),
+                          ("ANTHROPIC_FOUNDRY_RESOURCE", "ANTHROPIC_FOUNDRY_BASE_URL")),
+                unresolved=() if endpoint else ("ANTHROPIC_FOUNDRY_RESOURCE",),
+                remedy="Foundry needs CLAUDE_CODE_USE_FOUNDRY and ANTHROPIC_FOUNDRY_RESOURCE (or "
+                       "ANTHROPIC_FOUNDRY_BASE_URL) in the project's `box.env`. Name "
+                       "ANTHROPIC_FOUNDRY_API_KEY too; without a key the box must hold Entra ID "
+                       "credentials instead",
+            )
         base = (e.get("ANTHROPIC_BASE_URL") or "").strip()
         if base:
-            # An LLM gateway, which is also how a Foundry-hosted Claude is reached today: the
-            # harness speaks its native protocol and the gateway does the translating.
+            # An LLM gateway: the harness speaks its native protocol and the gateway does the
+            # translating. Foundry is not this — Claude Code reaches it natively (above).
             return AuthRoute(
                 name="gateway", endpoint=base,
                 requires=(("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY"),),
