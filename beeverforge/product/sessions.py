@@ -227,9 +227,9 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
 
     The caller has decided `conversation` is `by`'s own and that nothing waits in it. RAISES when a
     store could not be written: the registry entry and the copy are taken back, and the private
-    conversation is untouched. If only the erasure of the private lines fails afterwards, the share
-    stands and `private_erased` says so — the lines are then in both places and an operator is
-    told by the log."""
+    conversation is untouched (its plan and its files go back to it too). If only the erasure of
+    the private lines fails afterwards, the share stands and `private_erased` says so — the lines
+    are then in both places and an operator is told by the log."""
     from beeverforge.memory import thread, transcript
     from beeverforge.memory.recall import forget_conversation as forget_remembered
     from beeverforge.paths import project_memory_dir
@@ -247,9 +247,20 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
         plans.move_conversation(project, conversation, item.key)
     except Exception:
         log.warning("BEEVERFORGE_PRODUCT_CONVERSATION_NOT_SHARED product=%s", key, exc_info=True)
-        transcript.erase(project, thread=item.key)
-        attachments.move_conversation(key, item.key, conversation)
-        shared.forget(key, item.key)
+        # EVERY STORE THE SHARE TOUCHED IS TAKEN BACK, EACH ON ITS OWN: the plan too (a move that
+        # wrote and then failed leaves it under the new key), and a step that fails does not hide
+        # the ones after it. Moving back what never moved is a no-op, so no step asks whether its
+        # forward move ran. The first error still reaches the caller.
+        for step, undo in (
+                ("plan", lambda: plans.move_conversation(project, item.key, conversation)),
+                ("files", lambda: attachments.move_conversation(key, item.key, conversation)),
+                ("lines", lambda: transcript.erase(project, thread=item.key)),
+                ("entry", lambda: shared.forget(key, item.key))):
+            try:
+                undo()
+            except Exception:  # noqa: BLE001 — said, and the rest of the rollback goes on
+                log.warning("BEEVERFORGE_PRODUCT_SHARE_NOT_ROLLED_BACK product=%s step=%s "
+                            "shared=%s", key, step, item.key, exc_info=True)
         raise
     erased = True
     try:

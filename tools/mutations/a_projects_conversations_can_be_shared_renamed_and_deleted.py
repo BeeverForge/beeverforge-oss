@@ -22,6 +22,7 @@ CATALOG = "beeverforge/actions/catalog.py"
 CHAT = "beeverforge/api/product_chat.py"
 SHARED = "beeverforge/product/shared.py"
 SESSIONS = "beeverforge/product/sessions.py"
+ROLLBACK_TEST = "tests/test_sharing_a_private_conversation_rolls_back_whole.py"
 TRANSCRIPT = "beeverforge/memory/transcript.py"
 
 MUTATIONS = [
@@ -102,4 +103,18 @@ MUTATIONS = [
     ("an unreadable registry blocks `project forget`", SHARED,
      "    except Exception:  # noqa: BLE001 — the file is unlinked all the same, and the log says so\n",
      "    except ZeroDivisionError:\n"),
+
+    # ── 4b. a share that fails is taken back whole (review of the flow-v2 PR) ─────────────────────
+    ("the rollback does not take the plan back", SESSIONS,
+     "                (\"plan\", lambda: plans.move_conversation(project, item.key, conversation)),\n",
+     "", ROLLBACK_TEST),
+
+    ("a rollback step that fails hides the steps after it", SESSIONS,
+     "            except Exception:  # noqa: BLE001 — said, and the rest of the rollback goes on",
+     "            except ZeroDivisionError:", ROLLBACK_TEST),
+
+    ("a rollback step that fails is not said", SESSIONS,
+     "                log.warning(\"BEEVERFORGE_PRODUCT_SHARE_NOT_ROLLED_BACK product=%s step=%s \"\n"
+     "                            \"shared=%s\", key, step, item.key, exc_info=True)",
+     "                pass", ROLLBACK_TEST),
 ]

@@ -36,7 +36,13 @@ from beeverforge.adapters.channel.registry import channel_destination
 from beeverforge.adapters.sandbox.registry import installed_box_traits, remote_box
 from beeverforge.adapters.sandbox.stopping import Stop
 from beeverforge.contracts import JobState, RunResult
-from beeverforge.contracts.checks import NOTHING_RAN, CiDecision, decide, declares_no_checks
+from beeverforge.contracts.checks import (
+    NOTHING_RAN,
+    CiDecision,
+    decide,
+    declares_no_checks,
+    for_the_history,
+)
 from beeverforge.contracts.checks import read as read_checks
 from beeverforge.contracts.refs import SPLIT_CHILD_MARK, canonical_ref, ref_label, ref_sort_key
 from beeverforge.credentials import box_launch_credentials, box_options
@@ -3376,7 +3382,9 @@ async def read_ci_checks(inp: MergeCheckInput) -> CiDecision:
     forge = _forge_for(ProjectRegistry().get(inp.project))
 
     def decided() -> CiDecision:
-        made = decide(read_checks(forge, inp.pr_url))
+        # …AND RECORDED AS AN EXCERPT: the whole logs of every failing check were stored in the
+        # job's history through `evidence`, though only the kept checks' excerpts are read back
+        made = for_the_history(decide(read_checks(forge, inp.pr_url)))
         # NOTHING WAS SUPPOSED TO RUN on a forge that declares it has no CI: the watch is told so,
         # and does not wait on — or hand to a person — a reading that is the forge's whole answer
         if made.verdict == NOTHING_RAN and declares_no_checks(forge):
