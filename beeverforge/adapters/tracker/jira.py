@@ -62,6 +62,7 @@ import base64
 import http.client
 import json
 import logging
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -360,6 +361,25 @@ def unbalanced_at(scope: str) -> tuple[str, int] | None:
     return (quote, opened) if quote else None
 
 
+
+#: What a project key may hold where the tracker builds it into a query and a path: Jira's own
+#: alphabet. Lower case is read as Jira reads it; quotes, spaces, dashes and slashes are not keys.
+_A_SAFE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def _address_refused(address: str) -> str:
+    """Why the credential may not be sent to `address`, or `""` — a scheme other than https, or
+    user-info. Never repeats the address, which may hold the user-info it refuses."""
+    text = str(address or "").strip()
+    if "://" not in text:
+        return ""
+    parts = urllib.parse.urlsplit(text)
+    if parts.scheme.lower() != "https":
+        return "is not an https address"
+    if "@" in parts.netloc:
+        return "carries user-info in its address"
+    return ""
+
 class JiraTracker:
     """Jira Cloud REST v3. Satisfies `TrackerAdapter`."""
 
@@ -394,6 +414,23 @@ class JiraTracker:
         #: REST call, `myself` included, is built on this; `site` stays the base of a link a
         #: person opens (`ticket_url`), which the gateway does not serve. Unset, it is the site.
         self.api_base = str(api_base or "").strip().rstrip("/") or self.site
+        # WHERE THE CREDENTIAL GOES, REFUSED WHEN IT WOULD GO IN CLEAR OR ELSEWHERE (#1010
+        # review): every call carries `email:token` as Basic auth, and `urllib` opens `http://`
+        # and `file://` as readily as `https://`. A scheme other than https, or user-info in the
+        # address, is refused here, so a hand-edited registry is refused as the action refuses it.
+        # An address with no scheme at all is left to fail as it always has: `urllib` opens
+        # nothing for it, so no credential leaves.
+        for option, address in (("site", self.site), ("api_base", self.api_base)):
+            if why := _address_refused(address):
+                raise ValueError(f"tracker.options.{option} {why}, so this tracker is refused — "
+                                 f"set it to the site's https address")
+        # THE KEY IS PUT UNQUOTED INTO JQL (`project = "<key>"`) AND INTO A REST PATH: a quote or
+        # a slash in it would end either, and `X" OR project is not EMPTY OR project = "Y` read
+        # every project on the site — the leak `scope_jql`'s refusal (#121) exists to stop.
+        if project_key and not _A_SAFE_KEY.fullmatch(str(project_key)):
+            raise ValueError("tracker.options.project_key is not a Jira project key — a letter, "
+                             "then letters, digits or _ — so this tracker is refused; it is put "
+                             "into every query and path the tracker sends")
         self.project_key = project_key
         self.email = email
         self.token = token

@@ -9728,7 +9728,11 @@ _A_STORED_NAME = re.compile(r"[a-z][a-z0-9_-]*:[A-Za-z0-9_.-]+")
 def _options_asked(options: object) -> dict[str, object]:
     """`{option: value}` from what a caller handed: a mapping, a JSON object, or `key=value` items
     (each split at its FIRST `=`, so a JQL condition or a JSON map keeps its own). RAISES
-    `ValueError` with the sentence to refuse with."""
+    `ValueError` with the sentence to refuse with.
+
+    AN ITEM IS NAMED BY ITS PLACE, NEVER REPEATED (review of #1010): the likeliest item without an
+    `=` is a token pasted where an option was meant, and a refusal that quoted it carried it to
+    the terminal, the panel and the action's answer."""
     import json
 
     if options in (None, "", [], (), {}):
@@ -9752,19 +9756,46 @@ def _options_asked(options: object) -> dict[str, object]:
         else:
             raise ValueError("`options` is a mapping, a JSON object or key=value items")
         pairs = []
-        for item in (str(i).strip() for i in items):
+        for place, item in enumerate((str(i).strip() for i in items), start=1):
             if not item:
                 continue
             key, eq, value = item.partition("=")
             if not eq:
-                raise ValueError(f"{key!r} in `options` is not key=value")
+                if _A_CREDENTIAL.search(item):
+                    raise ValueError(f"item {place} in `options` has the shape of a credential, "
+                                     f"and the registry never holds one — keep it in the "
+                                     f"environment or the credential store and name it with "
+                                     f"token_env")
+                raise ValueError(f"item {place} in `options` is not key=value")
             pairs.append((key, value))
     return {str(k).strip(): v for k, v in pairs}
 
 
-def _stage_map(key: str, value: object) -> str:
+def _held_stage_map(key: str, held: object) -> dict[str, str]:
+    """The stage map the project holds under `key`, `{}` when it holds none, or `ValueError`
+    when what it holds cannot be merged into (and would be lost by a write)."""
+    import json
+
+    if not held:
+        return {}
+    try:
+        obj = json.loads(str(held))
+    except ValueError:
+        obj = None
+    if not isinstance(obj, dict):
+        raise ValueError(f"the project's `{key}` is not a JSON object of stage: status, so it "
+                         f"cannot be merged into and would be lost")
+    return {str(k): str(v) for k, v in obj.items()}
+
+
+def _stage_map(key: str, value: object, held: dict[str, str]) -> str:
     """A stage map as the registry holds it — a JSON object of the core's stages to the site's own
-    names — or `ValueError` naming what is wrong with it."""
+    names — MERGED STAGE BY STAGE INTO `held`, as `project_set_board_columns` merges the same
+    option, or `ValueError` naming what is wrong with it.
+
+    TWO STAGES ON ONE STATUS ARE REFUSED where one of them is asked, as that row refuses them: the
+    status reads back as one stage, so the pickup queue and Done on one status would read every
+    queued card as delivered. A pair the project already held is left to it."""
     import json
 
     from beeverforge.adapters.board.columns import BOARD_ORDER
@@ -9785,44 +9816,79 @@ def _stage_map(key: str, value: object) -> str:
                              f"are {', '.join(BOARD_ORDER)})")
         if not isinstance(named, str) or not named.strip():
             raise ValueError(f"`{key}` maps {stage!r} to no status")
-    return json.dumps({k: v.strip() for k, v in obj.items()}, ensure_ascii=False)
+    asked = {k: v.strip() for k, v in obj.items()}
+    merged = {**held, **asked}
+    for stage, named in asked.items():
+        other = next((o for o, n in merged.items()
+                      if o != stage and n.strip().casefold() == named.casefold()), "")
+        if other:
+            raise ValueError(f"{stage!r} and {other!r} cannot both be the status {named!r} in "
+                             f"`{key}`: a status is one stage")
+    return json.dumps(merged, ensure_ascii=False)
 
 
-def _option_value(key: str, shape: str, value: object) -> str:
+#: An option's shapes beside `text`, each the rule its value is held to (#1010).
+#:   url         https, a host, and nothing a credential could leak through: no user-info, no
+#:               query, no fragment. The tracker sends its account's credential to it.
+#:   key         an upper-case key — a letter, then letters, digits or `_` — the shape a tracker
+#:               puts unquoted into a query or a path, so nothing in it can end either.
+_AN_UPPER_KEY = re.compile(r"[A-Z][A-Z0-9_]+")
+
+
+def _url_refused(key: str, text: str) -> str:
+    """Why `text` may not be the address `key` names, or `""`. Never repeats the address."""
+    import urllib.parse
+
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        parts = None
+    if parts is None or parts.scheme != "https" or not parts.hostname:
+        return (f"`{key}` must be an https address with a host, e.g. https://tracker.example — "
+                f"the tracker's credential is sent to it")
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+        return (f"`{key}` must be a plain https address — no user-info, query or fragment, which "
+                f"would carry or misplace the credential sent to it")
+    return ""
+
+
+def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> str:
     """The string the registry holds for `key`, or `ValueError` naming what is refused. A value is
-    never repeated in a refusal: one with a credential's shape is a credential."""
+    never repeated in a refusal; a credential's shape was refused before this is asked."""
     import json
 
-    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-    if _A_CREDENTIAL.search(text):
-        raise ValueError(f"the value given for {key!r} has the shape of a credential, and the "
-                         f"registry never holds one — keep it in the environment or the "
-                         f"credential store and name it with token_env")
     if shape == "stage_map":
-        return _stage_map(key, value)
-    text = text.strip()
+        return _stage_map(key, value, _held_stage_map(key, held.get(key)))
+    text = (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).strip()
     if not text:
         raise ValueError(f"{key!r} is empty — give it a value")
+    if shape == "url" and (why := _url_refused(key, text)):
+        raise ValueError(why)
+    if shape == "key" and not _AN_UPPER_KEY.fullmatch(text):
+        raise ValueError(f"`{key}` must be an upper-case key — a letter, then letters, digits or "
+                         f"_, at least two, e.g. ACME")
     if shape == "credential" and not (_A_VARIABLE.fullmatch(text)
                                       or _A_STORED_NAME.fullmatch(text)):
         raise ValueError(f"`{key}` names the variable that holds the credential, e.g. "
-                         f"JIRA_API_TOKEN, or a stored one as `file:<name>` — what was given is "
-                         f"neither")
+                         f"ACME_TRACKER_TOKEN, or a stored one as `file:<name>` — what was given "
+                         f"is neither")
     return text
 
 
 async def _project_set_tracker_options(*, project: str, by: Actor, options: object = None,
                                        ) -> Outcome:
     """Set a project's tracker options — the ones its tracker's row declares it reads — merged
-    into what is held, and answering which were set.
+    into what is held, and answering which were set. A stage map is merged stage by stage.
 
     DECIDED BEFORE ANYTHING IS WRITTEN, AND EVERY REFUSAL IS `INVALID`, ONE SENTENCE ENDING
-    "nothing was changed": a key that would hold a credential, a key the row does not read, an
-    empty value, a value with a credential's shape (never said back), a credential variable that is
-    no name, a stage map that is not an object of the core's stages to names, a queue that
-    disagrees with the `pickup_status` held, and anything the row itself refuses to be built from
-    (an unbalanced `scope_jql` on Jira): THE ROW IS BUILT FROM A COPY with the options it would
-    hold, the same build the poller, the doctor and the card's door make on their next pass.
+    "nothing was changed". FIRST, ANYTHING WITH A CREDENTIAL'S SHAPE, in a key or a value, before
+    any sentence could quote it (never said back). Then: a key that would hold a credential, a key
+    the row does not read, an empty value, an address that is not plain https, a key that is not
+    an upper-case key, a credential variable that is no name, a stage map that is not an object of
+    the core's stages to names or puts two stages on one status, a queue that disagrees with the
+    `pickup_status` held, and anything the row itself refuses to be built from (an unbalanced
+    `scope_jql` on Jira): THE ROW IS BUILT FROM A COPY with the options it would hold, the same
+    build the poller, the doctor and the card's door make on their next pass.
 
     NOTHING IS READ FROM THE SITE: the options are what lets it be read. `beeverforge doctor
     <project>` reads the board with them afterwards."""
@@ -9846,9 +9912,20 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
         return no(str(exc))
     if not asked:
         return no("say at least one in `options`, as key=value")
+    for key, value in asked.items():
+        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if _A_CREDENTIAL.search(key):
+            return no("an option's name has the shape of a credential, and the registry never "
+                      "holds one — keep it in the environment or the credential store and name it "
+                      "with token_env")
+        if _A_CREDENTIAL.search(said):
+            return no(f"the value given for {key!r} has the shape of a credential, and the "
+                      f"registry never holds one — keep it in the environment or the credential "
+                      f"store and name it with token_env")
     accepted = settable_options(kind)
     if not accepted:
         return no(f"the {kind} tracker declares no options this action sets")
+    held = dict(found.tracker.options or {})
     write: dict[str, str] = {}
     for key, value in asked.items():
         if key != "token_env" and _CREDENTIAL_KEY.search(key):
@@ -9858,11 +9935,10 @@ async def _project_set_tracker_options(*, project: str, by: Actor, options: obje
             return no(f"{key!r} is not an option the {kind} tracker reads (it reads "
                       f"{', '.join(sorted(accepted))})")
         try:
-            write[key] = _option_value(key, accepted[key], value)
+            write[key] = _option_value(key, accepted[key], value, held)
         except ValueError as exc:
             return no(str(exc))
 
-    held = dict(found.tracker.options or {})
     # THE QUEUE IS ONE COLUMN UNDER TWO NAMES (`board/factory.py::with_the_queue`): a held
     # `pickup_status` wins over a map's `todo`, so a map that disagrees would lose in silence
     queue = str(held.get("pickup_status") or "").strip()
@@ -12116,10 +12192,9 @@ CATALOG: dict[str, ActionSpec] = {
             needs_code=False,
             params={
                 "options": "option to value, merged into what is held: a mapping, a JSON object, "
-                           "or `key=value` items; only the options the project's tracker reads "
-                           "(on Jira: site, api_base, email, project_key, scope_jql, status_map, "
-                           "not_delivered_status, not_delivered_resolution and the rest its row "
-                           "declares), and a credential only by the name of what holds it, "
+                           "or `key=value` items; only the options the project's tracker reads, "
+                           "as its row declares them (its site, account, key, slice and status "
+                           "names), and a credential only by the name of what holds it, "
                            "`token_env`",
             },
         ),
@@ -12162,8 +12237,9 @@ CATALOG: dict[str, ActionSpec] = {
                          "empty leaves the harness's default",
                 "language": "a language tag the project speaks first in, e.g. `en` or "
                             "`pt-BR`; empty is English",
-                "tracker": "the tracker's kind when it is not the forge's, e.g. `jira` beside a "
-                           "GitHub repository; `token_env` is then the tracker's credential",
+                "tracker": "the tracker's kind when it is not the forge's — cards on one "
+                           "system, code on another; `token_env` is then the tracker's "
+                           "credential",
             },
         ),
         ActionSpec(
@@ -12200,7 +12276,7 @@ CATALOG: dict[str, ActionSpec] = {
                              "credential — never the credential itself",
                 "ci": "the kind of CI that reports on its pull requests, e.g. `github_actions`, "
                       "or `none`",
-                "tracker": "the tracker's kind when it is not the forge's, e.g. `jira`; the "
+                "tracker": "the tracker's kind when it is not the forge's; the "
                            "forge's own kind brings the tracker back to the forge, and a tracker "
                            "of another kind stays when this is not given",
             },

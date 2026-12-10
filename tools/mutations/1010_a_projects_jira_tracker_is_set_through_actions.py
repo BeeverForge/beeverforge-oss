@@ -13,6 +13,12 @@ THE CLAIMS, each broken on purpose below:
      with a credential's shape, a credential variable that is no name, a stage map that is not
      JSON, not an object, names a stage the core does not define or maps one to nothing, a queue
      that disagrees with `pickup_status`, and what the row refuses to be built from.
+  3b. **The review of the first version**: a credential's shape, in a key, a value or a bare item,
+      is refused before any sentence could quote it; an item is named by its place; `site` and
+      `api_base` are plain https with a host, in the row and where the tracker is built; the
+      project key is an upper-case key in the row and a safe one where the tracker is built; a
+      stage map merges stage by stage, refuses two stages on one status, and a held map it cannot
+      merge into.
   4. **A call that matches what is held writes nothing.**
   5. **`api_base` carries every REST call, `myself` too, and links stay on `site`.**
   6. **The command line maps onto the row.**
@@ -80,9 +86,82 @@ MUTATIONS = [
      "    if not text:\n        raise ValueError(f\"{key!r} is empty",
      "    if False:\n        raise ValueError(f\"{key!r} is empty"),
 
-    ("a value with a credential's shape is written", CATALOG,
-     "    if _A_CREDENTIAL.search(text):",
-     "    if False:"),
+    ("a value with a credential's shape reaches the sentences that could quote it", CATALOG,
+     "        if _A_CREDENTIAL.search(said):",
+     "        if False:"),
+
+    ("an option's name with a credential's shape reaches the unknown-key refusal, which quotes it",
+     CATALOG,
+     "        if _A_CREDENTIAL.search(key):\n            return no(\"an option's name",
+     "        if False:\n            return no(\"an option's name"),
+
+    ("a bare item with a credential's shape is quoted back as not key=value", CATALOG,
+     "                if _A_CREDENTIAL.search(item):",
+     "                if False:"),
+
+    ("an item that is not key=value is repeated back instead of named by its place", CATALOG,
+     '                raise ValueError(f"item {place} in `options` is not key=value")',
+     '                raise ValueError(f"{item!r} in `options` is not key=value")'),
+
+    ("an address is not held to its shape", CATALOG,
+     '    if shape == "url" and (why := _url_refused(key, text)):',
+     '    if False and (why := _url_refused(key, text)):'),
+
+    ("an address of any scheme, or none, is accepted", CATALOG,
+     '    if parts is None or parts.scheme != "https" or not parts.hostname:',
+     '    if parts is None or not parts.hostname:'),
+
+    ("an address with no host is accepted", CATALOG,
+     '    if parts is None or parts.scheme != "https" or not parts.hostname:',
+     '    if parts is None or parts.scheme != "https":'),
+
+    ("an address carrying user-info is accepted", CATALOG,
+     "    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:",
+     "    if parts.query or parts.fragment:"),
+
+    ("an address carrying a query is accepted", CATALOG,
+     "    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:",
+     "    if parts.username is not None or parts.password is not None:"),
+
+    ("the Jira row declares its addresses as text", TRACKERS,
+     '    "site": "url", "api_base": "url", "email": "text", "project_key": "key",',
+     '    "site": "text", "api_base": "text", "email": "text", "project_key": "key",'),
+
+    ("a project key is not held to its shape", CATALOG,
+     '    if shape == "key" and not _AN_UPPER_KEY.fullmatch(text):',
+     '    if False:'),
+
+    ("the Jira row declares its project key as text", TRACKERS,
+     '"email": "text", "project_key": "key",',
+     '"email": "text", "project_key": "text",'),
+
+    ("the tracker is built on an address the credential would leave by in clear", JIRA,
+     "            if why := _address_refused(address):",
+     "            if False:"),
+
+    ("the tracker is built on an http address", JIRA,
+     '    if parts.scheme.lower() != "https":',
+     '    if parts.scheme.lower() not in ("https", "http"):'),
+
+    ("the tracker is built on an address carrying user-info", JIRA,
+     '    if "@" in parts.netloc:',
+     '    if False:'),
+
+    ("the tracker is built on a project key that ends its JQL", JIRA,
+     "        if project_key and not _A_SAFE_KEY.fullmatch(str(project_key)):",
+     "        if False:"),
+
+    ("a stage map replaces the held one instead of merging into it", CATALOG,
+     "    merged = {**held, **asked}",
+     "    merged = dict(asked)"),
+
+    ("two stages on one status are written", CATALOG,
+     "        if other:\n            raise ValueError(f\"{stage!r} and {other!r} cannot both be the status",
+     "        if False:\n            raise ValueError(f\"{stage!r} and {other!r} cannot both be the status"),
+
+    ("a held stage map that cannot be merged into is overwritten", CATALOG,
+     "    if not isinstance(obj, dict):\n        raise ValueError(f\"the project's `{key}` is not",
+     "    if False:\n        raise ValueError(f\"the project's `{key}` is not"),
 
     ("a credential variable that is no name is written", CATALOG,
      '    if shape == "credential" and not (_A_VARIABLE.fullmatch(text)',
@@ -123,8 +202,8 @@ MUTATIONS = [
 
     # ── 5. api_base ─────────────────────────────────────────────────────────────────────────────
     ("api_base is not an option the Jira row declares", TRACKERS,
-     '    "site": "text", "api_base": "text", "email": "text",',
-     '    "site": "text", "email": "text",'),
+     '    "site": "url", "api_base": "url", "email": "text",',
+     '    "site": "url", "email": "text",'),
 
     ("the Jira row does not hand api_base to the tracker", TRACKERS,
      '        api_base=options.get("api_base", ""),',

@@ -195,8 +195,14 @@ its administrator named — and localised — everything in it:
 code is on GitHub and whose cards are in Jira is registered with the tracker's kind beside the
 address, and its options are set by `project_set_tracker_options`, which takes only the options
 the tracker's row reads and refuses an unknown key, an unbalanced `scope_jql`, a `status_map` that
-is not an object of the lifecycle keys below, and a credential's value (only `token_env` names
-one); nothing is written when it refuses:
+is not an object of the lifecycle keys below or puts two of them on one status, a `site` or
+`api_base` that is not a plain https address (no user-info, query or fragment: the account's
+credential is sent there), a `project_key` that is not an upper-case key, and anything with a
+credential's shape, which it never repeats (only `token_env` names one); nothing is written when
+it refuses. A `status_map` it is given is merged into the one held, stage by stage, as
+`project_set_board_columns` merges it. The tracker itself refuses to be built on an `http://` or
+`file://` address, an address with user-info, or a project key with anything but letters, digits
+and `_` in it, so a hand-edited entry is held to the same line:
 
 ```bash
 beeverforge project add web https://github.com/acme/web.git --tracker jira --token-env ACME_JIRA_TOKEN

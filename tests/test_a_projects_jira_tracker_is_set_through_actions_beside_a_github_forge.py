@@ -232,7 +232,7 @@ REFUSED = {
     "a value with a credential's shape": ({"email": "ATATT3xFfGF0" + "a" * 40}, "email"),
     "a token_env that is no variable name": ({"token_env": "not a name"}, "token_env"),
     "nothing to set": ({}, "options"),
-    "an empty value": ({"site": "  "}, "site"),
+    "an empty value": ({"email": "  "}, "email' is empty"),
 }
 
 
@@ -566,7 +566,8 @@ def test_an_address_the_credential_would_be_sent_to_in_clear_or_elsewhere_is_ref
     out = _set({option: value})
 
     assert out.code == actions.INVALID and option in out.message, out
-    assert "https" in out.message, out
+    # the row's own sentence, not only the tracker's refusal from the trial build behind it
+    assert f"`{option}` must be" in out.message and "https" in out.message, out
     assert "secret" not in out.message
     assert split.read_bytes() == before
 
@@ -631,4 +632,16 @@ def test_two_stages_on_one_status_are_refused_as_the_board_columns_row_refuses_t
 
     assert out.code == actions.INVALID, out
     assert "'todo'" in out.message and "'done'" in out.message, out
+    assert split.read_bytes() == before
+
+
+def test_a_held_status_map_that_cannot_be_merged_into_is_refused_not_overwritten(split):
+    from beeverforge.registry import ProjectRegistry
+
+    ProjectRegistry().set_tracker_options("acme", {"status_map": "{not json"})
+    before = split.read_bytes()
+
+    out = _set({"status_map": {"done": "Done"}})
+
+    assert out.code == actions.INVALID and "merged into" in out.message, out
     assert split.read_bytes() == before

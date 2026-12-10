@@ -616,7 +616,7 @@ def project_forget(
 def project_set_tracker_options(
     name: str,
     options: Annotated[list[str], typer.Argument(
-        help="key=value, one per option — site=https://acme.atlassian.net email=bot@acme.example "
+        help="key=value, one per option — site=https://tracker.example email=bot@acme.example "
              "project_key=ACME 'status_map={\"todo\": \"To Do\"}'")],
 ) -> None:
     """Set this project's tracker options — on Jira its site (and `api_base`, the gateway its
@@ -716,8 +716,8 @@ def project_update(
     token_env: str = typer.Option(None, help="Name of the env var holding THIS project's "
                                              "credential"),
     ci: str = typer.Option(None, help="The kind of CI, e.g. github_actions, or none"),
-    tracker: str = typer.Option(None, help="The tracker's kind when it is not the forge's, e.g. "
-                                           "jira; the forge's own kind brings it back"),
+    tracker: str = typer.Option(None, help="The tracker's kind when it is not the forge's; the "
+                                           "forge's own kind brings it back"),
 ) -> None:
     """Change where a registered project's repository, tracker or CI is. Only what you name is
     changed — its model, language, previews, `enabled` and attached board stay. The same refusals

@@ -248,15 +248,17 @@ def _local(project, **kw):
     )
 
 
-#: WHAT AN ACTION MAY WRITE TO THIS ROW'S OPTIONS (#1010), each with its shape: `text`, a
-#: `stage_map` (a JSON object of the core's stages to the site's own names) or a `credential`
-#: (the NAME of what holds one, never its value). Declared on the builder, as a board row's words
-#: are (`board/factory.py`): `project_set_tracker_options` reads it off the row, so the action
-#: names no vendor's option and a stranger's tracker declares its own. A row that declares
-#: nothing takes nothing through that action. Every key here is one the builder above reads, and
-#: `token_env` the one the credential resolution reads — a test holds the two sides equal.
+#: WHAT AN ACTION MAY WRITE TO THIS ROW'S OPTIONS (#1010), each with its shape: `text`, a `url`
+#: (plain https with a host: the credential is sent there), a `key` (upper-case, put unquoted
+#: into a query or a path), a `stage_map` (a JSON object of the core's stages to the site's own
+#: names, merged stage by stage) or a `credential` (the NAME of what holds one, never its value).
+#: Declared on the builder, as a board row's words are (`board/factory.py`):
+#: `project_set_tracker_options` reads it off the row, so the action names no vendor's option and
+#: a stranger's tracker declares its own. A row that declares nothing takes nothing through that
+#: action. Every key here is one the builder above reads, and `token_env` the one the credential
+#: resolution reads — a test holds the two sides equal.
 _jira.settable_options = {  # type: ignore[attr-defined]
-    "site": "text", "api_base": "text", "email": "text", "project_key": "text",
+    "site": "url", "api_base": "url", "email": "text", "project_key": "key",
     "issue_type": "text", "intake_status": "text", "scope_jql": "text", "scope_labels": "text",
     "scope_component": "text", "status_map": "stage_map", "not_delivered_status": "text",
     "not_delivered_resolution": "text", "duplicate_resolution": "text",
