@@ -168,7 +168,7 @@ def test_the_final_reply_frame_is_exactly_what_it_was():
     [frame] = frames_of({"seq": 4, "type": "replies", "final": True, "replies": [
         {"text": "hello", "kind": "answer", "in_reply_to": "m1"}]}, sub)
     assert set(frame) == {"kind", "seq", "id", "text", "type", "in_reply_to", "options", "proposal",
-                          "final"}
+                          "final", "took_s"}
 
 
 def test_a_partial_reaches_only_those_who_may_read_the_conversation():

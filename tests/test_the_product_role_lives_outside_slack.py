@@ -49,7 +49,8 @@ from tests.no_0_7_workflow import HoldsNoFormerWorkflow  # noqa: E402
 
 PRODUCT_ACTIONS = ("product_status", "product_requirements", "product_say",
                    "product_propose", "product_accept", "product_drop",
-                   "product_requirement", "product_conversation_context")
+                   "product_requirement", "product_conversation_context",
+                   "product_time", "product_conversation_time")
 
 
 def _actor():
