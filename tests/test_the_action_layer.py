@@ -317,6 +317,9 @@ OWNED = {
     # the board that says what each stage is — a front end that did either would be a second
     # opinion about which column dispatches work
     "set_tracker_options": "project_set_board_columns",
+    # which of a tracker's options an action may write is its row's declaration (#1010), asked
+    # by the row that writes them and by no front end
+    "settable_options": "project_set_tracker_options",
     "_board_columns_of": "project_board_columns",
     # `remove` CANNOT BE A MARKER — a front end's lists remove things all day, and a marker that
     # binds an identifier a front end legitimately needs forbids the wrong thing. What the row

@@ -386,8 +386,14 @@ class JiraTracker:
                  duplicate_resolution: str = "",
                  intake_status: str = "", language: str | None = None,
                  scope_jql: str = "", scope_labels: list[str] | str | None = None,
-                 scope_component: str = "", refused: str = "") -> None:
+                 scope_component: str = "", refused: str = "", api_base: str = "") -> None:
         self.site = site.rstrip("/")
+        #: WHERE THE REST CALLS GO, when it is not the site (#1010). A scoped API token of an
+        #: Atlassian service account is honoured only through Atlassian's gateway,
+        #: `https://api.atlassian.com/ex/jira/<cloudId>`, and refused at the site's own URL. Every
+        #: REST call, `myself` included, is built on this; `site` stays the base of a link a
+        #: person opens (`ticket_url`), which the gateway does not serve. Unset, it is the site.
+        self.api_base = str(api_base or "").strip().rstrip("/") or self.site
         self.project_key = project_key
         self.email = email
         self.token = token
@@ -481,7 +487,7 @@ class JiraTracker:
         1, a 404 2 (whatever `myself` says); `list_tickets` with issues 1, an empty board whose
         project answers 2, an empty board whose project 404s 3 (was 2). A slow site can add up to
         45 s, the probe's own timeout, to a 404 that was already going to fail."""
-        url = f"{self.site}/rest/{api.strip('/')}/{path.lstrip('/')}"
+        url = f"{self.api_base}/rest/{api.strip('/')}/{path.lstrip('/')}"
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
         try:
@@ -511,7 +517,8 @@ class JiraTracker:
         A 2xx, any other status, and a probe that could not be made at all are False: the caller
         then raises the 404 it already had, so a site that cannot answer is never read as a
         mismatched pair."""
-        req = urllib.request.Request(f"{self.site}/rest/api/3/myself", headers=self._headers(),
+        req = urllib.request.Request(f"{self.api_base}/rest/api/3/myself",
+                                     headers=self._headers(),
                                      method="GET")
         try:
             with urllib.request.urlopen(req, timeout=45):  # noqa: S310 — fixed https site

@@ -1,0 +1,154 @@
+"""#1010: a project's Jira tracker options are set through actions, with the forge and the tracker of
+different kinds.
+
+THE CLAIMS, each broken on purpose below:
+
+  1. **The axes split**: `tracker` beside a GitHub address writes a GitHub forge (and so its CI)
+     and a Jira tracker whose `repo` is not the code's; an update of a split project keeps its
+     tracker, and seeds the forge from the forge.
+  2. **Every refusal of the kind**: a tracker nobody implements, and the forge's own tracker's
+     coordinates beside another kind.
+  3. **Every refusal of the options**, one sentence, nothing written: nothing asked, a tracker that
+     declares none, a key that would hold a credential, an unknown key, an empty value, a value
+     with a credential's shape, a credential variable that is no name, a stage map that is not
+     JSON, not an object, names a stage the core does not define or maps one to nothing, a queue
+     that disagrees with `pickup_status`, and what the row refuses to be built from.
+  4. **A call that matches what is held writes nothing.**
+  5. **`api_base` carries every REST call, `myself` too, and links stay on `site`.**
+  6. **The command line maps onto the row.**
+
+The guard under test is
+`tests/test_a_projects_jira_tracker_is_set_through_actions_beside_a_github_forge.py`.
+"""
+
+TEST = "tests/test_a_projects_jira_tracker_is_set_through_actions_beside_a_github_forge.py"
+CATALOG = "beeverforge/actions/catalog.py"
+TRACKERS = "beeverforge/adapters/tracker/registry.py"
+JIRA = "beeverforge/adapters/tracker/jira.py"
+CLI = "beeverforge/cli.py"
+
+MUTATIONS = [
+    # ── 1. the axes split ──────────────────────────────────────────────────────────────────────
+    ("the forge is not spelled beside a tracker of another kind, so it falls back to the tracker",
+     CATALOG,
+     '    out["forge"] = ProviderRef(kind=forge.kind, repo=forge.repo,',
+     '    out["_forge"] = ProviderRef(kind=forge.kind, repo=forge.repo,'),
+
+    ("the tracker of another kind is given the code's repository as its own", CATALOG,
+     '    out["tracker"] = ProviderRef(kind=kind, repo=None,',
+     '    out["tracker"] = ProviderRef(kind=kind, repo=forge.repo,'),
+
+    ("an update of a split project that names no tracker brings it back to the forge", CATALOG,
+     '        wanted = tracker or (held.tracker.kind if held.tracker.kind != held_forge.kind else "")',
+     '        wanted = tracker'),
+
+    ("an update asks the held tracker's kind for the forge's", CATALOG,
+     '        chosen = provider or ("" if moved else held_forge.kind)',
+     '        chosen = provider or ("" if moved else held.tracker.kind)'),
+
+    ("an update seeds the forge's repository from the tracker's", CATALOG,
+     '                else held_forge.repo or held.tracker.repo or "")',
+     '                else held.tracker.repo or "")'),
+
+    # ── 2. the kind's refusals ──────────────────────────────────────────────────────────────────
+    ("a tracker kind nobody implements is written", CATALOG,
+     "    if tracker_row(kind) is None:\n        raise _Refusal(",
+     "    if False:\n        raise _Refusal("),
+
+    ("the forge's own tracker's coordinates are written beside another kind", CATALOG,
+     "    given = [k for k, v in coordinates.items() if v]\n    if given:",
+     "    given = [k for k, v in coordinates.items() if v]\n    if False:"),
+
+    # ── 3. the options' refusals ────────────────────────────────────────────────────────────────
+    ("a call with no option is answered as done", CATALOG,
+     "    if not asked:\n        return no(",
+     "    if False:\n        return no("),
+
+    ("a tracker that declares no options is told its key is unknown instead", CATALOG,
+     "    if not accepted:\n        return no(",
+     "    if False:\n        return no("),
+
+    ("a key that would hold a credential is let through to the unknown-key refusal", CATALOG,
+     '        if key != "token_env" and _CREDENTIAL_KEY.search(key):',
+     '        if False:'),
+
+    ("a key the tracker does not read is written", CATALOG,
+     "        if key not in accepted:\n            return no(",
+     "        if False:\n            return no("),
+
+    ("an empty value is written", CATALOG,
+     "    if not text:\n        raise ValueError(f\"{key!r} is empty",
+     "    if False:\n        raise ValueError(f\"{key!r} is empty"),
+
+    ("a value with a credential's shape is written", CATALOG,
+     "    if _A_CREDENTIAL.search(text):",
+     "    if False:"),
+
+    ("a credential variable that is no name is written", CATALOG,
+     '    if shape == "credential" and not (_A_VARIABLE.fullmatch(text)',
+     '    if False and not (_A_VARIABLE.fullmatch(text)'),
+
+    ("a stage map that is not JSON is read as an empty one", CATALOG,
+     "        except ValueError:\n            raise ValueError(f\"`{key}` is not JSON — it is an object "
+     "of stage: status, e.g. \"\n                             f'{{\"todo\": \"To Do\"}}') from None",
+     "        except ValueError:\n            obj = {}"),
+
+    ("a stage map that is not an object is not refused by name", CATALOG,
+     "    if not isinstance(obj, dict):\n        raise ValueError(f\"`{key}` is not an object",
+     "    if False:\n        raise ValueError(f\"`{key}` is not an object"),
+
+    ("a stage the core does not define is written", CATALOG,
+     "        if stage not in BOARD_ORDER:\n            raise ValueError(f\"{stage!r} in `{key}`",
+     "        if False:\n            raise ValueError(f\"{stage!r} in `{key}`"),
+
+    ("a stage mapped to no status is written", CATALOG,
+     "        if not isinstance(named, str) or not named.strip():",
+     "        if False:"),
+
+    ("a queue that disagrees with the held pickup_status is written", CATALOG,
+     "        if todo and todo.casefold() != queue.casefold():",
+     "        if False:"),
+
+    ("the row is not built from the options it would hold, so an unbalanced scope_jql is written",
+     CATALOG,
+     "        build_tracker(trial)\n    except ValueError as exc:",
+     "        pass\n    except ValueError as exc:"),
+
+    # ── 4. a call that matches what is held ─────────────────────────────────────────────────────
+    ("a call that matches what is held says it changed something and writes", CATALOG,
+     "    changed = any(held.get(k) != v for k, v in write.items())\n    if changed:\n"
+     "        try:\n            ProjectRegistry().set_tracker_options(project, dict(write))",
+     "    changed = True\n    if changed:\n"
+     "        try:\n            ProjectRegistry().set_tracker_options(project, dict(write))"),
+
+    # ── 5. api_base ─────────────────────────────────────────────────────────────────────────────
+    ("api_base is not an option the Jira row declares", TRACKERS,
+     '    "site": "text", "api_base": "text", "email": "text",',
+     '    "site": "text", "email": "text",'),
+
+    ("the Jira row does not hand api_base to the tracker", TRACKERS,
+     '        api_base=options.get("api_base", ""),',
+     '        api_base="",'),
+
+    ("a REST call goes to the site whatever api_base says", JIRA,
+     "        url = f\"{self.api_base}/rest/{api.strip('/')}/{path.lstrip('/')}\"",
+     "        url = f\"{self.site}/rest/{api.strip('/')}/{path.lstrip('/')}\""),
+
+    ("the account check goes to the site whatever api_base says", JIRA,
+     '        req = urllib.request.Request(f"{self.api_base}/rest/api/3/myself",',
+     '        req = urllib.request.Request(f"{self.site}/rest/api/3/myself",'),
+
+    ("a browse link is built on api_base", JIRA,
+     '        return f"{self.site}/browse/{key}" if key else ""',
+     '        return f"{self.api_base}/browse/{key}" if key else ""'),
+
+    ("an unset api_base is not the site", JIRA,
+     '        self.api_base = str(api_base or "").strip().rstrip("/") or self.site',
+     '        self.api_base = str(api_base or "").strip().rstrip("/")'),
+
+    # ── 6. the command line ─────────────────────────────────────────────────────────────────────
+    ("the command hands the row only its first option", CLI,
+     '    outcome = _perform("project_set_tracker_options", project=name, options=list(options))',
+     '    outcome = _perform("project_set_tracker_options", project=name,\n'
+     '                       options=list(options)[:1])'),
+]

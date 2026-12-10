@@ -9558,6 +9558,200 @@ async def _project_set_board_columns(*, project: str, by: Actor, columns: object
                 pickup_on_board=pick in names, columns=names, option=option)
 
 
+# ── a tracker's own options, set by one row (#1010) ─────────────────────────────────────────────
+#
+# A JIRA PROJECT'S SITE, ACCOUNT, KEY, SLICE AND STATUS NAMES WERE A LINE OF YAML. The Jira row
+# reads them from the tracker options, and no row wrote them, so a project could be pointed at a
+# Jira board only by editing the registry inside the worker. One row sets them, and the tracker's
+# own row says which it reads (`tracker/registry.py::settable_options`): the row names no vendor's
+# option, and `project_update` keeps its parameters for where a project lives.
+
+#: A key that would hold a credential's value. `token_env` names one and is the only way in.
+_CREDENTIAL_KEY = re.compile(r"token|secret|passw|api_?key|credential", re.IGNORECASE)
+#: A credential by its shape: Atlassian's API tokens and the forges', chat vendors', clouds' and
+#: model vendors' own prefixes — the shapes `product/model.py` withholds from what a person reads.
+_A_CREDENTIAL = re.compile(
+    r"\b(?:ATATT[A-Za-z0-9_=-]{20,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|glpat-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
+    r"|sk-[A-Za-z0-9_-]{16,})")
+#: What a credential reference is (`credential_store.parse`): a bare variable name, or
+#: `<store>:<name>`.
+_A_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_A_STORED_NAME = re.compile(r"[a-z][a-z0-9_-]*:[A-Za-z0-9_.-]+")
+
+
+def _options_asked(options: object) -> dict[str, object]:
+    """`{option: value}` from what a caller handed: a mapping, a JSON object, or `key=value` items
+    (each split at its FIRST `=`, so a JQL condition or a JSON map keeps its own). RAISES
+    `ValueError` with the sentence to refuse with."""
+    import json
+
+    if options in (None, "", [], (), {}):
+        return {}
+    if isinstance(options, Mapping):
+        pairs = list(options.items())
+    else:
+        if isinstance(options, str):
+            text = options.strip()
+            if text.startswith("{"):
+                try:
+                    obj = json.loads(text)
+                except ValueError:
+                    raise ValueError("`options` is not a JSON object") from None
+                if not isinstance(obj, dict):
+                    raise ValueError("`options` is not a JSON object")
+                return _options_asked(obj)
+            items: Sequence[object] = [text]
+        elif isinstance(options, list | tuple):
+            items = options
+        else:
+            raise ValueError("`options` is a mapping, a JSON object or key=value items")
+        pairs = []
+        for item in (str(i).strip() for i in items):
+            if not item:
+                continue
+            key, eq, value = item.partition("=")
+            if not eq:
+                raise ValueError(f"{key!r} in `options` is not key=value")
+            pairs.append((key, value))
+    return {str(k).strip(): v for k, v in pairs}
+
+
+def _stage_map(key: str, value: object) -> str:
+    """A stage map as the registry holds it — a JSON object of the core's stages to the site's own
+    names — or `ValueError` naming what is wrong with it."""
+    import json
+
+    from beeverforge.adapters.board.columns import BOARD_ORDER
+
+    obj = value
+    if isinstance(value, str):
+        try:
+            obj = json.loads(value)
+        except ValueError:
+            raise ValueError(f"`{key}` is not JSON — it is an object of stage: status, e.g. "
+                             f'{{"todo": "To Do"}}') from None
+    if not isinstance(obj, dict):
+        raise ValueError(f"`{key}` is not an object of stage: status, e.g. "
+                         f'{{"todo": "To Do"}}')
+    for stage, named in obj.items():
+        if stage not in BOARD_ORDER:
+            raise ValueError(f"{stage!r} in `{key}` is not a stage the core defines (the stages "
+                             f"are {', '.join(BOARD_ORDER)})")
+        if not isinstance(named, str) or not named.strip():
+            raise ValueError(f"`{key}` maps {stage!r} to no status")
+    return json.dumps({k: v.strip() for k, v in obj.items()}, ensure_ascii=False)
+
+
+def _option_value(key: str, shape: str, value: object) -> str:
+    """The string the registry holds for `key`, or `ValueError` naming what is refused. A value is
+    never repeated in a refusal: one with a credential's shape is a credential."""
+    import json
+
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    if _A_CREDENTIAL.search(text):
+        raise ValueError(f"the value given for {key!r} has the shape of a credential, and the "
+                         f"registry never holds one — keep it in the environment or the "
+                         f"credential store and name it with token_env")
+    if shape == "stage_map":
+        return _stage_map(key, value)
+    text = text.strip()
+    if not text:
+        raise ValueError(f"{key!r} is empty — give it a value")
+    if shape == "credential" and not (_A_VARIABLE.fullmatch(text)
+                                      or _A_STORED_NAME.fullmatch(text)):
+        raise ValueError(f"`{key}` names the variable that holds the credential, e.g. "
+                         f"JIRA_API_TOKEN, or a stored one as `file:<name>` — what was given is "
+                         f"neither")
+    return text
+
+
+async def _project_set_tracker_options(*, project: str, by: Actor, options: object = None,
+                                       ) -> Outcome:
+    """Set a project's tracker options — the ones its tracker's row declares it reads — merged
+    into what is held, and answering which were set.
+
+    DECIDED BEFORE ANYTHING IS WRITTEN, AND EVERY REFUSAL IS `INVALID`, ONE SENTENCE ENDING
+    "nothing was changed": a key that would hold a credential, a key the row does not read, an
+    empty value, a value with a credential's shape (never said back), a credential variable that is
+    no name, a stage map that is not an object of the core's stages to names, a queue that
+    disagrees with the `pickup_status` held, and anything the row itself refuses to be built from
+    (an unbalanced `scope_jql` on Jira): THE ROW IS BUILT FROM A COPY with the options it would
+    hold, the same build the poller, the doctor and the card's door make on their next pass.
+
+    NOTHING IS READ FROM THE SITE: the options are what lets it be read. `beeverforge doctor
+    <project>` reads the board with them afterwards."""
+    import json
+
+    from beeverforge.adapters.tracker.registry import build_tracker, settable_options
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{project}'s tracker options were not set: {why} — nothing was "
+                                f"changed", project=project)
+
+    kind = (found.tracker.kind or "").strip().lower()
+    try:
+        asked = _options_asked(options)
+    except ValueError as exc:
+        return no(str(exc))
+    if not asked:
+        return no("say at least one in `options`, as key=value")
+    accepted = settable_options(kind)
+    if not accepted:
+        return no(f"the {kind} tracker declares no options this action sets")
+    write: dict[str, str] = {}
+    for key, value in asked.items():
+        if key != "token_env" and _CREDENTIAL_KEY.search(key):
+            return no(f"{key!r} would hold a credential, and the registry never holds one — keep "
+                      f"it in the environment or the credential store and name it with token_env")
+        if key not in accepted:
+            return no(f"{key!r} is not an option the {kind} tracker reads (it reads "
+                      f"{', '.join(sorted(accepted))})")
+        try:
+            write[key] = _option_value(key, accepted[key], value)
+        except ValueError as exc:
+            return no(str(exc))
+
+    held = dict(found.tracker.options or {})
+    # THE QUEUE IS ONE COLUMN UNDER TWO NAMES (`board/factory.py::with_the_queue`): a held
+    # `pickup_status` wins over a map's `todo`, so a map that disagrees would lose in silence
+    queue = str(held.get("pickup_status") or "").strip()
+    for key, value in write.items():
+        if accepted[key] != "stage_map" or not queue:
+            continue
+        todo = str(json.loads(value).get("todo") or "").strip()
+        if todo and todo.casefold() != queue.casefold():
+            return no(f"`{key}` maps todo to {todo!r} and the project's pickup_status is "
+                      f"{queue!r}, and the queue is one column — set them together with "
+                      f"project_set_board_columns")
+
+    trial = found.model_copy(deep=True)
+    trial.tracker.options = {**held, **write}
+    try:
+        build_tracker(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split()).rstrip("."))
+
+    changed = any(held.get(k) != v for k, v in write.items())
+    if changed:
+        try:
+            ProjectRegistry().set_tracker_options(project, dict(write))
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            return no(" ".join(str(exc).split())[:300])
+    names = sorted(write)
+    return done(f"{project}: {', '.join(names)} on its {kind} tracker"
+                + (" — set; the next pass reads them, no restart needed (the registry is read per "
+                   "run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, options=names, kind=kind)
+
+
 # ── registering a project, and making it ready to move a ticket (#741) ──────────────────────────
 #
 # THREE DOORS WROTE A PROJECT, AND NONE WAS A ROW. `beeverforge project add` and `project init`
@@ -9609,8 +9803,13 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                        organization: object = "", ado_project: object = "",
                        repository: object = "", work_item_type: object = "",
                        token_env: object = "", model: object = "",
-                       language: object = "") -> Outcome:
+                       language: object = "", tracker: object = "") -> Outcome:
     """Register a project with every axis its address and its options say — one write.
+
+    `tracker` IS THE TRACKER'S KIND WHEN IT IS NOT THE FORGE'S (#1010): code on GitHub, cards in
+    Jira. The forge and its CI are what the address says, the tracker is the kind named, and
+    `token_env` is then the tracker's credential (the forge's is the deployment's own). Its
+    options are set with `project_set_tracker_options`.
 
     DECIDED BEFORE ANYTHING IS WRITTEN (engineering-lessons §12): whose host the address is, the
     kind it is on every axis, and, for a kind that needs coordinates, whether they were given or
@@ -9644,6 +9843,13 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
             ado_project=_given(ado_project), repository=_given(repository),
             work_item_type=_given(work_item_type), token_env=_given(token_env),
             board_owner=_given(board_owner), board_number=_given(board_number))
+        fields = _with_a_tracker_of_its_own(
+            fields, tracker=_given(tracker), name=name, token_env=_given(token_env),
+            coordinates={"board_owner": _given(board_owner),
+                         "board_number": _given(board_number),
+                         "work_item_type": _given(work_item_type)})
+    except _Refusal as exc:
+        return exc.outcome
     except doors.MissingCoordinates as exc:
         # NAMED BY THIS ROW'S PARAMETERS, which a front end fills; the command line names its
         # flags from them.
@@ -9699,28 +9905,74 @@ class _Refusal(Exception):
         self.outcome = outcome
 
 
+def _with_a_tracker_of_its_own(fields: dict, *, tracker: str, name: str, token_env: str,
+                               coordinates: dict[str, str]) -> dict:
+    """`fields` — the axes `doors.axes_for` wrote for the forge's kind — with the tracker of the
+    kind `tracker` names in place of the forge's own, when it names another (#1010). RAISES
+    `_Refusal`.
+
+    THE FORGE IS SPELLED, because `Project` falls a missing forge back to the tracker: a Jira
+    tracker with no forge written is a Jira forge, and `build_forge` refuses it. The CI then falls
+    back to that forge. The tracker's `repo` is left empty: on Jira it is the project key, and
+    `owner/name` there would be read as one. A credential variable named with it is the tracker's;
+    the forge keeps the deployment's own.
+
+    THE FORGE'S OWN TRACKER'S COORDINATES ARE REFUSED beside another kind, by name: a GitHub board
+    or an Azure work item type would be written to a tracker that reads neither, and ignored."""
+    from beeverforge.adapters.tracker.registry import known_trackers, tracker_row
+    from beeverforge.contracts.project import ProviderRef
+
+    kind = (tracker or "").strip().lower()
+    code = fields["tracker"]
+    forge = fields.get("forge") or ProviderRef(kind=code.kind, repo=code.repo, options={})
+    if not kind or kind == forge.kind:
+        return fields
+    if tracker_row(kind) is None:
+        raise _Refusal(refused(INVALID, f"{name}: {kind!r} is not a tracker this build implements "
+                                        f"— known: {', '.join(known_trackers())}",
+                               project=name))
+    given = [k for k, v in coordinates.items() if v]
+    if given:
+        raise _Refusal(refused(
+            INVALID, f"{name}: {', '.join(given)} belong to the {forge.kind} forge's own tracker, "
+                     f"and this project's tracker is {kind} — leave them out, and set the "
+                     f"{kind} tracker's options with project_set_tracker_options", project=name))
+    out = dict(fields)
+    out["forge"] = ProviderRef(kind=forge.kind, repo=forge.repo,
+                               options={k: v for k, v in forge.options.items()
+                                        if k != "token_env"})
+    out["tracker"] = ProviderRef(kind=kind, repo=None,
+                                 options={"token_env": token_env} if token_env else {})
+    return out
+
+
 def _axes_updated(held, *, name: str, repo_path: str, provider: str, repo: str, board_owner: str,
                   board_number: str, organization: str, ado_project: str, repository: str,
-                  work_item_type: str, token_env: str, ci: str) -> dict:
+                  work_item_type: str, token_env: str, ci: str, tracker: str) -> dict:
     """The `Project` fields `project_update` writes over `held`: `{field: value}`, or `_Refusal`.
 
     THE QUESTIONS ARE `project_add`'s, ASKED OF THE SAME FUNCTIONS (`doors.foreign_host`,
     `doors.axes_for`): whose host the address is, the kind on every axis, whether the coordinates
     were given. What is not said is what is HELD — the kind and repository of the tracker when the
     address is not moved, and every option the axis already has (the attached board, a credential
-    variable) when its kind stays — so an update changes what it names and nothing else."""
+    variable) when its kind stays — so an update changes what it names and nothing else.
+
+    A TRACKER OF ANOTHER KIND THAN THE FORGE STAYS (#1010): `provider` and the held kind are the
+    FORGE's, and a project whose cards are in Jira keeps them there when its code moves, until
+    `tracker` names another kind — the forge's own kind brings the tracker back to the forge."""
     from beeverforge import doors
     from beeverforge.contracts.project import ProviderRef
 
     moved = bool(repo_path)
     where = repo_path or held.repo_path
+    held_forge = held.forge or held.tracker
     fields: dict = {}
     if moved:
         fields["repo_path"] = where
     axes: dict = {}
     if moved or provider or repo or board_owner or board_number or organization or ado_project \
-            or repository or work_item_type or token_env:
-        chosen = provider or ("" if moved else held.tracker.kind)
+            or repository or work_item_type or token_env or tracker:
+        chosen = provider or ("" if moved else held_forge.kind)
         try:
             foreign = doors.foreign_host(where, provider=chosen)
         except ValueError as exc:
@@ -9730,12 +9982,19 @@ def _axes_updated(held, *, name: str, repo_path: str, provider: str, repo: str, 
                                    foreign=foreign))
         # THE HELD REPOSITORY STANDS IN for one not given, except where it is not the code's name:
         # on Azure DevOps the tracker's is the project inside the organisation
-        seed = "" if moved or held.tracker.kind == "azure_devops" else held.tracker.repo or ""
+        # — and the forge's repository is the code's, whatever the tracker calls its own
+        seed = ("" if moved or held_forge.kind == "azure_devops"
+                else held_forge.repo or held.tracker.repo or "")
+        wanted = tracker or (held.tracker.kind if held.tracker.kind != held_forge.kind else "")
         try:
             axes = doors.axes_for(
                 name, where, provider=chosen, repo=repo or seed, organization=organization,
                 ado_project=ado_project, repository=repository, work_item_type=work_item_type,
                 token_env=token_env, board_owner=board_owner, board_number=board_number)
+            axes = _with_a_tracker_of_its_own(
+                axes, tracker=wanted, name=name, token_env=token_env,
+                coordinates={"board_owner": board_owner, "board_number": board_number,
+                             "work_item_type": work_item_type})
         except doors.MissingCoordinates as exc:
             missing = [flag.lstrip("-").replace("-", "_") for flag in exc.missing]
             them = "it" if len(missing) == 1 else "them"
@@ -9751,7 +10010,8 @@ def _axes_updated(held, *, name: str, repo_path: str, provider: str, repo: str, 
             new = ProviderRef(kind=new.kind, repo=new.repo or have.repo,
                               options={**have.options, **new.options})
         elif axis == "ci" and new.repo is None:
-            new = ProviderRef(kind=new.kind, repo=held.tracker.repo, options={})
+            new = ProviderRef(kind=new.kind, repo=held_forge.repo or held.tracker.repo,
+                              options={})
         fields[axis] = new
     return fields
 
@@ -9761,7 +10021,7 @@ async def _project_update(*, project: str, by: Actor, repo_path: object = "",
                           board_number: object = "", organization: object = "",
                           ado_project: object = "", repository: object = "",
                           work_item_type: object = "", token_env: object = "",
-                          ci: object = "") -> Outcome:
+                          ci: object = "", tracker: object = "") -> Outcome:
     """Change where a registered project's repository, tracker or CI is — one write, and only the
     axes named.
 
@@ -9783,7 +10043,7 @@ async def _project_update(*, project: str, by: Actor, repo_path: object = "",
                  board_owner=_given(board_owner), board_number=_given(board_number),
                  organization=_given(organization), ado_project=_given(ado_project),
                  repository=_given(repository), work_item_type=_given(work_item_type),
-                 token_env=_given(token_env), ci=_given(ci))
+                 token_env=_given(token_env), ci=_given(ci), tracker=_given(tracker))
     # AN UNREGISTERED NAME IS ASKED FIRST: a typo is the commonest cause, and "say what to change"
     # to a name nobody holds would send the person to the wrong problem
     try:
@@ -11679,6 +11939,25 @@ CATALOG: dict[str, ActionSpec] = {
             },
         ),
         ActionSpec(
+            name="project_set_tracker_options",
+            summary="set a project's tracker options — the site, account, key, slice and status "
+                    "names its tracker reads — merged into what is held",
+            run=_project_set_tracker_options,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "options"),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "options": "option to value, merged into what is held: a mapping, a JSON object, "
+                           "or `key=value` items; only the options the project's tracker reads "
+                           "(on Jira: site, api_base, email, project_key, scope_jql, status_map, "
+                           "not_delivered_status, not_delivered_resolution and the rest its row "
+                           "declares), and a credential only by the name of what holds it, "
+                           "`token_env`",
+            },
+        ),
+        ActionSpec(
             name="project_add",
             summary="register a project — every axis its address and options say; a name "
                     "already registered as asked changes nothing, and one registered "
@@ -11688,7 +11967,7 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "repo_path"),
             optional=("provider", "repo", "board_owner", "board_number", "organization",
                       "ado_project", "repository", "work_item_type", "token_env", "model",
-                      "language"),
+                      "language", "tracker"),
             installation=True,
             params={
                 "project": "the name to register the project under in this deployment's "
@@ -11717,6 +11996,8 @@ CATALOG: dict[str, ActionSpec] = {
                          "empty leaves the harness's default",
                 "language": "a language tag the project speaks first in, e.g. `en` or "
                             "`pt-BR`; empty is English",
+                "tracker": "the tracker's kind when it is not the forge's, e.g. `jira` beside a "
+                           "GitHub repository; `token_env` is then the tracker's credential",
             },
         ),
         ActionSpec(
@@ -11728,7 +12009,7 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project",),
             optional=("repo_path", "provider", "repo", "board_owner", "board_number",
                       "organization", "ado_project", "repository", "work_item_type", "token_env",
-                      "ci"),
+                      "ci", "tracker"),
             installation=True,
             # A PROJECT BEFORE ITS CODE IS UPDATED TOO (#992): this is the registry's row for it
             needs_code=False,
@@ -11736,7 +12017,8 @@ CATALOG: dict[str, ActionSpec] = {
                 "project": "the registered project to change",
                 "repo_path": "where the code is now: a path on the machine the factory runs on, "
                              "or a clone URL; the axes its host says are written with it",
-                "provider": "the kind of the tracker, when the address cannot say it",
+                "provider": "the kind of the forge, when the address cannot say it — and of the "
+                            "tracker, unless `tracker` names another",
                 "repo": "the repository as its forge names it, e.g. `owner/name`",
                 "board_owner": "who owns the board the cards are on, given with `board_number`",
                 "board_number": "the board's number, given with `board_owner`",
@@ -11752,6 +12034,9 @@ CATALOG: dict[str, ActionSpec] = {
                              "credential — never the credential itself",
                 "ci": "the kind of CI that reports on its pull requests, e.g. `github_actions`, "
                       "or `none`",
+                "tracker": "the tracker's kind when it is not the forge's, e.g. `jira`; the "
+                           "forge's own kind brings the tracker back to the forge, and a tracker "
+                           "of another kind stays when this is not given",
             },
         ),
         ActionSpec(

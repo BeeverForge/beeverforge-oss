@@ -47,8 +47,8 @@ MUTATIONS = [
      "            if exc.code >= 400 and self._who_is_asking():"),
 
     ("the probe follows the API family of the call that 404'd, and asks a route Jira lacks", JIRA,
-     "f\"{self.site}/rest/api/3/myself\"",
-     "f\"{self.site}/rest/{__import__('sys')._getframe(1).f_locals['api'].strip('/')}/myself\""),
+     "f\"{self.api_base}/rest/api/3/myself\"",
+     "f\"{self.api_base}/rest/{__import__('sys')._getframe(1).f_locals['api'].strip('/')}/myself\""),
 
     ("the probe goes through `_call`, so a `myself` that answers 404 asks itself again", JIRA,
      "            with urllib.request.urlopen(req, timeout=45):  # noqa: S310 — fixed https site\n"
@@ -57,8 +57,8 @@ MUTATIONS = [
      "            return False"),
 
     ("the probe asks without the credential, as nobody, and always hears 401", JIRA,
-     "/rest/api/3/myself\", headers=self._headers(),",
-     "/rest/api/3/myself\", headers={},"),
+     "/rest/api/3/myself\",\n                                     headers=self._headers(),",
+     "/rest/api/3/myself\",\n                                     headers={},"),
 
     # re-pinned 2026-10-19 (#822): the call hands the credential store's refusal over too
     ("the token is written into the refusal a person and a log read", JIRA,

@@ -26,6 +26,7 @@ import yaml
 from typer.testing import CliRunner
 
 from beeverforge import actions
+from beeverforge.adapters.tracker.jira import JiraRefused
 
 ADMIN = actions.Actor(id="rob", via="panel", admin=True)
 URL = "https://github.com/acme/web.git"
@@ -227,10 +228,11 @@ REFUSED = {
     "a status_map that is not an object": ({"status_map": '["To Do"]'}, "status_map"),
     "a status_map naming no status": ({"status_map": {"todo": ""}}, "todo"),
     "a stage the core does not define": ({"status_map": {"doing": "In Progress"}}, "doing"),
-    "a key that would hold a credential": ({"api_token": "abc"}, "token_env"),
+    "a key that would hold a credential": ({"api_token": "abc"}, "would hold a credential"),
     "a value with a credential's shape": ({"email": "ATATT3xFfGF0" + "a" * 40}, "email"),
     "a token_env that is no variable name": ({"token_env": "not a name"}, "token_env"),
     "nothing to set": ({}, "options"),
+    "an empty value": ({"site": "  "}, "site"),
 }
 
 
@@ -273,7 +275,7 @@ def test_a_tracker_that_declares_no_options_is_refused_by_name(registry):
 
     out = _set({"site": SITE})
 
-    assert out.code == actions.INVALID and "github" in out.message, out
+    assert out.code == actions.INVALID and "github tracker declares no options" in out.message, out
     assert registry.read_bytes() == before
 
 
@@ -359,7 +361,7 @@ def test_with_an_api_base_every_rest_call_goes_to_it_and_myself_too(monkeypatch)
     tracker = _tracker(api_base=GATEWAY + "/")
 
     assert tracker._call("GET", f"project/{KEY}/statuses")
-    with pytest.raises(Exception):
+    with pytest.raises(JiraRefused):
         tracker._call("GET", "issue/ACME-404")
 
     assert seen and all(u.startswith(f"{GATEWAY}/rest/") for u in seen), seen
@@ -376,7 +378,7 @@ def test_without_an_api_base_every_call_goes_to_the_site_as_before(monkeypatch):
     tracker = _tracker()
 
     assert tracker._call("GET", f"project/{KEY}/statuses")
-    with pytest.raises(Exception):
+    with pytest.raises(JiraRefused):
         tracker._call("GET", "issue/ACME-404")
 
     assert seen and all(u.startswith(f"{SITE}/rest/") for u in seen), seen
@@ -406,11 +408,12 @@ def test_the_doctor_reads_the_jira_board_with_the_named_token_and_lists_its_colu
     options = {**JIRA, **({"api_base": GATEWAY} if base == GATEWAY else {})}
     assert _set(options).ok
 
-    finding = doctor._board(doctor.probes_for(_held()))
+    probes = doctor.probes_for(_held())
+    finding = doctor._board(probes)
 
     assert (finding.check, finding.ok) == ("board_columns", True), finding
-    for column in ("'To Do'", "'In Progress'", "'Done'"):
-        assert column in finding.message, finding.message
+    assert "'To Do'" in finding.message, finding.message
+    assert probes.board_columns() == ["To Do", "In Progress", "Done"]
     assert seen and all(u.startswith(base) for u in seen)
 
 
@@ -447,10 +450,10 @@ def test_moving_to_a_jira_board_and_back_keeps_the_other_options(registry):
 # ── entries written before this change ─────────────────────────────────────────────────────────
 
 OLD = {
-    "single": {"repo_path": URL, "model": "a-model",
+    "single": {"name": "single", "repo_path": URL, "model": "a-model",
                "tracker": {"kind": "github", "repo": "acme/web",
                            "options": {"board_owner": "acme", "board_number": "7"}}},
-    "by_hand": {"repo_path": "https://github.com/acme/api.git",
+    "by_hand": {"name": "by_hand", "repo_path": "https://github.com/acme/api.git",
                 "tracker": {"kind": "jira", "repo": KEY,
                             "options": {"site": SITE, "email": EMAIL,
                                         "status_map": '{"todo": "To Do"}'}},
@@ -479,6 +482,21 @@ def test_entries_written_before_this_change_load_unchanged(registry):
     assert _held("single").model_dump() == single.model_dump()
     assert _held("by_hand").tracker.options == {**OLD["by_hand"]["tracker"]["options"],
                                                 "scope_jql": 'labels = "api"'}
+
+
+def test_an_update_of_an_entry_whose_tracker_names_a_project_key_keeps_the_forges_repository(
+        registry):
+    """The forge's repository is the code's: a Jira tracker's `repo` is its project key, and an
+    update that seeded the forge from it would point the code at `ACME`."""
+    registry.write_text(yaml.safe_dump({"projects": {"by_hand": OLD["by_hand"]}}))
+
+    out = _act("project_update", project="by_hand", token_env="ACME_JIRA_TOKEN")
+
+    assert out.ok, out
+    held = _held("by_hand")
+    assert (held.forge.kind, held.forge.repo) == ("github", "acme/api")
+    assert (held.tracker.kind, held.tracker.repo) == ("jira", KEY)
+    assert held.tracker.options["token_env"] == "ACME_JIRA_TOKEN"
 
 
 # ── the command line maps onto the rows ─────────────────────────────────────────────────────────
