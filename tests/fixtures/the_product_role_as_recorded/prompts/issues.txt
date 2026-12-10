@@ -215,7 +215,9 @@ The source repositories' ADRs and declared gates were not read for this breakdow
 Return ONLY a JSON object (no prose, no code fences):
 {"issues": [{"title": str, "objective": str, "acceptance_criteria": [str],
              "out_of_scope": [str], "target_repo": str, "cites": int,
-             "already_on_board": str|null, "builds_on": [int]}]}
+             "already_on_board": str|null, "builds_on": [int],
+             "deliverable": "code"|"document"|"decision", "proves_with": [str],
+             "depends_on": [str]}]}
 Each issue must be ONE cohesive, independent, testable outcome. If describing it honestly needs the
 word "and", split it. Every issue cites the requirement number it executes.
 
@@ -229,5 +231,23 @@ will be reused instead of created — keep the entry, it is how the requirement 
 work. Use it whenever an open card covers the same outcome, EVEN IF it is worded differently or in
 another language; matching by title is not the test, matching by outcome is. Leave it null when the
 work is genuinely new.
+
+`deliverable` says what the card hands over. `code` is a change to the code repository (an ADR or a
+runbook that lives there is code). `document` is a business document and `decision` something a
+person decides — both belong with the requirements, not with the builder, who only changes the code
+repository: do not write a card for them, write `document` or `decision` so they are told apart.
+
+`proves_with` has ONE entry per acceptance criterion, in order, naming the check of the project
+that will EXECUTE it: `gate:<name>` for a gate the repositories above declare, or `new test: <path>`
+when the card adds its own test. A criterion no gate can execute (a layout in a project with no
+browser test, a comparison by eye) is first rewritten into one that can be, or the card gets its
+test; only when neither is possible, write `manual-verify` — a person must then accept it before
+the card starts. Never leave a criterion with no check named.
+
+`depends_on` lists the cards of the BOARD (`#12`) whose delivered work a criterion needs. A
+criterion that names another card without declaring it lets this one start first and fail at the
+end: move the criterion to the card that delivers it, or declare the card. A card that cites a
+table, a section or an attachment of a document the builder cannot open must quote the part it
+needs on the card itself.
 
 Each `title` is at most 80 characters, counting everything in it, a `REQ-NNNN: ` prefix included: write a shorter one, never a cut one. A longer title is sent back to be written again, and a front with no title within the bound is not opened.

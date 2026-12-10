@@ -197,7 +197,7 @@ class PreflightVerdict(BaseModel):
     (cache, agent, parsing) yields verdict='fit' with `degraded` set — the job then runs
     exactly as it would have without preflight; the gate can only ever help, never block."""
 
-    verdict: str = "fit"  # fit | split | unclear
+    verdict: str = "fit"  # fit | split | unclear | not_ready (reasons: the one plain sentence)
     estimated_files: int | None = None
     reasons: str = ""
     children: list[dict] = []  # [{title, objective, criteria:[...]}] — only for split

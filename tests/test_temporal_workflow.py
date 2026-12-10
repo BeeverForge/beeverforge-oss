@@ -701,6 +701,42 @@ async def test_preflight_unclear_parks_for_refinement(env: WorkflowEnvironment):
     assert calls["n"] == 2  # preflight re-judged after the human clarified
 
 
+async def test_a_card_that_is_not_ready_is_skipped_with_its_reason_and_the_next_card_starts(
+        env: WorkflowEnvironment):
+    # S1: `not_ready` frees the floor like the gather's `asked` does: SKIPPED, the reason in the
+    # note, and no job ever runs for it. The next card then starts and merges.
+    ran: list[str] = []
+
+    @activity.defn(name="preflight_check")
+    async def second_is_not_ready(inp: PreflightInput) -> PreflightVerdict:
+        if inp.issue == "10":
+            return PreflightVerdict(
+                verdict="not_ready",
+                reasons="It names card #29 in a criterion without waiting on it.")
+        return PreflightVerdict(verdict="fit")
+
+    @activity.defn(name="run_job")
+    async def record_run(inp: RunJobInput) -> RunResult:
+        ran.append(inp.issue)
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1")
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[second_is_not_ready, record_run, SEAL_CHECK, mock_status_merged,
+                    mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
+                    mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        first = await _start(env.client, JobParams(project="p", issue="10", promote=False))
+        skipped = await first.result()
+        second = await _start(env.client, JobParams(project="p", issue="11", promote=False))
+        merged = await second.result()
+    assert skipped.state == JobState.SKIPPED
+    assert "#29" in skipped.note and skipped.note.startswith("not ready to start")
+    assert ran == ["11"], "the card that was not ready never reached the builder"
+    assert merged.state == JobState.MERGED
+
+
 async def test_resumable_hold_resume_continues_with_the_handle(env: WorkflowEnvironment):
     # ADR-0013 D1: hold with a handle → operator Resume threads the handle into the re-run
     # (continue), instead of clearing it (the old always-fresh semantics).
