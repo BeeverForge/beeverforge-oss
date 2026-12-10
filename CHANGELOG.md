@@ -7,6 +7,52 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.7 (2026-12-10)
+
+### New behaviour
+
+- **A claimed card is released when its job ends.** On a project with `shared_board` on, a job releases its own claim when it ends done, failed, stopped, skipped, discarded, split, or with its pull request merged or closed, and a closed card has its claim released too; a job parked on a person (on hold, needs refinement, blocked) keeps the card, so no other deployment takes a card somebody is answering. A release names the holder it expects, deployment and run, and the forge deletes the claim only while it is the one read (GitHub's GraphQL `updateRefs` with `beforeOid`, Azure DevOps' `oldObjectId`), so a claim another deployment, or a live job of the same one, holds is never touched (#750).
+
+  A card a person moves back to the pickup column is started again by the deployment that holds it, whose new job releases the old claim and claims the card in its own name. At boot the worker releases every claim it holds for a job that is gone, its run not running and its card's journal not ending on a park, one log line each, and `doctor` lists such claims as a failed `claims` line before anybody asks. A parked card keeps its claim across a restart, also once the engine has forgotten its job.
+
+  A new action, `claim_release` (`project`, `card`), releases a card's claim whatever deployment holds it. It needs the operator role, runs from the panel's API and from `beeverforge act claim_release`, and its audit line names the holder the claim had.
+- **A project's product-role memory moves to another deployment.** `beeverforge project export-memory <name> [--to <path>]` writes everything the product role remembers about a project into one archive, and `beeverforge project import-memory <name> <archive>` restores it on the deployment the project moved to, registered there under the same name and with the same context repository. The archive follows the layers `project forget` covers: it carries the conversations (with the files sent in them and the names people gave them), the loop ledger, the records (card verdicts, the card's record, preview records, panel messages, acceptances) and the intake, and its manifest says why the engine's runs, the closed cards, the context repository and the processes' copies are not carried. The manifest also lists every layer with its counts, the core version that wrote it, and a digest of each member and of itself. No credential leaves in it: every text goes through the redactor first, the text files people sent included (a file carried redacted is renamed by its new digest, and the conversation that names it follows). Every other file is read whole before it may leave: its bytes and their UTF-16 reading, every part of a Word, Excel or PowerPoint file, every stream of a PDF and every compressed comment of a picture inflated, every base64 run and e-mail part decoded, and the text the deployment's own reading rows extract. One that holds what the redactor recognises anywhere in those, and one that cannot be read whole (damaged, encrypted, password-protected or in an old binary office format, in an encoding not read here, or unpacking past 512 MB), refuses the export, naming the file and how to discard it. The pixels of a picture or a scanned page are not read: a photograph of a token is not text (#752).
+
+  An import is refused with `memory_present`, writing nothing, while any layer already holds memory for the project; `--replace` (`replace: true`) takes a backup, forgets what is there through `forget`'s own doors, and then writes the archive's; a worker or panel not yet restarted cannot write the replaced cases back. An archive whose manifest or a member does not match its digest, one of another project, one holding a row of another project or of a kind its layer does not carry, one of any shape an export does not write, and one written by a newer core are refused before any store is touched (`archive_mismatch`, `archive_newer`). Both are refused while a job or a conversation turn runs on the project, as `project forget` is, and the worker and the panel restart after an import.
+
+  The two actions are `project_memory_export` (`project`) and `project_memory_import` (`project`, `archive`, [`replace`]). Both need the operator role and are audited with each layer's counts. The panel streams the archive from `GET /api/projects/<name>/memory` (`application/gzip`) and leaves no copy behind, even when the caller goes away mid-stream; `POST /api/projects/<name>/memory` with the archive as its body imports it. The engine's workflow history does not move, and two deployments' memories are never merged.
+
+### Fixes
+
+- **A `claude_code` project on Microsoft Foundry is reported as `foundry`, not `anthropic`.** Claude Code reaches Foundry natively through `CLAUDE_CODE_USE_FOUNDRY=1` and `ANTHROPIC_FOUNDRY_RESOURCE` (or `ANTHROPIC_FOUNDRY_BASE_URL`), and neither the worker's route nor the panel knew it, so the panel showed the Anthropic subscription and the reachability proof tested `api.anthropic.com`. Now the route is `foundry` even when a `CLAUDE_CODE_OAUTH_TOKEN` is also set, its endpoint is `https://<resource>.services.ai.azure.com` (or the base URL), the proof tests that host, and the panel's auth line says `foundry` for a `box.env` that names the switch (#245).
+  - A box that lacks the resource (or base URL) is refused by name. `ANTHROPIC_FOUNDRY_API_KEY` is not required: without it the remedy says the box must hold Entra ID credentials.
+
+### Upgrade notes
+
+- **A project that reaches its model through Microsoft Foundry names `CLAUDE_CODE_USE_FOUNDRY` in its `box.env`.** The container box already passed the switch only when `box.env` named it; the worktree box now does the same, as it does for the Bedrock and Vertex switches, so a project that relied on the worker's environment alone adds the name `CLAUDE_CODE_USE_FOUNDRY` to its `box.env`. Where every job runs in the worktree box (`BEEVERFORGE_SANDBOX=worktree`), a `CLAUDE_CODE_USE_FOUNDRY` exported in the shell that starts BeeverForge no longer reaches any job, the executor included, unless the project's `box.env` names it. `beeverforge box prove` says so: its `harness auth` line is a warning that names the switch when this machine sets it and the project's box does not hold it (#245).
+- **A project's worktree box no longer receives another provider's gateway URL, region or model ids from the worker's environment.** Besides the Bedrock, Vertex and Foundry switches, the box now withholds `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, the `ANTHROPIC_FOUNDRY_*` variables, the regions (`AWS_REGION`, `AWS_DEFAULT_REGION`, `CLOUD_ML_REGION`, `VERTEX_REGION`, `ANTHROPIC_VERTEX_PROJECT_ID`, `ANTHROPIC_SMALL_FAST_MODEL_AWS_REGION`), the model ids (`ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL`) and the credentials `AWS_BEARER_TOKEN_BEDROCK` and `GOOGLE_APPLICATION_CREDENTIALS`, unless the project's `box.env` names them. A deployment that relied on one of them reaching every project names it in that project's `box.env`; `beeverforge box prove` names the variable its route needs and the box does not hold (#885).
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.6
+
+- #750 A claimed card is released when its job ends, and a deployment releases claims it holds with no job (pull request #1003)
+- #245 A claude_code project on Azure Foundry is reported as 'anthropic': neither resolve_route nor declared_route knows CLAUDE_CODE_USE_FOUNDRY (pull request #991)
+- #752 A project's product-role memory can be exported from one deployment and imported into another (pull request #1007)
+- #885 A project's worktree box still receives another provider's gateway URL, region and model ids (pull request #990)
+
+### Merged since v0.3.6
+
+- #1003 #750: A claimed card is released when its job ends, and a deployment releases claims it holds with no job, issue #750
+- #991 #245: A claude_code project on Azure Foundry is reported as 'anthropic': neither resolve_route nor declared_route knows CLAUDE_CODE_USE_FOUNDRY, issue #245
+- #1007 #752: A project's product-role memory can be exported from one deployment and imported into another, issue #752
+- #990 #885: A project's worktree box still receives another provider's gateway URL, region and model ids, issue #885
+
 ## 0.3.6 (2026-12-09)
 
 ### New behaviour
