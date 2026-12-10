@@ -614,3 +614,7 @@ def test_the_scheduled_activity_publishes_the_board_through_a_sink_that_takes_it
     rows = SqliteMetricsSink(tmp_path / "metrics.db").publications("acme", "board")
     assert [r["key"] for r in rows] == ["", "board"], said
     assert "board:" in said[0]
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")

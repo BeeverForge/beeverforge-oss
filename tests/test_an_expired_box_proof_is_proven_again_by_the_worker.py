@@ -296,3 +296,7 @@ def test_the_floor_counts_a_running_box_proof_as_a_job(monkeypatch):
 
     assert asyncio.run(acts._free_slots(_Client())) == 1
     assert "BoxProveWorkflow" in asked[0] and "JobWorkflow" in asked[0]
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")
