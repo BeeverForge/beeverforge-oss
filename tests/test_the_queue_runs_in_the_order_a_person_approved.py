@@ -104,6 +104,7 @@ def _local(monkeypatch, tmp_path, *, lang: str = "pt-BR"):
     registry = ProjectRegistry()
     registry.add(Project(name=ROOM, repo_path=str(tmp_path), language=lang,
                          tracker=ProviderRef(kind="local", repo=ROOM, options={}),
+                         lane=5,  # wide: these rows are about the order, not about the lane
                          product=ProductConfig(docs_repo="acme/acme-docs", admins=[ANA],
                                                agent_name=AGENT)))
     project = registry.get(ROOM)
@@ -145,6 +146,7 @@ def test_the_poller_picks_up_the_first_card_approved(local, tmp_path, monkeypatc
     _yes(project, _pen(project, tmp_path), ["3", "1"])
     # A WORKTREE BOX HAS NOTHING TO PROVE (ADR-0037 D5), so no proof gates this pickup
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+    monkeypatch.setenv("BEEVERFORGE_MAX_CONCURRENT_JOBS", "5")  # the floor counts, and has room
 
     issues = asyncio.run(acts.scan_todo(ScanInput(project=ROOM, board_owner="", board_number="",
                                                   pickup_status=QUEUE)))
@@ -191,6 +193,7 @@ def test_the_panel_draws_the_queue_in_the_order_the_poller_picks_it_up(local, tm
     project, _board = local
     _yes(project, _pen(project, tmp_path), ["3", "1"])
     monkeypatch.setenv("BEEVERFORGE_SANDBOX", "worktree")
+    monkeypatch.setenv("BEEVERFORGE_MAX_CONCURRENT_JOBS", "5")  # the floor counts, and has room
 
     drawn = [c["ref"] for c in board_view(ROOM)["cards"] if c["column"] == QUEUE]
     picked = asyncio.run(acts.scan_todo(ScanInput(project=ROOM, board_owner="", board_number="",
@@ -260,7 +263,7 @@ def jira(monkeypatch, tmp_path):
                "status_map": json.dumps({"todo": QUEUE, "in_progress": "Em andamento",
                                          "done": "Concluído"})}
     project = Project(name=ROOM, repo_path=str(tmp_path), language="pt-BR",
-                      tracker=ProviderRef(kind="jira", repo="DAR", options=options),
+                      tracker=ProviderRef(kind="jira", repo="DAR", options=options), lane=5,
                       product=ProductConfig(docs_repo="acme/acme-docs", admins=[ANA],
                                             agent_name=AGENT))
     tracker, board = build_tracker(project, token="t"), build_board(project, token="t")
@@ -449,3 +452,7 @@ def test_a_board_file_from_before_the_position_gains_it_and_keeps_its_cards(tmp_
     assert board.items_in_status(QUEUE) == ["9", "10", "11"]
     assert board.place_after(issue="11", issue_url="", after=None, column=QUEUE) is True
     assert board.items_in_status(QUEUE) == ["11", "9", "10"]
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")

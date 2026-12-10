@@ -68,3 +68,27 @@ the second keeps it from stalling on the common case.
 - `available_slots` needs no change if the workflow stays RUNNING until merge (the running
   count already gates pickup). Verify the deploy-watch child still spawns on the eventual merge.
 - Pairs with ADR-0006 so a rejected review self-heals instead of parking for a human.
+
+## Amended 2026-12-09 (#1031; #473, #479, #480)
+
+**The lane is where "one at a time" is decided per project, and it is the project's own.** The
+floor above counts jobs across every project; #473 added a lane so one project cannot take every
+slot and so cards that build on each other do not start together. This amendment changes three
+things:
+
+- **The lane is set in the project's own registry entry** (`lane`), else `BEEVERFORGE_JOBS_PER_PROJECT`
+  for a deployment that wants one value, else **ONE**. The default used to be no lane, the floor
+  alone: a project's cards ran together whenever the floor had room. That was the wrong default for
+  the reason this ADR gives, and it is **deliberately changed**. A value of `0` or below is refused
+  when the project loads and is never "unlimited"; unlimited is a large number, bounded by the floor.
+- **No path starts a card beyond its lane.** The poller, the manual scan and a start by name keep
+  to it (the start by name used to read neither the floor nor the lane). A start by name past the
+  lane waits and says which card it waits behind; an admin may force it with `force=yes`, which is
+  recorded (`BEEVERFORGE_LANE_FORCED`). A forced start does not lift the floor. A parked job holds
+  its slot and its lane, as ADR-0010 decides, and the board says so.
+- **With a lane above one, only cards that do not depend on each other run together**: `depends_on`
+  (lot 3, S2) holds a card while the card it waits on is open, so the lane never starts a
+  prerequisite and its dependent side by side.
+
+What does not change: the floor frees at merge, and a park holds the floor.
+
