@@ -228,7 +228,8 @@ def test_the_time_sits_last_before_the_question_and_the_task_says_how_to_read_it
 
     class _Role(ProductRole):
         def _prompt(self, instruction, body, **kw):
-            captured.update(instruction=instruction, body=body)
+            captured.update(instruction=instruction, body=body,
+                            conversation=kw.get("conversation", ""))
             return body
 
         def _ask(self, *a, **kw):
@@ -241,7 +242,10 @@ def test_the_time_sits_last_before_the_question_and_the_task_says_how_to_read_it
         conversation="## Conversa até aqui\n[2026-09-20 16:03] pessoa: oi", now=when)
 
     body = captured["body"]
-    assert body.index("Conversa até aqui") < body.index("## When") < body.index("## Question"), \
+    # THE CONVERSATION IS HANDED TO `_prompt` ON ITS OWN SINCE LOT 6 and is placed before every
+    # volatile block there; the time stays last before the question
+    assert "Conversa até aqui" in captured["conversation"]
+    assert body.index("## When") < body.index("## Question"), \
         f"the time is out of place:\n{body}"
     assert "TIME IS READ, NEVER ASSUMED" in captured["instruction"]
     assert "not yesterday" in captured["instruction"]

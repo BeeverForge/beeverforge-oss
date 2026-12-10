@@ -2745,7 +2745,8 @@ class ProductModule:
 
     def answer(self, question: str, *, context: str = "", conversation: str = "",
                pending: str = "", intake: str = "", speaker=None,
-               private: bool = False, now: str = "", attachments=()) -> ProductAnswer:
+               private: bool = False, now: str = "", attachments=(),
+               elsewhere: str = "") -> ProductAnswer:
         """Anyone in the channel may ask. Returns an unavailable-with-reason answer rather than
         raising, because this is called straight from a chat listener.
 
@@ -2763,7 +2764,12 @@ class ProductModule:
         the conversation's previous message was — "" from a caller that does not say.
 
         `attachments` are the files the message carries (#336): read into the facts pack before
-        the role is asked (`_the_attachments`), and listed for it beside the question."""
+        the role is asked (`_the_attachments`), and listed for it beside the question.
+
+        `elsewhere` is what was said about the same thing in OTHER conversations of the product
+        (`engine._with_elsewhere`), kept apart from `conversation` since lot 6: the conversation
+        grows only at its end between two turns and is placed where a prompt cache keeps it, and
+        this changes with the question."""
         ctx = self.context()
         if not ctx.available:
             return ProductAnswer(ok=False, error=ctx.reason)
@@ -2803,6 +2809,7 @@ class ProductModule:
         answer = self._role(pending=pending, **({"intake": intake} if intake else {})).answer(
             sandbox=sandbox, workspace=ws, question=question,
             context=context, conversation=conversation,
+            **({"elsewhere": elsewhere} if elsewhere else {}),
             **({"speaker": speaker} if speaker is not None else {}),
             **({"now": now} if now else {}),
             **({"attached": self._attached_listed}

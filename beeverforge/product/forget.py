@@ -211,6 +211,9 @@ def conversations(where, members=()) -> dict[str, int]:
     except (ValueError, NotImplementedError) as exc:
         raise Unforgettable(str(exc)) from exc
     counts = {"conversation rows": rows}
+    from beeverforge.memory import thread
+
+    counts["conversation summaries"] = thread.forget_product(where.key)
     if where.marked:
         from beeverforge.product.attachments import forget_product
         from beeverforge.product.index.retrieval import forget_conversations

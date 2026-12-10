@@ -495,6 +495,46 @@ def test_deleting_a_conversation_leaves_its_words_in_no_file(home, monkeypatch):
         == ["a harmless line"]
 
 
+def test_deleting_a_conversation_leaves_no_thread_summary_and_the_summary_never_expires(home):
+    """THE ROLLING SUMMARY IS WHAT THE CONVERSATION SAID: model output, kept with no expiry like
+    every other non-derived memory, and deleted with the conversation - not a row left behind."""
+    from beeverforge.memory import thread
+    from beeverforge.product import sessions
+    from beeverforge.product.key import product_key
+
+    project = _project()
+    cut = thread.Cut(summary="the gist", notes="- fact: one", through="2026-12-01T00:00:00+00:00",
+                     turns=9, at="2026-12-01T00:00:01+00:00")
+    for conversation in ("person:ana", "person:bruno"):
+        transcript.record(project, thread=conversation, role="person", text="olá", actor="x")
+        assert thread.write(project, conversation, cut)
+
+    def rows():
+        return _sink(home).records_of_kind(product_key(project), thread.KIND, limit=10)
+
+    assert [r["expires_at"] for r in rows()] == [None, None], "a summary was given an expiry"
+
+    sessions.delete(project, conversation="person:ana")
+
+    assert thread.read(project, "person:ana") is None
+    assert [r["ticket"] for r in rows()] == ["person:bruno"], "a thread_summary row was left"
+    assert thread.read(project, "person:bruno") is not None
+
+
+def test_forgetting_a_project_takes_every_rolling_summary_of_it(home):
+    from beeverforge.memory import thread
+
+    project = _project()
+    cut = thread.Cut(summary="the gist", notes="", through="2026-12-01T00:00:00+00:00", turns=3,
+                     at="2026-12-01T00:00:01+00:00")
+    for conversation in ("person:ana", "person:bruno"):
+        assert thread.write(project, conversation, cut)
+
+    assert thread.forget_product(project) == 2
+    assert thread.read(project, "person:ana") is None
+    assert thread.read(project, "person:bruno") is None
+
+
 def test_forgetting_a_conversation_drops_every_kind_the_index_can_hold(home):
     from beeverforge.product.index.items import KINDS, Item, conversation_digest
     from beeverforge.product.index.store import Index

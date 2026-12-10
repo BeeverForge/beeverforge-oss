@@ -42,6 +42,10 @@ class AgentRunResult(BaseModel):
     harness: str | None = None        # the adapter identity, e.g. "claude_code"
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # What the prompt cache served and wrote, where the harness says (lot 6): `input_tokens` is only
+    # the input that was neither. None when the harness does not report it.
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
     # Which credential of the pool produced this result — AGNOSTIC telemetry any adapter with
     # a credential pool can fill ({index, total, id, rotated}). The core just surfaces it (panel
     # token visibility + proof that failover happens); it never reads the actual token. None for
