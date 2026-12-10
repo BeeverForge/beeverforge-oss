@@ -95,6 +95,13 @@ _CLOSED = frozenset({"closed", "done", "merged", "completed", "resolved", "deliv
 _OWN_REQUIREMENT = re.compile(r"Executes \*\*REQ-0*(\d+)\*\*")
 
 
+def requirement_of(card) -> int | None:
+    """The number of the requirement the card executes (`Executes **REQ-0012**`), or None for a
+    card that executes none — the key its questions are counted under (S4)."""
+    found = _OWN_REQUIREMENT.search(getattr(card, "raw", "") or "")
+    return int(found.group(1)) if found else None
+
+
 def ref_key(ref: object) -> str:
     """One spelling of a card reference: `#12`, `12`, `REQ-0012`, `PROJ-31`."""
     text = str(ref or "").strip()
