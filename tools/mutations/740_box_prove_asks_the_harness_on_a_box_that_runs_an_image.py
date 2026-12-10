@@ -146,9 +146,9 @@ MUTATIONS = [
 
     ("Claude Code answers the question with the model the tickets run", CLAUDE,
      "        return self._invoke(sandbox, workspace, prompt, phase,\n"
-     "                            tools=_READONLY_TOOLS, model=self.planner_model, context=ctx)",
+     "                            tools=_READONLY_TOOLS, model=self.planner_model, context=ctx,",
      "        return self._invoke(sandbox, workspace, prompt, phase,\n"
-     "                            tools=_READONLY_TOOLS, model=self.executor_model, context=ctx)",
+     "                            tools=_READONLY_TOOLS, model=self.executor_model, context=ctx,",
      _TIER),
 
     ("Codex answers the question with the model the tickets run", CODEX,

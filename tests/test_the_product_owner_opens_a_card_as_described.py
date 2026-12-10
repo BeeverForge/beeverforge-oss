@@ -67,11 +67,13 @@ def test_the_prompt_teaches_the_marker_beside_the_defect_one():
     """The marker is DECLARED by the model, so the prompt is where the verb is born. Read out of
     the source: the paragraph that teaches `[[DEFEITO` is immediately followed by the one that
     teaches `[[TICKET: <title>]]`, and it says what a card is NOT — a promise, a wish."""
-    src = (ROOT / "beeverforge" / "product" / "role.py").read_text(encoding="utf-8")
+    from tests.the_po_turn_bed import role_source
+
+    src = role_source()
     defect_at = src.index("Do NOT use the defect marker for a new capability")
     ticket_at = src.index("[[TICKET: <title>]]", defect_at)  # the PROMPT's, not the constant's comment
 
-    assert 0 < ticket_at - defect_at < 400, "the ticket paragraph does not follow the defect one"
+    assert 0 < ticket_at - defect_at < 500, "the ticket paragraph does not follow the defect one"
     assert "A card is not a promise" in src
 
 

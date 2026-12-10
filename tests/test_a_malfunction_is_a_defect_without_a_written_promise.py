@@ -17,10 +17,10 @@ ROLE = Path(__file__).resolve().parents[1] / "beeverforge" / "product" / "role.p
 
 
 def _paragraph() -> str:
-    src = ROLE.read_text(encoding="utf-8")
-    start = src.index("REPORTED THAT SOMETHING IS NOT WORKING")
-    # the prompt as the model reads it: the source's adjacent string literals joined
-    return re.sub(r'"\s*\n\s*"', "", src[start:src.index("IF THEY ASKED YOU TO OPEN A CARD", start)])
+    # the act's file as the model opens it, not the source that writes it
+    from beeverforge.product import acts
+
+    return acts.procedure("defect")
 
 
 def test_the_defect_is_defined_by_the_malfunction_not_by_a_written_requirement():

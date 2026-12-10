@@ -65,7 +65,9 @@ def test_the_prompt_teaches_the_third_reading_after_the_gestures_and_asks_for_ev
     """After the four gestures (defect, card, order, queue) and before the decisions: the third
     reading, then the evidence every reading owes. The card paragraph keeps following the defect
     one immediately — #44's guard pins that, and it is why the reading does not sit between."""
-    src = (ROOT / "beeverforge" / "product" / "role.py").read_text(encoding="utf-8")
+    from tests.the_po_turn_bed import role_source
+
+    src = role_source()
     queue_at = src.index("NOT this gesture — those are the other markers or no marker at all")
     teach_at = src.index("[[USO: <concept file>; REQ-<n>]]", queue_at)
     evidence_at = src.index("[[EVIDENCIA: <the concept files you relied on>", teach_at)

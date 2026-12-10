@@ -269,7 +269,8 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a typed no is sent to the judge — a model call to read a word the list already read", ENGINE,
-     "    if waiting and not is_yes(text, project=project) and not is_no(text, project=project):",
+     "    if (waiting and not is_yes(text, project=project) and not is_no(text, project=project)\n"
+     "            and reads_as_a_reply(text)):",
      "    if waiting and not is_yes(text, project=project):"),
 
     # RETIRED 2026-09-24 (#272): "…and the reverse: a typed no is recorded durably as a rejection
@@ -340,7 +341,9 @@ MUTATIONS = [
     # RE-PINNED 2026-10-12 (#667)
     ("a late no on an expired proposal hears nothing about it", ENGINE,
      "    if (not waiting and (is_yes(text, project=project) or is_no(text, project=project))\n",
-     "    if (not waiting and is_yes(text, project=project)\n"),
+     "    if (not waiting and is_yes(text, project=project)\n",
+     # held since lot 6, slice 2: the row survived on the plan's own tests before it
+     "tests/test_the_po_turn_is_lean_and_cached.py::test_a_late_yes_or_no_after_the_proposal_lapsed_hears_so"),
 
     ("the expiry notice is owed to every later yes, not to one", STAGING,
      "            if key and _EXPIRED_TOMBSTONES.pop(key, None) is not None:",

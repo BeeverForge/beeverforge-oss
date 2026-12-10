@@ -124,7 +124,8 @@ LOCAL = "local"
 #: rather than surfacing here as "1 of 8 role prompts is empty" against a remedy about OUR files.
 #: `known_roles()` is the list of roles; this is the list of files.
 ROLE_PROMPTS: tuple[str, ...] = (
-    "coordinator", "executor", "planner", "product", "recovery", "sizer", "techlead",
+    "coordinator", "executor", "planner", "product", "product_dialogue", "recovery", "sizer",
+    "techlead",
 )
 
 #: Registry keys whose value is EXPECTED to differ between a laptop and the deployment, so a

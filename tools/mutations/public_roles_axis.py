@@ -179,8 +179,8 @@ MUTATIONS = [
 
     ("the readiness tuple forgets a prompt a caller passes",
      "beeverforge/onboarding/readiness.py",
-     '    "coordinator", "executor", "planner", "product", "recovery", "sizer", "techlead",',
-     '    "coordinator", "executor", "planner", "product", "recovery", "techlead",',
+     '    "coordinator", "executor", "planner", "product", "product_dialogue", "recovery", "sizer",\n',
+     '    "coordinator", "executor", "planner", "product", "product_dialogue", "recovery",\n',
      "tests/test_three_commands_one_verdict.py"),
 
     # ── the value refuses what would fail later and silently ────────────────────────────────────

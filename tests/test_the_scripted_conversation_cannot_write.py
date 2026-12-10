@@ -237,3 +237,34 @@ def test_the_hit_ratio_is_read_from_the_third_message_on(probe):
     rows = [(1000, 0, 1000), (1000, 0, 1000)] + [(10, 900, 90)] * 18
 
     assert probe.hit_ratio(rows) >= 0.6
+
+
+def test_the_door_is_spoken_to_as_the_persons_own_conversation_and_never_as_a_thread(
+        probe, monkeypatch):
+    """The door refuses a person's private conversation passed as `thread` ("that conversation is
+    one person's alone"): the conversation is the ACTOR's, and the message goes with `wait=True`."""
+    from types import SimpleNamespace
+
+    from beeverforge import actions
+    from beeverforge.registry import ProjectRegistry
+
+    seen: dict = {}
+
+    async def perform(name, **kwargs):
+        seen.update(name=name, **kwargs)
+        return SimpleNamespace(ok=True, message="a reply", data={})
+
+    monkeypatch.setattr(actions, "perform", perform)
+    monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: SimpleNamespace(name=name),
+                        raising=False)
+    monkeypatch.setattr(ProjectRegistry, "__init__", lambda self, *a, **k: None)
+    from beeverforge.memory import transcript
+
+    monkeypatch.setattr(transcript, "of_conversation", lambda *a, **k: [])
+
+    door = probe._door("sandbox")
+    assert door["say"]("hello") == "a reply"
+
+    assert seen["name"] == "product_say" and seen["wait"] is True and seen["message"] == "hello"
+    assert "thread" not in seen, "the door refuses a private conversation passed as a thread"
+    assert seen["by"].conversation.startswith("person:probe~probe-")

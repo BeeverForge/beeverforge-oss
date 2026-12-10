@@ -64,7 +64,7 @@ from beeverforge.memory.ledger import (
     fold,
     waiting,
 )
-from beeverforge.techlead.pack import _MIN_BODY, _PREFIX, _exclude, manifest, pack_dir
+from beeverforge.techlead.pack import _MIN_BODY, _PREFIX, _exclude, manifest
 from beeverforge.util import utf8
 
 log = logging.getLogger("beeverforge.product")
@@ -292,6 +292,14 @@ def _one_file_under(name: str) -> bool:
             and "\\" not in leaf and not leaf.startswith(".") and leaf.endswith(".md"))
 
 
+#: THE PACK'S ONE NAME (lot 6, slice 2). It was `pack_dir`'s random eight hex per pass, and the
+#: answer's instruction, which sits ABOVE the conversation, said where the pack was: so no two turns
+#: began with the same bytes and a prefix cache could keep none of them. The pack is written in a
+#: view that is the turn's own and the previous one is removed first, so a fixed name collides with
+#: nothing of ours; it still carries `_PREFIX`, so the sweep below (and the git exclude) finds it.
+FACTS_DIR = f"{_PREFIX}product"
+
+
 def write_facts(root: Path, *, files: dict[str, str], gaps: list[str]) -> Path | None:
     """Write the pack under `root` and return its directory, or None when it could not be.
 
@@ -307,8 +315,8 @@ def write_facts(root: Path, *, files: dict[str, str], gaps: list[str]) -> Path |
         for stale in root.glob(f"{_PREFIX}*"):
             if stale.is_dir():
                 shutil.rmtree(stale, ignore_errors=True)
-        into = pack_dir(root)
-        if into.exists():  # a collision on 8 random hex is not a collision, it is a wrong tree
+        into = root / FACTS_DIR
+        if into.exists():  # the sweep above removed ours: what is left is not ours to overwrite
             log.warning("refusing to write the product facts: %s already exists", into)
             return None
         into.mkdir(parents=True)
@@ -381,6 +389,61 @@ def _with_line(text: str, line: str) -> str:
 #: The one kind of file a pack holds that is not text: an image a person attached (#336), put in
 #: front of the role as itself — named by its place in the message, never by what it was called.
 _ATTACHED_IMAGE = re.compile(r"^attached-\d{1,2}\.(?:png|jpe?g|gif|webp)$")
+
+
+#: What a pack may hold besides its facts, written by the role that is going to read them (lot 6,
+#: slice 2): the tables a prompt used to paste and the procedures it used to carry, as files the
+#: role opens when a question or an act needs them. A file by name, or one directly under a folder.
+LOOKUP_FILES = ("index.md", "glossary.md", "capabilities.md")
+LOOKUP_DIRS = ("acts", "how-to")
+
+
+def add_lookup(into: Path, files: dict[str, str]) -> bool:
+    """The role's lookup files, written into a pack already there and named in its README (once,
+    in a fixed order): False when one was refused or could not be written, and then the caller
+    keeps the prompt that carries what the files would have held. Nothing is written when the
+    README is not UTF-8 text and so could not name them."""
+    into = Path(into)
+    names = [n for n in LOOKUP_FILES if n in files]
+    for folder in LOOKUP_DIRS:
+        names += sorted(n for n in files if n.startswith(f"{folder}/"))
+    refused = [n for n in files if n not in names or not _lookup_name(n)]
+    if refused:
+        log.warning("refusing to add %s to the product facts: not a lookup file", refused)
+        return False
+    try:
+        readme = into / "README.md"
+        text, unread = utf8.decode(readme.read_bytes(), f"{into.name}/README.md")
+        if text is None:
+            log.warning("could not add the lookup files to the product facts: %s", unread)
+            return False
+        listed = []
+        for name in names:
+            target = into / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(files[name], encoding="utf-8")
+            if "/" not in name:
+                listed.append(f"- `{into.name}/{name}`")
+        for folder, what in (("acts", "the procedure of one act of yours"),
+                             ("how-to", "how to do one thing")):
+            count = sum(1 for n in names if n.startswith(f"{folder}/"))
+            if count:
+                listed.append(f"- `{into.name}/{folder}/<name>.md` ({count} files, {what})")
+        for line in listed:
+            text = _with_line(text, line)
+        readme.write_text(text, encoding="utf-8")
+        return True
+    except OSError as exc:  # noqa: BLE001 — said by the caller, which then keeps the long prompt
+        log.warning("could not add the lookup files to the product facts (%s)", exc)
+        return False
+
+
+def _lookup_name(name: str) -> bool:
+    folder, _, leaf = str(name).partition("/")
+    if not leaf:
+        return name in LOOKUP_FILES
+    return (folder in LOOKUP_DIRS and "/" not in leaf and "\\" not in leaf
+            and not leaf.startswith(".") and leaf.endswith(".md"))
 
 
 def add_image(into: Path, name: str, data: bytes) -> bool:
