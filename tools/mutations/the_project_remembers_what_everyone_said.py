@@ -28,7 +28,7 @@ MUTATIONS = [
 
     ("the index never forgets what retention forgot",
      "beeverforge/memory/recall.py",
-     "    forgotten = index.forget_before(cutoff)",
+     "    forgotten = index.forget_before(cutoff.isoformat()) if cutoff is not None else 0",
      "    forgotten = 0"),
 
     ("a row read twice is indexed twice",
@@ -43,8 +43,8 @@ MUTATIONS = [
 
     ("the window is never widened",
      "beeverforge/memory/recall.py",
-     "            fetch = min(fetch * 4, FETCH_CEILING)\n            continue",
-     "            break"),
+     "            fetch *= 4\n            continue",
+     "            return 0"),
 
     ("a rare word weighs no more than a common one",
      "beeverforge/memory/recall.py",

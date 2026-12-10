@@ -2671,8 +2671,16 @@ async def purge_expired_records() -> str:
     its own TTL) or keeps nothing has no `purge_expired`, and that is said rather than skipped in
     silence. One line in the log either way, so an operator can see the sweep ran and what it did.
     """
+    from beeverforge.memory import transcript
     from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
 
+    # BEFORE ANYTHING IS DELETED: conversation rows written with a 180-day expiry are re-stamped to
+    # none, so the first purge after the upgrade does not delete what a person was promised would
+    # stay. It raises when the store will not take it, and then nothing is purged - the next tick
+    # tries again.
+    restamped = await asyncio.to_thread(transcript.keep_forever)
+    if restamped:
+        activity.logger.info("BEEVERFORGE_CONVERSATIONS_KEPT_FOR_GOOD rows=%d", restamped)
     kind = metrics_sink_kind()
     purge = getattr(deployment_metrics_sink(), "purge_expired", None)
     if not callable(purge):
@@ -2682,6 +2690,25 @@ async def purge_expired_records() -> str:
     purged = await asyncio.to_thread(purge)
     activity.logger.info("BEEVERFORGE_METRICS_PURGED kind=%s rows=%d", kind, purged)
     return f"purged {purged} expired row(s) from the {kind} store"
+
+
+@activity.defn
+async def back_up_product_state() -> str:
+    """Write today's dated archive of what cannot be rebuilt (`beeverforge/backup.py`) into
+    `BEEVERFORGE_BACKUP_DIR`, and say what it wrote. The schedule exists only while the directory is
+    set; an unset one reaching here (the variable removed since the last boot) is SAID, not a
+    failure. A run that could not write raises, so the engine shows it failed and the next day's is
+    the retry."""
+    from beeverforge import backup
+
+    try:
+        report = await asyncio.to_thread(backup.run)
+    except backup.NotConfigured as exc:
+        activity.logger.info("BEEVERFORGE_BACKUP_SKIPPED %s", exc)
+        return f"no backup written: {exc}"
+    said = report.said()
+    activity.logger.info("BEEVERFORGE_BACKUP_WRITTEN %s", said)
+    return said
 
 
 @activity.defn

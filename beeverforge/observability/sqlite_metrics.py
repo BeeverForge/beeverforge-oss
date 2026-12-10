@@ -290,6 +290,51 @@ class SqliteMetricsSink:
                 copy.close()
         return target
 
+    def keep_forever(self, kind: str) -> int:
+        """Take the expiry off every row of `kind` that has one - in the column AND in the row's own
+        JSON, so a reader of either agrees - and say how many rows changed. IDEMPOTENT: a row
+        without an expiry is not touched. RAISES, like `forget`: it is the step that keeps the
+        daily purge from deleting what a person was promised would stay.
+
+        ONE KIND, NEVER ALL: a person's invitation, a staged suggestion and a preview carry their
+        period because they must; only the caller that was told a kind is for good says so."""
+        with self._connect(write=True) as conn:
+            cur = conn.execute(
+                "UPDATE metrics SET expires_at = NULL, data = json_set(data, '$.expires_at', NULL)"
+                " WHERE kind = ? AND expires_at IS NOT NULL", (kind,))
+            return cur.rowcount or 0
+
+    def delete_ticket(self, project: str, kind: str, ticket: str, *, mark: str | None = None,
+                      unmarked: bool = True) -> int:
+        """Delete every row of `kind` under `ticket` in `project`, outright, and say how many went
+        (`TicketDeletingSink`). RAISES: a deletion that did not run is never reported as one.
+
+        COMPLETE, BY THE INDEX `metrics_by_ticket_key (pk, kind, ticket, sk)`: no window of the
+        newest rows, however large the table is. `mark` limits it to the rows a product wrote under
+        its own mark (`extra.product`) and, with `unmarked`, the rows written before the mark
+        existed - the rule `transcript.rows` reads a partition by.
+
+        AND GONE FROM THE FILE: the delete runs with `secure_delete` on and the log is then
+        checkpointed and truncated, as `purge_expired` does - a person's deleted words are in
+        neither the database's pages nor its `-wal`."""
+        sql = "DELETE FROM metrics WHERE pk = ? AND kind = ? AND ticket = ?"
+        args: list = [project, kind, ticket]
+        if mark is not None:
+            sql += (" AND (json_extract(data, '$.extra.product') = ?"
+                    " OR (json_extract(data, '$.extra.product') IS NULL AND ?))")
+            args += [mark, 1 if unmarked else 0]
+        with self._connect(write=True) as conn:
+            conn.execute("PRAGMA secure_delete=ON")
+            gone = conn.execute(sql, args).rowcount or 0
+            conn.commit()
+            checkpoint = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+            if checkpoint and checkpoint[0]:
+                log.warning("BEEVERFORGE_METRICS_DELETE_PENDING path=%s - the write-ahead log "
+                            "could not be checkpointed because another connection was reading, "
+                            "so what was deleted may still be in the file's bytes until the next "
+                            "purge checkpoints it", self.path)
+            return gone
+
     def purge_expired(self, *, now: int | None = None) -> int:
         """Delete rows past their TTL, returning how many went. Filtering on read keeps the answer
         correct; only this keeps the promise — "we delete it" has to mean the bytes are gone.
@@ -409,6 +454,19 @@ class SqliteMetricsSink:
                 + live + " ORDER BY sk DESC LIMIT ?",
                 (project, kind, ticket, int(time.time()), max(0, limit)))
         return list(reversed(rows))
+
+    def records_of_kind_after(self, project: str, kind: str, *, after: tuple[str, str] = ("", ""),
+                              limit: int = 1000) -> list[dict]:
+        """Rows of one kind, **oldest first**, strictly after the cursor `(ts, sk)` (`KindScanning
+        Sink`) - one page of a scan of the whole table, through `metrics_by_kind (pk, kind, ts)`.
+        THE CURSOR IS THE LAST ROW'S `(ts, sk)`: a `ts` alone ties, and a page boundary inside a tie
+        would skip or repeat a row."""
+        ts, sk = after
+        return self._query(
+            "SELECT data FROM metrics WHERE pk = ? AND kind = ?"
+            " AND (expires_at IS NULL OR expires_at > ?) AND (ts > ? OR (ts = ? AND sk > ?))"
+            " ORDER BY ts, sk LIMIT ?",
+            (project, kind, int(time.time()), ts, ts, sk, max(0, limit)))
 
     def _query(self, sql: str, args: tuple) -> list[dict]:
         """RAISES `StoreUnreadable`. See `scan` — and note that this method is the LAYER the panel's

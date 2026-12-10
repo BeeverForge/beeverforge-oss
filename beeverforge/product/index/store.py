@@ -251,8 +251,20 @@ class Index:
         return len(made)
 
     def forget_conversation(self, key: str, *, wait: float = 10.0) -> int:
-        """Drop every line of conversation `key` — a person deleted it (#335). Under the sync's
-        own lock, so a sync running now does not write a line back; RAISES `Waited` past `wait`."""
+        """Drop everything the index holds from conversation `key` - a person deleted it (#335).
+        Under the sync's own lock, so a sync running now does not write a line back; RAISES
+        `Waited` past `wait`.
+
+        EVERY KIND THAT CARRIES THE CONVERSATION'S DIGEST, not the turns alone: a distillate
+        quotes the conversation, and so does whatever else is sourced from it. A kind the index
+        gains later is dropped by the same column, and a test enumerates `items.KINDS` to say so.
+
+        AND THE BYTES, NOT ONLY THE ROWS: a delete moves a row's page to the free list with its text
+        still in it, and the full-text index keeps the words in its segments until they merge. So
+        the segments are merged (`optimize`, which drops the deleted words from the full-text
+        index), the file is vacuumed (rewritten without its free pages, which `secure_delete` would
+        zero one by one) and the log is checkpointed and truncated - the metrics store, which
+        cannot be vacuumed while it is written all day, zeroes and checkpoints on its purge."""
         from beeverforge.product.index.items import conversation_digest
         from beeverforge.util.filelock import lock_beside
 
@@ -264,14 +276,26 @@ class Index:
         try:
             with self.open() as con:
                 grps = [str(r[0]) for r in con.execute(
-                    "SELECT DISTINCT grp FROM items WHERE kind = 'turn' AND conversation = ?",
-                    (digest,))]
+                    "SELECT DISTINCT grp FROM items WHERE conversation = ?", (digest,))]
                 if grps:
                     with con:
                         Index.drop_groups(con, grps)
+                    self._scrub(con)
                 return len(grps)
         finally:
             lock.release()
+
+    def _scrub(self, con: sqlite3.Connection) -> None:
+        """What a delete freed, made unreadable in the file and in its log."""
+        con.execute("INSERT INTO fts(fts) VALUES ('optimize')")
+        con.commit()
+        con.execute("VACUUM")
+        checkpoint = con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        if checkpoint and checkpoint[0]:
+            log.warning("BEEVERFORGE_INDEX_SCRUB_PENDING path=%s - the write-ahead log could not "
+                        "be checkpointed because another connection was reading, so what was "
+                        "deleted may still be in the file's bytes until the next write finishes "
+                        "it", self.path)
 
     @staticmethod
     def drop_groups(con: sqlite3.Connection, grps: Iterable[str]) -> None:
