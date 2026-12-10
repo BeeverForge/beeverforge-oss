@@ -185,6 +185,10 @@ class Turn(EventData):
     mine: bool
     overheard: bool
     attachments: list[dict[str, Any]] | None = None
+    #: How long the role's answer took, in seconds: from the person's message to the written reply
+    #: (#1017). `null` for a line that is not an answer and for one written before it was
+    #: measured - unknown, never zero.
+    took_s: float | None
 
 
 class Relations(EventData):
@@ -304,6 +308,9 @@ class ReplyData(EventData):
     options: ConfirmationOptions | None
     proposal: Proposal | None
     final: bool
+    #: How long this answer took, in seconds, from the person's message to the written reply
+    #: (#1017); `null` when it was not measured. The page shows it on hover.
+    took_s: float | None
 
 
 class ReplyPartialData(EventData):

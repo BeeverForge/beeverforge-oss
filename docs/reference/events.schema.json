@@ -1906,6 +1906,17 @@
         "final": {
           "title": "Final",
           "type": "boolean"
+        },
+        "took_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Took S"
         }
       },
       "required": [
@@ -1916,7 +1927,8 @@
         "in_reply_to",
         "options",
         "proposal",
-        "final"
+        "final",
+        "took_s"
       ],
       "title": "ReplyData",
       "type": "object"
@@ -2636,6 +2648,17 @@
           ],
           "default": null,
           "title": "Attachments"
+        },
+        "took_s": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Took S"
         }
       },
       "required": [
@@ -2646,7 +2669,8 @@
         "id",
         "in_reply_to",
         "mine",
-        "overheard"
+        "overheard",
+        "took_s"
       ],
       "title": "Turn",
       "type": "object"
