@@ -92,8 +92,20 @@ CARD_QUESTION = "card_question"
 #: by `unfiled.OWNER`, not by the product role: nobody is chased about it and no agenda lists it —
 #: it is shown where the requirement is shown, beside the retry.
 UNFILED = "unfiled"
+#: A PARKED JOB WHOSE QUESTION A PERSON ANSWERED (flow v2 S4): the sweep, which is synchronous, says
+#: a resume is due for the card; the tech-lead's round, which holds the engine client, sends it on
+#: its next tick and closes this as `resumed` (or `not-parked` when the job is no longer parked). A
+#: parked job holds its project's lane (ADR-0010), so an answer that only requeued the card would
+#: leave the project blocked until somebody pressed resume. Its own kind: it has no board finding.
+RESUME_DUE = "resume_due"
+#: A QUESTION THE TECH LEAD PUT TO THE PRODUCT ROLE (flow v2 S4), counted so the bounds survive a
+#: restart: `subject` is the card, `about` the question's hash, `context` the requirement it counts
+#: against. NOBODY WAITS ON IT: it is closed in the breath it is opened, with the outcome of the
+#: round (answered, contradictory, could-not), so it is no promise about a card and is not a
+#: `CARD_QUESTION` — that kind is the question put to the requester, which the card's door owns.
+PO_ROUND = "po_round"
 KINDS = (REMEDY, FINDING, QUESTION, DELIVERY, ACCEPTANCE, DECISION, CONTEXT, CARD_QUESTION,
-         UNFILED)
+         UNFILED, RESUME_DUE, PO_ROUND)
 
 #: How a loop about a card ends when THE CARD IS GONE — closed as not delivered, withdrawn or
 #: removed (ADR-0055 D10). Outcomes are each kind's own words; this one is shared because the

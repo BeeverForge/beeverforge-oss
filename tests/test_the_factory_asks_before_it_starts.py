@@ -7,6 +7,13 @@ bundle covers is not asked about; what the code could tell is published first; t
 answer counts only when its evidence VERIFIED; the question is ONE comment, marker first, to a
 requester the tracker can name — and to nobody when it cannot; the park is read back; the loop
 opens last; and the whole activity never raises.
+
+FLOW V2 S4 (ADR-0048 as amended): the gather above is the FILE half and stays opt-in, under
+`enforce`. The question about a CARD — material the builder cannot open, a sizer that cannot size,
+a job parked for the requirement — is the Tech Lead's, goes to the product role first, and is on by
+default (`tests/test_the_tech_lead_asks_the_po_first.py`); the guards at the end of this file hold
+the two apart: a gather question never carries the card-question trigger, and the workflow frees the
+floor for both verdicts.
 """
 
 from __future__ import annotations
@@ -357,6 +364,9 @@ def test_the_order_is_comment_park_loop_and_the_park_asks_for_a_person(tmp_path,
     (loop,) = w.loops_written
     assert loop.kind == "card_question" and loop.subject == "41"
     assert loop.context["requester"] == "octocat" and loop.context["paths"] == "billing/fees.py"
+    assert "trigger" not in loop.context and "requirement" not in loop.context, (
+        "a question about a FILE is not the Tech Lead's question about a card (S4): its answer is "
+        "a fact about the file, never written into the card's body")
     assert loop.context["asked_at"] and loop.ts == loop.context["asked_at"]
 
 
@@ -463,3 +473,15 @@ def test_the_workflow_gathers_after_a_fit_behind_a_patch_marker_and_frees_the_fl
     assert "result.state == JobState.SKIPPED" in lifecycle.split("_run_job_once")[0]
     stations = Path("docs/pipeline-stations.md").read_text(encoding="utf-8")
     assert "ADR-0048" in stations or "0048" in stations, "the stations doc names the gather"
+
+
+def test_the_workflow_frees_the_floor_for_a_card_the_tech_lead_asked_about_too():
+    """S4: the preflight's `asked` verdict (the product role settled the card, or its requester was
+    asked on the card) ends the run SKIPPED, exactly as the gather's `asked` does — never a park,
+    which would hold the floor behind a card that waits on a person."""
+    src = Path("beeverforge/runtime/temporal/workflow.py").read_text(encoding="utf-8")
+    pre = src[src.index("    async def _preflight("):src.index("    async def _gather(")]
+    branch = pre[pre.index('if v.verdict == "asked":'):pre.index('if v.verdict == "unclear":')]
+    assert "state=JobState.SKIPPED" in branch and "asked before starting" in branch
+    assert "NEEDS_REFINEMENT" not in branch
+

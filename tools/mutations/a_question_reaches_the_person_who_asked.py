@@ -24,8 +24,8 @@ MUTATIONS = [
 
     ("the answer is recorded in the bot's name",
      "beeverforge/runtime/temporal/activities.py",
-     "            answer=hit.body, said_by=hit.author, where=f\"card #{ref}\")\n",
-     "            answer=hit.body, said_by=ctx.get(\"poster\", \"\"), where=f\"card #{ref}\")\n"),
+     "            answer=hit.body, said_by=hit.author, where=f\"card #{ref}\",\n",
+     "            answer=hit.body, said_by=ctx.get(\"poster\", \"\"), where=f\"card #{ref}\",\n"),
 
     ("a term the context already holds is a failure",
      "beeverforge/runtime/temporal/activities.py",
