@@ -319,6 +319,11 @@ D14).
 - A private conversation keeps its own rule: what it holds comes back only to its person, as
   `memory/recall.py` already does.
 
+**Amended (2026-12-09, lot 6, ADR-0060 slice 4):** a private conversation's WORDS come back only to its
+person. What the role learned from it comes back to every turn as a nameless paraphrase in a
+separate block (ADR-0060), with its origin kept on every item and every vector, and it is withheld
+from any reply that reproduces, names or reveals it.
+
 *Why:* the role knows more than some of the people it talks to may open (ADR-0052,
 *Consequences*), and a disclosure through retrieval is a disclosure. A filter applied after ranking
 leaks through the answer built from the hits; one applied before it has nothing to leak.
@@ -621,3 +626,8 @@ way a two-week project is.
   internal document as of any other. A document keeps its label as what it says of itself. What
   stays private is a person's conversation — its lines and its summary — which the product does
   not expose.
+
+## Amended by ADR-0060
+
+D10's private-conversation rule is now "sealing", not "forgetting": see ADR-0060 §1 to §3. D14 stands:
+private-origin memory is evidence, never a requirement or a decision without a person's confirmation.

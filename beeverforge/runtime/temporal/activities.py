@@ -6737,7 +6737,23 @@ def _do_distil_conversations(inp: KnowledgeRefreshInput) -> str:
         activity.logger.warning("the conversations of %s could not be distilled", inp.project,
                                 exc_info=True)
         return "failed"
-    return report.sentence()
+    return f"{report.sentence()}; {_remember_conversations(project)}"
+
+
+def _remember_conversations(project) -> str:
+    """The same tick reads the conversations that have been quiet for half an hour for the role's
+    memory of its people and its product (`product/remember.py`, lot 6, ADR-0060) - a second
+    cheap-model pass OUTSIDE any turn, of its own bound. A pass that failed is a word and the next
+    tick reads again; it never fails the distillation that ran before it."""
+    from beeverforge.product.index.retrieval import said_of
+    from beeverforge.product.remember import run
+
+    try:
+        return run(project, said=said_of(project), budget_seconds=DISTIL_PASS_SECONDS).sentence()
+    except Exception:  # noqa: BLE001 - said, and read again at the next tick
+        activity.logger.warning("BEEVERFORGE_PRODUCT_REMEMBER_FAILED the conversations of %s could "
+                                "not be read for the role's memory", project.name, exc_info=True)
+        return "memory: failed"
 
 
 @activity.defn

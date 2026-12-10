@@ -123,9 +123,8 @@ MUTATIONS = [
      "                erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread)"),
 
     ("deleting a conversation leaves its rolling summary", SESSIONS,
-     "    lines, complete = transcript.erase(project, thread=conversation)\n"
-     "    summaries = thread.forget(project, conversation)\n",
-     "    lines, complete = transcript.erase(project, thread=conversation)\n    summaries = 0\n"),
+     "    summaries = thread.forget(project, conversation)\n    remembered = forget_remembered(",
+     "    summaries = 0\n    remembered = forget_remembered("),
 
     ("a summary is stamped with the old retention period", THREAD,
      "    expires = transcript._expiry(datetime.now(UTC))",

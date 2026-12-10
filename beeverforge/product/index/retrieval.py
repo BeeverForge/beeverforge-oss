@@ -46,6 +46,7 @@ from beeverforge.product.index.items import (
     DISTILLATE,
     DOCUMENT,
     DROPPED,
+    MEMORY,
     OPEN,
     PUBLISHED_KINDS,
     REQUIREMENT,
@@ -118,10 +119,25 @@ def said_of(project) -> list:
     return out
 
 
+def remembered(project):
+    """What the role remembers, as the log stands (`memory/people.py`) - or None when the log could
+    not be read, which leaves the index's memory as it was: said in the log, never as an empty
+    memory (a removal the next sync would make from a failed read)."""
+    from beeverforge.memory import people
+
+    try:
+        return people.live(project)
+    except Exception as exc:  # noqa: BLE001 - the index keeps the memory it had
+        log.warning("BEEVERFORGE_MEMORY_UNREAD product=%s (%s) - the index keeps what it held of "
+                    "the role's memory", getattr(project, "name", "?"), str(exc)[:160])
+        return None
+
+
 def refresh(project, *, corpus=None, requirements_dir: str = "requirements", cards=None,
             said=None, embed_limit: int | None = EMBED_PER_TURN) -> Synced:
     """The product's index brought up to what this caller has read: its document records always,
-    and the corpus, the board and the conversations when handed."""
+    the role's memory always (it is one read of its own log), and the corpus, the board and the
+    conversations when handed."""
     from beeverforge.product.documents.store import Store
     from beeverforge.product.key import product_key
 
@@ -129,7 +145,18 @@ def refresh(project, *, corpus=None, requirements_dir: str = "requirements", car
     row, why = embedder()
     return sync(Index(key), records=Store(key), corpus=corpus, requirements_dir=requirements_dir,
                 cards=cards, member=str(getattr(project, "name", "") or ""), said=said,
-                embedder=row, degraded=why, embed_limit=embed_limit)
+                memory=remembered(project), embedder=row, degraded=why, embed_limit=embed_limit)
+
+
+def refresh_memory(project, *, embed_limit: int | None = 200) -> Synced:
+    """The role's memory alone brought into the index - what the turn does before it builds its
+    confidence block, so what was distilled a moment ago is found at once."""
+    from beeverforge.product.key import product_key
+
+    key = product_key(project)
+    row, why = embedder()
+    return sync(Index(key), memory=remembered(project), embedder=row, degraded=why,
+                embed_limit=embed_limit)
 
 
 # ── the searches ────────────────────────────────────────────────────────────────────────────────
@@ -348,6 +375,9 @@ def _hit_lines(n: int, hit: Hit) -> list[str]:
         lines.append(f"- status: {_STANDING[hit.status]}")
     elif hit.kind == TURN:
         lines.append("- status: evidence of what was said — never name who said it")
+    elif hit.kind == MEMORY:
+        lines.append("- status: what the role remembered - evidence, never a requirement or a "
+                     "decision of the product; use it to stay coherent and never name who said it")
     elif hit.kind == DISTILLATE:
         lines.append("- status: a model's reading of a conversation — evidence of what was said, "
                      "agreed or asked, with its date; never a requirement or a decision of the "
