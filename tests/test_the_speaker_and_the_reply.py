@@ -30,6 +30,7 @@ staged before the slice is read the same way.
 
 from __future__ import annotations
 
+import dataclasses
 from types import SimpleNamespace
 
 import pytest
@@ -647,6 +648,38 @@ def test_the_role_s_prompt_says_who_is_speaking_and_in_which_role(monkeypatch):
     assert as_client.index("## Who is speaking") < as_client.index("## Question")
 
 
+def test_an_admin_or_an_engineer_may_be_given_the_pull_request_and_pipeline_links_a_client_never_is(
+        monkeypatch):
+    monkeypatch.setattr(ProductRole, "_meter", lambda *a, **k: None)
+    role = ProductRole(_Harness(), language=LANG)
+    project = _project(engineers=(EDU,))
+
+    def alone(who):  # in a conversation of the role and that person alone
+        return dataclasses.replace(speaker.person(project, who), private=True)
+
+    as_client = _ask(role, speaker=alone(CAIO))
+    as_admin = _ask(role, speaker=alone(ANA))
+    as_engineer = _ask(role, speaker=alone(EDU))
+    in_a_room = _ask(role, speaker=speaker.person(project, ANA))
+
+    for prompt in (as_admin, as_engineer):
+        assert "link to the card's pull request" in prompt
+        assert "link to the pipeline run" in prompt
+        assert "the one exception" in prompt
+    assert "link to the card's pull request" not in as_client
+    assert "link to the card's pull request" not in in_a_room, (
+        "a link reached a room, where others may read it too")
+
+
+def test_the_facts_a_job_hands_the_role_hold_its_pull_request_link():
+    from beeverforge.product import model
+
+    job = {"issue": "7", "state": "pr_open", "status": "running",
+           "detail": {"pr_url": "https://forge.example/acme/pulls/7"}}
+
+    assert "https://forge.example/acme/pulls/7" in "\n".join(model._render_job("acme", job, live=True))
+
+
 def test_a_speaker_the_registry_cannot_answer_for_is_a_client(monkeypatch):
     """An unreadable allowlist makes a client — the role with the fewest assumptions — and never
     costs the turn."""
@@ -676,3 +709,29 @@ def test_the_module_hands_the_speaker_to_the_role(monkeypatch):
     module.answer("quando roda o fechamento?", speaker=ana)
 
     assert seen == [ana]
+
+
+def test_the_module_gives_an_admin_the_links_in_a_private_conversation_and_in_no_room(monkeypatch):
+    """Through `ProductModule.answer`: whether the conversation is private reaches the speaker's
+    block, so the sentence that allows a card's pull request link is in the prompt for an admin
+    alone with the role and never in a room (#999)."""
+    monkeypatch.setattr(ProductRole, "_meter", lambda *a, **k: None)
+    project = _project()
+    module = ProductModule(project, context=ProductContext(
+        link=ProductLink(active=True, docs_repo="a/b")))
+    role = ProductRole(_Harness(), language=LANG)
+    from beeverforge.adapters.sandbox.base import Workspace
+
+    box = SimpleNamespace(run=lambda **_k: (0, ""))
+    monkeypatch.setattr(module, "_workspace",
+                        lambda: (box, Workspace(path="/tmp", branch="m", base_branch="m")))
+    monkeypatch.setattr(module, "_role", lambda **_kw: role)
+    monkeypatch.setattr(module, "already_asked", lambda _q: "")
+    ana = speaker.person(project, ANA)
+
+    module.answer("quando roda o fechamento?", speaker=ana, private=True)
+    module.answer("quando roda o fechamento?", speaker=ana, private=False)
+    in_private, in_a_room = role.agent.prompts
+
+    assert "link to the card's pull request" in in_private
+    assert "link to the card's pull request" not in in_a_room

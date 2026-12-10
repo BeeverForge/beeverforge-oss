@@ -491,14 +491,14 @@ _SECRET = frozenset({"password", "token", "secret", "key"})
 #: logged whole by omission. `tests/test_a_refused_message_reaches_no_log_line.py` walks the catalog
 #: and fails on a string parameter that is neither listed here nor digested.
 _SAFE = frozenset({
-    "accept", "ado_project", "agent_name", "approver", "auto_start", "before", "board",
+    "accept", "ado_project", "agent_name", "approver", "archive", "auto_start", "before", "board",
     "board_number", "board_owner", "capability", "card", "choice", "ci", "column", "cpus",
     "docs_repo", "durable", "enabled", "force", "head", "hours", "image", "in_favour_of", "issue",
     "labels", "language", "limit", "memory", "message_id", "model", "network", "number", "numbers",
     "organization", "origin", "path", "people", "pickup", "pr", "product", "project", "promote",
-    "provider", "ref", "repo", "repo_path", "repository", "required", "role", "room", "sandbox",
-    "session", "severity", "source", "target", "thread", "token_env", "unit", "version", "wait",
-    "work_item_type", "write", "yes",
+    "provider", "ref", "replace", "repo", "repo_path", "repository", "required", "role", "room",
+    "sandbox", "session", "severity", "source", "target", "thread", "token_env", "unit", "version",
+    "wait", "work_item_type", "write", "yes",
 })
 
 
@@ -548,6 +548,16 @@ def _loggable(key: str, params: dict[str, object],
         said = outcome.data if outcome is not None and outcome.ok else {}
         out["people"] = loggable(out["people"], {r: said[r] for r in ("admins", "engineers")
                                                  if r in said})
+    if key == "claim_release" and outcome is not None and outcome.ok:
+        # WHOSE CLAIM WAS FREED (#750): the one release that is not the holder's is audited with
+        # the holder it had, on the line that names who released it
+        out["previous"] = str(outcome.data.get("previous") or "")
+    if key in ("project_memory_export", "project_memory_import") and outcome is not None:
+        # WHAT WAS CARRIED, LAYER BY LAYER: the counts an export wrote or an import restored, and
+        # what an import found already here — never a row of the memory itself
+        for carried in ("counts", "present"):
+            if carried in outcome.data:
+                out[carried] = outcome.data[carried]
     return out
 
 

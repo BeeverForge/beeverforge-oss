@@ -532,7 +532,7 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a drop forgets why", ENGINE,
      '        was_a_promise = req.is_promise\n'
-     '        reason = (captures.get("reason") or "").strip()[:300]\n',
+     '        reason = (captures.get("reason") or "").strip()\n',
      '        was_a_promise = req.is_promise\n        reason = ""\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py

@@ -688,7 +688,7 @@ def test_the_note_names_the_act_with_and_without_the_card():
     with_card = after_merge.not_deployed("staging", "failure", 30, project="acme", issue="12")
     without = after_merge.not_deployed("staging", "timeout", 30)
 
-    assert with_card.startswith("The staging deploy failed: ") and "nothing is delivered" in with_card
+    assert with_card.startswith("The staging deploy failed: ") and "not on staging" in with_card
     assert "`beeverforge act card_move -p acme -i 12 -P column=done`" in with_card
     assert "was not seen to finish within 30 minutes" in without
     assert "`card_move` with `column=done`" in without

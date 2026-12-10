@@ -10,8 +10,8 @@ project's judging roles to a provider they had no credentials for. The claims, e
 
   1. the worktree withholds a switch the project does not name;
   2. it keeps one the project names;
-  3. the list is every switch the routes read: Bedrock and Vertex, and nothing the routes do not
-     read (a switch they do not read is left as it is).
+  3. the list is every switch the routes read: Bedrock, Vertex and Foundry, and nothing the routes
+     do not read (a switch they do not read is left as it is).
 """
 
 TEST = "tests/test_a_provider_switch_reaches_a_judging_role_only_when_its_project_names_it.py"
@@ -33,14 +33,17 @@ MUTATIONS = [
      "    kept = {v for v in keep if v}\n",
      "    kept = set()\n"),
     # 3. the list
-    ("Vertex's switch is not on the list", WORKTREE,
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n',
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK",)\n'),
-    ("Bedrock's switch is not on the list", WORKTREE,
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n',
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_VERTEX",)\n'),
-    ("a switch the routes do not read is withheld", WORKTREE,
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n',
+    ("Foundry's switch is not on the list", WORKTREE,
      '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",\n'
-     '                         "CLAUDE_CODE_USE_FOUNDRY")\n'),
+     '                         "CLAUDE_CODE_USE_FOUNDRY")\n',
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n'),
+    ("Vertex's switch is not on the list", WORKTREE,
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",\n',
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK",\n'),
+    ("Bedrock's switch is not on the list", WORKTREE,
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",\n',
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_VERTEX",\n'),
+    ("a switch the routes do not read is withheld", WORKTREE,
+     '                         "CLAUDE_CODE_USE_FOUNDRY")\n',
+     '                         "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_BASE_URL")\n'),
 ]

@@ -271,7 +271,8 @@ def test_the_engines_own_sentences_are_english_in_english():
 
     assert set(_ENGINE_SAID["en"]) == set(_ENGINE_SAID["pt-BR"])
     for key in _ENGINE_SAID["en"]:
-        _english(engine_said(key, language="en", number=7, which=" (#1, #2)"))
+        _english(engine_said(key, language="en", number=7, which=" (#1, #2)", length=4001,
+                             limit=4000))
     from types import SimpleNamespace
 
     assert _conflict_line(SimpleNamespace(requirement=3, explanation="x"), "en") == \

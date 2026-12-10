@@ -35,6 +35,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.responses import (
+    FileResponse,
     HTMLResponse,
     JSONResponse,
     PlainTextResponse,
@@ -1610,6 +1611,96 @@ async def set_rounds(name: str, body: RoundsToggle, request: Request) -> dict:
             "message": outcome.message}
 
 
+def _memory_refusal(outcome) -> JSONResponse:
+    """A memory row's refusal as `POST /api/act/{name}` answers one: the whole outcome, its status
+    mapped from its code, and its sentence in `detail`."""
+    return JSONResponse({"ok": False, "message": outcome.message, "code": outcome.code,
+                         "data": dict(outcome.data), "detail": outcome.message},
+                        status_code=_STATUS.get(outcome.code, 500))
+
+
+class _Archive(FileResponse):
+    """A project's memory archive, sent once: the file on the server is deleted when the send
+    ends, however it ends.
+
+    NOT A BACKGROUND TASK. Starlette runs a response's background only after the last chunk went
+    out: a caller who went away mid-stream raised out of the send first, and the archive — every
+    conversation of the project's, redacted or not — stayed on the server with nothing to remove
+    it. `finally` runs on that path too. A FILE RESPONSE, read from disk a chunk at a time, NOT AN
+    EVENT STREAM: it ends when the file does, so it needs none of `_event_stream`'s re-checks of
+    the credential."""
+
+    media_type = "application/gzip"
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            Path(self.path).unlink(missing_ok=True)
+
+
+def _archive_response(written: Path, *, digest: str) -> _Archive:
+    return _Archive(written, media_type="application/gzip", filename=written.name, headers={
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+        "X-Archive-Digest": digest})
+
+
+@app.get("/api/projects/{name}/memory", dependencies=_AUTH, response_class=_Archive)
+async def export_memory(name: str, request: Request) -> Response:
+    """What the product role remembers about a project, as one archive streamed to the caller —
+    the `project_memory_export` row's archive, deleted here once it is sent: the copy that leaves
+    is the caller's, and none is left behind on the server."""
+    outcome = await actions.perform("project_memory_export", by=_actor(request), project=name)
+    if not outcome.ok:
+        return _memory_refusal(outcome)
+    return _archive_response(Path(str(outcome.data["path"])),
+                             digest=str(outcome.data.get("digest") or ""))
+
+
+#: The largest archive the panel takes in one request. A product's files are capped per file
+#: (`attachments.MAX_BYTES_ENV`), not per product, so this is the deployment's to raise.
+MEMORY_ARCHIVE_MAX_BYTES_ENV = "BEEVERFORGE_MEMORY_ARCHIVE_MAX_BYTES"
+
+
+@app.post("/api/projects/{name}/memory", dependencies=_AUTH)
+async def import_memory(name: str, request: Request, replace: bool = False) -> JSONResponse:
+    """An archive `GET /api/projects/{name}/memory` streamed, sent back as this request's body and
+    restored by the `project_memory_import` row — kept in the deployment's import folder only
+    while the row reads it."""
+    import uuid
+
+    from beeverforge.product import memory_archive as carry
+
+    try:
+        limit = max(1, int(os.environ.get(MEMORY_ARCHIVE_MAX_BYTES_ENV) or 1 << 30))
+    except ValueError:
+        limit = 1 << 30
+    box = carry.inbox()
+    box.mkdir(parents=True, exist_ok=True)
+    held = box / f"memory-{uuid.uuid4().hex}.tar.gz"
+    fd = os.open(held, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    try:
+        size = 0
+        with os.fdopen(fd, "wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit:
+                    return JSONResponse({"ok": False, "detail": f"the archive is larger than the "
+                                         f"{limit} bytes this panel takes "
+                                         f"({MEMORY_ARCHIVE_MAX_BYTES_ENV}) — import it from the "
+                                         f"shell, `beeverforge project import-memory`"},
+                                        status_code=413)
+                out.write(chunk)
+        outcome = await actions.perform("project_memory_import", by=_actor(request),
+                                        project=name, archive=held.name, replace=replace)
+    finally:
+        held.unlink(missing_ok=True)
+    if not outcome.ok:
+        return _memory_refusal(outcome)
+    return JSONResponse({"ok": True, "message": outcome.message, "code": outcome.code,
+                         "data": dict(outcome.data)})
+
+
 class NewProject(BaseModel):
     name: str
     repo_path: str
@@ -1949,18 +2040,58 @@ async def attention() -> list[dict]:
     # The engine's list, read where it costs no `temporalio` (#178): this route reads the JOURNAL
     # (`list_jobs()` here is this module's own), so it answers on an install without the extra.
     from beeverforge.api import attention as settling
+    from beeverforge.floor.ladder import waits_on_a_person
     from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
 
-    held = [j for j in list_jobs() if j.get("state") in ATTENTION_STATES]
-    if not held:
+    journal = list_jobs()
+    held = [j for j in journal if j.get("state") in ATTENTION_STATES]
+    # THE JOURNAL IS NOT THE WHOLE LIST (#960). It holds the last state a pass WROTE, and a job
+    # whose activity crashed past its retries wrote none: the workflow parks it as `on_hold` (a
+    # self-heal or an operator wait) with the lane held, and the journal still says `running`.
+    # `poller_pause` counts it in `in_flight`; this list did not show it, so nobody had a Skip or
+    # a Resume for it. The engine's own word for "this live run waits on a person" is read too,
+    # and an engine that cannot be asked adds nothing — the journal's list stands, as before.
+    #
+    # ASKED ONLY WHERE A JOB COULD EXIST: a job on a local box wrote its first line when it was
+    # picked up, so an install with no journal at all has none to find, and serving the page there
+    # must not cost the engine's client (`test_the_pages_words_cost_no_engine_import`). A remote
+    # box writes its journal elsewhere, so there the engine is always asked.
+    rows, complete = await _running_rows() if journal or _boxes_are_remote() else (None, True)
+    waiting = [r for r in rows or [] if waits_on_a_person(r)]
+    if not held and not waiting:
         return held
-    running = await _running_workflows()
-    return await asyncio.to_thread(
-        settling.settle, held, running=running, closed_refs=_closed_refs_of,
-        timeout=settling.TRACKER_TIMEOUT_S,
+    kept = await asyncio.to_thread(
+        settling.settle, held, running=_running_set(rows, complete),
+        closed_refs=_closed_refs_of, timeout=settling.TRACKER_TIMEOUT_S,
         ending=lambda job, within: settling.end_closed(
             job, project=_project_or_404(str(job.get("project"))), pr_status=_pr_status_of,
-            timeout=min(within, settling.PR_STATUS_TIMEOUT_S)))
+            timeout=min(within, settling.PR_STATUS_TIMEOUT_S))) if held else []
+    out = _with_the_engines_answers(kept, waiting)
+    if not complete:
+        # A FULL PAGE MAY HAVE LEFT A PARKED JOB OUT, and the list says so on every entry: what
+        # was read is listed, never dropped, and no entry reads as the whole answer.
+        out = [{**j, "note": j.get("note") or _INCOMPLETE} for j in out]
+    return out
+
+
+def _with_the_engines_answers(kept: list[dict], waiting: list[dict]) -> list[dict]:
+    """`kept` with what the engine knows of each job it says waits, and the waiting jobs the
+    journal does not list. The answers are `floor.ladder.answers_offered`'s, as on the inbox."""
+    by_key = {(str(r.get("project")), str(r.get("issue"))): r for r in waiting}
+    out = []
+    for job in kept:
+        row = by_key.pop((str(job.get("project")), str(job.get("issue"))), None)
+        out.append(job if row is None else {**job, **_engine_entry(row)})
+    out.extend({"project": r.get("project"), "issue": r.get("issue"), "state": r.get("state"),
+                "updated": str((r.get("action") or {}).get("parked_at") or ""), "events": 0,
+                "pr_url": (r.get("action") or {}).get("pr_url"), "cost_usd": None,
+                **_engine_entry(r)} for r in by_key.values())
+    return out
+
+
+def _engine_entry(row: dict) -> dict:
+    return {"need": row.get("need"), "options": row.get("options"),
+            "reason": (row.get("action") or {}).get("note") or ""}
 
 
 #: How many running workflows one read of the engine holds. A page this full may have left some out,
@@ -1968,8 +2099,12 @@ async def attention() -> list[dict]:
 _RUNNING_PAGE = 200
 
 
-async def _running_workflows() -> set[tuple[str, str]] | None:
-    """`(project, issue)` of every live workflow, `None` when the engine could not be asked."""
+_INCOMPLETE = "the engine's list of live runs was too long to read whole — others may be missing"
+
+
+async def _running_rows() -> tuple[list[dict] | None, bool]:
+    """`(rows, complete)`: the engine's live workflows, read ONCE; `rows` is `None` when it could
+    not be asked, and `complete` is `False` when a full page may have left some out."""
     try:
         tv, _addr, ns = _temporal()
         client = await asyncio.wait_for(tv.connect(), timeout=5)
@@ -1978,12 +2113,19 @@ async def _running_workflows() -> set[tuple[str, str]] | None:
             timeout=5)
     except Exception as exc:  # unknown is said on each entry, not hidden
         logging.getLogger("beeverforge.panel").info("attention: engine unreadable: %r", exc)
-        return None
-    if len(rows) >= _RUNNING_PAGE:
+        return None, True
+    complete = len(rows) < _RUNNING_PAGE
+    if not complete:
         logging.getLogger("beeverforge.panel").info("attention: a full page of running workflows")
+    return [r for r in rows if r.get("status") == "running"], complete
+
+
+def _running_set(rows: list[dict] | None, complete: bool) -> set[tuple[str, str]] | None:
+    """`(project, issue)` of every live workflow, `None` when that is unknown: the engine could not
+    be asked, or a full page may have left some out (a workflow left out would read as gone)."""
+    if rows is None or not complete:
         return None
-    return {(str(r.get("project")), str(r.get("issue")))
-            for r in rows if r.get("status") == "running"}
+    return {(str(r.get("project")), str(r.get("issue"))) for r in rows}
 
 
 def _pr_status_of(project: str, pr_url: str) -> str:

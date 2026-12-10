@@ -94,6 +94,12 @@ from beeverforge.product.voice import admins_must_confirm, engine_said
 
 log = logging.getLogger("beeverforge.product.engine")
 
+#: The most characters of what a person dictates that the platform records (a decision, the reason
+#: of a drop or a close, the text of a card's correction). A longer text is refused before any
+#: confirmation, never shortened: the person would be shown, and would approve, words that are not
+#: the ones that get written.
+DICTATED_LIMIT = 4000
+
 
 # ── the contract: a message in, replies out ─────────────────────────────────────────────────────
 
@@ -2229,7 +2235,10 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
         from beeverforge.product.voice import drop_confirmation
 
         was_a_promise = req.is_promise
-        reason = (captures.get("reason") or "").strip()[:300]
+        reason = (captures.get("reason") or "").strip()
+        if len(reason) > DICTATED_LIMIT:
+            return said(engine_said("too_long_to_record", language=lang, length=len(reason),
+                                    limit=DICTATED_LIMIT))
         body = remember(thread, {"kind": "drop", "number": number, "channel": channel,
                                  "reason": reason,
                                  "was_a_promise": was_a_promise,
@@ -2245,7 +2254,10 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
 
     if intent == "decision":
         number = int(captures.get("number") or 0)
-        decision = (captures.get("decision") or "").strip().rstrip(".")[:400]
+        decision = (captures.get("decision") or "").strip().rstrip(".")
+        if len(decision) > DICTATED_LIMIT:
+            return said(engine_said("too_long_to_record", language=lang, length=len(decision),
+                                    limit=DICTATED_LIMIT))
         req, _corpus, instead = _named_requirement(project, module, number,
                                                    "" if preamble else name, lang)
         if instead:
@@ -2276,9 +2288,12 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
         # chat handler, where the client sees "algo quebrou do meu lado".
         number = canonical_ref(captures.get("number"))
         in_favour_of = canonical_ref(captures.get("in_favour_of")) or None
-        reason = (captures.get("reason") or "").strip()[:300]
+        reason = (captures.get("reason") or "").strip()
         if not number:
             return None
+        if len(reason) > DICTATED_LIMIT:
+            return said(engine_said("too_long_to_record", language=lang, length=len(reason),
+                                    limit=DICTATED_LIMIT))
         # A SURVIVOR NAMED WITHOUT A `#` cost a question here while a pattern read the sentence: it
         # could not tell "duplicate of 288" from a number in passing. The role names the survivor
         # as the board spells it, or names none (#565 slice b), so there is nothing left to ask.
@@ -2315,12 +2330,28 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
         # reason `close` gives: the board read belongs behind the confirmation, and `correct_card`
         # answers "not mine", "already started" and "no such card" as sentences a client can read.
         number = canonical_ref(captures.get("number"))
-        text = (captures.get("text") or "").strip()[:2000]
+        text = (captures.get("text") or "").strip()
         new_title = (captures.get("title") or "").strip()[:200]
         if not number or not (text or new_title):
             return None
-        from beeverforge.product.voice import correct_confirmation
+        if len(text) > DICTATED_LIMIT:
+            return said(engine_said("too_long_to_record", language=lang, length=len(text),
+                                    limit=DICTATED_LIMIT))
+        from beeverforge.product.voice import (
+            correct_confirmation,
+            correction_refused,
+            correction_through_requirement,
+        )
 
+        # WHAT `correct_card` REFUSES AFTER THE YES, ASKED BEFORE THE QUESTION (#994: twelve
+        # confirmed corrections were refused). Who may is still checked after the yes, as ever.
+        blocked = getattr(module, "correction_blocked", None)
+        why, requirement = blocked(number) if blocked is not None else ("", 0)
+        if why == "requirement":
+            return said(correction_through_requirement(number=number, requirement=requirement,
+                                                       language=lang))
+        if why:
+            return said(correction_refused(why, number=number, language=lang))
         body = remember(thread, {"kind": "correct", "number": number, "text": text,
                                  "new_title": new_title, "channel": channel,
                                  "asked_by": user or ""},

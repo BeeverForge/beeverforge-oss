@@ -181,11 +181,13 @@ PREVIEW_ENV_DENIED = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "GH_TOKEN"
 #: adapter; `tests/test_a_preview_is_declared_by_the_project_and_decided_by_the_operator.py`
 #: holds it equal to what the routes declare, so a route that comes to require another name fails
 #: the suite until the name is refused here too.
-PREVIEW_ENV_DENIED_HARNESS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_DEFAULT_REGION",
+PREVIEW_ENV_DENIED_HARNESS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                              "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
+                              "AWS_DEFAULT_REGION",
                               "AWS_REGION", "AZURE_API_KEY", "AZURE_RESOURCE_NAME",
                               "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
-                              "CLAUDE_CODE_USE_VERTEX", "CLOUD_ML_REGION", "OPENAI_API_KEY",
-                              "VERTEX_REGION")
+                              "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_VERTEX",
+                              "CLOUD_ML_REGION", "OPENAI_API_KEY", "VERTEX_REGION")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -377,6 +379,14 @@ class Project(BaseModel):
     #: turns it `off`, so the board is swept, questioned and published by one of them only.
     #: Pickup never reads this. A bare `on`/`off` in YAML 1.1 is a boolean; both spellings read.
     rounds: Literal["on", "off"] = "on"
+
+    #: WHETHER ANOTHER DEPLOYMENT WORKS THIS PROJECT'S BOARD TOO (#749). On, every job claims its
+    #: card first, before it moves or writes anything, with a create in the card's repository only
+    #: one deployment can win (`runtime/claims.py`): the winner works the card, a job that finds it
+    #: claimed by another deployment ends `claimed_elsewhere`, and a scan leaves such a card in the
+    #: column. Off — the default — the pickup makes no call for it. A forge with no atomic create
+    #: cannot claim, and `doctor` refuses the setting there. The operator's, in the registry.
+    shared_board: bool = False
 
     #: Whether this project's board may receive work that exists to TEST THE FACTORY (ADR-0027).
     #:

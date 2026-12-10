@@ -7,6 +7,106 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.6 (2026-12-09)
+
+### New behaviour
+
+- **Two deployments that share one board claim a card before working it.** With the new project setting `shared_board` on, a job's first step creates the card's claim in its repository (`refs/beeverforge/claims/<card>`, a create only one deployment can win, REST only on GitHub); a job whose card another deployment claimed ends `claimed_elsewhere` without moving or writing anything, and a scan leaves that card in the column without counting it against the floor (#749).
+
+  A deployment is named by `BEEVERFORGE_DEPLOYMENT` on the worker that runs the claim, or by its engine namespace and task queue; `doctor` prints that id and each project's `shared_board`, and refuses the setting on a forge that reports `claims: unsupported` or while the id is derived. A non-durable start, `beeverforge run` and `beeverforge poll` refuse a project with `shared_board` on, since only a durable job claims. Off by default: the pickup makes no new call.
+
+### Fixes
+
+- **A job that errored after its retries now shows up under "Needs you" with Skip and Resume.** Such a job is parked on hold while its workflow stays live and keeps its lane, but `/api/attention` read only the job's journal, which a crashed pass never wrote to, so the job was missing from the list. `poller pause` still counted it as in flight, so a cell replacement or a rolling update waited for a lane nobody could free. `/api/attention` now also lists every live run the engine says waits on a person, with the answers that clear it (`options`, the same list `/api/inbox` gives) and the reason it stopped. If the engine cannot be read, the list is the journal's, as before; if it returns a full page of live runs, what was read is listed and each entry says the list may be incomplete (#960).
+
+  An armed auto-merge is left out of `/api/attention` on purpose: it holds a lane while it waits for CI, but nobody can clear it (it merges itself when the checks pass), so it is not a question for a person; `poller pause` still counts it in `in_flight`, and the floor shows it as "merging itself — waiting on CI".
+
+  `/api/attention` now reads the engine's live runs once per call whenever the job journal holds any job, or the boxes are remote, where before it asked the engine only when the journal held a job in an attention state. When the engine is unreachable a call waits up to 5 seconds for the connection and, once connected, up to 5 more for the list, so at most 10 seconds, and then answers with the journal's list.
+- **The product role no longer asks a person to confirm a card correction the platform will refuse.** A card that carries out a requirement, a card the role did not open and a closed card are answered at once — the first with the path that exists (revise the requirement, then realign the card) — and nothing is staged; a correction refused after the yes says that nothing was applied (#994).
+- **What a person dictates to be recorded is no longer cut without notice.** A decision, the reason of a drop or a close and a card correction's text are recorded whole up to 4,000 characters, and a longer text is refused before any confirmation with the limit and its length; they were cut at 300, 400 or 2,000 characters, and the confirmation showed the cut text as what would be written (#995).
+- **The notes on a card at the merge and the deploy say, in plain words, whether the change is live (or only on staging) and who acts.** They name no setting, file or internal term; a command an operator needs stays, on a line of its own, introduced as being for whoever runs the factory (#998).
+- **A product admin or an engineer can be given a card's pull request link by the product role, and a delivered card names its pull request.** The role may give those two people the link to a card's pull request and, when the facts hold it, to the pipeline run that failed (a client still gets none, and a room none: only a private conversation); the card it reads names every pull request its job's record kept, where the engine's last row of a delivered job carries none (#999).
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.5
+
+- #960 Every job that holds a lane and waits on anything, one that errored after its retries included, is listed for attention with the answers that clear it (pull request #983)
+- #994 The product role offers a card correction, the person confirms, and the platform refuses it (pull request #1001)
+- #995 What a person dictates to be recorded is cut at 300 or 400 characters without notice (pull request #1001)
+- #998 The merge and deploy notes on a card do not say, in plain words, whether the change is live and who acts (pull request #1002)
+- #999 A product admin cannot get a card's pull request link from the product role, and a delivered card shows none (pull request #1002)
+- #749 Two deployments that share one board claim a card atomically before working it (pull request #992)
+
+### Merged since v0.3.5
+
+- #983 #960: Every job that holds a lane and waits on anything, one that errored after its retries included, is listed for attention with the answers that clear it, issue #960
+- #1001 What a person dictates is never cut without notice, and a correction the platform refuses is never asked to be confirmed (#994, #995), issues #994, #995
+- #1002 The merge and deploy notes are plain language, and an admin can be given a card's pull request link (#998, #999), issues #998, #999
+- #992 #749: Two deployments that share one board claim a card atomically before working it, issue #749
+
+## 0.3.5 (2026-12-08)
+
+### New behaviour
+
+- **A deployment publishes each project's board through its metrics/event sink when it changes, so a consumer need not ask the panel.** For each project the core publishes the board read model (the shape of `GET /api/board/{project}`) as the `board` model, with a `sha256:` content hash; a read whose hash equals the last one published publishes nothing, and a sink that does not declare it takes the `board` model is given nothing and the board is not read for it (#640).
+  - The board is read on its own, at most once per the board row's `poll_seconds` (the scheduled round, in `beeverforge-work-history`), and once more right after each card action the core performs (a move, a filing, a split, a delivery), whatever the cadence — still only published if the hash changed. That read runs after the card's own transition has returned, on one reused worker thread, so the door's state changes and their order are unchanged. A board whose row does not say `poll_seconds` (GitHub, Jira, Azure) is read on the work-history schedule instead, so a change made in the vendor's own interface is published too; a split is one action and publishes once. The poller's pickup read is unchanged.
+  - A board that could not be read is published as the `readable: false` marker with no board, never as an empty one; an empty board is published as one. A project that runs on tickets alone is published once as `available: false`.
+- **The floor, jobs, attention and decisions read models are published through the metrics/event sink, the same way.** While the panel's process serves, each of the four is published as a model of its own (`floor`, `jobs`, `attention`, `decisions`) when its content changes: at most once per the board's `poll_seconds` (the row's own setting, or 60 seconds on a deployment whose boards declare none), with a `sha256:` content hash, and nothing for an unchanged read (#641).
+  - Each is published once after a core action that succeeds, at once and inside the cadence, except the floor, whose box read waits for its cadence; the models the action did not change publish nothing, and actions that follow one another share the read that comes after them.
+  - "Could not be read" and "empty" stay distinct: a route that refuses or raises is published as `readable: false` with no row, and an empty list is a readable row holding `[]`.
+  - The published row (`read`) is the body of the panel's route, through that route's own read model, so a consumer of the sink and a reader of the panel see the same fields.
+  - A sink that does not declare it takes a model is given nothing and the model is not read for it. Publishing one model reads only its own route: the floor's box read is not paid again for the jobs copy. The shipped SQLite store takes all four in its `publications` table, under the project `*`.
+- **A card is no longer started while a card it `depends_on` is still open, on a floor of several slots.** Pickup used to admit cards by board order and the box gate alone, so with `BEEVERFORGE_MAX_CONCURRENT_JOBS` above 1 a card could start beside its prerequisite, and the parts of one split could run together. A card now stays in the TO-DO column while any card it names (same board) is waiting in the column, held by its repository's box gate, or running as a job of the project; it starts on a later scan once they are no longer in the TO-DO column and have no running or parked job. If the running jobs cannot be listed, the scan fails and is retried instead of starting the card. A dependency that is closed or not on this board holds nothing, and a cycle of waits holds no one. The check adds no forge read, and a floor of one slot behaves as before (#874).
+- **A product can have its turns' search of BeeverForge Knowledge name the person who is asking.** Set `product.knowledge.names_person: true` in a product's registry entry and each search of a turn with an identified person sends that person's subject at the deployment's identity provider as the header `Knowledge-Person`, so the service's answer and audit name the role and the person. It is off unless set: a binding that does not say so sends no such header, whoever is in the turn (#916).
+  - **What leaves the deployment when it is on:** one subject, in that one header, to `BEEVERFORGE_KNOWLEDGE_URL` and to no other address (redirects are not followed). It is the id the platform knows the person by, never text from the message; a turn with no identified person (the worker's own sweep, a chat guest) names none. It is written to no log line, no sentence in the facts and no audit text of the platform.
+  - A knowledge-source row whose `search` takes `person` is handed it; a row that does not is called as before.
+  - A person the service does not know is refused with `403`: the turn gets one gap line saying the person is not known there (not blaming the product's token) and goes on with its answer.
+
+### Fixes
+
+- **The job list no longer parses the project registry once for every job it lists.** The panel's job list, the floor, the stream and `/readyz` all read it, and each row read `registry.yaml` from disk and parsed it again: with a registry of a dozen projects and fifty jobs that was about 2.7 s of a 3.1 s read, against the engine deadline of 3 s. The read was cancelled and never remembered, so every reader started it again, the API sat at 100% CPU, `/readyz` answered 503 about half of the time and a project read `unknown`, with an engine that answered each call in 10 ms. The list now reads the registry once for the scan, and an unreadable registry still lists every job and says so once (#975).
+  - If you raised `BEEVERFORGE_ENGINE_DEADLINE` to get past it, you can set it back.
+- **A merged card whose watched deploy failed or was never seen to finish can be delivered once the change is live, and closing it no longer records it as withdrawn.** When the deploy a project declares as its last stage is red or never seen green, the card waits in Needs Action and tells you to move it to Done once the deploy is green; that move was refused as the factory's column, and closing the card recorded shipped work as withdrawn and told whoever asked for it that it would not be built. Moving such a card to Done (drag it on the board, or run the `beeverforge act card_move … -P column=done` command its comment now names) delivers it as a green deploy does: the card is closed as delivered, it says who said the change is live, and whoever asked for it is told. The move is still refused for any other card, including one whose pull request did not merge. A close of a card whose pull request merged is recorded as delivered, wherever the card sits, and such a card is no longer removed: the removal says to close it instead (#979).
+  - Both readings come from the card's record, so a deployment whose metrics store keeps none (`BEEVERFORGE_METRICS_SINK` unset or `null`) still refuses the move, saying why, and closes such a card by its column as before.
+  - A later run of the deploy that turns green is still not watched: the move to Done is how such a card is delivered.
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.4
+
+- #641 The floor, jobs, attention and decisions read models are published the same way (pull request #973)
+- #640 A deployment publishes each project's board through its metrics/event sink when it changes, so a consumer need not ask the panel (pull request #970)
+- #975 The job list parses the project registry once per row, so a registry of a dozen projects and 50 jobs overrun the 3 s engine deadline and every read fails (pull request #976)
+- #979 After a failed deploy watch, a merged card that is live cannot be delivered: Done is refused and a close records it as withdrawn (pull request #980)
+- #916 A turn's search of BeeverForge Knowledge can name the person who is asking (pull request #977)
+- #874 On a floor with more than one slot, a card can start while a card it depends on is still open (pull request #985)
+
+### Merged since v0.3.4
+
+- #973 #641: The floor, jobs, attention and decisions read models are published the same way, issue #641
+- #970 #640: A deployment publishes each project's board through its metrics/event sink when it changes, so a consumer need not ask the panel, issue #640
+- #976 The job list reads the project registry once for a scan, not once per row (#975), issue #975
+- #980 A merged card whose watched deploy was not seen green is delivered by moving it to Done, and a close never records it as withdrawn (#979), issue #979
+- #977 #916: A turn's search of BeeverForge Knowledge can name the person who is asking, issue #916
+- #985 #874: On a floor with more than one slot, a card can start while a card it depends on is still open, issue #874
+
 ## 0.3.4 (2026-12-07)
 
 ### New behaviour

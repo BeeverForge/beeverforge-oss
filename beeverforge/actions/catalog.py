@@ -34,11 +34,14 @@ from typing import TYPE_CHECKING
 
 from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.actions.base import (
+    ARCHIVE_MISMATCH,
+    ARCHIVE_NEWER,
     CONFLICT,
     DENIED,
     FAILED,
     FLOOR,
     INVALID,
+    MEMORY_PRESENT,
     NOT_FOUND,
     PRODUCT,
     STEP_ALREADY,
@@ -557,6 +560,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
     from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal import TASK_QUEUE, jobs_per_project, max_concurrent_jobs
     from beeverforge.runtime.temporal.io import JobParams, default_sandbox
 
@@ -666,7 +670,8 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 await client.start_workflow(
                     "JobWorkflow",
                     JobParams(project=proj.name, issue=issue, sandbox=scan_sandbox,
-                              image=scan_image, adjust_passes=proj.adjust_passes),
+                              image=scan_image, adjust_passes=proj.adjust_passes,
+                              shared_board=shared_board(proj)),  # #749
                     id=f"beeverforge-{proj.name}-{issue}", task_queue=TASK_QUEUE,
                 )
                 started.append(issue)
@@ -739,6 +744,14 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     if durable:
         return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote)
 
+    # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached `beeverforge run`
+    # claims nothing, so on a board another deployment works it could work a card that deployment
+    # holds: refused here, before anything is spawned, in the sentence the CLI says too.
+    from beeverforge.runtime.claims import refused_without_the_engine
+
+    if why := refused_without_the_engine(found):
+        return refused(CONFLICT, why)
+
     # The local path never validated `box.image` before this — a project that declared one for a
     # sandbox that cannot honour it failed silently, inside the detached subprocess, minutes
     # later, in a log file nobody was watching yet. `resolve_box_image` is cheap (no network, no
@@ -769,6 +782,7 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
 async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool) -> Outcome:
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.factory import resolve_box_image
+    from beeverforge.runtime.claims import shared_board
     from beeverforge.runtime.temporal.io import JobParams
 
     # A DURABLE JOB RUNS ON THE WORKER, so its box must bound more than the code state — the
@@ -793,7 +807,8 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
     try:
         params = JobParams(project=found.name, issue=issue, sandbox=sandbox, promote=promote,
                            image=resolve_box_image(found, sandbox=sandbox),
-                           adjust_passes=found.adjust_passes)
+                           adjust_passes=found.adjust_passes,
+                           shared_board=shared_board(found))  # #749
     except ValueError as exc:
         return refused(INVALID, str(exc))
     try:
@@ -1594,6 +1609,85 @@ async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> 
     return _refusal_of(moved) or _after_the_door(moved, discarded())
 
 
+# ── claim_release — free a card another deployment's claim, or a stuck one, holds (#750) ────────
+
+async def _claim_release(*, project: str, card: str, by: Actor) -> Outcome:
+    """Release a card's claim WHATEVER ITS HOLDER — the operator's hand on a claim nothing else
+    frees (#750): a deployment that is gone for good, a claim whose job's release failed and
+    whose worker has not restarted, a qualified card's claim in a repository the boot does not
+    list.
+
+    THE ONE RELEASE THAT IS NOT THE HOLDER'S, and that is the whole reason it is a catalogue row:
+    `needs_admin` and the floor's scope (the defaults) make it the operator's, `perform` refuses it
+    to anybody else, and its audit line names the holder the claim had (`actions._loggable`), so
+    who freed whose card is on the record. It touches only the claim: a job still working the
+    card on the holder's deployment keeps working it, which is why `choose_when` says to stop
+    that job first.
+
+    Released at the holder it READ, so a claim retaken between the read and the release is not
+    removed: that refuses, and the person reads it again."""
+    import asyncio
+
+    from beeverforge.adapters.forge.base import ClaimFailed, Released, claims_of, display_name
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.runtime import claims
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+    try:
+        forge = build_forge(found)
+    except Exception as exc:  # noqa: BLE001 — a forge that cannot be built is said, by name
+        return refused(UNAVAILABLE, f"{found.name}'s forge could not be built ({exc}) — nothing "
+                                    f"was released; fix the project's forge and ask again.")
+    if claims_of(forge) != "atomic":
+        return refused(CONFLICT, f"{display_name(forge)} reports claims: unsupported — "
+                                 f"{found.name}'s cards are never claimed there, so there is no "
+                                 f"claim to release.")
+    try:
+        said = await asyncio.to_thread(claims.release_any, found, card, forge=forge)
+    except ClaimFailed as exc:
+        return refused(FAILED, f"the claim of {card} on {found.name} was not released: {exc}.")
+    except Exception as exc:  # noqa: BLE001 — the forge's own words, never a traceback
+        return refused(UNAVAILABLE, f"the claim of {card} on {found.name} could not be read or "
+                                    f"released ({str(exc)[:200]}) — nothing was changed; ask "
+                                    f"again once the forge answers.")
+    if not isinstance(said, Released):
+        return refused(NOT_FOUND, f"{card} on {found.name} has no claim — there is nothing to "
+                                  f"release, and any deployment sharing the board may pick it up.")
+    log.warning("CLAIM_RELEASED %s#%s by %s — it was held by %s", found.name, card, by,
+                said.holder)
+    return done(f"released the claim of {card} on {found.name} — {said.holder} held it. Any "
+                f"deployment sharing the board may pick the card up now; a job still working it "
+                f"on that deployment was not stopped.",
+                project=found.name, card=card, previous=str(said.holder), by=str(by))
+
+
+async def _the_claim_after(client, found, issue: str, *, run: str) -> str:
+    """Release `issue`'s claim THROUGH THE WORKER, after its job is gone (#750) — a stop, which
+    terminates a workflow that then runs no code, or a card closed — if it names `run`, the job
+    that is gone: a claim a live job took is never freed. `""` when there is nothing to say: the
+    board is not shared, or the claim was released or absent. Else ONE SENTENCE saying the claim
+    stays and how to free it. Never a refusal: the stop or the close already happened."""
+    from beeverforge.runtime.claims import shared_board
+    from beeverforge.runtime.temporal import view as tv
+    from beeverforge.util.causes import first_message
+
+    if not shared_board(found):
+        return ""
+    try:
+        held = await tv.release_claim_on_worker(client, found.name, issue, run=run)
+    except Exception as exc:  # noqa: BLE001 — said in the answer, never a refusal of what happened
+        log.warning("the claim of %s#%s was not released after its job ended (%s)", found.name,
+                    issue, first_message(exc, limit=160))
+        return (f"Its card's claim could not be released here ({first_message(exc, limit=120)}): "
+                f"the worker releases it when it next starts, and `claim_release` frees it now.")
+    if held:
+        return (f"Its card's claim is {held}'s, not this job's, so it was left as it is; "
+                f"`claim_release` frees it if that job is gone.")
+    return ""
+
+
 # ── stop — end a job that is going nowhere, without opening the engine ──────────────────────────
 
 async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
@@ -1664,6 +1758,7 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             f"the run, and `stop` is for a job nothing else can reach.")
 
     why = str(reason or "").strip()[:280]
+    claim = {"said": ""}
 
     async def terminate() -> Outcome | None:
         try:
@@ -1680,6 +1775,9 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
             # (`view._a_write` holds the writes `view.py` makes; this one is made here). On every
             # exit, as `_a_write` does: a terminate that raised may still have been taken.
             tv.forget_jobs()
+        # A TERMINATED WORKFLOW RUNS NO CODE, so it cannot release its own claim (#750): its
+        # worker does, now, or the card stays held against every other deployment
+        claim["said"] = await _the_claim_after(client, found, issue, run=tv.chain_of(described))
         return None
 
     # A CARD THE DOOR WOULD NOT MOVE STILL HAS ITS JOB ENDED (#766, `_the_door_does_not_take`):
@@ -1693,7 +1791,8 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
         worker, told = _what_the_worker_hears(described, now=_now())
         return done(
             f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
-            + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board),
+            + await _where_the_card_goes(found, issue, seen, by=by, tracker=tracker, board=board)
+            + (f" {claim['said']}" if claim["said"] else ""),
             project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=False,
             worker=worker)
     moved = await _through_the_door(found, issue, CardEvent.STOPPED, by=by, why=why,
@@ -1710,7 +1809,8 @@ async def _stop(*, project: str, issue: str, by: Actor, reason: str = "") -> Out
     return _after_the_door(moved, done(
         f"#{issue}: the engine ended its workflow on {by}'s stop — the floor is free. {told}. "
         f"This does not resume: the ticket goes back to the board and a fresh job starts from "
-        f"the beginning, so whatever that run had in flight is gone.",
+        f"the beginning, so whatever that run had in flight is gone."
+        + (f" {claim['said']}" if claim["said"] else ""),
         project=found.name, issue=issue, by=str(by), reason=why, freed=True, settled=settled,
         worker=worker))
 
@@ -6606,8 +6706,38 @@ async def _card_close(*, project: str, issue: str, by: Actor, reason: str = "") 
                else "its pull request merged")
     how = (f"as delivered, because {because} — what it shipped stays on the record" if delivered
            else "it is off the board, not deleted")
-    return _after_the_door(moved, done(f"closed {issue} ({by}) — {how}, and its thread is intact",
+    # A CLOSED CARD'S CLAIM IS RELEASED (#750): no job is on it (the close refuses one that is),
+    # and a claim its last job kept would hold a card nobody works
+    claim = await _the_closed_cards_claim(proj, issue)
+    return _after_the_door(moved, done(f"closed {issue} ({by}) — {how}, and its thread is intact"
+                                       + (f". {claim}" if claim else ""),
                                        project=proj.name, issue=str(issue), delivered=delivered))
+
+
+async def _the_closed_cards_claim(proj, issue: str) -> str:
+    """`_the_claim_after` for a closed card, naming the run its claim holds: the close refuses a
+    card a job is on, so that run is not running. The forge and the engine asked only for a shared
+    board, and the worker only for a card that has a claim."""
+    import asyncio
+
+    from beeverforge.adapters.forge.registry import build_forge
+    from beeverforge.runtime import claims
+    from beeverforge.util.causes import first_message
+
+    if not claims.shared_board(proj):
+        return ""
+    try:
+        holder = await asyncio.to_thread(claims.holder_of, proj, issue, forge=build_forge(proj))
+    except Exception as exc:  # noqa: BLE001 — said in the answer, never a refusal of the close
+        return (f"Its claim could not be read here ({first_message(exc, limit=120)}): "
+                f"`claim_release` frees it once the forge answers.")
+    if holder is None:
+        return ""
+    client, unreachable = await _connected()
+    if unreachable:
+        return ("Its claim could not be released here, the engine did not answer: "
+                "`claim_release` frees it now.")
+    return await _the_claim_after(client, proj, issue, run=holder.run)
 
 
 async def _card_remove(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
@@ -8934,6 +9064,148 @@ async def _project_remove(*, project: str, by: Actor) -> Outcome:
     return done(f"removed {project!r}", project=project)
 
 
+async def _project_memory_export(*, project: str, by: Actor) -> Outcome:
+    """What the product role remembers about a project, written into one archive another
+    deployment imports (`product/memory_archive.py`): every layer `project forget` forgets, each
+    carried or said not to be, with a manifest of the layers, their counts, the core that wrote it
+    and its digest.
+
+    REFUSED WHILE A JOB OR A TURN RUNS ON THE PROJECT, by forget's own reading of the engine: what
+    runs writes to the layers this reads as it moves, so an archive taken under it is a memory of
+    no one moment. The archive is written beside the backups `forget` takes, private; the shell
+    moves it where it was asked, and the panel streams it and deletes it."""
+    import asyncio
+
+    from beeverforge.product import forget
+    from beeverforge.product import memory_archive as carry
+
+    try:
+        found = forget.target(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was exported")
+    flight = await forget.in_flight(found)
+    if flight.unread:
+        return refused(UNAVAILABLE, carry.busy(flight, nothing="exported"), project=project)
+    if carry.busy(flight, nothing="exported"):
+        return refused(CONFLICT, carry.busy(flight, nothing="exported"), project=project)
+    try:
+        out = await asyncio.to_thread(carry.write_archive, found)
+    except carry.Uncarriable as exc:
+        return refused(CONFLICT, f"{exc}. Nothing was exported.", project=project)
+    said = "; ".join(f"{layer}: " + ", ".join(f"{n} {what}" for what, n in counts.items())
+                     for layer, counts in out.counts.items())
+    return done(f"exported what the product role remembers about {project} to {out.path} — "
+                f"{said}", project=project, path=str(out.path), counts=out.counts,
+                layers=out.manifest["layers"], core=out.manifest["core"],
+                digest=out.manifest["digest"])
+
+
+def _memory_archive_path(archive: object, *, by: Actor) -> tuple[Path | None, Outcome | None]:
+    """Where the archive `archive` names is, for THIS caller — `_import_source`'s rule (#993): the
+    shell names any path, every other caller only a name inside the deployment's import folder,
+    so no credential that reaches this row can make it read the server's own files."""
+    from beeverforge.product import memory_archive as carry
+
+    raw = str(archive or "").strip()
+    if by.via == "cli":
+        return Path(raw).expanduser(), None
+    box = carry.inbox()
+    spelled = Path(raw)
+    try:
+        inside = (not spelled.is_absolute() and ".." not in spelled.parts
+                  and (box / raw).resolve().is_relative_to(box.resolve())
+                  and (box / raw).resolve() != box.resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    if not inside:
+        return None, refused(DENIED, f"{raw!r} is not an archive in this deployment's import "
+                                     f"folder ({box}) — send the archive to the panel, or import "
+                                     f"it from the shell. Nothing was imported.")
+    return box / raw, None
+
+
+async def _project_memory_import(*, project: str, archive: str, by: Actor,
+                                 replace: bool = False) -> Outcome:
+    """An archive `project_memory_export` wrote, restored into the project registered here under
+    the same name — every layer it carries, through each store's own write.
+
+    IT DOES NOT WRITE OVER A MEMORY. When any layer already holds something for the project it is
+    refused `memory_present`, naming what is there; with `replace` that is forgotten first through
+    forget's own doors, a backup taken before. An archive is checked whole before any store is
+    touched: a manifest or a member that does not match its digest, another project's memory and
+    one a newer core wrote are refused, and nothing is written. Refused, like the export, while a
+    job or a turn runs on the project."""
+    import asyncio
+
+    from beeverforge.product import forget
+    from beeverforge.product import memory_archive as carry
+    from beeverforge.util.causes import first_message
+
+    try:
+        found = forget.target(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was imported")
+    where, bad = _memory_archive_path(archive, by=by)
+    if bad:
+        return bad
+    if where is None or not where.is_file():
+        return refused(NOT_FOUND, f"there is no archive at {where} — nothing was imported.",
+                       project=project)
+    flight = await forget.in_flight(found)
+    if flight.unread:
+        return refused(UNAVAILABLE, carry.busy(flight, nothing="imported"), project=project)
+    if carry.busy(flight, nothing="imported"):
+        return refused(CONFLICT, carry.busy(flight, nothing="imported"), project=project)
+    try:
+        brought = await asyncio.to_thread(carry.read, where, found)
+    except carry.BadArchive as exc:
+        if exc.reason == carry.NEWER:
+            return refused(CONFLICT, str(exc), reason=ARCHIVE_NEWER, project=project)
+        return refused(INVALID, str(exc), reason=ARCHIVE_MISMATCH, project=project)
+    except carry.Uncarriable as exc:
+        return refused(CONFLICT, f"{exc}. Nothing was imported.", project=project)
+    try:
+        here = await asyncio.to_thread(carry.held, found)
+    except carry.Uncarriable as exc:
+        return refused(CONFLICT, f"{exc}. Nothing was imported.", project=project)
+    backup = ""
+    if here and not replace:
+        said = "; ".join(f"{layer} (" + ", ".join(f"{n} {what}" for what, n in counts.items())
+                         + ")" for layer, counts in here.items())
+        return refused(CONFLICT, f"{project} already holds memory here — {said}. Nothing was "
+                                 f"imported; forget it first (`beeverforge project forget "
+                                 f"{project}`), or import with replace to write the archive's "
+                                 f"in its place.", reason=MEMORY_PRESENT, project=project,
+                       present=here)
+    if here:
+        try:
+            backup = str(await asyncio.to_thread(forget.backup, found))
+            cleared = await asyncio.to_thread(carry.clear, found, list(here))
+        except (forget.CannotBackUp, forget.Unforgettable) as exc:
+            return refused(CONFLICT, f"{exc} — nothing was imported.", project=project)
+        left = [w for w in cleared if w.state != forget.FORGOTTEN]
+        if left:
+            return refused(FAILED, "what is here could not all be forgotten, so nothing was "
+                                   "imported: " + "; ".join(w.line() for w in left),
+                           project=project, backup=backup)
+    try:
+        counts = await asyncio.to_thread(carry.restore_layers, found, brought)
+    except Exception as exc:  # noqa: BLE001 — said, naming the layers that landed
+        reference = failure_reference()
+        log.exception("project_memory_import of %s failed reference=%s", project, reference)
+        return refused(FAILED, f"the import of {project}'s memory stopped: {first_message(exc)}. "
+                               f"Import it again with replace once the store answers.",
+                       project=project, reference=reference, backup=backup)
+    said = "; ".join(f"{layer}: " + ", ".join(f"{n} {what}" for what, n in c.items())
+                     for layer, c in counts.items())
+    return done(f"imported what the product role remembers about {project} — {said}. "
+                f"{carry.RESTART_SENTENCE}.", project=project, counts=counts,
+                replaced=bool(here), backup=backup,
+                not_carried={row["layer"]: row.get("said", "")
+                             for row in brought.manifest.get("layers", [])
+                             if not row.get("carried")})
+
+
 async def _project_set_model(*, project: str, model: str, by: Actor,
                              role: object = "") -> Outcome:
     """Which model the coding agent runs for this project — one string for every role, or with
@@ -10631,6 +10903,21 @@ CATALOG: dict[str, ActionSpec] = {
                         "the platform working and it has its own verb",
         ),
         ActionSpec(
+            name="claim_release",
+            summary="release a card's claim whatever deployment holds it, so any deployment "
+                    "sharing the board may pick the card up",
+            run=_claim_release,
+            refuses=(NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "card"),
+            params={"card": "the card whose claim to release, as its board names it, e.g. `87` "
+                            "or `CONT-412`"},
+            choose_when="when a card stays claimed by a deployment that no longer works it — one "
+                        "that is gone, or whose own release failed and whose worker has not "
+                        "restarted (doctor lists those). Stop the card's job first if one still "
+                        "runs on the holder: this frees the claim, never the job. Audited with the "
+                        "holder it had",
+        ),
+        ActionSpec(
             name="scan",
             summary="scan a project's TO-DO column now and start what the floor allows",
             run=_scan,
@@ -11440,6 +11727,27 @@ CATALOG: dict[str, ActionSpec] = {
             installation=True,
             # A PROJECT BEFORE ITS CODE IS REMOVED TOO (#992): taking it out of the registry reads
             # nothing of its code
+            needs_code=False,
+        ),
+        ActionSpec(
+            name="project_memory_export",
+            summary="write what the product role remembers about a project into one archive "
+                    "another deployment imports — every layer `project forget` covers",
+            run=_project_memory_export,
+            refuses=(CONFLICT, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            # A PROJECT BEFORE ITS CODE HAS A MEMORY TOO: its conversations come first
+            needs_code=False,
+        ),
+        ActionSpec(
+            name="project_memory_import",
+            summary="restore an archive `project_memory_export` wrote into the project registered "
+                    "here — refused while its memory holds anything, unless it replaces",
+            run=_project_memory_import,
+            refuses=(ARCHIVE_MISMATCH, ARCHIVE_NEWER, CONFLICT, DENIED, FAILED, MEMORY_PRESENT,
+                     NOT_FOUND, UNAVAILABLE),
+            required=("project", "archive"),
+            optional=("replace",),
             needs_code=False,
         ),
         ActionSpec(

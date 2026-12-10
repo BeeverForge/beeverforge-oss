@@ -182,6 +182,19 @@ _SCHEMA = (
            removed_at TEXT NOT NULL,
            PRIMARY KEY (project, ref)
        )""",
+    # A card's CLAIM (#749): which deployment took it, so two deployments sharing this board never
+    # both work it. The primary key IS the claim — an INSERT of a key already there is refused —
+    # and it is keyed by the repository's path and the card's key, never by a project name, which
+    # two deployments may spell differently for one board. A NEW TABLE, so `IF NOT EXISTS` is the
+    # whole migration.
+    """CREATE TABLE IF NOT EXISTS claims (
+           repo       TEXT NOT NULL,
+           card       TEXT NOT NULL,
+           deployment TEXT NOT NULL,
+           run        TEXT NOT NULL DEFAULT '',
+           claimed_at TEXT NOT NULL,
+           PRIMARY KEY (repo, card)
+       )""",
 )
 
 #: Columns `_SCHEMA` gained after files holding that table were already out in the world, as

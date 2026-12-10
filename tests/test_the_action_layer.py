@@ -204,6 +204,7 @@ OWNED = {
     "act_job": "resume/skip",                # the durable signal to a parked job
     "_already_ended": "dismiss",             # a held job closed by a person: the `dismissed` line (#653)
     "create_ticket": "card_create",          # opening a card on the client's board
+    "release_any": "claim_release",          # a card's claim released whatever its holder (#750)
     # queueing — the gesture that authorises spending. #414 moved the move itself (`set_column`)
     # into the card's door, whose guard fails on it anywhere outside; what this row owns is the
     # judgement of WHERE a person may move a card: the queue or the backlog, never the factory's
@@ -323,6 +324,10 @@ OWNED = {
     # binds an identifier a front end legitimately needs forbids the wrong thing. What the row
     # owns besides the write is the answer to a name the registry does not hold, with its roster.
     "_no_such_project": "project_remove",
+    # a project's memory moved between deployments (#752): the archive written and the layers
+    # restored — a front end that did either would carry memory past the rows' refusals
+    "write_archive": "project_memory_export",
+    "restore_layers": "project_memory_import",
     # which axes an address is registered as — the kind on every axis and the coordinates a kind
     # needs (ADR-0049 D2, `doors.axes_for` since #992): a front end that wrote them itself would
     # be the fourth copy of the rule the three registering doors used to each carry

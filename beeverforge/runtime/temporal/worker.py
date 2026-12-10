@@ -44,6 +44,7 @@ from beeverforge.runtime.temporal.activities import (
     check_deploy_status,
     check_pr_merged,
     check_pr_status,
+    claim_card,
     close_pr,
     conversation_fast,
     conversation_overheard,
@@ -93,6 +94,7 @@ from beeverforge.runtime.temporal.activities import (
     record_outcome,
     refresh_knowledge,
     refresh_product_knowledge,
+    release_claim,
     release_prod,
     repair_ci,
     review_pr,
@@ -107,6 +109,7 @@ from beeverforge.runtime.temporal.activities import (
     techlead_watch,
     tell_the_requester,
     tell_the_requester_it_merged,
+    the_claim_id,
     tracker_budgets,
     update_pr_branch,
     verify_gate_seal,
@@ -127,7 +130,9 @@ from beeverforge.runtime.temporal.workflow import (
     AskWorkflow,
     BoxProveWorkflow,
     CardQuestionSweepWorkflow,
+    ClaimReleaseWorkflow,
     CoordinatorWorkflow,
+    DeploymentProbeWorkflow,
     DeployWatchWorkflow,
     GateKeyProbeWorkflow,
     JobWorkflow,
@@ -185,6 +190,11 @@ WORKER_ACTIVITIES = [
     # unregistered activity fails at exactly that moment.
     merge_pr_now, merge_pr_saying_why, close_pr, adjust_pr, review_pr,
     coordinator_advise, notify_coordinator, notify_coordinator_say,
+    # #749 — a job's claim on its card, the first thing a job of a shared board does, and the id
+    # it claims as, for a doctor run in the panel
+    claim_card, the_claim_id,
+    # #750 — a job's claim released at its exit, and by the worker for a job that is gone
+    release_claim,
     mark_needs_action, settle_ticket, record_outcome, diagnose_impediment, record_job_metrics,
     # #401 — the requester told the change is theirs to try, from the merge watch
     tell_the_requester,
@@ -452,6 +462,18 @@ async def main() -> None:
             "tech-lead rounds and the product sweep may not be scheduled at all. Nothing will "
             "report their absence; check the Temporal UI.", exc)
 
+    # THE CLAIMS THIS DEPLOYMENT HOLDS WITH NO JOB RUNNING ARE RELEASED (#750), before a worker
+    # polls: a claim whose job ended while the worker was down, or whose release failed, holds its
+    # card against every deployment sharing the board, and no clock ever frees it. Never fatal, and
+    # never silent: each release is one line, and a forge that did not answer is said.
+    from beeverforge.runtime import claims as _claims
+
+    try:
+        await _claims.release_orphans(client)
+    except Exception as exc:  # noqa: BLE001 — serving jobs matters more than reconciling claims
+        log.error("COULD NOT RECONCILE THE CLAIMS THIS DEPLOYMENT HOLDS (%s) — doctor lists any "
+                  "held with no job running, and `claim_release` frees one", exc)
+
     # (A second, watch-only reconcile stood here. `ensure_all` above already calls
     # `ensure_techlead_watch`, and has since f1d9fb2 — the duplicate was added on a mistaken
     # reading that nothing called it, and reconciled half of what the line above reconciles.)
@@ -489,7 +511,11 @@ async def main() -> None:
                    # one per conversation with the product role (#266 slice 3)
                    ConversationWorkflow,
                    # `beeverforge doctor`'s question: does this worker accept the key there?
-                   GateKeyProbeWorkflow],
+                   GateKeyProbeWorkflow,
+                   # `beeverforge doctor`'s other question: which id does this worker claim as?
+                   DeploymentProbeWorkflow,
+                   # a claim released as this worker, for a stopped job or a closed card (#750)
+                   ClaimReleaseWorkflow],
         activities=WORKER_ACTIVITIES,
         # EVERY ACTIVITY WHOSE INPUT NAMES A PROJECT LOGS ABOUT IT (#681): with JSON log lines,
         # each record a job, a check or a sweep writes says the project and its product.

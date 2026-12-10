@@ -629,6 +629,69 @@ def project_forget(
         raise typer.Exit(1)
 
 
+@project_app.command("export-memory")
+def project_export_memory(
+    name: str,
+    to: str = typer.Option(None, "--to", help="where to write the archive — a file, or a folder "
+                                              "to write it in; the default is the deployment's "
+                                              "exports folder, beside its backups"),
+) -> None:
+    """Write what the product role remembers about a project into one archive, for `beeverforge
+    project import-memory` on another deployment.
+
+    Every layer `project forget` covers: the conversations, the files sent in them and their
+    names, the loop ledger, the records and the intake are carried; the engine's runs, the closed
+    cards, the context repository and the processes' copies are not, each said why. The archive
+    names its layers, their counts, the core that wrote it and its digest, and holds no
+    credential: every text in it, the text files people sent included, is redacted, and every
+    other file is read whole (inflated, decoded, as its reading row reads it) — one holding a
+    credential, or one that cannot be read whole, refuses the export by name. A picture's pixels
+    are not read. Refused while a job or a conversation turn runs on the project."""
+    import shutil
+
+    outcome = _perform("project_memory_export", project=name)
+    if not outcome.ok:
+        _refuse_the_row(outcome, name)
+    written = Path(str(outcome.data["path"]))
+    if to:
+        target = Path(to).expanduser()
+        if target.is_dir():
+            target = target / written.name
+        try:
+            shutil.move(str(written), str(target))
+        except OSError as exc:
+            typer.echo(f"✗ the archive was written to {written}, and could not be moved to "
+                       f"{target} ({exc}) — move it yourself")
+            raise typer.Exit(1) from None
+        written = target
+    typer.echo(f"✓ {outcome.message.replace(str(outcome.data['path']), str(written))}")
+    typer.echo(f"  digest {outcome.data.get('digest')} — it holds what people said to the "
+               f"product role: keep it where only operators can read it, and delete it once it "
+               f"is imported")
+
+
+@project_app.command("import-memory")
+def project_import_memory(
+    name: str,
+    archive: str,
+    replace: bool = typer.Option(False, "--replace", help="forget what the project's memory "
+                                                          "already holds here (a backup first) "
+                                                          "and write the archive's in its place"),
+) -> None:
+    """Restore an archive `beeverforge project export-memory` wrote, into the project registered
+    here under the same name.
+
+    Refused when any layer already holds memory for the project, unless --replace; refused for an
+    archive whose manifest or a member does not match its digest, one of another project, and one
+    a newer core wrote — nothing written in any of those. Refused while a job or a conversation
+    turn runs on the project. Ends with what each layer came to, and that the worker and the panel
+    restart."""
+    outcome = _perform("project_memory_import", project=name, archive=archive, replace=replace)
+    if not outcome.ok:
+        _refuse_the_row(outcome, name)
+    typer.echo(f"✓ {outcome.message}")
+
+
 @project_app.command("update")
 def project_update(
     name: str,
@@ -3834,6 +3897,7 @@ def run(
     # routing that put it there.
     from beeverforge.runtime.card_repo import _runner_view
 
+    _not_on_a_shared_board(project)
     view, _ = _runner_view(project, issue)
     box = _box_kind(sandbox)
     resolved = resolve_box_image(view, explicit=image, sandbox=box)
@@ -3870,6 +3934,7 @@ def poll(
     if not project.enabled:
         typer.echo(f"{name}: framework OFF — nothing picked up")
         return
+    _not_on_a_shared_board(project)
     from beeverforge.adapters.board import build_board
 
     # ASK THE FACTORY WHETHER THERE IS A BOARD; do not infer it from GitHub's option names. This
@@ -3973,6 +4038,17 @@ def _get_project(name: str):
                    f"`beeverforge project add {name} <path-or-clone-url> --repo <org>/<repo>` "
                    f"first. Registered here: {_registered_here(reg, refusing=name)}.")
         raise typer.Exit(2) from None
+
+
+def _not_on_a_shared_board(project) -> None:
+    """Return, or say why a card of `project` is not worked here and exit 1 (#749): a project that
+    shares its board has each card claimed by its durable job first, and `run` and `poll` work a
+    card in this process, claiming nothing."""
+    from beeverforge.runtime.claims import refused_without_the_engine
+
+    if why := refused_without_the_engine(project):
+        typer.echo(f"✗ {why}")
+        raise typer.Exit(1)
 
 
 def _with_its_code(project, waiting: str):

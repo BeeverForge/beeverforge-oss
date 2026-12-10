@@ -87,6 +87,14 @@ ENGINE_UNREACHABLE = "engine_unreachable"
 RAISED = "raised"
 #: the row's implementation returned something that is not an Outcome
 REPORTED_NOTHING = "reported_nothing"
+#: an import found the project's memory already here, and was not told to replace it — CONFLICT,
+#: told apart because the remedy is a word the caller adds (`replace`), not a wait
+MEMORY_PRESENT = "memory_present"
+#: an archive whose manifest or a member does not match its digest, or is not of this project —
+#: INVALID, told apart because no retry of the same file will do: it must be exported again
+ARCHIVE_MISMATCH = "archive_mismatch"
+#: an archive a newer core wrote — CONFLICT, told apart because the remedy is an upgrade
+ARCHIVE_NEWER = "archive_newer"
 
 #: What `perform` itself may refuse ANY row with, before or around its runner — in the order it
 #: checks them. `actions.reasons` narrows it per row: `bad_ref` only for a row that takes an
@@ -97,7 +105,8 @@ AROUND_EVERY_ROW = (BAD_PARAMETERS, BAD_REF, OUT_OF_SCOPE, NOT_THE_INSTALLATIONS
 
 #: Every reason a refusal may carry. Closed, like `CODES`, so a typo is an error at the refusal
 #: rather than a word no program was told to expect.
-REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW}
+REASONS = frozenset(CODES - {OK}) | {UNKNOWN_ACTION, *AROUND_EVERY_ROW, MEMORY_PRESENT,
+                                     ARCHIVE_MISMATCH, ARCHIVE_NEWER}
 
 
 # ── where an action lives, and where a credential may go ─────────────────────────────────────────
@@ -369,6 +378,11 @@ PARAMS: dict[str, str] = {
             "looks next, so a held queue can be told from an outage",
     "docs_repo": "the repository that holds the product's requirements, spelled the way this "
                  "project's forge names one of its repositories",
+    # a project's memory, carried between deployments (`product/memory_archive.py`)
+    "archive": "the archive `project_memory_export` wrote: any path from the shell, and from "
+               "anywhere else its name in the deployment's import folder",
+    "replace": "`true` to forget what the project's memory already holds here and write the "
+               "archive's in its place — without it an import refuses while anything is there",
 }
 
 

@@ -229,9 +229,10 @@ _CLOSE_RE = re.compile(
     rf"\[\[FECHAR:\s*(?P<number>{_CARD})\s*"
     rf"(?:;\s*(?:em\s+favor\s+d[oae]|in\s+favou?r\s+of)\s+(?P<in_favour_of>{_CARD})\s*)?"
     rf"(?:;\s*(?P<reason>{_THEIR_WORDS}*))?\]\]", re.IGNORECASE)
-#: The corrected text may run over lines — it is a card's description — and ends at the `]]`.
+#: The corrected text may run over lines — it is a card's description — and ends at the `]]`. NO
+#: UPPER BOUND: one over it lost the marker and the person was told nothing; the engine refuses it.
 _CORRECT_RE = re.compile(
-    rf"\[\[CORRIGIR:\s*(?P<number>{_CARD})\s*;\s*(?P<text>(?:(?!\]\])[\s\S]){{3,2000}})\]\]",
+    rf"\[\[CORRIGIR:\s*(?P<number>{_CARD})\s*;\s*(?P<text>(?:(?!\]\])[\s\S]){{3,}})\]\]",
     re.IGNORECASE)
 _RETITLE_RE = re.compile(
     rf"\[\[TITULO:\s*(?P<number>{_CARD})\s*;\s*(?P<title>{_THEIR_WORDS}{{2,200}})\]\]",
@@ -1247,7 +1248,9 @@ class ProductRole:
             "end with [[CORRIGIR: <card>; <what it should say, in their words>]] on its own line, "
             "or [[TITULO: <card>; <the new title>]] when only its title changes. "
             f"{STAGED_AFTER_YOUR_REPLY} The text replaces what the card says, under their name: "
-            "carry their words, never yours.\n\n"
+            "carry their words, never yours. A card that carries out a requirement (its text says "
+            "\"Executes REQ-NNNN\") is never corrected this way, and the platform answers for you "
+            "that the change starts in the requirement: do not announce a correction for it.\n\n"
             "IF THEY ASK TO WRITE A CARD'S CRITERIA FROM AN AGREED REQUIREMENT — \"align #288 to "
             "requirement 6\" — end with [[ALINHAR: <card>; REQ-NNNN]] on its own line. "
             f"{STAGED_AFTER_YOUR_REPLY} It replaces what the card must satisfy with what the "

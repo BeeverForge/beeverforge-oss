@@ -588,6 +588,86 @@ the column, and `/api/projects` reports it on each project.
   Each deployment holds by its own registry, so one with a shorter
   list starts a card another holds.
 
+### Two deployments on one board: `shared_board`
+
+A second deployment, with its own Temporal namespace, can register the same project and board to
+add capacity. Each engine refuses a second job for a card only inside its own namespace, so the
+two could both start one card, and both push its branch. Turn `shared_board` on for the project
+in **each** deployment's registry entry (`shared_board: true`; off by default):
+
+- **What is claimed: the card, before its job does anything.** The job's first step, before it
+  narrates, reads the card's title or moves it out of the pickup column, creates the card's claim
+  in the card's own repository: `refs/beeverforge/claims/<card>`. The create refuses a claim that
+  already exists, so only one deployment wins it. On GitHub the ref points at an annotated tag
+  whose message names the deployment and the job's run, and every call is REST, so a claim spends
+  no GraphQL points. On Azure Repos it is one push whose ref update names `oldObjectId` as forty
+  zeroes. On the local forge it is a unique row in `board.db`.
+- **A job whose card another deployment claimed ends `claimed_elsewhere`.** It moves nothing and
+  comments nothing, frees its slot, and leaves one `BEEVERFORGE_CLAIMED_ELSEWHERE <card>
+  <deployment>` line in the worker's log and one line in the card's journal. A claim the
+  deployment itself holds (a resume, its own card started again) is its own, and the job goes on.
+  A claim that cannot be decided, a refusal other than "already exists", ends the job as failed
+  with the forge's words, and the card is not worked. A forge that does not answer (a 5xx on
+  GitHub; a 5xx or no answer at all on Azure Repos) is not a refusal: the claim is read back, and
+  asked again when none is there.
+- **A scan leaves a card another deployment claimed in the column**, before the lane and the floor
+  count it, so it takes no slot here. The scan reads one claim per card it would start; with
+  `shared_board` off it reads nothing.
+- **A deployment is named by `BEEVERFORGE_DEPLOYMENT` on its worker**, or, unset, by its engine
+  namespace and task queue (`<namespace>/beeverforge-jobs`). The worker that runs the claim names
+  it; the panel or the CLI that started the job does not. Set it in `.env.compose`, which both
+  halves read, on each deployment: two engines that both use a namespace called `default` would
+  otherwise hold each other's claims, so `doctor` refuses `shared_board` while the worker's id is
+  derived. Doctor judges the WORKER'S id wherever it runs: a doctor run in the panel asks the
+  live worker, through the engine, which id it claims as. A worker that does not answer within ten
+  seconds leaves the id unknown, and doctor refuses `shared_board` and says to run it on the
+  worker (`docker compose exec worker beeverforge doctor`). A project whose board is not shared
+  asks nothing. It prints the id on its `deployment` line and the setting on
+  each project's `shared_board` line.
+- **Only a durable job claims.** A card worked without the engine claims nothing, so on a project
+  with `shared_board` on the panel's non-durable start, `beeverforge run` and `beeverforge poll`
+  refuse, naming the setting: start the card durably instead.
+- **A forge that cannot create atomically cannot claim.** Its row reports `claims: unsupported`
+  (an add-on written before claims existed, for instance); `doctor` refuses `shared_board` on for
+  that project, and a scan starts none of its cards.
+
+**What is not claimed: the rounds.** The tech-lead's watch, the knowledge refresh, the card-question
+sweep and the product sweep are not cards; run them from one deployment by turning `rounds` off on
+the others (`project_set_rounds`, [the front-end API](reference/the-front-end-api.md)).
+
+**A claim never outlives its job.** No clock decides who holds a card; the claim is released:
+
+- **When its job ends**: done, failed, stopped, skipped, discarded, split, or with its pull request
+  merged or closed, and when a person closes the card. Every release names the claim's deployment
+  AND its run — the job's own, the run a stop ended, the run a closed card's claim names — so a
+  claim another deployment, or a live job of the same deployment, took in the meantime is never
+  touched; one `BEEVERFORGE_CLAIM_RELEASED <card>` line says each release. A stopped job's workflow
+  is terminated and runs no code, so the stop asks the worker to release it.
+- **The forge deletes a claim only while it is the one read.** GitHub's release is GraphQL
+  `updateRefs` with `beforeOid` the claim's own tag object, and Azure DevOps' a ref update with
+  `oldObjectId` its own commit: a claim retaken between the read and the delete stays, and the
+  release refuses saying it changed. The forge credential needs `contents: write` (GitHub) or
+  permission to delete refs (Azure DevOps).
+- **Not while a person is on the card.** A job parked on hold, needing refinement or blocked keeps
+  its claim, so another deployment never takes a card somebody is answering — across a restart
+  too: the boot and `doctor` read the park from the card's journal, the ending line the job's own
+  exit wrote, because the engine keeps a closed job only for its retention window. A cancelled
+  job is no park, though its journal says `on_hold`: a claim one left behind (its release failed)
+  is released at the next boot and named by `doctor`. A person who
+  moves the card back to the pickup column starts it again on the deployment that holds it: the
+  new job releases the old claim and claims the card in its own name.
+- **At the worker's boot**, every claim the deployment holds for a job that is gone — its run not
+  running in its namespace, and its card's journal not ending on a park — is released, naming that
+  run, one `BEEVERFORGE_CLAIM_RELEASED_AT_BOOT` line each. Only the project's own repository is
+  listed: a card qualified with another repository (`acme/web#9`) is released by its job's own
+  exit or by hand.
+- **`doctor` lists the claims a deployment holds for a job that is gone** on a failed `claims`
+  line, so a stuck claim is visible before anybody asks why a card is never picked up.
+- **By hand**: `claim_release` (`project`, `card`) releases a card's claim whatever deployment holds
+  it, from `POST /api/act/claim_release` or `beeverforge act claim_release -p <project> -P
+  card=<card>`. It needs the operator role, and its audit line names the holder the claim had. It
+  frees the claim, not the job: stop a job still working the card on the holder first.
+
 **An OpenFactory 0.7 deployment upgraded in place, on the same Temporal server.** BeeverForge's
 task queue is `beeverforge-jobs` and its schedules are named `beeverforge-*`; 0.7's were
 `openfactory-jobs` and `openfactory-*`. Until 1.0:
