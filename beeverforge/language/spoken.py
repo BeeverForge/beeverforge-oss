@@ -256,23 +256,25 @@ def _portuguese(text: str) -> str | None:
     return None
 
 
-def read(text: str) -> str | None:
+def read(text: str, *, firm: bool = False) -> str | None:
     """The language a message is written in, or None when its words do not say.
 
     Portuguese comes back as `pt-PT` or `pt-BR` when the words tell them apart, and as bare `pt`
     when they do not (the caller chooses: the conversation's variant, the project's, else
-    Brazilian). Others come back as their two-letter code."""
+    Brazilian). Others come back as their two-letter code. `firm` asks for two words of evidence:
+    one word is too little to say a conversation changed language."""
     words = _WORDS.findall((text or "").lower())
     if not words:
         return None
     score = _score(text)
     ranked = sorted(score.items(), key=lambda kv: kv[1], reverse=True)
     (best, top), (_other, second) = ranked[0], ranked[1]
-    # enough evidence: two words of one language and a clear lead, or ONE word of a short message
-    # nobody else claims ("sim", "yes") — which is how a bare "sim" is still Portuguese
+    # enough evidence: two words of one language and a clear lead, or ONE word of a short
+    # message (six words or fewer: "Preciso do relatório no sistema") nobody else claims, which
+    # is how a bare "sim" is still Portuguese
     if top == 0 or top == second:
         return None
-    if top < 2 and len(words) > 3:
+    if top < 2 and (firm or len(words) > 6):
         return None
     if best == "pt":
         return _portuguese(text) or "pt"
@@ -290,6 +292,14 @@ def speaking(text: str, *, before: list[str] = (), project: str | None = None,
     environment's, `product/language.py::installation_portuguese`), then the project's own
     language when it is Portuguese, then Brazilian."""
     found = read(text)
+    # A SHORT MESSAGE WITH ONE WORD OF ANOTHER LANGUAGE ("Manda o PDF, please") IS NOT A CHANGE OF
+    # LANGUAGE: a change is followed at once on two words of evidence, and one word yields to what
+    # the conversation was already speaking
+    if found is not None and read(text, firm=True) is None:
+        spoke = next((read(earlier) for earlier in before if read(earlier)), None)
+        if spoke is not None and not (spoke == found or spoke.startswith(found)
+                                      or found.startswith(spoke)):
+            found = None
     if found is None:
         for earlier in before:
             found = read(earlier)
