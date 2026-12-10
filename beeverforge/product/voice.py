@@ -1651,6 +1651,40 @@ def queued_status(*, language: str | None = None) -> str:
     return _pick(_QUEUED, language)
 
 
+#: THE RULE THE TIME SPENT IN THE CONVERSATION IS COUNTED BY (#1017), said with the figures it
+#: governs: where a figure belongs in time, what counts as the PO's answering time and the person's
+#: time, and what a pause is. `{minutes}` is the operator's setting
+#: (`BEEVERFORGE_CONVERSATION_PAUSE_MINUTES`).
+_TIME_RULE = {
+    "en": ("Each figure belongs to the UTC day, or to the ISO week that starts on Monday, in "
+           "which the message or the reply was written. The PO's answering time is the time from "
+           "a person's message to the PO's reply, and is always counted. A person's time is the "
+           "time from the PO's reply to their next message, and is counted only when it is at "
+           "most {minutes} minutes: a longer gap is a pause, it is not work, and it counts as "
+           "nothing. In a room, the time after a reply is counted to whoever writes next."),
+    "pt-BR": ("Cada valor pertence ao dia UTC, ou à semana ISO que começa na segunda-feira, em "
+              "que a mensagem ou a resposta foi escrita. O tempo de resposta do PO é o tempo "
+              "entre a mensagem da pessoa e a resposta do PO, e sempre é contado. O tempo da "
+              "pessoa é o tempo entre a resposta do PO e a mensagem seguinte dela, e só é "
+              "contado quando tem no máximo {minutes} minutos: um intervalo maior é uma pausa, "
+              "não é trabalho, e não conta. Numa sala, o tempo depois de uma resposta conta "
+              "para quem escrever a seguir."),
+    "pt-PT": ("Cada valor pertence ao dia UTC, ou à semana ISO que começa na segunda-feira, em "
+              "que a mensagem ou a resposta foi escrita. O tempo de resposta do PO é o tempo "
+              "entre a mensagem da pessoa e a resposta do PO, e é sempre contado. O tempo da "
+              "pessoa é o tempo entre a resposta do PO e a mensagem seguinte, e só é contado "
+              "quando tem, no máximo, {minutes} minutos: um intervalo maior é uma pausa, não é "
+              "trabalho, e não conta. Numa sala, o tempo depois de uma resposta conta para "
+              "quem escrever a seguir."),
+}
+
+
+def time_rule(*, minutes: int, language: str | None = None) -> str:
+    """The sentence that states how the time spent in the conversation is counted (#1017),
+    in the reader's language: the UTC day and ISO week, what each time is, and the pause."""
+    return _pick(_TIME_RULE, language).format(minutes=minutes)
+
+
 _OWN_VOICE = {"stopped": _STOPPED, "stopped_after_a_write": _STOPPED_AFTER_A_WRITE,
               "broke": _BROKE, "unavailable": _UNAVAILABLE,
               "cannot_answer": _CANNOT_ANSWER, "cannot_answer_alerted": _CANNOT_ANSWER_ALERTED,

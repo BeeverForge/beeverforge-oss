@@ -112,10 +112,11 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24 (#266 slice 4): the record carries what the reply answers
     ("the agent's turn is never recorded — her memory loses what she said", ENGINE,
      # RE-PINNED 2026-09-28 (#394): recorded through `_answered`, one answer per message
-     "            # proposal she made, whichever way it reaches the person\n"
-     "            _answered(project, message, reply, again=again)",
-     "            # proposal she made, whichever way it reaches the person\n"
-     "            pass"),
+     "            # AND HOW LONG IT TOOK (#1017): from the person's line to this reply\n"
+     "            took = _answered(project, message, reply, again=again,\n"
+     "                             received=arrival_ts or message.at)",
+     "            # AND HOW LONG IT TOOK (#1017): from the person's line to this reply\n"
+     "            took = None"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-24 (#266 slice 3): the call wrapped when it began recording under the

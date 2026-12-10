@@ -1819,11 +1819,12 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
     # the store now held it: after a reconnect the person saw it twice, once from the transcript
     # and once from the page (measured live, 2026-09-29). The id is the page's when it sent one.
     said_id = str(message_id or "").strip() or uuid.uuid4().hex
+    arrived = ""
     try:
         from beeverforge.memory import transcript
 
-        transcript.record(project, thread=where, role="person", text="sim", actor=user,
-                          channel=where, message_id=said_id)
+        arrived = transcript.record(project, thread=where, role="person", text="sim", actor=user,
+                                    channel=where, message_id=said_id) or ""
     except Exception:  # noqa: BLE001 — the record must never cost the person their answer
         log.warning("[%s] could not record the confirming turn", name, exc_info=True)
 
@@ -1866,8 +1867,9 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
         outcome = "refused"
     try:
         if sentence:
+            # HOW LONG THE CLICK'S ANSWER TOOK (#1017), from the click to this line
             transcript.record(project, thread=where, role="agent", text=str(sentence),
-                              channel=where, in_reply_to=said_id, kind=kind)
+                              channel=where, in_reply_to=said_id, kind=kind, received=arrived)
     except Exception:  # noqa: BLE001 — the reply is already earned; the record must not eat it
         log.warning("[%s] could not record the answer to the confirmation", name, exc_info=True)
     return outcome, sentence
