@@ -645,3 +645,84 @@ def test_a_held_status_map_that_cannot_be_merged_into_is_refused_not_overwritten
 
     assert out.code == actions.INVALID and "merged into" in out.message, out
     assert split.read_bytes() == before
+
+
+# ── the second review (#1010) ───────────────────────────────────────────────────────────────────
+
+def test_a_tracker_standing_in_without_its_constructor_reaches_the_site():
+    """A stand-in built with `__new__` and a `site` only, as tests and doubles build one, makes its
+    REST calls on the site: `api_base` unset is the site, wherever the tracker came from."""
+    from beeverforge.adapters.tracker.jira import JiraTracker
+
+    tracker = JiraTracker.__new__(JiraTracker)
+    tracker.site = SITE
+
+    assert tracker.rest_base() == SITE
+    tracker.api_base = ""
+    assert tracker.rest_base() == SITE
+    tracker.api_base = GATEWAY
+    assert tracker.rest_base() == GATEWAY
+
+
+def test_options_as_a_json_object_string_are_set_as_the_docs_promise(split):
+    out = _set(json.dumps({"site": SITE, "project_key": KEY}))
+
+    assert out.ok, out
+    assert (_held().tracker.options["site"], _held().tracker.options["project_key"]) == (SITE, KEY)
+
+
+@pytest.mark.parametrize(("options", "said"), [
+    ("{not json", "is not a JSON object"),
+    (7, "a mapping, a JSON object or key=value items"),
+], ids=["not JSON", "another type"])
+def test_options_in_a_shape_the_row_does_not_read_are_refused(split, options, said):
+    before = split.read_bytes()
+
+    out = _set(options)
+
+    assert out.code == actions.INVALID and said in out.message, out
+    assert split.read_bytes() == before
+
+
+@pytest.mark.parametrize(("value", "said"), [
+    (None, "is empty"), (7, "is text"), ({"a": "b"}, "is text"), (True, "is text"),
+    ([7], "is text"),
+], ids=["null", "a number", "an object", "a boolean", "a list of numbers"])
+def test_a_text_option_that_is_not_text_is_refused_not_stored_as_its_json(split, value, said):
+    before = split.read_bytes()
+
+    out = _set({"email": value})
+
+    assert out.code == actions.INVALID and said in out.message and "email" in out.message, out
+    assert split.read_bytes() == before
+
+
+def test_a_list_of_names_is_held_as_the_json_list_the_tracker_reads(split):
+    from beeverforge.adapters.tracker.registry import build_tracker
+
+    assert _set({**JIRA, "not_delivered_resolution": ["Won't Do", "Obsolete"]}).ok
+
+    tracker = build_tracker(_held())
+    assert tracker.not_delivered_resolutions == ("Won't Do", "Obsolete")
+
+
+def test_the_command_reference_names_the_tracker_flag_and_the_options_command():
+    from pathlib import Path
+
+    rows = {line.split("|")[1].strip(): line
+            for line in (Path(__file__).resolve().parents[1] / "docs/reference/cli.md")
+            .read_text().splitlines() if line.startswith("| `beeverforge project ")}
+    assert "--tracker" in rows["`beeverforge project add <name> <path-or-url>`"]
+    assert "--tracker" in rows["`beeverforge project update <name>`"]
+    assert any(k.startswith("`beeverforge project set-tracker-options") for k in rows), rows.keys()
+
+
+def test_project_adds_provider_help_names_only_forges():
+    import inspect
+
+    from beeverforge import cli
+    from beeverforge.doors import known_forges
+
+    said = inspect.signature(cli.project_add).parameters["provider"].default.help
+    assert "jira" not in said.lower()
+    assert all(kind in said for kind in known_forges() if kind != "local")
