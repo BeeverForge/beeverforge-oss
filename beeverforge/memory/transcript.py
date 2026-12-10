@@ -51,6 +51,7 @@ unmarked row is left to read, and reading the members' partitions can go.
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -521,34 +522,6 @@ def scan(project, *, since: str = "", page: int = PAGE_ROWS) -> Iterator[list[di
                 break
 
 
-def _conversation_rows(project, thread: str) -> list[dict]:
-    """Every row of conversation `thread` of a product, oldest first - read whole, whatever the
-    table's size. A PRIVATE HELPER for `move` and `page`'s fallback: the keyed read the prompt's
-    window wants is `of_conversation`, which is another change; this walks the store's own keyed
-    read page by page where it has one and the whole table where it has not."""
-    from beeverforge.observability.metrics import TicketReadingSink
-    from beeverforge.observability.registry import deployment_metrics_sink
-
-    where = _where(project)
-    sink = deployment_metrics_sink()
-    found: list[dict] = []
-    if isinstance(sink, TicketReadingSink):
-        for name in dict.fromkeys((where.key, *where.members)):
-            before = ""
-            while True:
-                got = sink.records_of_ticket(name, TRANSCRIPT_KIND, thread, before=before,
-                                             limit=PAGE_ROWS)
-                found += [r for r in got if _of_this_product(where, name, r)]
-                if len(got) < PAGE_ROWS:
-                    break
-                before = str(got[0].get("sk", ""))
-    else:
-        for chunk in scan(project):
-            found += [r for r in chunk if str(r.get("ticket", "")) == thread]
-    found.sort(key=lambda r: str(r.get("sk", "") or r.get("ts", "")))
-    return found
-
-
 def _addressed(row: dict) -> bool:
     """Whether a row was addressed to the role — every row but one marked otherwise."""
     return (row.get("extra") or {}).get(ADDRESSED_MARK) is not False
@@ -694,17 +667,24 @@ def _once_each(found: list[dict]) -> list[dict]:
 
 
 def _rows_of_conversation(project, ticket: str, *, kind: str = TRANSCRIPT_KIND,
-                          ceiling: int | None = None) -> list[dict]:
+                          ceiling: int | None = None, complete: bool = False) -> list[dict]:
     """Every row of `kind` under one ticket of the product's memory, oldest first, by the same rule
     as every read of it (`rows`): a row marked with this product's key is its own, wherever it
     sits; an unmarked one only under a member's name."""
-    ceiling = WHOLE_CEILING if ceiling is None else ceiling
+    # `complete`: a reader that must not leave a row behind (`page`, `erase`, `move`) has no ceiling
+    ceiling = (sys.maxsize if complete else WHOLE_CEILING) if ceiling is None else ceiling
     from beeverforge.observability.metrics import TicketReadingSink
     from beeverforge.observability.registry import deployment_metrics_sink
 
     where = _where(project)
     sink = deployment_metrics_sink()
     if not isinstance(sink, TicketReadingSink):
+        if kind == TRANSCRIPT_KIND and complete:
+            log.info("[%s] the store cannot read %s by its key; walking every row of the "
+                     "transcript", where.key, ticket)
+            return sorted((r for chunk in scan(project) for r in chunk
+                           if str(r.get("ticket", "")) == ticket),
+                          key=lambda r: str(r.get("sk", "") or r.get("ts", "")))
         log.info("[%s] the store cannot read %s by its key; walking the newest %d rows",
                  where.key, ticket, SCAN_ROWS)
         if kind == TRANSCRIPT_KIND:
@@ -732,9 +712,17 @@ def _rows_of_conversation(project, ticket: str, *, kind: str = TRANSCRIPT_KIND,
                 if not where.marked or mark == where.key or (not mark and name in where.members):
                     out.append(row)
             read += len(page)
-            before = str(page[0].get("sk", "")) if page else ""
-            if len(page) < want or not before:
+            earlier = str(page[0].get("sk", "")) if page else ""
+            if len(page) < want or not earlier:
                 break
+            if earlier == before:
+                # a store that ignores the cursor hands the same page for ever: with no ceiling
+                # (`complete`) that is a read that never ends
+                log.warning("BEEVERFORGE_TRANSCRIPT_CURSOR_STUCK product=%s thread=%s — the store "
+                            "returned the same page for its own cursor; read %d rows and stopped",
+                            where.key, ticket, read)
+                break
+            before = earlier
         else:
             log.warning("BEEVERFORGE_TRANSCRIPT_CONVERSATION_TRUNCATED product=%s thread=%s — read "
                         "the newest %d rows of this conversation and no more", where.key, ticket,
@@ -805,7 +793,7 @@ def page(project, *, thread: str, before: str = "",
                 if not where.marked or mark == where.key or (not mark and name in where.members):
                     found.append(row)
     else:
-        found = [r for r in _conversation_rows(project, thread)
+        found = [r for r in _rows_of_conversation(project, thread, complete=True)
                  if not before or str(r.get("sk", "")) < before]
     found.sort(key=lambda r: str(r.get("sk", "") or r.get("ts", "")))
     more = len(found) > limit
@@ -852,7 +840,7 @@ def erase(project, *, thread: str) -> tuple[int, bool]:
                 erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread, mark=where.key,
                                              unmarked=name in where.members)
     else:
-        for row in _conversation_rows(project, thread):
+        for row in _rows_of_conversation(project, thread, complete=True):
             extra = row.get("extra") or {}
             if not str(extra.get("text", "")).strip():
                 continue
@@ -883,7 +871,7 @@ def move(project, *, source: str, target: str) -> int:
     from beeverforge.observability.metrics import MetricRecord
     from beeverforge.observability.registry import deployment_metrics_sink
 
-    found = _conversation_rows(project, source)
+    found = _rows_of_conversation(project, source, complete=True)
     sink = deployment_metrics_sink()
     where = _where(project, members=False)
     copied = 0
