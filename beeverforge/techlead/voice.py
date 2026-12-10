@@ -849,6 +849,17 @@ NARRATION: dict[str, dict[str, str]] = {
     "action.blocks.gate": {
         "en": "{card} cannot go into To do until this is settled.",
         "pt-BR": "{card} não pode entrar na fila até isto ser resolvido."},
+    "action.blocks.requirement": {
+        "en": "{card} cannot be accepted until this is settled.",
+        "pt-BR": "{card} não pode ser aceito até isto ser resolvido."},
+    "action.ack.requirement": {
+        "en": "Thank you. I recorded your answer as a decision on {card}. It can be accepted once "
+              "nothing is left open.",
+        "pt-BR": "Obrigado. Registrei a sua resposta como decisão em {card}. Ele pode ser aceito "
+                 "quando nada mais estiver em aberto."},
+    "action.ack.cleared": {
+        "en": "This is settled: {card} no longer needs an answer from you.",
+        "pt-BR": "Isto está resolvido: {card} não precisa mais de uma resposta sua."},
     "action.seed.question": {
         "en": "Before {card} can go on I need to know:\n{questions}",
         "pt-BR": "Antes de {card} seguir, preciso saber:\n{questions}"},

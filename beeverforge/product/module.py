@@ -3403,7 +3403,7 @@ class ProductModule:
         docs = ctx.link.docs_repo
         title = answer.draft.title
         try:
-            return self._checked_write(
+            result = self._checked_write(
                 act="propose a requirement", kind="requirement", text=title, seen=seen,
                 write=lambda: propose_requirement(
                     docs_repo=docs, clone_url=self._clone_url(docs), draft=answer.draft,
@@ -3434,6 +3434,13 @@ class ProductModule:
         except Exception as exc:  # noqa: BLE001 — a chat listener must not see a traceback
             return _could_not(record_said("propose_failed", language=lang),
                               act="propose a requirement", cause=exc)
+        # A REQUIREMENT WITH OPEN QUESTIONS CANNOT BE ACCEPTED YET (flow v2 lot 5): its questions
+        # are also a conversation with the person who can answer them (`action_sessions`)
+        from beeverforge.product import action_sessions
+
+        action_sessions.after_a_proposal(self.project, result, answer.draft,
+                                         asked_by=asked_by or actor, language=lang)
+        return result
 
     # ---- filing work ---------------------------------------------------------------------------
 
