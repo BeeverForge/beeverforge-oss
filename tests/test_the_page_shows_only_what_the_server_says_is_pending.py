@@ -120,7 +120,7 @@ async def test_the_hub_tells_a_subscriber_when_what_waits_changes_and_only_then(
     token = _stage()
     hub = ProductChat()
     sub = _subscriber(staged={"token": token, "approve": "Confirm and record",
-                              "reject": "Do not record"})
+                              "reject": "Do not record", "proposal": None})
     hub._subs.add(sub)
     await hub.restage("books", ROOM)
     assert _frames(sub) == [], "nothing changed, and a frame was said anyway"

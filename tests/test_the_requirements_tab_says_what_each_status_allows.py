@@ -113,9 +113,9 @@ def test_cards_are_grouped_by_the_requirement_they_cite():
     got = filed_for(tickets, stages, left)
 
     assert got == {
-        66: {"cards": [{"ref": "#4", "stage": "in_progress", "closed": False},
-                       {"ref": "#5", "stage": "todo", "closed": False},
-                       {"ref": "#6", "stage": "done", "closed": True}],
+        66: {"cards": [{"ref": "#4", "title": "", "stage": "in_progress", "closed": False},
+                       {"ref": "#5", "title": "", "stage": "todo", "closed": False},
+                       {"ref": "#6", "title": "", "stage": "done", "closed": True}],
              "not_filed": 2, "left_out": left[66]},
         9: {"cards": [], "not_filed": 1, "left_out": left[9]},
     }
@@ -169,8 +169,8 @@ def test_the_requirements_read_carries_filed_counts_and_no_report_text(ledger, m
 
     rows = {r["number"]: r for r in out.data["requirements"]}
     assert rows[66]["filed"] == {
-        "cards": [{"ref": "#4", "stage": "in_progress", "closed": False},
-                  {"ref": "#5", "stage": "todo", "closed": False}],
+        "cards": [{"ref": "#4", "title": "", "stage": "in_progress", "closed": False},
+                  {"ref": "#5", "title": "", "stage": "todo", "closed": False}],
         "not_filed": 1, "left_out": [{"front": "", "why": ""}]}, rows[66]
     assert rows[7]["filed"] == {"cards": [], "not_filed": 0, "left_out": []}, rows[7]
     assert not any("unfiled" in r for r in rows.values()), rows
@@ -348,8 +348,8 @@ def test_the_cause_the_read_sends_is_the_cause_the_row_shows(ledger, monkeypatch
 
 
 def test_the_row_shows_filed_counts_not_the_sentences():
-    filed = {"cards": [{"ref": "#4", "stage": "in_progress", "closed": False},
-                       {"ref": "#5", "stage": "todo", "closed": False}], "not_filed": 2}
+    filed = {"cards": [{"ref": "#4", "title": "", "stage": "in_progress", "closed": False},
+                       {"ref": "#5", "title": "", "stage": "todo", "closed": False}], "not_filed": 2}
     html = _painted([{"number": 66, "title": "req 66", "status": "accepted", "filed": filed,
                       "unfiled": [REFUSED]}])
 
@@ -376,7 +376,7 @@ def test_a_requirement_with_no_card_says_only_what_was_not_filed():
     assert "2 cards" not in html, html
 
     one = _painted([{"number": 66, "title": "req 66", "status": "accepted",
-                     "filed": {"cards": [{"ref": "#4", "stage": "todo", "closed": False}],
+                     "filed": {"cards": [{"ref": "#4", "title": "", "stage": "todo", "closed": False}],
                                "not_filed": 2}}])
     assert "3 cards: #4 queued, 2 not filed" in one, one
 
