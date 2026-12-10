@@ -36,7 +36,7 @@ def test_relaxing_the_filter_admits_EXACTLY_adjust():
     typeable = set(ACTION_OF.values()) | set(FLOOR_ROWS.values())
     offered = set(actions.proposable(Actor(id="a", display="a", admin=True)))
 
-    assert offered == {"resume", "skip", "merge", "adjust", "discard", "stop", "review"}, offered
+    assert offered == {"resume", "skip", "merge", "adjust", "discard", "stop", "review", "recheck"}, offered
     assert offered <= typeable, "a row outside the typed grammar became proposable"
 
 
