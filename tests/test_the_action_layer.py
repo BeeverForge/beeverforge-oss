@@ -358,6 +358,10 @@ OWNED = {
                      # the Tech Lead answers — the module decides who may use the product area
                      "product_board_columns/product_ask_queue/product_ask_reorder/"
                      "product_requests/"
+                     # flow v2 lot 5 (#1034): the Documents area — a person adds one, an admin
+                     # says who may read it and deletes it, through the module's own gate
+                     "product_documents/product_document/product_document_upload/"
+                     "product_document_audience/product_document_delete/"
                      # #448: another pass from the card, through the same seam — the module
                      # decides who may send a card's change back
                      "product_adjust/"

@@ -4194,6 +4194,193 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
                 filed=True)
 
 
+# ── the Documents area (#1034) ─────────────────────────────────────────────
+#
+# The product's documents have an area of their own: a list, a reading pane with who uses each
+# document, and the writes — a person adds one, an admin says who may read it or deletes it. The
+# reads compose what the product keeps (`product/documents_view.py`) and write nothing.
+
+async def _product_documents(*, project: str, by: Actor) -> Outcome:
+    """Every document of the product, with who added it, its audience and source, and how many
+    requirements and cards use it. An index that cannot be read is said, never "no documents"."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import documents_view
+
+    try:
+        listed = await asyncio.to_thread(documents_view.product_documents, proj)
+    except (OSError, ValueError) as exc:
+        log.warning("[%s] could not read the documents (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read the product's documents just now — try "
+                                    "again in a moment.")
+    return done(f"{listed['total']} document(s) of {proj.name}", **listed)
+
+
+async def _product_document(*, project: str, id: str, by: Actor) -> Outcome:  # noqa: A002
+    """One document: its text as blocks a page can render, and the requirements and cards that use
+    it, with the passages a card quotes marked."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import documents_view
+
+    try:
+        one = await asyncio.to_thread(documents_view.product_document, proj, str(id or ""))
+    except (OSError, ValueError) as exc:
+        log.warning("[%s] could not read the document %s (%s)", proj.name, id, exc)
+        return refused(UNAVAILABLE, "I could not read that document just now — try again in a "
+                                    "moment.")
+    if one is None:
+        return refused(NOT_FOUND, "the product holds no such document.")
+    return done(f"{one['name']} ({one['file']})", project=proj.name, **one)
+
+
+async def _product_document_upload(*, project: str, attachment: str, by: Actor,
+                                   room: object = False, session: str = "",
+                                   audience: str = "internal") -> Outcome:
+    """Add a document the person sent in one of their conversations to the product's documents,
+    choosing who may read it. ANYBODY IN THE PRODUCT AREA may add one — it is read at once and the
+    record says who added it — through the one function every filing goes through
+    (`from_chat.file_attachment`); changing it afterwards is an admin's."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.api.product_chat import conversation_for
+    from beeverforge.contracts.document import AUDIENCES
+    from beeverforge.product import attachments as files
+    from beeverforge.product import documents_view, from_chat
+    from beeverforge.product.key import product_key
+
+    chosen = str(audience or "internal").strip().lower()
+    if chosen not in AUDIENCES:
+        return refused(INVALID, f"{audience!r} is not who may read a document — say "
+                                f"{' or '.join(AUDIENCES)}.")
+    asked_room = str(room).strip().lower() in ("1", "true", "yes")
+    conversation, why = conversation_for(by, proj, {"room": asked_room, "session": session})
+    if not conversation:
+        return refused(DENIED, why)
+    key = product_key(proj)
+    found = files.find(key, conversation=conversation, ident=attachment)
+    data = files.data_of(key, found) if found else None
+    if found is None or data is None:
+        return refused(NOT_FOUND, "that file is not one sent in this conversation.")
+    filed = await asyncio.to_thread(from_chat.file_attachment, module, proj, key=key,
+                                   conversation=conversation, found=found, data=data,
+                                   by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
+                                   filer=module.file_document, source="uploaded")
+    if not filed.ok:
+        return refused(UNAVAILABLE, filed.why or "the document could not be filed just now.")
+    path = filed.path
+    if chosen != "internal" or documents_view.canonical(path) != path:
+        # ONLY WHO FILED IT JUST NOW chooses who reads it without being an admin: a document that
+        # was already the product's (filed by an admin, from the same room) is an admin's to move
+        moved = await asyncio.to_thread(module.set_document_audience, path, chosen,
+                                        actor=by.id, uploader=not filed.already)
+        if not moved.ok:
+            return refused(UNAVAILABLE, f"{found.name} is filed, at {path}, and who may read it "
+                                        f"could not be changed: {moved.detail}", path=path)
+        path = moved.ref or path
+    return done(f"{found.name} is the product's now, at {path}.", path=path,
+                id=documents_view.doc_id(path), audience=chosen, filed=True)
+
+
+def _document_at(proj, ident: str):
+    """`(path, its index line, None)` of the document with this id, or `(None, None, refusal)`."""
+    from beeverforge.product import documents_view
+
+    try:
+        index = documents_view._store(proj).index()
+    except (OSError, ValueError) as exc:
+        log.warning("[%s] could not read the documents (%s)", proj.name, exc)
+        return None, None, refused(UNAVAILABLE, "I could not read the product's documents just "
+                                                "now — try again in a moment.")
+    paths = index.get("paths") or {}
+    path = documents_view.path_of(ident, paths)
+    if not path:
+        return None, None, refused(NOT_FOUND, "the product holds no such document.")
+    return path, paths[path], None
+
+
+async def _product_document_audience(*, project: str, id: str, audience: str,  # noqa: A002
+                                     by: Actor) -> Outcome:
+    """Change who may read a document — an admin's (`ProductModule.set_document_audience`). The
+    document moves; its id does not."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import documents_view
+
+    path, _line, why = await asyncio.to_thread(_document_at, proj, str(id or ""))
+    if why:
+        return why
+    wanted = str(audience or "").strip().lower()
+    result = await asyncio.to_thread(lambda: module.set_document_audience(path, wanted,
+                                                                         actor=by.id))
+    if not result.ok:
+        return _write_outcome(result, did="change who reads a document", project=proj.name)
+    moved = result.ref or path
+    return done(f"{documents_view.canonical(path)} is now read by {wanted}.", project=proj.name,
+                id=documents_view.doc_id(moved), path=moved, audience=wanted)
+
+
+def _uses_said(name: str, used: dict) -> str:
+    """What uses a document, in one sentence — said before a delete and repeated after it."""
+    reqs, cards = used["requirements"], used["cards"]
+    if not reqs and not cards:
+        return f"Nothing uses {name}."
+    def count(n: int, word: str) -> str:
+        return f"{n} {word}{'' if n == 1 else 's'}"
+    names = [f"REQ-{int(r['number']):04d}" if str(r["number"]).isdigit() else str(r["number"])
+             for r in reqs[:5]] + [f"#{c['ref']}" for c in cards[:5]]
+    return (f"{name} is used by {count(len(reqs), 'requirement')} and "
+            f"{count(len(cards), 'card')}: {', '.join(names)}.")
+
+
+async def _product_document_delete(*, project: str, by: Actor, id: str = "",  # noqa: A002
+                                   yes: object = False) -> Outcome:
+    """Delete a document — an admin's. It answers FIRST what uses the document; the delete is the
+    second call, with `yes`, and its confirmation repeats it."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import documents_view
+    from beeverforge.product.module import may_act
+
+    if not str(id or "").strip():
+        return refused(INVALID, "say which document to delete — and say yes: nothing was deleted.")
+    if not may_act(proj, by.id, via=getattr(by, "via", "") or "api"):
+        return refused(DENIED, "deleting a document is a product admin's to do — ask one.")
+    try:
+        one = await asyncio.to_thread(documents_view.product_document, proj, str(id or ""))
+    except (OSError, ValueError) as exc:
+        log.warning("[%s] could not read the document %s to delete it (%s)", proj.name, id, exc)
+        return refused(UNAVAILABLE, "I could not read that document just now, so nothing was "
+                                    "deleted — try again in a moment.")
+    if one is None:
+        return refused(NOT_FOUND, "the product holds no such document.")
+    said = _uses_said(one["name"], one["used_by"])
+    if not _said_yes(yes):
+        return refused(INVALID, f"{said} Say yes to delete it: nothing was deleted.",
+                       project=proj.name, id=one["id"], confirm=True, used_by=one["used_by"],
+                       deleted=False)
+    result = await asyncio.to_thread(lambda: module.remove_document(one["path"], actor=by.id))
+    if not result.ok:
+        return _write_outcome(result, did="delete a document", project=proj.name)
+    return done(f"Deleted {one['name']}. {said}", project=proj.name, id=one["id"], confirm=False,
+                used_by=one["used_by"], deleted=True)
+
+
 async def _product_discard_attachment(*, project: str, by: Actor, attachment: str,
                                       room: object = False, session: str = "") -> Outcome:
     """Discard a file sent in one of your conversations (#336): it leaves the conversation — it
@@ -11946,6 +12133,61 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
             optional=("session", "thread"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_documents",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="every document of the product: name, file, type, size, who added it and "
+                    "when, audience, source and how many requirements and cards use it",
+            run=_product_documents,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_document",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="one document: its text as blocks a page can render, and the requirements "
+                    "and cards that use it with the passages a card quotes",
+            run=_product_document,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "id"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_document_upload",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="add a file sent in your conversation to the product's documents, choosing "
+                    "who may read it",
+            run=_product_document_upload,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project", "attachment"),
+            optional=("room", "session", "audience"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_document_audience",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="change who may read a document — the document moves, its id does not",
+            run=_product_document_audience,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "id", "audience"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_document_delete",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="delete a document — it says first what uses it; say yes to delete",
+            run=_product_document_delete,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "id"),
+            optional=("yes",),
             needs_admin=False,
         ),
         ActionSpec(

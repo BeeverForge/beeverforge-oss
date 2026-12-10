@@ -194,6 +194,31 @@ def resolve(key: str, *, conversation: str, idents) -> tuple[list[Attachment], s
     return found, ""
 
 
+def follow_filed(key: str, old: str, new: str) -> int:
+    """Every file that was filed to `old` is now filed to `new` — or to nothing, when `new` is ""
+    (the document was deleted): a file sent again then answers where its document is, or is filed
+    again, never "already the product's, at <a path that is gone>". Returns how many followed."""
+    from beeverforge.util.filelock import lock_beside, replace_atomically
+
+    root = _root(key)
+    if not old or not root.is_dir():
+        return 0
+    moved = 0
+    for meta in root.glob("*.json"):
+        lock = lock_beside(meta)
+        lock.acquire(timeout=10.0)
+        try:
+            known = json.loads(meta.read_text(encoding="utf-8"))
+            if str(known.get("filed") or "") != old:
+                continue
+            replace_atomically(meta, json.dumps({**known, "filed": new}, ensure_ascii=False,
+                                                sort_keys=True))
+            moved += 1
+        finally:
+            lock.release()
+    return moved
+
+
 def listed_in(key: str, conversation: str) -> list[dict]:
     """The files sent in `conversation`, newest first — `{id, name, type, size, filed}`, where
     `filed` is the path a person filed it to in the context repository, "" when nobody did."""
