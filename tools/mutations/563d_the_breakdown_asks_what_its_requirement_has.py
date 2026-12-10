@@ -46,8 +46,8 @@ MUTATIONS = [
      "                path=getattr(requirement, \"path\", \"\"))}:\n"
      "            pass\n"),
     ("the prompt carries no card", ROLE,
-     "            + carried\n            + \"## Source repositories for this product\\n\"",
-     "            + \"## Source repositories for this product\\n\""),
+     "            + carried\n            + _documents_section(documents)\n",
+     "            + _documents_section(documents)\n"),
     ("the prompt does not say what the cards mean", ROLE,
      # re-pinned by #486: the sizing rules now follow this clause
      "               \"delivered work twice.\" if carried else \"\")\n",

@@ -4,6 +4,8 @@ projects:
     adjust_passes: 2
     admins: []
     box: null
+    cards:
+      author: techlead
     channel: ''
     channel_options: {}
     ci:

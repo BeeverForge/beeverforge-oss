@@ -163,8 +163,8 @@ MUTATIONS = [
      "    if False:\n        log.info(",
      T + "::test_every_conversation_door_into_a_breakdown_says_the_wait"),
     ("a written requirement stages no second yes when it has no card to give it on", CONF,
-     '    if cards or code_less:\n        entry["next"] = {',
-     '    if cards:\n        entry["next"] = {',
+     '    if cards or code_less:\n        out.append(({"kind": "accept"',
+     '    if cards:\n        out.append(({"kind": "accept"',
      T + "::test_every_conversation_door_into_a_breakdown_says_the_wait"),
     ("the sink asks a model to draft cards nothing could be worked in", MOD,
      "        if before_its_code(self.project):\n"

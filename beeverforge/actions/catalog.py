@@ -4045,29 +4045,20 @@ async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
     data = files.data_of(key, found) if found else None
     if found is None or data is None:
         return refused(NOT_FOUND, "that file is not one sent in this conversation.")
-    already = next((f["filed"] for f in files.listed_in(key, conversation)
-                    if f["id"] == found.id and f["filed"]), "")
-    if already:
-        return done(f"{found.name} is already the product's, at {already}.", path=already,
-                    filed=True)
-    written = await asyncio.to_thread(module.file_document, name=found.name, data=data,
-                                      brought_by=by.id, conversation=conversation)
-    if not written.ok or not written.ref:
-        return refused(UNAVAILABLE, written.detail or "the document could not be filed just now.")
-    files.mark_filed(key, found.id, written.ref)
-    # READ AT ONCE, from a checkout that holds the commit just made: the role finds it in the next
-    # turn of any conversation, and the conversation it was brought from is told it was read
-    from beeverforge.product.documents.ingest import ingest
+    from beeverforge.product import from_chat
 
-    ctx = await asyncio.to_thread(module.context, refresh=True)
-    read = ""
-    if ctx.docs_path:
-        report = await asyncio.to_thread(
-            ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit, paths=[written.ref],
-            terms=[fact.term for fact in ctx.domain.live()], conversation=conversation,
-            budget_seconds=PRODUCT_INGEST_SECONDS)
-        read = "" if written.ref in report.ingested else " It will be read on the next pass."
-    return done(f"{found.name} is the product's now, at {written.ref}.{read}", path=written.ref,
+    # THE ONE FUNCTION a requirement's first yes files its cited attachments with too (S3)
+    filing = await asyncio.to_thread(from_chat.file_attachment, module, proj, key=key,
+                                     conversation=conversation, found=found, data=data,
+                                     by=by.id, budget_seconds=PRODUCT_INGEST_SECONDS,
+                                     filer=module.file_document)
+    if filing.already:
+        return done(f"{found.name} is already the product's, at {filing.path}.", path=filing.path,
+                    filed=True)
+    if not filing.ok:
+        return refused(UNAVAILABLE, filing.why or "the document could not be filed just now.")
+    read = "" if filing.read else " It will be read on the next pass."
+    return done(f"{found.name} is the product's now, at {filing.path}.{read}", path=filing.path,
                 filed=True)
 
 
