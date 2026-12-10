@@ -2995,6 +2995,38 @@ _RECORD_SAID = {
 }
 
 
+#: WHAT A DOCUMENT'S MOVE OR REMOVAL REFUSES WITH, in the person's language: the document is not
+#: one of the product's, its new place is taken, or the audience is not one of the two.
+_DOCUMENT_SAID = {
+    "not_a_document": {"pt-BR": "{path} não é um documento de {repo}.",
+                       "en": "{path} is not a document of {repo}."},
+    "taken": {"pt-BR": "{path} já está ocupado.", "en": "{path} is already taken."},
+    "not_reachable_folder": {
+        "pt-BR": "{path} não pode passar a ser lido por {audience} só mudando de lugar: uma pasta "
+                 "em que está diz {label}.",
+        "en": "{path} cannot be read by {audience} just by moving it: a folder it sits in says "
+              "{label}."},
+    "not_reachable_front_matter": {
+        "pt-BR": "{path} não pode passar a ser lido por {audience} só mudando de lugar: o "
+                 "cabeçalho do próprio documento diz {label}.",
+        "en": "{path} cannot be read by {audience} just by moving it: the document's own front "
+              "matter says {label}."},
+    "not_movable": {
+        "pt-BR": "{path} é de uma conversa e fica onde está: quem a lê é decidido pela conversa.",
+        "en": "{path} belongs to a conversation and stays where it is: who reads it is the "
+              "conversation's to decide."},
+    "not_an_audience": {"pt-BR": "{audience} não é quem pode ler um documento - diga {audiences}.",
+                        "en": "{audience} is not who may read a document - say {audiences}."},
+}
+
+
+def document_said(reason: str, *, path: str = "", repo: str = "", audience: str = "",
+                  audiences: str = "", label: str = "", language: str | None = None) -> str:
+    """What a document's move or removal answers for itself, in the person's language."""
+    return _pick(_DOCUMENT_SAID[reason], language).format(
+        path=path, repo=repo, audience=audience, audiences=audiences, label=label)
+
+
 def record_said(reason: str, *, number: object = "", term: str = "", body: str = "",
                 language: str | None = None) -> str:
     """What a write into the product's record answers for itself (#513)."""

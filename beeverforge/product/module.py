@@ -4396,6 +4396,153 @@ class ProductModule:
         return from_chat.file_cited(self, self.project, text, conversation=conversation,
                                     by=brought_by)
 
+    # ---- the Documents area (#1034) ---------------------------------------
+
+    def _document_write(self, *, path: str, actor: str, act: str, do, uploader: bool = False):
+        """The one gate of the Documents area's writes: a product admin's yes (`may_act`) — except
+        for the person who has just uploaded the document and chose who reads it (`uploader`) —
+        then `do(docs_repo, clone_url, base)` through the product's semaphore."""
+        from beeverforge.product.voice import record_said
+
+        if not uploader and not may_act(self.project, actor, via=self._via):
+            return WriteResult(ok=False, detail=unauthorized_message(self.project),
+                               refusal=NOT_YOURS)
+        ctx = self.context()
+        if not ctx.available:
+            return self._cannot_see_the_product()
+        cfg = getattr(self.project, "product", None)
+        try:
+            return self._checked_write(
+                act=act, kind="document", text=path, seen=None, against=(),
+                found=lambda item: WriteResult(ok=True, existed=True, ref=item.ref),
+                write=lambda: do(ctx.link.docs_repo, self._clone_url(ctx.link.docs_repo),
+                                 getattr(cfg, "docs_branch", "main")),
+                saved=_saved_in_the_repository)
+        except Exception as exc:  # noqa: BLE001 — nothing was written, and the person is told
+            return _could_not(record_said("document_failed",
+                                          language=getattr(self.project, "language", None)),
+                              act=act, cause=exc)
+
+    def set_document_audience(self, path: str, audience: str, *, actor: str,
+                              uploader: bool = False) -> WriteResult:
+        """Change who may read a document: it moves into `shared/` for the client and out of it for
+        the product's own people (`documents_view.audience_path`) — the audience is where a
+        document sits — in one commit that keeps its history. An admin's; so is the person who
+        has just uploaded it (`uploader`) and chose who reads it. `ref` is the new path. The
+        document's record is read again at once, and its provenance follows it."""
+        from beeverforge.contracts.document import AUDIENCES
+        from beeverforge.product import documents_view
+        from beeverforge.product.voice import document_said
+
+        if audience not in AUDIENCES:
+            return WriteResult(ok=False, refusal=NOT_VALID, detail=document_said(
+                "not_an_audience", audience=repr(audience), audiences=" or ".join(AUDIENCES),
+                language=getattr(self.project, "language", None)))
+        from pathlib import PurePosixPath
+
+        language = getattr(self.project, "language", None)
+        if not uploader and not may_act(self.project, actor, via=self._via):
+            # the gate comes first: a stranger learns nothing of where a document sits
+            return WriteResult(ok=False, detail=unauthorized_message(self.project),
+                               refusal=NOT_YOURS)
+        if PurePosixPath(path).parts[:1] == ("conversations",):
+            # a conversation's own document: moved out of `conversations/` it stops being withheld
+            # as that conversation's (`record.distillate_of`)
+            return WriteResult(ok=False, refusal=NOT_VALID, detail=document_said(
+                "not_movable", path=path, language=language))
+        refusal = documents_view.audience_refusal(path, audience, self._record_of(path))
+        if refusal is not None:
+            kind, label = refusal
+            return WriteResult(ok=False, refusal=NOT_VALID, detail=document_said(
+                "not_reachable_folder" if kind == "folder" else "not_reachable_front_matter",
+                path=path, audience=audience, label=label, language=language))
+        new = documents_view.audience_path(path, audience)
+        if new == path:
+            return WriteResult(ok=True, existed=True, ref=path)
+        message = f"documents: {path} is now read by {audience} ({actor})"
+
+        def do(docs_repo, clone_url, base):
+            from beeverforge.product.authoring import move_document
+
+            return move_document(docs_repo=docs_repo, clone_url=clone_url, path=path,
+                                 new_path=new, message=message, base=base,
+                                 language=getattr(self.project, "language", None),
+                                 audience=audience)
+
+        result = self._document_write(path=path, actor=actor, act="change who reads a document",
+                                      do=do, uploader=uploader)
+        if result.ok and not result.existed:
+            self._the_document_moved(path, new, audience)
+        return result
+
+    def _record_of(self, path: str):
+        """The stored record of the document at `path`, or None when there is none or it cannot be
+        read (said in the log: the check then judges by the path alone)."""
+        from beeverforge.product.documents.store import Store
+        from beeverforge.product.key import product_key
+
+        try:
+            store = Store(product_key(self.project))
+            line = (store.index().get("paths") or {}).get(path) or {}
+            return store.get(path, line["digest"]) if line.get("digest") else None
+        except (OSError, ValueError) as exc:
+            log.warning("BEEVERFORGE_DOCUMENT_RECORD_UNREAD %s (%s) — its audience is judged by "
+                        "its path alone", path, str(exc)[:120])
+            return None
+
+    def remove_document(self, path: str, *, actor: str) -> WriteResult:
+        """Delete a document from the product's context repository — an admin's. The history stays
+        in git; the document leaves the tree, the index and the provenance."""
+        message = f"documents: {path} deleted ({actor})"
+
+        def do(docs_repo, clone_url, base):
+            from beeverforge.product.authoring import remove_document
+
+            return remove_document(docs_repo=docs_repo, clone_url=clone_url, path=path,
+                                   message=message, base=base,
+                                   language=getattr(self.project, "language", None))
+
+        result = self._document_write(path=path, actor=actor, act="delete a document", do=do)
+        if result.ok and not result.existed:
+            self._the_document_moved(path, "")
+        return result
+
+    def _the_document_moved(self, old: str, new: str, audience: str = "") -> None:
+        """The record of a document that moved or went: its index line follows — with the audience
+        it has now — and so does its stored record, which is keyed by path, so the area reads the
+        text and the audience at once and not after the next pass. Said in the log when it cannot —
+        the repository is right, and the area is wrong until the next pass."""
+        from datetime import UTC, datetime
+
+        from beeverforge.product.documents import provenance
+        from beeverforge.product.documents.store import Store
+        from beeverforge.product.key import product_key
+
+        key = product_key(self.project)
+        try:
+            store = Store(key)
+            line = (store.index().get("paths") or {}).get(old)
+            if new and line and audience:
+                line = {**line, "audience": audience}
+                store.move_record(old, new, str(line.get("digest") or ""), audience=audience)
+            elif not new and line and line.get("digest"):
+                store.forget_record(old, str(line["digest"]))
+            store.update_index({new: line} if new and line else {}, removed=[old],
+                               checked_at=datetime.now(UTC).isoformat(timespec="seconds"))
+            if new:
+                provenance.move(key, old, new)
+            else:
+                provenance.forget(key, old)
+            # THE FILE IT WAS FILED FROM follows it (second review of #1061): sent again, it is
+            # answered where the document is now, or filed again once the document was deleted
+            from beeverforge.product import attachments
+
+            attachments.follow_filed(key, old, new)
+        except Exception as exc:  # noqa: BLE001 — see the docstring
+            log.warning("BEEVERFORGE_DOCUMENT_INDEX_NOT_MOVED product=%s %s -> %s (%s) — the "
+                        "documents area is wrong until the next pass", key, old, new or "-",
+                        str(exc)[:120])
+
     def answer_the_tech_lead(self, entry: dict, *, by: str):
         """The person's confirmed answer to the Tech Lead's question, given from the needs-action
         conversation it was asked in (#1033): exactly what the sweep does for
