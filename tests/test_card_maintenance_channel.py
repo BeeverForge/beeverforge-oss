@@ -614,6 +614,10 @@ _WRITES_ONCE = {
     # flow v2 S3: the requester's yes on a card verified by hand — one edit of the card's front
     # matter; a refusal is a failed result, never a residue on a success.
     "accept_manual_verify": "one edit of the card's front matter",
+    # flow v2 lot 5: the answer applied through the sweep's own door (`asks.apply_answer`), which
+    # refuses as an `ok=False` `Given`; the acknowledgement and the settled mark that follow are
+    # the conversation's own rows, and a success carries no sentence left to say.
+    "answer_the_tech_lead": "one answer applied by the sweep's door; the ack is the session's row",
 }
 #: Everything else the channel asks the module: reads, judgements and bookkeeping. Listed so that a
 #: WRITE added later cannot arrive unclassified — an unknown name is a failure, not a silence.

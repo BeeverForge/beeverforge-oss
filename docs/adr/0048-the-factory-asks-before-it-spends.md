@@ -199,3 +199,29 @@ run ended `skipped`, the hourly sweep, one chase at 48 hours; and §6: the perso
 recorded as a decision on the requirement (so the role answers it alone next time), written on the
 card, and the card returns to TO-DO. What the record settles is written on the card the same way,
 and the card returns to TO-DO without anybody being asked.
+
+## Amended 2026-12-09 (#1033)
+
+- THE QUESTION IS ALSO A CONVERSATION. What goes to a person is a comment on the card (§5, which
+  stands) and, beside it, a needs-action conversation bound to the question: a chat session of kind
+  `action` in the product's registry of shared conversations (`product/shared.py`,
+  `product/action_sessions.py`), readable by the person asked and the product's admins only — for
+  anybody else it is not found. Its key is stable per card, and a follow-up from the Tech Lead on the
+  same card or requirement reopens the same session instead of opening another. It is seeded with
+  the exchange as transcript lines: the Tech Lead's question (role `techlead`), what the PO looked
+  for in the record and found, and the PO's line to the person. "Needs action" is almost a filter of
+  these sessions: `product_sessions` lists them under `needs_action[]` with their group (`now`,
+  `soon`, `gate`), what they block, the requirement and the card, since when, whether they are
+  settled and the last line; the count is `needs_action_count`.
+- THE ANSWER CAN BE GIVEN IN EITHER PLACE. In the conversation, the person's messages are ordinary
+  turns of the PO, with the question for context; when it holds their answer it stages one
+  confirmation, "your answer for the Tech Lead" (staged kind `tl_answer`, the person's own yes). On
+  yes the executor does exactly what the sweep does for an answer on the card (`asks.apply_answer`,
+  one function for both: the decision on the requirement, the answer written on the card, the card
+  back through its door, a parked job's resume made due), files and cites a document attached in
+  the conversation as `from_chat` does, appends the Tech Lead's acknowledgement and settles the
+  session. An answer the sweep reads on the card settles the session too, with a line saying where.
+- A QUESTION ABOUT A CARD STILL IN BACKLOG (the Tech Lead was asked to queue it and the start check
+  needs a person) is a `gate` question: it is asked in the conversation and on the card, and nothing
+  parks the card, because it is not in the factory's hands. Its answer is recorded and written on
+  the card and moves nothing: only the Tech Lead's own check queues a card, and it is asked again.

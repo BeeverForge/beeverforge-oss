@@ -1321,6 +1321,58 @@ def manual_verify_accepted(*, ref: str, language: str | None = None) -> str:
     return _pick(_MANUAL_VERIFY_ACCEPTED, language).format(ref=ref_label(ref))
 
 
+#: YOUR ANSWER FOR THE TECH LEAD (#1033): the one confirmation the role stages in
+#: a needs-action conversation when it holds the person's answer — and what is said when given.
+_TL_ANSWER_ASK = {
+    "pt-BR": "Vou entregar ao Tech Lead, como a sua resposta sobre {ref}:\n\n> {text}{files}\n\n"
+             "Ele grava no cartão e no registro do produto, e o cartão segue. Está certo? Diga sim "
+             "para enviar, ou continue a conversa para mudar.",
+    "en": "I will give the Tech Lead this as your answer about {ref}:\n\n> {text}{files}\n\n"
+          "It goes on the card and into the product's record, and the card goes on. Is that right? "
+          "Say yes to send it, or go on talking to change it.",
+}
+_TL_ANSWER_FILES = {"pt-BR": "\n\nDocumentos: {files}", "en": "\n\nDocuments: {files}"}
+_TL_ANSWER_SAID = {
+    "given": {
+        "pt-BR": "Entreguei ao Tech Lead. {ack}",
+        "en": "I gave it to the Tech Lead. {ack}",
+    },
+    "already": {
+        "pt-BR": "Isto já estava resolvido: {where}. Nada mais a fazer aqui.",
+        "en": "This was already settled: {where}. Nothing more to do here.",
+    },
+    "not_recorded": {
+        "pt-BR": "Não consegui registrar a sua resposta agora, então nada mudou. Diga sim de novo "
+                 "em um instante.",
+        "en": "I could not record your answer just now, so nothing changed. Say yes again in a "
+              "moment.",
+    },
+    "no_session": {
+        "pt-BR": "Esta conversa não está ligada a uma pergunta do Tech Lead, então não há a quem "
+                 "entregar.",
+        "en": "This conversation is not tied to a question of the Tech Lead, so there is nobody "
+              "to give it to.",
+    },
+    "not_yours": {
+        "pt-BR": "Só a pessoa a quem a pergunta foi feita pode entregar esta resposta ao Tech "
+                 "Lead. Nada foi enviado.",
+        "en": "Only the person this question was put to can give the Tech Lead this answer. "
+              "Nothing was sent.",
+    },
+}
+
+
+def tl_answer_confirmation(*, ref: str, text: str, files: list[str],
+                           language: str | None = None) -> str:
+    named = (_pick(_TL_ANSWER_FILES, language).format(files=", ".join(files)) if files else "")
+    return _pick(_TL_ANSWER_ASK, language).format(ref=ref_label(ref), text=" ".join(
+        str(text or "").split())[:600], files=named)
+
+
+def tl_answer_said(kind: str, *, language: str | None = None, **params: str) -> str:
+    return _pick(_TL_ANSWER_SAID[kind], language).format(**params)
+
+
 #: A DELIVERABLE THAT IS NOT A CARD FOR THE BUILDER (S3, #1021): a business document or a
 #: decision, which the tech-lead handed to the product role to record with the requirements.
 _ROUTED_TO_THE_REQUIREMENTS = {
