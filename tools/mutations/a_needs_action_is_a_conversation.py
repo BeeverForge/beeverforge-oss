@@ -15,9 +15,21 @@ The claims, each held by a test this plan cuts under:
   - (second review of #1060) its lines are recalled, searched, distilled and put on an agenda for
     nobody outside it; only the person asked stages and confirms the answer, an admin included;
     a line is never stamped before one already written (the CI of #1061).
+  - an answered question is no longer open: the model names which ones an answer settles, by
+    index, and they move to the answered section; the gate session is settled when none is left;
+    an entry that names no open question, or a decision that settles none, is said in the log;
+  - a requirement with open questions in an unsettled gate session is not accepted, unless an
+    admin forces it, and the page says why (the second group of rows, run on
+    `tests/test_an_answered_question_leaves_the_open_ones_and_the_gate_gates.py`).
 """
 
 TEST = "tests/test_a_needs_action_is_a_conversation.py"
+GATE_TEST = "tests/test_an_answered_question_leaves_the_open_ones_and_the_gate_gates.py"
+PT_PT_TEST = "tests/test_a_pt_pt_reader_gets_pt_pt_platform_sentences.py"
+VOICE = "beeverforge/product/voice.py"
+AUTHORING = "beeverforge/product/authoring.py"
+MODULE = "beeverforge/product/module.py"
+CONFIRM = "beeverforge/product/confirm.py"
 SESSIONS = "beeverforge/product/action_sessions.py"
 SHARED = "beeverforge/product/shared.py"
 ENGINE = "beeverforge/product/engine.py"
@@ -147,4 +159,116 @@ MUTATIONS = [
     ("a line written in the seed's breath is stamped before the seed's lines", SESSIONS,
      "        if _LAST_STAMPED is not None and moment <= _LAST_STAMPED:\n",
      "        if False:\n"),
+    # ── an answered question is no longer open; the gate gates ──────────────────────────────────
+    ("a decision leaves the questions it settles open", AUTHORING,
+     "        updated, moved = settle_questions(updated, settles, day=day, language=language)\n",
+     "        moved = []\n", GATE_TEST),
+
+    ("an index of zero names the last question", SESSIONS,
+     "        if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(questions):\n",
+     "        if isinstance(n, int) and not isinstance(n, bool) and 0 <= n <= len(questions):\n",
+     GATE_TEST),
+
+    ("the open section stays, empty, when its last question moves", AUTHORING,
+     "    rebuilt = (head + \"\\n\\n\" + \"\\n\".join(left) + \"\\n\\n\") if still_open else \"\"\n",
+     "    rebuilt = (head + \"\\n\\n\" + \"\\n\".join(left) + \"\\n\\n\")\n", GATE_TEST),
+
+    ("the composed answer does not say which questions it settles", SESSIONS,
+     "    return {\"record\": said, \"shown\": shown, \"settles\": settled_questions(got, questions),\n",
+     "    return {\"record\": said, \"shown\": shown, \"settles\": [],\n", GATE_TEST),
+
+    ("a decision taken in the gate conversation asks which questions it settles", CONFIRM,
+     "    settles, spoken = _the_questions_it_settles(project, module, entry, lang)\n",
+     "    settles, spoken = [], {}\n", GATE_TEST),
+
+    ("the gate session is not settled when no question is left", SESSIONS,
+     "            _settle(project, item, where=\"conversation\", by=by, answer=\"\")\n            return said\n",
+     "            return said\n", GATE_TEST),
+
+    ("the gate session goes on listing the questions already answered", SESSIONS,
+     "        shared.update_action(_product(project), item.key, question=\" / \".join(left),\n"
+     "                             questions=left)\n",
+     "        pass\n", GATE_TEST),
+
+    ("the first answer settles a requirement's gate whatever is left open", SESSIONS,
+     "    if not card and number.isdigit():\n",
+     "    if False:\n", GATE_TEST),
+
+    ("accept does not look at the gate", MODULE,
+     "        if gate is not None and not force:\n",
+     "        if False:\n", GATE_TEST),
+
+    ("force is ignored by the module", MODULE,
+     "        if gate is not None and not force:\n",
+     "        if gate is not None:\n", GATE_TEST),
+
+    ("a forced acceptance is not written in the register", MODULE,
+     "            if result.ok and not result.existed and gate is not None:\n",
+     "            if False:\n", GATE_TEST),
+
+    ("the refusal does not point at the conversation", MODULE,
+     "            return WriteResult(ok=False, refusal=QUESTIONS_OPEN, thread=gate.thread,\n",
+     "            return WriteResult(ok=False, refusal=QUESTIONS_OPEN,\n", GATE_TEST),
+
+    ("the action drops the force it was given", CATALOG,
+     "        lambda: module.accept(num, actor=by.id, force=_said_yes(force)))",
+     "        lambda: module.accept(num, actor=by.id))", GATE_TEST),
+
+    ("the page is told it can always accept", CATALOG,
+     "    gate = action_sessions.gate_of(proj, number, str(req.body or \"\"))\n",
+     "    gate = None\n", GATE_TEST),
+
+    # ── step 26 fixes: the gate's refusals and sentences ───────────────────────────────────────
+    ("an acceptance goes through with questions open", MODULE,
+     "        if gate is not None and not force:\n            return WriteResult(ok=False, refusal=QUESTIONS_OPEN,",
+     "        if False:\n            return WriteResult(ok=False, refusal=QUESTIONS_OPEN,", GATE_TEST),
+
+    ("an agreed requirement can be accepted again", CATALOG,
+     "    if req.is_promise:\n        return {\"can_accept\": False, \"gate_thread\": \"\",",
+     "    if False:\n        return {\"can_accept\": False, \"gate_thread\": \"\",", GATE_TEST),
+
+    ("a dropped requirement can be accepted", CATALOG,
+     "    if not req.is_live:\n        return {\"can_accept\": False, \"gate_thread\": \"\",",
+     "    if False:\n        return {\"can_accept\": False, \"gate_thread\": \"\",", GATE_TEST),
+
+    ("an answer whose registry write failed is reported as failed", SESSIONS,
+     "    except Exception as exc:  # noqa: BLE001 - see above\n        log.warning(\"BEEVERFORGE_GATE_NOT_ADVANCED",
+     "    except KeyboardInterrupt as exc:  # noqa: BLE001 - see above\n        log.warning(\"BEEVERFORGE_GATE_NOT_ADVANCED", GATE_TEST),
+
+    ("the closing line is Brazilian for a reader in Portugal", VOICE,
+     "    \"pt-PT\": \"Todas as perguntas do REQ-{number:04d} estão resolvidas; já pode ser aceite.\",\n",
+     "", GATE_TEST),
+
+    ("a forced acceptance with questions open is told in Brazilian to a reader in Portugal", VOICE,
+     "    \"pt-PT\": {\"one\": (\"Aceite com 1 pergunta ainda em aberto, por decisão explícita de um \"\n"
+     "                      \"administrador.\"),\n"
+     "              \"many\": (\"Aceite com {count} perguntas ainda em aberto, por decisão explícita de um \"\n"
+     "                       \"administrador.\")},\n",
+     "", PT_PT_TEST),
+
+    ("a forced acceptance is told in Brazilian to a reader in Portugal", VOICE,
+     "    \"pt-PT\": (\"O REQ-{number:04d} foi aceite com perguntas em aberto, por decisão explícita de um \"\n"
+     "              \"administrador; nada aqui fica à espera.\"),\n",
+     "", PT_PT_TEST),
+
+    # ── step 26, second review: nothing a decision names is dropped quietly ────────────────────
+    ("an entry of the settles that names no question is dropped quietly", SESSIONS,
+     "    if unmatched:\n        _said_unmatched(unmatched, len(questions))\n",
+     "", GATE_TEST),
+
+    ("a settles that is not a list is dropped quietly", SESSIONS,
+     "    if not isinstance(named, list):\n        _said_unmatched([named], len(questions))\n",
+     "    if not isinstance(named, list):\n", GATE_TEST),
+
+    ("a question the decision settles that is not open is dropped quietly", AUTHORING,
+     "    if len(moved) < len(wanted):\n",
+     "    if False:\n", GATE_TEST),
+
+    ("a decision in the gate conversation that settles nothing is not said", CONFIRM,
+     "        if not settled:\n            log.warning(\"BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED",
+     "        if False:\n            log.warning(\"BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED", GATE_TEST),
+
+    ("the next question is told in Brazilian to a reader in Portugal", VOICE,
+     "    \"pt-PT\": \"Próxima pergunta do REQ-{number:04d}: {question}\",\n",
+     "", GATE_TEST),
 ]

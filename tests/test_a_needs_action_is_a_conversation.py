@@ -291,6 +291,12 @@ class _Module:
     def _tracker(self):
         return self.tracker
 
+    def context(self, refresh=False):
+        """The corpus as it reads after the answer: the requirement's document leaves nothing
+        open, so the answer settles its gate conversation."""
+        left_nothing_open = SimpleNamespace(body="")
+        return SimpleNamespace(corpus=SimpleNamespace(by_number=lambda n: left_nothing_open))
+
     def answer_the_tech_lead(self, entry, *, by):
         return sessions.give_answer(self.project, self, entry, by=by)
 

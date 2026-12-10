@@ -84,6 +84,8 @@ from beeverforge.product.language import held_in, recorded
 from beeverforge.product.staging import (
     _expired_recently,
     _proposal_summary,
+    asked_under,
+    asking,
     brings_back,
     consume,
     find_waiting,
@@ -856,6 +858,15 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
             without_the_roles_address(text, project)):
         return Settled(offer(project, waiting_key, _the_whole_proposal(project, waiting)),
                        waiting)
+
+    # …AND THE QUESTIONS A DRAFT WAITS ON, when nothing is staged (#670): the chat asked one, the
+    # whole list is the same step away.
+    if not waiting and asks_to_see_all(without_the_roles_address(text, project)):
+        from beeverforge.product.voice import asked_all
+
+        waits = asked_under(thread, channel, person=user)
+        if waits:
+            return Settled(asked_all(questions=waits, language=lang), None)
 
     # A REPLY THE WORD LIST CANNOT READ IS NOT A "NO". `is_yes` is deliberately narrow (it accepts
     # "sim", "pode registrar", and nothing needing interpretation); everything else used to fall
@@ -1874,15 +1885,19 @@ def _offer_the_answer(ex: Exchange, answer) -> Reply | str | None:
         composed = action_sessions.compose_answer(
             ex.project, ex.module, question=str(session.about.get("question") or ""),
             dialogue=str(getattr(ex, "conversation", "") or ""), latest=text or "(a file)",
-            record_language=recorded(ex.project), person_language=ex.lang or "")
+            record_language=recorded(ex.project), person_language=ex.lang or "",
+            # THE REQUIREMENT'S OPEN QUESTIONS, for the same call to say which the answer settles
+            questions=[] if card else action_sessions.session_questions(session))
         if composed is None:
             return None
     except Exception:  # noqa: BLE001 — the person's own words are the answer, and it is said
         log.warning("[%s] could not compose the answer for the Tech Lead — the person's own "
                     "words are offered", getattr(ex.project, "name", "?"), exc_info=True)
-        composed = {"record": text, "shown": text}
+        composed = {"record": text, "shown": text, "settles": [], "spoken": {}}
     replaced = remember(ex.key, {"kind": "tl_answer", "thread": ex.thread, "card": card,
                                  "text": composed["record"], "shown": composed["shown"],
+                                 "settles": composed.get("settles") or [],
+                                 "spoken": composed.get("spoken") or {},
                                  "attachments": files, "seq": ex.seen, "source": ex.source or "",
                                  "channel": ex.channel},
                         lang=ex.lang, project=ex.project, person=ex.user)
@@ -2347,7 +2362,20 @@ def offer_draft(project, *, request: str, user: str, thread: str, module,
 
         log.info("BEEVERFORGE_PRODUCT_DRAFT_ASKS_FIRST project=%s questions=%d",
                  getattr(project, "name", "?"), len(first))
-        return preamble + asked_first(questions=_not_yet_asked(first, preamble), language=lang)
+        # ONE QUESTION, IN THE PERSON'S LANGUAGE (#670): the first still unanswered — the drafter
+        # is written again from every answer, so its first entry is always the next one — said as
+        # the drafter said it for the person (`ask_first_spoken`), the record's own words when it
+        # gave none. The rest wait behind it, counted, and "show it" lists all of them.
+        spoken = [str(q).strip() for q in (getattr(draft, "ask_first_spoken", None) or [])
+                  if str(q).strip()] or first
+        asking(thread, spoken)
+        # A LEAD THAT ALREADY ASKS ONE OF THEM IS THE QUESTION: nothing is appended to it, and the
+        # line counts only what it has not asked.
+        unasked = _not_yet_asked(spoken, preamble)
+        shown = unasked[:1] if len(unasked) == len(spoken) else []
+        return preamble + asked_first(
+            questions=shown, more=len(unasked) - len(shown), language=lang)
+    asking(thread, None)
     replaced = remember(thread, {"answer": answer, "asked_by": asked_by or user, "date": "",
                                  "source": source, "kind": "draft", "channel": channel,
                                  "seq": seen,

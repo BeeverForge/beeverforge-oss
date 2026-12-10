@@ -1076,6 +1076,21 @@ _STAGE = {
         "looking": "consultando a documentação",
         "composing": "escrevendo a resposta",
     },
+    # EUROPEAN PORTUGUESE SAYS ITS PROGRESSIVE WITH "a" + INFINITIVE, and `to_pt_pt` converts a
+    # gerund only after estar/ficar/continuar - a bare status line would read in Brazilian forms
+    "pt-PT": {
+        "reading": "a ler a conversa",
+        "answering": "a pensar na resposta",
+        "board": "a ler o quadro",
+        "drafting": "a escrever a proposta",
+        "breaking_down": "a dividir o requisito em cartões",
+        "writing": "a registar",
+        "card_draft": "a escrever o cartão",
+        "card_review": "a rever o cartão ({step}/{of})",
+        "requirements": "a ler os requisitos",
+        "looking": "a consultar a documentação",
+        "composing": "a escrever a resposta",
+    },
     "en": {
         "reading": "reading the conversation",
         "answering": "thinking the answer through",
@@ -4214,10 +4229,17 @@ def one_act_at_a_time(*, language: str | None = None) -> str:
 _ASKED_FIRST = {
     "pt-BR": ("Ainda não escrevi a proposta: ela depende da sua resposta. Quando você responder, "
               "eu escrevo o texto e mostro para você confirmar."),
+    "pt-PT": ("Ainda não escrevi a proposta: depende da sua resposta. Quando responder, escrevo "
+              "o texto e mostro-lho para confirmar."),
     "en": ("I have not written the proposal yet: it depends on your answer. Once you answer, I "
            "write the text and show it to you to confirm."),
 }
-_ASKED_FIRST_LISTED = {"pt-BR": "Preciso saber:", "en": "I need to know:"}
+_ASKED_FIRST_LISTED = {"pt-BR": "Preciso saber:", "pt-PT": "Preciso de saber:",
+                       "en": "I need to know:"}
+#: ONE QUESTION AT A TIME (the owner's rule for the chat): the first one still unanswered, and a
+#: short line saying how many wait behind it. The whole list is one step away ("show it").
+_ASKED_FIRST_MORE = {"pt-BR": "(e mais {n} depois desta)", "pt-PT": "(e mais {n} depois desta)",
+                     "en": "(and {n} more after this one)"}
 #: …AND WHAT A STAGED PROPOSAL LEAVES OPEN IS SAID TO BE ANSWERABLE AFTER IT (#670). The role
 #: wrote "I need two answers before I close the text" above a proposal that had already chosen
 #: them for the person; what the draft leaves open is now said under it, as open.
@@ -4227,14 +4249,25 @@ _STILL_OPEN = {
 }
 
 
-def asked_first(*, questions: list[str], language: str | None = None) -> str:
-    """Why no proposal follows the role's reply yet, and what must be answered first that the
-    reply has not asked — `questions`, none when it asked them all (#670)."""
+def asked_first(*, questions: list[str], more: int | None = None,
+                language: str | None = None) -> str:
+    """Why no proposal follows the role's reply yet, and the ONE question to answer first that the
+    reply has not asked: `questions[0]`, in the person's language, and a line saying how many
+    wait after it (`more`, by default the rest of `questions`). Never the whole list (#670)."""
     said = _pick(_ASKED_FIRST, language)
-    if not questions:
-        return said
+    behind = max(len(questions) - 1, 0) if more is None else more
+    head = ""
+    if questions:
+        head = f"{_pick(_ASKED_FIRST_LISTED, language)} {questions[0]}"
+    if behind > 0:
+        head += ("\n" if head else "") + _pick(_ASKED_FIRST_MORE, language).format(n=behind)
+    return f"{head}\n\n{said}" if head else said
+
+
+def asked_all(*, questions: list[str], language: str | None = None) -> str:
+    """Every question the proposal waits on, numbered — what "show it" says (#670)."""
     items = "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))
-    return f"{_pick(_ASKED_FIRST_LISTED, language)}\n{items}\n\n{said}"
+    return f"{_pick(_ASKED_FIRST_LISTED, language)}\n{items}\n\n{_pick(_ASKED_FIRST, language)}"
 
 
 def still_open(*, questions: list[str], language: str | None = None) -> str:
@@ -4296,6 +4329,103 @@ def decision_recorded(*, number: int, existed: bool = False, language: str | Non
     sig = f"{agent_name}: " if agent_name.strip() else ""
     catalogue = _DECISION_ALREADY if existed else _DECISION_RECORDED
     return sig + _pick(catalogue, language).format(number=number)
+
+
+#: THE GATE OF A REQUIREMENT (ADR-0047, 2026-12-09). While a requirement has open questions in a
+#: gate conversation nobody has settled, accepting it is refused — in this sentence, which says
+#: how many are open and where they are settled. The panel's name for the place is "Needs
+#: action".
+_QUESTIONS_OPEN = {
+    "pt-BR": {"one": ("O REQ-{number:04d} ainda tem 1 pergunta em aberto; resolva-a primeiro em "
+                      "*Needs action*."),
+              "many": ("O REQ-{number:04d} ainda tem {count} perguntas em aberto; resolva-as "
+                       "primeiro em *Needs action*.")},
+    "pt-PT": {"one": ("O REQ-{number:04d} ainda tem 1 pergunta em aberto; resolva-a primeiro em "
+                      "*Needs action*."),
+              "many": ("O REQ-{number:04d} ainda tem {count} perguntas em aberto; resolva-as "
+                       "primeiro em *Needs action*.")},
+    "en": {"one": "REQ-{number:04d} still has 1 open question; settle it in Needs action first.",
+           "many": ("REQ-{number:04d} still has {count} open questions; settle them in Needs "
+                    "action first.")},
+}
+#: …AND WHAT THE SESSION SAYS WHEN THE LAST ONE IS ANSWERED, which is also when the Accept button
+#: lights.
+_QUESTIONS_SETTLED = {
+    "pt-BR": "Todas as perguntas do REQ-{number:04d} estão resolvidas; ele já pode ser aceito.",
+    "pt-PT": "Todas as perguntas do REQ-{number:04d} estão resolvidas; já pode ser aceite.",
+    "en": "All questions on REQ-{number:04d} are settled; it can be accepted.",
+}
+#: ONE QUESTION AT A TIME: the next one still open, and how many wait behind it
+_NEXT_QUESTION = {
+    "pt-BR": "Próxima pergunta do REQ-{number:04d}: {question}",
+    "pt-PT": "Próxima pergunta do REQ-{number:04d}: {question}",
+    "en": "Next question on REQ-{number:04d}: {question}",
+}
+#: AN ADMIN FORCED THE ACCEPTANCE past the open questions: what the register records (in the
+#: record's language) and what the session says when it is settled that way
+_ACCEPTED_FORCED = {
+    "pt-BR": {"one": ("Aceito com 1 pergunta ainda em aberto, por decisão explícita de um "
+                      "administrador."),
+              "many": ("Aceito com {count} perguntas ainda em aberto, por decisão explícita de um "
+                       "administrador.")},
+    "pt-PT": {"one": ("Aceite com 1 pergunta ainda em aberto, por decisão explícita de um "
+                      "administrador."),
+              "many": ("Aceite com {count} perguntas ainda em aberto, por decisão explícita de um "
+                       "administrador.")},
+    "en": {"one": "Accepted with 1 question still open, on an admin's explicit decision.",
+           "many": "Accepted with {count} questions still open, on an admin's explicit decision."},
+}
+_FORCED_CLOSING = {
+    "pt-BR": ("O REQ-{number:04d} foi aceito com perguntas em aberto, por decisão explícita de um "
+              "administrador; nada aqui fica à espera."),
+    "pt-PT": ("O REQ-{number:04d} foi aceite com perguntas em aberto, por decisão explícita de um "
+              "administrador; nada aqui fica à espera."),
+    "en": ("REQ-{number:04d} was accepted with questions open, on an admin's explicit decision; "
+           "nothing here is waiting any more."),
+}
+_FORCED_NOT_RECORDED = {
+    "pt-BR": ("Atenção: não consegui registrar no documento que foi aceito com perguntas em "
+              "aberto. O aceite vale; o registro fica por fazer."),
+    "pt-PT": ("Atenção: não consegui registar no documento que foi aceite com perguntas em "
+              "aberto. A aceitação vale; o registo fica por fazer."),
+    "en": ("Note: I could not write into the document that it was accepted with questions open. "
+           "The acceptance stands; the record is still to be made."),
+}
+
+
+def questions_still_open(*, number: int, count: int, language: str | None = None) -> str:
+    """The refusal of an acceptance over open questions: how many, and where to settle them."""
+    said = _pick(_QUESTIONS_OPEN, language)
+    return said["one" if count == 1 else "many"].format(number=number, count=count)
+
+
+def questions_settled(*, number: int, language: str | None = None) -> str:
+    """What the needs-action conversation says when no open question is left."""
+    return _pick(_QUESTIONS_SETTLED, language).format(number=number)
+
+
+def next_question(*, number: int, question: str, more: int = 0,
+                  language: str | None = None) -> str:
+    """The next open question, said alone, and how many wait behind it."""
+    out = _pick(_NEXT_QUESTION, language).format(number=number, question=question.strip())
+    if more > 0:
+        out += "\n" + _pick(_ASKED_FIRST_MORE, language).format(n=more)
+    return out
+
+
+def accepted_with_questions_open(*, count: int, language: str | None = None) -> str:
+    """The decision-register line of an acceptance forced past `count` open questions."""
+    said = _pick(_ACCEPTED_FORCED, language)
+    return said["one" if count == 1 else "many"].format(count=count)
+
+
+def forced_closing(*, number: int, language: str | None = None) -> str:
+    """The line that settles the gate session of a requirement accepted with questions open."""
+    return _pick(_FORCED_CLOSING, language).format(number=number)
+
+
+def forced_not_recorded(*, language: str | None = None) -> str:
+    return _pick(_FORCED_NOT_RECORDED, language)
 
 
 def accepted(*, number: int, language: str | None = None, agent_name: str = "") -> str:

@@ -260,6 +260,7 @@ Return ONLY a JSON object (no prose, no code fences):
   "affects": [str],
   "questions": [str],
   "ask_first": [str],
+  "ask_first_spoken": [str],
   "summary": [str],
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
@@ -293,8 +294,11 @@ in `questions`, which stays in the requirement as an open question.
 the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
 language of the rest; it is never recorded.
 
+`ask_first_spoken` IS `ask_first` IN THE LANGUAGE THE PERSON SPEAKS: the same questions, the same
+order, one short sentence each, as you would ask them aloud. The chat asks ONE of them at a time.
+
 A conflict's `explanation` is written whole, in the language of the record. Its `gist` is ONE short
 line of it (what it ties to, or what it would change), in the language the person speaks: the chat
 says that and keeps the explanation for whoever asks for the whole text.
 
-Write `summary` and each conflict's `gist` in the language this person is speaking (en). Its dialect rule: Write in English.
+Write `summary`, `ask_first_spoken` and each conflict's `gist` in the language this person is speaking (en). Its dialect rule: Write in English.

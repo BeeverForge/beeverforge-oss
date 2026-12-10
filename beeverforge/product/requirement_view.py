@@ -14,7 +14,13 @@ from __future__ import annotations
 
 import re
 
-from beeverforge.product.corpus import _bullets, _section, decision_cells
+from beeverforge.product.corpus import (
+    _bullets,
+    _section,
+    answered_questions,
+    decision_cells,
+    open_questions,
+)
 
 #: What one read carries of each list.
 MAX_ITEMS = 200
@@ -82,7 +88,10 @@ def read(requirement, *, tickets, stages: dict[str, str], documents: list[dict],
         "out_of_scope": [b for b in _bullets(_section(body, "Out of scope"))
                          if b not in ("(nothing stated)",)][:MAX_ITEMS],
         "decisions": decisions,
-        "questions": _bullets(_section(body, "Open questions"))[:MAX_ITEMS],
+        # AN ANSWERED QUESTION IS NOT AN OPEN ONE: it moved to its own section when a decision
+        # answered it, and is read from there, with the pointer to the register
+        "questions": open_questions(body)[:MAX_ITEMS],
+        "answered_questions": answered_questions(body)[:MAX_ITEMS],
         "affects": [a for a in requirement.affects if a != "(not stated)"][:MAX_ITEMS],
         "cards": None if tickets is None else cards_of(int(requirement.number), tickets, stages),
         "documents": list(documents),

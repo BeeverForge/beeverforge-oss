@@ -2794,6 +2794,7 @@ _REFUSAL_CODE: Mapping[str, str] = {
     "already_closed": CONFLICT,
     "already_there": CONFLICT,
     "not_valid": INVALID,
+    "questions_open": CONFLICT,
 }
 
 
@@ -2823,6 +2824,10 @@ def _write_outcome(result, *, did: str, **data) -> Outcome:
                    number=int(getattr(result, "number", 0) or 0),
                    merged=bool(getattr(result, "merged", False)),
                    existed=bool(getattr(result, "existed", False)))
+    if getattr(result, "thread", ""):
+        # THE CONVERSATION A REFUSAL POINTS AT (`questions_open`): where the open questions are
+        # settled, for the panel's link
+        payload["thread"] = str(result.thread)
     if not ok:
         said = detail or (f"could not {did}, and the module said nothing about why — which is "
                           f"itself a defect worth reporting.")
@@ -3140,7 +3145,35 @@ async def _product_requirement(*, project: str, by: Actor, number: object = "") 
         gaps.append("the documents it cites could not be read")
     one = requirement_view.read(found, tickets=tickets, stages=stages, documents=documents,
                                 gaps=gaps)
+    # WHETHER THE ACCEPT BUTTON WORKS, AND IF NOT WHY (ADR-0047, 2026-12-09): `product_accept`
+    # refuses while the requirement's gate conversation holds open questions, and the page says so
+    # before the click, in the same words
+    one.update(await asyncio.to_thread(_can_accept, proj, found))
     return done(f"REQ-{wanted:04d} — {found.title}", project=proj.name, **one)
+
+
+def _can_accept(proj, req) -> dict:
+    """`{can_accept, why_not, gate_thread}` of requirement `req`: `why_not` is the sentence the
+    refusal would say, in the project's language, and `gate_thread` the conversation that settles
+    it — "" when nothing holds it. A requirement already agreed, or no longer in force, cannot be
+    accepted either, and says so."""
+    from beeverforge.product import action_sessions
+    from beeverforge.product.voice import engine_said, questions_still_open
+
+    lang = getattr(proj, "language", None)
+    number = int(req.number)
+    if req.is_promise:
+        return {"can_accept": False, "gate_thread": "",
+                "why_not": engine_said("already_agreed", language=lang, number=number)}
+    if not req.is_live:
+        return {"can_accept": False, "gate_thread": "",
+                "why_not": engine_said("accept_dropped", language=lang, number=number)}
+    gate = action_sessions.gate_of(proj, number, str(req.body or ""))
+    if gate is None:
+        return {"can_accept": True, "why_not": "", "gate_thread": ""}
+    return {"can_accept": False, "gate_thread": gate.thread,
+            "why_not": questions_still_open(number=number, count=len(gate.questions),
+                                            language=lang)}
 
 
 def _corpus_findings(module, corpus, name: str) -> list:
@@ -5360,7 +5393,7 @@ async def _product_propose(*, project: str, by: Actor, answer: object = None,
 
 
 async def _product_accept(*, project: str, number: str, by: Actor,
-                          yes: object = False) -> Outcome:
+                          yes: object = False, force: object = False) -> Outcome:
     """Turn a written requirement into a PROMISE the factory defends (ADR-0032).
 
     The single most consequential act on this surface: after it, the factory ARGUES FROM this
@@ -5385,7 +5418,11 @@ async def _product_accept(*, project: str, number: str, by: Actor,
             INVALID,
             f"nothing was accepted: after this the factory argues FROM requirement {num}, and "
             f"refuses work that contradicts it. That needs `yes`.")
-    result = await asyncio.to_thread(lambda: module.accept(num, actor=by.id))
+    # THE GATE GATES (ADR-0047, 2026-12-09): a requirement with open questions in an unsettled
+    # needs-action conversation is refused, pointing at the conversation (`data["thread"]`). `force`
+    # accepts anyway, and the module records that in the decision register.
+    result = await asyncio.to_thread(
+        lambda: module.accept(num, actor=by.id, force=_said_yes(force)))
     accepted = _write_outcome(result, did=f"accepted requirement {num}", project=proj.name)
     if not accepted.ok:
         return accepted
@@ -12568,7 +12605,11 @@ CATALOG: dict[str, ActionSpec] = {
             run=_product_accept,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
-            optional=("yes",),
+            optional=("yes", "force"),
+            params={"force": "`true` to accept although the requirement still has open "
+                             "questions in its needs-action conversation: it is recorded in the "
+                             "decision register, and the conversation is settled as accepted "
+                             "with questions open"},
         ),
         ActionSpec(
             name="product_break_down",
