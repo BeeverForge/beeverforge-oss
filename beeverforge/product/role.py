@@ -1091,6 +1091,9 @@ class ProductRole:
                  #: along and never passed: the first real conversation came back in European
                  #: Portuguese to a Brazilian reader.
                  language: str = "",
+                 #: THE LANGUAGE THE PERSON WRITES IN (#1028), when it is not the project's: an
+                 #: answer is in it, and what the role proposes to record stays in `language`
+                 spoken: str = "",
                  #: The situation now, rendered for the conversation this turn answers
                  #: (`product/briefing.py`, #267 slice 2) — or None when the switch is off or
                  #: there is no read model. Carried by `answer` alone.
@@ -1119,6 +1122,7 @@ class ProductRole:
         self.pending_proposal = pending_proposal
         self.intake = intake
         self.language = language
+        self.spoken = spoken
         self.briefing = briefing
         self.agent = agent
         self.corpus = corpus or Corpus()
@@ -1171,9 +1175,10 @@ class ProductRole:
         the conversation (#381, marked `earlier`): where its reading or the image itself is in the
         facts pack, or why it could not be read — beside the question."""
         prompt = self._prompt(
-            "Answer the message below. Be concise and concrete; no preamble, no fenced JSON, no "
-            "markdown headers. Point at the REQUIREMENT NUMBER behind every factual claim — that "
-            "is shared vocabulary — but never at a file path or a ticket, and say plainly when you "
+            "Answer the message below the way \"How you talk\" says: a few sentences and one "
+            "question at most; no preamble, no fenced JSON, no markdown headers. Point at the "
+            "REQUIREMENT NUMBER behind every factual claim — that is shared vocabulary — but "
+            "never at a file path or a ticket, and say plainly when you "
             "cannot tell from what you have.\n\n"
             "TIME IS READ, NEVER ASSUMED. The `## When` section says what day and time it is and "
             "how long ago this conversation's previous message was; every line of the conversation "
@@ -1312,8 +1317,8 @@ class ProductRole:
             "NOT this gesture — those are the other markers or no marker at all.\n\n"
             "IF WHAT THEY REPORT IS THE SYSTEM WORKING AS DESIGNED — the knowledge bundle holds a "
             "concept whose rule produces exactly the behaviour they describe, and a requirement "
-            "promises it — register no defect and draft no request: TEACH. Say how it works today, "
-            "name the file that does it (from the concept's `sources`) and the requirement that "
+            "promises it — register no defect and draft no request: TEACH. Say how it works today "
+            "in business words, name the requirement that "
             "promises it, and end with [[USO: <concept file>; REQ-<n>]] on its own line. If the "
             "concept describes it but no requirement promises it, say that too — it may be a "
             "promise worth making.\n\n"
@@ -1332,7 +1337,8 @@ class ProductRole:
             "nobody is reminded and it is gone the moment it scrolls away.\n"
             "Write the label so it still makes sense to somebody reading it in a week with none "
             "of this conversation in front of them: name the cards or requirement numbers it is "
-            "about. Length is not a problem — being self-contained matters more than being short. "
+            "about. The label may be as long as it needs — being self-contained matters more than "
+            "being short here, and only here: never your reply. "
             "Add nothing when you asked for nothing: a decision recorded that nobody was asked "
             "for gets chased at a person who has no idea what it refers to."
             + self._search_instruction(),
@@ -1859,7 +1865,7 @@ class ProductRole:
                 "own, observed by a machine from a requirement that names several repositories: "
                 "it walks the components and interfaces between them and cites the code of every "
                 "part. When a question spans services, open its flow first, then the code of each "
-                "part it cites — and cite all of them."]
+                "part it cites — and say what each part does, never where it is."]
         return lines
 
     def _capabilities_section(self) -> list[str]:
@@ -1879,9 +1885,10 @@ class ProductRole:
             return []
         lines = ["", "# Where the map is thin (checked against the code mounted for this turn)",
                  "",
-                 "Say it in a clause whenever an answer rests on one of these — \"that part has no "
-                 "map yet; what I say comes from reading its code just now\" — and never give it "
-                 "more confidence than that. A concept named STALE here no longer matches the "
+                 "Say it, in one short clause and only when it changes what the person should "
+                 "believe, whenever an answer rests on one of these — \"that part has not been "
+                 "described yet; I am going by how it works today\" — and never give it more "
+                 "confidence than that. A concept named STALE here no longer matches the "
                  "code: never state what it says as what the product does today; open the code, "
                  "and say the description is out of date if you mention it.", ""]
         lines += [f"- {line}" for line in sight.blind]
@@ -1947,9 +1954,10 @@ class ProductRole:
         lines = ["", "# What you can open",
                  f"- the documentation repository, at `{docs}/` — requirements, domain notes",
                  "- **the product's source code**, one directory per repository it is built from "
-                 "— read it. A claim about what the product does today is worth far more when you "
-                 "have opened the file than when you inferred it from a title. Cite the file you "
-                 "read, and the repository it is in:"]
+                 "— read it to understand. A claim about what the product does today is worth "
+                 "far more when you have opened the file than when you inferred it from a "
+                 "title. Say what the product does, never the file or the repository it is in: "
+                 "they are for you, not for the person you are talking to:"]
         for m in present:
             what = f"the repository `{m.repo}`" if m.repo else "the product's source code"
             lines.append(f"  - `{m.path}/` — {what}"
@@ -2166,7 +2174,8 @@ class ProductRole:
         lines = ["", "# The situation now (the briefing — read for this message)", "",
                  "What the product's owner would carry in their head this morning, read from the "
                  "platform for this message. Each line ends with where it came from and how old "
-                 "it is: say \"as of\" that age rather than asserting a present you did not see. "
+                 "it is: say \"as of\" that age when it matters, rather than asserting a "
+                 "present you did not see. "
                  "A line saying something could not be read is not an absence — say the platform "
                  "could not look.", "",
                  *(f"- {line}" for line in self.briefing.lines), ""]
@@ -2407,9 +2416,17 @@ class ProductRole:
             from beeverforge.product.voice import language_rules
 
             parts += ["", AUDIENCE_RULES]
-            rules = language_rules(self.language, replying=True)
+            rules = language_rules(self.spoken if briefed and self.spoken else self.language,
+                                   replying=True)
             if rules:
                 parts += ["", rules]
+            if briefed:
+                from beeverforge.product.voice import ANSWER_REGISTER, record_language_note
+
+                parts += ["", ANSWER_REGISTER]
+                note = record_language_note(self.spoken, self.language)
+                if note:
+                    parts += ["", note]
         column = self._breakdown_column()
         parts += ["", "# Task", instruction, "",
                  "# Requirements index (where to look — open the files that matter)",

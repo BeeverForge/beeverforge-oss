@@ -44,13 +44,13 @@ MUTATIONS = [
 
     ("a drop is not handed the project's language", MOD,
      '                    number=number, dropped_by=actor, reason=reason,\n'
-     '                    base=getattr(cfg, "docs_branch", "main"), language=lang),\n',
+     '                    base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),\n',
      '                    number=number, dropped_by=actor, reason=reason,\n'
      '                    base=getattr(cfg, "docs_branch", "main")),\n', DOCS),
 
     ("an acceptance is not handed the project's language", MOD,
      '                    accepted_by=actor,\n'
-     '                    base=getattr(cfg, "docs_branch", "main"), language=lang),\n',
+     '                    base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),\n',
      '                    accepted_by=actor,\n'
      '                    base=getattr(cfg, "docs_branch", "main")),\n', DOCS),
 

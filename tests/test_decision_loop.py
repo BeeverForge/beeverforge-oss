@@ -328,7 +328,7 @@ def test_the_prompt_demands_one_marker_per_decision():
     task = inspect.getsource(ProductRole.answer)
     assert "ONE MARKER PER DECISION" in task
     assert "six marker lines" in task, "the instruction does not make the count explicit"
-    assert "Length is not a problem" in task, "the prompt still implies labels must be short"
+    assert "The label may be as long as it needs" in task, "the prompt still implies labels must be short"
 
 
 def test_an_OVERLONG_marker_is_RECORDED_now_and_still_never_leaks():

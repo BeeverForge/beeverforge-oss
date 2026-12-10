@@ -125,6 +125,11 @@ RECOGNISERS = {
     ("beeverforge/product/index/search.py", "_CAPITALISED"): "A-Z",
     ("beeverforge/product/index/search.py", "_NOT_NAMES"): "what when where",
     ("beeverforge/product/index/search.py", "_ASKING"): "hold holds",
+    # DECLARED 2026-12-09 (#1028): what reads WHICH language a person writes in — the words each
+    # language does not share with the others, English first, and the letters only one of them uses
+    # (English owns none and says so with an empty row under `en`).
+    ("beeverforge/language/spoken.py", "_LEXICON"): "the",
+    ("beeverforge/language/spoken.py", "_LETTERS"): "en",
 }
 
 
