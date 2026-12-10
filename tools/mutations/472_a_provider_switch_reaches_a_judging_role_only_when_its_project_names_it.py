@@ -10,9 +10,10 @@ project's judging roles to a provider they had no credentials for. The claims, e
 
   1. the worktree withholds a switch the project does not name;
   2. it keeps one the project names;
-  3. `_PROVIDER_SWITCH_VARS` is the two switches the routes read, Bedrock and Vertex; the Foundry
-     switch, which they do not read, is withheld through `_PROVIDER_ROUTE_VARS` (#885), and a row
-     here cuts it from that list.
+  3. the list is every switch the routes read: Bedrock, Vertex and Foundry (#245), and nothing the
+     routes do not read. The rest of a provider's variables are withheld through
+     `_PROVIDER_ROUTE_VARS` (#885), which
+     `tests/test_a_providers_other_variables_reach_a_worktree_box_only_when_named.py` holds.
 """
 
 TEST = "tests/test_a_provider_switch_reaches_a_judging_role_only_when_its_project_names_it.py"
@@ -34,13 +35,17 @@ MUTATIONS = [
      "    kept = {v for v in keep if v}\n",
      "    kept = set()\n"),
     # 3. the list
+    ("Foundry's switch is not on the list", WORKTREE,
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",\n'
+     '                         "CLAUDE_CODE_USE_FOUNDRY")\n',
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n'),
     ("Vertex's switch is not on the list", WORKTREE,
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n',
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK",)\n'),
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",\n',
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK",\n'),
     ("Bedrock's switch is not on the list", WORKTREE,
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")\n',
-     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_VERTEX",)\n'),
-    ("the Foundry switch is not on the list", WORKTREE,
-     '    "CLAUDE_CODE_USE_FOUNDRY": "the Foundry switch:',
-     '    "CLAUDE_CODE_USE_FOUNDRY_UNUSED": "the Foundry switch:'),
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",\n',
+     '_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_VERTEX",\n'),
+    ("a switch the routes do not read is withheld", WORKTREE,
+     '                         "CLAUDE_CODE_USE_FOUNDRY")\n',
+     '                         "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_BASE_URL")\n'),
 ]

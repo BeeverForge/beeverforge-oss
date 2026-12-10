@@ -11,7 +11,8 @@ product's requirements.
 The container box passes only the names `box.env` declares, and `routes.declared_route` reads a
 project's route from there, so a project that uses Bedrock already names the switch. The worktree
 now withholds the switches the routes read unless the project names them, as it does the
-credentials, and leaves every other variable as it was.
+credentials. The rest of a provider's variables follow `box.env` the same way (#885,
+`worktree._PROVIDER_ROUTE_VARS`).
 """
 
 from __future__ import annotations
@@ -62,8 +63,7 @@ def test_a_provider_switch_the_project_names_is_kept(switches):
     assert _scrubbed_env((VERTEX,))[VERTEX] == "1"
 
 
-def test_the_foundry_switch_follows_box_env_too(switches):
-    """#885: the switch the routes do not read is withheld as well, and kept when named."""
+def test_the_foundry_switch_is_withheld_unless_the_project_names_it(switches):
     assert FOUNDRY not in _scrubbed_env()
     assert FOUNDRY not in _scrubbed_env((BEDROCK,))
     assert _scrubbed_env((FOUNDRY,))[FOUNDRY] == "1"

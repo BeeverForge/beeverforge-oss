@@ -1,8 +1,10 @@
 """The rest of a provider's variables reach a worktree box only when `box.env` names them (#885).
 
-#472 withheld the two switches. The gateway URL, the Foundry switch, the regions, the model ids and
-the credentials `_scrubbed_env` did not already remove still passed from the worker's environment to
-every project's box, so a project on one provider received another's gateway, region and model ids.
+#472 withheld the switches. The gateway URL, Foundry's resource and endpoint, the regions, the model
+ids and the credentials `_scrubbed_env` did not already remove still passed from the worker's
+environment to every project's box, so a project on one provider received another's gateway, region
+and model ids. The Foundry switch itself is a switch the routes read (#245), so it is on
+`_PROVIDER_SWITCH_VARS` and its test is the switches' own.
 """
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ import pytest
 from beeverforge.adapters.sandbox.worktree import _PROVIDER_ROUTE_VARS, _scrubbed_env
 
 EXPECTED = (
-    "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_FOUNDRY_RESOURCE",
+    "ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
     "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY",
     "AWS_REGION", "AWS_DEFAULT_REGION", "CLOUD_ML_REGION", "VERTEX_REGION",
     "ANTHROPIC_VERTEX_PROJECT_ID",

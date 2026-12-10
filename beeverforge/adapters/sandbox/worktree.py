@@ -871,12 +871,14 @@ _AGENT_CRED_VARS = ("BEEVERFORGE_AGENT_TOKENS",)
 # switch in `box.env`: the container box passes nothing else, and `routes.declared_route` reads the
 # route from there. A switch the routes do not read is left as it is.
 #
-# This list is the two switches the routes read. The rest of a provider's variables follow
-# `box.env` the same way and are listed, each with its reason, in `_PROVIDER_ROUTE_VARS` (#885).
+# This list is the three switches the routes read: Bedrock, Vertex and, since #245, Foundry. The
+# rest of a provider's variables follow `box.env` the same way and are listed, each with its
+# reason, in `_PROVIDER_ROUTE_VARS` (#885).
 #
 # `box prove` reads both (`box_prove._withheld_not_in`): on a box that runs no image, a variable the
 # machine's route requires and the box does not hold is said there, by name.
-_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX")
+_PROVIDER_SWITCH_VARS = ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                         "CLAUDE_CODE_USE_FOUNDRY")
 
 # THE REST OF A PROVIDER'S VARIABLES (#885), each reaching a worktree box only when the project's
 # `box.env` names it, and why. #472 withheld the two switches and left these, so a project on one
@@ -890,9 +892,7 @@ _PROVIDER_ROUTE_VARS: dict[str, str] = {
     "ANTHROPIC_BASE_URL": "the gateway's URL: a project without a gateway would send its harness "
                           "to another project's",
     "ANTHROPIC_AUTH_TOKEN": "the gateway's credential, which this scrub did not already remove",
-    # Foundry
-    "CLAUDE_CODE_USE_FOUNDRY": "the Foundry switch: it sends the harness to Foundry as the other "
-                               "two switches send it to Bedrock or Vertex",
+    # Foundry (its switch is on `_PROVIDER_SWITCH_VARS`, #245)
     "ANTHROPIC_FOUNDRY_RESOURCE": "the Foundry resource the harness reaches",
     "ANTHROPIC_FOUNDRY_BASE_URL": "the Foundry endpoint, a gateway under another name",
     "ANTHROPIC_FOUNDRY_API_KEY": "Foundry's credential, which this scrub did not already remove",

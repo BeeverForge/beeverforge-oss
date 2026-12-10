@@ -181,11 +181,13 @@ PREVIEW_ENV_DENIED = ("CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "GH_TOKEN"
 #: adapter; `tests/test_a_preview_is_declared_by_the_project_and_decided_by_the_operator.py`
 #: holds it equal to what the routes declare, so a route that comes to require another name fails
 #: the suite until the name is refused here too.
-PREVIEW_ENV_DENIED_HARNESS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AWS_DEFAULT_REGION",
+PREVIEW_ENV_DENIED_HARNESS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+                              "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE",
+                              "AWS_DEFAULT_REGION",
                               "AWS_REGION", "AZURE_API_KEY", "AZURE_RESOURCE_NAME",
                               "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
-                              "CLAUDE_CODE_USE_VERTEX", "CLOUD_ML_REGION", "OPENAI_API_KEY",
-                              "VERTEX_REGION")
+                              "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_VERTEX",
+                              "CLOUD_ML_REGION", "OPENAI_API_KEY", "VERTEX_REGION")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
