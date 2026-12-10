@@ -311,6 +311,8 @@ OWNED = {
     # which labels a project picks up first: a front end that wrote the list itself would be a
     # second opinion about how it is spelled, and about who may change the order work is taken in
     "set_pickup_priority": "pickup_priority",
+    # which labels a card must carry one of to be picked up — the same reason, the same owner
+    "set_pickup_requires_any": "pickup_requires_any",
     "set_preview": "project_set_preview",    # what the operator decides about its previews
     # a project's board columns (#585): the write that maps a stage onto a column, and the read of
     # the board that says what each stage is — a front end that did either would be a second
