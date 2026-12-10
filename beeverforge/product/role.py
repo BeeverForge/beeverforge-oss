@@ -309,7 +309,9 @@ REQUEST_WHEN = (
     "If the need is too vague to say in a few lines, ask ONE question, the most useful one, "
     "and when they answer, propose: never a second round of questions (what is still open goes "
     "in the proposal's own questions). A person who agrees with your summary has asked for it "
-    "to be recorded: never send them to look for a button or a command.")
+    "to be recorded: never send them to look for a button or a command. When you propose, your "
+    "reply is at most two sentences: what you understood that the proposal's summary will not "
+    "say (an open point, for example), and nothing the summary repeats.")
 
 #: WHERE A REQUEST STOPS AND A CARD BEGINS, for one kind of change (#669). "The date shows as
 #: 2026-11-03, we read dd/mm/aaaa — can you fix it?" was argued into a requirement: written on one
@@ -462,7 +464,11 @@ class Conflict(BaseModel):
     requirement: int | None = None
     #: `contradicts` · `duplicates` · `narrows` · `depends_on`
     kind: str = "contradicts"
+    #: the whole explanation, in the record's language: what is recorded and what "show it" says
     explanation: str = ""
+    #: ONE line of it in the language the PERSON speaks, what the chat says in its place. Never
+    #: recorded; a draft written before it existed has none, and the chat then says the kind.
+    gist: str = ""
 
 
 class RequirementDraft(BaseModel):
@@ -753,7 +759,7 @@ Return ONLY a JSON object (no prose, no code fences):
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
                  "kind": "contradicts"|"duplicates"|"narrows"|"depends_on",
-                 "explanation": str}]
+                 "explanation": str, "gist": str}]
 }
 Leave a list empty rather than inventing entries. If the request contradicts an existing
 requirement, `conflicts` must say so — that is more important than producing a draft.
@@ -780,7 +786,11 @@ in `questions`, which stays in the requirement as an open question.
 `summary` IS WHAT THE PERSON READS BEFORE THE FULL TEXT: two to four short bullets, at most about
 45 words in all, saying what this requirement would mean for them — what they would get, not how
 the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
-language of the rest; it is never recorded."""
+language of the rest; it is never recorded.
+
+A conflict's `explanation` is written whole, in the language of the record. Its `gist` is ONE short
+line of it (what it ties to, or what it would change), in the language the person speaks: the chat
+says that and keeps the explanation for whoever asks for the whole text."""
 
 _ISSUES_SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences):
@@ -1772,8 +1782,9 @@ class ProductRole:
         if not spoken:
             return ""
         rule = dialect_rule(spoken)
-        return (f"\n\nWrite `summary` in the language this person is speaking "
-                f"({variant.named(spoken)})" + (f". Its dialect rule: {rule}" if rule else "."))
+        return (f"\n\nWrite `summary` and each conflict's `gist` in the language this person is "
+                f"speaking ({variant.named(spoken)})"
+                + (f". Its dialect rule: {rule}" if rule else "."))
 
     def issues_for(self, *, sandbox, workspace, requirement: Requirement,
                    sources: list[str], carrying=None, rules=None,

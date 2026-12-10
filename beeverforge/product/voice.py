@@ -785,12 +785,14 @@ def _the_record_is_written_in(recorded: str | None, language: str | None) -> str
 
 
 def short_confirmation(*, title: str, summary: list[str], criteria: int, questions: int = 0,
-                       conflicts: list[str | tuple[str, str]] | None = None,
+                       relations: list[tuple[str, int | None, str]] | None = None,
                        recorded: str | None = None, language: str | None = None) -> str:
     """The proposal as a person first reads it: short, in THEIR language, the whole text one step
     away ("show it"). The title and the summary are the drafter's words; every other word is the
-    platform's, in `language`. A conflict is told in full, before the question, as it always was:
-    it is the part of a proposal a person must not miss.
+    platform's, in `language`. What it relies on or reverses is told before the question and in
+    ONE line (`relations`: `(kind, requirement number, gist)`, the gist the drafter's own one line
+    in the person's language): the part of a proposal a person must not miss, said short. The
+    record's long explanations are in the whole frame and the structured reply.
 
     Nothing here is recorded: the yes records the staged text, whole, whether or not it was read
     (`staging.remember`, `confirm`), and the whole of it is in the structured reply."""
@@ -800,10 +802,89 @@ def short_confirmation(*, title: str, summary: list[str], criteria: int, questio
     bullets = "\n".join(f"• {line}" for line in summary)
     return (_pick(_SHORT_HEAD, language).format(title=title)
             + (f"\n\n{bullets}" if bullets else "")
-            + _conflict_block(conflicts or [], language)
+            + relations_block(relations or [], language)
             + "\n\n" + _pick(_SHORT_FULL, language).format(
                 what=what, written=_the_record_is_written_in(recorded, language))
             + "\n" + _pick(_SHORT_YES, language))
+
+#: WHAT A PROPOSAL RELIES ON OR REVERSES, SAID IN THE CHAT (2026-12-09). The record's explanation
+#: of each related requirement is a paragraph in the RECORD's language, and was appended whole
+#: under a header to a person who speaks another one: 350 words of English before a yes. The
+#: chat says it in a line; the paragraphs stay in the whole frame ("show it") and in
+#: `Proposal.relations`.
+_RELATED = {
+    "pt-BR": ("Está ligado ao requisito {numbers}, sem alterá-lo.",
+              "Está ligado aos requisitos {numbers}, sem alterá-los."),
+    "en": ("It ties in with requirement {numbers}, without changing it.",
+           "It ties in with requirements {numbers}, without changing them."),
+}
+_RELATED_UNNAMED = {"pt-BR": "Está ligado a algo que já foi decidido, sem alterá-lo.",
+                    "en": "It ties in with something already decided, without changing it."}
+#: ONE HEADER PER KIND, what each does to what was decided (#676: a duplicate told as "this changes
+#: something already decided" says something false).
+_REVERSED_HEAD = {
+    "pt-BR": {"contradicts": "⚠️ Antes de confirmar, isto muda algo que já foi decidido:",
+              "duplicates": "⚠️ Antes de confirmar, isto repete algo que já foi decidido:"},
+    "en": {"contradicts": "⚠️ Before you confirm, this changes something already decided:",
+           "duplicates": "⚠️ Before you confirm, this repeats something already decided:"},
+}
+#: said when the drafter gave no gist: the kind in the platform's words, never the record's text
+_REVERSED = {
+    "pt-BR": {"contradicts": "vai contra o que ficou decidido",
+              "duplicates": "repete o que ficou decidido"},
+    "en": {"contradicts": "this goes against what was decided",
+           "duplicates": "this repeats what was decided"},
+}
+#: A gist is ONE line: its first sentence, and never more than this many characters.
+_GIST_CHARS = 160
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
+
+
+def _one_line(gist: str) -> str:
+    """The drafter's gist as the chat says it: whitespace folded, its first sentence, bounded."""
+    said = " ".join((gist or "").split())
+    said = _SENTENCE_END.split(said, maxsplit=1)[0].rstrip(".")
+    return said if len(said) <= _GIST_CHARS else said[:_GIST_CHARS - 1].rstrip() + "…"
+
+
+def _numbers_said(numbers: list[int], language: str | None) -> str:
+    named = [str(n) for n in numbers]
+    return (", ".join(named[:-1]) + _pick(_SHORT_AND, language) + named[-1]
+            if len(named) > 1 else named[0])
+
+
+def relations_block(relations: list[tuple[str, int | None, str]], language: str | None) -> str:
+    """The short proposal's account of what it relies on or reverses. A contradiction or a
+    duplicate is a short sentence of its own, under a warning; whatever only builds on or narrows
+    a requirement is ONE line naming them. A kind nobody wrote words for is told as the strongest,
+    as in the whole frame."""
+    reversed_words = _pick(_REVERSED, language)
+    heads = _pick(_REVERSED_HEAD, language)
+    strongest = next(iter(_pick(_CONFLICT_KINDS, language)))
+    known = set(_pick(_CONFLICT_KINDS, language))
+    warned: dict[str, list[str]] = {}
+    tied: list[int] = []
+    tied_unnamed = False
+    for kind, number, gist in relations:
+        kind = kind if kind in known else strongest
+        if kind in reversed_words:
+            ref = (engine_said("conflict_requirement", language=language, number=number)
+                   if number else engine_said("conflict_decided", language=language))
+            warned.setdefault(kind, []).append(
+                f"• {ref} — {_one_line(gist) or reversed_words[kind]}")
+        elif number:
+            tied.append(number)
+        else:
+            tied_unnamed = True
+    lines = [heads[kind] + "\n" + "\n".join(bullets) for kind, bullets in warned.items()]
+    if tied:
+        one, many = _pick(_RELATED, language)
+        said = one if len(tied) == 1 else many
+        lines.append(said.format(numbers=_numbers_said(tied, language)))
+    elif tied_unnamed:
+        lines.append(_pick(_RELATED_UNNAMED, language))
+    return "".join("\n\n" + line for line in lines)
+
 
 _CONFLICT_HEAD = {"pt-BR": "\n\n⚠️ Antes de confirmar: ", "en": "\n\n⚠️ Before you confirm, "}
 #: Each kind of conflict the drafter records (`role.Conflict.kind`), in its own words: what it
