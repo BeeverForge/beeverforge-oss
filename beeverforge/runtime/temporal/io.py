@@ -835,6 +835,9 @@ class HoldSyncInput(BaseModel):
     #: the card is not parked a second time. `""` — a park the workflow made itself (a crash, a
     #: timeout, the merge watch), or an input recorded before this field — decides afresh.
     event_id: str = ""
+    #: The card's own branch, for the diagnosis to read the code the pull request holds and not the
+    #: main line (#1022). `""` for an input recorded before this field: the base, as before.
+    branch: str = ""
 
 
 class ReadyForYouInput(BaseModel):

@@ -2202,6 +2202,7 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
     import asyncio
 
     from beeverforge.contracts import handoff_to_plain
+    from beeverforge.namespace import job_branch
     from beeverforge.runtime.temporal import view as tv
 
     # ALIASED. Unaliased, this line SHADOWS the module-level `from beeverforge import namespace`,
@@ -2229,9 +2230,18 @@ async def _diagnose(*, project: str, issue: str, by: Actor) -> Outcome:
             f"#{ref} is not waiting on anybody — it is {job.get('state') or 'running'}. "
             f"A diagnosis costs an agent pass and a checkout; ask when it parks.")
 
+    # THE BRANCH OF THE CHANGE THAT PARKED, as the workflow clones it (`job_branch(issue,
+    # change=params.change)`): the job says which change it is on in its park, from the second on.
+    try:
+        change = int(act.get("change") or 0)
+    except (TypeError, ValueError):
+        log.warning("the park of #%s on %s names a change that is not a number (%r): diagnosing "
+                    "the card's first change's branch", ref, found.name, act.get("change"))
+        change = 0
     ho = await asyncio.to_thread(diagnosis.diagnose, found, issue=ref,
                                  state=str(job.get("state") or ""),
-                                 note=str(act.get("note") or ""))
+                                 note=str(act.get("note") or ""),
+                                 branch=job_branch(ref, change=change))
     if ho is None:
         return refused(
             FAILED,
