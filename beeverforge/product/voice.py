@@ -4389,6 +4389,13 @@ _QUESTIONS_SETTLED = {
     "pt-PT": "Todas as perguntas do REQ-{number:04d} estão resolvidas; já pode ser aceite.",
     "en": "All questions on REQ-{number:04d} are settled; it can be accepted.",
 }
+#: …AND OF A REQUIREMENT ACCEPTED MEANWHILE (a question added after it was accepted): it is not
+#: told it can be accepted, it is told it stays accepted
+_QUESTIONS_SETTLED_ACCEPTED = {
+    "pt-BR": "Todas as perguntas do REQ-{number:04d} estão resolvidas; ele continua aceito.",
+    "pt-PT": "Todas as perguntas do REQ-{number:04d} estão resolvidas; continua aceite.",
+    "en": "All questions on REQ-{number:04d} are settled; it stays accepted.",
+}
 #: ONE QUESTION AT A TIME: the next one still open, and how many wait behind it
 _NEXT_QUESTION = {
     "pt-BR": "Próxima pergunta do REQ-{number:04d}: {question}",
@@ -4433,9 +4440,12 @@ def questions_still_open(*, number: int, count: int, language: str | None = None
     return said["one" if count == 1 else "many"].format(number=number, count=count)
 
 
-def questions_settled(*, number: int, language: str | None = None) -> str:
-    """What the needs-action conversation says when no open question is left."""
-    return _pick(_QUESTIONS_SETTLED, language).format(number=number)
+def questions_settled(*, number: int, language: str | None = None,
+                      accepted: bool = False) -> str:
+    """What the needs-action conversation says when no open question is left: that the requirement
+    can be accepted, or, `accepted` when the answer is given, that it stays accepted."""
+    table = _QUESTIONS_SETTLED_ACCEPTED if accepted else _QUESTIONS_SETTLED
+    return _pick(table, language).format(number=number)
 
 
 def next_question(*, number: int, question: str, more: int = 0,
