@@ -8092,10 +8092,15 @@ async def techlead_watch(project_name: str) -> str:
     await asyncio.to_thread(_pull_requests_waiting, project, at_the_merge_gate)
 
     queued = await asyncio.to_thread(_queued_tickets, project)
+    # WHAT A STOP HOLDS (#1026): the lane carries one job, so every queued card waits behind
+    # the stop that holds it -- said on the oldest park, once, and not once per park.
+    if parked and queued:
+        max(parked, key=lambda p: p.hours).holds = len(queued)
     state = FloorState(parked=parked, running=running, queued=queued,
                        long_running=long_running, at_a_gate=at_a_gate,
                        idle_minutes=_idle_minutes(parked, running),
-                       recent_causes=await asyncio.to_thread(_recent_causes, project_name))
+                       recent_causes=await asyncio.to_thread(_recent_causes, project_name),
+                       will_stop=await asyncio.to_thread(_queued_cards_that_will_stop, project))
 
     # ── MEMORY FIRST (ADR-0021). Before deciding anything, close what the world already resolved.
     #
@@ -8342,6 +8347,30 @@ def _idle_minutes(parked: list, running: int) -> float:
     if running:
         return 0.0
     return 60.0 * max((p.hours for p in parked), default=0.0)
+
+
+def _queued_cards_that_will_stop(project) -> list:
+    """The queued cards the start check says cannot start (#1026), through the seam that returns
+    `[]` while readiness is absent. An unreadable queue is said in the log and says nothing here."""
+    from beeverforge.techlead import sight
+    from beeverforge.techlead.conversation import tracker_for
+    from beeverforge.techlead.watch import WillStop
+
+    if sight._readiness_module() is None:
+        return []
+    cards, why = sight.todo_cards(project)
+    if cards is None:
+        activity.logger.warning("techlead watch: could not read the queue (%s) -- no card is "
+                                "announced as one that will stop", why)
+        return []
+    try:
+        found = sight.queue_not_ready(project, cards, tracker=tracker_for(project),
+                                      language=str(getattr(project, "language", "") or ""))
+    except Exception as exc:  # noqa: BLE001 — one unreadable queue must not fail the whole round
+        activity.logger.warning("techlead watch: could not judge the queue (%s) -- no card is "
+                                "announced as one that will stop", str(exc)[:160])
+        return []
+    return [WillStop(ticket=n.ref, title=n.title, reason=n.reason) for n in found]
 
 
 def _queued_tickets(project) -> list[str]:

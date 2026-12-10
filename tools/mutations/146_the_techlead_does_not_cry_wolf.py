@@ -62,8 +62,11 @@ MUTATIONS = [
      '            detail=voice.say(voice.FINDING, "wedged.detail", "en", hours=hours),'),
 
     ("the dampening is removed and the tech-lead restates itself every round", WATCH,
-     "REPEAT_AFTER = {STUCK: 6.0, IDLE: 60.0, RECURRING: 2.0, WAITING: 12.0}",
-     "REPEAT_AFTER = {STUCK: 0.0, IDLE: 0.0, RECURRING: 0.0, WAITING: 0.0}"),
+     "REPEAT_AFTER = {STUCK: 6.0, IDLE: 60.0, RECURRING: 2.0, WAITING: 12.0, HELD_QUEUE: 5.0,\n"
+     "                WILL_STOP: 1e9}",
+     "REPEAT_AFTER = {STUCK: 0.0, IDLE: 0.0, RECURRING: 0.0, WAITING: 0.0, HELD_QUEUE: 0.0,\n"
+     "                WILL_STOP: 0.0}"),
+    # RE-PINNED 2026-12-09 (S5(b)): the table grew the two findings of #1026
 
     # ── the patience and the gate rule, guarded by the file that already owned them ─────────────
     ("a park younger than the patience threshold is announced", WATCH,

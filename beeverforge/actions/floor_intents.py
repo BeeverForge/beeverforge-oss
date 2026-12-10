@@ -38,6 +38,12 @@ FLOOR_ROWS: dict[str, str] = {
     "stop": "stop",
     "resume": "resume",
     "skip": "skip",
+    # #1027: the three the Tech Lead performs when it is asked in words. `requeue` is the
+    # card's own move to the queue (`card_move`), `reorder` the backlog's order
+    # (`product_reorder`), `recheck` a fresh watch of the merged change's deploy.
+    "requeue": "card_move",
+    "reorder": "product_reorder",
+    "recheck": "recheck",
 }
 
 #: An optional ticket ref riding on the instruction — `merge #87`, `faz o merge do 90`,
@@ -103,6 +109,9 @@ _LEAD = rf"(?:(?:{_LEADER_WORDS})\b[,.!]?\s*)*"
 _MAY = (r"(?:pode|podes|poderia"
         r"|(?:you|y'?all)\s+(?:can|may|could)"
         r")\s+(?:go\s+ahead\s+and\s+)?")
+
+#: One card ref as a list of them is typed: `5`, `#5`, `CONT-412`.
+_CARD = r"[#!]?(?:[A-Za-z]{1,10}-)?\d+\b"
 
 #: Portuguese and English, imperative, and deliberately narrow. `merge` is the verb an operator
 #: reaches for in both languages; the polite Brazilian form ("pode fazer o merge") is an
@@ -184,6 +193,31 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         r"(?<![\w-])(?:skip|pul[ae]|pular)\s+(?:o\s+|a\s+|the\s+)?"
         r"(?:job\s+|ticket\s+|card\s+)?" + _REF_REQUIRED,
         re.I)),
+    # PUT BACK IN THE QUEUE (#1027). The object is required and the destination is named, so
+    # "put it back" and a sentence ABOUT a queue stay conversation.
+    ("requeue", re.compile(
+        r"(?<![\w-])re-?queue\s+(?:o\s+|a\s+|the\s+)?(?:job\s+|ticket\s+|card\s+)?"
+        + _REF_REQUIRED, re.I)),
+    ("requeue", re.compile(
+        r"(?<![\w-])(?:put|volta(?:r)?|devolve(?:r)?|p[oõ]e|coloca(?:r)?)\s+"
+        r"(?:o\s+|a\s+|the\s+)?(?:job\s+|ticket\s+|card\s+)?" + _REF_REQUIRED
+        + r"\s+(?:back\s+)?(?:in|into|on|to|na|pra|para)\s+(?:the\s+|a\s+)?"
+        r"(?:queue|fila|to-?do)\b", re.I)),
+    # CHECK THE DEPLOY AGAIN (#1027): the watched deploy of a merged card, read once more.
+    ("recheck", re.compile(
+        r"(?<![\w-])(?:re-?check|re-?verify|reverifica(?:r)?|rechecar)\s+(?:the\s+|o\s+|a\s+)?"
+        r"(?:(?:deploy|ci|build|pipeline)\s+(?:of|for|from|da)?\s*)?(?:job\s+|ticket\s+|card\s+)?"
+        + _REF_REQUIRED + r"(?:\s+(?:again|de\s+novo|novamente))?", re.I)),
+    ("recheck", re.compile(
+        r"(?<![\w-])(?:check|verifica(?:r)?|confere|conferir)\s+(?:the\s+|o\s+|a\s+)?"
+        r"(?:deploy|ci|build|pipeline)\s+(?:of|for|from|da)?\s*(?:job\s+|ticket\s+|card\s+)?"
+        + _REF_REQUIRED + r"\s+(?:again|de\s+novo|novamente)", re.I)),
+    # THE BACKLOG'S ORDER (#1027): at least two cards, in the order said.
+    ("reorder", re.compile(
+        r"(?<![\w-])(?:re-?order|reordena(?:r)?)\s+(?:the\s+)?(?:queue\s+|backlog\s+|fila\s+)?"
+        r"(?:as\s+|como\s+|:\s*)?(?P<numbers>" + _CARD
+        + r"(?:\s*(?:,|>|e\b|and\b|then\b|depois\b)?\s*"
+        + _CARD + r")+)", re.I)),
     ("merge", re.compile(
         # THE POLITE FORMS ARE THE COMMON ONES, and the list was one verb wide (#153). The pilot
         # typed "pode DAR o merge" — a merge gate on screen, a decision made in words — and it fell
@@ -358,7 +392,131 @@ def _accept(name: str, m: re.Match[str], body: str) -> tuple[str, dict] | None:
     captures = {k: (v or "").strip() for k, v in (m.groupdict() or {}).items() if v}
     if name == "adjust" and len(captures.get("instruction", "")) < 4:
         return None  # "ajusta" alone is not an instruction anybody can carry out
+    if name == "reorder":
+        # THE ORDER IS THE LIST, in the order said, without repeats: a card named twice has no
+        # second position, and one card has no order to write.
+        listed = list(dict.fromkeys(
+            re.findall(r"(?:[A-Za-z]{1,10}-)?\d+", captures.get("numbers", ""))))
+        if len(listed) < 2:
+            return None
+        return name, {"numbers": listed}
     return name, captures
+
+
+#: What a person is told when the sentence names a verb and a ticket but cannot be trusted to mean
+#: ONE order: it says no, or it names several. ONE fixed question, in the project's language, and
+#: nothing is done. The incident was issue #966: "Do not resume, skip, merge or discard #56", read
+#: as an order to merge.
+FIXED_QUESTION = {
+    "en": "I did not do anything, because I am not sure which one you mean. Which single action, "
+          "on which card? For example `resume #56`, `skip #56` or `requeue #56`.",
+    "pt-BR": "Não fiz nada, porque não tenho certeza de qual você quer. Qual ação, e em qual "
+             "cartão? Por exemplo `resume #56`, `skip #56` ou `requeue #56`.",
+}
+
+#: The verbs a sentence can name, as WORDS, for the doubt test below only (never to act on).
+_VERB_WORDS: dict[str, re.Pattern[str]] = {name: re.compile(rx, re.I) for name, rx in {
+    "resume": r"(?<![\w-])(?:resum\w*|retom\w+)\b",
+    "skip": r"(?<![\w-])(?:skip\w*|pul[ae]r?|pule)\b",
+    "merge": r"(?<![\w-])(?:merg\w*|mescl\w+)",
+    "discard": r"(?<![\w-])(?:discard\w*|descart\w+)",
+    "stop": r"(?<![\w-])(?:kill|terminate|abort\w*|encerr\w+|mata\w*)\b",
+    "requeue": r"(?<![\w-])(?:re-?queue\w*|re-?fila\w*)\b",
+    "reorder": r"(?<![\w-])(?:re-?order\w*|reordena\w*)\b",
+    "recheck": r"(?<![\w-])(?:re-?check\w*|rechec\w+|reverific\w+)\b",
+}.items()}
+
+#: A refusal word, WITHOUT the hold-verbs `_NEGATORS` carries ("wait", "stop", "espera"): those
+#: are held by the clause rules above, and counting `stop` here would make the verb its own negator.
+_REFUSES = re.compile(r"\b(?:n[aã]o|nunca|jamais|nem|never|don'?t|do\s+not|dont)\b", re.I)
+_A_REF = re.compile(r"(?<![\w.-])(?:[A-Za-z]{1,10}-)?\d+\b")
+#: An `adjust` sentence carries free text that may say anything, "do not merge" included.
+_ADJUST_LEAD = re.compile(
+    r"^\s*(?:" + _LEADER_WORDS + r")?\W*(?:ajust[ae]|corrig[ei]|refaz|adjust|fix|rework)\b", re.I)
+_DOUBT_CHARS = 220
+
+
+def _orders_in(body: str) -> set[tuple[str, str]]:
+    """Every order `body` gives, as `(verb, what it names)`: a verb of the matcher that COMMANDS its
+    clause and is not asked, refused or held there -- the fences `_accept` applies, without the one
+    about what trails the order, so "resume #56." still counts when its ref took the full stop.
+    A verb quoted in prose does not open its clause and is not one. Two of them is a message that
+    cannot be one order, whatever its length."""
+    found: set[tuple[str, str]] = set()
+    for name, pattern in _PATTERNS:
+        for m in pattern.finditer(body):
+            if (_asks_rather_than_tells(body, m.end()) or _negated_before(body, m.start())
+                    or _held_by_another_clause(body, m.start(), m.end())
+                    or not _commands_its_clause(body, m.start())):
+                continue
+            named = m.groupdict()
+            found.add((name, str(named.get("ref") or named.get("numbers") or "").strip(" .")))
+    # and the bare verb a clause is made of, read clause by clause as `match_floor_intent` reads it
+    at = 0
+    for chunk in _CLAUSES.split(body):
+        for name, pattern in _BARE:
+            m = pattern.match(chunk)
+            end = min(at + m.end(), len(body)) if m else 0
+            if m and not (_asks_rather_than_tells(body, end)
+                          or _held_by_another_clause(body, at + m.start(), end)):
+                found.add((name, str(m.groupdict().get("ref") or "").strip(" .")))
+        at += len(chunk) + 1
+    return found
+
+
+def doubt_of(text: str) -> str | None:
+    """`"negated"`, `"ambiguous"` or None: whether a short, plain sentence naming a ticket cannot
+    be trusted to carry ONE order (#1027).
+
+    NEGATED: it names a verb and a refusal ("Do not resume, skip, merge or discard #56" -- #966).
+    AMBIGUOUS: it names two or more different verbs ("resume #56 and skip #57"). Deterministic and
+    deliberately blunt: the cost of a miss is one fixed question, and the cost of a guess is a
+    merged or discarded pull request.
+
+    A QUESTION IS NOT A DOUBT, a long message is conversation (a pasted review names every verb),
+    and an `adjust` sentence carries somebody's words: all three go on to the Tech Lead -- UNLESS
+    the matcher itself would perform two orders in it. "<a paragraph of context>. resume #56. skip
+    #57" is past the length a doubt is counted in, and each clause commands on its own: the first
+    pattern was performed and the other order dropped without a word."""
+    body = (text or "").strip()
+    if not body or not _A_REF.search(body):
+        return None
+    if _ADJUST_LEAD.match(body):
+        return None
+    if len(_orders_in(body)) >= 2:
+        return "ambiguous"
+    if "?" in body or len(body) > _DOUBT_CHARS:
+        return None
+    verbs = {name for name, rx in _VERB_WORDS.items() if rx.search(body)}
+    # THE ORDERS THE MATCHER ITSELF WOULD READ count too, not only the verbs `_VERB_WORDS` has a
+    # word for: "put #56 back in the queue and resume #57", "check the deploy of #56 again and skip
+    # #57", "stop #56, skip #57" and "re-review #56 and merge #57" counted one verb, so the first
+    # pattern in `_PATTERNS` was performed and the other order was dropped without a word. `adjust`
+    # is left out: its pattern swallows the rest of any sentence with "fix" in it.
+    verbs |= {name for name, rx in _PATTERNS if name != "adjust" and rx.search(body)}
+    # the bare word on the button is a verb too, and "stop" with a refusal is as doubtful as any
+    if re.search(r"(?<![\w-])stop\b", body, re.I) and _REFUSES.search(body):
+        verbs.add("stop")
+    if not verbs:
+        return None
+    if _REFUSES.search(body):
+        return "negated"
+    return "ambiguous" if len(verbs) >= 2 else None
+
+
+#: Approving a release to production is a person's act, on the panel, and never anyone's by proxy
+#: (ADR-0016/0057): the floor grammar does not contain it and a sentence cannot add it.
+_PRODUCTION = re.compile(
+    r"\b(?:approv\w+|aprov\w+|release|promote|promov\w+|libera\w*)\b[^.!?\n]*"
+    r"\b(?:prod(?:uction)?|produ[cç][aã]o)\b", re.I)
+
+
+def names_production(text: str) -> bool:
+    """Does a plain sentence ask for a production approval or release? Only an order counts: a
+    question, or a refusal ("do not release it to production"), is not one -- and neither is acted
+    on, so the answer to a mention is the prose of the Tech Lead."""
+    body = text or ""
+    return bool(_PRODUCTION.search(body)) and "?" not in body and not _REFUSES.search(body)
 
 
 def is_affirmation(text: str) -> bool:
@@ -398,6 +556,9 @@ def match_floor_intent(text: str) -> tuple[str, dict] | None:
     an operator who writes "ajusta o merge para depois do CI" is asking for a repair pass, not a
     merge. A message that is a question about any of these falls through untouched."""
     body = text or ""
+    # A SENTENCE THAT CANNOT BE TRUSTED TO CARRY ONE ORDER CARRIES NONE (#1027, issue #966).
+    if doubt_of(body):
+        return None
     for name, pattern in _PATTERNS:
         m = pattern.search(body)
         if not m:

@@ -128,3 +128,18 @@ arrive are worth reading, because they are the ones nothing automatic could fix.
 - **A confident wrong remedy is worse than no remedy.** "I fixed it" followed by the same failure is
   how an operator learns to ignore the channel. Every action says what it did and what it will do
   next if that fails.
+
+## Amended 2026-12-09 (lot 3, slice S5(b), #1026, #1027)
+
+- The tech-lead sees the whole factory, not one stopped card. Its facts carry the TO-DO queue with
+  each card's start verdict (`product/readiness.py`, read through a seam that answers "nothing is
+  known to stop" where that check is absent), what each queued card waits for, what each stop holds
+  behind it, and the product's record (requirements, decisions, the domain's facts, documents)
+  mounted like the knowledge bundle. It looks in that record before it says it does not know; a
+  file it could not read is a named gap, never an absence.
+- It speaks first, in the round, about two more situations, once each and not again until they
+  worsen: a stop that holds three or more queued cards (`held-queue`), and a queued card that will
+  stop when it starts (`will-stop`).
+- "The strongest action it takes is to press the button a human would have pressed" stands, with
+  one more door: when a person asks in the chat, in words, for an action on a card, it performs it
+  through the action layer (ADR-0039) with that person's own credential (see ADR-0039).
