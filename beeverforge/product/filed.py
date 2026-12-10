@@ -29,7 +29,7 @@ def nothing_filed(cards: list | None) -> dict:
 
 def filed_for(tickets, stages: dict[str, str],
               left_out: dict[int, list[dict[str, str]]]) -> dict[int, dict]:
-    """`{requirement number: {"cards": [{"ref", "stage", "closed"}], "not_filed": int,
+    """`{requirement number: {"cards": [{"ref", "title", "stage", "closed"}], "not_filed": int,
     "left_out": [{"front", "why"}]}}` for every requirement a card cites or a breakdown left fronts
     out of. `stages` maps a column as the board spells it to the platform's neutral key
     (`board.stages_for`); an unknown column is `""`. `left_out` is `unfiled.left_out`'s: one entry
@@ -45,7 +45,8 @@ def filed_for(tickets, stages: dict[str, str],
         if number is None:
             continue
         out.setdefault(number, nothing_filed([]))["cards"].append(
-            {"ref": _ref(t.number), "stage": stages.get(t.column, ""),
+            {"ref": _ref(t.number), "title": str(t.title or ""),
+             "stage": stages.get(t.column, ""),
              "closed": t.state == "closed"})
     for number, fronts in (left_out or {}).items():
         entry = out.setdefault(number, nothing_filed(None if tickets is None else []))

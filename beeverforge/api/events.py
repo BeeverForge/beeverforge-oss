@@ -185,16 +185,52 @@ class Turn(EventData):
     attachments: list[dict[str, Any]] | None = None
 
 
-class Staged(EventData):
-    """What waits for the person's answer in this conversation: the proposal's token, and the
-    words of its two buttons."""
+class Relations(EventData):
+    """What a proposed requirement replaces, and the areas it says it touches."""
+
+    supersedes: list[int]
+    affects: list[str]
+
+
+class Related(EventData):
+    """A requirement the proposal relies on, narrows, repeats or reverses, in the record's words."""
+
+    number: int | None
+    kind: str
+    text: str
+
+
+class Proposal(EventData):
+    """THE WHOLE REQUIREMENT behind a short proposal, so a page can draw its card: the title,
+    every criterion in the record's words, the open questions, the summary the person was shown,
+    the language the record is written in and its relations."""
+
+    title: str
+    criteria: list[str]
+    questions: list[str]
+    summary: list[str]
+    record_language: str
+    relations: Relations
+    related: list[Related]
+
+
+class Buttons(EventData):
+    """The proposal's token, and the words of its two buttons."""
 
     token: str
     approve: str
     reject: str
 
 
-class ConfirmationOptions(Staged):
+class Staged(Buttons):
+    """What waits for the person's answer in this conversation: the proposal's token, and the
+    words of its two buttons. `proposal` is the requirement a draft stages, whole — `null` for a
+    proposal that is not one (a defect, a fact, a card), so a page reloaded draws the card again."""
+
+    proposal: Proposal | None = None
+
+
+class ConfirmationOptions(Buttons):
     """A proposal's confirmation, including the sentence for an answer typed without buttons."""
 
     typed: str
@@ -255,7 +291,8 @@ class SaidData(EventData):
 
 
 class ReplyData(EventData):
-    """The role answered. `options` is its proposal's confirmation, or `null` without one."""
+    """The role answered. `options` is its proposal's confirmation, or `null` without one;
+    `proposal` is the requirement it stages, whole, or `null`."""
 
     seq: int
     id: str
@@ -263,6 +300,7 @@ class ReplyData(EventData):
     type: str
     in_reply_to: str
     options: ConfirmationOptions | None
+    proposal: Proposal | None
     final: bool
 
 

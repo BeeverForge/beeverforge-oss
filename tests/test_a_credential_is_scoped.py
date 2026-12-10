@@ -76,6 +76,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 # flow v2 lot 5 — the Documents area
                 "product_documents", "product_document", "product_document_upload",
                 "product_document_audience", "product_document_delete",
+                # the gaps the panel found: a requirement's body, what a conversation touched
+                "product_requirement", "product_conversation_context",
                 # #448 — another pass on a card's change, from the card itself, and its other
                 # half: the requester's "that's it"
                 "product_adjust", "product_accept_change",

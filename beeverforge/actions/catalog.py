@@ -3074,6 +3074,75 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
                 measured_on=_measured_on(by))
 
 
+async def _the_whole_board(proj) -> tuple[list | None, dict]:
+    """`(tickets, stages)` of the project's board, every card — or `(None, {})` when it could not
+    be read, said in the log: a read that composes the board (a requirement's cards, a
+    conversation's) leaves its cards out and says so, never reads an empty board."""
+    import asyncio
+
+    from beeverforge.product import board
+
+    try:
+        read, error = await asyncio.to_thread(board.read_board, proj, limit=0)
+        # A READ THAT CAME BACK WITH SOME TICKETS AND AN ERROR IS A PART OF THE BOARD: `met` and
+        # the cards computed from it would read as complete, so it is not used at all
+        if error:
+            raise RuntimeError(f"{error}" + (f" (read in part: {len(read)} cards)" if read else ""))
+        stages = await asyncio.to_thread(board.stages_for, proj, read) if read else {}
+        return read, stages
+    except Exception as exc:  # noqa: BLE001 — the caller says what it lacks
+        log.warning("[%s] the board could not be read (%s)", proj.name, str(exc)[:200])
+        return None, {}
+
+
+async def _product_requirement(*, project: str, by: Actor, number: object = "") -> Outcome:
+    """ONE REQUIREMENT, READ WHOLE — what `product_requirements` lists by its header: the promise
+    (why), every acceptance criterion with whether the cards' delivery meets it (`met`: true,
+    false, or null when nobody knows), what is out of scope, the decisions taken (date, who,
+    text), the open questions, what it affects, the cards that execute it with their titles and
+    stages, the documents it cites, who asked and when, its status, what superseded it and why
+    it was dropped.
+
+    COMPOSED FROM WHAT THE PRODUCT KEEPS (`product/requirement_view.py`) and written nowhere.
+    READ-ONLY and open to anyone who may read the product area, like the list. A board or an
+    index that cannot be read costs its own part only — `cards` is null, every `met` is null —
+    and `gaps` says which."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    text = str(number if number is not None else "").strip().upper().removeprefix("REQ-")
+    if not text.isdigit():
+        return refused(INVALID, "say which requirement by its number — 7, or REQ-0007.")
+    wanted = int(text)
+    ctx = await asyncio.to_thread(module.context)
+    if not ctx.available:
+        return refused(UNAVAILABLE, ctx.reason or "the product corpus could not be read.",
+                       project=proj.name)
+    found = ctx.corpus.by_number(wanted)
+    if found is None:
+        return refused(NOT_FOUND, f"the product holds no requirement {wanted}.")
+    from beeverforge.product import documents_view, requirement_view
+
+    gaps: list[str] = []
+    tickets, stages = await _the_whole_board(proj)
+    if tickets is None:
+        gaps.append("the board could not be read, so the cards and what they delivered are not "
+                    "known")
+    documents: list[dict] = []
+    try:
+        documents, said = await asyncio.to_thread(documents_view.documents_citing, proj, wanted)
+        gaps += said
+    except (OSError, ValueError) as exc:
+        log.warning("[%s] the documents could not be read for requirement %s (%s)", proj.name,
+                    wanted, str(exc)[:200])
+        gaps.append("the documents it cites could not be read")
+    one = requirement_view.read(found, tickets=tickets, stages=stages, documents=documents,
+                                gaps=gaps)
+    return done(f"REQ-{wanted:04d} — {found.title}", project=proj.name, **one)
+
+
 def _corpus_findings(module, corpus, name: str) -> list:
     """What the requirements list warns a person of: the corpus's own findings and a requirement
     removed while delivered cards cite it (#490, `ProductModule.corpus_findings`) — the removal
@@ -4460,6 +4529,65 @@ async def _product_thread(*, project: str, by: Actor, thread: str = "",
     return done(said, thread=key, private=is_private(key), turns=rows, earlier=earlier)
 
 
+async def _product_conversation_context(*, project: str, by: Actor, session: str = "",
+                                        thread: str = "") -> Outcome:
+    """WHAT A CONVERSATION TOUCHED: the requirements (number, title, status), the cards (ref,
+    title, stage), the documents (id, name), the needs-action conversations it is or is about, and
+    the proposal waiting in it — derived from the conversation's own records
+    (`product/conversation_context.py`) and written nowhere.
+
+    `session` names one of the caller's own conversations by its id, `thread` a room or shared one,
+    and neither is the caller's own — the rule of `product_thread`: a private conversation is its
+    person's alone (DENIED for another's), and a needs-action conversation exists only for the
+    person asked and the admins (NOT_FOUND for anybody else)."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product.conversation import session_key
+
+    named = str(thread or "").strip()
+    if not named and str(session or "").strip():
+        named = session_key(getattr(by, "conversation", "") or "", session) or ""
+        if not named:
+            return refused(INVALID, "that is not a conversation of yours.")
+    key, bad_key = _conversation_key(named, by, proj)
+    if bad_key:
+        return bad_key
+    conversation = key or proj.name
+    ctx = await asyncio.to_thread(module.context)
+    from beeverforge.api.product_chat import staged_for
+    from beeverforge.product import conversation_context, shared
+    from beeverforge.product.key import product_key
+    from beeverforge.product.module import may_act
+
+    corpus = ctx.corpus if getattr(ctx, "available", False) else None
+    tickets, stages = await _the_whole_board(proj)
+    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    identity = _tracker_identity(proj, by)
+
+    def _gather() -> dict:
+        try:
+            own = shared.get(product_key(proj), conversation) if shared.is_shared_key(
+                conversation) else None
+            listed = shared.listed(product_key(proj))
+        except Exception as exc:  # noqa: BLE001 — the context stands without it, and says so
+            log.warning("[%s] the shared conversations could not be read for a context (%s)",
+                        proj.name, str(exc)[:120])
+            own, listed = None, []
+        return conversation_context.read(
+            proj, conversation, person=by.id, key=product_key(proj), corpus=corpus,
+            tickets=tickets, stages=stages, own=own, listed=listed,
+            readable=lambda item: shared.may_read(item, by.id, admin=admin, identity=identity),
+            staged=staged_for(proj, conversation, by.id))
+
+    got = await asyncio.to_thread(_gather)
+    if corpus is None:
+        got["gaps"].append("the product's requirements could not be read")
+    return done(f"what {conversation} touched", project=proj.name, thread=conversation, **got)
+
+
 async def _product_agenda(*, project: str, by: Actor) -> Outcome:
     """What waits on the person — the product role's open loops it is waiting FOR, the Pending tab
     (#267 slice 3; ADR-0055 D11). What it OWES is not here: the person cannot act on a promise, so
@@ -4848,7 +4976,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
                 approve=options.approve if options else "",
                 reject=options.reject if options else "",
                 # THE WHOLE REQUIREMENT behind a short proposal, for a page to show collapsed
-                proposal=(answer.proposal.model_dump(mode="json")
+                proposal=(answer.proposal.framed()
                           if answer is not None and answer.proposal else None))
 
 
@@ -12320,6 +12448,30 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project", "attachment"),
             optional=("room", "session"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_requirement",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="one requirement, read whole: why, each criterion and whether it is met, "
+                    "out of scope, decisions, open questions, what it affects, its cards and "
+                    "the documents it cites",
+            run=_product_requirement,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "number"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_conversation_context",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="what a conversation touched: its requirements, cards and documents, the "
+                    "needs-action items it is about and the proposal waiting in it",
+            run=_product_conversation_context,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "thread"),
             needs_admin=False,
         ),
         ActionSpec(

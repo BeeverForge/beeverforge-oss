@@ -48,7 +48,8 @@ from beeverforge.actions.catalog import _product_module as _REAL_PRODUCT_MODULE 
 from tests.no_0_7_workflow import HoldsNoFormerWorkflow  # noqa: E402
 
 PRODUCT_ACTIONS = ("product_status", "product_requirements", "product_say",
-                   "product_propose", "product_accept", "product_drop")
+                   "product_propose", "product_accept", "product_drop",
+                   "product_requirement", "product_conversation_context")
 
 
 def _actor():

@@ -1653,6 +1653,62 @@
       "title": "ProjectRow",
       "type": "object"
     },
+    "Proposal": {
+      "additionalProperties": true,
+      "description": "THE WHOLE REQUIREMENT behind a short proposal, so a page can draw its card: the title,\nevery criterion in the record's words, the open questions, the summary the person was shown,\nthe language the record is written in and its relations.",
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "criteria": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Criteria",
+          "type": "array"
+        },
+        "questions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Questions",
+          "type": "array"
+        },
+        "summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Summary",
+          "type": "array"
+        },
+        "record_language": {
+          "title": "Record Language",
+          "type": "string"
+        },
+        "relations": {
+          "$ref": "#/$defs/Relations"
+        },
+        "related": {
+          "items": {
+            "$ref": "#/$defs/Related"
+          },
+          "title": "Related",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "criteria",
+        "questions",
+        "summary",
+        "record_language",
+        "relations",
+        "related"
+      ],
+      "title": "Proposal",
+      "type": "object"
+    },
     "RefusedData": {
       "additionalProperties": true,
       "description": "What the page asked was refused, and why.",
@@ -1735,9 +1791,67 @@
       "title": "RefusedEvent",
       "type": "object"
     },
+    "Related": {
+      "additionalProperties": true,
+      "description": "A requirement the proposal relies on, narrows, repeats or reverses, in the record's words.",
+      "properties": {
+        "number": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "title": "Number"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "kind",
+        "text"
+      ],
+      "title": "Related",
+      "type": "object"
+    },
+    "Relations": {
+      "additionalProperties": true,
+      "description": "What a proposed requirement replaces, and the areas it says it touches.",
+      "properties": {
+        "supersedes": {
+          "items": {
+            "type": "integer"
+          },
+          "title": "Supersedes",
+          "type": "array"
+        },
+        "affects": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affects",
+          "type": "array"
+        }
+      },
+      "required": [
+        "supersedes",
+        "affects"
+      ],
+      "title": "Relations",
+      "type": "object"
+    },
     "ReplyData": {
       "additionalProperties": true,
-      "description": "The role answered. `options` is its proposal's confirmation, or `null` without one.",
+      "description": "The role answered. `options` is its proposal's confirmation, or `null` without one;\n`proposal` is the requirement it stages, whole, or `null`.",
       "properties": {
         "seq": {
           "title": "Seq",
@@ -1769,6 +1883,16 @@
             }
           ]
         },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Proposal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "final": {
           "title": "Final",
           "type": "boolean"
@@ -1781,6 +1905,7 @@
         "type",
         "in_reply_to",
         "options",
+        "proposal",
         "final"
       ],
       "title": "ReplyData",
@@ -1995,7 +2120,7 @@
     },
     "Staged": {
       "additionalProperties": true,
-      "description": "What waits for the person's answer in this conversation: the proposal's token, and the\nwords of its two buttons.",
+      "description": "What waits for the person's answer in this conversation: the proposal's token, and the\nwords of its two buttons. `proposal` is the requirement a draft stages, whole — `null` for a\nproposal that is not one (a defect, a fact, a card), so a page reloaded draws the card again.",
       "properties": {
         "token": {
           "title": "Token",
@@ -2008,6 +2133,17 @@
         "reject": {
           "title": "Reject",
           "type": "string"
+        },
+        "proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Proposal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
