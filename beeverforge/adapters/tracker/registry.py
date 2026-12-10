@@ -111,6 +111,11 @@ def _jira(project, **kw):
         # which would send the operator to set a variable that is already set
         refused=refused,
         site=options.get("site", ""),
+        # …and where its REST calls go when that is not the site (#1010): Atlassian's gateway,
+        # `https://api.atlassian.com/ex/jira/<cloudId>`, the only base a service account's scoped
+        # token is honoured on. Unset, the site. Browse links stay on the site either way.
+        #   api_base: "https://api.atlassian.com/ex/jira/<cloudId>"
+        api_base=options.get("api_base", ""),
         project_key=options.get("project_key") or project.tracker.repo or "",
         email=options.get("email", ""),
         token=token,
@@ -243,6 +248,24 @@ def _local(project, **kw):
     )
 
 
+#: WHAT AN ACTION MAY WRITE TO THIS ROW'S OPTIONS (#1010), each with its shape: `text`, a `url`
+#: (plain https with a host: the credential is sent there), a `key` (upper-case, put unquoted
+#: into a query or a path), a `stage_map` (a JSON object of the core's stages to the site's own
+#: names, merged stage by stage) or a `credential` (the NAME of what holds one, never its value).
+#: Declared on the builder, as a board row's words are (`board/factory.py`):
+#: `project_set_tracker_options` reads it off the row, so the action names no vendor's option and
+#: a stranger's tracker declares its own. A row that declares nothing takes nothing through that
+#: action. Every key here is one the builder above reads, and `token_env` the one the credential
+#: resolution reads — a test holds the two sides equal.
+_jira.settable_options = {  # type: ignore[attr-defined]
+    "site": "url", "api_base": "url", "email": "text", "project_key": "key",
+    "issue_type": "text", "intake_status": "text", "scope_jql": "text", "scope_labels": "text",
+    "scope_component": "text", "status_map": "stage_map", "not_delivered_status": "text",
+    "not_delivered_resolution": "text", "duplicate_resolution": "text",
+    "token_env": "credential",
+}
+
+
 #: kind → builder. Adding a tracker is ONE entry here plus its module; a test asserts that no call
 #: site anywhere goes back to naming a concrete class.
 TRACKERS: dict[str, Callable[..., object]] = {
@@ -254,6 +277,27 @@ TRACKERS: dict[str, Callable[..., object]] = {
     # this vendor on every axis it appears on
     "azure_devops": _azure_devops,
 }
+
+
+def tracker_row(kind: str) -> Callable[..., object] | None:
+    """The row a tracker kind is built by — built-in or an add-on's — or None for a kind nobody
+    implements. Found the way `build_tracker` finds it, and not called."""
+    kind = (kind or "").strip().lower()
+    return TRACKERS.get(kind) or plugins.builder('tracker', kind, builtin=TRACKERS)
+
+
+def known_trackers() -> list[str]:
+    """The tracker kinds this build implements, the installed add-ons' included."""
+    return plugins.known('tracker', TRACKERS)
+
+
+def settable_options(kind: str) -> dict[str, str]:
+    """`{option: shape}` an action may write to a tracker of `kind` (#1010) — what its row
+    declares as `settable_options`, `{}` for a row that declares none or a kind with no row."""
+    declared = getattr(tracker_row(kind), "settable_options", None)
+    if not isinstance(declared, dict):
+        return {}
+    return {str(k): str(v) for k, v in declared.items()}
 
 
 def tracker_kind(project) -> str:

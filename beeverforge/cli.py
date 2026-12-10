@@ -105,9 +105,10 @@ def _main() -> None:
 def project_add(
     name: str,
     repo_path: str = typer.Argument(..., help="Local path or clone URL of the repo"),
-    provider: str = typer.Option(None, help="Vendor for all axes: github | azure_devops | jira. "
-                                            "Inferred from a dev.azure.com clone URL; "
-                                            "otherwise github"),
+    provider: str = typer.Option(None, help="The forge's kind, for every axis unless --tracker "
+                                            "names another: github | azure_devops, or an "
+                                            "installed add-on's. Inferred from a dev.azure.com "
+                                            "clone URL; otherwise github"),
     repo: str = typer.Option(None, help="Repo/board ref, e.g. owner/name (GitHub: inferred from "
                                         "a clone URL when omitted)"),
     board_owner: str = typer.Option(None, help="Board owner (GitHub Projects org/user)"),
@@ -140,12 +141,17 @@ def project_add(
              "unless you say otherwise (e.g. `--language pt-BR`) "
                    "(announcements, diagnoses) — a reply always mirrors what the human wrote in, "
                    "regardless of this. Default: en."),
+    tracker: str = typer.Option(
+        None, help="The tracker's kind when it is not the forge's, e.g. `jira` beside a GitHub "
+                   "repository; --token-env is then the tracker's credential. Its options: "
+                   "`beeverforge project set-tracker-options`"),
 ) -> None:
     """Register a project. GitHub: `--repo owner/name` (inferred from a clone URL) and a board
     via --board-owner/--board-number — or let `beeverforge project init` create one. Azure
     DevOps: the dev.azure.com clone URL carries the organisation, project and repository, so
     registering with it needs no coordinate flags (docs/setup/azure-devops.md is the whole
-    walkthrough). Split setups (e.g. Jira tickets + GitHub code) are edited in the registry."""
+    walkthrough). Cards on a tracker of another kind than the code (Jira beside GitHub):
+    `--tracker jira`, then `beeverforge project set-tracker-options`."""
     # A MAPPING ONTO THE `project_add` ROW (#741), which asks whose host the address is, decides
     # every axis (ADR-0049 D2) and writes the registry once. What stays here is a command line's
     # own: the ways out it can offer by its flags, and its exit codes — 2 for a request that
@@ -157,7 +163,7 @@ def project_add(
                        board_number=board_number or "", organization=organization or "",
                        ado_project=ado_project or "", repository=repository or "",
                        work_item_type=work_item_type or "", token_env=token_env or "",
-                       model=model or "", language=language or "")
+                       model=model or "", language=language or "", tracker=tracker or "")
     if outcome.ok:
         typer.echo(f"registered project {name!r}" if outcome.data["changed"]
                    else f"· {outcome.message}")
@@ -629,6 +635,27 @@ def project_forget(
         raise typer.Exit(1)
 
 
+@project_app.command("set-tracker-options")
+def project_set_tracker_options(
+    name: str,
+    options: Annotated[list[str], typer.Argument(
+        help="key=value, one per option — site=https://tracker.example email=bot@acme.example "
+             "project_key=ACME 'status_map={\"todo\": \"To Do\"}'")],
+) -> None:
+    """Set this project's tracker options — on Jira its site (and `api_base`, the gateway its
+    REST calls go through when that is not the site), account e-mail, project key, `scope_jql`,
+    `status_map`, `not_delivered_status` and the rest its row reads — merged into what it holds.
+    A credential is named by its variable with `token_env`, never given. An option the tracker
+    does not read, an unbalanced `scope_jql`, a `status_map` that is not an object of the core's
+    stages and a credential's value are refused, and nothing is changed. `beeverforge doctor
+    <name>` then reads the board with them."""
+    # A MAPPING ONTO THE `project_set_tracker_options` ROW (#1010): the row decides and writes.
+    outcome = _perform("project_set_tracker_options", project=name, options=list(options))
+    if not outcome.ok:
+        _refuse_the_row(outcome, name)
+    typer.echo(f"✓ {outcome.message}" if outcome.data["changed"] else f"· {outcome.message}")
+
+
 @project_app.command("export-memory")
 def project_export_memory(
     name: str,
@@ -697,7 +724,7 @@ def project_update(
     name: str,
     repo_path: str = typer.Option(None, "--repo-path", help="Where the code is now: a local path "
                                                             "or clone URL"),
-    provider: str = typer.Option(None, help="The tracker's kind, when the address cannot say it"),
+    provider: str = typer.Option(None, help="The forge's kind, when the address cannot say it"),
     repo: str = typer.Option(None, help="Repo/board ref, e.g. owner/name"),
     board_owner: str = typer.Option(None, help="The board's owner, for a tracker that has one"),
     board_number: str = typer.Option(None, help="The board's number, for a tracker that has one"),
@@ -712,6 +739,8 @@ def project_update(
     token_env: str = typer.Option(None, help="Name of the env var holding THIS project's "
                                              "credential"),
     ci: str = typer.Option(None, help="The kind of CI, e.g. github_actions, or none"),
+    tracker: str = typer.Option(None, help="The tracker's kind when it is not the forge's; the "
+                                           "forge's own kind brings it back"),
 ) -> None:
     """Change where a registered project's repository, tracker or CI is. Only what you name is
     changed — its model, language, previews, `enabled` and attached board stay. The same refusals
@@ -722,7 +751,7 @@ def project_update(
                        board_number=board_number or "", organization=organization or "",
                        ado_project=ado_project or "", repository=repository or "",
                        work_item_type=work_item_type or "", token_env=token_env or "",
-                       ci=ci or "")
+                       ci=ci or "", tracker=tracker or "")
     if not outcome.ok:
         _refuse_the_row(outcome, name)
     if outcome.data["changed"]:
