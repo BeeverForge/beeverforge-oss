@@ -558,7 +558,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     from beeverforge.credentials import deployment_tracker_token, tracker_token_for
     from beeverforge.factory import resolve_box_image
     from beeverforge.runtime.claims import shared_board
-    from beeverforge.runtime.temporal import TASK_QUEUE, jobs_per_project, max_concurrent_jobs
+    from beeverforge.runtime.temporal import TASK_QUEUE, max_concurrent_jobs
     from beeverforge.runtime.temporal.io import JobParams, default_sandbox
 
     proj, bad = _project(project)
@@ -608,25 +608,38 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
     # button on an idle floor started a project's whole TO-DO at once. This project's jobs are
     # counted as the poller counts them — the longest registered name first, so a job of
     # `web-admin` is never `web`'s.
-    lane, mine = jobs_per_project(), 0
-    already: set[str | None] = set()  # with a lane: the refs of this project's running jobs
-    if lane > 0:
-        from beeverforge.registry import ProjectRegistry
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import lanes
 
-        names = [p.name for p in ProjectRegistry().list()]
-        theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=names)
-                                        for wf_id in ids) if name == proj.name]
-        mine, already = len(theirs), set(theirs)
-        slots = min(slots, max(0, lane - mine))
+    lane = lanes.lane_of(proj)
+    names = [p.name for p in ProjectRegistry().list()]
+    theirs = [ref for name, ref in (tv.parse_job_id(wf_id, known_projects=names)
+                                    for wf_id in ids) if name == proj.name]
+    mine, already = len(theirs), set(theirs)  # the refs of this project's running jobs
+    slots = min(slots, max(0, lane - mine))
 
     if not todo:
         msg = "Nothing in TO-DO to run."
         if running:
             msg += f" (#{running[0]} is already running.)"
         return done(msg, started=[], skipped=[], todo=[], running=running)
+    # A CARD WAITS FOR THE CARDS IT `depends_on`, HERE AS FOR THE POLLER (lot 3 S2): the same
+    # hold (`activities._not_while_a_prerequisite_is_open`), asked with this button's own engine
+    # client. Without it a lane above one started a dependent card beside its prerequisite. THE BOX
+    # GATE AND `pickup_priority` ARE NOT HERE: the gate needs the per-repository proofs the poller
+    # reads and the priority reorders the queue, and neither is a cheap addition to this read.
+    from beeverforge.runtime.temporal import activities as pickup
+
+    tracker = pickup._tracker_for(proj)
+    cards: dict[str, object] = {}
+    open_refs = await pickup._open_refs(tracker, todo, read=cards)
+    ready = set(await pickup._not_while_a_prerequisite_is_open(
+        proj.name, open_refs, list(open_refs), cards, tracker=tracker, engine=client))
+    waiting_on_a_card = {ref for ref in open_refs if ref not in ready}
+
     if slots <= 0:
         held = (f"{proj.name} already runs {mine} of its lane of {lane}"
-                if lane > 0 and mine >= lane else f"Floor busy ({running_all} in flight)")
+                if mine >= lane else f"Floor busy ({running_all} in flight)")
         return done(
             f"{held} — TO-DO will be picked up one at a time as each finishes.",
             started=[], skipped=todo, todo=todo, running=running,
@@ -660,6 +673,9 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
                 # A job the count did NOT see is still refused by the engine and still claims.
                 skipped.append(issue)
                 continue
+            if issue in waiting_on_a_card:
+                skipped.append(issue)  # its prerequisite is open: it starts when that is delivered
+                continue
             if claimed >= slots:
                 skipped.append(issue)  # deferred — floor full, a later scan/tick picks it up
                 continue
@@ -692,7 +708,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
             # floor had free. On an idle floor of three with a lane of one this said "(one at a
             # time)" of two cards the floor had room for.
             held = (f"{proj.name}'s lane of {lane} holds them"
-                    if lane > 0 and lane - mine <= floor_free else "one at a time")
+                    if lane - mine <= floor_free else "one at a time")
             msg += f" — {len(skipped)} left in TO-DO ({held})."
     else:
         msg = "All TO-DO items are already running."
@@ -702,7 +718,7 @@ async def _scan(*, project: str, by: Actor) -> Outcome:
 # ── start — one job for one ticket ──────────────────────────────────────────────────────────────
 
 async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
-                 promote: bool = False, durable: bool = False) -> Outcome:
+                 promote: bool = False, durable: bool = False, force: object = None) -> Outcome:
     """Start one job for one ticket. `durable` picks the ENGINE, not just a flag:
 
         durable=False (default)   `trigger_job` — a detached subprocess (`beeverforge run …`), the
@@ -739,7 +755,8 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     sandbox = (sandbox or "").strip().lower() or default_sandbox()
 
     if durable:
-        return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote)
+        return await _start_durable(found, issue, by=by, sandbox=sandbox, promote=promote,
+                                    force=_said_yes(force))
 
     # A SHARED BOARD'S CARD IS CLAIMED BY ITS DURABLE JOB (#749). The detached `beeverforge run`
     # claims nothing, so on a board another deployment works it could work a card that deployment
@@ -760,6 +777,24 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
     except ValueError as exc:
         return refused(INVALID, str(exc))
 
+    # THE LANE AND THE FLOOR HOLD THE DETACHED START TOO (review of #1053). `beeverforge run`
+    # checks neither, so a start by name that skipped them ran a second card beside the first. With
+    # no engine to ask a local install still starts, and the answer and the log say it was not
+    # checked.
+    client, down = await _connected()
+    unchecked = ""
+    if client is None:
+        unchecked = (" The lane and the floor were not checked: the engine that counts the running "
+                     "jobs is not answering.")
+        log.warning("BEEVERFORGE_LANE_UNCHECKED %s #%s started by %s with no engine to count the "
+                    "running jobs: %s", found.name, issue, by, down.message if down else "")
+    else:
+        bad, forced_note = await _the_lane_of_a_start(client, found, issue, by=by,
+                                                      force=_said_yes(force))
+        if bad is not None:
+            return bad
+        unchecked = f" {forced_note}" if forced_note else ""
+
     import subprocess
     import sys
 
@@ -772,11 +807,54 @@ async def _start(*, project: str, issue: str, by: Actor, sandbox: str = "",
         [sys.executable, "-m", "beeverforge.cli", "run", found.name, issue, "--sandbox", sandbox],
         stdout=out, stderr=out,
     )
-    return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.",
+    return done(f"#{issue}: started ({sandbox}) — {by} asked. Follow it at {log_dir}.{unchecked}",
                 project=found.name, issue=issue, sandbox=sandbox, durable=False)
 
 
-async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool) -> Outcome:
+async def _the_lane_of_a_start(client, found, issue: str, *, by: Actor,
+                               force: bool) -> tuple[Outcome | None, str]:
+    """`(refusal, note)` for a start by name: the lane and the floor, asked as the poller and the
+    scan ask them (ADR-0007, amended 2026-12-09).
+
+    A START BY NAME WAITS ITS TURN: past the project's lane it is refused with the sentence naming
+    the card it waits behind, and the card starts from TO-DO when the lane frees. `force=yes`, an
+    admin's (`_a_product_admin`), starts it beyond the lane, says so in the answer (`note`) and
+    leaves `BEEVERFORGE_LANE_FORCED` in the log. THE FLOOR IS NOT LIFTED BY IT: the floor is the
+    deployment's one budget of agent slots, and a lane is the project's own business. A floor of 0
+    pauses pickup, and a start by name is not pickup, so it reads no floor. A job that already runs
+    is the engine's to refuse as a duplicate."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import lanes
+    from beeverforge.runtime.temporal import max_concurrent_jobs
+
+    names = [p.name for p in ProjectRegistry().list()]
+    ids = [wf.id async for wf in client.list_workflows(
+        'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"')]
+    language = getattr(found, "language", None)
+    slots, lane = max_concurrent_jobs(), lanes.lane_of(found)
+    held, mine = lanes.holds_a_start(ids, found.name, issue, names, lane=lane, slots=slots)
+    if held == lanes.FLOOR_FULL:
+        return refused(CONFLICT, lanes.said_the_floor_is_full(issue, len(ids), slots,
+                                                              language=language)), ""
+    if held != lanes.LANE_FULL:
+        return None, ""
+    if not force:
+        said = lanes.said_waits(found.name, lane, issue, [str(r) for r in mine if r],
+                                language=language)
+        return refused(CONFLICT, f"{said} {lanes.said_how_to_go_on(language=language)}",
+                       waiting_behind=[str(r) for r in mine if r], lane=lane), ""
+    may_force = _a_product_admin(found, by)
+    if not may_force:
+        return refused(DENIED, f"only a product admin of {found.name} (`product.admins`) may "
+                               "force a card beyond its lane."), ""
+    note = lanes.said_forced(found.name, lane, issue, str(by), language=language)
+    log.warning("%s %s #%s started beyond its lane of %d (%d running) — %s forced it",
+                lanes.LANE_FORCED, found.name, issue, lane, len(mine), by)
+    return None, note
+
+
+async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote: bool,
+                         force: bool = False) -> Outcome:
     from beeverforge.adapters.sandbox.registry import durable_refusal
     from beeverforge.factory import resolve_box_image
     from beeverforge.runtime.claims import shared_board
@@ -808,15 +886,19 @@ async def _start_durable(found, issue: str, *, by: Actor, sandbox: str, promote:
                            shared_board=shared_board(found))  # #749
     except ValueError as exc:
         return refused(INVALID, str(exc))
+    bad, forced_note = await _the_lane_of_a_start(client, found, issue, by=by, force=force)
+    if bad is not None:
+        return bad
     try:
         wf_id = await tv.start_job(client, params)
     except Exception as exc:
         if "AlreadyStarted" in type(exc).__name__:
             return refused(CONFLICT, f"a job for #{issue} is already running.")
         raise
-    return done(f"#{issue}: durable job started ({wf_id}) — {by} asked.",
+    return done(f"#{issue}: durable job started ({wf_id}) — {by} asked."
+                + (f" {forced_note}" if forced_note else ""),
                 project=found.name, issue=issue, sandbox=sandbox, durable=True,
-                workflow_id=wf_id)
+                workflow_id=wf_id, forced=bool(forced_note))
 
 
 # ── a preview of the product, on demand (ADR-0050 D6; the design on #265, §5.5) ─────────────────
@@ -11249,9 +11331,9 @@ CATALOG: dict[str, ActionSpec] = {
             name="start",
             summary="start one job for one ticket",
             run=_start,
-            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE),
+            refuses=(INVALID, NOT_FOUND, CONFLICT, DENIED, UNAVAILABLE),
             required=("project", "issue"),
-            optional=("sandbox", "promote", "durable"),
+            optional=("sandbox", "promote", "durable", "force"),
         ),
         ActionSpec(
             name="approve_prod",

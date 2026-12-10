@@ -164,6 +164,26 @@ ADJUST_PASSES = 2
 #: `adjust_passes: 100` is clamped here, said in the log, and is never a budget nobody chose.
 ADJUST_PASSES_CEILING = 10
 
+
+def refuse_a_lane(value):
+    """`value` as a lane (`Project.lane`): a whole number of cards, one or more, or `None` for a
+    project that says nothing. ANYTHING ELSE RAISES, with the reason: `0` is not "unlimited" and a
+    negative number is not a lane, and a bad line must not become a factory that quietly runs
+    every card of a project at once. An unlimited lane is a large number, bounded by the floor."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        raise ValueError(f"lane must be a whole number of cards, one or more (got {value!r})")
+    try:
+        lane = int(value)
+    except ValueError:
+        raise ValueError(f"lane must be a whole number of cards, one or more (got {value!r})"
+                         ) from None
+    if lane < 1:
+        raise ValueError(f"lane must be 1 or more (got {lane}): 0 is not 'unlimited' — a project "
+                         "that wants many cards at once says a number, and the floor bounds it")
+    return lane
+
 #: Names a preview may never be handed, whatever the registry lists — the factory's own
 #: credentials. Prefixes are matched by `startswith`; `ProjectRegistry.list()` also refuses every
 #: project's `token_env`, which only the registry as a whole knows.
@@ -554,6 +574,22 @@ class Project(BaseModel):
     #: Every deployment that shares one board should carry the same list, or each takes the queue
     #: in its own order.
     pickup_priority: list[str] = Field(default_factory=list)
+
+    #: THE LANE: HOW MANY OF THIS PROJECT'S CARDS RUN AT ONCE (ADR-0007, amended 2026-12-09). `None`
+    #: is "this project says nothing": the deployment's `BEEVERFORGE_JOBS_PER_PROJECT`, else ONE.
+    #: THE DEFAULT IS ONE CARD AT A TIME, a deliberate change from "no lane" (the floor alone):
+    #: cards of one project build on each other, and a second one started beside the first starts
+    #: from a base the first has not reached. `0` and below are REFUSED when the project loads, with
+    #: the reason, and never read as "unlimited": a project that wants many says a number, and the
+    #: floor (`BEEVERFORGE_MAX_CONCURRENT_JOBS`) bounds it. THE OPERATOR'S, in the registry and
+    #: never the manifest, for the reason `adjust_passes` is: it decides what the factory spends its
+    #: slots on, and the agent edits the manifest. Read through `runtime.lanes.lane_of`.
+    lane: int | None = None
+
+    @field_validator("lane", mode="before")
+    @classmethod
+    def _lane_is_a_whole_number_above_zero(cls, v):
+        return refuse_a_lane(v)
 
     @field_validator("rounds", mode="before")
     @classmethod

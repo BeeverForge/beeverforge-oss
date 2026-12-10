@@ -99,9 +99,11 @@ def _default_of(name: str, monkeypatch) -> str:
 
         return str(max_concurrent_jobs())
     if name == "BEEVERFORGE_JOBS_PER_PROJECT":
-        from beeverforge.runtime.temporal import jobs_per_project
+        from types import SimpleNamespace
 
-        return str(jobs_per_project())
+        from beeverforge.runtime.lanes import lane_of
+
+        return str(lane_of(SimpleNamespace(lane=None)))
     if name == "BEEVERFORGE_MAX_TURNS":
         from beeverforge.adapters.agent.claude_code import ClaudeCodeAdapter
 

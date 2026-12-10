@@ -133,7 +133,8 @@ def _world(monkeypatch, tmp_path, *, cards, elsewhere=None, running=(), language
     project = Project(name="dsk", repo_path=str(tmp_path), language=language,
                       tracker=ProviderRef(kind="github", repo="acme/api",
                                           options={"board_owner": "acme", "board_number": "1"}),
-                      forge=ProviderRef(kind="github", repo="acme/api"))
+                      forge=ProviderRef(kind="github", repo="acme/api"),
+                      lane=5)  # wide: these rows are about the order, not about the lane
     tickets = {ref: Ticket(id=ref, title=f"Card {ref}", objective="x", repo="acme/api",
                            state="open", depends_on=list(waits),
                            acceptance_criteria=[AcceptanceCriterion(text=c) for c in criteria])

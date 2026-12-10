@@ -1288,6 +1288,20 @@ def _scan_project(**tracker_opts):
                    tracker=ProviderRef(kind="github", repo="o/demo", options=opts))
 
 
+class _CardsThatWaitOn:
+    """A tracker double for the manual scan's readiness read: every card is open and waits on the
+    cards `waits` names (`{ref: [prerequisites]}`); a card not named waits on nothing."""
+
+    def __init__(self, waits: dict[str, list[str]] | None = None) -> None:
+        self._waits = waits or {}
+
+    def get_ticket(self, ref):
+        from beeverforge.contracts.ticket import Ticket
+
+        return Ticket(id=ref, title=f"Card {ref}", objective="x", repo="o/demo", state="open",
+                      depends_on=list(self._waits.get(str(ref), [])))
+
+
 @pytest.fixture
 def _scan_env(monkeypatch):
     """Everything `_scan` reaches for outside the board and the engine, pinned to something
@@ -1299,6 +1313,9 @@ def _scan_env(monkeypatch):
     monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: project)
     monkeypatch.setattr("beeverforge.credentials.tracker_token", lambda: "tok")
     monkeypatch.setattr("beeverforge.factory.resolve_box_image", lambda *_a, **_kw: "beeverforge-python")
+    # THE SCAN READS EACH CARD for what it waits on (`depends_on`), as the poller does
+    monkeypatch.setattr("beeverforge.runtime.temporal.activities._tracker_for",
+                        lambda p: _CardsThatWaitOn())
     return project
 
 
@@ -1415,6 +1432,7 @@ async def test_scan_starts_what_the_floor_allows(monkeypatch, _scan_env):
                         lambda *_a, **_kw: _FakeBoard(["1", "2"]))
     monkeypatch.setattr("beeverforge.runtime.temporal.view.connect", lambda: _AsyncReturns(client))
     monkeypatch.setattr("beeverforge.runtime.temporal.max_concurrent_jobs", lambda: 5)
+    monkeypatch.setenv("BEEVERFORGE_JOBS_PER_PROJECT", "5")  # a lane as wide as the floor
 
     out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
 
