@@ -281,6 +281,9 @@ _CACHES = {
     # #1015 — what a card was told it waits for, said once per process; an evicted entry costs one
     # read of the card's thread, never a repeated comment
     ("beeverforge/runtime/temporal/activities.py", "_WAITS_SAID"): "BoundedDict(4096)",
+    # #1086 — the Tech Lead's rounds with the product role a ledger write lost, by project, until a
+    # write takes them; an evicted project's rounds can be asked once more, as after a restart
+    ("beeverforge/runtime/temporal/asks.py", "_UNCOUNTED"): "BoundedDict(256)",
     ("beeverforge/product/staging.py", "_ENTRY_MODELS"):
         "one per pydantic model class that can appear in a staged entry — a registry, not traffic",
     ("beeverforge/adapters/agent/registry.py", "NATIVE_REVIEWERS"):

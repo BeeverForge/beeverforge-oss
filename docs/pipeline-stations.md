@@ -36,6 +36,15 @@ card**. The card waits in Needs Action; the job ends `skipped`, the floor is fre
 sweep records the answer in the requester's name, writes it into the bundle, and returns the card
 to the queue.
 
+And, on every project (it does not wait for `okf_gate` or `preflight.gather`), the **question
+before the work** (ADR-0048 as amended): when the card cites material the builder cannot open, when
+the sizer cannot size it, or when a job parks for the requirement, the Tech Lead asks the product
+role first. The role answers only from the product's record, quoting the passage; the code checks
+the passage is there. What the record settles is written on the card and the card returns to TO-DO;
+what it cannot goes to the requester as one comment, and the same hourly sweep, chase at 48 hours
+and `skipped` ending apply. One round per question and two questions per requirement, counted in the
+ledger.
+
 ### 2. Prep — an isolated, real workspace
 Clones the repo into a **fresh, isolated sandbox** (an ephemeral container)
 and runs the project's `setup` commands. Every ticket gets a clean checkout — no shared state,

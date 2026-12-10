@@ -17,10 +17,32 @@ make impossible.
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from beeverforge.memory.ledger import Loop
 
 log = logging.getLogger("beeverforge.memory")
+
+#: Set inside `unreadable_raises`: an unreadable ledger RAISES there instead of reading as empty.
+_RAISES: ContextVar[bool] = ContextVar("beeverforge_ledger_raises", default=False)
+
+
+@contextmanager
+def unreadable_raises() -> Iterator[None]:
+    """Within this block `read` RAISES when the ledger cannot be read, instead of answering `[]`.
+
+    FOR A CALLER THAT MUST NOT ACT ON A MEMORY IT CANNOT TELL FROM A LOST ONE (#1086): the Tech
+    Lead's asks count their bounds, and what was already put, in the ledger -- read as empty, every
+    question it ever asked is asked again. Every other reader keeps the degraded read below, which
+    is still the right call for them. A context and not a parameter, so a reader handed in by a
+    caller (a test's rows) is called exactly as before."""
+    token = _RAISES.set(True)
+    try:
+        yield
+    finally:
+        _RAISES.reset(token)
 
 #: The telemetry `kind` these rows carry. Listed in `MetricKind`, because an unlisted kind is
 #: written and never read — the dashboard selects by it, and a typo would produce a row nothing
@@ -105,6 +127,8 @@ def read(project: str, *, scan=None) -> list[Loop]:
         log.error(
             "COULD NOT READ THE LOOP LEDGER for %s (%s) — the agents will act correctly but with "
             "no memory: every remedy will look untried and every question unasked", project, exc)
+        if _RAISES.get():
+            raise
         return []
 
 

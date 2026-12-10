@@ -3245,6 +3245,12 @@ class JobWorkflow:
             # so the next card in the queue starts instead of waiting behind a park.
             return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
                              note=f"not ready to start: {v.reasons}"[:400])
+        if v.verdict == "asked":
+            # THE TECH LEAD ASKED BEFORE STARTING (S4): the product role settled the card's
+            # questions from the record and the card is back in TO-DO carrying them, or the rest
+            # waits on its requester, on the card. Either way the floor is free.
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
+                             note=f"asked before starting: {v.reasons}"[:400])
         if v.verdict == "unclear":
             qs = "; ".join(v.questions)[:300] or v.reasons[:300]
             return RunResult(ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
