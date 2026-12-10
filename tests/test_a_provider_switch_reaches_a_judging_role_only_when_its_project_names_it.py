@@ -11,7 +11,8 @@ product's requirements.
 The container box passes only the names `box.env` declares, and `routes.declared_route` reads a
 project's route from there, so a project that uses Bedrock already names the switch. The worktree
 now withholds the switches the routes read unless the project names them, as it does the
-credentials, and leaves every other variable as it was.
+credentials. The rest of a provider's variables follow `box.env` the same way (#885,
+`worktree._PROVIDER_ROUTE_VARS`).
 """
 
 from __future__ import annotations
