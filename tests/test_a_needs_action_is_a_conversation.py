@@ -62,12 +62,23 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setenv("BEEVERFORGE_LOG_DIR", str(tmp_path / "logs"))
     monkeypatch.setattr("beeverforge.paths.project_memory_dir",
                         lambda p: tmp_path / "memory" / p.name)
+    monkeypatch.setattr(sessions, "ask_the_model", _echo_model)
     w = _World(monkeypatch, role=_Role("The record does not say."))
     w.project = _project()
     w.project.__dict__["tracker"] = w.project.tracker
     monkeypatch.setattr(catalog, "_product_module",
                         lambda name, **_k: (object(), w.project, None))
     return w
+
+
+def _echo_model(project, module, prompt):
+    """The model that composes the answer, standing in: the person has settled the point and the
+    answer is their own latest words, in both languages."""
+    import json
+    import re
+
+    said = re.search(r"^Latest message: (.*)$", prompt, re.MULTILINE).group(1)
+    return json.dumps({"settled": True, "record": said, "person": said})
 
 
 def _ask(w, question=QUESTION, *, role=None, group="", park=True):
@@ -316,7 +327,7 @@ def test_the_po_holds_the_answer_and_stages_one_confirmation_for_the_tech_lead(w
     ex, offered = _stage(world, "B8.1 pays on day 1; the others on day 30.", item.key)
     entry = staging.pending_for(ex.key, project=world.project)
     assert entry["kind"] == "tl_answer" and entry["card"] == "41" and entry["thread"] == item.key
-    assert "your answer about #41" in offered.text and "B8.1 pays on day 1" in offered.text
+    assert "pass to the Tech Lead about #41" in offered.text and "B8.1 pays on day 1" in offered.text
     assert offered.options is not None, "one confirmation, with its buttons"
 
 

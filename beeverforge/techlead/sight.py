@@ -93,8 +93,8 @@ def judge(project, cards, *, tracker=None, language: str | None = None,
     `judged`, when given, is filled with the refs whose verdict is CONCLUSIVE: a card the check
     blocked, or one it cleared with the project's gates known. A card whose check raised, or that
     was cleared without the gates (the manifest could not be read), is not in it: a caller that
-    says "ready to start" must not read a round that could not judge as a round that cleared the
-    card."""
+    says "ready to start", or settles a conversation on "no longer blocked", must not read a round
+    that could not judge as a round that cleared the card."""
     module = _readiness_module()
     if module is None:
         return {}, False
