@@ -350,7 +350,7 @@ OWNED = {
     "ProductModule": "product_status/product_requirements/product_propose/"
                      "product_accept/product_break_down/product_drop/product_queue/product_promote/"
                      "product_close_card/product_align_card/product_refine_card/"
-                     "product_correct_card/"
+                     "product_correct_card/product_correct_split/"
                      # #384: the product view's cards, and the control on a card, reach the role
                      # through the same seam — the module decides who may drop a card
                      "product_board/product_withdraw_card/"

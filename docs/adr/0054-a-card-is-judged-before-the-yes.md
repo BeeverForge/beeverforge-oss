@@ -139,3 +139,19 @@ refusal carries that cause (a `Problem` of kind `title_too_long`, its text uncha
 break-down's report names the front by that draft's whole title, with its length and the limit, and
 says to ask for the break-down again. The bound stays a floor check, never a cut, and no third draft
 is added: the held front's sentence names both fronts whole too.
+
+## Amended 2026-12-09 (lot 3)
+
+**D1/D3.** The author is the product role (a person's request or defect) or the tech-lead (a
+requirement's cards). The judge is never the author's axis.
+
+**D2.** The floor also refuses a card with a criterion that mentions another card without declaring
+it, one that cites material the builder cannot open, and one with a criterion no check of the
+project can execute, unless it is marked for a person to verify and the product owner accepted that.
+
+*Which slice ships what.* Slice S2 ships the declaration the first refusal asks for: a card's
+`depends_on` is written from `builds_on` once the base card is filed, the pickup reads the cards a
+legacy card's criteria name, and `correct_split` lets the split of a requirement's cards (the
+criteria each carries, how each is verified, what each waits for) be corrected on the cards with the
+requirement untouched, refusing to drop a criterion that no other card of the requirement carries.
+The floor refusals and the tech-lead as author belong to slices S1 and S3.

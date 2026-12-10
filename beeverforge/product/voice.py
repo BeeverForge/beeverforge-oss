@@ -4419,15 +4419,64 @@ _CORRECTION_REFUSED = {
     "closed": {"pt-BR": "o {number} já está fechado, então não mexi nele",
                "en": "{number} is already closed, so I left it alone"},
     "requirement": {
-        "pt-BR": ("o {number} executa um requisito, então não é o texto dele que muda: a mudança "
-                  "começa no requisito, e depois eu alinho o cartão a ele."),
-        "en": ("{number} carries out a requirement, so its text is not what changes: the change "
-               "starts in the requirement, and then I realign the card to it.")},
+        "pt-BR": ("o {number} executa um requisito. Se o que o produto promete muda, a mudança "
+                  "começa no requisito, e depois eu alinho o cartão a ele. Se só muda como o "
+                  "trabalho está dividido — os critérios que o cartão carrega, como cada um é "
+                  "verificado, do que ele espera — o requisito fica como está e eu corrijo a "
+                  "divisão do cartão."),
+        "en": ("{number} carries out a requirement. If what the product promises changes, the "
+               "change starts in the requirement, and then I realign the card to it. If only how "
+               "the work is split changes — the criteria the card carries, how each is verified, "
+               "what it waits for — the requirement stays as it is and I correct the split of the "
+               "card.")},
     "board": {
         "pt-BR": ("o {number} foi escrito direto no quadro, não por mim. Quem cuida do quadro "
                   "corrige ali mesmo, até a execução começar."),
         "en": ("{number} was written straight on the board, not by me. Whoever looks after the "
                "board corrects it there, until work on it starts.")},
+    "split_not_requirement": {
+        "pt-BR": ("o {number} não executa um requisito, então não há divisão a corrigir nele. O "
+                  "texto e os critérios dele se corrigem com a correção do próprio cartão."),
+        "en": ("{number} does not carry out a requirement, so it has no split to correct. Its "
+               "text and criteria are corrected with a correction of the card itself.")},
+    "split_requirement_gone": {
+        "pt-BR": ("o {number} segue um requisito que foi substituído ou descartado, então o que "
+                  "ele promete muda no requisito, e depois eu alinho o cartão a ele. A divisão "
+                  "do trabalho só se corrige no cartão enquanto o requisito está em vigor."),
+        "en": ("{number} follows a requirement that was replaced or dropped, so what it promises "
+               "changes in the requirement, and then I realign the card to it. The split of the "
+               "work is corrected on the card only while its requirement is in force.")},
+    "uncovered": {
+        "pt-BR": ("tirar {detail} do {number} deixaria um critério do requisito sem nenhum "
+                  "cartão que o carregue. Passe-o para outro cartão primeiro e depois tire do "
+                  "{number}. Nada mudou."),
+        "en": ("taking {detail} off {number} would leave a criterion of the requirement that no "
+               "card carries. Give it to another card first, then take it off {number}. Nothing "
+               "changed.")},
+    "ambiguous": {
+        "pt-BR": ("não consigo dizer se {detail} do {number} é um critério do requisito com "
+                  "outras palavras, e há critério do requisito que nenhum cartão carrega com o "
+                  "mesmo texto. Ambíguo, então nada mudou: escreva o critério do requisito, "
+                  "palavra por palavra, num cartão, e depois tire este."),
+        "en": ("I cannot tell whether {detail} on {number} is a criterion of the requirement in "
+               "other words, and a criterion of the requirement is carried by no card in its own "
+               "words. It is ambiguous, so nothing changed: write the requirement's criterion "
+               "word for word on a card, then take this one off.")},
+    "dependency": {
+        "pt-BR": "o {number} não pode esperar por {detail}. Nada mudou.",
+        "en": "{number} cannot wait for {detail}. Nothing changed."},
+    "named_in_criteria": {
+        "pt-BR": ("os critérios do {number} citam {detail}, então ele espera por eles mesmo sem "
+                  "dependências declaradas. Nada mudou: para ele não esperar, tire a citação do "
+                  "critério."),
+        "en": ("the criteria of {number} name {detail}, so it waits for them even with no "
+               "dependency declared. Nothing changed: to stop the wait, take the name out of the "
+               "criterion.")},
+    "verified_unknown": {
+        "pt-BR": ("“{detail}” não é um critério do {number}, então não sei dizer como ele é "
+                  "verificado. Nada mudou."),
+        "en": ("“{detail}” is not a criterion of {number}, so I cannot say how it is verified. "
+               "Nothing changed.")},
     "started": {
         "pt-BR": ("o {number} já está em “{column}”: a fábrica pegou ele e trabalha com o texto "
                   "que leu quando começou. Mudar agora mexeria no alvo sem ninguém ver. Se algo "
@@ -4463,22 +4512,28 @@ _CORRECTION_REFUSED = {
 }
 
 
-def correction_refused(reason: str, *, number: str, column: str = "",
+def correction_refused(reason: str, *, number: str, column: str = "", detail: str = "",
                        language: str | None = None) -> str:
     return _pick(_CORRECTION_REFUSED[reason], language).format(number=ref_label(number),
-                                                               column=column)
+                                                               column=column, detail=detail)
 
 
 #: A card that carries out a requirement is not corrected: said BEFORE any confirmation, with the
 #: path that exists (a new version of the requirement, then `[[ALINHAR]]`), and after a yes that
 #: could not be applied, saying so first (#994).
 _CORRECTION_THROUGH_REQUIREMENT = {
-    "pt-BR": ("o {card} segue {requirement}, então não corrijo o cartão direto: a mudança é feita "
-              "no requisito. Me diga o que muda nele, que eu proponho o texto novo; depois de "
-              "acordado, eu alinho o cartão a ele."),
-    "en": ("{card} follows {requirement}, so I do not correct the card directly: the change is "
-           "made in the requirement. Tell me what changes in it and I will propose the new text; "
-           "once it is agreed, I realign the card to it."),
+    "pt-BR": ("o {card} segue {requirement}, então não corrijo o texto do cartão direto. Se o "
+              "que muda é o que o produto promete, a mudança é feita no requisito: me diga o que "
+              "muda nele, que eu proponho o texto novo e, depois de acordado, alinho o cartão a "
+              "ele. Se muda só como o trabalho está dividido (critérios que o cartão carrega, "
+              "como cada um é verificado, do que ele espera), o requisito fica como está e eu "
+              "corrijo a divisão do cartão."),
+    "en": ("{card} follows {requirement}, so I do not correct the card's text directly. If what "
+           "changes is what the product promises, the change is made in the requirement: tell me "
+           "what changes in it and I will propose the new text, and once it is agreed I realign "
+           "the card to it. If only how the work is split changes (the criteria the card "
+           "carries, how each is verified, what it waits for), the requirement stays as it is "
+           "and I correct the split of the card."),
 }
 _THE_REQUIREMENT_A_CARD_FOLLOWS = {"pt-BR": "o requisito {number}", "en": "requirement {number}"}
 _A_REQUIREMENT = {"pt-BR": "um requisito", "en": "a requirement"}
@@ -4556,6 +4611,56 @@ def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str
     if bar_changed:
         note += (before["bar"].format(items="\n".join(f"- {c}" for c in old_bar)) if old_bar
                  else before["no_bar"])
+    return note
+
+
+_SPLIT_NOTE = {
+    "pt-BR": {"head": "{sig} Corrigi a divisão deste cartão a pedido de {actor}: {what}. O "
+                      "requisito não mudou.",
+              "criteria": "os critérios de aceite", "depends": "do que ele espera",
+              "verified": "como cada critério é verificado", "and": " e ",
+              "was_criteria": "\n\nOs critérios de aceite diziam antes:\n{items}",
+              "was_depends": "\n\nAntes ele esperava por: {items}.",
+              "no_depends": "\n\nAntes ele não esperava por nenhum cartão.",
+              "now_depends": " Agora ele espera por: {items}.",
+              "now_none": " Agora ele não espera por nenhum cartão.",
+              "was_verified": "\n\nA verificação dizia antes:\n{items}",
+              "no_verified": "\n\nAntes não havia verificação escrita."},
+    "en": {"head": "{sig} I corrected the split of this card at the request of {actor}: {what}. "
+                   "The requirement did not change.",
+           "criteria": "the acceptance criteria", "depends": "what it waits for",
+           "verified": "how each criterion is verified", "and": " and ",
+           "was_criteria": "\n\nThe acceptance criteria said before:\n{items}",
+           "was_depends": "\n\nIt waited for: {items}.",
+           "no_depends": "\n\nIt waited for no card before.",
+           "now_depends": " It now waits for: {items}.",
+           "now_none": " It now waits for no card.",
+           "was_verified": "\n\nThe verification said before:\n{items}",
+           "no_verified": "\n\nThere was no written verification before."},
+}
+
+
+def split_note(*, actor: str, criteria: list[str] | None = None, depends: list[str] | None = None,
+               verified: list[str] | None = None, now_depends: list[str] | None = None,
+               language: str | None = None, agent_name: str = "") -> str:
+    """The comment a split correction leaves: what moved, and what it said before. Each argument
+    is the OLD text of the part that changed, or None for a part that did not."""
+    words = _pick(_SPLIT_NOTE, language)
+    moved = [w for w, old in (("criteria", criteria), ("depends", depends),
+                              ("verified", verified)) if old is not None]
+    note = words["head"].format(sig=signature(agent_name, language=language),
+                                what=words["and"].join(words[w] for w in moved), actor=actor)
+    if criteria is not None:
+        note += (words["was_criteria"].format(items="\n".join(f"- {c}" for c in criteria))
+                 if criteria else _pick(_CORRECTION_BEFORE, language)["no_bar"])
+    if depends is not None:
+        note += (words["was_depends"].format(items=", ".join(depends)) if depends
+                 else words["no_depends"])
+        note += (words["now_depends"].format(items=", ".join(now_depends)) if now_depends
+                 else words["now_none"])
+    if verified is not None:
+        note += (words["was_verified"].format(items="\n".join(f"- {c}" for c in verified))
+                 if verified else words["no_verified"])
     return note
 
 
