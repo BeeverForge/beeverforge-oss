@@ -54,8 +54,9 @@ A refusal from `POST /api/act/{name}` is the action's whole outcome — `ok`, `m
 where nothing finer applies, or one of `bad_parameters`, `bad_ref`, `out_of_scope`,
 `not_the_installations` (a credential scoped to an area, refused a row that changes the
 installation), `not_admin`, `no_code_yet` (a row that needs the project's code, on a product that
-started before its code), `engine_unreachable`, `raised`, `reported_nothing`, and `unknown_action`
-for a name no action has.
+started before its code), `engine_unreachable`, `raised`, `reported_nothing`, `memory_present`,
+`archive_mismatch` and `archive_newer` (a project's memory moved between deployments, below), and
+`unknown_action` for a name no action has.
 `GET /api/v1/actions` lists, as `refusals`, every reason each action can answer.
 
 **A product row's refusal is a refusal, not a 500.** When the product role declines a write on
@@ -151,6 +152,8 @@ means any credential the deployment issued.
 | POST | `/api/projects` | floor | add a project — the `project_add` action, so the administrator's alone; an address it cannot register as written is a 422 |
 | POST | `/api/projects/{name}/enabled` | floor | turn a project's pickup on or off |
 | POST | `/api/projects/{name}/rounds` | floor | turn a project's scheduled rounds on or off, leaving its pickup as it is — the `project_set_rounds` action |
+| GET | `/api/projects/{name}/memory` | floor | what the product role remembers about a project, streamed as one archive and left nowhere on the server — the `project_memory_export` action |
+| POST | `/api/projects/{name}/memory` | floor | an archive sent as the body, restored into the project — the `project_memory_import` action |
 | POST | `/api/projects/{project}/scan` | floor | read a project's queue now, without waiting for the next tick |
 | GET | `/api/promote/{project}/{issue}` | floor | deprecated alias of `/api/v1/promote/{project}/{issue}` |
 | POST | `/api/promote/{project}/{issue}` | floor | release a local job to production |
@@ -337,6 +340,23 @@ saying so.
 |---|---|---|
 | `project_board_columns` | `project` | reads the project's board: `data.board` (its `kind` and `address`, `null` for a project with no board), `data.columns` as the board reports them, `data.mapping` from each stage the core defines to its column (`null` for a stage no column is, which is what the doctor's `board_columns` reports as unmapped), and `data.pickup`, the column that dispatches work, with `data.pickup_on_board`; a board that cannot be read is a 503, never a board with no columns (`beeverforge project set-board-columns <name>`) |
 | `product_people_list` | `project` | reads the product's people as one `{person, role}` list, sorted by role then person, with the `digest` a set answers; empty for a product nobody is on (`beeverforge product people list`) |
+
+**A project's product-role memory moves between deployments** through two floor rows, which need
+the operator role and are audited with each layer's counts. Both are refused (409 `conflict`, or
+503 when the engine cannot say) while a job or a conversation turn runs on the project:
+
+| action | takes | what it does |
+|---|---|---|
+| `project_memory_export` | `project` | writes every layer `project forget` covers into one archive beside the deployment's backups; `data.path` is where, `data.counts` each carried layer's counts, `data.layers` the manifest's layers (the ones not carried each with why), `data.core` and `data.digest`. Every text is redacted, the text files people sent included; every other file is read whole (inflated, decoded, as its reading row reads it), and one holding a credential's shape, or one that cannot be read whole, is a 409 `conflict` naming it and how to discard it, nothing exported (`beeverforge project export-memory`) |
+| `project_memory_import` | `project`, `archive`, [`replace`] | restores an archive into the project registered here under the same name: `archive` is any path from the shell and, from anywhere else, a name in the deployment's import folder (a 403 otherwise). A memory already here is a 409 `memory_present` naming it, unless `replace` (a backup first, `data.backup`); a manifest or a member that does not match its digest, another project's archive, one of another product or one holding a row of another project or of a kind its layer does not carry, or one of any shape an export does not write, is a 400 `archive_mismatch`, and an archive a newer core wrote a 409 `archive_newer` — nothing written in any of them. `data.counts` is what each layer restored (`beeverforge project import-memory`) |
+
+`GET /api/projects/{name}/memory` streams the export's archive (`application/gzip`, its digest in
+`X-Archive-Digest`) and deletes it once the send ends, however it ends; `POST /api/projects/{name}/memory[?replace=true]`
+takes an archive as the request's body (up to `BEEVERFORGE_MEMORY_ARCHIVE_MAX_BYTES`, 1 GiB by
+default, a 413 past it) and answers as `POST /api/act/project_memory_import` does. A refusal of
+either is the row's whole outcome, as from `POST /api/act/{name}`. An export asked through
+`POST /api/act/project_memory_export` is not sent anywhere: it stays at `data.path`, readable by
+the deployment's user only, beside the deployment's backups, as `project forget`'s backup does.
 
 
 `[name]` is optional. Beside them, `doctor` (`project`) changes nothing and answers any floor

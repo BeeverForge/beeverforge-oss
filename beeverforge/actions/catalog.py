@@ -34,11 +34,14 @@ from typing import TYPE_CHECKING
 
 from beeverforge import gitcredential, gitowner, gitpin, namespace
 from beeverforge.actions.base import (
+    ARCHIVE_MISMATCH,
+    ARCHIVE_NEWER,
     CONFLICT,
     DENIED,
     FAILED,
     FLOOR,
     INVALID,
+    MEMORY_PRESENT,
     NOT_FOUND,
     PRODUCT,
     STEP_ALREADY,
@@ -9061,6 +9064,148 @@ async def _project_remove(*, project: str, by: Actor) -> Outcome:
     return done(f"removed {project!r}", project=project)
 
 
+async def _project_memory_export(*, project: str, by: Actor) -> Outcome:
+    """What the product role remembers about a project, written into one archive another
+    deployment imports (`product/memory_archive.py`): every layer `project forget` forgets, each
+    carried or said not to be, with a manifest of the layers, their counts, the core that wrote it
+    and its digest.
+
+    REFUSED WHILE A JOB OR A TURN RUNS ON THE PROJECT, by forget's own reading of the engine: what
+    runs writes to the layers this reads as it moves, so an archive taken under it is a memory of
+    no one moment. The archive is written beside the backups `forget` takes, private; the shell
+    moves it where it was asked, and the panel streams it and deletes it."""
+    import asyncio
+
+    from beeverforge.product import forget
+    from beeverforge.product import memory_archive as carry
+
+    try:
+        found = forget.target(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was exported")
+    flight = await forget.in_flight(found)
+    if flight.unread:
+        return refused(UNAVAILABLE, carry.busy(flight, nothing="exported"), project=project)
+    if carry.busy(flight, nothing="exported"):
+        return refused(CONFLICT, carry.busy(flight, nothing="exported"), project=project)
+    try:
+        out = await asyncio.to_thread(carry.write_archive, found)
+    except carry.Uncarriable as exc:
+        return refused(CONFLICT, f"{exc}. Nothing was exported.", project=project)
+    said = "; ".join(f"{layer}: " + ", ".join(f"{n} {what}" for what, n in counts.items())
+                     for layer, counts in out.counts.items())
+    return done(f"exported what the product role remembers about {project} to {out.path} — "
+                f"{said}", project=project, path=str(out.path), counts=out.counts,
+                layers=out.manifest["layers"], core=out.manifest["core"],
+                digest=out.manifest["digest"])
+
+
+def _memory_archive_path(archive: object, *, by: Actor) -> tuple[Path | None, Outcome | None]:
+    """Where the archive `archive` names is, for THIS caller — `_import_source`'s rule (#993): the
+    shell names any path, every other caller only a name inside the deployment's import folder,
+    so no credential that reaches this row can make it read the server's own files."""
+    from beeverforge.product import memory_archive as carry
+
+    raw = str(archive or "").strip()
+    if by.via == "cli":
+        return Path(raw).expanduser(), None
+    box = carry.inbox()
+    spelled = Path(raw)
+    try:
+        inside = (not spelled.is_absolute() and ".." not in spelled.parts
+                  and (box / raw).resolve().is_relative_to(box.resolve())
+                  and (box / raw).resolve() != box.resolve())
+    except (OSError, RuntimeError):
+        inside = False
+    if not inside:
+        return None, refused(DENIED, f"{raw!r} is not an archive in this deployment's import "
+                                     f"folder ({box}) — send the archive to the panel, or import "
+                                     f"it from the shell. Nothing was imported.")
+    return box / raw, None
+
+
+async def _project_memory_import(*, project: str, archive: str, by: Actor,
+                                 replace: bool = False) -> Outcome:
+    """An archive `project_memory_export` wrote, restored into the project registered here under
+    the same name — every layer it carries, through each store's own write.
+
+    IT DOES NOT WRITE OVER A MEMORY. When any layer already holds something for the project it is
+    refused `memory_present`, naming what is there; with `replace` that is forgotten first through
+    forget's own doors, a backup taken before. An archive is checked whole before any store is
+    touched: a manifest or a member that does not match its digest, another project's memory and
+    one a newer core wrote are refused, and nothing is written. Refused, like the export, while a
+    job or a turn runs on the project."""
+    import asyncio
+
+    from beeverforge.product import forget
+    from beeverforge.product import memory_archive as carry
+    from beeverforge.util.causes import first_message
+
+    try:
+        found = forget.target(project)
+    except KeyError:
+        return _no_such_project(project, so="nothing was imported")
+    where, bad = _memory_archive_path(archive, by=by)
+    if bad:
+        return bad
+    if where is None or not where.is_file():
+        return refused(NOT_FOUND, f"there is no archive at {where} — nothing was imported.",
+                       project=project)
+    flight = await forget.in_flight(found)
+    if flight.unread:
+        return refused(UNAVAILABLE, carry.busy(flight, nothing="imported"), project=project)
+    if carry.busy(flight, nothing="imported"):
+        return refused(CONFLICT, carry.busy(flight, nothing="imported"), project=project)
+    try:
+        brought = await asyncio.to_thread(carry.read, where, found)
+    except carry.BadArchive as exc:
+        if exc.reason == carry.NEWER:
+            return refused(CONFLICT, str(exc), reason=ARCHIVE_NEWER, project=project)
+        return refused(INVALID, str(exc), reason=ARCHIVE_MISMATCH, project=project)
+    except carry.Uncarriable as exc:
+        return refused(CONFLICT, f"{exc}. Nothing was imported.", project=project)
+    try:
+        here = await asyncio.to_thread(carry.held, found)
+    except carry.Uncarriable as exc:
+        return refused(CONFLICT, f"{exc}. Nothing was imported.", project=project)
+    backup = ""
+    if here and not replace:
+        said = "; ".join(f"{layer} (" + ", ".join(f"{n} {what}" for what, n in counts.items())
+                         + ")" for layer, counts in here.items())
+        return refused(CONFLICT, f"{project} already holds memory here — {said}. Nothing was "
+                                 f"imported; forget it first (`beeverforge project forget "
+                                 f"{project}`), or import with replace to write the archive's "
+                                 f"in its place.", reason=MEMORY_PRESENT, project=project,
+                       present=here)
+    if here:
+        try:
+            backup = str(await asyncio.to_thread(forget.backup, found))
+            cleared = await asyncio.to_thread(carry.clear, found, list(here))
+        except (forget.CannotBackUp, forget.Unforgettable) as exc:
+            return refused(CONFLICT, f"{exc} — nothing was imported.", project=project)
+        left = [w for w in cleared if w.state != forget.FORGOTTEN]
+        if left:
+            return refused(FAILED, "what is here could not all be forgotten, so nothing was "
+                                   "imported: " + "; ".join(w.line() for w in left),
+                           project=project, backup=backup)
+    try:
+        counts = await asyncio.to_thread(carry.restore_layers, found, brought)
+    except Exception as exc:  # noqa: BLE001 — said, naming the layers that landed
+        reference = failure_reference()
+        log.exception("project_memory_import of %s failed reference=%s", project, reference)
+        return refused(FAILED, f"the import of {project}'s memory stopped: {first_message(exc)}. "
+                               f"Import it again with replace once the store answers.",
+                       project=project, reference=reference, backup=backup)
+    said = "; ".join(f"{layer}: " + ", ".join(f"{n} {what}" for what, n in c.items())
+                     for layer, c in counts.items())
+    return done(f"imported what the product role remembers about {project} — {said}. "
+                f"{carry.RESTART_SENTENCE}.", project=project, counts=counts,
+                replaced=bool(here), backup=backup,
+                not_carried={row["layer"]: row.get("said", "")
+                             for row in brought.manifest.get("layers", [])
+                             if not row.get("carried")})
+
+
 async def _project_set_model(*, project: str, model: str, by: Actor,
                              role: object = "") -> Outcome:
     """Which model the coding agent runs for this project — one string for every role, or with
@@ -11547,6 +11692,27 @@ CATALOG: dict[str, ActionSpec] = {
             installation=True,
             # A PROJECT BEFORE ITS CODE IS REMOVED TOO (#992): taking it out of the registry reads
             # nothing of its code
+            needs_code=False,
+        ),
+        ActionSpec(
+            name="project_memory_export",
+            summary="write what the product role remembers about a project into one archive "
+                    "another deployment imports — every layer `project forget` covers",
+            run=_project_memory_export,
+            refuses=(CONFLICT, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            # A PROJECT BEFORE ITS CODE HAS A MEMORY TOO: its conversations come first
+            needs_code=False,
+        ),
+        ActionSpec(
+            name="project_memory_import",
+            summary="restore an archive `project_memory_export` wrote into the project registered "
+                    "here — refused while its memory holds anything, unless it replaces",
+            run=_project_memory_import,
+            refuses=(ARCHIVE_MISMATCH, ARCHIVE_NEWER, CONFLICT, DENIED, FAILED, MEMORY_PRESENT,
+                     NOT_FOUND, UNAVAILABLE),
+            required=("project", "archive"),
+            optional=("replace",),
             needs_code=False,
         ),
         ActionSpec(

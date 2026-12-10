@@ -520,6 +520,13 @@ _RUN = {CONVERSATIONS: _conversations, ENGINE: _engine, LOOPS: _loops, RECORDS: 
         INTAKE: _intake, CLOSED_CARDS: _closed_cards, CONTEXT: _context, PROCESSES: _processes}
 
 
+def layer(t: Target, name: str, **flags) -> Went:
+    """One layer of `LAYERS` forgotten through its own door, and what it came to — what an import
+    that replaces a project's memory clears first (`memory_archive.clear`). RAISES as the door
+    does: `forget` below is the caller that turns that into a layer's line."""
+    return _RUN[name](t, **flags)
+
+
 def forget(t: Target, *, with_context: bool = False,
            keep_closed_cards: bool = False) -> list[Went]:
     """Every layer, in order — each one's outcome, whatever the others came to.
@@ -724,4 +731,4 @@ __all__ = ["BY", "CLOSED_CARDS", "CONTEXT", "CONVERSATIONS", "FAILED", "FORGOTTE
            "KEPT", "KEPT_BY_CHOICE", "LAYERS", "LOOPS", "PROCESSES", "REASON", "RECORDS",
            "RECORD_KINDS", "REFUSED", "RESTART", "CannotBackUp", "Flight", "Target",
            "Unforgettable", "Went", "backup", "backups_root", "conversations", "forget",
-           "in_flight", "plan", "target"]
+           "in_flight", "layer", "plan", "target"]

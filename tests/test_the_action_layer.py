@@ -322,6 +322,10 @@ OWNED = {
     # binds an identifier a front end legitimately needs forbids the wrong thing. What the row
     # owns besides the write is the answer to a name the registry does not hold, with its roster.
     "_no_such_project": "project_remove",
+    # a project's memory moved between deployments (#752): the archive written and the layers
+    # restored — a front end that did either would carry memory past the rows' refusals
+    "write_archive": "project_memory_export",
+    "restore_layers": "project_memory_import",
     # which axes an address is registered as — the kind on every axis and the coordinates a kind
     # needs (ADR-0049 D2, `doors.axes_for` since #992): a front end that wrote them itself would
     # be the fourth copy of the rule the three registering doors used to each carry
