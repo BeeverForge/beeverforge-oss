@@ -1070,6 +1070,11 @@ _STAGE = {
         "writing": "registrando",
         "card_draft": "escrevendo o cartão",
         "card_review": "revisando o cartão ({step}/{of})",
+        # WHAT THE MODEL IS DOING WHILE ITS ANSWER IS WRITTEN (#1030), read off the tools it
+        # reaches for — never a path, never a tool's name
+        "requirements": "lendo os requisitos",
+        "looking": "consultando a documentação",
+        "composing": "escrevendo a resposta",
     },
     "en": {
         "reading": "reading the conversation",
@@ -1080,7 +1085,28 @@ _STAGE = {
         "writing": "writing it down",
         "card_draft": "writing the card",
         "card_review": "reviewing the card ({step} of {of})",
+        "requirements": "reading the requirements",
+        "looking": "looking through the documentation",
+        "composing": "writing the answer",
     },
+}
+#: A MESSAGE SENT WHILE THE ROLE IS ANSWERING is kept, in its place, and says so on one status line
+#: (#1030). It names nobody: whose answer is in progress is not the sender's to know (D5).
+_QUEUED = {
+    "pt-BR": "na fila — a resposta em curso termina primeiro",
+    "en": "queued — the answer in progress finishes first",
+}
+#: THE PLATFORM'S OWN LINE when a person ended an answer (#1016), recorded and shown after what
+#: had been written. It says what is true — and the one thing the person needs to know: nothing the
+#: turn might have staged or written was.
+_STOPPED = {
+    "pt-BR": "Parado. Nada foi registrado.",
+    "en": "Stopped. Nothing was recorded.",
+}
+#: What a stopped turn says when it had already written something: that stays.
+_STOPPED_AFTER_A_WRITE = {
+    "pt-BR": "Parado. O que já foi registrado continua valendo.",
+    "en": "Stopped. What was already recorded stays.",
 }
 #: How it introduces itself. Named or not, and never with a gendered article — "meu nome é Nina"
 #: reads correctly for any name a client picks, "sou a Nina" does not.
@@ -1598,7 +1624,20 @@ def cannot_draft(*, alerted: bool, language: str | None = None) -> str:
     return _pick(_CANNOT_DRAFT_ALERTED if alerted else _CANNOT_DRAFT, language)
 
 
-_OWN_VOICE = {"broke": _BROKE, "unavailable": _UNAVAILABLE,
+def stopped(*, language: str | None = None, wrote: bool = False) -> str:
+    """The line a stopped turn ends with (#1016). `wrote`: the turn had already written something
+    when it was stopped - a stop is honoured at the next checkpoint, a write made before it stands
+    - and "nothing was recorded" would be untrue."""
+    return _pick(_STOPPED_AFTER_A_WRITE if wrote else _STOPPED, language)
+
+
+def queued_status(*, language: str | None = None) -> str:
+    """The status line of a message that waits behind the answer in progress (#1030)."""
+    return _pick(_QUEUED, language)
+
+
+_OWN_VOICE = {"stopped": _STOPPED, "stopped_after_a_write": _STOPPED_AFTER_A_WRITE,
+              "broke": _BROKE, "unavailable": _UNAVAILABLE,
               "cannot_answer": _CANNOT_ANSWER, "cannot_answer_alerted": _CANNOT_ANSWER_ALERTED,
               "cannot_draft": _CANNOT_DRAFT, "cannot_draft_alerted": _CANNOT_DRAFT_ALERTED}
 

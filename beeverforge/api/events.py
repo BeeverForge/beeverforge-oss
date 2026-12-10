@@ -68,7 +68,8 @@ ENDED = "ended"
 
 #: Every kind, in the order the description lists them.
 Kind = Literal["hello", "update", "bye", "subscribed", "history", "earlier", "said", "reply",
-               "staged", "presence", "ack", "refused", "resync", "jobs", "log", "ended"]
+               "reply_partial", "status", "staged", "presence", "ack", "refused", "resync",
+               "jobs", "log", "ended"]
 KINDS: tuple[str, ...] = get_args(Kind)
 
 #: The kinds that answer what a page sent on the product chat's socket, and carry the `product`
@@ -76,15 +77,16 @@ KINDS: tuple[str, ...] = get_args(Kind)
 ANSWER_KINDS = ("ack", "refused")
 
 #: The kinds that are about one product's conversation, and so carry its `product`.
-PRODUCT_KINDS = ("subscribed", "history", "earlier", "said", "reply", "staged", "presence",
-                 "resync")
+PRODUCT_KINDS = ("subscribed", "history", "earlier", "said", "reply", "reply_partial", "status",
+                 "staged", "presence", "resync")
 
 #: Which kinds each of today's streams emits. A socket's frame names its kind; an event stream's
 #: does not, so its unnamed frame is the first kind here and its named `ended` event the second.
 STREAMS: dict[str, tuple[str, ...]] = {
     "/api/stream": ("hello", "update", "bye"),
     "/api/product/stream": ("hello", "subscribed", "history", "earlier", "said", "reply",
-                            "staged", "presence", "ack", "refused", "resync", "bye"),
+                            "reply_partial", "status", "staged", "presence", "ack", "refused",
+                            "resync", "bye"),
     "/api/temporal/stream": ("jobs", ENDED),
     "/api/jobs/{project}/{issue}/stream": ("log", ENDED),
 }
@@ -304,6 +306,30 @@ class ReplyData(EventData):
     final: bool
 
 
+class ReplyPartialData(EventData):
+    """The role is writing its answer: `text` is what it has written so far, WHOLE — not a
+    fragment, so a frame lost is made up for by the next — for the conversation's message `turn`
+    (the id of the message being answered, the `in_reply_to` its `reply` will carry). `n` only
+    grows. The `reply` that follows is the answer, and replaces this; a page that ignores these
+    shows the answer when it arrives."""
+
+    conversation: str
+    turn: str
+    text: str
+    n: int
+
+
+class StatusData(EventData):
+    """ONE plain line, in the person's language, of what the role is doing for the message `turn`:
+    reading the requirements, looking at the board, writing — or that a message of the person's
+    waits behind the answer in progress. The page replaces it in place; `text` is empty when the
+    line goes. Never a path, a tool or a person."""
+
+    conversation: str
+    turn: str
+    text: str
+
+
 class StagedData(EventData):
     """What waits for the person's answer changed; `null` when nothing does any more."""
 
@@ -414,6 +440,16 @@ class ReplyEvent(_Owned):
     data: ReplyData
 
 
+class ReplyPartialEvent(_Owned):
+    kind: Literal["reply_partial"]
+    data: ReplyPartialData
+
+
+class StatusEvent(_Owned):
+    kind: Literal["status"]
+    data: StatusData
+
+
 class StagedEvent(_Owned):
     kind: Literal["staged"]
     data: StagedData
@@ -457,7 +493,8 @@ class EndedEvent(_Unowned):
 #: Any event, read by its `kind`.
 Event = Annotated[
     HelloEvent | UpdateEvent | ByeEvent | SubscribedEvent | HistoryEvent | EarlierEvent
-    | SaidEvent | ReplyEvent | StagedEvent | PresenceEvent | AckEvent | RefusedEvent
+    | SaidEvent | ReplyEvent | ReplyPartialEvent | StatusEvent | StagedEvent | PresenceEvent
+    | AckEvent | RefusedEvent
     | ResyncEvent | JobsEvent | LogEvent | EndedEvent,
     Field(discriminator="kind")]
 
@@ -467,7 +504,8 @@ _EVENT: TypeAdapter[Any] = TypeAdapter(Event)
 DATA_MODELS: dict[str, type[EventData]] = {
     "hello": HelloData, "update": UpdateData, "bye": ByeData, "subscribed": SubscribedData,
     "history": HistoryData, "earlier": EarlierData, "said": SaidData, "reply": ReplyData,
-    "staged": StagedData, "presence": PresenceData, "ack": AckData, "refused": RefusedData,
+    "reply_partial": ReplyPartialData, "status": StatusData, "staged": StagedData,
+    "presence": PresenceData, "ack": AckData, "refused": RefusedData,
     "resync": ResyncData, "jobs": JobsData, "log": LogData, "ended": EndedData,
 }
 

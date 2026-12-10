@@ -2745,13 +2745,25 @@ class ProductRole:
         for a comparison and a write; a model call under it would hold every other write of the
         product for as long as the model takes. Every product model call passes here, so here is
         where it is refused — loudly, as `ModelUnderSemaphore`."""
+        from beeverforge.product import stop, streaming
         from beeverforge.product.semaphore import refuse_a_model_here
 
         refuse_a_model_here(phase)
+        # A STOPPED TURN ASKS NOTHING MORE (#1016): the model is not called for a turn the person
+        # already ended, whichever of its calls this is
+        stop.checkpoint()
         started = time.monotonic()
-        res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+        # THE ANSWER IS LISTENED TO while it is written (#1030) — and only the answer's: a judge
+        # or a draft has no reader. With nobody listening and no stop in play this is a no-op.
+        with streaming.listening(phase):
+            res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+        # METERED BEFORE THE STOP IS HEARD: a run a person ended spent what its stream says it
+        # spent, and a cost nobody counts is a cost nobody sees
         self._meter(res, phase, wall_s=round(time.monotonic() - started, 2),
                     prompt_chars=len(prompt))
+        # …AND AFTER IT: the model finished as the person pressed Stop, with a marker in its
+        # answer — nothing of it is read, drafted or staged
+        stop.checkpoint()
         return res
 
     def _meter(self, res, phase: str, *, wall_s: float | None = None,
