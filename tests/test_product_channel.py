@@ -162,8 +162,8 @@ def test_a_draft_is_shown_for_confirmation_in_the_clients_words():
     mod = _Module(draft=_draft_answer())
     reply = engine.offer_draft(_project(), request="deixar admin editar", user=CLIENT,
                                thread="t1", module=mod).text
-    assert "Entendi certo" in reply
-    assert "um administrador pode corrigir" in reply
+    assert "Responda *sim*" in reply
+    assert "um administrador pode corrigir" in reply, "no summary: the first criteria are said"
     assert jargon_in(reply) == []
     assert pc.pending_for("t1", project=_project()) is not None
 
@@ -172,7 +172,7 @@ def test_a_conflict_is_shown_BEFORE_the_confirmation_is_asked_for():
     mod = _Module(draft=_draft_answer(conflicts=[
         Conflict(requirement=7, kind="contradicts", explanation="conciliado não pode mudar")]))
     reply = engine.offer_draft(_project(), request="x", user=CLIENT, thread="t1", module=mod).text
-    assert reply.index("requisito 7") < reply.index("Entendi certo")
+    assert reply.index("requisito 7") < reply.index("Responda *sim*")
 
 
 def test_a_yes_records_the_requirement_and_says_so_without_mechanics():
@@ -299,7 +299,7 @@ def test_a_REQUEST_turns_into_a_draft_and_asks_for_confirmation():
     mod = _AskingModule(draft=_draft_answer())
     reply = chat_turn(_project(), text="preciso que admin possa corrigir conciliado",
                       user=CLIENT, thread="t1", module=mod)
-    assert "Entendi certo" in reply
+    assert "Responda *sim*" in reply
     assert "Hoje não dá pra editar" in reply     # the answer is kept, not replaced
     # staged for the person who asked, in their conversation (#266 slice 4)
     assert pc.pending_for(staging.key_for("t1", CLIENT), project=_project()) is not None

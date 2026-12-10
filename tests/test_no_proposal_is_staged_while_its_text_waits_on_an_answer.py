@@ -176,8 +176,12 @@ def test_a_staged_requirement_says_what_it_leaves_open_can_be_answered_after_it(
                      module=_Asking({"is_request": True}, reply="Certo.", drafts=(open_,)))
 
     assert _waiting() is not None
-    assert str(getattr(said, "text", said)).endswith(
-        still_open(questions=["Qual o nome do arquivo?"], language="pt-BR"))
+    # THE SHORT PROPOSAL COUNTS WHAT IS OPEN; the whole of it, questions included, is one word
+    # away (`mostrar tudo`) and in the structured reply (ADR-0047, amended 2026-12-09)
+    assert "1 pergunta em aberto" in str(getattr(said, "text", said))
+    whole = str(chat_turn(_project(), text="mostrar tudo", user=ADMIN, thread=KEY,
+                          module=_Asking({}, reply="")))
+    assert whole.endswith(still_open(questions=["Qual o nome do arquivo?"], language="pt-BR"))
 
 
 def test_a_staged_requirement_with_nothing_open_says_nothing_of_it(conversation):

@@ -133,3 +133,39 @@ The official cards of a confirmed requirement are written by the tech-lead (ADR-
 and a card is never opened for a deliverable that belongs with the requirements. They are opened
 at the first yes and the second yes is asked when they exist, as before; a card written with a
 criterion a person verifies is first put to the requester, once, before it can start.
+
+## Amended 2026-12-09 — §1: the whole text is one step away, and the message is short
+
+§1 asks the requester to confirm the draft they were shown, and until now "shown" meant the whole
+frame in the confirmation message: the title and every criterion. A run of the real model on a
+hosted factory measured what that costs. A person wrote Portuguese on a project that records in
+English, and the proposal was the English title and nine long criteria after a short Portuguese
+lead: about 830 words, in a language the person had not written in. Nobody reads that, and a yes
+given to a wall of text is the distracted yes the second confirmation (§2) exists to catch.
+
+The rule that stays: **nothing is recorded that the person could not read, and the yes records
+exactly the staged text.** What changes is where the whole text is read:
+
+- **The message is short.** The role's lead, then a compact frame in the PERSON'S language: the
+  title, two to four bullets saying what the requirement would mean (`summary`, written by the
+  drafter in the language being spoken, at most about 45 words; the first two criteria when a draft
+  has none), one line saying the full text has N criteria and, when it differs from the person's
+  language, which language it is written in, how to read it all, and "Reply *yes* to record it".
+  A conflict with what was decided is still told in full, before the question.
+- **The whole text is one step away.** While a requirement draft is staged, "show it", "show me",
+  "mostra", "mostrar tudo", "ver tudo" or "full text" (`language/assent.py::SHOW_IT`, a word list
+  like the assent words, no model call) answers with the whole frame as it always was: every
+  criterion and the open questions. The proposal stays staged, under the same token.
+- **The structured reply always carries it whole.** `Reply.proposal` (and the chat API's `proposal`
+  data) holds the title, every criterion, the open questions, the record's language and the
+  summary, so a page may show the proposal collapsed and the person may open it.
+- **The document stays whole.** What is recorded is the full requirement, as complete as it needs
+  to be; only the chat message is short. The document is reachable before the yes, in words and in
+  the structured reply, and the yes records exactly that document.
+- **The yes is unchanged.** It records the staged draft (`staging.remember`, `confirm`), not the
+  summary and not what was displayed. `summary` is never recorded and is not in the proposal's
+  token: it explains, and the criteria are what is agreed.
+
+The readers of a staged proposal that have room (`product pending`, `act product_pending`, the
+panel's pending rows) still show every criterion, numbered (#305). ADR-0054 D5 is not amended:
+a card is still shown whole before its yes.
