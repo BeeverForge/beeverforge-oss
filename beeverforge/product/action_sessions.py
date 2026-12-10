@@ -320,7 +320,12 @@ def open_requirement_session(project, *, number: int, title: str, questions: lis
                              requester: str, language=None) -> str:
     """A requirement that cannot be accepted until its open questions are answered (flow v2 lot 5):
     a `gate` conversation about the requirement, no card, seeded with the questions. Its answer is
-    recorded as a decision on the requirement (`give_answer`). RAISES as `open_session` does."""
+    recorded as a decision on the requirement (`give_answer`). RAISES as `open_session` does.
+
+    NOTHING OPENS A GATE ON A REQUIREMENT THAT IS ACCEPTED: a proposal is written as proposed, and
+    its questions open this. A requirement accepted meanwhile (an admin forcing it, or a question
+    added afterwards by hand) is answered with the line that says it stays accepted - read when
+    the answer is given (`give_answer`), not when the conversation was opened."""
     return open_session(project, to_person=questions, group=GATE, requirement=number,
                         title=title, requester=str(requester or "").strip("<@>"),
                         language=language, asked_at=_moment())
@@ -776,7 +781,8 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
         return Given(False, detail=applied.refused, refusal=applied.refusal)
     number = str(item.about.get("requirement") or "")
     if not card:
-        ack = _say("action.ack.requirement", language,
+        ack = _say("action.ack.requirement-accepted" if _is_accepted(module, number)
+                   else "action.ack.requirement", language,
                    card=f"REQ-{int(number):04d}" if number.isdigit() else "the requirement")
     else:
         ack = _say("action.ack.gate" if gate else "action.ack.conversation", language,
@@ -790,6 +796,19 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
         return Given(True, ack=f"{ack}\n\n{follow}" if follow else ack)
     _settle(project, item, where="conversation", by=by, answer=text)
     return Given(True, ack=ack)
+
+
+def _is_accepted(module, number: str) -> bool:
+    """Whether requirement `number` is accepted NOW, as the module reads it. A requirement that
+    cannot be read is not said to be accepted: the usual line stands."""
+    from beeverforge.product.corpus import ACCEPTED
+
+    try:
+        req = module.context().corpus.by_number(int(number)) if str(number).isdigit() else None
+        return getattr(req, "status", "") == ACCEPTED
+    except Exception:  # noqa: BLE001 — a double, or a product not readable right now
+        log.warning("could not read the status of REQ-%s", number, exc_info=True)
+        return False
 
 
 def _where_settled(item) -> str:

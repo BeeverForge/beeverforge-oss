@@ -49,8 +49,22 @@ def pick(catalogue: dict[str, str], language: str | None) -> str:
 
     THE CODE IS RESOLVED BY ITS VARIANT (#491), by the resolver the client's phrasebook uses: an
     exact key answered a `pt` or `pt_BR` project's operators in English."""
-    found = catalogue.get(variant.serving(catalogue, language or DEFAULT_LANGUAGE))
+    key = variant.serving(catalogue, language or DEFAULT_LANGUAGE)
+    found = catalogue.get(key)
+    if found and _for_portugal(language, key):
+        # READ IN PORTUGAL, the Brazilian entry is rendered as Portugal reads it, as the product
+        # role's tables are (#1028): a needs-action conversation answered "Registrei" and
+        # "aceito" to a person writing European Portuguese. An entry of its own wins.
+        from beeverforge.language.pt_pt import to_pt_pt
+
+        return to_pt_pt(found)
     return found or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
+
+
+def _for_portugal(language: str | None, key: str) -> bool:
+    """Whether an entry is Brazilian Portuguese served to somebody who reads `pt-PT`."""
+    return variant.spelled(language) == "pt-pt" and variant.spelled(key).startswith("pt") \
+        and variant.spelled(key) != "pt-pt"
 
 
 def say(table: dict[str, dict[str, str]], key: str, language: str | None, **params: object) -> str:
@@ -851,12 +865,20 @@ NARRATION: dict[str, dict[str, str]] = {
         "pt-BR": "{card} não pode entrar na fila até isto ser resolvido."},
     "action.blocks.requirement": {
         "en": "{card} cannot be accepted until this is settled.",
-        "pt-BR": "{card} não pode ser aceito até isto ser resolvido."},
+        "pt-BR": "{card} não pode ser aceito até isto ser resolvido.",
+        "pt-PT": "{card} não pode ser aceite até isto ser resolvido."},
     "action.ack.requirement": {
         "en": "Thank you. I recorded your answer as a decision on {card}. It can be accepted once "
               "nothing is left open.",
         "pt-BR": "Obrigado. Registrei a sua resposta como decisão em {card}. Ele pode ser aceito "
+                 "quando nada mais estiver em aberto.",
+        "pt-PT": "Obrigado. Registei a sua resposta como decisão em {card}. Pode ser aceite "
                  "quando nada mais estiver em aberto."},
+    "action.ack.requirement-accepted": {
+        "en": "Thank you. I recorded your answer as a decision on {card}. It stays accepted.",
+        "pt-BR": "Obrigado. Registrei a sua resposta como decisão em {card}. Ele continua "
+                 "aceito.",
+        "pt-PT": "Obrigado. Registei a sua resposta como decisão em {card}. Continua aceite."},
     "action.ack.cleared": {
         "en": "This is settled: {card} no longer needs an answer from you.",
         "pt-BR": "Isto está resolvido: {card} não precisa mais de uma resposta sua."},

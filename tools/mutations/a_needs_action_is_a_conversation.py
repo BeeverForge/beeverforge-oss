@@ -271,4 +271,22 @@ MUTATIONS = [
     ("the next question is told in Brazilian to a reader in Portugal", VOICE,
      "    \"pt-PT\": \"Próxima pergunta do REQ-{number:04d}: {question}\",\n",
      "", GATE_TEST),
+
+    ("an answer on an accepted requirement is told it can be accepted", SESSIONS,
+     "        ack = _say(\"action.ack.requirement-accepted\" if _is_accepted(module, number)\n",
+     "        ack = _say(\"action.ack.requirement-accepted\" if False\n", GATE_TEST),
+
+    ("a requirement that is not accepted is told it stays accepted", SESSIONS,
+     "        return getattr(req, \"status\", \"\") == ACCEPTED\n",
+     "        return True\n", GATE_TEST),
+
+    ("a requirement that cannot be read is said to be accepted", SESSIONS,
+     "        log.warning(\"could not read the status of REQ-%s\", number, exc_info=True)\n        return False\n",
+     "        log.warning(\"could not read the status of REQ-%s\", number, exc_info=True)\n        return True\n",
+     GATE_TEST),
+
+    ("an accepted requirement's answer is not said in Portugal's Portuguese", "beeverforge/techlead/voice.py",
+     "        \"pt-PT\": \"Obrigado. Registei a sua resposta como decisão em {card}. Continua aceite.\"},",
+     "        \"pt-PT\": \"Obrigado. Registrei a sua resposta como decisão em {card}. Continua aceito.\"},",
+     GATE_TEST),
 ]

@@ -580,3 +580,83 @@ def test_a_registry_that_cannot_be_written_after_an_answer_is_logged_and_says_no
 
     assert said == ""
     assert "BEEVERFORGE_GATE_NOT_ADVANCED" in caplog.text
+
+
+# ── 9. a requirement that is ALREADY accepted is not told it "can be accepted" ────────────────
+# FOUND ON THE FACTORY (2026-12-10): REQ-0001 was accepted, a question was added to it afterwards,
+# and the answer was acknowledged with "It can be accepted once nothing is left open". The status is
+# read WHEN THE ANSWER IS GIVEN (`give_answer`): no code path opens the gate session of a
+# requirement that is accepted - a proposal is written as proposed - so there is no flag at the
+# opening, and the opening line of a session is the one it always was.
+
+def _accepted_with_a_question(docs_base, monkeypatch, *, language="en"):
+    project = _project()
+    module = _fresh(project, docs_base)
+    assert module.accept(1, actor=ADMIN).ok
+    key = _gate(project, language=language)
+    module._tracker = lambda: SimpleNamespace()
+    monkeypatch.setattr("beeverforge.product.module.ProductModule", lambda *_a, **_k: module)
+    return project, module, key
+
+
+@pytest.mark.parametrize("language, ack, forbidden", [
+    ("en", "Thank you. I recorded your answer as a decision on REQ-0001. It stays accepted.",
+     "can be accepted"),
+    ("pt-BR", "Obrigado. Registrei a sua resposta como decisão em REQ-0001. Ele continua aceito.",
+     "pode ser aceito"),
+    ("pt-PT", "Obrigado. Registei a sua resposta como decisão em REQ-0001. Continua aceite.",
+     "pode ser aceite")])
+def test_the_answer_on_an_accepted_requirement_says_it_stays_accepted(
+        docs_base, monkeypatch, language, ack, forbidden):
+    project, module, key = _accepted_with_a_question(docs_base, monkeypatch, language=language)
+    project.language = language
+    entry = {"thread": key, "card": "", "text": "Euros.", "shown": "Euros.", "settles": []}
+
+    given = sessions.give_answer(project, module, entry, by=ADMIN)
+
+    assert given.ok, given.detail
+    assert given.ack.startswith(ack) and forbidden not in given.ack
+
+
+@pytest.mark.parametrize("language, ack", [
+    ("en", "Thank you. I recorded your answer as a decision on REQ-0001. "
+           "It can be accepted once nothing is left open."),
+    ("pt-PT", "Obrigado. Registei a sua resposta como decisão em REQ-0001. Pode ser aceite "
+              "quando nada mais estiver em aberto.")])
+def test_a_requirement_not_yet_accepted_is_still_told_it_can_be_accepted(
+        docs_base, monkeypatch, language, ack):
+    project = _project()
+    project.language = language
+    module = _fresh(project, docs_base)
+    key = _gate(project, language=language)
+    module._tracker = lambda: SimpleNamespace()
+    monkeypatch.setattr("beeverforge.product.module.ProductModule", lambda *_a, **_k: module)
+    entry = {"thread": key, "card": "", "text": "Euros.", "shown": "Euros.", "settles": []}
+
+    given = sessions.give_answer(project, module, entry, by=ADMIN)
+
+    assert given.ack.startswith(ack)
+
+
+def test_a_requirement_that_cannot_be_read_is_not_said_to_be_accepted(monkeypatch, caplog):
+    def unreadable():
+        raise OSError("the checkout is gone")
+
+    module = SimpleNamespace(context=unreadable)
+    with caplog.at_level("WARNING"):
+        assert sessions._is_accepted(module, "1") is False  # noqa: SLF001
+    assert "could not read the status of REQ-1" in caplog.text
+
+
+def test_the_gate_conversation_of_a_requirement_opens_with_the_one_line_it_always_had():
+    """No `requirement-accepted` opening exists: nothing opens a gate on an accepted requirement
+    (`after_a_proposal` is for a requirement just written, as proposed), and a sentence nothing
+    selects is a sentence nobody keeps in step."""
+    from beeverforge.techlead import voice as techlead
+
+    assert "action.blocks.requirement-accepted" not in techlead.NARRATION
+    assert "action.ack.requirement-accepted" in techlead.NARRATION
+    import inspect
+
+    assert "accepted" not in inspect.signature(sessions.open_session).parameters
+    assert "accepted" not in inspect.signature(sessions.open_requirement_session).parameters
