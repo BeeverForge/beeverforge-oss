@@ -2873,6 +2873,10 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     (ADR-0019) — and a surface that showed two states would invite exactly the confirmation the
     `observed` status exists to withhold.
 
+    `superseded_by` AND `dropped_reason` ARE THE HISTORY'S OWN WORDS. A surface that shows a
+    requirement's History must say what replaced it, or why it was dropped, without reading the
+    files: the number is null and the reason empty when there is none.
+
     READ-ONLY, so `needs_admin` is False: seeing what a client's product promises is not authority
     to change it, and a business analyst who cannot list them cannot use the writes either.
     """
@@ -2898,6 +2902,9 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
+             "superseded_by": r.superseded_by,
+             # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
+             "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
              "filed": filed.get(r.number, nothing_filed)}
             for r in sorted(corpus.requirements, key=lambda r: r.number)]
     return done(corpus.summary(), project=proj.name, requirements=rows,

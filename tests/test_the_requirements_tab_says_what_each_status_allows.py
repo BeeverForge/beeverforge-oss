@@ -124,7 +124,8 @@ def test_cards_are_grouped_by_the_requirement_they_cite():
 def _corpus_module():
     reqs = [SimpleNamespace(number=n, title=f"req {n}", status="accepted", slug=f"r{n}",
                             asked_by="", date="", path=f"{n}.md", has_decisions=False, affects=(),
-                            came_from_the_code=False, evidence="", observed_at="")
+                            came_from_the_code=False, evidence="", observed_at="",
+                            superseded_by=None, dropped_reason="")
             for n in (7, 66)]
     corpus = SimpleNamespace(requirements=reqs, summary=lambda: "2 requirements",
                              promises=lambda: reqs, observed=lambda: [], findings=[])
