@@ -260,7 +260,7 @@ def test_the_search_before_the_turn_runs_once_per_turn(tmp_path):
     second = _written(fake)
 
     assert (second / "found" / "before-the-turn.md").read_text().startswith("# Found")
-    assert first != second
+    assert first == second     # one name for the pack, whatever the pass
     assert [r["by"] for r in retrieval.recorded(bed.KEY)] == [retrieval.ENGINE]
 
 

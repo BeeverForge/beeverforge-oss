@@ -51,9 +51,9 @@ MUTATIONS = [
     ("THE WRONG PLACE: the claude `ask` itself falls back to the executor's slot", CLAUDE,
      '        ctx = AgentContext(ticket=Ticket(id=phase, title=phase, objective=phase, repo=""))\n'
      "        return self._invoke(sandbox, workspace, prompt, phase,\n"
-     "                            tools=_READONLY_TOOLS, model=self.planner_model, context=ctx)",
+     "                            tools=_READONLY_TOOLS, model=self.planner_model, context=ctx,",
      '        ctx = AgentContext(ticket=Ticket(id=phase, title=phase, objective=phase, repo=""))\n'
      "        return self._invoke(sandbox, workspace, prompt, phase,\n"
      "                            tools=_READONLY_TOOLS,\n"
-     "                            model=self.planner_model or self.executor_model, context=ctx)"),
+     "                            model=self.planner_model or self.executor_model, context=ctx,"),
 ]

@@ -57,7 +57,7 @@ MUTATIONS = [
      '"guardar", "guarda", "salvar", "salva",'),
 
     ("the role is not told when to propose",
-     "beeverforge/product/role.py",
+     "beeverforge/product/acts.py",
      'one asks somebody to confirm a requirement they never made. {REQUEST_WHEN}"',
      'one asks somebody to confirm a requirement they never made."'),
 

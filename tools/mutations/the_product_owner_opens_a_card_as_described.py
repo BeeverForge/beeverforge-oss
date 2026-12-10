@@ -32,7 +32,7 @@ MUTATIONS = [
 
     ("the prompt stops teaching the title form, so the model can only say [[TICKET]] and the "
      "person's whole message becomes the title",
-     "beeverforge/product/role.py",
+     "beeverforge/product/acts.py",
      '            "it, rather than discussed into a requirement — end with [[TICKET: <title>]] on its "',
      '            "it, rather than discussed into a requirement — end with [[TICKET]] on its "'),
 

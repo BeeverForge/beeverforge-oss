@@ -170,13 +170,11 @@ def test_a_negation_or_a_question_writes_nothing():
     """What the pattern refused — "não registra nada no requisito 6", "você registrou algo no
     requisito 6?" — is the role's to refuse now, and its instruction says so: the decision is the
     person's words, never one still being discussed nor one the role needs from them."""
-    from pathlib import Path
 
-    src = (Path(__file__).resolve().parents[1] / "beeverforge" / "product" /
-           "role.py").read_text(encoding="utf-8")
-    taught = src[src.index('"IF THEY STATE A DECISION TO BE WRITTEN INTO A REQUIREMENT'):]
-    # the paragraph as the model reads it: the source's adjacent string pieces joined
-    taught = re.sub(r'"\s*\n\s*f?"', "", taught[:taught.index('"IF THEY DICTATE A FACT')])
+    from beeverforge.product import acts
+
+    taught = acts.procedure("record")
+    assert "IF THEY STATE A DECISION TO BE WRITTEN INTO A REQUIREMENT" in taught
     assert "never a paraphrase or a conclusion of yours" in taught
     assert "NOT for a decision you need FROM them" in taught
     assert "nor for one still being discussed" in taught

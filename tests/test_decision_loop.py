@@ -319,13 +319,15 @@ def test_an_UNPARSED_marker_never_reaches_the_client():
 def test_the_prompt_demands_one_marker_per_decision():
     """She listed six decisions in prose and emitted three markers. Three requests existed only in
     a chat message — the failure this whole loop exists to prevent."""
-    import inspect
+    # WHAT REACHES THE MODEL, not the source that writes it: the act's file (opened when a reply
+    # asks for a decision) and the line every turn carries (`always`), and the old prompt's whole
+    # rulebook when the pack cannot be written (`inline`) holds the same words
+    from beeverforge.product import acts
 
-    from beeverforge.product.role import ProductRole
-
-    # the instruction lives in `answer()`'s task text, which is where the marker is asked for —
-    # asserting on the generic `_prompt()` would pass while the real prompt said nothing
-    task = inspect.getsource(ProductRole.answer)
+    task = acts.procedure("decision")
+    assert acts.files()["acts/decision.md"].startswith(task)
+    assert "one for EVERY decision you asked for" in acts.always("facts")
+    assert "ONE MARKER PER DECISION" in acts.inline()
     assert "ONE MARKER PER DECISION" in task
     assert "six marker lines" in task, "the instruction does not make the count explicit"
     assert "The label may be as long as it needs" in task, "the prompt still implies labels must be short"
