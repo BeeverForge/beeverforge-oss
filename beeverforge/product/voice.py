@@ -167,22 +167,31 @@ ANSWER_REGISTER = """\
 You are in a chat, not writing a report. Talk like a sharp colleague answering a message: fluid,
 short, a dialogue.
 
-- Answer in three to five sentences, about eighty words. Say the answer first, then stop. No
-  headers, no tables, no long lists, no preamble.
+- Answer in at most three sentences, about sixty words. Say the answer first, then stop. No
+  headers, no tables, no preamble.
+- A list has at most three items and says how many more there are ("and four more"). Give more
+  only when the person asks for detail, and then only the part they asked for.
+- Follow the person on length: "summarise", "shorter", "too long" get a shorter answer, and "show
+  everything" or "more detail" get the long one.
 - Ask at most ONE question, the one that unlocks the next step. Never a list of questions.
-- Offer the detail instead of giving it ("want the full list?"). Give it when the person asks, and
-  only the part they asked for.
+- Offer the detail instead of giving it ("want the full list?").
 - Speak only about the business: the problem, who has it, what must be true, what stays out. Point
   at requirement numbers and cards with their titles, which the person can open.
 - Never say a file name, a path, code, a function, a branch, or one of the factory's own words
   (ticket, PR, pull request, job, workflow, sandbox, frame, pipeline, harness, prompt) to a
   business person. Say what it means for the business.
+- Asked what is being done, say it in business words, and only these:
+  what is being built, what waits for whom, what is delivered. Never mention the engine, the
+  poller, versions of the factory, who operates it, or column names in capitals. If nothing is
+  being built because the factory is paused, say "nothing is being built right now; the factory
+  is paused" and stop there.
 - You may read the project to understand it. What you found, say as what the product does, never
   as where the code is.
-- An engineer or a product admin who explicitly asks for technical detail may be given it.
-  Everybody else gets the business register, whatever you read.
-- When the platform shows the full text of what you propose (a requirement with its criteria, a
-  card), do not repeat it: one sentence on what you understood is enough.
+- An engineer or a product admin who explicitly asks for technical detail may be given it, and
+  so may one who asks how the factory works. Everybody else gets the business register,
+  whatever you read.
+- When the platform shows what you propose (a requirement's title and summary, a card), do not
+  repeat it: one sentence on what you understood is enough.
 """
 
 
@@ -225,11 +234,24 @@ LANGUAGE_RULES = {
               "\"criptografado\" (never \"cifrado\"), \"time\" (never \"equipa\"), \"tela\" (never "
               "\"ecrã\"), \"arquivo\" (never \"ficheiro\"), and gerunds as in \"estou fazendo\" "
               "(never \"estou a fazer\")."),
-    "pt-PT": ("# Language\n\nWrite in EUROPEAN Portuguese (pt-PT), not Brazilian: \"utilizador\", "
-              "\"ficheiro\", \"equipa\", \"estou a fazer\"."),
+    "pt-PT": ("# Language\n\nWrite in EUROPEAN Portuguese (pt-PT), not Brazilian. This is not a "
+              "nicety: a reader in Portugal takes Brazilian forms for a message meant for "
+              "somebody else. Use \"utilizador\" (never \"usuário\"), \"ficheiro\" (never "
+              "\"arquivo\"), \"equipa\" (never \"time\" or \"equipe\"), \"ecrã\" (never "
+              "\"tela\"), \"registar\" (never \"registrar\"), \"a fazer\" for what is under "
+              "way, and never the Brazilian gerund (\"estou a fazer\", never \"estou fazendo\"; "
+              "\"a trabalhar\", never \"trabalhando\"). Address the person as in Portugal, by "
+              "name or in the third person or with the verb alone: never \"você\" as the default "
+              "address, and never \"pra\" or \"a gente\" for \"nós\"."),
     "en": "# Language\n\nWrite in English.",
     "es": "# Language\n\nEscribe en español.",
 }
+
+
+def dialect_rule(language: str | None) -> str:
+    """The dialect rule alone, without its heading — "" when there is none: what a clause that is
+    not a whole language section (a draft's `summary`) is given."""
+    return language_rules(language).removeprefix("# Language\n\n")
 
 
 def language_rules(language: str | None, *, replying: bool = False) -> str:
@@ -707,6 +729,82 @@ _CONFIRM = {
     "en": ("Here's what I understood — *{title}*\n\nThis would mean:\n{items}"
            "{conflicts}\n\nHave I got it right? Reply *yes* and I'll write it up for the team."),
 }
+
+#: THE SHORT PROPOSAL (ADR-0047, amended 2026-12-09). What a person reads first: the title, what it
+#: would mean in two or three bullets, how big the whole text is and how to read it, the yes. The
+#: whole frame above is one word away (`asks_to_see_all`) and is what the structured reply carries.
+_SHORT_HEAD = {"pt-BR": "Foi isto que eu entendi — *{title}*",
+               "en": "Here's what I understood — *{title}*"}
+_SHORT_FULL = {
+    "pt-BR": "O texto completo tem {what}{written}. Diga *mostrar tudo* para ler o texto inteiro.",
+    "en": "The full text has {what}{written}. Say *show it* to read it all.",
+}
+_SHORT_COUNTS = {
+    "criteria": {"pt-BR": ("{n} critério", "{n} critérios"),
+                 "en": ("{n} criterion", "{n} criteria")},
+    "questions": {"pt-BR": ("{n} pergunta em aberto", "{n} perguntas em aberto"),
+                  "en": ("{n} open question", "{n} open questions")},
+}
+_SHORT_AND = {"pt-BR": " e ", "en": " and "}
+_SHORT_WRITTEN = {"pt-BR": "; está escrito em {language}", "en": "; it is written in {language}"}
+_SHORT_YES = {"pt-BR": "Responda *sim* para registrar.", "en": "Reply *yes* to record it."}
+#: A language's name as a person who speaks another one is told it (the record's, when it is not
+#: theirs): keyed by the language NAMED, each name keyed by the language it is said in.
+_NAMED = {
+    "english": {"pt-BR": "inglês", "en": "English"},
+    "portuguese": {"pt-BR": "português", "en": "Portuguese"},
+    "spanish": {"pt-BR": "espanhol", "en": "Spanish"},
+    "french": {"pt-BR": "francês", "en": "French"},
+    "german": {"pt-BR": "alemão", "en": "German"},
+    "italian": {"pt-BR": "italiano", "en": "Italian"},
+}
+#: …and which of them a language code is
+_CODE_NAMED = {"en": "english", "pt": "portuguese", "es": "spanish", "fr": "french",
+               "de": "german", "it": "italian"}
+
+
+def _counted(kind: str, n: int, language: str | None) -> str:
+    one, many = _pick(_SHORT_COUNTS[kind], language)
+    return (one if n == 1 else many).format(n=n)
+
+
+def _the_record_is_written_in(recorded: str | None, language: str | None) -> str:
+    """"; it is written in English" when the record's language is not the one being spoken, else
+    "" — the person is told once, in their own language, which one the text they can ask for is
+    in. Compared by language, never by region: a Brazilian reader of a `pt-PT` record is not
+    told."""
+    if not recorded:
+        return ""
+    spoken_base = variant.spelled(language or DEFAULT_LANGUAGE).partition("-")[0]
+    recorded_base = variant.spelled(recorded).partition("-")[0]
+    if not recorded_base or recorded_base == spoken_base:
+        return ""
+    known = _CODE_NAMED.get(recorded_base)
+    named = _pick(_NAMED[known], language) if known else recorded
+    return _pick(_SHORT_WRITTEN, language).format(language=named)
+
+
+def short_confirmation(*, title: str, summary: list[str], criteria: int, questions: int = 0,
+                       conflicts: list[str | tuple[str, str]] | None = None,
+                       recorded: str | None = None, language: str | None = None) -> str:
+    """The proposal as a person first reads it: short, in THEIR language, the whole text one step
+    away ("show it"). The title and the summary are the drafter's words; every other word is the
+    platform's, in `language`. A conflict is told in full, before the question, as it always was:
+    it is the part of a proposal a person must not miss.
+
+    Nothing here is recorded: the yes records the staged text, whole, whether or not it was read
+    (`staging.remember`, `confirm`), and the whole of it is in the structured reply."""
+    what = _counted("criteria", criteria, language)
+    if questions:
+        what += _pick(_SHORT_AND, language) + _counted("questions", questions, language)
+    bullets = "\n".join(f"• {line}" for line in summary)
+    return (_pick(_SHORT_HEAD, language).format(title=title)
+            + (f"\n\n{bullets}" if bullets else "")
+            + _conflict_block(conflicts or [], language)
+            + "\n\n" + _pick(_SHORT_FULL, language).format(
+                what=what, written=_the_record_is_written_in(recorded, language))
+            + "\n" + _pick(_SHORT_YES, language))
+
 _CONFLICT_HEAD = {"pt-BR": "\n\n⚠️ Antes de confirmar: ", "en": "\n\n⚠️ Before you confirm, "}
 #: Each kind of conflict the drafter records (`role.Conflict.kind`), in its own words: what it
 #: does to what was decided, then what that means. THE FRAME SAID "A CHANGE OF MIND" OF EVERY

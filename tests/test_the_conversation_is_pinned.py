@@ -485,9 +485,11 @@ def _asking(project, **kw) -> _Module:
 
 
 def _confirmation() -> str:
-    return voice.confirmation_request(title=DRAFTED.draft.title,
-                                      must_be_true=DRAFTED.draft.must_be_true, conflicts=[],
-                                      language=LANG)
+    # THE SHORT PROPOSAL (ADR-0047, amended 2026-12-09): the whole text is one word away
+    return voice.short_confirmation(title=DRAFTED.draft.title,
+                                    summary=DRAFTED.draft.told_briefly(),
+                                    criteria=len(DRAFTED.draft.must_be_true), conflicts=[],
+                                    recorded=LANG, language=LANG)
 
 
 def _offered_draft() -> str:

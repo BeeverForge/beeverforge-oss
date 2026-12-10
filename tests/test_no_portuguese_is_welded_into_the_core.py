@@ -101,6 +101,8 @@ RECOGNISERS = {
     ("beeverforge/language/assent.py", "CORE"): "yes",
     ("beeverforge/language/assent.py", "CORE_PHRASES"): "go ahead",
     ("beeverforge/language/assent.py", "FILLER"): "please",
+    ("beeverforge/language/assent.py", "SHOW_IT"): "show it",
+    ("beeverforge/language/assent.py", "_SHOW_IT_POLITE"): "please",
     # DECLARED 2026-10-11 (#535): what reads a person's answer to "did it work?" — denials, the
     # words that assert it works, the tokens that cannot decide, and the letters a word is made of
     ("beeverforge/product/followup.py", "_DID_NOT_WORK"): "still",
