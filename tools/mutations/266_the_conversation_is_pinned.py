@@ -842,8 +842,8 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the model is not told what is still pending", ENGINE,
-     '                           pending=_proposal_summary(waiting) if waiting else "",',
-     '                           pending="",'),
+     '            pending=_proposal_summary(waiting) if waiting else "",',
+     '            pending="",'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     # RE-PINNED 2026-09-24 (#273): the refusal carries a comment now, so the anchor is the gate
@@ -1060,9 +1060,9 @@ MUTATIONS = [
     # ── the intake ───────────────────────────────────────────────────────────────────────────────
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the model is never handed the intake", ENGINE,
-     '                           **({"intake": intake} if intake and _accepts_intake(module) '
+     '            **({"intake": intake} if intake and _accepts_intake(module) '
      "else {}))",
-     "                           **{})"),
+     "            **{})"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a turn never joins the intake case", ENGINE,

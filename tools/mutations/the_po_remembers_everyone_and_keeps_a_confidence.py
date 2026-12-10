@@ -5,21 +5,24 @@ Run:  .venv/bin/python tools/mutate.py tools/mutations/the_po_remembers_everyone
 THE LOG: a memory row expires, a withdrawn entry or a text that was taken out is learned again, a
 correction leaves the old words in the log or loses the entry it only respelled or says ok for a
 row the store did not take or half-applies when its tombstone is lost, another person's entry can
-be corrected, the span a distiller read is not remembered, one digest per session.
+be corrected, a forget does not remove, the span a distiller read is not remembered, one digest per
+session.
 THE INDEX: the schema bump is not the migration, the migration derives no origin or leaves the
-conversation lines unread, an item is written with no person or with the wrong origin, a private
-memory is not private.
-WHO FINDS WHAT: another person's private memory is found as the asker's own.
-THE CHECK: a copied run is not caught or the shared exemption is gone, a name is not caught (with
-or without its accents, or the one the registry gives it) or the asker's own is, a name is a part of
-a word, the phrases are not read or are read in one language.
-THE ERASURE: a deleted conversation leaves its memory rows or stops the other erasures, a project
-forgotten leaves them or its summaries, the recall label says a private conversation exists.
+conversation lines unread, an item is written with no person or with the wrong origin, a gone entry
+stays, a private memory is not private.
+WHO FINDS WHAT: another person's private memory is found as the asker's own, the confidence read
+shows the asker their own or a card, the memory is read before the index has it.
+THE CHECK: a copied run is not caught or the shared exemption is gone, a name is not caught or the
+asker's own is, a name is a part of a word, the phrases are not read or are read in one language,
+the check reads nothing when it should.
+THE TURN: the block is not fed, a card is given in a room or a private view as the product's memory,
+the guard is off, the re-ask names no rule, the last run keeps the block, the fallback sends the
+failing text.
+THE ERASURE: a deleted conversation leaves its memory rows, a project forgotten leaves them, the
+recall label says a private conversation exists.
 THE DISTILLER: quiet is not half an hour, a name is not scrubbed, a private view is written as the
 room's, a reading that failed is marked read, the tick does not read for memory.
-
-Steps 23 on add the rows of the turn (the block fed, the guard before the reply) and of the
-catalogue's memory rows to this plan.
+THE ROWS: a card is read as everybody's or forgotten as nobody's.
 """
 
 TEST = "tests/test_the_po_remembers_everyone_and_keeps_a_confidence.py"
@@ -52,6 +55,10 @@ MUTATIONS = [
      "    if tomb_hash(person, said) in current.tombstones or ident in current.entries:",
      "    if tomb_hash(person, said) in current.tombstones:"),
 
+    ("a forget does not remove the entry", PEOPLE,
+     "        elif op == FORGET:\n            done.entries.pop(ident, None)",
+     "        elif op == FORGET:\n            pass"),
+
     ("another person's entry can be corrected", PEOPLE,
      "    if old is None or not person or old.person != person:",
      "    if old is None:"),
@@ -63,6 +70,10 @@ MUTATIONS = [
     ("deleting a conversation forgets every conversation's entries", PEOPLE,
      "    gone = [e for e in state(project).entries.values() if e.conversation == digest]",
      "    gone = [e for e in state(project).entries.values() if e.conversation]"),
+
+    ("forget me forgets everybody", PEOPLE,
+     "    gone = [e for e in state(project).entries.values() if e.person == person]",
+     "    gone = [e for e in state(project).entries.values() if e.person or True]"),
 
     ("what a distiller read is not remembered", PEOPLE,
      "            done.spans[conversation] = max(done.spans.get(conversation, \"\"),\n"
@@ -95,6 +106,10 @@ MUTATIONS = [
     ("a private memory is not private", ITEMS,
      '    private = entry.origin_kind == "private"', "    private = False"),
 
+    ("an entry that is gone stays in the index", SYNC,
+     '    known = Index.groups(con, "mem:")\n    with con:\n        gone = [grp for grp in known if grp not in wanted]\n        Index.drop_groups(con, gone)',
+     '    known = Index.groups(con, "mem:")\n    with con:\n        gone = []\n        Index.drop_groups(con, gone)'),
+
     # ── who finds what ─────────────────────────────────────────────────────────────────────────
     ("another person's private memory is found as the asker's own", SEARCH,
      '"OR items.person = ?)")', '"OR items.person != ?)")'),
@@ -105,6 +120,9 @@ MUTATIONS = [
     ("the confidence read carries a card", SEARCH,
      "\"AND json_extract(items.extra, '$.scope') = 'product')\")",
      "\"AND json_extract(items.extra, '$.scope') != 'zzz')\")"),
+
+    ("the confidence read does not bring the memory into the index first", CONFIDENCE,
+     "    retrieval.refresh_memory(project)\n    row, why", "    row, why"),
 
     # ── the check ──────────────────────────────────────────────────────────────────────────────
     ("a run of eight words is what makes a reproduction", CONFIDENCE,
@@ -136,6 +154,33 @@ MUTATIONS = [
     ("the confidence block holds fifty lines", CONFIDENCE,
      "MAX_LINES = 5", "MAX_LINES = 50"),
 
+    # ── the turn ───────────────────────────────────────────────────────────────────────────────
+    ("a card is given in a room", CONFIDENCE,
+     "            person_block=person_block(card) if is_private(thread) else \"\",",
+     "            person_block=person_block(card),"),
+
+    ("a private view is given as the product's memory", CONFIDENCE,
+     "                         if e.scope == people.PRODUCT_SCOPE and e.origin_kind != people.PRIVATE),",
+     "                         if e.scope == people.PRODUCT_SCOPE),"),
+
+    ("the turn is not handed the memory", ENGINE,
+     "    answer = ask(_with_memory(elsewhere, memory))", "    answer = ask(elsewhere)"),
+
+    ("no reply is checked", ENGINE,
+     '    if not getattr(answer, "ok", False) or not memory.guarded:',
+     "    if True:"),
+
+    ("the re-ask names no rule", ENGINE,
+     '    noted = _with_memory(elsewhere, memory) + "\\n\\n" + confidence.reask_note(verdict.rule)',
+     "    noted = _with_memory(elsewhere, memory)"),
+
+    ("the last run keeps the confidence block", ENGINE,
+     "    bare = memory.without_confidence()", "    bare = memory"),
+
+    ("the fallback sends the failing text", ENGINE,
+     "    return ProductAnswer(ok=True, text=confidence.held_back(ex.lang))",
+     "    return last"),
+
     # ── the erasure ────────────────────────────────────────────────────────────────────────────
     ("deleting a conversation leaves what the role remembered of it", SESSIONS,
      "    memories = people.forget_conversation(project, conversation)", "    memories = 0"),
@@ -165,6 +210,15 @@ MUTATIONS = [
     ("the scheduled tick does not read for memory", ACTIVITIES,
      '    return f"{report.sentence()}; {_remember_conversations(project)}"',
      '    return report.sentence()'),
+
+    # ── the rows ───────────────────────────────────────────────────────────────────────────────
+    ("a person reads everybody's memory as their card", CATALOG,
+     "        card = await asyncio.to_thread(people.card_of, proj, me)",
+     "        card = await asyncio.to_thread(people.live, proj)"),
+
+    ("forget me forgets nobody", CATALOG,
+     "            gone = await asyncio.to_thread(people.forget_person, proj, me)",
+     "            gone = await asyncio.to_thread(people.forget_person, proj, \"\")"),
 
     # ── the log: a correction (step 22 fixes) ──────────────────────────────────────────────────
     ("a correction leaves the old words in the log", PEOPLE,
@@ -227,4 +281,36 @@ MUTATIONS = [
 
     ("a memory erasure that fails is not raised at the end", SESSIONS,
      "    if memory_failed is not None:\n        raise memory_failed\n", ""),
+
+    # ── step 23 fixes: false positives, a lost forget row, the elsewhere path, the instruction ──
+    ("an ordinary 'em particular' is read as a private conversation", CONFIDENCE,
+     "    \"pt-BR\": (r\"\\b(?:dit[oa]s?|",
+     "    \"pt-BR\": (r\"\\bem particular\\b|\\b(?:dit[oa]s?|"),
+
+    ("an 'em particular' a comma away from a verb of saying is read as a private conversation",
+     CONFIDENCE,
+     '              r"\\s+em particular\\b",',
+     '              r"[^.!?\\n]{0,24}\\bem particular\\b",'),
+
+    ("an edit longer than an entry keeps is cut and said kept as written", CATALOG,
+     "    if not forget_all and len(\" \".join(str(text or \"\").split())) > people.TEXT_CHARS:\n",
+     "    if False:\n"),
+
+    ("a private message is read as a private conversation", CONFIDENCE,
+     "r\"\\bprivate (?:conversation|chat|talk)s?\\b\"", "r\"\\bprivate (?:conversation|chat|talk|message)s?\\b\""),
+
+    ("forget me that lost a row says done", PEOPLE,
+     "    if lost:\n", "    if False:\n"),
+
+    ("a correction the store did not take is reported as a missing entry", CATALOG,
+     "            if not corrected.ok and corrected.reason == people.NOT_WRITTEN:\n",
+     "            if False:\n"),
+
+    ("the memory block is not carried in `elsewhere` to a module that takes it", ENGINE,
+     "            **({\"elsewhere\": carried} if apart and carried else {}),",
+     "            **({}),"),
+
+    ("the held block does not ask the role to raise a conflict", CONFIDENCE,
+     "view on this and offer to bring the people together - without a name, a date or a place.\")",
+     "view on this.\")"),
 ]
