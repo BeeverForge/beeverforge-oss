@@ -731,10 +731,10 @@ MUTATIONS = [
      "they must read it.\n        body = replaced + (",
      "they must read it.\n        body = ("),
 
-    # RE-PINNED 2026-09-24: moved to engine.py
+    # RE-PINNED 2026-09-24: moved to engine.py; 2026-12-09: the proposal is the short one
     ("a draft displaces a waiting proposal in silence", ENGINE,
-     "    return offer(project, thread, preamble + replaced + confirmation_request(",
-     "    return offer(project, thread, preamble + confirmation_request("),
+     "    return offer(project, thread, preamble + replaced + _the_short_proposal(project, draft))",
+     "    return offer(project, thread, preamble + _the_short_proposal(project, draft))"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a ticket outranks a defect in the one slot the stage has", ENGINE,

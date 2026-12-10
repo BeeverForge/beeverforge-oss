@@ -484,6 +484,28 @@ class RequirementDraft(BaseModel):
     #: when the product has a template; a name it does not declare is ignored.
     fields: dict[str, str] = Field(default_factory=dict)
     sections: dict[str, str] = Field(default_factory=dict)
+    #: WHAT THIS WOULD MEAN, in two to four short bullets in the language the PERSON speaks (not
+    #: the record's), at most about 45 words in all. It is what the proposal tells a person before
+    #: they ask for the whole text (`voice.short_confirmation`). Never recorded: the requirement is
+    #: its criteria. A draft written before it existed has none, and `told_briefly` falls back to
+    #: its first two criteria.
+    summary: list[str] = Field(default_factory=list)
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def _bullets(cls, v):
+        """A list of bullets: a model answers one string as often as a list, and `null` for none."""
+        if isinstance(v, str):
+            v = [line.strip(" \t-•*") for line in v.splitlines()]
+        if not isinstance(v, list):
+            return []
+        return [str(item).strip() for item in v if item is not None and str(item).strip()]
+
+    def told_briefly(self) -> list[str]:
+        """The bullets a person is shown: the summary the drafter wrote, else the first two
+        criteria — what the requirement says first, never nothing."""
+        first = [str(c).strip() for c in self.must_be_true[:2] if str(c).strip()]
+        return list(self.summary) or first
 
 
 class IssueDraft(BaseModel):
@@ -727,6 +749,7 @@ Return ONLY a JSON object (no prose, no code fences):
   "affects": [str],
   "questions": [str],
   "ask_first": [str],
+  "summary": [str],
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
                  "kind": "contradicts"|"duplicates"|"narrows"|"depends_on",
@@ -752,7 +775,12 @@ change what `must_be_true` says — a choice between two readings the conversati
 person is NOT shown a proposal: they are asked, and you write the draft again from their answer. So
 never answer such a question yourself in `must_be_true` and also list it — that is the proposal
 that chose for the person while saying it needed them. Everything else you would like to know goes
-in `questions`, which stays in the requirement as an open question."""
+in `questions`, which stays in the requirement as an open question.
+
+`summary` IS WHAT THE PERSON READS BEFORE THE FULL TEXT: two to four short bullets, at most about
+45 words in all, saying what this requirement would mean for them — what they would get, not how
+the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
+language of the rest; it is never recorded."""
 
 _ISSUES_SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences):
@@ -1710,7 +1738,7 @@ class ProductRole:
                if replacing.strip() else "")
             + (f"\n\n## Asked by\n{asked_by}" if asked_by else "")
             + (f"\n\n{asked}" if asked else ""),
-            _DRAFT_SCHEMA,
+            _DRAFT_SCHEMA + self._summary_is_spoken(),
             audience="client",
         )
         res = self._ask(sandbox, workspace, prompt, "product_draft")
@@ -1732,6 +1760,20 @@ class ProductRole:
                 error="the draft has no title or nothing that must be true, so it states no "
                       "testable outcome. Refusing it here beats a job parking on it later.")
         return ProductAnswer(ok=True, draft=draft, raw=raw)
+
+    def _summary_is_spoken(self) -> str:
+        """The language of the draft's `summary`: the person's (`spoken`), told by name and with
+        its dialect rule, because the rest of the draft is written in the record's. "" when the
+        role was told neither."""
+        from beeverforge.language import variant
+        from beeverforge.product.voice import dialect_rule
+
+        spoken = self.spoken or self.language
+        if not spoken:
+            return ""
+        rule = dialect_rule(spoken)
+        return (f"\n\nWrite `summary` in the language this person is speaking "
+                f"({variant.named(spoken)})" + (f". Its dialect rule: {rule}" if rule else "."))
 
     def issues_for(self, *, sandbox, workspace, requirement: Requirement,
                    sources: list[str], carrying=None, rules=None,
@@ -2298,6 +2340,11 @@ class ProductRole:
                  "present you did not see. "
                  "A line saying something could not be read is not an absence — say the platform "
                  "could not look.", "",
+                 "Say the situation in business words: what is being built, what waits for whom, "
+                 "what is delivered — never the engine, the poller, a version of the factory, who "
+                 "operates it, or a column's name in capitals. If nothing is being built because "
+                 "the factory is paused, say \"nothing is being built right now; the factory is "
+                 "paused\" and stop there.", "",
                  *(f"- {line}" for line in self.briefing.lines), ""]
         if where:
             lines.append(f"The detail behind any line is in the files: `{where}/now.md` (what is "

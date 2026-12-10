@@ -30,9 +30,14 @@ def answer(tmp_path_factory) -> str:
 
 def test_the_answer_prompt_carries_the_rule_for_a_chat_answer(answer):
     assert "# How you talk" in answer
-    assert "three to five sentences" in answer and "about eighty words" in answer
-    assert "at most ONE question" in answer
-    assert "Offer the detail instead of giving it" in answer
+    rule = answer.split("# How you talk", 1)[1].split("\n# ", 1)[0]
+    assert "at most three sentences" in rule and "about sixty words" in rule
+    assert "at most ONE question" in rule
+    assert "Offer the detail instead of giving it" in rule
+    # a list is short, and says how much is left out (the status answer listed many cards)
+    assert "at most three items" in rule and "how many more there are" in rule
+    assert "only when the person asks for detail" in rule
+    assert "Follow the person on length" in rule and "too long" in rule and "more detail" in rule
 
 
 def test_the_instruction_of_the_answer_points_at_the_rule(answer):
@@ -72,3 +77,44 @@ def test_the_old_length_rule_is_gone():
     source = (ROOT / "beeverforge" / "product" / "role.py").read_text()
     assert "Be concise and concrete; no preamble" not in source
     assert "Length is not a problem" not in source
+
+
+# ═══ no factory internals in an answer about what is being done (2026-12-09) ════════════════════
+#
+# Asked "what is being done right now?", the PO said the engine that fetches work from the TO-DO
+# column was paused and that whoever operates it must update it to a version of the factory, and it
+# wrote column names in capitals. A business person owns none of that.
+
+def _register(answer: str) -> str:
+    """The rule as one run of words: where a line breaks is not what the rule says."""
+    return " ".join(answer.split("# How you talk", 1)[1].split("\n# ", 1)[0].split())
+
+
+def test_the_register_keeps_the_factory_s_insides_from_a_business_person(answer):
+    rule = _register(answer)
+
+    assert "what is being built, what waits for whom, what is delivered" in rule
+    for inside in ("the engine", "the poller", "versions of the factory", "who operates it",
+                   "column names in capitals"):
+        assert inside in rule, f"the rule does not name {inside!r}"
+    assert "nothing is being built right now; the factory is paused" in rule
+    assert "how the factory works" in rule, "an engineer or admin who asks HOW may get more"
+
+
+def test_the_briefing_tells_the_role_to_say_the_situation_in_business_words():
+    from types import SimpleNamespace
+
+    from beeverforge.product.role import ProductRole
+
+    class _Harness:
+        name = "recording"
+
+    role = ProductRole(_Harness(), briefing=SimpleNamespace(lines=["moving: 2 cards"], raw=False),
+                       mounted={"docs": "docs", "code": "code", "facts": ".facts-ab12"})
+    prompt = role._prompt("say what is being done", "## Question\nwhat is being done?",
+                          audience="client", briefed=True)
+    situation = prompt.split("# The situation now", 1)[1].split("\n# ", 1)[0]
+
+    assert "business words" in situation
+    assert "never the engine, the poller, a version of the factory, who operates it" in situation
+    assert "nothing is being built right now; the factory is paused" in situation
