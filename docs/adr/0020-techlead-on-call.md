@@ -161,3 +161,6 @@ arrive are worth reading, because they are the ones nothing automatic could fix.
 - Every request and its answer is kept in the ledger (`TL_REQUEST`, bounded, closed in the breath it
   is answered) and listed newest first (`product_requests`). An ask counts as in flight only while
   it is recent.
+- The `will-stop` finding is also a conversation: a queued card failing the start check on
+  something only a person can settle opens a `soon` needs-action session (ADR-0048), once per card
+  and situation, and the session is settled when the card starts or the block clears.

@@ -34,10 +34,11 @@ MUTATIONS = [
      "    if requirement and not card:\n",
      "    if False:\n"),
 
-    # RETIRED (review of #1060): "a conversation that exists is not reused: its key is minted from
-    # the card each time" cut the key `find` returned through the requirement. A card now finds only
-    # its own conversation, whose key IS `action_key(card)`, so the cut changes nothing here; it
-    # is proven again where a conversation with no card exists (a requirement's, in a later step).
+    # RETIRED (review of #1060, checked again with the requirement's conversation): "a conversation
+    # that exists is not reused: its key is minted from the card each time" cuts `existing.key` for
+    # `shared.action_key(product, seed)`. `find` returns a card's own conversation for a card and a
+    # conversation about no card for a requirement, and each was opened under the key of that same
+    # seed, so the cut mints the key it would have reused: an equivalent mutant, not a guard.
 
     ("a reopened conversation keeps its settled mark", SHARED,
      "        merged = {**_about(about)}\n",
@@ -76,7 +77,7 @@ MUTATIONS = [
      "    pass\n"),
 
     ("a gate question's answer goes through the sweep's requeue", SESSIONS,
-     "    gate = item.about.get(\"group\") == GATE\n",
+     "    gate = item.about.get(\"group\") == GATE or not card\n",
      "    gate = False\n"),
 
     ("an answer on the card settles the conversation again and again", SESSIONS,

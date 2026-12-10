@@ -225,3 +225,15 @@ and the card returns to TO-DO without anybody being asked.
   needs a person) is a `gate` question: it is asked in the conversation and on the card, and nothing
   parks the card, because it is not in the factory's hands. Its answer is recorded and written on
   the card and moves nothing: only the Tech Lead's own check queues a card, and it is asked again.
+- THE ANSWER IS COMPOSED BY THE PO FROM THE WHOLE DIALOGUE. A needs-action conversation is a
+  dialogue: the person talks it through with the PO, and when the PO judges the point settled (one
+  model call over the question, the dialogue so far and the latest message) it stages `tl_answer`
+  with the text it will pass on, written in the record's language, and the same text in the
+  person's language for the confirmation ("This is what I will pass to the Tech Lead: ... Shall I
+  send it?"). A correction composes it again; a message ending in "?" stays a question; a model that
+  cannot be asked offers the person's own words.
+- EVERY KIND OF BLOCK HAS ITS SESSION. The Tech Lead's `will-stop` finding opens a `soon` session —
+  without parking the card — when the block is one only a person can settle (the queue ask's own
+  test), once per card and situation, and settles it when the card starts or the block clears. A
+  requirement proposed with open questions opens a `gate` session about the requirement (no card),
+  seeded with the questions; its answer is recorded as a decision on the requirement.

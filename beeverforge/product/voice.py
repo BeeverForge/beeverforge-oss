@@ -1324,12 +1324,10 @@ def manual_verify_accepted(*, ref: str, language: str | None = None) -> str:
 #: YOUR ANSWER FOR THE TECH LEAD (#1033): the one confirmation the role stages in
 #: a needs-action conversation when it holds the person's answer — and what is said when given.
 _TL_ANSWER_ASK = {
-    "pt-BR": "Vou entregar ao Tech Lead, como a sua resposta sobre {ref}:\n\n> {text}{files}\n\n"
-             "Ele grava no cartão e no registro do produto, e o cartão segue. Está certo? Diga sim "
-             "para enviar, ou continue a conversa para mudar.",
-    "en": "I will give the Tech Lead this as your answer about {ref}:\n\n> {text}{files}\n\n"
-          "It goes on the card and into the product's record, and the card goes on. Is that right? "
-          "Say yes to send it, or go on talking to change it.",
+    "pt-BR": "Isto é o que vou passar ao Tech Lead sobre {ref}:\n\n> {text}{files}\n\n"
+             "Posso enviar? Diga sim para enviar, ou me corrija e eu reescrevo.",
+    "en": "This is what I will pass to the Tech Lead about {ref}:\n\n> {text}{files}\n\n"
+          "Shall I send it? Say yes to send it, or correct me and I will write it again.",
 }
 _TL_ANSWER_FILES = {"pt-BR": "\n\nDocumentos: {files}", "en": "\n\nDocuments: {files}"}
 _TL_ANSWER_SAID = {

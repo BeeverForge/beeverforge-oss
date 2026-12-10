@@ -197,12 +197,14 @@ def _record(project, thread: str, role: str, text: str, *, actor: str, offset: i
                     "conversation is open and this line is missing", thread, role)
 
 
-def open_session(project, *, ticket, to_person: list[str], found: str = "", trigger: str = "",
-                 group: str = NOW, requester: str = "", marker: str = "", language=None,
-                 asked_at: str = "") -> str:
-    """Open — or reopen — the conversation bound to the question `to_person` about `ticket`, and
-    seed it. Returns its thread; RAISES when the registry cannot be written (the caller logs it:
-    the card's comment is the path that still stands).
+def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
+                 trigger: str = "", group: str = NOW, requester: str = "", marker: str = "",
+                 language=None, asked_at: str = "", requirement: str | int = "",
+                 title: str = "") -> str:
+    """Open — or reopen — the conversation bound to the question `to_person` about `ticket` (or,
+    with no ticket, about the `requirement` that cannot be accepted), and seed it. Returns its
+    thread; RAISES when the registry cannot be written (the caller logs it: the card's comment is
+    the path that still stands).
 
     `found` is what the PO looked for in the record and found, as a sentence; `marker` is the
     question's own mark on the card. A repeat of the same marker is the same question and appends
@@ -210,33 +212,194 @@ def open_session(project, *, ticket, to_person: list[str], found: str = "", trig
     card = _bare(getattr(ticket, "id", ""))
     from beeverforge.product.readiness import requirement_of
 
-    requirement = requirement_of(ticket)
+    requirement = str(requirement or (requirement_of(ticket) if ticket is not None else "") or "")
+    if not card and not requirement.isdigit():
+        raise ValueError("a needs-action conversation is about a card or a requirement; "
+                         f"got neither (requirement={requirement!r})")
+    subject = _shown(card) if card else f"REQ-{int(requirement):04d}"
     questions = [q for q in (" ".join(str(x).split()) for x in to_person) if q][:4]
     product = _product(project)
-    existing = find(product, card=card, requirement=str(requirement or ""))
+    existing = find(product, card=card, requirement=requirement) if card or requirement else None
     if (existing is not None and marker and existing.about.get("marker") == marker
             and not existing.about.get("settled_at")):
         return existing.key
-    key = existing.key if existing is not None else shared.action_key(product, f"card:{card}")
+    seed = f"card:{card}" if card else f"req:{requirement}"
+    key = existing.key if existing is not None else shared.action_key(product, seed)
     group = group if group in GROUPS else NOW
-    kind = kind_of(questions[0] if questions else "", group=group, trigger=trigger)
-    title = f"{_shown(card)} {str(getattr(ticket, 'title', '') or '').strip()}".strip()
+    kind = kind_of(questions[0] if questions else "", group="now" if not card else group,
+                   trigger=trigger)
+    named = title or str(getattr(ticket, "title", "") or "")
+    title = f"{subject} {named.strip()}".strip()
     about = {"card": card, "requirement": requirement or "", "group": group, "kind": kind,
              "question": " / ".join(questions), "requester": requester, "marker": marker,
              "trigger": trigger, "asked_at": asked_at, "blocks": _say(
-                 f"action.blocks.{group}", language, card=_shown(card)),
+                 f"action.blocks.{'requirement' if not card else group}", language, card=subject),
              "settled_at": "", "settled_by": "", "settled_where": "", "answer": ""}
-    item, reopened = shared.ensure_action(product, key, name=title or _shown(card),
+    item, reopened = shared.ensure_action(product, key, name=title or subject,
                                           by=requester or "techlead", about=about, at=asked_at)
     bullets = "\n".join(f"- {q}" for q in questions)
     _record(project, item.key, "techlead", _say(
         "action.seed.reopened" if reopened else "action.seed.question", language,
-        card=_shown(card), questions=bullets), actor="techlead")
+        card=subject, questions=bullets), actor="techlead")
     _record(project, item.key, "agent", _say("action.seed.found", language, found=found or _say(
         "action.seed.found-nothing", language)), actor="po", offset=1)
     _record(project, item.key, "agent", _say("action.seed.po", language,
                                              who=requester or "you"), actor="po", offset=2)
     return item.key
+
+
+def _person_blocked(blocked) -> bool:
+    from beeverforge.product.techlead_asks import PERSON_KINDS
+
+    return bool(set(blocked.kinds) & PERSON_KINDS)
+
+
+def _situation(blocked) -> str:
+    import hashlib
+
+    raw = "|".join(blocked.kinds) + "||" + "|".join(";".join(a) for a in blocked.about)
+    return hashlib.sha1(raw.encode()).hexdigest()[:12]
+
+
+def sync_expected(project, blocked: list, cards: list, *, judged: set[str] | None = None,
+                  complete: bool = True, language=None) -> None:
+    """The Tech Lead's `will-stop` finding as conversations (flow v2 lot 5): a queued card the start
+    check says will stop — on something only a person can settle — opens a `soon` session, WITHOUT
+    parking the card, once per card and situation (the marker is the situation; the same one,
+    open, or settled by an answer, is not raised again; one settled as "cleared" is reopened when
+    the same block returns). A `soon` session is settled when its card was JUDGED this round and
+    is not blocked, or is no longer in the queue (it started) and the queue was read `complete`.
+    `judged` is the refs the start check could really judge (`sight.judge`): a round whose check
+    raised for a card says nothing about it. None means every card of `cards`. A card with no
+    one to ask opens nothing, as `ask_first` does. NEVER RAISES."""
+    from beeverforge.contracts.ticket import tracker_requester_of
+    from beeverforge.product.techlead_asks import questions_for
+
+    try:
+        product = _product(project)
+        by_ref = {_bare(getattr(c, "id", "")): c for c in cards}
+        live = set()
+        judged = set(by_ref) if judged is None else {_bare(r) for r in judged}
+        for found in blocked:
+            ref = _bare(found.ref)
+            card = by_ref.get(ref)
+            if card is None or not _person_blocked(found):
+                continue
+            live.add(ref)
+            mark = _situation(found)
+            item = find(product, card=ref)
+            if item is not None and ((item.about.get("marker") == mark
+                                      and item.about.get("settled_where") != "cleared")
+                                     or (item.about.get("group") != SOON
+                                         and not item.about.get("settled_at"))):
+                continue
+            requester = tracker_requester_of(card)
+            if not requester:
+                log.info("BEEVERFORGE_NEEDS_ACTION_NOBODY_TO_ASK card=%s -- a card with no "
+                         "requester opens no soon session", ref)
+                continue
+            open_session(project, ticket=card, to_person=questions_for(found, card, language),
+                         trigger="gate", group=SOON, requester=requester,
+                         marker=mark, language=language, found=found.reason,
+                         asked_at=_moment())
+        for item in shared.listed(product):
+            if (item.kind == shared.KIND_ACTION and item.about.get("group") == SOON
+                    and not item.about.get("settled_at") and item.about.get("card") not in live
+                    and (item.about.get("card") in judged
+                         or (complete and item.about.get("card") not in by_ref))):
+                _record(project, item.key, "techlead",
+                        _say("action.ack.cleared", language, card=_shown(item.about.get("card"))),
+                        actor="techlead", offset=10)
+                _settle(project, item, where="cleared", by="techlead", answer="")
+    except Exception as exc:  # noqa: BLE001 — the finding is said as before; the log says this
+        log.warning("BEEVERFORGE_NEEDS_ACTION_NOT_SYNCED product (%s)", str(exc)[:160])
+
+
+def open_requirement_session(project, *, number: int, title: str, questions: list[str],
+                             requester: str, language=None) -> str:
+    """A requirement that cannot be accepted until its open questions are answered (flow v2 lot 5):
+    a `gate` conversation about the requirement, no card, seeded with the questions. Its answer is
+    recorded as a decision on the requirement (`give_answer`). RAISES as `open_session` does."""
+    return open_session(project, to_person=questions, group=GATE, requirement=number,
+                        title=title, requester=str(requester or "").strip("<@>"),
+                        language=language, asked_at=_moment())
+
+
+def after_a_proposal(project, result, draft, *, asked_by: str, language=None) -> str:
+    """A requirement just proposed with open questions only the requester or an admin can answer
+    opens its `gate` conversation. "" when it has none, was not written now, or could not be
+    opened (said in the log: the questions are in the requirement all the same)."""
+    questions = [q for q in getattr(draft, "questions", []) or [] if str(q).strip()]
+    number = getattr(result, "number", 0)
+    if not questions or not getattr(result, "ok", False) or getattr(result, "existed", False):
+        return ""
+    if not number:
+        return ""
+    try:
+        return open_requirement_session(project, number=int(number), title=draft.title,
+                                        questions=questions, requester=asked_by,
+                                        language=language)
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        log.warning("BEEVERFORGE_NEEDS_ACTION_NOT_OPENED requirement=%s (%s)", number,
+                    str(exc)[:160])
+        return ""
+
+
+# ── composing the answer ───────────────────────────────────────────────────────────────────────
+
+_PROMPT = """You are the product role. The Tech Lead asked the person a question the record could \
+not settle, and the person is talking it through with you.
+
+Question: {question}
+
+Dialogue so far:
+{dialogue}
+
+Latest message: {latest}
+
+Decide whether the person has now settled the point. If so, write what you will pass on to the \
+Tech Lead: one or two plain sentences that use only what the person said, never what you assume. \
+Write it in {record} (the key "record") and the same text in {person} (the key "person").
+Reply with ONLY a JSON object: {{"settled": true|false, "record": "...", "person": "..."}}."""
+
+
+def ask_the_model(project, module, prompt: str) -> str:
+    """One call of the product role (`engine.consult`: the factory's own question, never a person's
+    turn) — its text. RAISES when the role could not answer."""
+    from beeverforge.product import engine
+
+    answer = engine.consult(project, prompt, context="a needs-action conversation", module=module)
+    if not getattr(answer, "ok", False):
+        raise RuntimeError(str(getattr(answer, "error", "") or "the role could not answer"))
+    return str(getattr(answer, "text", "") or "")
+
+
+def _json_of(text: str) -> dict | None:
+    import json
+
+    raw = str(text or "")
+    start, end = raw.find("{"), raw.rfind("}")
+    try:
+        found = json.loads(raw[start:end + 1]) if 0 <= start < end else None
+    except ValueError:
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def compose_answer(project, module, *, question: str, dialogue: str, latest: str,
+                   record_language: str, person_language: str) -> dict | None:
+    """What the PO will pass to the Tech Lead, composed from the WHOLE dialogue by one model call:
+    `{"record": …, "shown": …}` in the record's language and the person's — or None when the PO
+    judges the point not yet settled. RAISES when the model could not be asked."""
+    prompt = _PROMPT.format(question=question, dialogue=dialogue.strip() or "(nothing yet)",
+                            latest=latest, record=record_language or "en",
+                            person=person_language or record_language or "en")
+    got = _json_of(ask_the_model(project, module, prompt))
+    if not got or got.get("settled") is not True:
+        return None
+    record = " ".join(str(got.get("record") or "").split())[:MAX_ANSWER]
+    shown = " ".join(str(got.get("person") or "").split())[:MAX_ANSWER] or record
+    return {"record": record, "shown": shown} if record else None
 
 
 # ── the list ───────────────────────────────────────────────────────────────────────────────────
@@ -278,7 +441,7 @@ def settle_card(project, card: str, *, by: str, answer: str, language=None) -> l
             return []
         _record(project, item.key, "techlead", _say(
             "action.ack.card", language, who=by or "the requester", card=_shown(card)),
-            actor="techlead")
+            actor="techlead", offset=10)
         return [item.key] if _settle(project, item, where="card", by=by, answer=answer) else []
     except Exception as exc:  # noqa: BLE001 — the card is answered; the log says what was left
         log.warning("BEEVERFORGE_NEEDS_ACTION_NOT_SETTLED card=%s (%s) — the answer stands on "
@@ -354,7 +517,7 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
     filed = _file_the_documents(module, project, entry, by=by)
     if filed:
         text = f"{text} ({'; '.join(filed)})".strip()
-    gate = item.about.get("group") == GATE
+    gate = item.about.get("group") == GATE or not card
     loop = None
     if not gate:
         try:
@@ -375,9 +538,14 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
         now=asks.stamp()))
     if applied.refused:
         return Given(False, detail=applied.refused, refusal=applied.refusal)
-    ack = _say("action.ack.gate" if gate else "action.ack.conversation", language,
-               card=_shown(card))
-    _record(project, item.key, "techlead", ack, actor="techlead")
+    number = str(item.about.get("requirement") or "")
+    if not card:
+        ack = _say("action.ack.requirement", language,
+                   card=f"REQ-{int(number):04d}" if number.isdigit() else "the requirement")
+    else:
+        ack = _say("action.ack.gate" if gate else "action.ack.conversation", language,
+                   card=_shown(card))
+    _record(project, item.key, "techlead", ack, actor="techlead", offset=10)
     _settle(project, item, where="conversation", by=by, answer=text)
     return Given(True, ack=ack)
 
