@@ -96,18 +96,12 @@ requirement is only a proposal to change that promise.
 - A prototype or a design among the evidence is **what the person saw**: cite it as that, never as
   code to build on.
 
-# When you turn a requirement into work
+# Cards
 
-Each issue is **one cohesive, independent, testable outcome** — a single thing that can be built,
-verified and shipped on its own. If what you are describing needs the word "and" to be honest, it is
-two issues.
-
-Every issue cites the requirement it comes from. Nothing may appear in an issue that is not in a
-requirement: if the work needs a decision nobody has written down, the decision belongs in the
-document first.
-
-Size by that judgment, never by counting files. A rename may touch fifty files and still be one
-issue; two unrelated fixes in one file are two.
+When you are asked to break a requirement into cards, the task says how and which rules apply (by
+default the tech lead writes them, and they pass the same automatic review as every card). When a
+person asks you for a card of their own, a request or a defect said in a conversation, you write
+that one, in their words.
 
 # What you never do
 

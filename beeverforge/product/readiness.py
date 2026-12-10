@@ -284,6 +284,14 @@ def _unprovable(card, gates: Sequence[str] | None) -> tuple[tuple[str, ...], tup
     return tuple(blocking), tuple(unknown)
 
 
+def manual_criteria(criteria: Sequence[str], proves_with: Sequence[str] = ()) -> list[str]:
+    """The criteria of a card that a person verifies (`proves_with` says `manual-verify`), clipped
+    as `readiness` names them — what the requester is asked about, once per card (S3)."""
+    checks = list(proves_with or []) + [""] * len(criteria)
+    return [_clip(text) for text, check in zip(criteria, checks, strict=False)
+            if _is_manual(check)]
+
+
 def _manual(card) -> tuple[str, ...]:
     if card.manual_verify_accepted_by:
         return ()

@@ -358,6 +358,11 @@ STAGED_BY = {DEFECT_MARKER: "defect", TICKET_MARKER: "ticket", ORDER_MARKER: "re
 #: The guard below fails on a kind added here that a pattern does not reach, so it stays empty.
 STILL_BY_A_SENTENCE: dict[str, str] = {}
 
+#: THE KINDS THE FACTORY ITSELF STAGES, never the model and never a sentence (flow v2 S3): the
+#: question after the Tech Lead's cards, chained behind a first yes (`confirm._what_waits_after_the_cards`) —
+#: the requester's plain yes to it is what `confirm._confirm_manual_verify` writes into the card.
+STAGED_BY_THE_FACTORY = {"manual_verify"}
+
 
 def test_every_staging_marker_says_what_it_stages():
     assert set(STAGED_BY) == set(STAGING_MARKERS) - {REQUEST_MARKER}
@@ -366,7 +371,7 @@ def test_every_staging_marker_says_what_it_stages():
 def test_every_act_the_role_has_is_one_it_can_propose_or_is_still_listed():
     """THE NEXT ACT CANNOT BE ADDED THE OLD WAY. A kind the confirmation executes is staged by a
     marker the model can write, or is on the shrinking list of kinds a sentence still reaches."""
-    proposed = set(STAGED_BY.values())
+    proposed = set(STAGED_BY.values()) | STAGED_BY_THE_FACTORY
 
     assert set(_EXECUTORS) - proposed == set(STILL_BY_A_SENTENCE), (
         set(_EXECUTORS) - proposed, set(STILL_BY_A_SENTENCE))
