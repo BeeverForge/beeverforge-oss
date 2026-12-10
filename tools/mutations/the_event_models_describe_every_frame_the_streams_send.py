@@ -232,4 +232,12 @@ MUTATIONS = [
 
     ("`from_frame` leaves an answer's `product` in its `data` as well", EVENTS,
      'product = data.pop("product")', 'product = data.get("product")'),
+
+    ("the audience is spread over the subscribed frame again, and its `kind` wins", CHAT,
+     '"session": session_of(key), "audience": who}))', '"session": session_of(key), **who}))',
+     CHAT_TEST + "test_the_subscribed_frame_keeps_its_own_kind_and_nests_who_reads_the_conversation"),
+
+    ("the audience is spread over the subscribed frame (read from the code)", CHAT,
+     '"session": session_of(key), "audience": who}))', '"session": session_of(key), **who}))',
+     ONE + "test_the_subscribed_frame_nests_its_audience_and_keeps_its_own_kind"),
 ]

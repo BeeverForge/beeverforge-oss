@@ -585,6 +585,36 @@ def erase(project, *, thread: str) -> tuple[int, bool]:
     return erased, not full
 
 
+def move(project, *, source: str, target: str) -> int:
+    """Write every line said in conversation `source` again under `target`, keeping each one's
+    moment, role, speaker, ids, files and marks, and return how many (#1023).
+
+    THE FIRST HALF OF SHARING A PRIVATE CONVERSATION: nothing is erased here. A row is keyed by
+    `<ts>#<ticket>#<role>`, so the copy is a new row and a retried move writes the same rows
+    again. The caller erases `source` (`erase`) once the copy and everything that follows it stand.
+    RAISES what the store raises: a copy that did not finish is never reported as one."""
+    source, target = str(source or "").strip(), str(target or "").strip()
+    if not source or not target or source == target:
+        return 0
+    from beeverforge.observability.metrics import MetricRecord
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    found, _full = rows(project, limit=ERASE_SCAN)
+    sink = deployment_metrics_sink()
+    where = _where(project, members=False)
+    copied = 0
+    for row in found:
+        extra = row.get("extra") or {}
+        if str(row.get("ticket", "")) != source or not str(extra.get("text", "")).strip():
+            continue
+        sink.record(MetricRecord(
+            project=str(row.get("project") or row.get("pk") or where.key), ticket=target,
+            ts=str(row.get("ts", "")), kind=TRANSCRIPT_KIND, role=str(row.get("role", "")),
+            expires_at=row.get("expires_at"), extra=dict(extra)))
+        copied += 1
+    return copied
+
+
 def took_part(project, *, conversation: str) -> bool:
     """Whether the role has SPOKEN in this conversation, as the product's memory holds it — the
     door's evidence, for a reply that nothing else made addressed to the role, that the role takes

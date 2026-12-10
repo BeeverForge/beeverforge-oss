@@ -3971,7 +3971,8 @@ def _attachment_conversation(request: Request, proj) -> tuple[str, str]:
 
     q = request.query_params
     asked = {"room": str(q.get("room", "1")).lower() not in ("0", "false", "no"),
-             "session": str(q.get("session", "") or "")}
+             "session": str(q.get("session", "") or ""),
+             "thread": str(q.get("thread", "") or "")}
     return product_chat.conversation_for(_actor(request), proj, asked)
 
 

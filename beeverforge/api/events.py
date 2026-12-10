@@ -200,13 +200,29 @@ class ConfirmationOptions(Staged):
     typed: str
 
 
+class Audience(EventData):
+    """WHO WILL READ A CONVERSATION, read before a person writes: what
+    `product.shared.audience` says. `audience` is `project`, `owner` or `unknown`; `kind` is
+    `room`, `shared` or `private`; `readers` is one plain sentence for the page's header; the
+    rest only for a shared conversation."""
+
+    audience: str
+    kind: str
+    readers: str
+    name: str | None = None
+    shared_by: str | None = None
+    shared_at: str | None = None
+
+
 class SubscribedData(EventData):
-    """The socket follows a conversation now: the room, or one of the person's own."""
+    """The socket follows a conversation now: the room, or one of the person's own. Its own
+    `kind` is `subscribed`; who reads the conversation is `audience`, nested."""
 
     project: str
     private: bool
     room: bool
     session: str
+    audience: Audience
 
 
 class HistoryData(EventData):

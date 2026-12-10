@@ -50,6 +50,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_file_defect", "product_file_ticket", "product_say", "product_thread",
                 # a person's conversations, the room and their own (#335)
                 "product_sessions", "product_session_rename", "product_session_delete",
+                # shared conversations (#1029) and sharing a private one (#1023)
+                "product_shared_create", "product_session_share", "product_conversation",
                 "product_file_attachment", "product_discard_attachment",
                 "product_cases", "product_recall", "product_pending", "product_triage",
                 "product_announce", "product_needs_action", "product_baseline",
