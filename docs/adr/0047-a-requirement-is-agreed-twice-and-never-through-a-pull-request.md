@@ -151,7 +151,11 @@ exactly the staged text.** What changes is where the whole text is read:
   drafter in the language being spoken, at most about 45 words; the first two criteria when a draft
   has none), one line saying the full text has N criteria and, when it differs from the person's
   language, which language it is written in, how to read it all, and "Reply *yes* to record it".
-  A conflict with what was decided is still told in full, before the question.
+  What the proposal relies on or reverses is told before the question, in the person's language
+  and in ONE line: a sentence of its own under a warning for what it contradicts or repeats (a
+  header per kind, from the drafter's `gist`), one line naming the requirements it builds on or
+  narrows. The record's long explanation of each is in the structured reply and in the whole
+  frame: "show it" tells a conflict in full, as it always was.
 - **The whole text is one step away.** While a requirement draft is staged, "show it", "show me",
   "mostra", "mostrar tudo", "ver tudo" or "full text" (`language/assent.py::SHOW_IT`, a word list
   like the assent words, no model call) answers with the whole frame as it always was: every
