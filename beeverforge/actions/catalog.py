@@ -4980,6 +4980,58 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
                           if answer is not None and answer.proposal else None))
 
 
+async def _product_stop(*, project: str, by: Actor, thread: str = "",
+                        session: str = "") -> Outcome:
+    """END THE ANSWER THE PRODUCT ROLE IS WRITING (#1016) — the turn running in the caller's
+    conversation, or in the one `thread` names.
+
+    The harness is killed, the turn writes nothing it had not yet written — no reply, no draft, no
+    staged proposal, and a request marker the model had already emitted is dropped with the rest —
+    and the conversation says it was stopped (`product/stop.py`, `door.stop`). The person can write
+    again at once, and the message that waited behind the answer starts.
+
+    ONLY THE PERSON WHOSE MESSAGE IS BEING ANSWERED, OR AN ADMIN. Whose a turn is, is the
+    conversation's to say; this row asks it. By the action layer's measure it writes nothing
+    (`needs_admin=False`): stopping one's own turn is the one thing every caller may do, and what
+    somebody else's turn costs them is refused here, in a sentence, where the caller reads it.
+
+    THE CONVERSATION IS RESOLVED AS EVERY PRODUCT ROW RESOLVES IT (`_conversation_key`): the
+    thread the caller named, else a session of their own (`session`), else their own — and never
+    somebody else's private one."""
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    del module
+    named = thread
+    if not named and session:
+        from beeverforge.product.conversation import session_key
+
+        named = session_key(getattr(by, "conversation", "") or "", session) or ""
+        if not named:
+            return refused(INVALID, "that is not a conversation of yours.")
+    key, bad_key = _conversation_key(named, by, proj)
+    if bad_key:
+        return bad_key
+    key = key or proj.name
+    client, bad_engine = await _connected()
+    if bad_engine:
+        return bad_engine
+    from beeverforge.product import door
+
+    # AN ADMIN IS A PRODUCT ADMIN, not `by.admin`: on the panel every credential that got in has
+    # that flag, and the whole point of the refusal is that a colleague's is not the caller's turn
+    admin = _a_product_admin(proj, by)
+    halted = await door.stop(proj, conversation=key, by=by.id, admin=admin, client=client)
+    if halted.ok:
+        return done("stopping the answer in progress", project=proj.name, thread=key,
+                    measured_on=_measured_on(by), stopped=list(halted.turns))
+    if halted.why == door.NOT_YOURS:
+        return refused(DENIED, "the answer in progress is for somebody else — only the person it "
+                               "is for, or an admin, can stop it.", project=proj.name)
+    return refused(NOT_FOUND, "nothing is being answered in this conversation.",
+                   project=proj.name)
+
+
 async def _waiting_on_a_human(project: str) -> list[dict] | None:
     """The project's jobs parked at the merge gate — `[{issue, pr_url}]` — or None for "I could
     not look".
@@ -12239,6 +12291,18 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project",),
             optional=("message", "thread", "context", "message_id", "wait", "mentioned",
                       "attachments"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_stop",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="stop the answer the product role is writing — the running turn of a "
+                    "conversation ends, and nothing it had not recorded is recorded",
+            run=_product_stop,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("thread", "session"),
             needs_admin=False,
         ),
         ActionSpec(

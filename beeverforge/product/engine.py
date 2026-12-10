@@ -395,7 +395,7 @@ class Exchange:
 
 
 def turn(project, message: Message, *, module=None, again: bool = False,
-         progress=None) -> list[Reply]:
+         progress=None, partial=None, halt=None) -> list[Reply]:
     """One message to the product role. Returns every reply it earned, receipts first.
 
     `again` says this message was being answered before, by an attempt that did not finish — the
@@ -418,9 +418,17 @@ def turn(project, message: Message, *, module=None, again: bool = False,
     `progress` is the sink the turn's stages are told to while it works (#395): `(stage, counts)`,
     one of `product.progress.STAGES`. The worker's turn hands its conversation one, so the panel
     can say "lendo o quadro…" in place of minutes of nothing; a caller that hands none (a chat
-    add-on calling directly, a test) gets exactly the turn it always got."""
+    add-on calling directly, a test) gets exactly the turn it always got.
+
+    `partial` is the sink the answer's text is told to WHILE THE MODEL WRITES IT (#1030): the
+    text so far, whole, throttled (`product/streaming.py`). The final reply is what it always was.
+
+    `halt` is the turn's stop (#1016, `product/stop.py`): a person ended it. The harness is
+    killed, the turn's next step raises `TurnStopped` — at the model call, and at the staging door
+    — and this answers with what the person had been shown, marked as stopped, and the platform's
+    line. Nothing the turn had not recorded is recorded: no reply is, no draft, no proposal."""
     from beeverforge.memory import transcript
-    from beeverforge.product import turn_log
+    from beeverforge.product import stop, streaming, turn_log
 
     name = getattr(project, "name", "?")
     if message.project != name:
@@ -429,6 +437,7 @@ def turn(project, message: Message, *, module=None, again: bool = False,
     # WHAT THIS TURN SPENDS is counted from here to its end and said in one line (lot 6)
     spent, spending = turn_log.begin()
     reply: Reply | str | None = None
+    halted: list[Reply] = []
     ex: Exchange | None = None
     # ADR-0024 layer 0, the PERSON's turn: recorded on ARRIVAL, not after the reply. An answer here
     # can take minutes (a model call, a checkout), and a follow-up message that lands meanwhile
@@ -456,8 +465,14 @@ def turn(project, message: Message, *, module=None, again: bool = False,
     try:
         ex = Exchange(project, message, module)
         # THE STAGES ARE TOLD FOR AS LONG AS THE STAGES RUN, and not a moment after (#395)
-        with _progress.reporting(progress):
+        with _progress.reporting(progress), streaming.partials(partial), stop.holding(halt):
             reply = _answer(ex, arrival_ts=arrival_ts)
+    except stop.TurnStopped as ended:
+        # A PERSON ENDED THE TURN: no reply to record, nothing staged — what was shown, and the
+        # platform's line
+        reply = None
+        halted = stopped_replies(project, message, shown=ended.shown, again=again,
+                                 wrote=_wrote_so_far(ex.module if ex is not None else module))
     except Exception:  # noqa: BLE001 — a bad message must never kill the socket
         # SILENCE IS THE WORST ANSWER. Returning None here meant the person wrote to their PO and
         # got nothing — indistinguishable from being ignored, and invisible to us until they
@@ -480,12 +495,61 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         release(ex.module if ex is not None else module)
         turn_log.finish(spent, spending, project=name)
     said = list(ex.replies) if ex is not None else []
+    said.extend(halted)
     if reply:
         said.append(reply if isinstance(reply, Reply) else Reply(text=str(reply)))
     if ex is not None and ex.thread_tail >= thread_memory_headroom():
         _keep_the_thread(project, thread, channel)
     return [r.model_copy(update={"addressed_to": user, "in_reply_to": message.id,
                                  "conversation": thread}) for r in said]
+
+
+def _wrote_so_far(module) -> bool:
+    """Whether this turn's module had written something to the product before it was stopped
+    (`ProductModule._checked_write` counts each write's outcome) - False for a double's module."""
+    outcomes = vars(module).get("_write_outcomes") if hasattr(module, "__dict__") else None
+    return "written" in (outcomes or ())
+
+
+def stopped_replies(project, message: Message, *, shown: str = "", again: bool = False,
+                    arrived: bool = True, wrote: bool = False) -> list[Reply]:
+    """What a stopped turn says and keeps (#1016): the words the person had been shown, recorded
+    as the role's line and marked `stopped`, and the platform's own line in the person's language —
+    the two replies, and the two rows the transcript keeps. `wrote`: something was written before
+    the stop was heard, and the line says it stays instead of saying nothing was recorded.
+
+    THE ONLY THINGS A STOPPED TURN WRITES. `arrived` is False for a turn stopped before the engine
+    began (it waited for a slot), whose arrival line was never written: it is written here, under
+    the moment it was said, as `turn` writes it."""
+    from beeverforge.memory import transcript
+    from beeverforge.product import voice
+
+    if not arrived:
+        project, _ = held_in(project, message, None)    # `turn` has done this for one that began
+    line = voice.stopped(language=getattr(project, "language", None), wrote=wrote)
+    text = str(shown or "").strip()
+    try:
+        if not arrived:
+            transcript.record(project, thread=message.conversation, role="person",
+                              text=message.text, actor=message.speaker, channel=message.room,
+                              message_id=message.id, in_reply_to=message.in_reply_to,
+                              at=message.at, **_files_of(message))
+        if again:
+            transcript.supersede(project, thread=message.conversation, answering=message.id)
+        for said in ([text] if text else []) + [line]:
+            transcript.record(project, thread=message.conversation, role="agent", text=said,
+                              channel=message.room, in_reply_to=message.id, kind=STOPPED)
+    except Exception:  # noqa: BLE001 — the stop is the answer; a record that failed is logged
+        log.warning("[%s] could not record the stopped turn", getattr(project, "name", "?"),
+                    exc_info=True)
+    return [Reply(text=said, addressed_to=message.speaker, in_reply_to=message.id,
+                  conversation=message.conversation)
+            for said in ([text] if text else []) + [line]]
+
+
+#: The kind a stopped turn's lines are recorded as: neither the role's answer nor a platform line a
+#: later turn should read as one it said.
+STOPPED = "stopped"
 
 
 def thread_memory_headroom() -> int:

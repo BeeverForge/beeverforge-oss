@@ -14,12 +14,12 @@ ACT = "beeverforge/runtime/temporal/activities.py"
 MUTATIONS = [
     # ── the fences ──────────────────────────────────────────────────────────────────────────────
     ("the chat inherits the executor's four-hour wall again — outside the activity's budget", CC,
-     '            timeout=_CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT,',
-     "            timeout=_EXECUTE_TIMEOUT,"),
+     '        timeout = _CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT\n',
+     "        timeout = _EXECUTE_TIMEOUT\n"),
 
     ("…and the reverse: every pass takes the chat's wall, truncating real execution", CC,
-     '            timeout=_CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT,',
-     "            timeout=_CHAT_TIMEOUT,"),
+     '        timeout = _CHAT_TIMEOUT if phase == "chat" else _EXECUTE_TIMEOUT\n',
+     "        timeout = _CHAT_TIMEOUT\n"),
 
     ("the chat wall is set OUTSIDE the activity budget — a fence nobody can reach", CC,
      '_CHAT_TIMEOUT = int(os.environ.get("BEEVERFORGE_CHAT_TIMEOUT", "300"))',
@@ -34,8 +34,8 @@ MUTATIONS = [
      '            "--max-turns", str(_CHAT_MAX_TURNS),'),
 
     ("the phase never reaches the command builder, so the fences are decoration", CC,
-     "                              phase=phase, prompt_path=prompt_path,\n",
-     "                              prompt_path=prompt_path,\n"),
+     "                            phase=phase, prompt_path=prompt_path,\n",
+     "                            prompt_path=prompt_path,\n"),
 
     # ── what it cost ────────────────────────────────────────────────────────────────────────────
     ("the pass's numbers are dropped again — the one role a person talks to stays unpriced",

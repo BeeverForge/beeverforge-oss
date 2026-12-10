@@ -380,6 +380,9 @@ OWNED = {
                      # project has staged would be reimplementing the refusal, which is the part
                      # that decides whether the caller may be told anything at all.
                      "product_pending/product_thread/product_cases/product_recall/"
+                     # ending the answer in progress (#1016) reaches the conversation through the
+                     # same seam — the door decides whose turn it is
+                     "product_stop/"
                      # the agenda (#267 slice 3) resolves the product role through the same seam
                      # before it reads what the role owes
                      "product_agenda/"
