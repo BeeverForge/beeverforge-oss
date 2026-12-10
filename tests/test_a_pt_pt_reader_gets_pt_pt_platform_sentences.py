@@ -150,3 +150,31 @@ def test_a_phrase_that_only_Portugal_says_is_read_as_whole_words(text):
     from beeverforge.language import spoken
 
     assert spoken.read(text) != "pt-PT", text
+
+
+def test_every_stage_a_pt_pt_person_waits_through_is_said_in_european_forms():
+    """A status line stands alone, so `to_pt_pt` (which converts a gerund only after estar, ficar
+    or continuar) cannot reach it: each stage has its own pt-PT words, the same stages as pt-BR."""
+    assert set(voice._STAGE["pt-PT"]) == set(voice._STAGE["pt-BR"]) == set(voice._STAGE["en"])
+    for stage in voice._STAGE["pt-PT"]:
+        said = voice.stage_text(stage, language="pt-PT", step=2, of=3)
+        assert said.startswith("a "), (stage, said)
+        assert not any(w.endswith("ndo") for w in said.split()), (stage, said)
+        assert said != voice.stage_text(stage, language="pt-BR", step=2, of=3)
+    assert voice.stage_text("requirements", language="pt-PT") == "a ler os requisitos"
+    assert voice.stage_text("composing", language="pt-PT") == "a escrever a resposta"
+    assert voice.stage_text("composing", language="pt-BR") == "escrevendo a resposta"
+
+
+def test_the_gate_of_a_requirement_speaks_portugal_s_portuguese():
+    """A pt-PT reader is told a requirement 'pode ser aceite' and the register says 'Aceite' — never the
+    Brazilian 'aceito' — and the place is named as the page names it, *Needs action*."""
+    from beeverforge.product import voice
+
+    settled = voice._pick(voice._QUESTIONS_SETTLED, "pt-PT")
+    forced = voice._pick(voice._ACCEPTED_FORCED, "pt-PT")
+    closing = voice._pick(voice._FORCED_CLOSING, "pt-PT")
+    open_ = voice._pick(voice._QUESTIONS_OPEN, "pt-PT")
+    assert "aceite" in settled and "aceito" not in settled
+    assert forced["many"].startswith("Aceite") and "aceite" in closing
+    assert "*Needs action*" in open_["many"] and "Precisa de ação" not in open_["many"]

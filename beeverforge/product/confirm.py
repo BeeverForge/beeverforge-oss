@@ -618,11 +618,15 @@ def _confirm_drop(project, entry, *, module, user, lang) -> str:
 
 def _confirm_decision(project, entry, *, module, user, lang) -> str:
     """the act that puts words in a person's mouth, for keeps."""
+    # A DECISION TAKEN IN THE GATE CONVERSATION OF ITS REQUIREMENT ANSWERS QUESTIONS: which ones is
+    # said by the model, by index, and they leave the document's open questions with the decision
+    settles, spoken = _the_questions_it_settles(project, module, entry, lang)
     result = module.record_decision(
         entry["number"], decision=entry.get("decision", ""), actor=user,
         # WHERE IT CAME FROM, which is half of what this register answers. A decision whose
         # provenance says only "a person" sends the next reader back to a Slack search.
         where=_where_it_came_from(project, entry.get("channel", "")),
+        **({"settles": settles} if settles else {}),
         **_checked(module.record_decision, entry))
     if not result.ok:
         return _refused(result, lang, project=project)
@@ -632,8 +636,48 @@ def _confirm_decision(project, entry, *, module, user, lang) -> str:
         f"the decision register of REQ-{int(entry['number']):04d}", entry.get("decision", "")),
         user=user, channel=entry.get("channel", ""))
     cfg = getattr(project, "product", None)
-    return decision_recorded(number=entry["number"], existed=result.existed, language=lang,
+    said = decision_recorded(number=entry["number"], existed=result.existed, language=lang,
                              agent_name=getattr(cfg, "agent_name", "") or "")
+    if settles:
+        from beeverforge.product import action_sessions
+
+        follow = action_sessions.after_an_answer(project, module, int(entry["number"]),
+                                                 language=lang, spoken=spoken, by=user)
+        if follow:
+            said += "\n\n" + follow
+    return said
+
+
+def _the_questions_it_settles(project, module, entry: dict, lang) -> tuple[list[str], dict]:
+    """`(the open questions a decision answers, them in the person's language)` — only for a
+    decision taken in the open gate conversation of its own requirement; `([], {})` for any other.
+    One model call names them by index. A call that fails is
+    `BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED` in the log: the decision is recorded and the
+    questions stay open, never guessed at."""
+    from beeverforge.product import action_sessions
+    from beeverforge.product.language import recorded
+
+    item = action_sessions.the_gate_of_a_conversation(
+        project, str(entry.get("conversation") or ""), entry.get("number"))
+    if item is None:
+        return [], {}
+    questions = action_sessions.session_questions(item)
+    if not questions:
+        return [], {}
+    try:
+        settled, spoken = action_sessions.which_it_settles(
+            project, module, number=int(entry["number"]), questions=questions,
+            decision=str(entry.get("decision") or ""), person_language=str(lang or ""),
+            record_language=recorded(project))
+        if not settled:
+            log.warning("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED requirement=%s - the decision "
+                        "settles none of its %d open questions; it is recorded and they stay "
+                        "open", entry.get("number"), len(questions))
+        return settled, spoken
+    except Exception as exc:  # noqa: BLE001 — said; the decision is still recorded
+        log.warning("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED requirement=%s (%s) — the decision is "
+                    "recorded and its questions stay open", entry.get("number"), str(exc)[:120])
+        return [], {}
 
 
 def _confirm_close(project, entry, *, module, user, lang) -> str:

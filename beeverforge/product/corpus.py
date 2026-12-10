@@ -552,6 +552,25 @@ def _evidence_of(text: str, path: str) -> tuple[str, list[Finding]]:
 #: WRITER, whose rows then land in a section nothing reads while the file looks correct.
 DECISIONS_HEADING = "Decisions taken during execution"
 
+#: THE TWO FORMS OF A QUESTION, WRITTEN ONCE for the same reason as the register's heading: the
+#: renderer writes the first, `authoring.settle_questions` moves a question from it to the second
+#: when a decision answers it, and the readers below are the only ones that say what is open. A
+#: question is OPEN while it is a bullet under `## Open questions`; once answered it is a bullet
+#: under `## Answered questions`, with a pointer to the decision register.
+OPEN_QUESTIONS_HEADING = "Open questions"
+ANSWERED_QUESTIONS_HEADING = "Answered questions"
+
+
+def open_questions(text: str) -> list[str]:
+    """The questions a requirement's document still leaves open."""
+    return _bullets(_section(text, OPEN_QUESTIONS_HEADING))
+
+
+def answered_questions(text: str) -> list[str]:
+    """The questions a decision answered, each as the document wrote it: the question and the
+    pointer to the register."""
+    return _bullets(_section(text, ANSWERED_QUESTIONS_HEADING))
+
 
 def find_decisions_table(text: str) -> tuple[int, int] | None:
     """`(start, end)` of the decision table's byte range inside `text`, or None.
