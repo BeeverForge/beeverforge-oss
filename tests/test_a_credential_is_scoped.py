@@ -48,6 +48,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_release", "product_close_card", "product_align_card",
                 "product_refine_card", "product_record_decision", "product_note_fact",
                 "product_file_defect", "product_file_ticket", "product_say", "product_thread",
+                # ending the answer in progress (#1016) — the person's own, or an admin's
+                "product_stop",
                 # a person's conversations, the room and their own (#335)
                 "product_sessions", "product_session_rename", "product_session_delete",
                 # shared conversations (#1029) and sharing a private one (#1023)

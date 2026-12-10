@@ -101,6 +101,10 @@ def _frames() -> list[tuple[str, str, dict]]:
         (CHAT, "earlier", {"kind": "earlier", "turns": [_turn()], "earlier": ""}),
         (CHAT, "said", said[0]),
         (CHAT, "reply", reply[0]),
+        (CHAT, "reply_partial", {"kind": "reply_partial", "conversation": "acme", "turn": "m1",
+                                 "text": "Podemos exportar", "n": 2}),
+        (CHAT, "status", {"kind": "status", "conversation": "acme", "turn": "m1",
+                          "text": "lendo os requisitos"}),
         (CHAT, "staged", {"kind": "staged", "staged": None}),
         (CHAT, "staged", {"kind": "staged", "staged": {"token": "t", "approve": "yes",
                                                        "reject": "no", "proposal": _proposal()}}),
@@ -316,15 +320,16 @@ def test_a_frame_whose_data_does_not_fit_its_kind_is_refused():
 def test_the_product_kinds_are_the_conversations_own():
     from beeverforge.api.events import ANSWER_KINDS, KINDS, PRODUCT_KINDS
 
-    assert set(PRODUCT_KINDS) == {"subscribed", "history", "earlier", "said", "reply", "staged",
-                                  "presence", "resync"}
+    assert set(PRODUCT_KINDS) == {"subscribed", "history", "earlier", "said", "reply",
+                                  "reply_partial", "status", "staged", "presence", "resync"}
     assert set(PRODUCT_KINDS) < set(KINDS)
     assert set(ANSWER_KINDS) == ANSWERS and not ANSWERS & set(PRODUCT_KINDS)
 
 
 @pytest.mark.parametrize(("stream", "kind", "frame"),
                          [f for f in _frames() if f[1] in {"subscribed", "history", "earlier",
-                                                           "said", "reply", "staged", "presence",
+                                                           "said", "reply", "reply_partial",
+                                                           "status", "staged", "presence",
                                                            "resync"}],
                          ids=lambda v: v if isinstance(v, str) else "")
 def test_product_is_required_for_a_kind_that_belongs_to_a_product(stream, kind, frame):
@@ -338,8 +343,9 @@ def test_product_is_required_for_a_kind_that_belongs_to_a_product(stream, kind, 
 
 @pytest.mark.parametrize(("stream", "kind", "frame"),
                          [f for f in _frames() if f[1] not in {"subscribed", "history", "earlier",
-                                                               "said", "reply", "staged",
-                                                               "presence", "resync", *ANSWERS}],
+                                                               "said", "reply", "reply_partial",
+                                                               "status", "staged", "presence",
+                                                               "resync", *ANSWERS}],
                          ids=lambda v: v if isinstance(v, str) else "")
 def test_product_is_absent_or_null_for_a_kind_that_does_not(stream, kind, frame):
     from beeverforge.api.events import validate
