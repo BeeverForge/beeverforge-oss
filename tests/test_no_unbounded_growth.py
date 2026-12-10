@@ -301,6 +301,9 @@ _CACHES = {
     ("beeverforge/preview/demand.py", "_CACHE"): "BoundedDict(512)",
     # which preview proposal is open, asked of the forge when a card is read (#265 slice 4)
     ("beeverforge/onboarding/preview_propose.py", "_ASKED"): "BoundedDict(512)",
+    # #981 — the cards each project's `pickup_requires_any` held at its last scan, one entry per
+    # project, each replaced by the next scan
+    ("beeverforge/runtime/temporal/activities.py", "_held_for_labels_said"): "BoundedDict(1000)",
     ("beeverforge/observability/board_publication.py", "_waiting"): "BoundedDict(1024)",
     # MOVED WITH THE PROBE (#162). The panel spelled a GitHub board URL by hand, so it carried
     # GitHub's org-vs-user asymmetry and this cache; both now live in the adapter that knows which

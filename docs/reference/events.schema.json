@@ -1587,6 +1587,21 @@
           ],
           "default": null,
           "title": "Pickup Priority"
+        },
+        "pickup_requires_any": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pickup Requires Any"
         }
       },
       "title": "ProjectRow",

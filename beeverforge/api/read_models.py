@@ -133,6 +133,8 @@ class ProjectRow(ReadModel):
     box: dict[str, Any] | None = None
     #: The labels this project picks up first, in order; empty is board order.
     pickup_priority: list[str] | None = None
+    #: The labels a card must carry one of to be picked up; empty picks up every card.
+    pickup_requires_any: list[str] | None = None
 
 
 class ProjectsRead(RootModel[list[ProjectRow]]):

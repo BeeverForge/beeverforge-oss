@@ -100,6 +100,7 @@ from beeverforge.runtime.temporal.io import (
     TurnProgress,
 )
 from beeverforge.util import yaml_io
+from beeverforge.util.bounded import BoundedDict
 
 if TYPE_CHECKING:
     from beeverforge.runtime.boxed_job import BoxConfig
@@ -4342,8 +4343,11 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # with the setting empty the queue is read exactly as it always was, so the forge sees the
     # same calls; with it, the same read answers each card's labels (`board.base.Labelled`).
     priority = list(getattr(project, "pickup_priority", None) or [])
+    # `pickup_requires_any` NEEDS THE SAME READ: its labels ride in the column query too, so the
+    # hold costs no call per card, and an empty setting leaves the read as it always was
+    required = list(getattr(project, "pickup_requires_any", None) or [])
     labels_of: dict[str, list[str]] = {}
-    if priority:
+    if priority or required:
         from beeverforge.adapters.board.base import items_with_labels
 
         queue = await asyncio.to_thread(items_with_labels, board, inp.pickup_status)
@@ -4417,6 +4421,11 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         announce_reproven(key, registry_name=inp.project)
         clear_gate_announcement(key)
         admitted.append(ref)
+    # THE HOLD COMES FIRST, before the order and the cut of free slots: a card with none of the
+    # required labels is not a candidate for either. It STAYS IN `open_refs`, so the cards that
+    # wait on it are still held by it, and it is never moved, commented on or labelled.
+    admitted = _without_the_cards_missing_a_required_label(inp.project, admitted, labels_of,
+                                                           required)
     # A CARD ANOTHER DEPLOYMENT CLAIMED IS NOT WAITING (#749): left out here, before the lane and
     # the floor count it, so it takes no slot this deployment could give a card nobody works
     admitted = await _not_claimed_elsewhere(project, admitted)
@@ -4427,6 +4436,40 @@ async def scan_todo(inp: ScanInput) -> list[str]:
         admitted = _in_pickup_order(open_refs, admitted, labels_of, read, priority)
     admitted = await _within_the_projects_lane(inp.project, admitted)
     return await _no_more_than_the_floor_has_free(admitted)
+
+
+#: The cards each project's `pickup_requires_any` held at its last scan, as that scan named them —
+#: so the log says a card once while it stays held and not on every tick (the poller scans every
+#: few minutes). Per worker process: a restart says each held card once more, which is the worst
+#: it can do. Replaced by each scan with the cards held NOW, so a card that is labelled and later
+#: loses the label is named again.
+_held_for_labels_said: BoundedDict[str, set[str]] = BoundedDict(1000)
+
+
+def _without_the_cards_missing_a_required_label(project_name: str, admitted: list[str],
+                                                labels_of: dict[str, list[str]],
+                                                required: list[str]) -> list[str]:
+    """`admitted`, without the cards that carry none of the project's `pickup_requires_any`.
+
+    A HOLD AND NOTHING ELSE: order is kept, and a held card is only left where it is — no move, no
+    comment, no label — until a person labels it. Pure over the labels the column read already
+    returned, so it makes no call. Empty `required` is every card and says nothing."""
+    from beeverforge.runtime.pickup_order import carries_any
+
+    if not required:
+        _held_for_labels_said.pop(project_name, None)
+        return admitted
+    kept = [ref for ref in admitted if carries_any(labels_of.get(ref, []), required)]
+    held = [ref for ref in admitted if ref not in kept]
+    said = _held_for_labels_said.get(project_name) or set()
+    for ref in held:
+        if ref not in said:
+            activity.logger.info(
+                "BEEVERFORGE_PICKUP_HELD #%s carries none of pickup_requires_any (%s) — it stays "
+                "in the pickup column until a person labels it", str(ref).lstrip("#"),
+                ", ".join(required))
+    _held_for_labels_said[project_name] = set(held)
+    return kept
 
 
 async def _not_claimed_elsewhere(project, admitted: list[str]) -> list[str]:

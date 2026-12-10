@@ -9340,6 +9340,41 @@ async def _pickup_priority(*, project: str, by: Actor, labels: object = None) ->
     return done(said, project=found.name, pickup_priority=wanted, changed=changed)
 
 
+async def _pickup_requires_any(*, project: str, by: Actor, labels: object = None) -> Outcome:
+    """The labels a card must carry one of to be picked up — `Project.pickup_requires_any`.
+    Without `labels` it answers the list in force and changes nothing; with them it writes the
+    list, and an empty one clears it back to every card. The answer is always the list now in force.
+
+    A HOLD, NEVER AN ORDER: a card with none of the labels stays in the pickup column where it is,
+    untouched, until a person labels it (`runtime/pickup_order.carries_any`). It takes effect on
+    the next poll, with no restart, and a running job is never interrupted. A label that is not
+    text is refused, `INVALID`, and nothing is written."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.pickup_order import labels_of
+    from beeverforge.runtime.pickup_order import said_required as _said
+
+    found, bad = _project(project)
+    if bad:
+        return _no_such_project(project, so="nothing was set")
+    if labels is None:
+        held = list(found.pickup_requires_any)
+        return done(f"{found.name} picks up " + _said(held), project=found.name,
+                    pickup_requires_any=held, changed=False)
+    try:
+        wanted = labels_of(labels)
+    except ValueError as exc:
+        return refused(INVALID, f"{found.name}'s pickup requirement was not set — {exc}. Nothing "
+                                f"was changed", project=found.name)
+    try:
+        changed = ProjectRegistry().set_pickup_requires_any(found.name, wanted)
+    except KeyError:
+        return _no_such_project(project, so="nothing was set")
+    said = f"{found.name} picks up " + _said(wanted)
+    said += (" — as it was; nothing was changed" if not changed else
+             " — from the next poll, no restart needed; a running job is never interrupted")
+    return done(said, project=found.name, pickup_requires_any=wanted, changed=changed)
+
+
 def _either(value: object) -> bool | None:
     """A yes or a no a caller handed in any spelling — `None` when it handed neither, which a
     policy reads as "keep what is there". Consent is `_said_yes`'s; this adds the no."""
@@ -11780,6 +11815,21 @@ CATALOG: dict[str, ActionSpec] = {
             # reads nothing of the code
             needs_code=False,
             params={"labels": "the labels to pick up first, highest first — a list, or labels "
+                              "separated by commas; matched without regard to case; empty "
+                              "clears it, omitted reads it"},
+        ),
+        ActionSpec(
+            name="pickup_requires_any",
+            summary="read or set the labels a card must carry one of to be picked up; a card "
+                    "with none stays in the column; empty picks up every card",
+            run=_pickup_requires_any,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project",),
+            # OPTIONAL BECAUSE ABSENT IS AN ANSWER, as for `pickup_priority`
+            optional=("labels",),
+            installation=True,
+            needs_code=False,
+            params={"labels": "the labels, a card needing one of them — a list, or labels "
                               "separated by commas; matched without regard to case; empty "
                               "clears it, omitted reads it"},
         ),

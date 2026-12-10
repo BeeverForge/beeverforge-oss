@@ -8516,6 +8516,20 @@
               }
             ],
             "title": "Pickup Priority"
+          },
+          "pickup_requires_any": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pickup Requires Any"
           }
         },
         "additionalProperties": true,

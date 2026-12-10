@@ -351,6 +351,28 @@ def project_pickup_priority(
     _says_the_row(_perform("pickup_priority", project=name, **params), name)
 
 
+@project_app.command("pickup-requires-any")
+def project_pickup_requires_any(
+    name: str,
+    labels: Annotated[list[str] | None, typer.Argument(
+        help="the labels, a card carrying one of them being picked up, as separate words "
+             "or separated by commas; none prints the list in force")] = None,
+    clear: bool = typer.Option(False, "--clear", help="pick up every card again"),
+) -> None:
+    """Which labels a card must carry one of to be picked up — a card with none stays in TO-DO,
+    untouched, for a person to triage.
+
+    It holds back and never reorders (`pickup-priority` orders what is left). Every deployment
+    that shares this board should carry the same list."""
+    # A MAPPING ONTO THE `pickup_requires_any` ROW: the row reads, writes and answers the list
+    if clear and labels:
+        typer.echo("✗ pass labels or --clear, not both — nothing was changed", err=True)
+        raise typer.Exit(2)
+    wanted = [part for label in labels or [] for part in label.split(",")]
+    params: dict[str, object] = {"labels": []} if clear else {"labels": wanted} if labels else {}
+    _says_the_row(_perform("pickup_requires_any", project=name, **params), name)
+
+
 @project_app.command("set-preview")
 def project_set_preview(
     name: str,
