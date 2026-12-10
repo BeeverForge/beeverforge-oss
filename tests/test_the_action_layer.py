@@ -354,6 +354,10 @@ OWNED = {
                      # #384: the product view's cards, and the control on a card, reach the role
                      # through the same seam — the module decides who may drop a card
                      "product_board/product_withdraw_card/"
+                     # flow v2 lot 5 (#1032): the board the product owner sees, and the asks
+                     # the Tech Lead answers — the module decides who may use the product area
+                     "product_board_columns/product_ask_queue/product_ask_reorder/"
+                     "product_requests/"
                      # #448: another pass from the card, through the same seam — the module
                      # decides who may send a card's change back
                      "product_adjust/"

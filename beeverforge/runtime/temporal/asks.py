@@ -137,10 +137,12 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
               repo: str = "", role_factory: Callable | None = None, comment: Callable | None = None,
               now: Callable[[], str], event_id: Callable[[str], str] = lambda name: "",
               poster: str = "", once: bool = False, ledger_read: Callable | None = None,
-              ledger_write: Callable | None = None) -> Asked:
+              ledger_write: Callable | None = None,
+              park: bool = True) -> Asked:
     """Put `questions` about `ticket` to the product role, then to the requester what it could not
     settle from the record. `once` asks nothing about a question that was ever put (a trigger that
-    is looked at every hour must not ask every hour).
+    is looked at every hour must not ask every hour). `park=False` is a card still in Backlog: what
+    the record settles is written on it, and never moves it.
 
     ORDER: the rounds (counted in the ledger), what was settled written on the card, then — the
     card's door, `question_asked` — ONE comment to the requester, the park and the loop."""
@@ -237,6 +239,19 @@ def ask_first(project, tracker, ticket, questions: list[str], *, trigger: str, l
         degraded = _write_what_the_record_settled(tracker, ticket, settled, lang) or degraded
 
     if not to_person:
+        if not park:
+            # A CARD IN THE BACKLOG IS NOT PARKED, and what the record settles never queues it:
+            # `_requeued` parks the card and answers it back to TO-DO, past the Tech Lead's check.
+            if settled:
+                try:
+                    say(ticket.id, tl_voice.say(tl_voice.NARRATION, "gather.established", lang,
+                                                facts=facts))
+                except Exception:  # noqa: BLE001 — the card's body carries it too
+                    log.warning("BEEVERFORGE_ASK_UNSAID: could not comment what the record "
+                                "settled on #%s", bare)
+            return Asked(ANSWERED, answered=len(settled), degraded=degraded,
+                         note=tl_voice.say(tl_voice.NARRATION, "ask.nothing-asked", lang,
+                                           answered=len(settled), asked=0))
         return _requeued(project, tracker, ticket, lang, facts, settled, degraded, event_id)
 
     if settled:

@@ -5749,6 +5749,241 @@ async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     return done(f"{proj.name}'s board — {count}", project=proj.name, **read)
 
 
+# ── the board the product owner SEES, and what it asks the Tech Lead (#1032) ─
+#
+# The product owner has no power to put a card in To do: the Tech Lead says what is ready. These
+# rows are the product area's side of that rule — one read, and the three things a person may ASK.
+# The Tech Lead answers with ITS authority (`_TECH_LEAD`), never the person's, through the same
+# rows the panel's buttons and the Tech Lead's typed instructions already reach (`card_move`,
+# `product_reorder`), so the card's one door and the admin gate are applied once.
+
+def _tech_lead_actor(by: Actor) -> Actor:
+    """The Tech Lead as an actor: an admin of the floor, named, on the transport the ask came by.
+    The person's own credential is never lent to the move — they may ASK, and the Tech Lead acts."""
+    return Actor(id="techlead", display="the Tech Lead", via=getattr(by, "via", "") or "api",
+                 admin=True, scopes=None)
+
+
+class _LiveWorld:
+    """What the Tech Lead needs of the factory to answer a request (`product/techlead_asks.py`)."""
+
+    def __init__(self, proj, tracker, board, by: Actor):
+        self.proj, self.tracker, self.board, self.by = proj, tracker, board, by
+        self.language = str(getattr(proj, "language", "") or "en")
+
+    def now(self) -> str:
+        from beeverforge.product.techlead_asks import stamp
+
+        return stamp()
+
+    def card(self, ref):
+        try:
+            return self.tracker.get_ticket(ref)
+        except Exception as exc:  # noqa: BLE001 — a card the tracker does not have
+            log.info("[%s] the Tech Lead could not read card %s (%s)", self.proj.name, ref,
+                     str(exc)[:120])
+            if "not found" in str(exc).lower() or "404" in str(exc):
+                return None
+            raise
+
+    def stage_of(self, ref) -> str:
+        stage = _stage(self.proj, self.board, ref)
+        if stage.cannot_tell:
+            raise RuntimeError(stage.cannot_tell)
+        return stage.key
+
+    def todo(self) -> list:
+        from beeverforge.techlead import sight
+
+        cards, why = sight.todo_cards(self.proj, tracker=self.tracker)
+        if cards is None:
+            raise RuntimeError(why)
+        return cards
+
+    def verdict(self, card):
+        from beeverforge.techlead import sight
+
+        found, asked = sight.judge(self.proj, [card], tracker=self.tracker, language=self.language,
+                                   siblings=[*self.todo(), card])
+        ref = str(card.id).lstrip("#")
+        if not asked or ref not in found:
+            # A CHECK THAT DID NOT RUN IS NOT A "READY" (review of #1059): `None` queues the card
+            # as the Tech Lead, with an answer that says everything it must do has a check.
+            from beeverforge.product import techlead_asks
+
+            log.warning("BEEVERFORGE_QUEUE_UNCHECKED [%s] the start check did not run for #%s "
+                        "(%s) — the card is not queued", self.proj.name, ref,
+                        "readiness module absent" if not asked else "the check failed for it")
+            return techlead_asks.unchecked(card, self.language)
+        return found[ref]
+
+    async def move_to_todo(self, ref: str):
+        from beeverforge import actions as _acts
+        from beeverforge.adapters.board.base import stage_column
+
+        column = stage_column(self.board, "todo") if self.board is not None else ""
+        out = await _acts.perform("card_move", by=_tech_lead_actor(self.by),
+                                  project=self.proj.name, issue=ref, column=column or "TO-DO")
+        return out.ok, out.message
+
+    async def reorder(self, refs: list[str]):
+        """The queue in the order given, ranked in the TO-DO column through the board's own
+        `place_after` (the chain `ProductModule.reorder` writes for the backlog). It spends
+        nothing: the cards are already queued, and the Tech Lead decided."""
+        import asyncio
+
+        return await asyncio.to_thread(self._rank_the_queue, refs)
+
+    def _rank_the_queue(self, refs: list[str]):
+        from beeverforge.adapters.board.base import Rankable, stage_column
+        from beeverforge.product.board import forget_board
+
+        board = self.board
+        if board is None or not isinstance(board, Rankable):
+            return False, f"{self.proj.name}'s board cannot rank cards"
+        column = stage_column(board, "todo")
+        previous = None
+        for ref in refs:
+            try:
+                url = str(self.tracker.ticket_url(ref) or "")
+            except Exception as exc:  # noqa: BLE001 — a placement is repairable; an invented URL is not
+                log.info("[%s] no URL for #%s to place it by (%s)", self.proj.name, ref,
+                         str(exc)[:80])
+                url = ""
+            if not board.place_after(issue=str(ref), issue_url=url, after=previous, column=column):
+                return False, f"the board did not place #{ref}"
+            previous = str(ref)
+        forget_board(self.proj.name)
+        return True, ""
+
+    def ask_first(self, card, questions: list[str]):
+        from beeverforge.knowledge import ask as knowledge_ask
+        from beeverforge.runtime.temporal import asks
+        return asks.ask_first(self.proj, self.tracker, card, questions,
+                              trigger=knowledge_ask.MATERIAL, lang=self.language,
+                              repo=str(getattr(card, "repo", "") or ""), now=self.now,
+                              once=False, park=False)
+
+    def thread_of(self, ref: str) -> str:
+        return ""
+
+    def read_ledger(self):
+        from beeverforge.memory import store as loop_store
+
+        return loop_store.read(self.proj.name)
+
+    def write_ledger(self, rows):
+        from beeverforge.memory import store as loop_store
+
+        return loop_store.write(self.proj.name, rows)
+
+
+async def _live_world(proj, by: Actor):
+    """The Tech Lead's world for `proj`, with the tracker and the board resolved."""
+    import asyncio
+
+    _proj, tracker, board, bad = await asyncio.to_thread(_board_pair, proj.name)
+    if bad:
+        raise RuntimeError(bad.message)
+    return _LiveWorld(proj, tracker, board, by)
+
+
+async def _product_board_columns(*, project: str, by: Actor) -> Outcome:
+    """The board for the product area — Backlog (with the readiness verdict), To do (in queue order,
+    with what each waits for), Building, Review, Needs action and Done — and the project's lane.
+    WRITES NOTHING; the product owner SEES the board (`product/board_view.py`)."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.floor import reading as floor_reading
+    from beeverforge.product import board_view
+
+    jobs = None
+    try:
+        client, no_engine = await _connected()
+        if no_engine is None:
+            jobs = await floor_reading._jobs(client)
+    except Exception as exc:  # noqa: BLE001 — the lane then says it was not read
+        log.info("[%s] the lane could not be read for the board (%s)", proj.name, str(exc)[:120])
+    board = await asyncio.to_thread(
+        lambda: board_view.product_board(proj, jobs=jobs, language=str(
+            getattr(proj, "language", "") or "en")))
+    if not board["read"]:
+        return refused(UNAVAILABLE, board["why"] or "the board could not be read just now.",
+                       project=proj.name)
+    return done(f"{proj.name}'s board — {sum(board['counts'].values())} cards", **board)
+
+
+async def _product_ask_queue(*, project: str, card: str, by: Actor) -> Outcome:
+    """Ask the Tech Lead to queue a card. It decides with its own authority and answers in place:
+    queued (and its number in the queue), or not queued with the plain reason — and a question only
+    a person can settle becomes a needs-action conversation."""
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(card or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card to queue.")
+    from beeverforge.product import techlead_asks
+
+    try:
+        world = await _live_world(proj, by)
+    except Exception as exc:  # noqa: BLE001 — answered, never silent
+        log.warning("[%s] the Tech Lead could not read the board for a queue request (%s)",
+                    proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read the board just now, so I changed nothing.")
+    answer = await techlead_asks.ask_queue(world, ref, by=by.id or str(by))
+    return done(answer["said"], project=proj.name, card=ref, **answer)
+
+
+async def _product_ask_reorder(*, project: str, card: str, by: Actor, before: str = "",
+                               after: str = "") -> Outcome:
+    """Ask the Tech Lead to move a queued card before or after another one. It refuses when the card
+    would go before one it waits for, and says why; otherwise it reorders the queue."""
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(card or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card to move.")
+    from beeverforge.product import techlead_asks
+
+    try:
+        world = await _live_world(proj, by)
+    except Exception as exc:  # noqa: BLE001 — answered, never silent
+        log.warning("[%s] the Tech Lead could not read the board for a reorder request (%s)",
+                    proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read the board just now, so I changed nothing.")
+    answer = await techlead_asks.ask_reorder(world, ref, before=str(before or ""),
+                                             after=str(after or ""), by=by.id or str(by))
+    return done(answer["said"], project=proj.name, card=ref, **answer)
+
+
+async def _product_requests(*, project: str, by: Actor, limit: object = 20) -> Outcome:
+    """What the product owner asked the Tech Lead, and what it answered — newest first, bounded."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.memory import store as loop_store
+    from beeverforge.product import techlead_asks
+
+    try:
+        want = max(1, min(techlead_asks.MAX_LISTED, int(str(limit).strip() or 20)))
+    except ValueError:
+        return refused(INVALID, f"{limit!r} is not a number of requests to list.")
+    try:
+        rows = await asyncio.to_thread(loop_store.read, proj.name)
+    except Exception as exc:  # noqa: BLE001 — said: an unreadable record is not an empty one
+        log.warning("[%s] could not read the requests to the Tech Lead (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read what was asked of the Tech Lead just now.")
+    listed = techlead_asks.requests(rows, limit=want)
+    return done(f"{len(listed)} request(s) to the Tech Lead", project=proj.name, requests=listed)
+
+
 def _people_comments(tracker, ref: str) -> list[dict] | None:
     """The card's latest comments written by people (#482), the tech-lead's triage left out
     (`board.said_by_people`) — `None` when its thread could not be read."""
@@ -11941,6 +12176,53 @@ CATALOG: dict[str, ActionSpec] = {
             summary="what should start next, in order — and why not the others",
             run=_product_queue,
             refuses=(INVALID, NOT_FOUND, UNAVAILABLE, FAILED),
+            required=("project",),
+            optional=("limit",),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_board_columns",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="the board for the product area: Backlog with its readiness, To do in queue "
+                    "order with what each waits for, Building, Review, Needs action, Done — and "
+                    "the project's lane",
+            run=_product_board_columns,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_ask_queue",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="ask the Tech Lead to queue a backlog card — it answers in place: queued, or "
+                    "not queued with the plain reason",
+            run=_product_ask_queue,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "card"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_ask_reorder",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="ask the Tech Lead to move a queued card before or after another — it does it, "
+                    "or refuses with the reason (the card waits for another one)",
+            run=_product_ask_reorder,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "card"),
+            optional=("before", "after"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_requests",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="what was asked of the Tech Lead about the queue and what it answered, "
+                    "newest first",
+            run=_product_requests,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
             required=("project",),
             optional=("limit",),
             needs_admin=False,

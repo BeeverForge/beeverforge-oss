@@ -298,6 +298,8 @@ PARAMS: dict[str, str] = {
     # confirmation and shape
     "yes": "`true` to actually do it — without it the action reports what it WOULD do",
     "number": "the ticket's number on the client's board, digits only",
+    "card": "the card's number on the board, digits only",
+    "after": "the number of the queued card to put it right after - empty to put it first",
     "numbers": "the ticket numbers, comma-separated, e.g. `87,88,91`",
     "limit": "how many rows to return at most; the default is this deployment's",
     "force": "`true` to proceed past a check that would otherwise stop it — say why in `reason`",
