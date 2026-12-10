@@ -76,10 +76,19 @@ def test_the_sentence_says_what_happened_and_refuses_to_guess_WHICH():
     from beeverforge.orchestrator import machine
 
     src = machine.__loader__.get_source(machine.__name__)
-    block = src[src.index("if not diff.strip():"):][:900]
+    # S1 (lot 3, ADR-0019 6 amended) moved the sentence into `_changed_nothing`, which names the
+    # deliverable the CARD declares (a document or a decision: knowable) and, for a card that
+    # delivers code, still offers both explanations the platform cannot tell apart. The branch
+    # that parks a pass with no diff must still say it through that one function.
+    assert "_changed_nothing(" in src[src.index("if not diff.strip():"):][:300], (
+        "the park of a pass that changed nothing no longer says the sentence this file pins")
+    block = src[src.index("def _changed_nothing("):src.index("def spec_verdict(")]
     assert "changed nothing" in block
-    assert "Either" in block and "or what it asks for is already true" in block, (
-        "the message picks one of the two explanations it cannot distinguish")
+    code_case = block[block.index("return (f\"the agent finished"):]
+    assert "name the file or behaviour that should change" in code_case and (
+        "or close the card if what it asks for is already true" in code_case), (
+        "for a card that delivers code the message picks one of the two explanations it cannot "
+        "distinguish")
     for vendor_noise in ("GraphQL", "gh pr create", "No commits between"):
         assert vendor_noise not in block, f"the park note still speaks {vendor_noise!r}"
 

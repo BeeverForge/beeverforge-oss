@@ -39,10 +39,8 @@ MUTATIONS = [
      "    if False:"),
 
     ("the pickup gate's own verdict is not asked", CARDS,
-     "    refused = spec_verdict(parse_ticket_body(id=\"draft\", title=draft.title, body=body, repo=\"\"))\n"
-     "    if refused:",
-     "    refused = spec_verdict(parse_ticket_body(id=\"draft\", title=draft.title, body=body, repo=\"\"))\n"
-     "    if False:"),
+     "    if refused:\n        problems.append(_problem(\"gate_refuses\",",
+     "    if False:\n        problems.append(_problem(\"gate_refuses\","),
 
     # RE-PINNED 2026-10-12 (#677): a problem carries its kind, for the person's sentence
     ("a draft with no description clears the floor", CARDS,
@@ -216,4 +214,11 @@ MUTATIONS = [
     ("the card loop is silent again: the person waits minutes with no stage said", CARDS,
      '        progress.stage("card_review", step=attempt, of=rounds)\n',
      ""),
+
+    ("a conversation's card is judged on naming a check it has no field for", CARDS,
+     "            language=language, names_a_check=False)), rubric)",
+     "            language=language)), rubric)"),
+
+    ("the judge is never told a conversation's card has no field to name a check", CARDS,
+     '        + ("" if names_a_check else', '        + ("" if True else'),
 ]
