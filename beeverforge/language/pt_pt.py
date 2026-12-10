@@ -12,8 +12,8 @@ stays: it is used in Portugal too.
 
 IT IS A POST-PROCESSOR AND CLAIMS NO MORE: a participle that agrees with a word it changed
 ("O time foi avisado" becomes "A equipa foi avisado") keeps its old ending. It is applied only to
-a sentence read from a Brazilian table (`product/voice.py::_pick`), never to a table written in
-European Portuguese.
+a sentence read from a Brazilian table (`product/voice.py::_pick` and, for the Tech Lead's,
+`techlead/voice.py::pick`), never to a table written in European Portuguese.
 """
 
 from __future__ import annotations
