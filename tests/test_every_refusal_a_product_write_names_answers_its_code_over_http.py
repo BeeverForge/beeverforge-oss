@@ -39,7 +39,9 @@ from tests.test_the_action_layer import _catalog_functions, _reachable_from
 #: The code each reason of the module answers — #908's Q1, as the plan's default decided it. The
 #: catalogue's own table must say the same (`test_the_catalogue_maps_each_reason_as_decided`).
 DECIDED = {"not_yours": "denied", "not_found": "not_found", "not_waiting": "conflict",
-           "already_closed": "conflict", "already_there": "conflict", "not_valid": "invalid"}
+           "already_closed": "conflict", "already_there": "conflict", "not_valid": "invalid",
+           # a requirement whose gate conversation still holds open questions (ADR-0047)
+           "questions_open": "conflict"}
 
 #: A card the product role opened, on the local board, in Backlog: what a row that reads the board
 #: before it asks the module (the card's controls, the floor's close and removal) needs.
