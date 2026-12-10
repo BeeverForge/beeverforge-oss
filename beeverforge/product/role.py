@@ -526,6 +526,44 @@ class IssueDraft(BaseModel):
     #: the list, or the front's own, is read as no dependency (`issues_for`, which logs it).
     builds_on: list[int] = Field(default_factory=list)
 
+    #: WHAT THIS CARD DELIVERS: `code` (the default, and what every draft before this field was),
+    #: `document` (a business document that belongs with the requirements) or `decision` (something
+    #: a person decides). The last two are not for the builder, which can only change the code
+    #: repository (`product/readiness.py`); an ADR or a runbook of the code repository is `code`.
+    deliverable: str = "code"
+    #: THE CHECK THAT PROVES EACH ACCEPTANCE CRITERION, one entry each, in order: `gate:<name>`
+    #: (a gate the project declares), `new test: <path>` (the card adds its own test) or
+    #: `manual-verify` (a person verifies it, and must accept that before the card starts). An
+    #: entry that is missing or empty names none — which an old draft never did.
+    proves_with: list[str] = Field(default_factory=list)
+    #: THE CARDS OF THE BOARD THIS ONE WAITS ON, as the tracker spells them (`#12`): what a
+    #: criterion
+    #: that needs another card's work declares. Written to the card's `depends_on`, which the queue
+    #: honours; the positions of `builds_on` are fronts of this same breakdown, not cards yet.
+    depends_on: list[str] = Field(default_factory=list)
+
+    @field_validator("deliverable", mode="before")
+    @classmethod
+    def _one_of_the_deliverables(cls, v):
+        """`code`, `document` or `decision`, whatever the case; anything else is code, which is
+        what a draft without the field was — and said, because a deliverable the model invented
+        would otherwise turn a card into one nobody builds."""
+        said = str(v or "code").strip().lower()
+        if said in ("code", "document", "decision"):
+            return said
+        log.warning("BEEVERFORGE_DELIVERABLE_UNKNOWN %r is not code, document or decision: "
+                    "reading the card as code", str(v)[:40])
+        return "code"
+
+    @field_validator("proves_with", "depends_on", mode="before")
+    @classmethod
+    def _entries_as_text(cls, v):
+        """A list of strings: a model answers `12` as often as `"#12"`, and `null` for none."""
+        if not isinstance(v, list):
+            return []
+        return ["" if item is None else (f"#{item}" if isinstance(item, int) else str(item).strip())
+                for item in v]
+
     @field_validator("builds_on", mode="before")
     @classmethod
     def _positions(cls, v):
@@ -720,7 +758,9 @@ _ISSUES_SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences):
 {"issues": [{"title": str, "objective": str, "acceptance_criteria": [str],
              "out_of_scope": [str], "target_repo": str, "cites": int,
-             "already_on_board": str|null, "builds_on": [int]}]}
+             "already_on_board": str|null, "builds_on": [int],
+             "deliverable": "code"|"document"|"decision", "proves_with": [str],
+             "depends_on": [str]}]}
 Each issue must be ONE cohesive, independent, testable outcome. If describing it honestly needs the
 word "and", split it. Every issue cites the requirement number it executes.
 
@@ -733,7 +773,25 @@ so say it whenever it is true, and only then.
 will be reused instead of created — keep the entry, it is how the requirement gets linked to the
 work. Use it whenever an open card covers the same outcome, EVEN IF it is worded differently or in
 another language; matching by title is not the test, matching by outcome is. Leave it null when the
-work is genuinely new."""
+work is genuinely new.
+
+`deliverable` says what the card hands over. `code` is a change to the code repository (an ADR or a
+runbook that lives there is code). `document` is a business document and `decision` something a
+person decides — both belong with the requirements, not with the builder, who only changes the code
+repository: do not write a card for them, write `document` or `decision` so they are told apart.
+
+`proves_with` has ONE entry per acceptance criterion, in order, naming the check of the project
+that will EXECUTE it: `gate:<name>` for a gate the repositories above declare, or `new test: <path>`
+when the card adds its own test. A criterion no gate can execute (a layout in a project with no
+browser test, a comparison by eye) is first rewritten into one that can be, or the card gets its
+test; only when neither is possible, write `manual-verify` — a person must then accept it before
+the card starts. Never leave a criterion with no check named.
+
+`depends_on` lists the cards of the BOARD (`#12`) whose delivered work a criterion needs. A
+criterion that names another card without declaring it lets this one start first and fail at the
+end: move the criterion to the card that delivers it, or declare the card. A card that cites a
+table, a section or an attachment of a document the builder cannot open must quote the part it
+needs on the card itself."""
 
 
 def _issues_schema() -> str:

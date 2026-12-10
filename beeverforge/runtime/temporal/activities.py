@@ -1117,6 +1117,58 @@ def _belongs_elsewhere_said(project, tracker, issue: str) -> str:
                                   language=getattr(project, "language", None)) if home else ""
 
 
+def _not_ready(project, tracker, ticket, manifest, checkout, lang: str) -> str:
+    """Why `ticket` cannot start — one plain sentence in `lang` — or `""` when it can (S1).
+
+    THE QUESTION BEFORE THE SIZER, ASKED OF DATA THE WORKER ALREADY HOLDS: the card, the manifest's
+    blocking gates, the cards its criteria name (their state read from the tracker, at most
+    `_REFS_LOOKED_UP`), and the code repository's checkout for what the builder can open. Pure
+    after that (`product/readiness.py`). A failure to ASK is not a verdict: it is said, loudly, and
+    the card goes on to be sized as it was — the gate can only ever help."""
+    from beeverforge.product import readiness
+
+    try:
+        board: dict[str, str] = {}
+        for ref in readiness.mentioned(ticket)[:_REFS_LOOKED_UP]:
+            if ref.startswith("REQ-"):
+                continue
+            try:
+                board[ref] = str(getattr(tracker.get_ticket(ref), "state", None) or "open")
+            except Exception as exc:  # noqa: BLE001 — a number the tracker does not know is no card
+                activity.logger.info("readiness: %s is not a card of this board (%s)", ref,
+                                     str(exc)[:80])
+        root = Path(checkout).resolve()
+
+        def reach(path: str) -> bool:
+            try:
+                target = (root / path).resolve()
+                target.relative_to(root)
+                return target.is_file()
+            except (OSError, ValueError):
+                return False
+
+        found = readiness.readiness(ticket, board=board, gates=readiness.gates_of(manifest),
+                                    builder_reach=reach)
+        problems = [p for p in found if p.kind in readiness.START_BLOCKS]
+        for warned in (p for p in found if p.kind not in readiness.START_BLOCKS):
+            logs.announce(activity.logger, f"BEEVERFORGE_READINESS_WARNING: {project.name} "
+                          f"{ticket.id} — {warned.text}", logging.INFO)
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        logs.announce(activity.logger, f"BEEVERFORGE_READINESS_DEGRADED: could not ask whether "
+                                       f"{project.name} {ticket.id} is ready ({str(exc)[:160]}) — "
+                                       f"it is sized as before", logging.WARNING)
+        return ""
+    if problems:
+        logs.announce(activity.logger, f"BEEVERFORGE_NOT_READY: {project.name} {ticket.id} — "
+                      + "; ".join(f"{p.kind} {list(p.refs)}" for p in problems), logging.INFO)
+    return readiness.start_reason(problems, lang) if problems else ""
+
+
+#: The most cards one card's criteria are looked up for; past it the rest are not looked up, so they
+#: are not taken for cards (a number the board does not know is no card).
+_REFS_LOOKED_UP = 8
+
+
 def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     """Judge the ticket BEFORE launching any Fargate. Every failure path returns fit+degraded
     — the gate can only ever help; it must never become a new way to block the pipeline."""
@@ -1246,6 +1298,17 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     if manifest.e2e_workflow and manifest.e2e_label.lower() in ticket.labels:
         return degrade("e2e ticket")
 
+    # A CARD THAT CANNOT START IS RETURNED WITH ITS REASON, NOT BUILT AND THEN STOPPED (S1). Before
+    # the sizer, which would spend a model on a card nobody can prove, and without holding the
+    # floor: the card goes to Needs Action through its door with the one sentence, the workflow ends
+    # SKIPPED, and the next card in the queue starts.
+    unready = _not_ready(project, tracker, ticket, manifest, repo_path, _lang)
+    if unready:
+        _pf_emit(events, inp.project, inp.issue, "note", f"not ready to start — {unready}",
+                 verdict="not_ready")
+        _return_unready(project, tracker, ticket, unready, _lang)
+        return PreflightVerdict(verdict="not_ready", reasons=unready)
+
     # THE CHECKOUT THE CONTEXT IS READ FROM, whether or not the sizer may explore it (#82, its
     # review): the job resolves its profile and reads its documents from the synced checkout, so
     # the sizer does too. `project.repo_path` is the registry's value, which on a worker is not a
@@ -1330,6 +1393,33 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     except Exception:  # noqa: BLE001 — commentary is cosmetic
         activity.logger.warning("could not comment the sizing verdict on #%s", inp.issue)
     return verdict
+
+
+def _return_unready(project, tracker, ticket, reason: str, lang: str) -> None:
+    """Say `reason` on the card and take it out of TO-DO, so the next poll does not pick it up and
+    say it again: through the card's door, as the gather parks the card it asks about. When the door
+    refuses or fails the reason is still commented, and the log says the card stayed."""
+    from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.techlead import voice as tl_voice
+
+    note = tl_voice.say(tl_voice.NARRATION, "preflight.not-ready", lang, why=reason)
+    try:
+        moved = transition(project, ticket.id, CardEvent.PARKED, by="the workflow",
+                           facts={"job_state": JobState.NEEDS_REFINEMENT.value, "note": note},
+                           tracker=tracker, event_id=_this_activitys_event("parked"))
+        if not moved.refused:
+            return
+        activity.logger.warning("BEEVERFORGE_NOT_READY_STAYED: the card's door refused to move "
+                                "%s %s (%s) — the reason is commented and the card stays",
+                                project.name, ticket.id, moved.refused[:120])
+    except Exception as exc:  # noqa: BLE001 — the reason below is still said
+        activity.logger.warning("BEEVERFORGE_NOT_READY_STAYED: could not move %s %s (%s) — the "
+                                "reason is commented and the card stays", project.name, ticket.id,
+                                str(exc)[:120])
+    # ONCE, THOUGH THE CARD STAYS IN TO-DO: every poll reads it again, and the same reason posted
+    # again is a comment per poll. `_say_on_the_card` keeps the thread and the process in mind, and
+    # logs a comment it could not post (`BEEVERFORGE_PICKUP_WAIT_UNSAID`).
+    _say_on_the_card(project, tracker, ticket.id, note)
 
 
 def _clipped(text: str, limit: int) -> str:

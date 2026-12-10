@@ -606,6 +606,11 @@ NARRATION: dict[str, dict[str, str]] = {
         "en": "Pre-flight: can't size this ticket — please clarify:\n{questions}",
         "pt-BR": "Pré-voo: não consigo dimensionar este ticket — esclareçam, por favor:"
                  "\n{questions}"},
+    "preflight.not-ready": {
+        "en": "Not started: {why}\n\nNothing was built, and the next card in the queue goes on. "
+              "Once this is fixed on the card, move it to TO-DO again.",
+        "pt-BR": "Não iniciado: {why}\n\nNada foi construído, e o próximo cartão da fila segue. "
+                 "Depois de corrigir isto no cartão, volte a movê-lo para TO-DO."},
     "preflight.no-questions": {
         "en": "- (no questions emitted)", "pt-BR": "- (nenhuma pergunta foi emitida)"},
     # ── the plan asks before it spends (issue #33, decision 2) ──────────────────────────────
