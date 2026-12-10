@@ -53,7 +53,11 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # What happened to a card, one row per transition and one per effect's
                      # outcome (ADR-0055 D4) — written only through `KeyedSink`, under keys the
                      # card's lifecycle chooses (`lifecycle/record.py`), never under a time.
-                     "card_transition"]
+                     "card_transition",
+                     # A conversation's rolling summary and thread notes (`memory/thread.py`, lot
+                     # 6): one row per conversation, beside its transcript rows, replaced as the
+                     # cut moves forward. Read only by the role's own read of that conversation.
+                     "thread_summary"]
 
 
 class MetricRecord(BaseModel):
@@ -73,6 +77,14 @@ class MetricRecord(BaseModel):
     num_turns: int | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    # The CACHE side of the input (#1035). The CLI's `input_tokens` leaves these out, so
+    # the cost dashboard under-counted input and nobody could say whether a prefix cache worked:
+    # the share of a turn's input the cache served is `cache_read / (input + cache_read +
+    # cache_creation)`. None is "not measured" (a harness that does not say), never zero.
+    cache_read_tokens: int | None = None
+    cache_creation_tokens: int | None = None
+    #: the characters of the prompt this run was handed — what a turn's prompt weighs, measured
+    prompt_chars: int | None = None
     # What the pass DID, not only what it cost (`observability.trajectory`). Cost and turns say how
     # much was spent; these say on what — the instruments for "is the factory fast" and "is it
     # cheap", whose raw material was parsed on every pass and thrown away.

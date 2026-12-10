@@ -159,6 +159,11 @@ def test_the_declared_exemptions_still_exist():
 #: Every module-level dict that gets written by key, and what bounds it. A cache with no bound in
 #: a process that never restarts is a slow leak; a cache bounded "by nature" must say by what.
 _CACHES = {
+    # lot 6 — the conversations a summary is being written for, in this process, right now
+    ("beeverforge/memory/thread.py", "_BUSY"):
+        "a key is added only after one of `_SLOTS` (2) bounded-semaphore slots is taken and removed "
+        "when its work ends, so it never holds more than two — bounded by the code, never by "
+        "traffic",
     # ADR-0052 D15 — the knowledge sources this process does not ask for a minute after one was down
     ("beeverforge/product/knowledge_found.py", "_paused"):
         "one per knowledge-source row kind (`knowledge_source.registry.SOURCES` and the add-ons "

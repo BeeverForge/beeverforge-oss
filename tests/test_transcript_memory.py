@@ -236,14 +236,17 @@ def test_an_unreadable_store_answers_like_an_empty_one_but_says_so(monkeypatch, 
 # ── 4. position in the prompt ──────────────────────────────────────────────────────────────────
 def test_the_conversation_sits_after_the_stable_blocks_and_before_the_question():
     """Prompt caching is prefix-based: whatever changes every turn invalidates everything after it.
-    Today there is no cache to lose; the order has to be right before there is."""
+    SINCE LOT 6 THE CONVERSATION IS HANDED TO `_prompt` ON ITS OWN and placed there, after the
+    stable blocks and before the volatile ones (the state, the facts, the question) — the order of
+    the whole prompt is held by `test_the_po_keeps_the_whole_conversation.py`; what is held here is
+    that the volatile body no longer carries it, and keeps its own order."""
     from beeverforge.product.role import ProductRole
 
     captured: dict = {}
 
     class _Role(ProductRole):
         def _prompt(self, instruction, body, **kw):
-            captured["body"] = body
+            captured["body"], captured["conversation"] = body, kw.get("conversation", "")
             return body
 
         def _ask(self, *a, **kw):
@@ -255,7 +258,9 @@ def test_the_conversation_sits_after_the_stable_blocks_and_before_the_question()
         context="corpus com 2 problemas", conversation="## Conversa até aqui\npessoa: oi")
 
     body = captured["body"]
-    assert body.index("Current state") < body.index("Conversa até aqui") < body.index("## Question"), \
+    assert captured["conversation"] == "## Conversa até aqui\npessoa: oi"
+    assert "Conversa até aqui" not in body, "the volatile body carries the conversation again"
+    assert body.index("Current state") < body.index("## Question"), \
         f"volatile blocks are out of order:\n{body}"
 
 
