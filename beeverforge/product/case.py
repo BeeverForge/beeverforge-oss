@@ -177,8 +177,13 @@ def _save(project, cases: dict[str, Case], *, changed: str) -> None:
             # holding the cases it loaded before `forget_project` emptied the file put every one of
             # them back on its next save — a deletion undone by the next turn, on disk, with
             # nothing said. The file carries when it was forgotten; a case opened before that is
-            # dropped here, the one this call changed included.
-            for cid in [c for c, case in cases.items() if case.opened_ts < forgotten]:
+            # dropped here, the one this call changed included — unless the file itself holds it:
+            # what is on disk after the stamp was written there after it, by an import of the
+            # project's memory (`memory_archive`), whose cases were opened before the stamp on the
+            # deployment they came from. Only a process's own stale copy is what the stamp drops.
+            held = {theirs.id for theirs in on_disk}
+            for cid in [c for c, case in cases.items()
+                        if case.opened_ts < forgotten and c not in held]:
                 del cases[cid]
             while len(cases) > _MAX_CASES:
                 oldest = min((c for c in cases.values() if c.id != changed),

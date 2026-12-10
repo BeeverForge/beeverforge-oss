@@ -309,7 +309,7 @@ def test_a_text_file_holding_a_credential_is_carried_redacted(remembered, tmp_pa
     assert [a["id"] for a in said] == [carried["id"]], "the turn names a file nobody holds"
 
 
-def _docx(*runs: str) -> bytes:
+def _docx(*runs: str, comment: str = "") -> bytes:
     """A Word file, deflated as Word writes one, its paragraph in `runs` — Word splits a word
     across runs where an edit or a spell-check touched it."""
     w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
@@ -317,21 +317,27 @@ def _docx(*runs: str) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         z.writestr("[Content_Types].xml", "<Types/>")
+        if comment:
+            z.writestr("word/comments.xml", f"<w:comments><w:t>{comment}</w:t></w:comments>")
         z.writestr("word/document.xml", f'<w:document xmlns:w="{w}"><w:body><w:p>{body}</w:p>'
                                         f"</w:body></w:document>")
     return buf.getvalue()
 
 
-def _pdf(text: str) -> bytes:
-    """A one-page PDF whose page says `text` in a Flate-compressed content stream."""
+def _pdf(text: str, *, metadata: str = "") -> bytes:
+    """A one-page PDF whose page says `text` in a Flate-compressed content stream — and, with
+    `metadata`, a compressed metadata stream saying that, which no page shows."""
     content = zlib.compress(f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode())
-    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+    described = zlib.compress(metadata.encode())
+    objects = [b"<< /Type /Catalog /Pages 2 0 R%s >>" % (b" /Metadata 6 0 R" if metadata else b""),
                b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
                b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
                b"/Resources << /Font << /F1 5 0 R >> >> >>",
                b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(content) + content
                + b"\nendstream",
-               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+               b"<< /Type /Metadata /Length %d /Filter /FlateDecode >>\nstream\n" % len(described)
+               + described + b"\nendstream"]
     out, offsets = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", []
     for n, body in enumerate(objects, 1):
         offsets.append(len(out))
@@ -369,6 +375,11 @@ HIDDEN = {
     "extrato.pdf": _pdf(f"meu token {PASTED_TOKEN}"),
     "comment.png": _png_saying(f"token {PASTED_TOKEN}"),
     "env.eml": _eml_in_base64(f"GITHUB_TOKEN={PASTED_TOKEN}\n"),
+    # where the reading rows do not look: a Word comment, a PDF's metadata, a page's data URI
+    "reviewed.docx": _docx("o saldo", comment=f"token {PASTED_TOKEN}"),
+    "described.pdf": _pdf("o saldo", metadata=f"token {PASTED_TOKEN}"),
+    "page.html": b'<p>o saldo</p><img src="data:text/plain;base64,'
+                 + base64.b64encode(f"GITHUB_TOKEN={PASTED_TOKEN}".encode()) + b'">',
 }
 
 
@@ -395,6 +406,7 @@ def test_a_file_that_is_not_text_and_holds_a_credential_refuses_the_export_by_na
 UNREAD = {
     "broken.docx": b"PK\x03\x04" + bytes(40),
     "old.doc": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504),
+    "broken.pdf": b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Kids [ >>\nnot a document\n",
 }
 
 
@@ -410,6 +422,30 @@ def test_a_file_that_cannot_be_read_whole_refuses_the_export_by_name(remembered,
     assert not out.ok and out.code == "conflict", out
     assert name in out.message and "cannot be read whole" in out.message, out.message
     assert "product_discard_attachment" in out.message, "the remedy is not named"
+
+
+def test_a_pdf_is_refused_by_name_where_the_pdf_reader_is_not_installed(remembered, monkeypatch):
+    """`pypdf` is an extra, not a dependency: a deployment without it cannot read a PDF's text,
+    so a PDF it holds is refused with the remedy — never carried unread."""
+    import sys
+
+    from beeverforge.adapters.extract import pdf
+    from beeverforge.product import attachments
+
+    def without_pypdf(_self, source):
+        monkeypatch.setitem(sys.modules, "pypdf", None)   # `import pypdf` raises ImportError
+        return pdf.read_pdf(source.data)
+
+    monkeypatch.setattr(pdf.PdfRow, "extract", without_pypdf)
+    attachments.store(product_key(_project_here()), conversation="sala", name="extrato.pdf",
+                      data=_pdf("o saldo de marco"))
+
+    out = _act("project_memory_export", project="books")
+
+    assert not out.ok and out.code == "conflict", out
+    assert "extrato.pdf" in out.message and "cannot be read whole" in out.message, out.message
+    assert "PDF support is not installed" in out.message and "ingest" in out.message, out.message
+    assert "product_discard_attachment" in out.message, "the other remedy is not named"
 
 
 def test_a_file_read_whole_with_no_credential_in_it_is_carried_as_it_was_sent(remembered,
@@ -665,6 +701,7 @@ def test_a_member_the_manifest_does_not_list_is_refused(remembered, tmp_path):
     out = _act("project_memory_import", project="books", archive=str(archive))
 
     assert not out.ok and out.data["reason"] == "archive_mismatch", out
+    assert "does not hold the members its manifest lists" in out.message, out.message
 
 
 def _layer_member(name: str):

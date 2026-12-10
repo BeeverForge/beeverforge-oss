@@ -347,14 +347,16 @@ the operator role and are audited with each layer's counts. Both are refused (40
 
 | action | takes | what it does |
 |---|---|---|
-| `project_memory_export` | `project` | writes every layer `project forget` covers into one archive beside the deployment's backups; `data.path` is where, `data.counts` each carried layer's counts, `data.layers` the manifest's layers (the ones not carried each with why), `data.core` and `data.digest`. Every text is redacted, the text files people sent included; a file that is not text and holds a credential's shape is a 409 `conflict` naming it and how to discard it, nothing exported (`beeverforge project export-memory`) |
-| `project_memory_import` | `project`, `archive`, [`replace`] | restores an archive into the project registered here under the same name: `archive` is any path from the shell and, from anywhere else, a name in the deployment's import folder (a 403 otherwise). A memory already here is a 409 `memory_present` naming it, unless `replace` (a backup first, `data.backup`); a manifest or a member that does not match its digest, another project's archive, one of another product or one holding a row of another project or of a kind its layer does not carry is a 400 `archive_mismatch`, and an archive a newer core wrote a 409 `archive_newer` — nothing written in any of them. `data.counts` is what each layer restored (`beeverforge project import-memory`) |
+| `project_memory_export` | `project` | writes every layer `project forget` covers into one archive beside the deployment's backups; `data.path` is where, `data.counts` each carried layer's counts, `data.layers` the manifest's layers (the ones not carried each with why), `data.core` and `data.digest`. Every text is redacted, the text files people sent included; every other file is read whole (inflated, decoded, as its reading row reads it), and one holding a credential's shape, or one that cannot be read whole, is a 409 `conflict` naming it and how to discard it, nothing exported (`beeverforge project export-memory`) |
+| `project_memory_import` | `project`, `archive`, [`replace`] | restores an archive into the project registered here under the same name: `archive` is any path from the shell and, from anywhere else, a name in the deployment's import folder (a 403 otherwise). A memory already here is a 409 `memory_present` naming it, unless `replace` (a backup first, `data.backup`); a manifest or a member that does not match its digest, another project's archive, one of another product or one holding a row of another project or of a kind its layer does not carry, or one of any shape an export does not write, is a 400 `archive_mismatch`, and an archive a newer core wrote a 409 `archive_newer` — nothing written in any of them. `data.counts` is what each layer restored (`beeverforge project import-memory`) |
 
 `GET /api/projects/{name}/memory` streams the export's archive (`application/gzip`, its digest in
-`X-Archive-Digest`) and deletes it once sent; `POST /api/projects/{name}/memory[?replace=true]`
+`X-Archive-Digest`) and deletes it once the send ends, however it ends; `POST /api/projects/{name}/memory[?replace=true]`
 takes an archive as the request's body (up to `BEEVERFORGE_MEMORY_ARCHIVE_MAX_BYTES`, 1 GiB by
 default, a 413 past it) and answers as `POST /api/act/project_memory_import` does. A refusal of
-either is the row's whole outcome, as from `POST /api/act/{name}`.
+either is the row's whole outcome, as from `POST /api/act/{name}`. An export asked through
+`POST /api/act/project_memory_export` is not sent anywhere: it stays at `data.path`, readable by
+the deployment's user only, beside the deployment's backups, as `project forget`'s backup does.
 
 
 `[name]` is optional. Beside them, `doctor` (`project`) changes nothing and answers any floor

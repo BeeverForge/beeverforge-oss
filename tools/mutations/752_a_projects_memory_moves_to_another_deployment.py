@@ -8,20 +8,23 @@ The claims, each a row:
   1. the layers carried are forget's, the same list, and a layer with no door refuses the export
      (rows 1-3);
   2. both moves are refused while something runs on the project (rows 4-6);
-  3. an import does not write over a memory, and a replace forgets it first, a backup before
-     (rows 7-9);
+  3. an import does not write over a memory, and a replace forgets it first, a backup before,
+     keeping forget's stamp so a process not restarted writes none of it back, the imported
+     cases kept (rows 7-11);
   4. an archive is checked whole before anything is written: each member's digest, the members
      the manifest lists, the manifest's own digest, the core that wrote it, the project and the
-     product, each row's project, key and kind and the intake's stores, and where a member may be
-     written (rows 10-20);
+     product, each row's project, key and kind and the intake's stores, an archive of no shape an
+     export writes, and where a member may be written (rows 12-23);
   5. what is carried is what the stores hold now, without a credential — the files people sent
-     included: a text file redacted and renamed by its new digest, its turns following, a file
-     that is not text and holds one refusing the export — from a store that can read it back,
-     and restored whole: the intake's files, this process's copy of the cases dropped (rows
-     21-31);
-  6. the operator's rows: a path only from the shell, audited with the counts, and the panel
-     leaves no archive behind (rows 32-35);
-  7. the core version orders a development build before its release (row 36).
+     included: a text file (UTF-8 or UTF-16) redacted and renamed by its new digest, its turns
+     following, two files redacting to one keeping both names; every file read whole (its bytes,
+     a Word file's parts and text, a PDF's streams, a picture's comment, base64 runs, the rows'
+     reading), one holding a credential or not read whole refusing the export — from a store that
+     can read it back, and restored whole: the intake's files, this process's copy of the cases
+     dropped (rows 24-44);
+  6. the operator's rows: a path only from the shell, audited with the counts, the panel leaving
+     no archive behind however the send ends, and the contract naming it gzip (rows 45-49);
+  7. the core version orders a development build before its release (row 50).
 """
 
 TEST = "tests/test_a_projects_memory_moves_to_another_deployment.py"
@@ -30,6 +33,8 @@ CARRY = "beeverforge/product/memory_archive.py"
 CATALOG = "beeverforge/actions/catalog.py"
 ACTIONS = "beeverforge/actions/__init__.py"
 APP = "beeverforge/api/app.py"
+SCAN = "beeverforge/product/sent_file_scan.py"
+CASE = "beeverforge/product/case.py"
 
 MUTATIONS = [
     # 1. the layers are forget's
@@ -64,6 +69,11 @@ MUTATIONS = [
     ("a replace writes beside what was there instead of over it", CATALOG,
      "            cleared = await asyncio.to_thread(carry.clear, found, list(here))\n",
      "            cleared = []\n"),
+    ("TODAY'S DEFECT: a replace drops forget's stamp; a stale process writes old cases back",
+     CARRY, "                raw = {**raw, **({case.FORGOTTEN: stamp} if stamp else {})}\n", ""),
+    ("the stamp drops the imported cases with the stale ones", CASE,
+     "                        if case.opened_ts < forgotten and c not in held]:\n",
+     "                        if case.opened_ts < forgotten]:\n"),
     ("a replace takes no backup first", CATALOG,
      "            backup = str(await asyncio.to_thread(forget.backup, found))\n",
      '            backup = ""\n'),
@@ -100,6 +110,9 @@ MUTATIONS = [
     ("an intake carrying a store it does not keep is written", CARRY,
      "        if stray:\n            raise BadArchive(MISMATCH,",
      "        if False:\n            raise BadArchive(MISMATCH,"),
+    ("an archive of no shape an export writes fails the import instead of being refused", CARRY,
+     "    except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:\n",
+     "    except ZeroDivisionError as exc:\n"),
     ("a member climbing out of its folder is written where it points", CARRY,
      "                if (not info.isfile() or spelled.is_absolute() or \"..\" in spelled.parts\n",
      "                if (not info.isfile() or spelled.is_absolute()\n"),
@@ -115,17 +128,50 @@ MUTATIONS = [
      "    if isinstance(value, str):\n        return scrub_credentials(value)\n",
      "    if isinstance(value, str):\n        return value\n"),
     ("TODAY'S DEFECT: a text file sent with a credential leaves as it was sent", CARRY,
-     "        if text is not None and _holds_a_credential(text):\n",
+     "        if read is not None and scan.holds_a_credential(read[0]):\n",
      "        if False:\n"),
+    ("a text file in UTF-16 is read as no text, and its credential leaves", CARRY,
+     '        if data.startswith(mark):\n',
+     '        if False:\n'),
     ("TODAY'S DEFECT: a file that is not text leaves with the credential it holds", CARRY,
-     "        if text is None and _holds_a_credential(_printable(data)):\n",
-     "        if False:\n"),
-    ("a binary file is read as latin-1, and a token after a high byte passes unseen", CARRY,
-     "_holds_a_credential(_printable(data))",
-     '_holds_a_credential(data.decode("latin-1"))'),
+     "        if hidden:\n            raise Uncarriable(_unredactable(t, found, old))\n",
+     "        if False:\n            raise Uncarriable(_unredactable(t, found, old))\n"),
+    ("a file that cannot be read whole is carried unread", CARRY,
+     "        except scan.Unreadable as why:\n            raise Uncarriable(",
+     "        except scan.Unreadable as why:\n            hidden = False\n"
+     "            if False: raise Uncarriable("),
+    ("a binary file is read as latin-1, and a token after a high byte passes unseen", SCAN,
+     '    return data.translate(_PRINTABLE).decode("ascii")\n',
+     '    return data.decode("latin-1")\n'),
+    ("TODAY'S DEFECT: a Word file's parts are not inflated, nor read as Word reads them", SCAN,
+     '    if data.startswith(b"PK\\x03\\x04") or kind in _ROWS:\n        yield from _zip(',
+     '    if False:\n        yield from _zip('),
+    ("a Word file is inflated but not read as Word reads it, so a word split across runs passes",
+     SCAN, "    if kind in _ROWS:\n        row = getattr(office, _ROWS[kind])()\n",
+     "    if False:\n        row = getattr(office, _ROWS[kind])()\n"),
+    ("TODAY'S DEFECT: a PDF's compressed pages are not read", SCAN,
+     '    if data.lstrip()[:5] == b"%PDF-" or kind == "pdf":\n        yield from _pdf(',
+     '    if False:\n        yield from _pdf('),
+    ("a picture's compressed comment is not read", SCAN,
+     "    if data.startswith(_PNG):\n        yield from _png(",
+     "    if False:\n        yield from _png("),
+    ("a run of base64 (a page's data URI) is not decoded", SCAN,
+     "    for found in _BASE64.finditer(plain):\n",
+     "    for found in []:\n"),
+    ("a file no row opens is read as holding nothing", SCAN,
+     "    elif not (read.fallback == \"scanned\" or read.reason == \"it holds no text\"):\n"
+     "        # a PDF",
+     "    elif False:\n        # a PDF"),
+    ("an old binary office file is carried unread", SCAN,
+     "    if data.startswith(_OLE):\n        raise Unreadable(",
+     "    if False:\n        raise Unreadable("),
     ("a file carried redacted keeps the name of the file it was", CARRY,
      '            rel = f"attachments/{renamed[ident][0]}.json"\n',
      ""),
+    ("TODAY'S DEFECT: two files that redact to the same bytes keep one conversation's name",
+     CARRY, '                    "names": {**(held.get("names") or {}), '
+            '**(meta.get("names") or {})}}\n',
+     '                    }\n'),
     ("a turn names a file carried redacted by the digest it had", CARRY,
      '                sent["id"], sent["size"] = renamed[sent["id"]]\n',
      "                pass\n"),
@@ -148,8 +194,11 @@ MUTATIONS = [
      "                out[carried] = outcome.data[carried]\n",
      "            if carried in outcome.data:\n                pass\n"),
     ("the streamed archive stays on the server", APP,
-     "background=BackgroundTask(written.unlink, missing_ok=True)",
-     "background=None"),
+     "        finally:\n            Path(self.path).unlink(missing_ok=True)\n",
+     "        finally:\n            pass\n"),
+    ("the contract says the archive is JSON", APP,
+     '@app.get("/api/projects/{name}/memory", dependencies=_AUTH, response_class=_Archive)',
+     '@app.get("/api/projects/{name}/memory", dependencies=_AUTH)'),
     ("an archive sent to the panel stays in its import folder", APP,
      "    finally:\n        held.unlink(missing_ok=True)\n",
      "    finally:\n        pass\n"),

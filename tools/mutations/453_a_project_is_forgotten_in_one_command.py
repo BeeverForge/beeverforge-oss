@@ -168,8 +168,8 @@ MUTATIONS = [
 
     # ── 6. a stale process cannot write forgotten cases back ──────────────────────────────────
     ("a save writes back the cases opened before the forgetting", CASE,
-     "            for cid in [c for c, case in cases.items() if case.opened_ts < forgotten]:",
-     "            for cid in [c for c, case in cases.items() if case.opened_ts < 0]:"),
+     "                        if case.opened_ts < forgotten and c not in held]:",
+     "                        if case.opened_ts < 0 and c not in held]:"),
 
     ("the forgetting leaves no stamp for the processes it cannot reach", CASE,
      '            emptied = json.dumps({"cases": [], FORGOTTEN: now})',

@@ -26,9 +26,12 @@ WHAT IS NOT IN IT. The index lines, the search record and the recall indexes are
 conversations (ADR-0053 D6) and the next read rebuilds them; no credential is carried: every text
 the archive holds goes through the same redactor a facts file does (`model.scrub_credentials`),
 the text files people sent included: one the redactor changes is carried under its new digest, and
-its name and the turns that sent it follow. A file that is not text cannot be redacted safely, so
-one whose bytes carry a credential's shape refuses the export by name, with the remedy; every
-other file is carried as it was sent, named by its own digest.
+its name and the turns that sent it follow (two files that redact to the same bytes are one
+file, every conversation keeping its name for it). Every file is then read whole
+(`sent_file_scan`): inflated, decoded and as the deployment's reading rows read it. One that
+still holds a credential cannot be redacted without breaking it, and one that cannot be read
+whole cannot be vouched for, so either refuses the export by name, with the remedy; every other
+file is carried as it was sent, named by its own digest. A picture's pixels are not read.
 
 ONE ARCHIVE, CHECKED BEFORE ANYTHING IS WRITTEN. A gzipped tar: `manifest.json` (the layers, their
 counts, the core that wrote it, the digest of every member and the manifest's own digest) and one
@@ -224,12 +227,27 @@ def _state_files(t: forget.Target) -> dict[str, Path]:
 
 #: Where the bytes of a file sent in a conversation are kept, each named by its own digest.
 _BLOB = "attachments/blobs/"
+#: The document types that are text, and redacted as text; every other file is read whole for a
+#: credential and carried as it was sent, or refused (`sent_file_scan`).
+_TEXT_TYPES = {"text", "markdown", "mermaid", "html", "drawio", "svg", "email"}
+#: A byte-order mark, and the codec it says a text file is in.
+_BOMS = ((b"\xef\xbb\xbf", "utf-8-sig"), (b"\xff\xfe\x00\x00", "utf-32"),
+         (b"\x00\x00\xfe\xff", "utf-32"), (b"\xff\xfe", "utf-16"), (b"\xfe\xff", "utf-16"))
 
 
-def _holds_a_credential(text: str) -> bool:
-    from beeverforge.product.model import scrub_credentials
-
-    return scrub_credentials(text) != text
+def _as_text(data: bytes) -> tuple[str, str] | None:
+    """`(text, codec)` for a file that is text — UTF-8, or the Unicode its byte-order mark names
+    — None for one that is not."""
+    for mark, codec in _BOMS:
+        if data.startswith(mark):
+            try:
+                return data.decode(codec), codec
+            except UnicodeDecodeError:
+                return None
+    try:
+        return data.decode("utf-8"), "utf-8"
+    except UnicodeDecodeError:
+        return None
 
 
 def _sent_files(t: forget.Target, found: dict[str, Path]) -> tuple[dict[str, bytes],
@@ -239,10 +257,13 @@ def _sent_files(t: forget.Target, found: dict[str, Path]) -> tuple[dict[str, byt
 
     NO CREDENTIAL LEAVES IN A FILE EITHER. A text file goes through the redactor like every other
     text here, and one that held a credential is carried redacted under the digest of what is
-    left, which is its name. A file that is not text cannot be redacted without breaking it, so
-    one whose bytes hold what the redactor knows refuses the export, naming the file and how to
-    discard it: left out, it would be a file the conversation names and the archive does not hold;
-    carried, the credential leaves with it."""
+    left, which is its name. Every file is then read whole (`sent_file_scan`: its bytes, inflated,
+    decoded, and as the deployment's reading rows read it): one that still holds a credential —
+    inside a Word file, a PDF's page, an e-mail's base64 — cannot be redacted without breaking it,
+    and one that cannot be read whole cannot be vouched for, so either refuses the export, naming
+    the file and how to discard it. Left out, it would be a file the conversation names and the
+    archive does not hold; carried, the credential would leave with it."""
+    from beeverforge.product import sent_file_scan as scan
     from beeverforge.product.model import scrub_credentials
 
     out: dict[str, bytes] = {}
@@ -251,14 +272,19 @@ def _sent_files(t: forget.Target, found: dict[str, Path]) -> tuple[dict[str, byt
         if not rel.startswith(_BLOB):
             continue
         old, data = rel[len(_BLOB):], path.read_bytes()
+        kind = _type_of(found, old)
+        clean = data
+        read = _as_text(data) if kind in _TEXT_TYPES or not kind else None
+        if read is not None and scan.holds_a_credential(read[0]):
+            text, codec = read
+            clean = scrub_credentials(text).encode(codec)
         try:
-            text: str | None = data.decode("utf-8")
-        except UnicodeDecodeError:
-            text = None
-        if text is None and _holds_a_credential(_printable(data)):
+            hidden = scan.credential_in(clean, kind)
+        except scan.Unreadable as why:
+            raise Uncarriable(_unread(t, found, old, str(why))) from None
+        if hidden:
             raise Uncarriable(_unredactable(t, found, old))
-        if text is not None and _holds_a_credential(text):
-            clean = scrub_credentials(text).encode("utf-8")
+        if clean != data:
             new = hashlib.sha256(clean).hexdigest()
             renamed[old] = (new, len(clean))
             out[_BLOB + new] = clean
@@ -267,25 +293,39 @@ def _sent_files(t: forget.Target, found: dict[str, Path]) -> tuple[dict[str, byt
     return out, renamed
 
 
-def _printable(data: bytes) -> str:
-    """A binary file's printable ASCII runs, every other byte a space — what `strings` reads. Not
-    `latin-1`: a byte such as 0xff decodes to a letter there, and a token right after it is then
-    no word of its own to the redactor's shapes (`\\b`), so it passed unseen."""
-    return bytes(b if 32 <= b < 127 or b in (9, 10, 13) else 32 for b in data).decode("ascii")
+def _meta_of(found: dict[str, Path], ident: str) -> dict:
+    meta = found.get(f"attachments/{ident}.json")
+    try:
+        held = json.loads(meta.read_bytes()) if meta else {}
+    except (OSError, ValueError):
+        held = {}
+    return held if isinstance(held, dict) else {}
+
+
+def _type_of(found: dict[str, Path], ident: str) -> str:
+    return str(_meta_of(found, ident).get("type") or "")
+
+
+def _called(found: dict[str, Path], ident: str) -> str:
+    names = sorted(set((_meta_of(found, ident).get("names") or {}).values()))
+    return ", ".join(repr(n) for n in names) or "a file"
+
+
+def _discard(ident: str) -> str:
+    return (f"discard it from its conversation (`product_discard_attachment`, attachment "
+            f"{ident}), then export again")
 
 
 def _unredactable(t: forget.Target, found: dict[str, Path], ident: str) -> str:
-    meta = found.get(f"attachments/{ident}.json")
-    try:
-        names = sorted(set((json.loads(meta.read_bytes()).get("names") or {}).values())
-                       ) if meta else []
-    except (OSError, ValueError):
-        names = []
-    called = ", ".join(repr(n) for n in names) or "a file"
-    return (f"{called} (attachment {ident}), sent in a conversation of {t.name}, is not text and "
-            f"holds what looks like a credential, so it cannot be redacted and may not leave in "
-            f"an archive — discard it from its conversation (`product_discard_attachment`, "
-            f"attachment {ident}), then export again")
+    return (f"{_called(found, ident)} (attachment {ident}), sent in a conversation of {t.name}, "
+            f"holds what looks like a credential where it cannot be redacted without breaking "
+            f"the file, so it may not leave in an archive — {_discard(ident)}")
+
+
+def _unread(t: forget.Target, found: dict[str, Path], ident: str, why: str) -> str:
+    return (f"{_called(found, ident)} (attachment {ident}), sent in a conversation of {t.name}, "
+            f"cannot be read whole to check it for a credential ({why}), so it may not leave in "
+            f"an archive — {_discard(ident)}")
 
 
 def _read_conversations(t: forget.Target):
@@ -302,7 +342,16 @@ def _read_conversations(t: forget.Target):
         if rel.startswith("attachments/") and ident in renamed:
             rel = f"attachments/{renamed[ident][0]}.json"
             meta = {**meta, "size": renamed[ident][1]}
-        files[rel] = _json(_scrubbed(meta))
+        meta = _scrubbed(meta)
+        # TWO FILES MAY COME TO ONE DIGEST: two `.env` files differing only in their token redact
+        # to the same bytes, or to those of a file somebody sent already clean. One file then, and
+        # every conversation that sent either keeps its name for it — a later meta written over
+        # an earlier one left a conversation naming a file the import no longer listed
+        if rel in files and rel.startswith("attachments/") and isinstance(meta, dict):
+            held = json.loads(files[rel])
+            meta = {**held, **meta,
+                    "names": {**(held.get("names") or {}), **(meta.get("names") or {})}}
+        files[rel] = _json(meta)
     for row in rows:
         for sent in (row.get("extra") or {}).get("attachments") or []:
             if isinstance(sent, dict) and sent.get("id") in renamed:
@@ -425,6 +474,14 @@ def _write_intake(t: forget.Target, doc: dict, _files) -> dict[str, int]:
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
         with lock_beside(path).held(timeout=10.0):
+            if name == "cases":
+                # FORGET'S STAMP STAYS: a replace forgot the cases here first, and a worker or a
+                # panel not restarted since still holds them; the stamp is how its next save is
+                # told not to write them back (`case._save`), the imported cases kept because the
+                # file holds them
+                stamp = max(_read_json(path).get(case.FORGOTTEN) or 0.0,
+                            raw.get(case.FORGOTTEN) or 0.0)
+                raw = {**raw, **({case.FORGOTTEN: stamp} if stamp else {})}
             replace_atomically(path, json.dumps(raw, ensure_ascii=False))
     # THIS PROCESS'S COPY OF THE CASES, DROPPED: the next read loads the file just written. The
     # worker's and the panel's are said (`RESTART_SENTENCE`), as forget says them
@@ -613,9 +670,21 @@ def read(path: Path, t: forget.Target) -> Archive:
     """The archive at `path`, checked for `t` before anything is written. RAISES `BadArchive`:
     `MISMATCH` for a manifest or a member whose digest is not the one written, a member the
     manifest does not list, a layer this core does not know, or another project's memory; `NEWER`
-    for one a newer core wrote."""
-    members = _members(Path(path))
+    for one a newer core wrote — and `MISMATCH` for any archive of a shape no export writes
+    (a format that is no number, layers that are no list, a member that is not JSON): a file
+    nobody's export wrote is a mismatch to say, never a failure of the import's own."""
     redo = "nothing was imported; export it again from the deployment it came from"
+    try:
+        return _read(Path(path), t, redo)
+    except BadArchive:
+        raise
+    except (ValueError, TypeError, AttributeError, KeyError, IndexError) as exc:
+        raise BadArchive(MISMATCH, f"{path} is not of the shape an export writes "
+                                   f"({type(exc).__name__}: {exc}) — {redo}") from None
+
+
+def _read(path: Path, t: forget.Target, redo: str) -> Archive:
+    members = _members(path)
     try:
         manifest = json.loads(members.pop(MANIFEST))
         assert isinstance(manifest, dict)
