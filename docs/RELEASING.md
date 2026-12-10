@@ -237,6 +237,16 @@ again, has the go of whoever may tag:
   of them approves it on the run's page. Being able to write here is not being allowed to tag.
 
 `scripts/nightly_release.py go` says which, and the tracking issue says how the release started.
+It also reads `release-by-hand` before any job names it, and stops unless the environment deploys
+from `main` only, as `release` does.
+
+A go that is refused, or whose approval times out, is written in the tracking issue, which is then
+closed: nothing was tagged.
+
+**"Re-run failed jobs" inherits the first run's go.** `plan` and `go` are not run again and their
+outputs are reused, so `tag` pushes the tag without asking anybody. It only finishes a release that
+already had its go, on the commit that already merged, and the rehearsal has to pass again. A
+release that was refused is not finished that way: start it again.
 
 What a run does, each step being the one [Making a release](#making-a-release) describes:
 
@@ -288,7 +298,8 @@ says why, as below.
 **A night that cannot release says why in an issue**, and takes no further step:
 - before the release has a tracking issue (a red CI on `main`, a release left half made, a hotfix
   `main` cannot carry), in the issue `The nightly release did not start`, one comment a night;
-- after that, in the tracking issue, which then stays open.
+- after that, in the tracking issue, which then stays open, except when a go was refused: the
+  issue says so and is closed.
 
 A release that stopped after its version pull request merged leaves `main` declaring a final
 version that has no tag. The next night does not release over it: finish that release by hand from

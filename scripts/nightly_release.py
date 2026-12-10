@@ -119,6 +119,8 @@ MOVED = 3
 ENVIRONMENT = "release"
 BY_HAND = "release-by-hand"
 MANAGERS = "release-managers"
+#: The one branch both environments deploy from.
+MAIN = "main"
 
 #: The issue that says what a release's own pull requests may contain. Each of them names it with
 #: a closing word, because that is how the review finds the scope it reads a pull request against
@@ -287,8 +289,28 @@ def go(event: str, attempt: int, actor: str, *, repo: str,
     if asked != [f"Team {MANAGERS}"]:
         raise Stop(f"{cannot}asks {', '.join(asked)} for a review, and not the team "
                    f"`{MANAGERS}` alone{setup}")
+    _from_main_only(rules, run, repo, cannot, setup)
     return BY_HAND, (f"by hand, by {actor}: a release manager lets it through, in the "
                      f"environment `{BY_HAND}`")
+
+
+def _from_main_only(rules: dict, run: Callable[[list[str]], str], repo: str, cannot: str,
+                    setup: str) -> None:
+    """Stop unless the environment `release-by-hand` deploys from `main` and from nothing else:
+    a go given there is a go for a run of that branch only, as the environment `release` is."""
+    only = f"{cannot}does not deploy from `{MAIN}` only"
+    policy = rules.get("deployment_branch_policy") or {}
+    if not policy.get("custom_branch_policies"):
+        raise Stop(f"{only}: it allows every branch{setup}")
+    try:
+        listed = json.loads(run(["gh", "api", f"repos/{repo}/environments/{BY_HAND}"
+                                              f"/deployment-branch-policies"]))
+    except (Stop, ValueError) as error:
+        raise Stop(f"{cannot}could not have its branches read ({error}){setup}") from None
+    named = sorted(f"{found.get('type') or 'branch'} {found.get('name')}"
+                   for found in listed.get("branch_policies") or [])
+    if named != [f"branch {MAIN}"]:
+        raise Stop(f"{only}: it allows {', '.join(named) or 'no branch'}{setup}")
 
 
 def _reviewer(reviewer: dict) -> str:

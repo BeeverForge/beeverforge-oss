@@ -775,8 +775,9 @@ class Asked:
     start by hand asks for a review."""
 
     def __init__(self, role: str | None = "write", reviewers=(("Team", "release-managers"),),
-                 environment: bool = True):
+                 environment: bool = True, branches=("main",), custom: bool = True):
         self.role, self.reviewers, self.environment = role, reviewers, environment
+        self.branches, self.custom = branches, custom
         self.calls: list[str] = []
 
     def __call__(self, command: list[str]) -> str:
@@ -790,11 +791,17 @@ class Asked:
             if not self.environment:
                 raise NIGHT.Stop("`gh api` failed: HTTP 404: Not Found")
             rules = [{"type": "branch_policy"}]
+            policy = ({"protected_branches": False, "custom_branch_policies": True} if self.custom
+                      else None)
             if self.reviewers:
                 rules.append({"type": "required_reviewers", "reviewers": [
                     {"type": kind, "reviewer": {"slug": name, "login": name}}
                     for kind, name in self.reviewers]})
-            return json.dumps({"name": "release-by-hand", "protection_rules": rules})
+            return json.dumps({"name": "release-by-hand", "protection_rules": rules,
+                               "deployment_branch_policy": policy})
+        if command[2] == "repos/o/r/environments/release-by-hand/deployment-branch-policies":
+            return json.dumps({"total_count": len(self.branches), "branch_policies": [
+                {"name": name, "type": "branch"} for name in self.branches]})
         raise AssertionError(command)
 
 
@@ -841,6 +848,10 @@ def test_a_night_started_again_by_a_person_is_a_start_by_hand():
     (Asked(reviewers=()), "asks nobody"),
     (Asked(reviewers=(("Team", "everybody"),)), "everybody"),
     (Asked(reviewers=(("Team", "release-managers"), ("User", "a-friend"))), "a-friend"),
+    (Asked(custom=False), "from `main` only"),
+    (Asked(branches=()), "from `main` only"),
+    (Asked(branches=("main", "dev")), "dev"),
+    (Asked(branches=("release/*",)), "release/*"),
 ])
 def test_a_start_by_hand_stops_when_its_environment_would_let_anybody_through(asked, said):
     """GitHub creates an environment a job names and nobody made, with no rule at all: the wait
@@ -1894,7 +1905,8 @@ def test_one_release_at_a_time_and_a_step_that_fails_stops_it():
 
 def test_the_jobs_run_in_the_order_the_release_is_made():
     jobs = _workflow()["jobs"]
-    assert list(jobs) == ["plan", "go", "version", "rehearse", "tag", "after", "not-started"]
+    assert list(jobs) == ["plan", "go", "refused", "version", "rehearse", "tag", "after",
+                          "not-started"]
     assert jobs["go"]["needs"] == "plan"
     assert set(jobs["version"]["needs"]) == {"plan", "go"}
     assert jobs["go"]["if"] == jobs["version"]["if"] == "needs.plan.outputs.release == 'true'"
@@ -2024,6 +2036,29 @@ def test_a_night_that_cannot_release_says_why_in_an_issue():
         assert last["if"] == "always()" and "gh issue comment" in last["run"], name
     for name in ("version", "tag", "after"):
         assert "STOPPED" in _steps(jobs[name])[-1]["env"], name
+
+
+def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it():
+    """#883: `version` is skipped when `go` fails, and `not-started` needs only `plan`: the issue
+    `plan` opened would stay open and empty."""
+    refused = _workflow()["jobs"]["refused"]
+    assert refused["needs"] == ["plan", "go"]
+    condition = refused["if"]
+    assert "always()" in condition and "needs.plan.outputs.issue != ''" in condition
+    assert "needs.go.result == 'failure'" in condition and "needs.go.result == 'cancelled'" in condition
+    assert refused["permissions"] == {"issues": "write"}
+    text = _text(refused)
+    assert "gh issue comment" in text and "gh issue close" in text
+    assert "Nothing was tagged" in text
+    assert refused["env"]["ISSUE"] == "${{ needs.plan.outputs.issue }}"
+
+
+def test_a_re_run_of_failed_jobs_says_it_inherits_the_first_runs_go():
+    go = _text(_workflow()["jobs"]["go"])
+    assert "Re-run failed jobs" in go and "go" in go and "inherit" in go
+    night = (ROOT / "docs" / "RELEASING.md").read_text().split("## The night, by itself")[1]
+    night = night.split("\n## ")[0]
+    assert "Re-run failed jobs" in night and "inherits" in night
 
 
 def test_every_command_the_workflows_give_the_script_is_one_it_has():
