@@ -7,6 +7,34 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.8 (2026-12-10)
+
+### New behaviour
+
+- **A project can hold back TO-DO cards that carry none of a set of required labels.** `beeverforge project pickup-requires-any <project> origin` (the catalogue row `pickup_requires_any`) gives a project a list of labels, and the poller then picks up only the cards that carry at least one of them, matched without regard to case or surrounding space. A card that carries none stays in TO-DO, untouched, for a person to triage: it is not moved, commented on or labelled, and the worker's log names it once while it stays held. The hold comes before the free-slot cut and before `pickup_priority`'s ordering, so it never reorders. The labels are read in the query that lists the column. Empty, the default, picks up every card as before. `doctor` reports the list and how many cards it holds, `/api/projects` reports the list, and every deployment sharing one board should carry the same one (#981).
+- **A project's cards can be on Jira while its code is on GitHub, set entirely through actions.** `project_add` and `project_update` take `tracker`, the tracker's kind when it is not the forge's (`beeverforge project add web <github url> --tracker jira`): the forge and its CI stay GitHub's, the tracker and board are Jira's, and `token_env` names the tracker's credential. The new `project_set_tracker_options` row (`beeverforge project set-tracker-options`) sets the options the tracker reads — on Jira `site`, `email`, `project_key`, `scope_jql`, `status_map`, `not_delivered_status`, `not_delivered_resolution` and the rest of its row's — and refuses, in one sentence and with nothing written, an option the tracker does not read, an unbalanced `scope_jql`, a malformed `status_map`, a stage the core does not define or two stages on one status, a `site` or `api_base` that is not a plain https address, a `project_key` that is not an upper-case key, and anything with a credential's shape, which is never repeated back. A `status_map` is merged into the one held, stage by stage. Moving a project to a Jira board and back keeps its model, language, box image, previews and rounds, and registry entries written before load unchanged (#1010).
+  - A Jira tracker takes an optional `api_base`, the base of every REST call when that is not the site: an Atlassian service account's scoped token is honoured only through Atlassian's gateway (`https://api.atlassian.com/ex/jira/<cloudId>`). Links a person opens stay on `site`; unset, everything is on the site as before. A Jira tracker now refuses to be built on an `http://` or `file://` address, an address carrying user-info, or a project key holding anything but letters, digits and `_`, since its account's credential is sent to the one and the other is written into every query.
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.7
+
+- #981 A project can hold back TO-DO cards that carry none of a set of required labels (pull request #989)
+- #1010 A project's Jira tracker options (site, account, project key, scope, status map) are set through actions, with the forge and the tracker of different kinds (pull request #1072)
+
+### Merged since v0.3.7
+
+- #989 #981: A project can hold back TO-DO cards that carry none of a set of required labels, issue #981
+- #1072 #1010: A project's Jira tracker options are set through actions, with the forge and the tracker of different kinds, issue #1010
+
 ## 0.3.7 (2026-12-10)
 
 ### New behaviour
