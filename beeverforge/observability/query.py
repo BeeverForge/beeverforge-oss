@@ -190,6 +190,31 @@ def _an_ending(event: dict) -> bool:
         and "by" in event["data"]
 
 
+def last_ending(project, issue: str) -> tuple[str, str]:
+    """How `issue`'s journal last recorded a job ENDED (`_an_ending`): `(state, reason)`, `("", "")`
+    when it records none — no journal here, or no job of the card has ended. The reason tells a
+    cancelled job's `on_hold` from a park (`contracts.state.A_CANCELLED_JOB`). RAISES `OSError` when
+    the journal could not be read: an unread journal is not one that says nothing.
+
+    THE RECORD THAT OUTLIVES THE ENGINE (#750): the worker's boot and doctor read a held claim's
+    park here, because the engine keeps a closed job for its retention window only."""
+    from beeverforge.paths import events_file
+
+    path = events_file(project, issue)
+    if not path.is_file():
+        return "", ""
+    said = ("", "")
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and _an_ending(event):
+            said = (str(event.get("message") or "").strip(),
+                    str(event["data"].get("reason") or "").strip())
+    return said
+
+
 def _rejected(event: dict) -> bool:
     """A review line whose decision is `rejected` (`machine.py`: `"<decision> (score N)…"`) —
     advisory or blocking alike: the reviewer said no either way, and the mode only decides what

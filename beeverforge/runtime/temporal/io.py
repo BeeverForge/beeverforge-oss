@@ -139,6 +139,13 @@ class JobParams(BaseModel):
     another_pass: str = ""
     passes_spent: int = 0
     change: int = 0
+    #: WHETHER THIS JOB CLAIMS ITS CARD before it moves or writes anything (#749): the project's
+    #: `shared_board`, stamped by whoever starts the job, for `language`'s reason — the workflow may
+    #: not read the registry. ONLY THE FLAG: the deployment the claim names is decided by the
+    #: worker that runs the claim (`claim_card`), never by the process that started the job, whose
+    #: environment may name another. A history that predates the field reads False, and replays
+    #: without a claim, as it ran.
+    shared_board: bool = False
 
     def traits(self) -> BoxTraits:
         """What the WORKFLOW may ask about this job's box, with no I/O: the stamped traits, else the
@@ -367,6 +374,24 @@ class TicketRef(BaseModel):
 
     project: str
     issue: str
+
+
+class ClaimId(BaseModel):
+    """The id a worker claims cards as, and whether it is configured (#749) — the live worker's own
+    answer to `doctor` run elsewhere (`DeploymentProbeWorkflow`)."""
+
+    deployment: str
+    configured: bool = False
+
+
+class ClaimInput(BaseModel):
+    """A job's claim on its card (#749): the card and the job's run. NO DEPLOYMENT: the worker
+    that runs the claim names itself (`runtime/claims.deployment_id`), the one place it is
+    decided."""
+
+    project: str
+    issue: str
+    run: str = ""
 
 
 class AskInput(BaseModel):

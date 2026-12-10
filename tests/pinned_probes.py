@@ -195,6 +195,9 @@ GREEN_ANSWERS: dict[str, Any] = {
     "pickup_priority": lambda: [],
     # `rounds` on: the ordinary deployment runs its own rounds, said on its own green line.
     "rounds": lambda: "on",
+    # No shared board (#749): this deployment alone works it, said on its own green line.
+    "shared_board": lambda: (False, "", ""),
+    "held_claims": lambda: [],
 }
 
 

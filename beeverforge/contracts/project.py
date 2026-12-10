@@ -361,6 +361,14 @@ class Project(BaseModel):
     #: Pickup never reads this. A bare `on`/`off` in YAML 1.1 is a boolean; both spellings read.
     rounds: Literal["on", "off"] = "on"
 
+    #: WHETHER ANOTHER DEPLOYMENT WORKS THIS PROJECT'S BOARD TOO (#749). On, every job claims its
+    #: card first, before it moves or writes anything, with a create in the card's repository only
+    #: one deployment can win (`runtime/claims.py`): the winner works the card, a job that finds it
+    #: claimed by another deployment ends `claimed_elsewhere`, and a scan leaves such a card in the
+    #: column. Off — the default — the pickup makes no call for it. A forge with no atomic create
+    #: cannot claim, and `doctor` refuses the setting there. The operator's, in the registry.
+    shared_board: bool = False
+
     #: Whether this project's board may receive work that exists to TEST THE FACTORY (ADR-0027).
     #:
     #: FALSE BY DEFAULT, and the default is the whole point. Proving the pipeline works needs a

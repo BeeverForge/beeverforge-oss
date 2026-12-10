@@ -276,7 +276,7 @@ def test_BOTH_drivers_say_the_same_thing_and_neither_keeps_a_copy():
     attended = (ROOT / "beeverforge" / "orchestrator" / "machine.py").read_text()
 
     assert "after_merge.NOTHING_FOLLOWS" in durable and "after_merge.NOTHING_FOLLOWS" in attended
-    tell = "the factory is not looking"
+    tell = "The factory is not watching any deploy"
     assert tell in after_merge.NOTHING_FOLLOWS
     assert tell not in durable, "the durable driver kept a copy of the sentence"
     assert tell not in attended, "the attended driver wrote its own"

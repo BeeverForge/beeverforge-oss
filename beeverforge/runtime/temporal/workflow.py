@@ -50,6 +50,7 @@ with workflow.unsafe.imports_passed_through():
     )
     from beeverforge.contracts.project import ADJUST_PASSES
     from beeverforge.contracts.run import FROM_THE_FORGE
+    from beeverforge.contracts.state import A_CANCELLED_JOB, KEEPS_ITS_CLAIM
     from beeverforge.lifecycle.handed_back import recorded_park
     from beeverforge.namespace import job_branch
 
@@ -70,6 +71,7 @@ with workflow.unsafe.imports_passed_through():
         check_ci_status,
         check_deploy_status,
         check_pr_status,
+        claim_card,
         close_pr,
         coordinator_advise,
         diagnose_impediment,
@@ -115,6 +117,7 @@ with workflow.unsafe.imports_passed_through():
         record_outcome,
         refresh_knowledge,
         refresh_product_knowledge,
+        release_claim,
         release_prod,
         repair_ci,
         review_pr,
@@ -126,6 +129,7 @@ with workflow.unsafe.imports_passed_through():
         techlead_watch,
         tell_the_requester,
         tell_the_requester_it_merged,
+        the_claim_id,
         update_pr_branch,
         verify_gate_seal,
         work_history_projects,
@@ -137,6 +141,8 @@ with workflow.unsafe.imports_passed_through():
         AskInput,
         BoxProveInput,
         CiRepairInput,
+        ClaimId,
+        ClaimInput,
         CoordinatorInput,
         CoordinatorItem,
         CoordinatorSayInput,
@@ -322,6 +328,23 @@ _A_LATER_CHANGE_WATCHES_ITS_OWN_DEPLOY = "a-later-change-watches-its-own-deploy"
 #: request is known and the read could change what happens, so no other job records a marker.
 _ENDED_OUTSIDE_BEFORE_A_PASS = "a-pr-ended-outside-ends-the-next-pass"
 _A_CLOSE_ENDS_THE_WATCH = "a-pr-closed-outside-ends-the-watch"
+#: The patch a job claims its card under, before anything else it does (#749). Asked only by a job
+#: whose input says its board is shared, so a job of a board nobody shares records no marker.
+_CLAIM_THE_CARD_FIRST = "claim-the-card-first"
+#: The patch a job releases its claim under, at its one exit (#750). Asked only by a job whose board
+#: is shared and whose ending is not a park, so no other job records a marker.
+_RELEASE_THE_CLAIM_AT_THE_END = "release-the-claim-at-the-end"
+#: THE ENDINGS THAT KEEP THE CARD'S CLAIM (#750) — `contracts.state.KEEPS_ITS_CLAIM`, the one set
+#: the worker's boot and doctor read too.
+_PARKS_KEEP_THE_CLAIM = KEEPS_ITS_CLAIM
+
+
+def _the_jobs_run() -> str:
+    """The run a job's claim names (#749/#750): the FIRST run of its chain, so a run that continued
+    as new still names the claim its job took, and a card started again (a fresh chain) names
+    another — which is what tells an old job's claim from this one's."""
+    info = workflow.info()
+    return info.first_execution_run_id or info.run_id
 # Post-merge deploy watch (ADR-0005): a project's own CI deploys on push to main; we observe
 # that run on the merge commit and notify its outcome. Poll gently — a deploy is minutes.
 _DEPLOY_POLL = timedelta(minutes=1)
@@ -371,6 +394,43 @@ class GateKeyProbeWorkflow:
             GateSealInput(kind="gate_key_probe", fields=["probe"], seal=seal),
             start_to_close_timeout=timedelta(minutes=1),
             retry_policy=RetryPolicy(maximum_attempts=1),
+        )
+
+
+@workflow.defn
+class DeploymentProbeWorkflow:
+    """The id the WORKER claims cards as (#749), answered by whichever worker picks up the queue.
+
+    `doctor` judges a shared board by the id the claims name, and the claim reads it on the worker.
+    Run in the panel, doctor's own environment may name another; a record on disk may be one the
+    worker could not overwrite (a file of another uid, a read-only volume). So it asks the live
+    worker, as `GateKeyProbeWorkflow` asks it about the gate key; no answer leaves the id unknown,
+    and doctor fails closed on that. `asked_by` names who asked, in the engine's history."""
+
+    @workflow.run
+    async def run(self, asked_by: str) -> ClaimId:
+        return await workflow.execute_activity(
+            the_claim_id,
+            start_to_close_timeout=timedelta(seconds=30),
+            retry_policy=RetryPolicy(maximum_attempts=1),
+        )
+
+
+@workflow.defn
+class ClaimReleaseWorkflow:
+    """Release a card's claim AS THE WORKER'S DEPLOYMENT (#750), for a job that runs no code of its
+    own any more: a stopped job, whose workflow was terminated, and a card a person closed. Started
+    by the panel or the CLI, answered by the worker that picks up the queue, which names itself —
+    so a process with another environment never releases a claim under a name the worker does not
+    answer to, and the worker releases only its own (`release_claim`). Answers `""` when released
+    or absent, else the holder that has it."""
+
+    @workflow.run
+    async def run(self, inp: ClaimInput) -> str:
+        return await workflow.execute_activity(
+            release_claim, inp,
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=RetryPolicy(maximum_attempts=3),
         )
 
 
@@ -1904,16 +1964,48 @@ class JobWorkflow:
             result = await self._lifecycle(params)
         except asyncio.CancelledError:
             await self._cleanup(params, shield=True)  # workflow cancelled → stop tasks
-            await self._journal_outcome(params, JobState.ON_HOLD.value,
-                                        "the workflow was cancelled or terminated", shield=True)
+            await self._journal_outcome(params, JobState.ON_HOLD.value, A_CANCELLED_JOB,
+                                        shield=True)
+            await self._release_claim(params, shield=True)  # stopped: the card is free (#750)
             raise
         except Exception as exc:
             await self._cleanup(params, shield=False)  # failed after retries → stop tasks
             await self._journal_outcome(params, JobState.FAILED.value, describe(exc, limit=200))
+            await self._release_claim(params)  # failed: the card is free (#750)
             raise
         await self._journal_outcome(params, result.state.value, result.note or "",
                                     pr_url=result.pr_url or "")
+        if result.state not in _PARKS_KEEP_THE_CLAIM:
+            await self._release_claim(params)
         return result
+
+    async def _release_claim(self, params: JobParams, *, shield: bool = False) -> None:
+        """Release this job's claim on its card, at its one exit (#750) — for a board that is
+        shared, and only the claim THIS JOB took (`release_claim` names its run): a claim another
+        deployment took meanwhile is left as it is.
+
+        THE ONE EXIT, for `_journal_outcome`'s reason: a claim released in each terminal branch is
+        the rule spread over a dozen sites, and the branch that forgot it holds the card against
+        every other deployment for ever. A park a person answers is not released
+        (`_PARKS_KEEP_THE_CLAIM`).
+
+        VERSIONED, a new command on a path in-flight jobs replay; SHIELDED on cancellation, as the
+        journal is; BEST-EFFORT, as the journal is: the job has ended, and a release that failed
+        is logged and found again by the worker's boot and by doctor, never a changed outcome."""
+        if not params.shared_board or not workflow.patched(_RELEASE_THE_CLAIM_AT_THE_END):
+            return
+        call = workflow.execute_activity(
+            release_claim,
+            ClaimInput(project=params.project, issue=params.issue, run=_the_jobs_run()),
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=_RETRY,
+        )
+        try:
+            await (asyncio.shield(call) if shield else call)
+        except Exception:  # noqa: BLE001 — never mask the ending this follows
+            workflow.logger.warning(
+                "#%s ended and its claim could not be released — the worker releases it when it "
+                "next starts, doctor lists it, and `claim_release` frees it now", params.issue)
 
     async def _journal_outcome(self, params: JobParams, state: str, note: str, *,
                                shield: bool = False, pr_url: str = "") -> None:
@@ -3351,6 +3443,25 @@ class JobWorkflow:
             "passes_spent": self._adjust_passes,
             "change": params.change + 1}))
 
+    async def _claimed_elsewhere(self, params: JobParams) -> RunResult | None:
+        """Claim the card for the deployment whose worker runs the claim (#749): None when it holds
+        the claim, else the job's ending, `claimed_elsewhere`, naming the holder. It frees the slot
+        by ending; the one journal line is `run`'s, at the job's one exit.
+
+        A CLAIM THAT COULD NOT BE DECIDED RAISES, through `run`, which ends the job as failed with
+        the activity's sentence: never a win, and never a card dropped on a guess."""
+        holder = await workflow.execute_activity(
+            claim_card,
+            ClaimInput(project=params.project, issue=params.issue, run=_the_jobs_run()),
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=_RETRY,
+        )
+        if not holder:
+            return None
+        return RunResult(ticket_id=params.issue, state=JobState.CLAIMED_ELSEWHERE,
+                         note=f"another deployment, {holder}, holds this card's claim, so this "
+                              f"one did not work it: nothing was moved or written")
+
     async def _lifecycle(self, params: JobParams) -> RunResult:
         self._params = params  # so _wait_operator can reach the project's coordinator
         # ONE BUDGET ACROSS THE CARD'S CHANGES (#448 slice 4): a run that continued as new from
@@ -3358,6 +3469,13 @@ class JobWorkflow:
         # card and never starts again. State from the input, not a command — a history that
         # predates the field reads 0, the count it always started from.
         self._adjust_passes = params.passes_spent
+        # THE CLAIM, BEFORE ANYTHING THE JOB SAYS, MOVES OR WRITES (#749): a project whose board
+        # another deployment works too (`shared_board`) has its card claimed first, and a job that
+        # finds it claimed elsewhere ends here — no narration, no title, no move, no comment.
+        if params.shared_board and workflow.patched(_CLAIM_THE_CARD_FIRST):
+            elsewhere = await self._claimed_elsewhere(params)
+            if elsewhere is not None:
+                return elsewhere
         await self._coord_say(tl_voice.say(tl_voice.NARRATION, "pickup", params.language,
                                           issue=params.issue), "pickup")  # the tech-lead narrates
         await self._stamp_title(params)

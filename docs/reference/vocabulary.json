@@ -233,6 +233,13 @@
       "ended": null
     },
     {
+      "key": "claimed_elsewhere",
+      "station": null,
+      "now": "Claimed by another deployment — this one did not work it",
+      "past_the_merge": false,
+      "ended": null
+    },
+    {
       "key": "running",
       "station": null,
       "now": "Running",

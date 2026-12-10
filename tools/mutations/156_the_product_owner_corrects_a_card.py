@@ -40,8 +40,10 @@ MUTATIONS = [
     # ── 1. whose card, and when ────────────────────────────────────────────────────────────────
     ("THE DECISION ITSELF: a requirement card, or one written on the board, is rewritten by the "
      "product role", MODULE,
-     "        if kind not in _WHAT_WAS_ASKED:\n",
-     "        if False:\n"),
+     '        if blocked:\n            return WriteResult(ok=False, ref=f"#{number}", '
+     'detail=correction_refused(\n',
+     '        if False:\n            return WriteResult(ok=False, ref=f"#{number}", '
+     'detail=correction_refused(\n'),
 
     # re-pinned 2026-10-01 (#448): the gate now also admits the BAR at the merge gate, by the
     # engine's word (`at_the_gate`); the claim is unchanged — without the line, a started card is

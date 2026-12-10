@@ -144,7 +144,7 @@ async def test_the_ticket_SAYS_that_nothing_is_watching_and_names_what_would(
     note = _SETTLED[0].note
     for owed in ("post_merge_deploy", "environments", ".beeverforge/project.yaml"):
         assert owed in note, f"the closing comment never mentions {owed}: {note!r}"
-    assert "nobody will be asked to validate" in note
+    assert "not watching any deploy" in note
 
 
 async def test_a_project_that_DID_declare_a_watch_is_told_what_is_being_watched(
@@ -158,11 +158,15 @@ async def test_a_project_that_DID_declare_a_watch_is_told_what_is_being_watched(
     await _merge_one(env.client)
 
     note = _SETTLED[0].note
-    assert "deploy.yml" in note and "staging" in note and "45" in note
-    assert "nobody will be asked to validate" not in note, (
+    from beeverforge.after_merge import OPERATOR
+
+    plain, _, operator = note.partition(OPERATOR)
+    assert "staging" in plain and "45" in plain
+    assert "deploy.yml" in operator and "deploy.yml" not in plain, (
+        "a pipeline's file name reached the part a product owner reads (#998)")
+    assert "not watching any deploy" not in note, (
         "a project WITH a deploy watch is being told nothing is watching")
-    assert "no `environments:`" in note, (
-        "it watches a deploy and promotes nothing, and only half of that is being said")
+    assert "environments" not in note, "a setting name reached the part a product owner reads"
 
 
 async def test_the_HUMAN_S_OWN_ANSWER_reaches_it_too(env: WorkflowEnvironment):

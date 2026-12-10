@@ -53,6 +53,7 @@ from pathlib import Path
 from beeverforge import gitowner, gitpin
 from beeverforge.adapters import gitworktrees
 from beeverforge.adapters.board_db import connect, next_pr, now_iso
+from beeverforge.adapters.forge.base import Claimed, HeldBy, Holder, claim_key, settled
 
 log = logging.getLogger("beeverforge.forge.local")
 
@@ -191,6 +192,54 @@ class LocalForge:
         p = self._git("tag", tag, ref)
         if p.returncode != 0:
             raise RuntimeError(f"could not tag {ref} as {tag}: {self._sentence(p)}")
+
+    # ---- a card's claim, for deployments that share this board (#749) ----------------------
+
+    def claim(self, card: str, holder: Holder, *, repo: str = "") -> Claimed | HeldBy:
+        """A UNIQUE INSERT into `board.db`'s `claims` table — the create only one caller can win,
+        in the file every deployment sharing this board writes. Nothing is written into the
+        person's repository (the module's list above stays exhaustive). See `base.ClaimingForge`."""
+        import sqlite3
+
+        where, key = self.clone_url(repo), claim_key(card)
+        try:
+            with connect(self._db) as conn:
+                conn.execute(
+                    "INSERT INTO claims (repo, card, deployment, run, claimed_at) "
+                    "VALUES (?, ?, ?, ?, ?)",
+                    (where, key, holder.deployment, holder.run, now_iso()))
+        except sqlite3.IntegrityError:
+            return settled(self.claim_holder(card, repo=repo), holder)
+        return Claimed(holder=holder)
+
+    def claim_holder(self, card: str, *, repo: str = "") -> Holder | None:
+        """Who holds `card`'s claim, None when nobody does. A file that cannot be read RAISES, in
+        SQLite's words: an unread claim is not an absent one."""
+        with connect(self._db) as conn:
+            row = conn.execute("SELECT deployment, run FROM claims WHERE repo = ? AND card = ?",
+                               (self.clone_url(repo), claim_key(card))).fetchone()
+        return Holder(deployment=row["deployment"], run=row["run"]) if row else None
+
+    def unclaim(self, card: str, holder: Holder, *, repo: str = "") -> bool:
+        """A `DELETE` that NAMES THE HOLDER (#750), so a claim retaken between a read and this
+        delete is never removed. True when the row named `holder`, or no row is there."""
+        where, key = self.clone_url(repo), claim_key(card)
+        with connect(self._db) as conn:
+            gone = conn.execute(
+                "DELETE FROM claims WHERE repo = ? AND card = ? AND deployment = ? AND run = ?",
+                (where, key, holder.deployment, holder.run)).rowcount
+            if gone:
+                return True
+            left = conn.execute("SELECT 1 FROM claims WHERE repo = ? AND card = ?",
+                                (where, key)).fetchone()
+        return left is None
+
+    def claims_held(self, *, repo: str = "") -> list[tuple[str, Holder]]:
+        """Every claim in `repo`'s rows of `board.db`, `(claim key, holder)`."""
+        with connect(self._db) as conn:
+            rows = conn.execute("SELECT card, deployment, run FROM claims WHERE repo = ? "
+                                "ORDER BY card", (self.clone_url(repo),)).fetchall()
+        return [(r["card"], Holder(deployment=r["deployment"], run=r["run"])) for r in rows]
 
     # ---- pull requests, which live in board.db ---------------------------------------------
 

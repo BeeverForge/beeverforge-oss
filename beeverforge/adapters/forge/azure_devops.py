@@ -48,15 +48,24 @@ from datetime import UTC, datetime
 
 from beeverforge.adapters.azure_devops import AzureDevOpsClient, AzureDevOpsError
 from beeverforge.adapters.forge.base import (
+    CLAIM_REFS,
     BranchProtection,
     ChangeRequest,
     ChangeRequestPage,
+    Claimed,
+    ClaimFailed,
+    ClaimUnanswered,
     CommentsNotListed,
     ForgeAdapter,
+    HeldBy,
+    Holder,
     ReviewComment,
     ReviewEvent,
+    card_of_key,
+    claim_ref,
     closed_work_item,
     error_anchored_excerpt,
+    settled,
 )
 from beeverforge.adapters.forge.base import truncated as _truncated
 
@@ -323,6 +332,16 @@ def _ci_status_from_evaluations(evaluations: list[dict]) -> str:
 def _vendor_length(text: str) -> int:
     """How long Azure DevOps says `text` is: a .NET string length, in UTF-16 code units (#433)."""
     return len(text.encode("utf-16-le")) // 2
+
+def _raise_if_unanswered(exc: Exception, card: str, target: str) -> None:
+    """Raise `ClaimUnanswered` when `exc` is Azure DevOps NOT ANSWERING a claim — a 5xx, or no
+    status at all (`AzureDevOpsError.status`, #515) — which the engine asks again; return for a
+    refusal (a 4xx, or a body that was no answer), which the caller raises as `ClaimFailed`."""
+    status = getattr(exc, "status", 0) if isinstance(exc, AzureDevOpsError) else 0
+    if status is None or (isinstance(status, int) and status >= 500):
+        raise ClaimUnanswered(f"Azure DevOps did not answer the claim of {card} in {target} "
+                              f"({str(exc)[:200]}) — it is asked again") from exc
+
 
 class AzureReposForge(ForgeAdapter):
     """One Azure DevOps organisation/project/repository triple, as the forge axis."""
@@ -1967,6 +1986,133 @@ class AzureReposForge(ForgeAdapter):
                  and r.get("closedDate") and r.get("status", "completed") == "completed"]
         more = len(rows) >= size
         return ChangeRequestPage(items=items, cursor=f"{start + size}|{until}" if more else "")
+
+    # ---- a card's claim, for deployments that share one board (#749) --------------------------
+
+    def claim(self, card: str, holder: Holder, *, repo: str = "") -> Claimed | HeldBy:
+        """Create `refs/beeverforge/claims/<card key>` in `repo` with `oldObjectId` forty zeroes —
+        the create only one caller can win — if no such ref exists. See `base.ClaimingForge`.
+
+        ONE PUSH, THE REF AND WHAT IT POINTS AT TOGETHER. Azure Repos makes an annotated tag only
+        with its `refs/tags/<name>` ref (`annotatedtags`), and a claim must be no tag a release, a
+        tag-triggered pipeline or `latest_tag` reads. So the claim is a push to the claim ref whose
+        one commit has no parent and carries `holder`'s message: the ref update in it names
+        `oldObjectId` as zeroes, which the server refuses for a ref that already exists.
+
+        A REFUSAL IS SETTLED BY READING THE CLAIM: the push answers an error both when the ref
+        exists and for any other reason, and when no ACK came the push may have gone through. So a
+        claim that is there names who holds it, this deployment included. No claim there is a
+        failure, raised with the server's words — never a win: `ClaimUnanswered`, asked again by
+        the engine, when the server did not answer (a 5xx, or no status at all — #515's line between
+        a refused call and one whose outcome is not known); `ClaimFailed` for a refusal (a 4xx)."""
+        target = self._repo_or_self(repo)
+        message = holder.message()
+        try:
+            self._client_for(repo).call(
+                "POST", f"git/repositories/{urllib.parse.quote(target)}/pushes",
+                body={"refUpdates": [{"name": claim_ref(card), "oldObjectId": "0" * 40}],
+                      "commits": [{"comment": message, "changes": [{
+                          "changeType": "add", "item": {"path": "/beeverforge-claim"},
+                          "newContent": {"content": message, "contentType": "rawtext"}}]}]})
+        except (AzureDevOpsError, ValueError) as exc:
+            existing = self.claim_holder(card, repo=repo)
+            if existing is None:
+                _raise_if_unanswered(exc, card, target)
+                raise ClaimFailed(f"Azure DevOps refused the claim of {card} in {target} "
+                                  f"({str(exc)[:200]}) — the card is not worked until it can be "
+                                  f"claimed") from exc
+            return settled(existing, holder)
+        return Claimed(holder=holder)
+
+    def claim_holder(self, card: str, *, repo: str = "") -> Holder | None:
+        """Who holds `card`'s claim in `repo`, None when the ref is not there. Raises when it could
+        not be read, or names no holder.
+
+        `filter` IS A PREFIX, so the claim of `1` is found among those of `12` and `13` by its full
+        name, never by being the first row."""
+        target = self._repo_or_self(repo)
+        client = self._client_for(repo)
+        wanted = claim_ref(card)
+        try:
+            refs = client.values(f"git/repositories/{urllib.parse.quote(target)}/refs",
+                                 params={"filter": wanted.removeprefix("refs/")})
+        except (AzureDevOpsError, ValueError) as exc:
+            _raise_if_unanswered(exc, card, target)
+            raise ClaimFailed(f"Azure DevOps did not answer the claim of {card} in {target} "
+                              f"({str(exc)[:200]})") from exc
+        row = next((r for r in refs if isinstance(r, dict) and r.get("name") == wanted), None)
+        if row is None:
+            return None
+        try:
+            commit = client.call("GET", f"git/repositories/{urllib.parse.quote(target)}/commits/"
+                                        f"{urllib.parse.quote(str(row.get('objectId') or ''))}")
+        except (AzureDevOpsError, ValueError) as exc:
+            _raise_if_unanswered(exc, card, target)
+            raise ClaimFailed(f"Azure DevOps did not answer the claim of {card} in {target} "
+                              f"({str(exc)[:200]})") from exc
+        found = Holder.read(str(commit.get("comment") or ""))
+        if found is None:
+            raise ClaimFailed(f"the claim of {card} in {target} names no deployment — remove "
+                              f"{wanted} by hand once no deployment works the card")
+        return found
+
+    def _claim_rows(self, card: str, repo: str, prefix: str) -> list[dict]:
+        """The claim refs under `prefix` in `repo` — `{name, objectId}` rows. Raises as
+        `claim_holder` does when they could not be read."""
+        target = self._repo_or_self(repo)
+        try:
+            refs = self._client_for(repo).values(
+                f"git/repositories/{urllib.parse.quote(target)}/refs",
+                params={"filter": prefix.removeprefix("refs/")})
+        except (AzureDevOpsError, ValueError) as exc:
+            _raise_if_unanswered(exc, card, target)
+            raise ClaimFailed(f"Azure DevOps did not answer the claims of {card} in {target} "
+                              f"({str(exc)[:200]})") from exc
+        return [r for r in refs if isinstance(r, dict) and str(r.get("name") or "")
+                .startswith(prefix)]
+
+    def unclaim(self, card: str, holder: Holder, *, repo: str = "") -> bool:
+        """Delete the card's claim ref in `repo` if it still names `holder` (#750). See
+        `base.ReleasingForge`.
+
+        A COMPARE-AND-DELETE: the ref update names `oldObjectId` as the claim's own commit, the one
+        read here, and `newObjectId` as zeroes, so the server refuses it (`staleOldObjectId`) when
+        the claim moved after the read — a claim retaken meanwhile is never deleted."""
+        target = self._repo_or_self(repo)
+        wanted = claim_ref(card)
+        row = next((r for r in self._claim_rows(card, repo, wanted) if r.get("name") == wanted),
+                   None)
+        if row is None:
+            return True
+        if self.claim_holder(card, repo=repo) != holder:
+            return False
+        try:
+            said = self._client_for(repo).call(
+                "POST", f"git/repositories/{urllib.parse.quote(target)}/refs",
+                body=[{"name": wanted, "oldObjectId": str(row.get("objectId") or ""),
+                       "newObjectId": "0" * 40}])
+        except (AzureDevOpsError, ValueError) as exc:
+            raise ClaimFailed(f"Azure DevOps did not release the claim of {card} in {target} "
+                              f"({str(exc)[:200]}) — the forge credential needs to delete refs "
+                              f"in {target}; the claim stays until it is released") from exc
+        answers = (said or {}).get("value") or [] if isinstance(said, dict) else []
+        if answers and isinstance(answers[0], dict) and answers[0].get("success") is True:
+            return True
+        status = answers[0].get("updateStatus") if answers and isinstance(answers[0], dict) else ""
+        raise ClaimFailed(f"Azure DevOps did not release the claim of {card} in {target} "
+                          f"({status or 'no answer for the ref'}) — the claim stays; read it "
+                          f"again before releasing it")
+
+    def claims_held(self, *, repo: str = "") -> list[tuple[str, Holder]]:
+        """Every claim ref in `repo` and the holder each names, `(claim key, holder)` (#750).
+        RAISES when it could not be read: an unread listing is not an empty one."""
+        out: list[tuple[str, Holder]] = []
+        for row in self._claim_rows("its cards", repo, CLAIM_REFS):
+            key = str(row.get("name") or "").removeprefix(CLAIM_REFS)
+            found = self.claim_holder(card_of_key(key), repo=repo)
+            if found is not None:
+                out.append((key, found))
+        return out
 
     # ---- tags ---------------------------------------------------------------------------------
 

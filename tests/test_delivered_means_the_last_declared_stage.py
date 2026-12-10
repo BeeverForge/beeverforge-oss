@@ -47,6 +47,7 @@ import pytest
 from temporalio import activity
 
 import beeverforge.product.channel as pc
+from beeverforge import after_merge
 from beeverforge.contracts import JobState, RunResult
 from beeverforge.contracts.checks import CiDecision
 from beeverforge.contracts.manifest import PostMergeDeploy
@@ -439,8 +440,10 @@ async def test_a_watched_deploy_is_the_last_stage_and_the_delivery_waits_for_it_
     # IN REVIEW AT THE MERGE, said on the card, and before the watch's first look
     assert _settled() == [JobState.MERGED.value, JobState.DONE.value], _LOG
     [at_merge] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.MERGED.value]
-    assert "deploy.yml" in at_merge[2] and "staging" in at_merge[2] and "45" in at_merge[2]
-    assert "when it is green, not before" in at_merge[2]
+    plain, _, operator = at_merge[2].partition(after_merge.OPERATOR)
+    assert "deploy.yml" in operator and "deploy.yml" not in plain
+    assert "staging" in plain and "45" in plain
+    assert "When it finishes green this card moves to Done" in at_merge[2]
     assert _LOG.index(at_merge) < _LOG.index(("probe", "pending"))
     # …ON THE CARD, through its door: the settle at the merge is its `merged` (#414)
     assert at_merge[2] in [c.body for c in tracker.comments(f"#{ref}")], (
@@ -506,7 +509,7 @@ async def test_a_deploy_that_fails_or_is_never_seen_delivers_nothing(
     assert result.state is JobState.MERGED and watched == status
     assert _settled() == [JobState.MERGED.value, JobState.ON_HOLD.value], _LOG
     [held] = [e for e in _LOG if e[0] == "settle" and e[1] == JobState.ON_HOLD.value]
-    assert held[2].startswith(said) and "nothing is delivered" in held[2], held[2]
+    assert held[2].startswith(said) and "not on staging" in held[2], held[2]
     # held through the card's door — its `parked`, as the box's own park is (#414) — and said there
     assert held[2] in [c.body for c in tracker.comments(f"#{ref}")]
     # THE JOB'S END AND THE WATCH'S ARE TWO WORKFLOWS: since its merge telling is a transition of
@@ -566,7 +569,7 @@ async def test_a_held_card_is_delivered_by_the_act_its_note_names_once_the_chang
     assert _column(board, ref) == "Done"
     assert _told() == [(KEY, _went_in(ref, stages=True)),
                        (KEY, _announced(deployment, ref))], _told()
-    assert any(c.startswith("Rob (via cli) says the change is deployed")
+    assert any(c.startswith("Rob (via cli) says the change is live")
                for c in [c.body for c in tracker.comments(f"#{ref}")]), "who said so is not on it"
 
 

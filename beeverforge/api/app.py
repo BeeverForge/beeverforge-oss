@@ -1947,18 +1947,58 @@ async def attention() -> list[dict]:
     # The engine's list, read where it costs no `temporalio` (#178): this route reads the JOURNAL
     # (`list_jobs()` here is this module's own), so it answers on an install without the extra.
     from beeverforge.api import attention as settling
+    from beeverforge.floor.ladder import waits_on_a_person
     from beeverforge.runtime.temporal.vocabulary import ATTENTION_STATES
 
-    held = [j for j in list_jobs() if j.get("state") in ATTENTION_STATES]
-    if not held:
+    journal = list_jobs()
+    held = [j for j in journal if j.get("state") in ATTENTION_STATES]
+    # THE JOURNAL IS NOT THE WHOLE LIST (#960). It holds the last state a pass WROTE, and a job
+    # whose activity crashed past its retries wrote none: the workflow parks it as `on_hold` (a
+    # self-heal or an operator wait) with the lane held, and the journal still says `running`.
+    # `poller_pause` counts it in `in_flight`; this list did not show it, so nobody had a Skip or
+    # a Resume for it. The engine's own word for "this live run waits on a person" is read too,
+    # and an engine that cannot be asked adds nothing — the journal's list stands, as before.
+    #
+    # ASKED ONLY WHERE A JOB COULD EXIST: a job on a local box wrote its first line when it was
+    # picked up, so an install with no journal at all has none to find, and serving the page there
+    # must not cost the engine's client (`test_the_pages_words_cost_no_engine_import`). A remote
+    # box writes its journal elsewhere, so there the engine is always asked.
+    rows, complete = await _running_rows() if journal or _boxes_are_remote() else (None, True)
+    waiting = [r for r in rows or [] if waits_on_a_person(r)]
+    if not held and not waiting:
         return held
-    running = await _running_workflows()
-    return await asyncio.to_thread(
-        settling.settle, held, running=running, closed_refs=_closed_refs_of,
-        timeout=settling.TRACKER_TIMEOUT_S,
+    kept = await asyncio.to_thread(
+        settling.settle, held, running=_running_set(rows, complete),
+        closed_refs=_closed_refs_of, timeout=settling.TRACKER_TIMEOUT_S,
         ending=lambda job, within: settling.end_closed(
             job, project=_project_or_404(str(job.get("project"))), pr_status=_pr_status_of,
-            timeout=min(within, settling.PR_STATUS_TIMEOUT_S)))
+            timeout=min(within, settling.PR_STATUS_TIMEOUT_S))) if held else []
+    out = _with_the_engines_answers(kept, waiting)
+    if not complete:
+        # A FULL PAGE MAY HAVE LEFT A PARKED JOB OUT, and the list says so on every entry: what
+        # was read is listed, never dropped, and no entry reads as the whole answer.
+        out = [{**j, "note": j.get("note") or _INCOMPLETE} for j in out]
+    return out
+
+
+def _with_the_engines_answers(kept: list[dict], waiting: list[dict]) -> list[dict]:
+    """`kept` with what the engine knows of each job it says waits, and the waiting jobs the
+    journal does not list. The answers are `floor.ladder.answers_offered`'s, as on the inbox."""
+    by_key = {(str(r.get("project")), str(r.get("issue"))): r for r in waiting}
+    out = []
+    for job in kept:
+        row = by_key.pop((str(job.get("project")), str(job.get("issue"))), None)
+        out.append(job if row is None else {**job, **_engine_entry(row)})
+    out.extend({"project": r.get("project"), "issue": r.get("issue"), "state": r.get("state"),
+                "updated": str((r.get("action") or {}).get("parked_at") or ""), "events": 0,
+                "pr_url": (r.get("action") or {}).get("pr_url"), "cost_usd": None,
+                **_engine_entry(r)} for r in by_key.values())
+    return out
+
+
+def _engine_entry(row: dict) -> dict:
+    return {"need": row.get("need"), "options": row.get("options"),
+            "reason": (row.get("action") or {}).get("note") or ""}
 
 
 #: How many running workflows one read of the engine holds. A page this full may have left some out,
@@ -1966,8 +2006,12 @@ async def attention() -> list[dict]:
 _RUNNING_PAGE = 200
 
 
-async def _running_workflows() -> set[tuple[str, str]] | None:
-    """`(project, issue)` of every live workflow, `None` when the engine could not be asked."""
+_INCOMPLETE = "the engine's list of live runs was too long to read whole — others may be missing"
+
+
+async def _running_rows() -> tuple[list[dict] | None, bool]:
+    """`(rows, complete)`: the engine's live workflows, read ONCE; `rows` is `None` when it could
+    not be asked, and `complete` is `False` when a full page may have left some out."""
     try:
         tv, _addr, ns = _temporal()
         client = await asyncio.wait_for(tv.connect(), timeout=5)
@@ -1976,12 +2020,19 @@ async def _running_workflows() -> set[tuple[str, str]] | None:
             timeout=5)
     except Exception as exc:  # unknown is said on each entry, not hidden
         logging.getLogger("beeverforge.panel").info("attention: engine unreadable: %r", exc)
-        return None
-    if len(rows) >= _RUNNING_PAGE:
+        return None, True
+    complete = len(rows) < _RUNNING_PAGE
+    if not complete:
         logging.getLogger("beeverforge.panel").info("attention: a full page of running workflows")
+    return [r for r in rows if r.get("status") == "running"], complete
+
+
+def _running_set(rows: list[dict] | None, complete: bool) -> set[tuple[str, str]] | None:
+    """`(project, issue)` of every live workflow, `None` when that is unknown: the engine could not
+    be asked, or a full page may have left some out (a workflow left out would read as gone)."""
+    if rows is None or not complete:
         return None
-    return {(str(r.get("project")), str(r.get("issue")))
-            for r in rows if r.get("status") == "running"}
+    return {(str(r.get("project")), str(r.get("issue"))) for r in rows}
 
 
 def _pr_status_of(project: str, pr_url: str) -> str:

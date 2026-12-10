@@ -59,6 +59,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from beeverforge.contracts.refs import canonical_ref
 from beeverforge.product.conversation import PRIVATE_PREFIXES
 from beeverforge.util.bounded import BoundedDict
 
@@ -724,6 +725,7 @@ def _one_member(model: ProductModel, member, reads: dict, loops_seen=None) -> No
                           f"finished job(s) was not read — their state, pull request and deploy "
                           f"are in history.md")
     pulls = _pulls(member, live, model)
+    _pull_requests_of_finished(name, finished)
     for row in live:
         row["diagnosis"] = _diagnosis(threads.get(str(row.get("issue") or "")))
     floor = (reads.get("floors") or {}).get(name)
@@ -1507,14 +1509,54 @@ def _card_files(model: ProductModel, member: str, names: Names) -> dict[str, str
             for c in cards.values()}
 
 
+def _pull_requests_of_finished(project: str, finished: list[dict]) -> None:
+    """A finished job's pull request, from the job's own record, on the rows that lost it.
+
+    The engine's last row of a delivered job carries no `pr_url` (`done`), while the record kept it
+    at `pr_open` and at the merge: a product admin who asked the role for the link of a delivered
+    card was told the card had no pull request at all. Read once per model, and a record that
+    cannot be read leaves the rows as they were, said in the log.
+
+    READ WHENEVER A FINISHED ROW LACKS ITS PULL REQUEST, which is practically every model build
+    (the engine's `done` row never has one): one read of the job records per turn, not per card.
+    `limit` keeps the NEWEST rows (`records_of_kind` answers oldest first, the most recent
+    `limit`), so a long-lived project loses its oldest jobs, not its latest."""
+    missing = {canonical_ref(r.get("issue")) for r in finished
+               if not any((src or {}).get("pr_url")
+                          for src in (r.get("action"), r.get("detail"), r))}
+    missing.discard("")
+    if not missing:
+        return
+    try:
+        from beeverforge.observability.query import records_of_kind
+
+        records = records_of_kind(project, "job", limit=2000)
+    except Exception as exc:  # noqa: BLE001 — without the record the card says what the engine said
+        log.info("BEEVERFORGE_PRODUCT_PULLS_UNREAD project=%s (%s) — a finished card's pull "
+                 "request is not named", project, exc)
+        return
+    found: dict[str, list[str]] = {}
+    for rec in records:
+        # the record names the card `ticket` (the job's `issue` is the engine's word for it)
+        issue = canonical_ref(rec.get("ticket") or rec.get("issue"))
+        url = str(rec.get("pr_url") or "").strip()
+        if issue in missing and url and url not in found.setdefault(issue, []):
+            found[issue].append(url)
+    for row in finished:
+        urls = found.get(canonical_ref(row.get("issue")))
+        if urls:
+            row["pr_urls"] = urls
+
+
 def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
                  names: Names) -> str:
     pulls: list[str] = []
     for job in jobs:
-        for source in (job.get("action") or {}, job.get("detail") or {}):
-            url = str(source.get("pr_url") or "")
-            if url and url not in pulls:
-                pulls.append(url)
+        for source in (job.get("action") or {}, job.get("detail") or {}, job):
+            for url in (*(source.get("pr_urls") or ()), source.get("pr_url")):
+                url = str(url or "")
+                if url and url not in pulls:
+                    pulls.append(url)
     lines = [f"# Card {member}#{card['ref']} — {card.get('title') or '(untitled)'}", "",
              f"- ref: {card['ref']}",
              f"- state: {card.get('state') or '?'}"

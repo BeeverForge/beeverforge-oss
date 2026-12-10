@@ -119,12 +119,13 @@ def _route(monkeypatch, *, running, closed):
 
     tracker = Tracker(closed)
 
-    async def _running():
-        return running
+    async def _rows():
+        return (None if running is None else [
+            {"project": p, "issue": i, "status": "running"} for p, i in running]), True
 
     monkeypatch.setattr(app, "list_jobs", lambda: HELD + [
         {"project": "acme", "issue": "3", "state": "running"}])
-    monkeypatch.setattr(app, "_running_workflows", _running)
+    monkeypatch.setattr(app, "_running_rows", _rows)
     monkeypatch.setattr(app, "_closed_refs_of", tracker)
     return asyncio.run(app.attention()), tracker
 
@@ -177,7 +178,7 @@ def _read_running(monkeypatch, engine, *, wait=5):
         return await real(awaitable, timeout=0.01 if engine.hang else timeout)
 
     monkeypatch.setattr(app.asyncio, "wait_for", quick)
-    return asyncio.run(app._running_workflows())
+    return app._running_set(*asyncio.run(app._running_rows()))
 
 
 def _row(issue, status="running", project="acme"):

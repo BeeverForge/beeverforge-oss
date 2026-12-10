@@ -4,4 +4,4 @@ Policies authorize actions; humans evaluate results. See
 docs/adr/0001-foundational-conceptual-model.md for the conceptual model.
 """
 
-__version__ = "0.3.6.dev0"
+__version__ = "0.3.7.dev0"

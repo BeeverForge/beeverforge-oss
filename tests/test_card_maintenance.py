@@ -1648,6 +1648,23 @@ def test_a_card_that_is_not_the_product_owners_to_correct_HERE_is_left_alone(wor
     assert world.tracker.bodies == world.tracker.comments == world.tracker.titles == []
 
 
+def test_a_closed_card_is_refused_as_closed_not_as_a_card_of_the_board(world):
+    """The closed refusal has its own sentence and code: a closed card the product role opened is
+    not "written straight on the board", and a person told so would look for it there."""
+    world.board._add(708, "Relatório", _asked(), state="closed")
+    mod, _ = world()
+
+    res = mod.correct_card(708, actor=ADMIN, text="outra coisa")
+
+    from beeverforge.product.authoring import ALREADY_CLOSED
+    from beeverforge.product.voice import correction_refused
+
+    assert res.ok is False and res.refusal == ALREADY_CLOSED, res
+    assert res.detail == correction_refused("closed", number="708",
+                                            language=_project().language), res.detail
+    assert world.tracker.bodies == world.tracker.comments == world.tracker.titles == []
+
+
 def test_a_correction_is_gated_like_every_other_write(world):
     world.board._add(706, "Relatório", _asked())
     mod, _ = world()
@@ -1715,3 +1732,14 @@ def test_a_tracker_that_cannot_rename_refuses_a_title_before_writing_anything(wo
 
     assert res.ok is False and "cannot change a card's title" in res.detail, res.detail
     assert world.tracker.bodies == [], "the text was corrected under a title that could not be"
+
+
+def test_a_correction_is_judged_on_the_real_tickets_whose_numbers_are_ints(world):
+    """The board's tickets carry their number as it came (an int), the module is asked with the
+    canonical string: a lookup that compares them as they are finds no card and lets every
+    correction through to be refused after the yes."""
+    mod, _ = world()
+
+    assert mod.correction_blocked("512") == ("requirement", 4)
+    assert mod.correction_blocked("601")[0] == "closed"
+    assert mod.correction_blocked("288") == ("board", 0)

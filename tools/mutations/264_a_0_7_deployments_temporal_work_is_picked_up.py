@@ -37,8 +37,9 @@ MUTATIONS = [
      "        activities=WORKER_ACTIVITIES,",
      "        activities=WORKER_ACTIVITIES if queue == TASK_QUEUE else WORKER_ACTIVITIES[:-1],"),
     ("the former queue's worker lacks a workflow", WORKER,
-     "                   GateKeyProbeWorkflow],",
-     "                   *([GateKeyProbeWorkflow] if queue == TASK_QUEUE else [])],"),
+     # re-pinned 2026-12-09: doctor's claim-id probe follows the gate-key probe (#749)
+     "                   GateKeyProbeWorkflow,\n",
+     "                   *([GateKeyProbeWorkflow] if queue == TASK_QUEUE else []),\n"),
     ("the former queue's worker has no interceptor", WORKER,
      "        interceptors=[AboutItsProject()],",
      "        interceptors=[AboutItsProject()] if queue == TASK_QUEUE else [],"),

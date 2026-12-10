@@ -280,7 +280,7 @@ _WRITES = _writes_in_view()
 _ARGUMENTS = {
     "project": PROJECT, "issue": WRITTEN, "unit": "web", "signal": "stop", "by": "a person",
     "version": "1.4.0", "approver": "a person", "comment": "", "answer": "merge",
-    "instruction": "", "action": "resume", "choice": "",
+    "instruction": "", "action": "resume", "choice": "", "run": "the-run-a-claim-names",
     "params": SimpleNamespace(project=PROJECT, issue=WRITTEN, unit="web"),
 }
 
