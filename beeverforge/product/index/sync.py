@@ -36,7 +36,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import PurePosixPath
 
 from beeverforge.product.index.items import (
@@ -223,10 +223,14 @@ def _said(index: Index, con, said, done: Synced) -> None:
 
 
 def _forget(con, now: datetime, done: Synced) -> None:
-    """The lines the transcript has forgotten, forgotten here too (ADR-0053 D6)."""
-    from beeverforge.memory.transcript import RETENTION_DAYS
+    """The lines the transcript has forgotten, forgotten here too (ADR-0053 D6) - which, with no
+    bound set by the operator, is none: a conversation is kept until a person deletes it."""
+    from beeverforge.memory.transcript import retention_cutoff
 
-    cutoff = (now - timedelta(days=RETENTION_DAYS)).isoformat()
+    bound = retention_cutoff(now)
+    if bound is None:
+        return
+    cutoff = bound.isoformat()
     old = [str(r[0]) for r in con.execute(
         "SELECT grp FROM items WHERE kind = 'turn' AND json_extract(extra, '$.ts') < ?",
         (cutoff,))]

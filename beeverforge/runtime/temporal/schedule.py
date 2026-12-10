@@ -101,6 +101,13 @@ PREVIEW_REAP_EVERY_MINUTES = 10
 METRICS_PURGE_SCHEDULE_ID = "beeverforge-metrics-purge"
 METRICS_PURGE_EVERY_HOURS = 6
 
+#: The product state's daily backup (lot 6): ONE ARCHIVE A DAY of what cannot be rebuilt, into
+#: `BEEVERFORGE_BACKUP_DIR`, and no schedule at all while that is unset - a deployment that named no
+#: directory has no backup and says so (`ensure_metrics_backup`). A day is the most a conversation
+#: written since the last archive can be missing from a restore.
+METRICS_BACKUP_SCHEDULE_ID = "beeverforge-metrics-backup"
+METRICS_BACKUP_EVERY_HOURS = 24
+
 #: Each project's work-item history (#934), and its merged change requests and releases (#935),
 #: published through the sink. One deployment-wide schedule, not one per project, and NOT the
 #: poller's: the pickup read stays what it was. FIFTEEN MINUTES is how stale a consumer's chart may
@@ -213,12 +220,14 @@ async def ensure_all(former: FormerInstall | None = None) -> list[str]:
     out += await ensure_card_question_sweeps()
     out.append(await ensure_preview_reaper())
     out.append(await ensure_work_history())
+    out.append(await ensure_metrics_backup())
     out.append(await ensure_metrics_purge())
     # After every `ensure_*` above and never before: a boot that could not create BeeverForge's
     # schedules raised out of this function, and 0.7's poller is then the only one there is.
     out += await retire_former_schedules(former)
     out += await retire_orphan_schedules()
     out += await retire_disabled_rounds()
+    out += await retire_metrics_backup()
     return out
 
 
@@ -772,6 +781,60 @@ async def ensure_metrics_purge(every_hours: int = METRICS_PURGE_EVERY_HOURS) -> 
         handle = client.get_schedule_handle(METRICS_PURGE_SCHEDULE_ID)
         await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
         return f"updated {METRICS_PURGE_SCHEDULE_ID}"
+
+
+def _metrics_backup_schedule(every_hours: int) -> Schedule:
+    return Schedule(
+        action=ScheduleActionStartWorkflow(
+            "MetricsBackupWorkflow",
+            id=METRICS_BACKUP_SCHEDULE_ID,
+            task_queue=TASK_QUEUE,
+            # one 30m activity, no retry - tomorrow's run is the retry
+            execution_timeout=timedelta(minutes=45),
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=timedelta(hours=every_hours))]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+
+
+async def ensure_metrics_backup(every_hours: int = METRICS_BACKUP_EVERY_HOURS) -> str:
+    """The daily backup's schedule - created or brought to this build's definition while
+    `BEEVERFORGE_BACKUP_DIR` is set, and NOT CREATED when it is not (`retire_metrics_backup` takes a
+    stale one away). Idempotent."""
+    from beeverforge import backup
+
+    if backup.backup_dir() is None:
+        return f"no backup scheduled: {backup.BACKUP_DIR_ENV} is not set"
+    client = await connect()
+    schedule = _metrics_backup_schedule(every_hours)
+    try:
+        await client.create_schedule(METRICS_BACKUP_SCHEDULE_ID, schedule)
+        return f"created {METRICS_BACKUP_SCHEDULE_ID}"
+    except ScheduleAlreadyRunningError:
+        handle = client.get_schedule_handle(METRICS_BACKUP_SCHEDULE_ID)
+        await handle.update(lambda _: ScheduleUpdate(schedule=schedule))
+        return f"updated {METRICS_BACKUP_SCHEDULE_ID}"
+
+
+async def retire_metrics_backup() -> list[str]:
+    """Delete the daily backup's schedule when `BEEVERFORGE_BACKUP_DIR` is no longer set - a
+    directory removed from the environment must not leave a schedule firing at nothing. Run at the
+    end of the boot, after every `ensure_*`. NEVER RAISES: an engine that cannot be listed retires
+    nothing and says so."""
+    from beeverforge import backup
+
+    if backup.backup_dir() is not None:
+        return []
+    try:
+        client = await connect()
+        async for listed in await client.list_schedules():
+            if str(getattr(listed, "id", "")) == METRICS_BACKUP_SCHEDULE_ID:
+                await client.get_schedule_handle(METRICS_BACKUP_SCHEDULE_ID).delete()
+                return [f"retired {METRICS_BACKUP_SCHEDULE_ID} "
+                        f"({backup.BACKUP_DIR_ENV} is not set)"]
+    except Exception as exc:  # noqa: BLE001 - a failed retirement is a log line, not an outage
+        log.warning("could not retire %s (%s)", METRICS_BACKUP_SCHEDULE_ID, exc)
+    return []
 
 
 def _work_history_schedule(every_minutes: int) -> Schedule:

@@ -234,7 +234,9 @@ projects and two indexes would answer "was this done?" from half of itself.
 ### D6 — Retention per client; the distillate is permanent
 
 - The raw conversation's retention is set per client. The default is unchanged: `RETENTION_DAYS`,
-  180 days.
+  180 days. **Amended 2026-12-09:** the default is now no expiry; a client's bound is
+  `BEEVERFORGE_CONVERSATION_RETENTION_DAYS`, and a conversation is kept until a person deletes it
+  (ADR-0025, "Amended 2026-12-09").
 - The distillate is permanent in the context repository (decision 12).
 - Evidence derived from a conversation forgets what the conversation forgets. When a row expires or
   is deleted (`beeverforge project forget-conversations`), what the index holds of it goes too — as

@@ -161,13 +161,13 @@ MUTATIONS = [
      "    if False:\n        return \"\", refused(DENIED, \"only a person"),
 
     ("deleting erases nothing in the transcript", TRANSCRIPT,
-     '        if str(row.get("ticket", "")) != thread or not str(extra.get("text", "")).strip():\n'
-     "            continue",
-     "        if True:\n            continue"),
+     "                erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread, mark=where.key,\n"
+     "                                             unmarked=name in where.members)",
+     "                erased += 0"),
 
-    # RE-PINNED 2026-12-01 (#713): the same skip, now the filter `_budgeted` starts from
-    ("an erased line is handed back to whoever reads the conversation", TRANSCRIPT,
-     "    said = [t for t in turns if t.text]", "    said = list(turns)"),
+    # RETIRED 2026-12-09 (lot 6): a deleted line is deleted outright on every store that can, so
+    # this suite no longer sees a blank one. The blank-row fallback for a store that cannot delete by
+    # key, and this filter, are held by `the_pos_conversations_are_kept_for_good.py`.
 
     ("the project's memory keeps a deleted conversation's lines", RECALL,
      '        return self._drop([i for i, r in self.rows.items() if str(r.get("where", "")) == where])',

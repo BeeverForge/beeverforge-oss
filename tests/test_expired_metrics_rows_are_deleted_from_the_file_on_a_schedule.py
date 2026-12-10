@@ -30,9 +30,9 @@ GONE = "a-message-past-its-period"
 KEPT = "a-message-inside-its-period"
 
 
-def _message(text: str, expires_at: int) -> MetricRecord:
+def _message(text: str, expires_at: int, kind: str = "message") -> MetricRecord:
     return MetricRecord(project="demo", ticket="#7", ts=f"2026-11-06T10:00:00+00:00#{text}",
-                        kind="message", role="person", expires_at=expires_at,
+                        kind=kind, role="person", expires_at=expires_at,
                         extra={"text": text})
 
 
@@ -42,11 +42,11 @@ def _bytes(path: Path) -> bytes:
                     if p.exists())
 
 
-def _store_with_both(path: Path) -> SqliteMetricsSink:
+def _store_with_both(path: Path, kind: str = "message") -> SqliteMetricsSink:
     sink = SqliteMetricsSink(path)
     now = int(time.time())
-    assert sink.record(_message(GONE, now - 60))
-    assert sink.record(_message(KEPT, now + 3600))
+    assert sink.record(_message(GONE, now - 60, kind))
+    assert sink.record(_message(KEPT, now + 3600, kind))
     assert GONE.encode() in _bytes(path), "the expired row was never on disk to begin with"
     return sink
 
@@ -161,7 +161,8 @@ def test_the_scheduled_activity_purges_the_deployments_own_store(tmp_path, monke
 
     _a_build_that_keeps_deleted_bytes(monkeypatch)
     path = tmp_path / "m.db"
-    _store_with_both(path)
+    # a kind that carries a period: conversation rows no longer do (the purge re-stamps them first)
+    _store_with_both(path, kind="person")
     monkeypatch.setenv("BEEVERFORGE_METRICS_SINK", "sqlite")
     monkeypatch.setenv("BEEVERFORGE_METRICS_DB", str(path))
 
