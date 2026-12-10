@@ -15,10 +15,14 @@ The one double is the durable engine, which the suite may not reach.
 from __future__ import annotations
 
 import asyncio
+import base64
+import dataclasses
 import io
 import json
 import logging
 import tarfile
+import zipfile
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -305,20 +309,169 @@ def test_a_text_file_holding_a_credential_is_carried_redacted(remembered, tmp_pa
     assert [a["id"] for a in said] == [carried["id"]], "the turn names a file nobody holds"
 
 
-def test_a_file_that_is_not_text_and_holds_a_credential_refuses_the_export_by_name(remembered):
+def _docx(*runs: str) -> bytes:
+    """A Word file, deflated as Word writes one, its paragraph in `runs` — Word splits a word
+    across runs where an edit or a spell-check touched it."""
+    w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    body = "".join(f"<w:r><w:t>{run}</w:t></w:r>" for run in runs)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", "<Types/>")
+        z.writestr("word/document.xml", f'<w:document xmlns:w="{w}"><w:body><w:p>{body}</w:p>'
+                                        f"</w:body></w:document>")
+    return buf.getvalue()
+
+
+def _pdf(text: str) -> bytes:
+    """A one-page PDF whose page says `text` in a Flate-compressed content stream."""
+    content = zlib.compress(f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode())
+    objects = [b"<< /Type /Catalog /Pages 2 0 R >>",
+               b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+               b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+               b"/Resources << /Font << /F1 5 0 R >> >> >>",
+               b"<< /Length %d /Filter /FlateDecode >>\nstream\n" % len(content) + content
+               + b"\nendstream",
+               b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n", []
+    for n, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % n + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % at for at in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1, xref)
+
+
+def _png_saying(text: str) -> bytes:
+    """A PNG whose compressed comment chunk (`zTXt`) holds `text`."""
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return (len(data).to_bytes(4, "big") + kind + data
+                + zlib.crc32(kind + data).to_bytes(4, "big"))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", bytes(13))
+            + chunk(b"zTXt", b"Comment\x00\x00" + zlib.compress(text.encode()))
+            + chunk(b"IEND", b""))
+
+
+def _eml_in_base64(text: str) -> bytes:
+    """An e-mail whose body is `text`, base64-encoded as a mail client sends a pasted file."""
+    return (b"From: ana@example.com\r\nSubject: o env\r\nMIME-Version: 1.0\r\n"
+            b"Content-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n"
+            b"\r\n" + base64.encodebytes(text.encode()).replace(b"\n", b"\r\n"))
+
+
+#: Each file a person may send that holds a token where no redactor reaches it: in plain bytes of
+#: a picture, split across a Word file's runs and deflated, in a PDF's compressed page, in a
+#: picture's compressed comment, in an e-mail's base64 body.
+HIDDEN = {
+    "shot.png": SCREENSHOT,
+    "notes.docx": _docx("meu token " + PASTED_TOKEN[:12], PASTED_TOKEN[12:]),
+    "extrato.pdf": _pdf(f"meu token {PASTED_TOKEN}"),
+    "comment.png": _png_saying(f"token {PASTED_TOKEN}"),
+    "env.eml": _eml_in_base64(f"GITHUB_TOKEN={PASTED_TOKEN}\n"),
+}
+
+
+@pytest.mark.parametrize("name", list(HIDDEN))
+def test_a_file_that_is_not_text_and_holds_a_credential_refuses_the_export_by_name(remembered,
+                                                                                    name):
     from beeverforge.product import attachments
     from beeverforge.product import memory_archive as carry
 
-    attachments.store(product_key(_project_here()), conversation="sala", name="shot.png",
-                      data=SCREENSHOT)
+    attachments.store(product_key(_project_here()), conversation="sala", name=name,
+                      data=HIDDEN[name])
 
     out = _act("project_memory_export", project="books")
 
     assert not out.ok and out.code == "conflict", out
-    assert "shot.png" in out.message and "Nothing was exported" in out.message, out.message
+    assert name in out.message and "Nothing was exported" in out.message, out.message
     assert "product_discard_attachment" in out.message, "the remedy is not named"
     root = carry.exports_root()
     assert not (root.is_dir() and list(root.glob("*.tar.gz"))), "an archive was left"
+
+
+#: Files no reading row of this deployment opens whole: a Word file that is no ZIP, and one in
+#: the old binary format (also how a password-protected one is kept).
+UNREAD = {
+    "broken.docx": b"PK\x03\x04" + bytes(40),
+    "old.doc": b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + bytes(504),
+}
+
+
+@pytest.mark.parametrize("name", list(UNREAD))
+def test_a_file_that_cannot_be_read_whole_refuses_the_export_by_name(remembered, name):
+    from beeverforge.product import attachments
+
+    attachments.store(product_key(_project_here()), conversation="sala", name=name,
+                      data=UNREAD[name])
+
+    out = _act("project_memory_export", project="books")
+
+    assert not out.ok and out.code == "conflict", out
+    assert name in out.message and "cannot be read whole" in out.message, out.message
+    assert "product_discard_attachment" in out.message, "the remedy is not named"
+
+
+def test_a_file_read_whole_with_no_credential_in_it_is_carried_as_it_was_sent(remembered,
+                                                                             tmp_path):
+    from beeverforge.product import attachments
+
+    key = product_key(_project_here())
+    sent = {name: attachments.store(key, conversation="sala", name=name, data=data)
+            for name, data in {"notes.docx": _docx("o saldo ", "de marco"),
+                               "extrato.pdf": _pdf("o saldo de marco"),
+                               "comment.png": _png_saying("o saldo")}.items()}
+    archive = _export(tmp_path)
+    remembered.on("b")
+    assert _import(archive).exit_code == 0
+
+    for name, was in sent.items():
+        found = attachments.find(key, conversation="sala", ident=was.id)
+        assert found is not None and found.name == name, name
+        assert attachments.data_of(key, found) == attachments.data_of(key, was), name
+
+
+def test_a_text_file_in_utf16_holding_a_credential_is_carried_redacted(remembered, tmp_path):
+    from beeverforge.product import attachments
+
+    key = product_key(_project_here())
+    attachments.store(key, conversation="sala", name="env.txt",
+                      data=f"GITHUB_TOKEN={PASTED_TOKEN}\n".encode("utf-16"))
+    archive = _export(tmp_path)
+
+    with tarfile.open(archive) as tar:
+        for member in tar.getmembers():
+            raw = tar.extractfile(member).read()
+            for codec in ("utf-8", "utf-16-le", "utf-16-be", "latin-1"):
+                assert PASTED_TOKEN not in raw.decode(codec, "replace"), (member.name, codec)
+    remembered.on("b")
+    assert _import(archive).exit_code == 0
+    carried = next(f for f in attachments.listed_in(key, "sala") if f["name"] == "env.txt")
+    found = attachments.find(key, conversation="sala", ident=carried["id"])
+    assert attachments.data_of(key, found).decode("utf-16") == (
+        "GITHUB_TOKEN=[credential withheld]\n")
+
+
+def test_two_files_that_redact_to_the_same_bytes_each_stay_in_their_conversation(remembered,
+                                                                                tmp_path):
+    from beeverforge.product import attachments
+
+    key = product_key(_project_here())
+    other = PASTED_TOKEN[:-1] + ("x" if PASTED_TOKEN[-1] != "x" else "y")
+    attachments.store(key, conversation="sala", name="a.env.txt", data=ENV_FILE)
+    attachments.store(key, conversation="outra", name="b.env.txt",
+                      data=f"GITHUB_TOKEN={other}\n".encode())
+    # and one somebody sent already redacted, the very bytes the two redact to
+    attachments.store(key, conversation="terceira", name="clean.env.txt",
+                      data=b"GITHUB_TOKEN=[credential withheld]\n")
+    archive = _export(tmp_path)
+    remembered.on("b")
+    assert _import(archive).exit_code == 0
+
+    for conversation, name in (("sala", "a.env.txt"), ("outra", "b.env.txt"),
+                               ("terceira", "clean.env.txt")):
+        names = [f["name"] for f in attachments.listed_in(key, conversation)]
+        assert name in names, f"{conversation} lost {name}: {names}"
 
 
 def _forged(archive: Path, member: str, edit) -> Path:
@@ -412,6 +565,30 @@ def test_an_import_over_a_memory_is_refused_unless_it_replaces(remembered, tmp_p
     assert list(Path(forget.backups_root()).glob("forget-books-*")), "no backup before replacing"
 
 
+def test_a_process_not_restarted_after_a_replace_writes_back_none_of_what_was_replaced(
+        remembered, tmp_path):
+    from beeverforge.product import case
+
+    archive = _export(tmp_path)
+    remembered.on("b")
+    _remember(_project_here("books"), thread="outra")
+    stale = dict(case._CASES["books"])             # the worker's copy of b's own cases
+
+    assert _import(archive, "--replace").exit_code == 0
+    case._CASES["books"] = stale                   # ... and that worker was never restarted
+    case._LOADED["books"] = True
+    case.note_turn(_project_here(), "terceira", "rui", "o extrato some",
+                   SimpleNamespace(text="Desde quando?"))
+    case._reset_for_tests()                        # what the file holds now
+
+    on_disk = json.loads(case._path(_project_here()).read_text())
+    threads = {c["thread"] for c in on_disk["cases"]}
+    assert "sala" in threads, "the imported cases were dropped by the next save"
+    assert "outra" not in threads, "a process not restarted wrote the replaced cases back"
+    assert "terceira" in threads, "the new case was not kept"
+    assert on_disk.get(case.FORGOTTEN), "the replace lost forget's stamp"
+
+
 def test_an_import_into_an_empty_memory_twice_is_refused_the_second_time(remembered, tmp_path):
     archive = _export(tmp_path)
     remembered.on("b")
@@ -488,6 +665,71 @@ def test_a_member_the_manifest_does_not_list_is_refused(remembered, tmp_path):
     out = _act("project_memory_import", project="books", archive=str(archive))
 
     assert not out.ok and out.data["reason"] == "archive_mismatch", out
+
+
+def _layer_member(name: str):
+    def change(members: dict[str, bytes]) -> None:
+        members[name] = b"not a document"
+    return change
+
+
+def _manifest_set(key: str, value):
+    def change(members: dict[str, bytes]) -> None:
+        manifest = json.loads(members["manifest.json"])
+        manifest[key] = value
+        members["manifest.json"] = json.dumps(manifest).encode()
+    return change
+
+
+@pytest.mark.parametrize("change", [
+    _manifest_set("format", "one"), _manifest_set("layers", "all of them"),
+    _manifest_set("layers", ["conversations"]), _manifest_set("members", ["layers/loops.json"]),
+    _layer_member("layers/loops.json"),
+], ids=["a format that is no number", "layers that are no list", "a layer that is no row",
+        "members that are no map", "a layer that is not JSON"])
+def test_an_archive_of_no_shape_an_export_writes_is_refused_as_a_mismatch(remembered, tmp_path,
+                                                                           change):
+    from beeverforge.product import memory_archive as carry
+
+    with tarfile.open(_export(tmp_path)) as tar:
+        members = {m.name: tar.extractfile(m).read() for m in tar.getmembers()}
+    change(members)
+    manifest = json.loads(members["manifest.json"])
+    if isinstance(manifest.get("members"), dict):
+        manifest["members"] = {n: carry.hashlib.sha256(d).hexdigest()
+                               for n, d in members.items() if n != "manifest.json"}
+    manifest["digest"] = carry._digest(manifest)
+    members["manifest.json"] = json.dumps(manifest).encode()
+    archive = tmp_path / "odd.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    remembered.on("b")
+
+    out = _act("project_memory_import", project="books", archive=str(archive))
+
+    assert not out.ok and out.data.get("reason") == "archive_mismatch", out
+
+
+def test_an_import_that_stops_halfway_says_so_and_how_to_finish_it(remembered, tmp_path,
+                                                                   monkeypatch):
+    from beeverforge.product import memory_archive as carry
+
+    archive = _export(tmp_path)
+    remembered.on("b")
+
+    def refuses(*_a, **_k):
+        raise OSError("the disk is full")
+
+    monkeypatch.setitem(carry.DOORS, forget.RECORDS,
+                        dataclasses.replace(carry.DOORS[forget.RECORDS], write=refuses))
+    out = _act("project_memory_import", project="books", archive=str(archive))
+
+    assert not out.ok and out.code == "failed", out
+    assert "records" in out.message and "the disk is full" in out.message, out.message
+    assert "replace" in out.message and out.data.get("reference"), out
 
 
 def test_an_archive_from_a_newer_core_is_refused(remembered, tmp_path, monkeypatch):
@@ -704,3 +946,30 @@ def test_the_panel_streams_the_archive_out_and_takes_it_back(remembered, monkeyp
     assert again.status_code == 409 and again.json()["data"]["reason"] == "memory_present"
     assert not list(carry.inbox().glob("*")), "the sent archive stayed in the import folder"
     assert _answers()["card record"] == before["card record"]
+
+
+def test_the_streamed_archive_is_deleted_even_when_the_caller_goes_away(tmp_path):
+    from beeverforge.api.app import _archive_response
+
+    written = tmp_path / "carried.tar.gz"
+    written.write_bytes(b"\x1f\x8b" + bytes(64))
+    response = _archive_response(written, digest="d")
+
+    async def receive():
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            raise OSError("the caller went away")
+
+    scope = {"type": "http", "method": "GET", "headers": [], "asgi": {"spec_version": "2.4"}}
+    with pytest.raises(OSError):
+        asyncio.run(response(scope, receive, send))
+    assert not written.exists(), "the archive stayed on the server"
+
+
+def test_the_contract_says_the_export_is_a_gzip_archive():
+    from beeverforge.api.app import app
+
+    said = app.openapi()["paths"]["/api/projects/{name}/memory"]["get"]["responses"]["200"]
+    assert list(said["content"]) == ["application/gzip"], said
