@@ -44,13 +44,14 @@ NO HISTORY IS LOST TO THE MOVE, AND NOTHING IS COPIED. The rows written before i
 are, under each registry project's name, and every read of a product reads them through — the
 product's own rows (marked) and each member registry project's old ones (unmarked), merged by
 time. Nothing is migrated: a copy would be a second set of a client's words that retention and a
-deletion both have to find. The read-through retires itself: `RETENTION_DAYS` after the move no
+deletion both have to find. The read-through retires itself: once no
 unmarked row is left to read, and reading the members' partitions can go.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -73,11 +74,85 @@ DEFAULT_BUDGET = 6000
 #: turns ARE recent. Revisit when one channel exceeds this in a day — see ADR-0024's threshold.
 SCAN_ROWS = 300
 
-#: How long a client's conversation is kept. Retention, not amnesia: long enough that the memory
-#: is useful across months of a project, short enough to be a defensible answer to "how long do
-#: you keep what I said?". Only these rows expire — the platform's operational memory carries no
-#: TTL attribute at all and is never touched (see MetricRecord.expires_at).
-RETENTION_DAYS = 180
+#: The operator's bound on how long a conversation is kept, in days. UNSET IS FOR GOOD (lot 6,
+#: ADR-0053 amended 2026-12-09): the role's memory of a person is worth what it has gathered, and
+#: the controls are the person's own delete (`product/sessions.delete`) and a stated backup age
+#: (`backup.keep_days`). A client whose contract names a limit sets it here; only conversation rows
+#: carry it - the platform's operational memory and every other kind of row keep their own periods.
+CONVERSATION_RETENTION_ENV = "BEEVERFORGE_CONVERSATION_RETENTION_DAYS"
+
+#: What the constant was before conversations were kept for good - 180 days. Read by nothing but
+#: the docs and the tests that say what the upgrade changed.
+FORMER_RETENTION_DAYS = 180
+
+#: The last value refused, so a misspelt bound is said once and not on every turn. One string.
+_REFUSED_BOUND = ""
+
+
+def retention_days() -> int | None:
+    """How many days a conversation row is kept - `None`, the default, is for good.
+
+    ONE PLACE FOR EVERY ENFORCEMENT (the stamp on a write, the recall index, the product index, the
+    search record). `BEEVERFORGE_CONVERSATION_RETENTION_DAYS` must be a positive whole number;
+    anything else is refused in the log, once per value, and READ AS FOR GOOD: a typo that deleted
+    a client's conversations would be the worse mistake, and the log says which line to fix."""
+    global _REFUSED_BOUND
+    import os
+
+    raw = (os.environ.get(CONVERSATION_RETENTION_ENV) or "").strip()
+    if not raw:
+        return None
+    try:
+        days = int(raw)
+    except ValueError:
+        days = 0
+    if days < 1:
+        if raw != _REFUSED_BOUND:
+            _REFUSED_BOUND = raw
+            log.warning("%s=%r is not a positive whole number of days - conversations are kept "
+                        "for good", CONVERSATION_RETENTION_ENV, raw)
+        return None
+    return days
+
+
+def retention_cutoff(now: datetime) -> datetime | None:
+    """The moment before which a conversation line is past the operator's bound, or `None`."""
+    days = retention_days()
+    return None if days is None else now - timedelta(days=days)
+
+
+def _expiry(said: datetime) -> int | None:
+    """The `expires_at` a row said at `said` is stamped with: none, unless the operator bounded."""
+    days = retention_days()
+    return None if days is None else int((said + timedelta(days=days)).timestamp())
+
+
+def keep_forever() -> int:
+    """THE MIGRATION: re-stamp the conversation rows written before conversations were kept for
+    good, which carry `expires_at` 180 days after they were said, so the daily purge does not
+    delete them on their date. How many rows were changed.
+
+    IDEMPOTENT (a row without an expiry is not touched), and RUN BEFORE EVERY PURGE
+    (`purge_expired_records`), so the first one after the upgrade finds nothing of a conversation to
+    delete. It does nothing while the operator has set a bound: those rows keep the period they
+    were written with. RAISES what the store raises - a purge must not run after a migration that
+    did not."""
+    if retention_days() is not None:
+        return 0
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    sink = deployment_metrics_sink()
+    restamp = getattr(sink, "keep_forever", None)
+    if not callable(restamp):
+        log.info("BEEVERFORGE_CONVERSATIONS_KEPT_FOR_GOOD kind=%s - this store does not expire "
+                 "rows from this process (its own TTL does); a TTL set on conversation rows there "
+                 "is the operator's to remove", type(sink).__name__)
+        return 0
+    changed = int(restamp(TRANSCRIPT_KIND))
+    if changed:
+        log.warning("BEEVERFORGE_CONVERSATIONS_KEPT_FOR_GOOD rows=%d - conversation rows written "
+                    "with an expiry no longer expire", changed)
+    return changed
 
 
 #: The key in a row's `extra` that marks it as written under a PRODUCT's partition, naming which.
@@ -285,7 +360,7 @@ def record(project, *, thread: str, role: str, text: str, actor: str = "",
             ts=ts,
             kind=TRANSCRIPT_KIND,
             role=role,
-            expires_at=int((now + timedelta(days=RETENTION_DAYS)).timestamp()),
+            expires_at=_expiry(now),
             extra=extra,
         ))
         return ts
@@ -389,6 +464,89 @@ def rows(project, *, limit: int = SCAN_ROWS) -> tuple[list[dict], bool]:
                 merged.append(row)
     merged.sort(key=lambda r: str(r.get("ts", "")))
     return merged, full
+
+
+#: How many rows one page of `scan` holds. A page, not a ceiling: the scan goes on until the table
+#: is read, and this is only how much of it is in memory at once.
+PAGE_ROWS = 2000
+
+
+def _of_this_product(where: Partition, name: str, row: dict) -> bool:
+    """`rows`' one rule for a row of partition `name` (see there)."""
+    if not where.marked:
+        return True
+    mark = (row.get("extra") or {}).get(PRODUCT_MARK)
+    return mark == where.key or (not mark and name in where.members)
+
+
+def scan(project, *, since: str = "", page: int = PAGE_ROWS) -> Iterator[list[dict]]:
+    """EVERY transcript row of a product at or after `since` (a row's `ts`; `""` is all of them),
+    oldest first within each partition, in pages of at most `page` rows. RAISES what the store
+    raises, midway through if it must: a rebuild that read half the table says so and never
+    reports a whole one.
+
+    THE READ THAT HAS NO CEILING. `rows` keeps the newest `limit` rows, and a limit is a guess
+    about how large a table will be: 32,000 was the recall rebuild's, and a table kept for good
+    outgrows any number written here. A store that can page by a cursor (`KindScanningSink`, the
+    sqlite one) is read a page at a time and so is complete at any size; one that cannot is read
+    by widening `rows` until it comes back short, which is complete and costs its size."""
+    from beeverforge.observability.metrics import KindScanningSink
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    page = max(1, page)
+    where = _where(project)
+    sink = deployment_metrics_sink()
+    if not isinstance(sink, KindScanningSink):
+        limit = max(page, 4 * SCAN_ROWS)
+        while True:
+            every, full = rows(project, limit=limit)
+            if not full:
+                break
+            limit *= 4
+        kept = [r for r in every if str(r.get("ts", "")) >= since]
+        for start in range(0, len(kept), page):
+            yield kept[start:start + page]
+        return
+    for name in dict.fromkeys((where.key, *where.members)):
+        cursor = (since, "")
+        while True:
+            got = sink.records_of_kind_after(name, TRANSCRIPT_KIND, after=cursor, limit=page)
+            if not got:
+                break
+            cursor = (str(got[-1].get("ts", "")), str(got[-1].get("sk", "")))
+            mine = [r for r in got if _of_this_product(where, name, r)]
+            if mine:
+                yield mine
+            if len(got) < page:
+                break
+
+
+def _conversation_rows(project, thread: str) -> list[dict]:
+    """Every row of conversation `thread` of a product, oldest first - read whole, whatever the
+    table's size. A PRIVATE HELPER for `move` and `page`'s fallback: the keyed read the prompt's
+    window wants is `of_conversation`, which is another change; this walks the store's own keyed
+    read page by page where it has one and the whole table where it has not."""
+    from beeverforge.observability.metrics import TicketReadingSink
+    from beeverforge.observability.registry import deployment_metrics_sink
+
+    where = _where(project)
+    sink = deployment_metrics_sink()
+    found: list[dict] = []
+    if isinstance(sink, TicketReadingSink):
+        for name in dict.fromkeys((where.key, *where.members)):
+            before = ""
+            while True:
+                got = sink.records_of_ticket(name, TRANSCRIPT_KIND, thread, before=before,
+                                             limit=PAGE_ROWS)
+                found += [r for r in got if _of_this_product(where, name, r)]
+                if len(got) < PAGE_ROWS:
+                    break
+                before = str(got[0].get("sk", ""))
+    else:
+        for chunk in scan(project):
+            found += [r for r in chunk if str(r.get("ticket", "")) == thread]
+    found.sort(key=lambda r: str(r.get("sk", "") or r.get("ts", "")))
+    return found
 
 
 def _addressed(row: dict) -> bool:
@@ -527,9 +685,8 @@ def page(project, *, thread: str, before: str = "",
                 if not where.marked or mark == where.key or (not mark and name in where.members):
                     found.append(row)
     else:
-        every, _full = rows(project, limit=ERASE_SCAN)
-        found = [r for r in every if str(r.get("ticket", "")) == thread
-                 and (not before or str(r.get("sk", "")) < before)]
+        found = [r for r in _conversation_rows(project, thread)
+                 if not before or str(r.get("sk", "")) < before]
     found.sort(key=lambda r: str(r.get("sk", "") or r.get("ts", "")))
     more = len(found) > limit
     found = found[-limit:] if limit > 0 else []
@@ -537,52 +694,59 @@ def page(project, *, thread: str, before: str = "",
     return [_turn(r) for r in found], cursor
 
 
-#: The mark an erased line carries, and how far back an erasure reads to find a conversation's
-#: lines.
+#: The mark an erased line carries when a store cannot delete a conversation's rows outright, and
+#: the mark of an answer a retried turn replaced (#394, `supersede`).
 ERASED_MARK = "erased"
-#: The key in a row's `extra` that marks an answer a retried turn replaced (#394, `supersede`).
 SUPERSEDED_MARK = "superseded"
-ERASE_SCAN = 100_000
 
 
 def erase(project, *, thread: str) -> tuple[int, bool]:
-    """Erase what was said in ONE conversation — `(lines erased, every line was within reach)`.
+    """Erase what was said in ONE conversation - `(lines erased, every line was within reach)`.
 
     A PERSON DELETED THEIR CONVERSATION (#335), and what they said in it must go, not merely leave
-    their list. The store deletes by partition only (`forget`), and a partition is the whole
-    product; but a row is keyed by `<ts>#<ticket>#<role>` and a write with that key REPLACES the row
-    — so each line is written again under its own key with no text and the erased mark, through
-    the sink that recorded it, whichever it is. The row keeps its expiry and says when it was and
-    whose turn it was (a person's or the role's); the words and who spoke are gone. Every reader
-    skips a line with no text.
+    their list. The rows are DELETED OUTRIGHT by the conversation's key (`TicketDeletingSink`): the
+    rows never expire now, so a blanked row that waited for its expiry would stay for ever, and a
+    delete that read a window of the newest rows (it read 100,000, and said so when the window was
+    full) would miss the oldest lines of the conversations that matter most. The delete is
+    complete at any size, and the store scrubs the bytes it frees.
 
-    NEVER SAYS DONE ABOUT A LINE IT COULD NOT SEE: the second value is False when the read came
-    back full, so older lines of this conversation may lie past it — the caller says so."""
+    A store that cannot delete by a key is walked page by page (`scan`) and each line is written
+    again under its own key with no text and the erased mark, as it always was: a write with the
+    same key REPLACES the row, and every reader skips a line with no text.
+
+    The second value is True, always: no read of a window is left to come back full."""
     thread = str(thread or "").strip()
     if not thread:
         return 0, True
-    from beeverforge.observability.metrics import MetricRecord
+    from beeverforge.observability.metrics import MetricRecord, TicketDeletingSink
     from beeverforge.observability.registry import deployment_metrics_sink
 
-    found, full = rows(project, limit=ERASE_SCAN)
-    where = _where(project, members=False)
+    where = _where(project)
     sink = deployment_metrics_sink()
     erased = 0
-    for row in found:
-        extra = row.get("extra") or {}
-        if str(row.get("ticket", "")) != thread or not str(extra.get("text", "")).strip():
-            continue
-        kept = {ERASED_MARK: True, "text": ""}
-        if extra.get(PRODUCT_MARK):
-            kept[PRODUCT_MARK] = extra[PRODUCT_MARK]
-        sink.record(MetricRecord(
-            project=str(row.get("project") or row.get("pk") or where.key), ticket=thread,
-            ts=str(row.get("ts", "")), kind=TRANSCRIPT_KIND, role=str(row.get("role", "")),
-            expires_at=row.get("expires_at"), extra=kept))
-        erased += 1
+    if isinstance(sink, TicketDeletingSink):
+        for name in dict.fromkeys((where.key, *where.members)):
+            if not where.marked:
+                erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread)
+            else:
+                erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread, mark=where.key,
+                                             unmarked=name in where.members)
+    else:
+        for row in _conversation_rows(project, thread):
+            extra = row.get("extra") or {}
+            if not str(extra.get("text", "")).strip():
+                continue
+            kept = {ERASED_MARK: True, "text": ""}
+            if extra.get(PRODUCT_MARK):
+                kept[PRODUCT_MARK] = extra[PRODUCT_MARK]
+            sink.record(MetricRecord(
+                project=str(row.get("project") or row.get("pk") or where.key), ticket=thread,
+                ts=str(row.get("ts", "")), kind=TRANSCRIPT_KIND, role=str(row.get("role", "")),
+                expires_at=row.get("expires_at"), extra=kept))
+            erased += 1
     log.warning("ERASED %s lines of one conversation of %s (a person deleted it)", erased,
                 where.key)
-    return erased, not full
+    return erased, True
 
 
 def move(project, *, source: str, target: str) -> int:
@@ -599,13 +763,13 @@ def move(project, *, source: str, target: str) -> int:
     from beeverforge.observability.metrics import MetricRecord
     from beeverforge.observability.registry import deployment_metrics_sink
 
-    found, _full = rows(project, limit=ERASE_SCAN)
+    found = _conversation_rows(project, source)
     sink = deployment_metrics_sink()
     where = _where(project, members=False)
     copied = 0
     for row in found:
         extra = row.get("extra") or {}
-        if str(row.get("ticket", "")) != source or not str(extra.get("text", "")).strip():
+        if not str(extra.get("text", "")).strip():
             continue
         sink.record(MetricRecord(
             project=str(row.get("project") or row.get("pk") or where.key), ticket=target,

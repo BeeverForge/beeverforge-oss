@@ -248,12 +248,90 @@ nothing; a table with its own TTL deletes by itself) is said as `BEEVERFORGE_MET
 The worker creates the schedule at boot, with the others (`schedule.ensure_all`), and the
 durable engine's UI lists it beside the poller.
 
+### Product conversations are kept for good
+
+The rows of the product role's conversations (`kind="message"`) used to expire 180 days after they
+were said. **They no longer expire**: a conversation is kept until a person deletes it (the panel's
+delete, `product/sessions.delete`) or until the operator's bound says otherwise. The bound is
+`BEEVERFORGE_CONVERSATION_RETENTION_DAYS`, a positive whole number; unset, or anything else (said
+once in the log), is for good. Every place that forgot on the old constant reads the same
+`transcript.retention_days()` now: the row's own stamp, the recall index, the product index
+(`_forget`) and the search record. **Only conversation rows change** - invitations, staged
+suggestions, `person` events and previews keep their period and this purge.
+
+**Setting a bound later.** A bound applies to the rows written while it is set. Rows written before it
+carry no expiry and stay in the metrics store and in the backups; the recall index, the product index
+and the search record forget them by their date at once. To take the old rows out of the store as
+well, delete the conversations, or let the bound run for its period before the rows that matter are
+written again. Said here so nobody reads the bound as a purge of what was kept for good.
+
+**The upgrade.** Rows written by an earlier build carry an `expires_at`. At the head of every purge
+(`purge_expired_records`) `transcript.keep_forever()` takes it off the conversation rows, in the
+column and in the row's JSON, once and idempotently: the first purge after the upgrade deletes none of
+them, and logs `BEEVERFORGE_CONVERSATIONS_KEPT_FOR_GOOD rows=<n>`. If it cannot, the purge does not
+run. Rows already purged cannot come back. While a bound is set the migration does nothing and the old
+rows keep the period they were written with.
+
+**Reading a table that never shrinks.** The recall rebuild pages through the table from the index's
+last line (no 32,000-row ceiling) and deleting a conversation deletes its rows by the conversation's
+key (no 100,000-row window); each is complete however large the table is.
+
+**What a deletion erases.** One delete removes the conversation's rows outright from the metrics
+store, every item of the product index that carries it (the lines and the distillate), its lines in
+the recall index and its searches in the search record. The metrics file and the product index are
+zeroed where they freed pages, merged and vacuumed, and their logs are checkpointed, so the text is in
+no file afterwards (`BEEVERFORGE_METRICS_DELETE_PENDING` / `BEEVERFORGE_INDEX_SCRUB_PENDING` say when a
+reader held the checkpoint off).
+
+### Backing up what cannot be rebuilt
+
+With conversations kept for good a lost disk is a lost memory, so a deployment that names a directory
+gets a backup. `BEEVERFORGE_BACKUP_DIR` is that directory; **unset, nothing is scheduled and nothing
+is written.** Set, the schedule `beeverforge-metrics-backup` (created by the worker at boot, deleted
+when the variable goes) runs `back_up_product_state` once a day, and `beeverforge backup` does the
+same by hand. Each run writes `beeverforge-backup-YYYY-MM-DD.tar.gz` (`0600`; a second run on the same
+day replaces it) holding:
+
+- `metrics.sqlite` - the metrics store through `SqliteMetricsSink.backup` (WAL-safe), with every
+  conversation row, the people and the audit trail;
+- `products/<slug>/...` - each product's state that nothing rebuilds: `shared_conversations.json`,
+  the names of conversations (`sessions/`), attachments, documents, imports and the rest of the
+  directory;
+- `memory/<project>/...` - each project's memory directory without its derived files (the plans
+  the role laid out stay).
+
+**Not in it, because they are rebuilt from it in minutes:** the product index (`index/`), the search
+record (`searches.jsonl`) and the recall index (`recall-index.json`). A deployment whose store is not
+sqlite is told in the run's line that the store's own point-in-time backup is the operator's.
+
+`BEEVERFORGE_BACKUP_KEEP_DAYS` (default 30) is how long an archive is kept: each run deletes the
+archives it named older than that, and says so. **That number is also the keep window of a deletion: a deleted conversation can still exist in a backup for up to that many days, and no longer.** Tell
+whoever asks that. Copy the directory off the machine (a disk snapshot or an object-store copy in
+another region); the run does not.
+
+### Restoring a backup
+
+1. Stop the worker and the panel.
+2. Unpack the archive you chose in a scratch directory: `tar -xzf beeverforge-backup-2026-12-09.tar.gz`.
+3. Put `metrics.sqlite` where `BEEVERFORGE_METRICS_DB` points (remove its `-wal` and `-shm` first).
+4. Copy `products/<slug>/` over the product's state directory and `memory/<project>/` over the
+   project's memory directory (under `BEEVERFORGE_LOG_DIR`); the slug is the one in the existing
+   `_products/` directory.
+5. Delete the product index, `searches.jsonl` and `recall-index.json` if they are there: the next
+   sync and the next turn rebuild them from the restored rows.
+6. **Delete again what was deleted since the archive was taken.** A restore brings back a
+   conversation a person deleted after that day. The operator re-runs the deletions that were asked
+   for since (the panel's delete, or `beeverforge project forget-conversations`); that is the
+   price of a backup older than the keep window.
+7. Start the worker and the panel.
+
 ### Where it lives
 
 - `beeverforge/memory/messages.py` — `READ_LAST`, `SUGGESTION_TTL_HOURS`, and the `staged` fold.
 - `beeverforge/observability/sqlite_metrics.py` — `purge_expired`;
   `beeverforge/runtime/temporal/schedule.py` — `METRICS_PURGE_SCHEDULE_ID`,
-  `METRICS_PURGE_EVERY_HOURS`.
+  `METRICS_PURGE_EVERY_HOURS`, `METRICS_BACKUP_SCHEDULE_ID`; `beeverforge/backup.py` — the archive;
+  `beeverforge/memory/transcript.py` — `retention_days`, `keep_forever`, `scan`, `erase`.
 - `beeverforge/api/app.py` — `GET /api/messages/{project}` serves the thread and whether the
   suggestion may still be pressed; `POST /api/messages/{project}/suggestion` performs it through
   the action layer, with the credential that pressed the button, and records the decision.
