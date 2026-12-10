@@ -141,3 +141,12 @@ def test_a_pt_br_message_on_an_english_project_still_gets_pt_br():
     said = _asked("Estou fazendo o arquivo, mas o usuário do time não consegue ver na tela.")
     assert said == voice.unavailable(language="pt-BR")
     assert "conseguindo" in said
+
+
+@pytest.mark.parametrize("text", ["manda ver com esse título mesmo", "o estatuto está aprovado"])
+def test_a_phrase_that_only_Portugal_says_is_read_as_whole_words(text):
+    """"manda ver" (Brazilian) holds "a ver" and "estatuto" holds "tu": a phrase counted inside
+    another word read a Brazilian as European and answered "a equipa ... a ser construído"."""
+    from beeverforge.language import spoken
+
+    assert spoken.read(text) != "pt-PT", text
