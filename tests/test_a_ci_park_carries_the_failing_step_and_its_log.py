@@ -124,6 +124,21 @@ def test_the_excerpt_and_the_checks_are_bounded_and_the_rest_counted():
     assert "check-8" not in note, "and only a few of them are named"
 
 
+def test_a_decision_recorded_with_whole_logs_still_writes_a_bounded_note():
+    """The history holds decisions written before the kept evidence was bounded: their whole logs
+    are read as they were, and the note stays inside its lines."""
+    from beeverforge.contracts.checks import CiDecision
+    from beeverforge.runtime import ci_park
+
+    noisy = "\n".join(f"job\tRun it\t2026-12-09T10:00:{i % 60:02d}Z ##[error]boom {i}"
+                      for i in range(400))
+    old = CiDecision(verdict="failure", action="repair", checks=["c"],
+                     failing=[_red("c", noisy, "https://x/c")])
+    note = ci_park.note(2, old)
+    assert len(note.splitlines()) <= 1 + (1 + ci_park.EXCERPT_LINES)
+    assert note.count("##[error]boom") <= ci_park.EXCERPT_LINES
+
+
 def test_a_check_with_no_log_says_so_instead_of_inventing_one():
     note = _note(Check(name="build", bucket="fail", kind="code", evidence="", url=URL), attempts=2)
     assert note == FIRST_LINE, "a decision with nothing to repair carries no failing checks"

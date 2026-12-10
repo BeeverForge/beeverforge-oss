@@ -20,6 +20,8 @@ PTPT = "beeverforge/language/pt_pt.py"
 PT_TEST = "tests/test_a_pt_pt_reader_gets_pt_pt_platform_sentences.py"
 PROJECT = "beeverforge/contracts/project.py"
 VARIANT_TEST = "tests/test_a_plain_portuguese_takes_the_installations_variant.py"
+GERUND_TEST = "tests/test_the_pt_pt_gerund_rewrite_touches_only_gerunds.py"
+SHARED_TEST = "tests/test_a_sentence_is_read_in_the_language_it_is_written_in.py"
 
 MUTATIONS = [
     ("the turn is held with the project's language, as before", ENGINE,
@@ -31,8 +33,8 @@ MUTATIONS = [
      "        for earlier in ():\n            found = read(earlier)"),
 
     ("the message is not read, only the history", SPOKEN,
-     "    found = read(text)\n    if found is None:\n        for earlier",
-     "    found = None\n    if found is None:\n        for earlier"),
+     "    found = read(text)\n    # A SHORT MESSAGE WITH ONE WORD",
+     "    found = None\n    # A SHORT MESSAGE WITH ONE WORD"),
 
     ("European Portuguese is read as Brazilian", SPOKEN,
      "    if european > brazilian:\n        return \"pt-PT\"", "    if False:\n        return \"pt-PT\""),
@@ -146,4 +148,37 @@ MUTATIONS = [
 
     ("the European rule lets the Brazilian gerund through", VOICE,
      "way, and never the Brazilian gerund (", "way, and the Brazilian form is fine (", VARIANT_TEST),
+
+    # a word two languages spell alike decides nothing (review of the flow-v2 PR)
+    ("the English list holds the Portuguese contractions again", SPOKEN,
+     "        the and is are were this that", "        no do the and is are were this that", SHARED_TEST),
+
+    ("two lexicons hold the same word again (Spanish takes \"sim\")", SPOKEN,
+     "        el los las unos", "        sim el los las unos", SHARED_TEST),
+
+    ("a lone Portuguese word in a short sentence is thin evidence again", SPOKEN,
+     "    if top < 2 and (firm or len(words) > 6):", "    if top < 2 and (firm or len(words) > 3):", SHARED_TEST),
+
+    ("the Italian list holds \"come\" and \"da\" again", SPOKEN,
+     "        gli uno è erano", "        come da gli uno è erano", SHARED_TEST),
+
+    # the European gerund converts gerunds only (review of the flow-v2 PR)
+    ("a word that only ends like a gerund is read as one (the exception list)", PTPT,
+     "    if word in _RULES[\"not_gerunds\"]:\n        return match.group(0)\n",
+     "", GERUND_TEST),
+
+    ("a stem with no vowel is read as a gerund's (\"lindo\" becomes \"lir\")", PTPT,
+     "not in _RULES[\"short_gerunds\"] and not _RULES[\"vowel\"].search(stem):",
+     "not in _RULES[\"short_gerunds\"] and False:", GERUND_TEST),
+
+    ("the one-letter gerunds (tendo, vendo, sendo) are no longer converted", PTPT,
+     "frozenset(\"tendo vendo sendo vindo dando lendo rindo\".split())", "frozenset()", GERUND_TEST),
+
+    ("one word of another language changes a conversation's language", SPOKEN,
+     "    if found is not None and read(text, firm=True) is None:\n",
+     "    if False:\n", SHARED_TEST),
+
+    ("the firm reading asks for no more evidence than the plain one", SPOKEN,
+     "    if top < 2 and (firm or len(words) > 6):\n", "    if top < 2 and (len(words) > 6):\n",
+     SHARED_TEST),
 ]

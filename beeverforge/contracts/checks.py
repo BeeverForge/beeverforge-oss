@@ -173,13 +173,64 @@ class CiDecision(BaseModel):
     #: wait on it. False on every other forge, and in every history recorded before it existed.
     nothing_expected: bool = False
     #: The checks a repair is about, typed — name, link and failure log — so a park can say WHICH
-    #: check, WHICH step and WHY (#1022). Bounded (`MOST_KEPT`): `checks` still names every one.
+    #: check, WHICH step and WHY (#1022). Bounded (`MOST_KEPT`, and each one's evidence to
+    #: `MOST_EVIDENCE_CHARS`): `checks` still names every one.
     #: Empty on every decision recorded before it, which then parks with its first line alone.
     failing: list[Check] = Field(default_factory=list)
 
 
-#: How many failing checks a decision carries whole, with their logs: the history stores them.
+#: How many failing checks a decision carries, typed: the history stores them.
 MOST_KEPT = 6
+#: THE MOST A KEPT CHECK'S EVIDENCE HOLDS. The decision lands in the workflow's history, and the
+#: whole failure statement the repair pass reads already travels in `CiDecision.evidence`; what a
+#: kept check is for is the park note (`runtime/ci_park.py`): the check, the STEP of the log's
+#: first error and four lines that say why. A few kilobytes keep all of that.
+MOST_EVIDENCE_CHARS = 4096
+#: What survives of a log, in lines: the heading of the step the first error is in, the lines
+#: before that error (the note shows them when the errors are few), the first errors, or the log's
+#: last lines when it has no error line. Each line is cut: a minified bundle is one line.
+_LINES_BEFORE, _ERRORS_KEPT, _TAIL_KEPT, _LINE_CHARS = 8, 4, 8, 300
+_ERROR_TOKEN = "##[error]"
+_STEP_HEADING = "### "
+
+
+def bounded_evidence(log: str, *, limit: int = MOST_EVIDENCE_CHARS) -> str:
+    """`log` as a kept check holds it: the log itself when it fits, else the lines the park note
+    reads (see `MOST_EVIDENCE_CHARS`) and a line saying how much was left out, within `limit`.
+    The note written from this is the note the whole log writes."""
+    if len(log) <= limit:
+        return log
+    lines = log.split("\n")
+    errors = [i for i, line in enumerate(lines) if _ERROR_TOKEN in line]
+    if errors:
+        first = errors[0]
+        heading = next((i for i in range(first - 1, -1, -1)
+                        if lines[i].startswith(_STEP_HEADING)), None)
+        keep = sorted(({heading} if heading is not None else set())
+                      | set(range(max(0, first - _LINES_BEFORE), first))
+                      | set(errors[:_ERRORS_KEPT]))
+    else:
+        keep = list(range(max(0, len(lines) - _TAIL_KEPT), len(lines)))
+    kept = [lines[i][:_LINE_CHARS] for i in keep]
+    left_out = len(log) - sum(len(lines[i]) + 1 for i in keep)
+    marker = f"[{left_out} characters of the log left out]"
+    text = "\n".join([marker, *kept])
+    while len(text) > limit and len(kept) > 1:
+        kept.pop(len(kept) // 2)          # the middle goes first: the heading and the errors stay
+        text = "\n".join([marker, *kept])
+    return text[:limit]
+
+
+def for_the_history(decision: CiDecision) -> CiDecision:
+    """THE DECISION AS THE WORKFLOW'S HISTORY KEEPS IT: `failing` is already an excerpt per check,
+    and `evidence` - which the table fills with the WHOLE log of every fixable check, for a repair
+    pass that reads it where it was decided - is cut to those excerpts. Nothing in the workflow
+    reads `evidence` back: the repair pass reads the forge's checks again where it runs."""
+    if not decision.evidence:
+        return decision
+    kept = ("\n\n".join(dict.fromkeys(c.evidence.strip() for c in decision.failing))
+            if decision.failing else bounded_evidence(decision.evidence))
+    return decision.model_copy(update={"evidence": kept})
 
 
 def _names(checks: list[Check]) -> str:
@@ -215,7 +266,9 @@ def decide(checks: list[Check]) -> CiDecision:
         return CiDecision(
             verdict="failure", action=REPAIR, checks=[c.name for c in fixable],
             evidence="\n\n".join(dict.fromkeys(c.evidence.strip() for c in fixable)),
-            advisory=advisory, failing=fixable[:MOST_KEPT])
+            advisory=advisory,
+            failing=[c.model_copy(update={"evidence": bounded_evidence(c.evidence)})
+                     for c in fixable[:MOST_KEPT]])
 
     process = [c for c in failing if c.kind == PROCESS]
     blind = [c for c in failing if c.kind != PROCESS]
