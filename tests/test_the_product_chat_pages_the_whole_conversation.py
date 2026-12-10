@@ -144,6 +144,71 @@ def test_a_store_that_cannot_read_by_key_is_walked_and_still_paged(books, monkey
     assert [t for p in reversed(pages) for t in p] == written
 
 
+def test_a_conversation_longer_than_the_whole_read_ceiling_is_moved_whole(books, monkeypatch):
+    """Review of #1058, F3: `move` asked for the whole conversation and the keyed read stopped at
+    `WHOLE_CEILING`, so a long private conversation was shared cut short, with only a log line.
+    `complete` removes the ceiling for the readers that must not leave a row behind."""
+    monkeypatch.setattr(transcript, "WHOLE_CEILING", 30)
+    monkeypatch.setattr(transcript, "WHOLE_PAGE", 10)
+    _said(books, THREAD, 50, size=40)
+
+    moved = transcript.move(books, source=THREAD, target="room:shared")
+
+    assert moved == 50, f"{moved} of 50 lines moved"
+    assert len(transcript._rows_of_conversation(books, "room:shared", ceiling=1000)) == 50
+
+
+def test_a_walked_read_that_must_be_complete_does_not_say_it_stops_at_the_newest_rows(
+        books, monkeypatch, caplog):
+    """Review of #1058, F1: the log told an operator the walk stops at 300 rows, then read them
+    all."""
+    from beeverforge.observability import registry as sinks
+
+    real = sinks.deployment_metrics_sink()
+
+    class _Walked:
+        def scan(self):
+            return real.scan()
+
+        def records_of_kind(self, project, kind, *, limit=500):
+            return real.records_of_kind(project, kind, limit=limit)
+
+    _said(books, THREAD, 12)
+    monkeypatch.setattr(sinks, "deployment_metrics_sink", lambda: _Walked())
+
+    with caplog.at_level("INFO", logger="beeverforge.memory"):
+        found = transcript._rows_of_conversation(books, THREAD, complete=True)
+
+    assert len(found) == 12
+    assert "walking the newest" not in caplog.text, caplog.text
+
+
+def test_a_complete_read_of_a_store_that_ignores_the_cursor_ends_instead_of_looping(
+        books, monkeypatch, caplog):
+    """With no ceiling, a store that hands back the same page for every cursor would be read for
+    ever: the read stops when a page brings no new cursor, and says so."""
+    from beeverforge.observability import registry as sinks
+
+    calls = []
+
+    class _Stuck:
+        def records_of_ticket(self, project, kind, ticket, *, before="", limit=500):
+            calls.append(before)
+            if len(calls) > 50:
+                raise AssertionError("the read never ended")
+            return [{"sk": f"2026-01-01T00:00:0{n}", "ticket": ticket, "extra": {"text": "x"}}
+                    for n in range(limit)]
+
+    monkeypatch.setattr(sinks, "deployment_metrics_sink", lambda: _Stuck())
+    monkeypatch.setattr(transcript, "WHOLE_PAGE", 5)
+
+    with caplog.at_level("WARNING", logger="beeverforge.memory"):
+        found = transcript._rows_of_conversation(books, THREAD, complete=True)
+
+    assert len(calls) <= 6 and found, calls
+    assert "BEEVERFORGE_TRANSCRIPT_CURSOR_STUCK" in caplog.text
+
+
 def test_the_page_reads_the_PRODUCT_s_memory_by_the_one_rule_of_every_read(store,  # noqa: F811
                                                                            registry):  # noqa: F811
     """ADR-0051 D2 holds on the page as on the prompt: the rows a member wrote under its own name
