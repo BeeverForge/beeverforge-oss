@@ -77,8 +77,10 @@ _UNTOLD = object()
 
 
 def staged_for(project, conversation: str, person: str) -> dict | None:
-    """What waits for `person`'s answer in `conversation` — `{token, approve, reject}` or None —
-    AS THE STORE SAYS IT (#443, `staging.waiting_in`).
+    """What waits for `person`'s answer in `conversation` — `{token, approve, reject, proposal}`
+    or None — AS THE STORE SAYS IT (#443, `staging.waiting_in`). `proposal` is the requirement a
+    draft stages, whole (`engine.proposal_of`), `None` for a proposal that is not one: a page that
+    reloads draws the card again from it.
 
     THE PAGE REPLACES ITS OWN WITH THIS, never keeps a token this did not name. It kept the token
     of the last reply that carried buttons until somebody clicked one, so a proposal answered any
@@ -86,7 +88,28 @@ def staged_for(project, conversation: str, person: str) -> dict | None:
     and a history read after a restart drew them alone, under no question."""
     from beeverforge.product.staging import waiting_in
 
-    return waiting_in(project, conversation, person)
+    waiting = waiting_in(project, conversation, person)
+    if waiting is None:
+        return None
+    return {**waiting, "proposal": _proposal_waiting(project, conversation, person,
+                                                      waiting["token"])}
+
+
+def _proposal_waiting(project, conversation: str, person: str, token: str) -> dict | None:
+    """The whole requirement behind the proposal `token` names, as its staged entry holds it — or
+    None when it stages none, or the entry cannot be read (the buttons still stand)."""
+    try:
+        from beeverforge.product.engine import proposal_of
+        from beeverforge.product.staging import key_for, pending_for, proposal_token
+
+        for key in dict.fromkeys((key_for(conversation, person), conversation)):
+            entry = pending_for(key, project=project)
+            if entry is not None and proposal_token(key, entry) == token:
+                found = proposal_of(entry, project)
+                return found.framed() if found is not None else None
+    except Exception:  # noqa: BLE001 — the buttons are right without the card, and the log says why
+        log.warning("the proposal waiting in %s could not be read", conversation, exc_info=True)
+    return None
 
 
 @dataclass(eq=False)
@@ -172,6 +195,8 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
                  "overheard": bool(entry.get("overheard")),
                  **({"attachments": list(entry["attachments"])}
                     if entry.get("attachments") else {})}]
+    from beeverforge.product.engine import proposal_frame
+
     out = []
     for n, reply in enumerate(entry.get("replies") or []):
         out.append({"kind": "reply", "seq": seq, "id": f"{seq}.{n}",
@@ -179,6 +204,7 @@ def frames_of(entry: dict, sub: Subscriber) -> list[dict]:
                     "type": str(reply.get("kind") or "answer"),
                     "in_reply_to": str(reply.get("in_reply_to") or ""),
                     "options": reply.get("options") or None,
+                    "proposal": proposal_frame(reply.get("proposal")),
                     "final": bool(entry.get("final", True))})
     return out
 
