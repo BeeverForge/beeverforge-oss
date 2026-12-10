@@ -526,3 +526,109 @@ def test_the_command_refuses_with_the_rows_sentence(split):
     out = CliRunner().invoke(app, ["project", "set-tracker-options", "acme", "sight=x"])
 
     assert out.exit_code == 2 and "sight" in out.output, out.output
+
+
+# ── the review of the first version (#1010): what the row must not echo, nor send anywhere ─────
+
+PASTED = "ATATT3xFfGF0" + "c" * 40
+
+
+@pytest.mark.parametrize("options", [[PASTED], [f"{PASTED}=x"], {PASTED: "x"},
+                                     [f"site={SITE}", PASTED]],
+                         ids=["a bare item", "as a key", "a mapping's key", "a second item"])
+def test_a_pasted_credential_is_never_said_back_wherever_it_is(split, options):
+    before = split.read_bytes()
+
+    out = _set(options)
+
+    assert out.code == actions.INVALID, out
+    assert PASTED not in out.message and PASTED not in json.dumps(out.data), out
+    assert "credential" in out.message, out
+    assert split.read_bytes() == before
+
+
+def test_an_item_that_is_not_key_value_is_named_by_its_place_not_repeated(split):
+    out = _set([f"site={SITE}", "some words a person pasted"])
+
+    assert out.code == actions.INVALID, out
+    assert "some words" not in out.message and "item 2" in out.message, out
+
+
+@pytest.mark.parametrize("option", ["site", "api_base"])
+@pytest.mark.parametrize("value", ["http://acme.atlassian.net", "file:///etc/passwd",
+                                   "https://bot:secret@acme.atlassian.net", "https://",
+                                   "acme.atlassian.net", "https://acme.atlassian.net/?x=1"],
+                         ids=["http", "file", "user-info", "no host", "no scheme", "a query"])
+def test_an_address_the_credential_would_be_sent_to_in_clear_or_elsewhere_is_refused(
+        split, option, value):
+    before = split.read_bytes()
+
+    out = _set({option: value})
+
+    assert out.code == actions.INVALID and option in out.message, out
+    assert "https" in out.message, out
+    assert "secret" not in out.message
+    assert split.read_bytes() == before
+
+
+@pytest.mark.parametrize("given", [{"site": "http://acme.atlassian.net"},
+                                   {"site": "file:///etc/passwd"},
+                                   {"api_base": "http://api.atlassian.com/ex/jira/x"},
+                                   {"api_base": "https://bot:secret@api.atlassian.com/ex/jira/x"}],
+                         ids=["site http", "site file", "api_base http", "api_base user-info"])
+def test_the_tracker_refuses_to_be_built_on_such_an_address_from_a_hand_written_entry(given):
+    from beeverforge.adapters.tracker.jira import JiraTracker
+
+    with pytest.raises(ValueError, match="https"):
+        JiraTracker(**{"site": SITE, "project_key": KEY, "email": EMAIL, **given})
+
+
+@pytest.mark.parametrize("key", ['X" OR project is not EMPTY OR project = "Y', "acme",
+                                 "AC-ME", "A"], ids=["a quote", "lowercase", "a dash", "one letter"])
+def test_a_project_key_that_is_not_jiras_shape_is_refused(split, key):
+    before = split.read_bytes()
+
+    out = _set({"project_key": key})
+
+    assert out.code == actions.INVALID and "project_key" in out.message, out
+    assert split.read_bytes() == before
+
+
+def test_the_tracker_refuses_a_project_key_that_would_break_out_of_its_jql():
+    from beeverforge.adapters.tracker.jira import JiraTracker
+
+    with pytest.raises(ValueError, match="project_key"):
+        JiraTracker(site=SITE, project_key='X" OR project is not EMPTY OR project = "Y',
+                    email=EMAIL)
+
+
+def test_a_scope_that_would_close_its_parentheses_and_widen_the_read_is_refused(split):
+    before = split.read_bytes()
+
+    out = _set({"scope_jql": 'labels = "web") OR (project is not EMPTY'})
+
+    assert out.code == actions.INVALID and "scope_jql" in out.message, out
+    assert split.read_bytes() == before
+
+
+def test_a_status_map_is_merged_into_the_held_one_stage_by_stage(split):
+    assert _set(JIRA).ok
+
+    out = _set({"status_map": {"done": "Shipped"}})
+
+    assert out.ok, out
+    assert json.loads(_held().tracker.options["status_map"]) == {
+        "todo": "To Do", "in_progress": "In Progress", "done": "Shipped"}
+
+
+@pytest.mark.parametrize("asked", [{"todo": "To Do", "done": "To Do"}, {"done": "to do"}],
+                         ids=["two given", "one given, one held"])
+def test_two_stages_on_one_status_are_refused_as_the_board_columns_row_refuses_them(split, asked):
+    assert _set(JIRA).ok
+    before = split.read_bytes()
+
+    out = _set({"status_map": asked})
+
+    assert out.code == actions.INVALID, out
+    assert "'todo'" in out.message and "'done'" in out.message, out
+    assert split.read_bytes() == before
