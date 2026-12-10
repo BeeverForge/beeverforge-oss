@@ -88,7 +88,7 @@ MUTATIONS = [
      '            + ""'),
 
     ("the engine never hands the files to the module", ENGINE,
-     '                              if ex.message.attachments and _accepts(module.answer, '
+     '               if ex.message.attachments and _accepts(module.answer, '
      '"attachments")',
      "                              if False"),
 

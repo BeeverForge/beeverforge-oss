@@ -54,6 +54,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_shared_create", "product_session_share", "product_conversation",
                 "product_file_attachment", "product_discard_attachment",
                 "product_cases", "product_recall", "product_pending", "product_triage",
+                # what the role remembers of a person, and their correction of it (lot 6)
+                "product_memory_of_me", "product_memory_correct",
                 "product_announce", "product_needs_action", "product_baseline",
                 "product_answer", "product_correct_card", "product_correct_split",
                 # what the role owes, and to whom (#267 slice 3) — filtered by the credential

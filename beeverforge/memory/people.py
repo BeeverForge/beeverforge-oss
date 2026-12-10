@@ -429,15 +429,22 @@ def forget_conversation(project, conversation: str) -> int:
 
 def forget_person(project, person: str) -> int:
     """'Forget me': every entry about this person withdrawn and its words erased, with a tombstone
-    of each so the lines still kept do not teach it again. How many entries."""
+    of each so the lines still kept do not teach it again. How many entries. RAISES when a row of
+    the withdrawal was not written: the words are erased, but the entry could be learned again."""
     if not person:
         return 0
     gone = [e for e in state(project).entries.values() if e.person == person]
+    lost = 0
     for entry in gone:
-        _write(project, event=TOMBSTONE, ident=entry.id, ticket=NO_CONVERSATION,
-               extra={"hash": tomb_hash(entry.person, entry.text)})
-        _write(project, event=FORGET, ident=entry.id, ticket=NO_CONVERSATION, extra={})
+        landed = _write(project, event=TOMBSTONE, ident=entry.id, ticket=NO_CONVERSATION,
+                        extra={"hash": tomb_hash(entry.person, entry.text)})
+        landed = _write(project, event=FORGET, ident=entry.id, ticket=NO_CONVERSATION,
+                        extra={}) and landed
+        lost += 0 if landed else 1
     _blank(project, lambda row: row.get("person") == person)
+    if lost:
+        raise RuntimeError(f"{NOT_WRITTEN}: {lost} of {len(gone)} entries could not be withdrawn "
+                           "- what is left may be learned again")
     return len(gone)
 
 
