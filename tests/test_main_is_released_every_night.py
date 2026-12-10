@@ -2032,7 +2032,10 @@ def test_every_command_the_workflows_give_the_script_is_one_it_has():
     given = set()
     for path in (WORKFLOW, ON_A_PULL_REQUEST):
         given |= set(re.findall(r"scripts/nightly_release\.py ([a-z-]+)", path.read_text()))
-    assert given == has - {"declare"}, "a command no workflow runs, or one the script lacks"
+    # `labelled` is run by the workflow's merge trigger (#982), a change to `.github/workflows/`
+    # that only a human may commit: until it lands, the script has the command and no workflow
+    # runs it.
+    assert given == has - {"declare", "labelled"}, "a command no workflow runs, or one the script lacks"
 
 
 def test_the_plan_reads_main_and_stops_before_any_other_job_on_a_red_ci():
@@ -2123,3 +2126,82 @@ def test_the_agent_no_longer_makes_the_nightly_release_by_hand():
     agent = AGENT.read_text()
     assert "nightly-release.yml" in agent
     assert "while it is made by hand" not in agent
+
+
+# ── a merged fix carrying a chosen label starts a hotfix run (#982) ──────────────────────────────
+
+
+class Merged:
+    """GitHub, for the questions `labelled` asks: a pull request, and the issues it closes."""
+
+    def __init__(self, labels=(), body="", merged=True, base="main", issues=None):
+        self.pull = {"merged": merged, "base": {"ref": base}, "body": body,
+                     "labels": [{"name": name} for name in labels]}
+        self.issues = issues or {}
+        self.calls: list[str] = []
+
+    def __call__(self, command: list[str]) -> str:
+        assert command[:2] == ["gh", "api"], command
+        self.calls.append(command[2])
+        if command[2] == "repos/o/r/pulls/7":
+            return json.dumps(self.pull)
+        number = command[2].rsplit("/", 1)[-1]
+        if command[2].startswith("repos/o/r/issues/") and int(number) in self.issues:
+            return json.dumps({"labels": [{"name": name} for name in self.issues[int(number)]]})
+        raise NIGHT.Stop("`gh api` failed: HTTP 404")
+
+
+def _labelled(merged: Merged, label: str = "hotfix") -> str:
+    return NIGHT.labelled(label, 7, repo="o/r", run=merged)
+
+
+def test_with_no_label_set_a_merge_starts_nothing_and_asks_nothing():
+    asked = Merged(labels=["hotfix"])
+    assert _labelled(asked, "") == "" and _labelled(asked, "  ") == ""
+    assert asked.calls == []
+
+
+def test_a_merged_pull_request_carrying_the_label_starts_a_run_and_says_which():
+    said = _labelled(Merged(labels=["bug", "Hotfix"]))     # a label's case is not its identity
+    assert "#7" in said and "`hotfix`" in said and "pull request" in said
+
+
+def test_a_pull_request_without_the_label_starts_nothing():
+    assert _labelled(Merged(labels=["bug"], body="Fixes #3", issues={3: ["bug"]})) == ""
+
+
+def test_a_pull_request_closing_an_issue_that_carries_the_label_starts_a_run():
+    said = _labelled(Merged(body="Closes #3 and fixes #4", issues={3: ["bug"], 4: ["hotfix"]}))
+    assert "#7" in said and "#4" in said and "`hotfix`" in said and "#3" not in said
+
+
+def test_a_pull_request_not_merged_or_not_into_main_starts_nothing():
+    assert _labelled(Merged(labels=["hotfix"], merged=False)) == ""
+    assert _labelled(Merged(labels=["hotfix"], base="release/0.2")) == ""
+
+
+def test_an_issue_that_cannot_be_read_is_not_a_start():
+    assert _labelled(Merged(body="Fixes #9")) == ""
+
+
+def test_the_labelled_command_prints_whether_a_merge_starts_a_run(monkeypatch, capsys):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setattr(NIGHT, "labelled", lambda label, pull, *, repo: f"{label} {pull} {repo}")
+    assert NIGHT.main(["labelled", "--label", "hotfix", "--pull", "7"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["start=true", "why=hotfix 7 o/r"]
+    monkeypatch.setattr(NIGHT, "labelled", lambda label, pull, *, repo: "")
+    assert NIGHT.main(["labelled", "--label", "", "--pull", "7"]) == 0
+    assert capsys.readouterr().out.splitlines() == ["start=false"]
+
+
+def test_a_labelled_merge_waits_for_a_release_manager_even_when_an_admin_merged_it():
+    """The label saves the step of starting the run, not the go. The merger's role is not read."""
+    asked = Asked(role="admin")
+    environment, started = NIGHT.go("pull_request_target", 1, "somebody", repo="o/r", run=asked)
+    assert environment == "release-by-hand" and "release manager" in started
+    assert "repos/o/r/collaborators/somebody/permission" not in asked.calls
+
+
+def test_a_labelled_merge_stops_when_the_environment_would_let_anybody_through():
+    with pytest.raises(NIGHT.Stop, match="asks nobody"):
+        NIGHT.go("pull_request_target", 1, "somebody", repo="o/r", run=Asked(reviewers=()))

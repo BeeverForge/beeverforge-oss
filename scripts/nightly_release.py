@@ -118,6 +118,7 @@ MOVED = 3
 #: the team below for a review, and nobody else (`docs/RELEASING.md`, "One-time setup").
 ENVIRONMENT = "release"
 BY_HAND = "release-by-hand"
+LABELLED_EVENT = "pull_request_target"
 MANAGERS = "release-managers"
 
 #: The issue that says what a release's own pull requests may contain. Each of them names it with
@@ -261,16 +262,24 @@ def go(event: str, attempt: int, actor: str, *, repo: str,
     run = run or _command
     if event == "schedule" and attempt == 1:
         return ENVIRONMENT, "by itself"
-    try:
-        role = json.loads(run(["gh", "api", f"repos/{repo}/collaborators/{actor}/permission"]))
-        admin = role.get("permission") == "admin"
-    except (Stop, ValueError, AttributeError):
-        admin = False
+    # A LABELLED MERGE (#982) SAVES THE STEP OF STARTING THE RUN, NOT THE GO: whoever merged it, an
+    # admin included, the release manager still lets it through.
+    labelled = event == LABELLED_EVENT
+    admin = False
+    if not labelled:
+        try:
+            role = json.loads(run(["gh", "api", f"repos/{repo}/collaborators/{actor}/permission"]))
+            admin = role.get("permission") == "admin"
+        except (Stop, ValueError, AttributeError):
+            admin = False
     if admin:
         return ENVIRONMENT, f"by hand, by {actor}, an admin of this repository"
     cannot = (f"{actor} started this release by hand and is not an admin of this repository, so "
               f"it waits for a release manager's go in the environment `{BY_HAND}`; but that "
               f"environment ")
+    if labelled:
+        cannot = (f"this release was started by a merge ({actor}) and waits for a release "
+                  f"manager's go in the environment `{BY_HAND}`; but that environment ")
     setup = ". Nothing is released (docs/RELEASING.md, \"One-time setup\")"
     try:
         rules = json.loads(run(["gh", "api", f"repos/{repo}/environments/{BY_HAND}"]))
@@ -287,8 +296,50 @@ def go(event: str, attempt: int, actor: str, *, repo: str,
     if asked != [f"Team {MANAGERS}"]:
         raise Stop(f"{cannot}asks {', '.join(asked)} for a review, and not the team "
                    f"`{MANAGERS}` alone{setup}")
+    if labelled:
+        return BY_HAND, (f"by a merge ({actor}): a release manager lets it through, in the "
+                         f"environment `{BY_HAND}`")
     return BY_HAND, (f"by hand, by {actor}: a release manager lets it through, in the "
                      f"environment `{BY_HAND}`")
+
+
+def labelled(label: str, pull: int, *, repo: str,
+             run: Callable[[list[str]], str] | None = None) -> str:
+    """Why a merged pull request starts a hotfix run (#982), or "" when it starts none.
+
+    A pull request merged into `main` starts one when it carries `label`, or closes an issue that
+    does. With no label set nothing is asked and nothing starts. The label is compared as GitHub
+    does, without regard to case. An issue that cannot be read is not a start: a hotfix is
+    something somebody chose, and the night releases the fix all the same."""
+    run = run or _command
+    wanted = label.strip().casefold()
+    if not wanted:
+        return ""
+
+    def carries(thing: dict) -> bool:
+        return any(str(one.get("name", "")).casefold() == wanted
+                   for one in thing.get("labels") or [])
+
+    try:
+        merged = json.loads(run(["gh", "api", f"repos/{repo}/pulls/{pull}"]))
+    except (Stop, ValueError) as error:
+        print(f"pull request #{pull} could not be read, so it starts no hotfix: {error}",
+              file=sys.stderr)
+        return ""
+    if not merged.get("merged") or (merged.get("base") or {}).get("ref") != "main":
+        return ""
+    if carries(merged):
+        return f"pull request #{pull} was merged into `main` carrying the label `{label.strip()}`"
+    for issue in closed_by(merged.get("body") or "", repo):
+        try:
+            found = json.loads(run(["gh", "api", f"repos/{repo}/issues/{issue}"]))
+        except (Stop, ValueError) as error:
+            print(f"issue #{issue}: its labels could not be read: {error}", file=sys.stderr)
+            continue
+        if carries(found):
+            return (f"pull request #{pull} was merged into `main` and closes issue #{issue}, "
+                    f"which carries the label `{label.strip()}`")
+    return ""
 
 
 def _reviewer(reviewer: dict) -> str:
@@ -899,6 +950,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="this run's id, which `due` does not count")
     planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
     planning.add_argument("--kind", required=True, choices=("nightly", "patch"))
+    labelling = commands.add_parser("labelled", help="does a merged pull request start a hotfix")
+    labelling.add_argument("--label", default="", help="the label that starts one; empty: none")
+    labelling.add_argument("--pull", required=True, type=int, help="the merged pull request")
     going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
     going.add_argument("--event", required=True, help="what started the run")
     going.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
@@ -922,7 +976,8 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
 
     try:
-        if args.command in ("due", "go", "ci", "left", "published", "pull-request") and not repo:
+        needs_repo = ("due", "go", "labelled", "ci", "left", "published", "pull-request")
+        if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "due":
             # THIS RUN IS PLACED BY WHEN IT WAS CREATED, as `went_past` places every other one: a
@@ -941,6 +996,9 @@ def main(argv: list[str] | None = None) -> int:
             merged = merges(merged_commits("v{}.{}.{}".format(*last), "HEAD")) if last else []
             found = plan(args.kind, declared, tags, fragments_in(Path(".")), merged)
             print(_outputs(found), end="")
+        elif args.command == "labelled":
+            why = labelled(args.label, args.pull, repo=repo)
+            print(f"start=true\nwhy={why}" if why else "start=false")
         elif args.command == "go":
             environment, started = go(args.event, args.attempt, args.actor, repo=repo)
             print(f"go={environment}\nstarted={started}")

@@ -552,6 +552,29 @@ it is merged:
 
 The next night's patch carries the fix as well.
 
+**A label starts the hotfix run for a merged fix.** The repository variable `HOTFIX_LABEL` (Settings →
+Secrets and variables → Actions → Variables) names a label, for example `hotfix`. It is empty by
+default, and with none set a merge starts nothing.
+- A pull request merged into `main` that carries the label, or whose description closes an issue
+  that carries it, starts the workflow as `kind: patch` for that merge. A pull request that does
+  not carry it, and a label put on after the merge, start nothing. `scripts/nightly_release.py
+  labelled` decides, reading the labels as GitHub does, without regard to case.
+- It is the hotfix above, unchanged. The run refuses when `main` carries more than fixes, needs
+  `main`'s CI green on the commit it starts from, takes the same next patch as the night's
+  release, and is held back by a candidate being tried. **The go stays**: the run waits in the
+  environment `release-by-hand` for a release manager, **including when an admin merged the pull
+  request**. The label only saves the step of starting the run.
+- Two such pull requests merged close together are one run. The workflow's concurrency group keeps
+  one run waiting behind the one in progress, so the run that goes on plans from `main` as it is
+  then, with both fixes.
+- The run's summary and the release's tracking issue say which merge and which label started it.
+- **Who may apply the label:** anybody who can label a pull request or an issue here, which GitHub
+  gives at the triage role and above. The label is a request and not a go: it starts a run a
+  release manager still has to let through, and the guards still refuse what is not a hotfix.
+  Release managers may restrict the label to themselves by deciding who gets the triage role. Whether
+  a label from a release manager may go ahead without the go is a decision of the maintainers, and
+  not made here.
+
 ### A fix on a release branch
 
 A release branch is cut only when it is needed: for a hotfix that cannot ship from `main`, or for a
