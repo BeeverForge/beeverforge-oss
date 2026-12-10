@@ -823,6 +823,7 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
       model: a polite reply, and a delivery still recorded as unconfirmed;
       the expiry last — with a delivery loop open, a bare "sim" answers "did it work?".
     """
+    from beeverforge.product.followup import reads_as_a_reply
     from beeverforge.product.module import may_act, unauthorized_message
 
     lang = getattr(project, "language", None)
@@ -877,7 +878,8 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # assigned when the model is consulted at all
     judged_yes = judged_no = False
     rejected = None
-    if waiting and not is_yes(text, project=project) and not is_no(text, project=project):
+    if (waiting and not is_yes(text, project=project) and not is_no(text, project=project)
+            and reads_as_a_reply(text)):
         verdict = "neither"
         try:
             verdict = module.confirmed(text, proposal=_proposal_summary(waiting))

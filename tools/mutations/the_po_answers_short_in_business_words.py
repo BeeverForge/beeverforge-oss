@@ -24,18 +24,19 @@ MUTATIONS = [
     ("the rule allows a list of questions", VOICE,
      "- Ask at most ONE question,", "- Ask as many questions as needed,"),
 
-    ("the old length line is back", ROLE,
+    ("the old length line is back", "beeverforge/product/acts.py",
      "a few sentences and one \"\n            \"question at most;",
      "be concise and concrete; \"\n            \"no preamble;"),
 
-    ("a decision's label is told to be short again, which strips what makes it readable", ROLE,
+    ("a decision's label is told to be short again, which strips what makes it readable", "beeverforge/product/acts.py",
      "The label may be as long as it needs",
      "Keep the label to a few words",
      "tests/test_decision_loop.py"),
 
+    # re-pinned 2026-12-09 (lot 6, slice 2): the line the lean answer carries
     ("the source code is cited again", ROLE,
-     "Say what the product does, never the file or the repository it is in: ",
-     "Cite the file you read, and the repository it is in: "),
+     '                         "understand, and say what the product does, never the file or the "\n',
+     '                         "understand, and cite the file you read and the repository it is in, "\n'),
 
     ("the default role orders a file and line", MD,
      "a requirement number or a\ncard number, which the person can open;",

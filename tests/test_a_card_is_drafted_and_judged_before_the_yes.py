@@ -554,12 +554,13 @@ def test_an_over_long_title_is_refused_by_the_pen_and_nothing_is_opened(tmp_path
 
 
 def test_the_role_is_told_the_bound_and_to_restate_before_the_marker():
-    from pathlib import Path
 
-    src = (Path(cards.__file__).parent / "role.py").read_text(encoding="utf-8")
-    at = src.index("IF THEY ASKED YOU TO OPEN A CARD")
+    from beeverforge.product import acts
 
-    assert "at most 80 characters" in src[at:at + 900]
+    ticket = acts.procedure("ticket")
+
+    assert "IF THEY ASKED YOU TO OPEN A CARD" in ticket
+    assert "at most 80 characters" in ticket
     assert str(TITLE_LIMIT) == "80", "the prompt's number and the bound must move together"
 
 
@@ -631,7 +632,6 @@ def test_every_verdict_is_a_row_kept_whatever_the_log_level(monkeypatch):
 def test_the_judge_never_asks_for_a_name_and_the_role_never_asks_for_the_yes_itself():
     """The first live block asked the person what they call the screen — a name nobody needs to
     build the fix — after the role had already asked "Confirma?" in its own words."""
-    from pathlib import Path
 
     prompt = cards.judge_prompt(load_rubric(), conversation=CONVERSATION, request=GESTURE,
                                 card="# t")
@@ -641,9 +641,9 @@ def test_the_judge_never_asks_for_a_name_and_the_role_never_asks_for_the_yes_its
     from beeverforge.product.role import STAGED_AFTER_YOUR_REPLY
 
     assert "do NOT ask them to confirm" in STAGED_AFTER_YOUR_REPLY
-    src = (Path(cards.__file__).parent / "role.py").read_text(encoding="utf-8")
-    at = src.index("IF THEY ASKED YOU TO OPEN A CARD")
-    assert "{STAGED_AFTER_YOUR_REPLY}" in src[at:at + 1200]
+    from beeverforge.product import acts
+
+    assert STAGED_AFTER_YOUR_REPLY in acts.procedure("ticket")
 
 
 # ── the answer to a held question goes straight to one redraft ─────────────────────────────────

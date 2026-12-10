@@ -23,8 +23,8 @@ MUTATIONS = [
 
     ("claude's lap stages the prompt and then forgets the path it was given",
      "beeverforge/adapters/agent/claude_code.py",
-     "                                    prompt_path=prompt_path)\n",
-     "                                    prompt_path=None)\n"),
+     "                                    prompt_path=prompt_path,\n",
+     "                                    prompt_path=None,\n"),
 
     ("codex appends the prompt as its positional argument even when it was staged",
      "beeverforge/adapters/agent/codex.py",

@@ -202,8 +202,9 @@ def test_the_prompt_ASKS_for_the_marker_it_parses():
     import inspect
 
     from beeverforge.product.role import ProductRole
+    from tests.the_po_turn_bed import role_source
 
-    src = inspect.getsource(ProductRole.answer)
+    src = inspect.getsource(ProductRole.answer) + role_source()
     assert "QUEUE_MARKER" in src, "the prompt never asks for the marker"
     assert "SPENDS MONEY" in src, (
         "the model is not told what the gesture costs, so it cannot weigh a plan against an order")

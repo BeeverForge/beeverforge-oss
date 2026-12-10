@@ -116,10 +116,10 @@ MUTATIONS = [
      '    (FACT_MARKER, _FACT_RE, "fact", "fact"),\n', ""),
 
     # 4. what the patterns guarded
-    ("the decision's instruction stops ruling out one still being discussed", ROLE,
+    ("the decision's instruction stops ruling out one still being discussed", "beeverforge/product/acts.py",
      '"them (that is [[DECISAO: …]]), nor for one still being discussed.\\n\\n"',
      '"them (that is [[DECISAO: …]]).\\n\\n"', DECISION),
-    ("the prompt stops asking for one act per reply", ROLE,
+    ("the prompt stops asking for one act per reply", "beeverforge/product/acts.py",
      ' ONE ACT PER REPLY: when they ask "\n'
      '            "for two at once, end with the first and say in your reply that the other'
      ' comes after "\n'
