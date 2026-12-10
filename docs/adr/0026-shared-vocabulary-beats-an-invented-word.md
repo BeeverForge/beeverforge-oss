@@ -52,6 +52,12 @@ Both are the same class: **the platform had the information and did not hand it 
   are written on it**, and the card number. The board is the client's; they open it. Use their
   words.
 
+**Amended (2026-12-09, lot 6, ADR-0060):** the same line holds for what people said. What was said
+in a conversation that is not this one is KNOWN to the role and is not SAID: it may shape what the
+role says and the questions it asks, and it is never reproduced, never attributed to anyone, and
+never revealed to have been said. What is said in this conversation, and what is recorded in the
+product (requirements, decisions, confirmed facts), is shared.
+
 ### 2. The rule that generalises: never invent a name for something that already has one
 
 It matters more than any jargon rule, and it is written with the real examples from this message:
@@ -124,3 +130,8 @@ different person writing from a different country.
 - **Text guards age.** The tests pin the REAL invented phrases from this conversation, so they are
   about this defect and not about a mood — but no test prevents a new invention. What prevents that
   is the explicit rule, and the client's next report is what corrects it.
+
+## Amended by ADR-0060
+
+§1's line now covers what people said, not only the machinery: see ADR-0060 §5 for the wording and
+§2 and §3 for the blocks and the check that keep it.

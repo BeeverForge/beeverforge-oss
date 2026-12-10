@@ -70,9 +70,13 @@ MUTATIONS = [
 
     # ── 4. sharing ────────────────────────────────────────────────────────────────────────────────
     ("sharing leaves the private lines where they were", SESSIONS,
-     "        transcript.erase(project, thread=conversation)\n        thread.forget(project, conversation)\n"
-     "        forget_remembered(",
-     "        thread.forget(project, conversation)\n        forget_remembered("),
+     "        transcript.erase(project, thread=conversation)\n"
+     "        from beeverforge.memory import people\n",
+     "        from beeverforge.memory import people\n"),
+
+    ("sharing leaves the private conversation's rolling summary", SESSIONS,
+     "        thread.forget(project, conversation)\n        forget_remembered(",
+     "        forget_remembered("),
 
     ("sharing leaves the files behind", SESSIONS,
      "        files = attachments.move_conversation(key, conversation, item.key)",
