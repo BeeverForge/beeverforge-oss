@@ -250,3 +250,130 @@ def test_the_tracker_never_receives_a_cut_title(tmp_path, monkeypatch):
         assert results[1].ok, results[1].detail
         _never_cut(tracker, LONG, STILL_LONG)
         assert all(len(t) <= TITLE_LIMIT for t, _ in tracker.created)
+
+
+# ── 4. the bound counts the whole title, and a title still too long is rewritten again (#993) ─
+
+PREFIXED = ("REQ-0007: Confirmar, substituir e escolher à mão as ações na página do pedido de "
+            "relatório")
+PREFIXED_STILL = "REQ-0007: Confirmar, substituir e escolher à mão as ações na página do relatório mensal"
+PREFIXED_SHORT = "REQ-0007: Escolher à mão as ações na página do pedido"
+
+
+def test_the_decomposition_is_told_the_bound_counts_the_whole_title(tmp_path):
+    from tests.test_breakdown_reuses_what_exists import REQ, _module, _Tracker, _with_board
+
+    mod, harness = _module(tmp_path, answer='{"issues": []}')
+    _with_board(mod, [])
+
+    mod.file_issues(REQ, actor="U0ADMIN", tracker=_Tracker())
+
+    assert ("counting everything in it, a `REQ-NNNN: ` prefix included"
+            in harness.prompts[0]), harness.prompts[0][-1500:]
+
+
+def test_a_title_still_too_long_after_one_rewrite_is_rewritten_again(tmp_path, monkeypatch):
+    assert len(PREFIXED) > TITLE_LIMIT and len(PREFIXED_STILL) > TITLE_LIMIT
+    assert len(PREFIXED_SHORT) <= TITLE_LIMIT
+    prefixed = {**FRONT, "title": PREFIXED}
+
+    results, tracker, prompts = _break_down(
+        tmp_path, monkeypatch, [prefixed], {**prefixed, "title": PREFIXED_STILL},
+        {**prefixed, "title": PREFIXED_SHORT})
+
+    assert len(prompts) == 2
+    assert [title for title, _ in tracker.created] == [PREFIXED_SHORT]
+    assert [r.ok for r in results] == [True]
+
+
+def test_the_rewrites_of_a_title_are_bounded(tmp_path, monkeypatch):
+    still = {**FRONT, "title": PREFIXED_STILL}
+
+    results, tracker, prompts = _break_down(tmp_path, monkeypatch, [still],
+                                            *[still] * 10)
+
+    assert len(prompts) == 3 == cards.TITLE_REDRAFTS
+    assert not results[0].ok and tracker.created == []
+
+
+def test_the_summary_says_what_is_on_the_board_before_what_was_not_filed():
+    from beeverforge.product.voice import breakdown_summary
+
+    refs = [f"#{n}" for n in range(81, 90)]
+    one_failed = [("REQ-0012: Assigned EA completes triage", "its title is too long", [], "", "")]
+
+    said = breakdown_summary(0, 10, one_failed, "en", already=refs)
+    assert said.startswith("9 of 10 on the board now: 0 just opened, 9 already there (#81, #82, #83, #84, "
+        "#85, #86, #87, #88 and #89). Not filed: ")
+    assert "0 of 10 filed" not in said
+
+    said = breakdown_summary(2, 10, one_failed, "pt-BR", already=refs[:7])
+    assert said.startswith("9 de 10 no quadro agora: 2 abertos agora, 7 já estavam lá "
+                           "(#81, #82, #83, #84, #85, #86 e #87). Não registrei: ")
+    assert said.count("#81") == 1
+
+
+def test_a_breakdown_of_new_and_existing_cards_with_none_failed_says_both():
+    from beeverforge.product.authoring import WriteResult
+    from beeverforge.product.confirm import _breakdown_reply
+
+    rows = [WriteResult(ok=True, ref="#90", front="A"),
+            WriteResult(ok=True, ref="#81", existed=True, front="B")]
+
+    said = _breakdown_reply(rows, 7, "", "en")
+
+    assert "#90" in said and "#81" in said and "already" in said.lower(), said
+
+
+def test_a_card_already_on_the_board_is_named_once_when_no_front_failed():
+    from beeverforge.product.authoring import WriteResult
+    from beeverforge.product.confirm import _breakdown_reply
+
+    rows = [WriteResult(ok=True, ref="#90", front="A"),
+            WriteResult(ok=True, ref="#81", existed=True, front="B")]
+
+    said = _breakdown_reply(rows, 7, "", "en", marked=False)
+    assert said == ("Requirement 7 became 1 task: #90.\n\n#90 is in the Backlog — starting work "
+                    "on it is still a person's decision.\n\n#81 already existed — I did not "
+                    "create it again, and it stays where it was.")
+    assert said.count("#81") == 1 and said.count("#90") == 2
+
+    said = _breakdown_reply(rows, 7, "", "pt-BR", marked=False)
+    assert said.count("#81") == 1 and "virou 1 tarefa: #90" in said
+
+
+def test_a_breakdown_of_cards_all_on_the_board_names_each_once():
+    from beeverforge.product.authoring import WriteResult
+    from beeverforge.product.confirm import _breakdown_reply
+
+    rows = [WriteResult(ok=True, ref="#81", existed=True, front="A"),
+            WriteResult(ok=True, ref="#82", existed=True, front="B")]
+
+    said = _breakdown_reply(rows, 7, "", "en", marked=False)
+
+    assert said == ("Requirement 7 was already split into 2 tasks: #81, #82 — I created nothing "
+                    "new and moved nothing.")
+
+
+def test_the_portuguese_head_agrees_with_each_count():
+    from beeverforge.product.voice import breakdown_summary
+
+    gone = [("T", "porque", [], "", "")]
+    refs = ["#81", "#82"]
+    heads = {(f, e): breakdown_summary(f, 9, gone, "pt-BR", already=refs[:e]).split(" Não")[0]
+             for f in (1, 2) for e in (1, 2)}
+    assert heads[1, 1] == "2 de 9 no quadro agora: 1 aberto agora, 1 já estava lá (#81)."
+    assert heads[1, 2] == ("3 de 9 no quadro agora: 1 aberto agora, 2 já estavam lá "
+                           "(#81 e #82).")
+    assert heads[2, 1] == "3 de 9 no quadro agora: 2 abertos agora, 1 já estava lá (#81)."
+    assert heads[2, 2] == ("4 de 9 no quadro agora: 2 abertos agora, 2 já estavam lá "
+                           "(#81 e #82).")
+
+
+def test_a_problem_other_than_the_length_keeps_its_one_rewrite(tmp_path, monkeypatch):
+    bare = {**FRONT, "title": SHORT, "acceptance_criteria": []}
+
+    results, tracker, prompts = _break_down(tmp_path, monkeypatch, [bare], *[bare] * 10)
+
+    assert len(prompts) == cards.ATTEMPTS - 1
+    assert not results[0].ok and tracker.created == []

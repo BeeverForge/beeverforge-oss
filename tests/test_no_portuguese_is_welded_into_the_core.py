@@ -75,6 +75,7 @@ RECOGNISERS = {
     ("beeverforge/adapters/tracker/parse.py", "_EXAMPLES"): "examples",
     ("beeverforge/adapters/tracker/parse.py", "_REQUESTER_LABELS"): "requested by",
     ("beeverforge/product/module.py", "_ALSO_CALLED"): "what was asked",
+    ("beeverforge/product/module.py", "_TITLE_WORDS"): "title",
     ("beeverforge/language/written.py", "FUNCTION_WORDS"): "the",
     ("beeverforge/product/engine.py", "_STOPWORDS"): "the of in",
     ("beeverforge/product/staging.py", "NO_OPENERS"): "not right",
