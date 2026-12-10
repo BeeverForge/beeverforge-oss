@@ -47,8 +47,8 @@ MUTATIONS = [
      "            if exc.code >= 400 and self._who_is_asking():"),
 
     ("the probe follows the API family of the call that 404'd, and asks a route Jira lacks", JIRA,
-     "f\"{self.api_base}/rest/api/3/myself\"",
-     "f\"{self.api_base}/rest/{__import__('sys')._getframe(1).f_locals['api'].strip('/')}/myself\""),
+     "f\"{self.rest_base()}/rest/api/3/myself\"",
+     "f\"{self.rest_base()}/rest/{__import__('sys')._getframe(1).f_locals['api'].strip('/')}/myself\""),
 
     ("the probe goes through `_call`, so a `myself` that answers 404 asks itself again", JIRA,
      "            with urllib.request.urlopen(req, timeout=45):  # noqa: S310 — fixed https site\n"

@@ -20,7 +20,11 @@ THE CLAIMS, each broken on purpose below:
       stage map merges stage by stage, refuses two stages on one status, and a held map it cannot
       merge into.
   4. **A call that matches what is held writes nothing.**
-  5. **`api_base` carries every REST call, `myself` too, and links stay on `site`.**
+  5. **`api_base` carries every REST call, `myself` too, and links stay on `site`** — asked through
+     `rest_base()`, so a tracker built without its constructor still reaches its site.
+  5b. **The second review**: `options` that are a `{` text but not JSON, or of another type, are
+      refused; a JSON-object string is read; a null text option is empty; a list of names is held
+      as the JSON list the tracker reads; a number, a boolean or an object is refused.
   6. **The command line maps onto the row.**
 
 The guard under test is
@@ -210,20 +214,49 @@ MUTATIONS = [
      '        api_base="",'),
 
     ("a REST call goes to the site whatever api_base says", JIRA,
-     "        url = f\"{self.api_base}/rest/{api.strip('/')}/{path.lstrip('/')}\"",
+     "        url = f\"{self.rest_base()}/rest/{api.strip('/')}/{path.lstrip('/')}\"",
      "        url = f\"{self.site}/rest/{api.strip('/')}/{path.lstrip('/')}\""),
 
     ("the account check goes to the site whatever api_base says", JIRA,
-     '        req = urllib.request.Request(f"{self.api_base}/rest/api/3/myself",',
+     '        req = urllib.request.Request(f"{self.rest_base()}/rest/api/3/myself",',
      '        req = urllib.request.Request(f"{self.site}/rest/api/3/myself",'),
 
     ("a browse link is built on api_base", JIRA,
      '        return f"{self.site}/browse/{key}" if key else ""',
      '        return f"{self.api_base}/browse/{key}" if key else ""'),
 
-    ("an unset api_base is not the site", JIRA,
-     '        self.api_base = str(api_base or "").strip().rstrip("/") or self.site',
-     '        self.api_base = str(api_base or "").strip().rstrip("/")'),
+    ("a tracker built without its constructor has no REST base", JIRA,
+     '        return str(getattr(self, "api_base", "") or "").rstrip("/") or self.site',
+     '        return str(self.api_base).rstrip("/") or self.site'),
+
+    ("an unset api_base sends REST calls to no host", JIRA,
+     '        return str(getattr(self, "api_base", "") or "").rstrip("/") or self.site',
+     '        return str(getattr(self, "api_base", "") or "").rstrip("/")'),
+
+    # ── 5b. the shapes of `options` and of a text option ────────────────────────────────────────
+    ("a `{` text that is not JSON is read as one key=value item", CATALOG,
+     '                except ValueError:\n                    raise ValueError("`options` is not a JSON object") from None',
+     '                except ValueError:\n                    pass'),
+
+    ("a JSON-object string is read as one key=value item", CATALOG,
+     "                    return _options_asked(json.loads(text))",
+     "                    json.loads(text)"),
+
+    ("options of another type are read as no items", CATALOG,
+     '            raise ValueError("`options` is a mapping, a JSON object or key=value items")',
+     "            items = []"),
+
+    ("a null option is held as the word None", CATALOG,
+     '    if value is None:\n        value = ""\n    if isinstance(value, list | tuple)',
+     '    if value is None:\n        value = "None"\n    if isinstance(value, list | tuple)'),
+
+    ("a list of names is refused, not held as the JSON list the tracker reads", CATALOG,
+     "        value = json.dumps(list(value), ensure_ascii=False)",
+     "        pass"),
+
+    ("a number, a boolean or an object is held as its text", CATALOG,
+     "    if not isinstance(value, str):\n        raise ValueError(f\"`{key}` is text, or a list of names",
+     "    if not isinstance(value, str):\n        value = str(value)\n    if False:\n        raise ValueError(f\"`{key}` is text, or a list of names"),
 
     # ── 6. the command line ─────────────────────────────────────────────────────────────────────
     ("the command hands the row only its first option", CLI,

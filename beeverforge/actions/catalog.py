@@ -9743,13 +9743,11 @@ def _options_asked(options: object) -> dict[str, object]:
         if isinstance(options, str):
             text = options.strip()
             if text.startswith("{"):
+                # a text that opens with `{` and parses is an object: nothing else can follow it
                 try:
-                    obj = json.loads(text)
+                    return _options_asked(json.loads(text))
                 except ValueError:
                     raise ValueError("`options` is not a JSON object") from None
-                if not isinstance(obj, dict):
-                    raise ValueError("`options` is not a JSON object")
-                return _options_asked(obj)
             items: Sequence[object] = [text]
         elif isinstance(options, list | tuple):
             items = options
@@ -9859,7 +9857,16 @@ def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> 
 
     if shape == "stage_map":
         return _stage_map(key, value, _held_stage_map(key, held.get(key)))
-    text = (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)).strip()
+    # TEXT IS A STRING, OR A LIST OF THEM — deliberately: the options that take several names
+    # (`scope_labels`, the not-delivered names) read a JSON list, so a list is held as one. A null
+    # is no value (it was held as the word "null"); a number, a boolean or an object is not text.
+    if value is None:
+        value = ""
+    if isinstance(value, list | tuple) and all(isinstance(v, str) for v in value):
+        value = json.dumps(list(value), ensure_ascii=False)
+    if not isinstance(value, str):
+        raise ValueError(f"`{key}` is text, or a list of names — not a {type(value).__name__}")
+    text = value.strip()
     if not text:
         raise ValueError(f"{key!r} is empty — give it a value")
     if shape == "url" and (why := _url_refused(key, text)):

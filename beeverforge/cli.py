@@ -105,9 +105,10 @@ def _main() -> None:
 def project_add(
     name: str,
     repo_path: str = typer.Argument(..., help="Local path or clone URL of the repo"),
-    provider: str = typer.Option(None, help="Vendor for all axes: github | azure_devops | jira. "
-                                            "Inferred from a dev.azure.com clone URL; "
-                                            "otherwise github"),
+    provider: str = typer.Option(None, help="The forge's kind, for every axis unless --tracker "
+                                            "names another: github | azure_devops, or an "
+                                            "installed add-on's. Inferred from a dev.azure.com "
+                                            "clone URL; otherwise github"),
     repo: str = typer.Option(None, help="Repo/board ref, e.g. owner/name (GitHub: inferred from "
                                         "a clone URL when omitted)"),
     board_owner: str = typer.Option(None, help="Board owner (GitHub Projects org/user)"),
