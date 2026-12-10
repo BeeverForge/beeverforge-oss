@@ -2392,7 +2392,6 @@ def _do_card_question_sweep(project_name: str) -> str:  # noqa: C901 — one rou
     nothing is open."""
     from datetime import datetime
 
-    from beeverforge.knowledge import ask as ask_module
     from beeverforge.knowledge import gather as g
     from beeverforge.memory import store as loop_store
     from beeverforge.memory.ledger import (
@@ -2451,25 +2450,40 @@ def _do_card_question_sweep(project_name: str) -> str:  # noqa: C901 — one rou
                     rows += due
                     chased += 1
             continue
+        # THE TECH LEAD'S OWN QUESTION (S4) is about a requirement and not about a file: its answer
+        # goes through the one function the conversation's confirmation uses too
+        # (`asks.apply_answer`) — recorded as a decision on the requirement, written on the card,
+        # the card back through the door, a parked job's resume made due — and the needs-action
+        # conversation bound to the question is settled, saying it was answered on the card.
+        trigger = ctx.get("trigger", "")
+        if trigger:
+            from beeverforge.runtime.temporal import asks
+
+            applied = asks.apply_answer(project, tracker, loop, answer=hit.body, who=hit.author,
+                                        lang=lang, now=now)
+            if applied.refused:
+                activity.logger.warning("card questions: #%s answered, and its card could not be "
+                                        "read — left open, tried again next round (%s)", ref,
+                                        applied.refused)
+                continue
+            answered += 1
+            try:
+                from beeverforge.product import action_sessions
+
+                action_sessions.settle_card(project, ref, by=hit.author, answer=hit.body,
+                                            language=lang)
+            except Exception:  # noqa: BLE001 — the answer is applied; the log says what was left
+                activity.logger.warning("card questions: #%s answered and its conversation could "
+                                        "not be settled", ref, exc_info=True)
+            continue
         paths = [p for p in (ctx.get("paths") or "").split("\n") if p.strip()]
         from beeverforge.product.module import ProductModule
 
-        # THE TECH LEAD'S OWN QUESTION (S4) is about a requirement and not about a file: the answer
-        # is recorded as a decision on it, so the product role answers it alone next time, and it
-        # is written on the card, where the builder and the next readiness check read it.
-        trigger = ctx.get("trigger", "")
-        number = (ctx.get("requirement") or "").strip()
-        asked_about = (paths[0] if paths else
-                       (" ".join(ctx.get("question", "").split())[:120] if trigger
-                        else f"card {ref}"))
+        asked_about = paths[0] if paths else f"card {ref}"
         result = ProductModule(project, via="api").record_answer(
             about=asked_about, question=ctx.get("question", ""),
-            answer=hit.body, said_by=hit.author, where=f"card #{ref}",
-            **({"requirement": int(number)} if number.isdigit() else {}))
+            answer=hit.body, said_by=hit.author, where=f"card #{ref}")
         recorded = bool(result.ok or result.existed)
-        if trigger:
-            _write_the_answer_on_the_card(tracker, ref, question=ctx.get("question", ""),
-                                          answer=hit.body, who=hit.author, lang=lang)
         if recorded and paths:
             _answer_into_bundle(project, repo=ctx.get("repo", ""), paths=paths,
                                 question=ctx.get("question", ""), answer=hit.body, by=hit.author,
@@ -2500,46 +2514,27 @@ def _do_card_question_sweep(project_name: str) -> str:  # noqa: C901 — one rou
             activity.logger.warning("card questions: #%s answered but could not be returned to the "
                                     "queue, and nothing records it — left for a person", ref)
         answered += 1
-        if trigger == ask_module.REQUIREMENT_PARK:
-            # THE PARKED JOB HOLDS ITS LANE: the round that owns the engine client resumes it
-            rows.append(_a_resume_is_due(ref, about=loop.about, ts=now, by=hit.author))
     if rows:
         loop_store.write(project.name, rows)
     return f"answered:{answered} chased:{chased} open:{len(open_qs) - answered}"
 
 
 def _a_resume_is_due(ref: str, *, about: str, ts: str, by: str):
-    """The row that says a parked job's question was answered and its resume is due (`RESUME_DUE`):
-    the tech-lead's round sends it and closes it. A work item for the engine client, not a promise
-    about a card, which is why it is its own kind and is opened here and not through the door."""
-    from beeverforge.memory.ledger import RESUME_DUE, open_loop
+    """The row that says a parked job's question was answered and its resume is due (`RESUME_DUE`)
+    — `asks.resume_is_due`."""
+    from beeverforge.runtime.temporal import asks
 
-    return open_loop(RESUME_DUE, str(ref).lstrip("#"), owner="techlead", about=about, ts=ts,
-                     context={"answered_by": by})
+    return asks.resume_is_due(ref, about=about, ts=ts, by=by)
 
 
 def _write_the_answer_on_the_card(tracker, ref: str, *, question: str, answer: str, who: str,
                                   lang: str) -> bool:
-    """What the requester answered, as a quoted line on the card's own body (S4): where the builder
-    reads it, and where readiness finds the quotation it asked for. Best-effort and said when it
-    does not land — the answer is on the card as a comment either way."""
-    from beeverforge.knowledge import ask as knowledge_ask
-    from beeverforge.techlead import voice as tl_voice
+    """What the requester answered, as a quoted line on the card's own body (S4) —
+    `asks.write_the_answer_on_the_card`; the failure is said in the log there."""
+    from beeverforge.runtime.temporal import asks
 
-    try:
-        ticket = tracker.get_ticket(ref)
-        body = knowledge_ask.with_section(
-            getattr(ticket, "raw", "") or "",
-            tl_voice.say(tl_voice.NARRATION, "ask.card-heading.person", lang, who=who),
-            [tl_voice.say(tl_voice.NARRATION, "ask.card-qa", lang, question=question,
-                          answer=answer)])
-        if body != (getattr(ticket, "raw", "") or ""):
-            tracker.update_body(f"#{str(ref).lstrip('#')}", body)
-        return True
-    except Exception as exc:  # noqa: BLE001 — the comment holds the answer; the log says what failed
-        activity.logger.warning("BEEVERFORGE_ASK_CARD_NOT_WRITTEN: could not write the answer on "
-                                "#%s (%s) — it stays a comment", ref, str(exc)[:120])
-        return False
+    return asks.write_the_answer_on_the_card(tracker, ref, question=question, answer=answer,
+                                             who=who, lang=lang)
 
 
 @activity.defn

@@ -3695,9 +3695,11 @@ def _conversation_key(thread: str, by: Actor, proj=None) -> tuple[str, Outcome |
     from beeverforge.product import shared
 
     if proj is not None and key.startswith(shared.PREFIX):
-        _item, bad = _shared_conversation(proj, key)
+        item, bad = _shared_conversation(proj, key)
         if bad:
             return "", bad
+        if not _may_read_it(proj, by, item):
+            return "", refused(NOT_FOUND, "there is no such conversation in this project.")
     return key, None
 
 
@@ -3753,9 +3755,17 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
     from beeverforge.product.key import product_key
 
     registered: dict[str, dict] = {}
+    held_items: dict[str, object] = {}
     shared_readable = True
+    from beeverforge.product.module import may_act
+
+    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
     try:
         for item in shared.listed(product_key(proj)):
+            # A NEEDS-ACTION CONVERSATION is read by the person asked and the admins alone
+            if not shared.may_read(item, by.id, admin=admin, identity=_tracker_identity(proj, by)):
+                continue
+            held_items[item.key] = item
             registered[item.key] = {**shared.as_data(item), "turns": 0, "last_ts": item.created_at,
                                     "last": "", "audience": "project"}
     except Exception as exc:  # noqa: BLE001 — said; the room and the person's own still list
@@ -3798,18 +3808,42 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
         item["named"] = bool(named.get(item["session"]))
         item["title"] = named.get(item["session"]) or item["title"] or "Untitled conversation"
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
-    from beeverforge.product.module import may_act
-
-    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
     for item in listed:
         item["audience"] = "owner"
     held = sorted(registered.values(), key=lambda it: it["last_ts"], reverse=True)
     for one in held:
         one["can_manage"] = bool(by.id) and (one["created_by"] == by.id or admin)
+        if one.get("kind") == "action":
+            one["audience"] = "requester"
+    # NEEDS ACTION IS ALMOST A FILTER OF THESE SESSIONS (flow v2 lot 5): the conversations the Tech
+    # Lead raised that this caller may read, the open ones first and by how much they block
+    from beeverforge.product import action_sessions
+
+    order = {g: n for n, g in enumerate(action_sessions.GROUPS)}
+    needs_action = sorted(
+        (action_sessions.row_of(held_items[k], turns=one["turns"], last=one["last"],
+                                last_ts=one["last_ts"])
+         for k, one in registered.items() if one.get("kind") == "action"),
+        key=lambda r: (r["settled"], order.get(r["group"], 9), str(r["since"])))
     return done(f"{len(listed)} conversation(s) of yours with the product role, and "
                 f"{len(held)} shared with the project",
                 room={"key": room, "audience": "project", **room_last}, sessions=listed,
-                shared=held, shared_readable=shared_readable, keyed=bool(own), agent=agent)
+                shared=held, shared_readable=shared_readable, keyed=bool(own), agent=agent,
+                needs_action=needs_action,
+                needs_action_count=sum(1 for r in needs_action if not r["settled"]))
+
+
+def _tracker_identity(proj, by: Actor) -> str:
+    """The caller as the tracker names them (`Project.people`, read backwards) — what a card's
+    requester is compared with — or "" when the deployment declares nobody for them."""
+    from beeverforge.product.requester import forge_identity_for
+
+    try:
+        return forge_identity_for(proj, by.id)
+    except Exception as exc:  # noqa: BLE001 — "" is a narrower reading: only admins read
+        log.info("[%s] could not map %s to a tracker identity (%s)", proj.name, by.id,
+                 str(exc)[:80])
+        return ""
 
 
 def _listed(value: object) -> list[str]:
@@ -3859,6 +3893,20 @@ def _shared_conversation(proj, thread: str):
         return None, refused(UNAVAILABLE, "I could not read the project's shared conversations "
                                           "just now — try again in a moment.")
     return (found, None) if found is not None else (None, gone)
+
+
+def _may_read_it(proj, by: Actor, item) -> bool:
+    """Whether `by` reads the shared conversation `item`: any of the project's, but a needs-action
+    conversation only for the person asked and the product's admins (`shared.may_read`)."""
+    from beeverforge.product.module import may_act
+
+    if item.kind != "action":
+        return True
+    from beeverforge.product import shared
+
+    return shared.may_read(item, by.id, admin=may_act(proj, by.id, via=getattr(by, "via", "")
+                                                      or "api"),
+                           identity=_tracker_identity(proj, by))
 
 
 def _may_manage(proj, by: Actor, item) -> bool:
@@ -4082,6 +4130,8 @@ async def _product_conversation(*, project: str, by: Actor, session: str = "",
             item, why = _shared_conversation(proj, named)
             if why:
                 return why
+            if not _may_read_it(proj, by, item):
+                return refused(NOT_FOUND, "there is no such conversation in this project.")
             kind, key = "shared", item.key
     else:
         key, why = _own_conversation(by, session)
@@ -5862,10 +5912,12 @@ class _LiveWorld:
         return asks.ask_first(self.proj, self.tracker, card, questions,
                               trigger=knowledge_ask.MATERIAL, lang=self.language,
                               repo=str(getattr(card, "repo", "") or ""), now=self.now,
-                              once=False, park=False)
+                              once=False, group="gate", park=False)
 
     def thread_of(self, ref: str) -> str:
-        return ""
+        from beeverforge.product import action_sessions
+
+        return action_sessions.thread_of_card(self.proj, ref)
 
     def read_ledger(self):
         from beeverforge.memory import store as loop_store
@@ -5898,7 +5950,7 @@ async def _product_board_columns(*, project: str, by: Actor) -> Outcome:
     if bad:
         return bad
     from beeverforge.floor import reading as floor_reading
-    from beeverforge.product import board_view
+    from beeverforge.product import action_sessions, board_view
 
     jobs = None
     try:
@@ -5908,8 +5960,9 @@ async def _product_board_columns(*, project: str, by: Actor) -> Outcome:
     except Exception as exc:  # noqa: BLE001 — the lane then says it was not read
         log.info("[%s] the lane could not be read for the board (%s)", proj.name, str(exc)[:120])
     board = await asyncio.to_thread(
-        lambda: board_view.product_board(proj, jobs=jobs, language=str(
-            getattr(proj, "language", "") or "en")))
+        lambda: board_view.product_board(
+            proj, jobs=jobs, language=str(getattr(proj, "language", "") or "en"),
+            sessions=action_sessions.open_by_card(proj)))
     if not board["read"]:
         return refused(UNAVAILABLE, board["why"] or "the board could not be read just now.",
                        project=proj.name)

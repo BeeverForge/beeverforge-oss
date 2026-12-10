@@ -21,15 +21,25 @@ the room — and where it came from only as `private`, never as the owner's key.
 
 WHO MAY RENAME OR DELETE ONE: the person who opened it (or shared it) and the product's admins
 (`module.may_act`). Everybody in the project may read it and write in it.
+
+A NEEDS-ACTION CONVERSATION IS A SHARED ONE OF KIND `action` (#1033): the Tech
+Lead raised a question the PO could not settle from the record, and it is talked through with the
+person who is asked. It is registered here — its key is stable per question (`action_key`), so a
+follow-up on the same card or requirement REOPENS it — and `about` carries what the page needs: the
+card, the requirement, the group (`now` | `soon` | `gate`), the question, who is asked, since when,
+and whether it is settled. UNLIKE THE OTHERS IT IS NOT READ BY EVERYBODY: only the person asked
+and the product's admins read it (`may_read`), and for anybody else it does not exist — not found,
+as for another product's.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import re
 import secrets
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -54,6 +64,10 @@ class Shared:
     created_by: str
     created_at: str
     shared_from_private: bool = False
+    #: `chat` — a conversation people opened — or `action`, a needs-action conversation
+    kind: str = "chat"
+    #: what a needs-action conversation is about (`about_of`); empty for a chat
+    about: dict = field(default_factory=dict)
 
     @property
     def shared_by(self) -> str:
@@ -107,9 +121,12 @@ def _locked(product: str):
 
 
 def _one(key: str, raw: dict) -> Shared:
+    about = raw.get("about")
     return Shared(key=key, name=str(raw.get("name") or ""), created_by=str(raw.get("by") or ""),
                   created_at=str(raw.get("at") or ""),
-                  shared_from_private=bool(raw.get("from_private")))
+                  shared_from_private=bool(raw.get("from_private")),
+                  kind=str(raw.get("kind") or "chat"),
+                  about=dict(about) if isinstance(about, dict) else {})
 
 
 def listed(product: str) -> list[Shared]:
@@ -151,6 +168,97 @@ def create(product: str, *, name: str, by: str, from_private: bool = False,
     log.warning("BEEVERFORGE_SHARED_CONVERSATION_OPENED product=%s key=%s from_private=%s",
                 product, key, from_private)
     return _one(key, found[key])
+
+
+#: What a needs-action conversation's registry entry keeps of its question, each cut (a registry is
+#: read whole on every list).
+ABOUT_FIELDS = ("card", "cards", "requirement", "group", "kind", "question", "blocks", "requester",
+                "asked_at", "marker", "trigger", "settled_at", "settled_by", "settled_where",
+                "answer")
+MAX_ABOUT = 600
+KIND_ACTION = "action"
+
+
+def action_key(product: str, seed: str) -> str:
+    """The stable key of the needs-action conversation for `seed` (a card, else a requirement): the
+    same question raised again lands in the same conversation."""
+    digest = hashlib.sha1(f"{product}|{seed}".encode()).hexdigest()[:11]
+    return f"{PREFIX}a{digest}"
+
+
+#: How a needs-action conversation's key is spelled (`action_key`): `a` and eleven hex digits. A
+#: chat's is eight (`create`), so the two never meet.
+_ACTION_KEY = re.compile(rf"^{re.escape(PREFIX)}a[0-9a-f]{{11}}$")
+
+
+def is_action_key(key: str) -> bool:
+    """Whether `key` is a needs-action conversation's — read from the key alone, as `is_private`
+    reads a private one, so every reader that keeps a conversation's lines to it can ask without
+    reading the registry: the recall, the product's search, the distillation and the agenda."""
+    return bool(_ACTION_KEY.match(str(key or "").strip()))
+
+
+def _about(raw: dict) -> dict:
+    out = {}
+    for name in ABOUT_FIELDS:
+        value = raw.get(name)
+        if value in (None, ""):
+            continue
+        out[name] = ([str(v)[:MAX_ABOUT] for v in value][:20] if isinstance(value, list)
+                     else str(value)[:MAX_ABOUT])
+    return out
+
+
+def ensure_action(product: str, key: str, *, name: str, by: str, about: dict,
+                  at: str = "") -> tuple[Shared, bool]:
+    """The needs-action conversation `key`: registered when it is new, and — when it was — kept as
+    it is but for its `about`, which this raising replaces, so a settled one is OPEN again (a
+    follow-up from the Tech Lead on the same card or requirement REOPENS it, never a new one).
+    `(item, reopened)`."""
+    title = clean_name(name)
+    if not title:
+        raise ValueError("a shared conversation needs a name")
+    with _locked(product):
+        found = _read(product)
+        reopened = key in found
+        previous = (found[key].get("about") or {}) if reopened else {}
+        merged = {**_about(about)}
+        cards = list(dict.fromkeys([*(previous.get("cards") or []), *(about.get("cards") or []),
+                                    str(about.get("card") or "")]))
+        merged["cards"] = [c for c in cards if c][:20]
+        kept = found.get(key, {})
+        found[key] = {**kept, "name": title, "by": kept.get("by") or str(by or ""),
+                      "at": kept.get("at") or at or datetime.now(UTC).isoformat(),
+                      "from_private": False, "kind": KIND_ACTION, "about": merged}
+        _write(product, found)
+    log.warning("BEEVERFORGE_NEEDS_ACTION_%s product=%s key=%s",
+                "REOPENED" if reopened else "OPENED", product, key)
+    return _one(key, found[key]), reopened
+
+
+def settle_action(product: str, key: str, **fields) -> Shared | None:
+    """Mark fields on a needs-action conversation's `about` — `settled_at`, `settled_by`,
+    `settled_where`, `answer` — under the registry's lock. None when it is not registered."""
+    with _locked(product):
+        found = _read(product)
+        if key not in found:
+            return None
+        about = {**(found[key].get("about") or {}), **_about(fields)}
+        found[key] = {**found[key], "about": about}
+        _write(product, found)
+    return _one(key, found[key])
+
+
+def may_read(item: Shared, person: str, *, admin: bool, identity: str = "") -> bool:
+    """Whether `person` may read `item`. A chat is the project's; a needs-action conversation only
+    its requester (`identity` is the person as the tracker names them) and the product's admins."""
+    if item.kind != KIND_ACTION:
+        return True
+    if admin:
+        return True
+    asked = str(item.about.get("requester") or "").strip().lower()
+    return bool(asked) and asked in {str(person or "").strip().lower(),
+                                     str(identity or "").strip().lower()} - {""}
 
 
 def rename(product: str, key: str, name: str) -> str:
@@ -198,7 +306,7 @@ def forget_product(product: str) -> int:
 
 def as_data(item: Shared) -> dict:
     """What a page is told of a shared conversation — never a private key."""
-    return {k: v for k, v in asdict(item).items() if k != "shared_from_private"} | {
+    return {k: v for k, v in asdict(item).items() if k not in ("shared_from_private", "about")} | {
         "thread": item.key, "shared_by": item.shared_by, "shared_at": item.shared_at,
         "was_private": item.shared_from_private}
 
@@ -237,6 +345,10 @@ def audience(project, key: str) -> dict:
     if found is None:
         return {"audience": "unknown", "kind": "shared", "readers": "There is no such "
                                                                    "conversation."}
+    if found.kind == KIND_ACTION:
+        return {"audience": "requester", "kind": "action", "name": found.name,
+                "readers": "Only the person asked and the product's admins can read this "
+                           "conversation."}
     said = ("Everybody in the project can read this conversation and write in it."
             + (f" It was shared by {found.shared_by} on {found.shared_at[:10]}."
                if found.shared_from_private else f" It was opened by {found.created_by}."))
