@@ -241,8 +241,13 @@ def spans(project, said, *, distilled: dict[str, str], now: datetime | None = No
     for line in lines:
         by_where.setdefault(str(line.where or ""), []).append(line)
     ready: list[Span] = []
+    from beeverforge.product.shared import is_action_key
+
     for where, held in sorted(by_where.items()):
-        if not where:
+        if not where or is_action_key(where):
+            # A NEEDS-ACTION CONVERSATION IS NEVER DISTILLED (#1094): a room's distillate is the
+            # client's reading, and this one is the person asked's and the admins'; what it settles
+            # is recorded as a decision by the answer itself (`action_sessions.give_answer`)
             continue
         digest = conversation_digest(where)
         after = distilled.get(digest, "")

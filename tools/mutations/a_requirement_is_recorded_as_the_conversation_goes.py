@@ -62,7 +62,8 @@ MUTATIONS = [
 
     ("a person off the allowlist is refused at their own yes",
      "beeverforge/product/confirm.py",
-     "    if _their_own_draft(entry, user) or _their_own_question(entry, user):\n"
+     "    if (_their_own_draft(entry, user) or _their_own_question(entry, user)\n"
+     "            or _their_own_answer(entry, user)):\n"
      "        return \"\"\n",
      "    if False:\n        return \"\"\n"),
 
