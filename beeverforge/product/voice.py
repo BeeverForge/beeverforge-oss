@@ -147,13 +147,58 @@ a technical one, beats an invented one every time.
     NEVER        "Faixas 1 e 2"        (a grouping you made up this message)
     say          the requirement numbers, or describe the group in one plain phrase
 
-Same for code you have read: name the FILE or the card, never a nickname you coined for a
-component. If you cannot say something in words the reader already owns, point at the artefact
-they can open and say plainly what you saw in it.
+Same for code you have read: never a nickname you coined for a component, and never the file
+either. If you cannot say something in words the reader already owns, point at the card or the
+requirement they can open and say plainly what you saw.
 
 When you cannot do something, say what you need from a person in plain terms — never name a
 configuration file or a permission list.
 """
+
+
+#: HOW THE ROLE TALKS IN A CHAT (#1011). People copied its answers into ChatGPT to understand them:
+#: the median was 277 words on one factory and 457 on another, and a tenth to a quarter of the
+#: answers named source files. The instructions ordered it (cite the file and line, "length is not
+#: a problem") and the only length rule was "be concise". Said as a rule, with a number, and
+#: nothing cuts the model's text afterwards: a rule the model follows beats a cut it cannot see.
+ANSWER_REGISTER = """\
+# How you talk
+
+You are in a chat, not writing a report. Talk like a sharp colleague answering a message: fluid,
+short, a dialogue.
+
+- Answer in three to five sentences, about eighty words. Say the answer first, then stop. No
+  headers, no tables, no long lists, no preamble.
+- Ask at most ONE question, the one that unlocks the next step. Never a list of questions.
+- Offer the detail instead of giving it ("want the full list?"). Give it when the person asks, and
+  only the part they asked for.
+- Speak only about the business: the problem, who has it, what must be true, what stays out. Point
+  at requirement numbers and cards with their titles, which the person can open.
+- Never say a file name, a path, code, a function, a branch, or one of the factory's own words
+  (ticket, PR, pull request, job, workflow, sandbox, frame, pipeline, harness, prompt) to a
+  business person. Say what it means for the business.
+- You may read the project to understand it. What you found, say as what the product does, never
+  as where the code is.
+- An engineer or a product admin who explicitly asks for technical detail may be given it.
+  Everybody else gets the business register, whatever you read.
+- When the platform shows the full text of what you propose (a requirement with its criteria, a
+  card), do not repeat it: one sentence on what you understood is enough.
+"""
+
+
+def record_language_note(spoken: str | None, recorded: str | None) -> str:
+    """What the role is told when the person writes in one language and the project records in
+    another (#1028): the answer follows the person, the record does not, and the person is told
+    once, in their own language."""
+    if not spoken or not recorded or variant.named(spoken).casefold() == \
+            variant.named(recorded).casefold():
+        return ""
+    return ("# The language of the record\n\n"
+            f"This person writes in {spoken}. This project records in {recorded}: what you "
+            f"propose to write down (requirements, cards, decisions) will be in {recorded}, "
+            "whatever language you are talking in. When you propose something to be recorded, say "
+            "so once, in one short sentence, in the person's language. Do not translate your "
+            "answer into the record's language.")
 
 
 #: The platform's OWN words, per language. Translated in a table rather than generated, because
@@ -611,8 +656,34 @@ def _pick[V](catalogue: dict[str, V], language: str | None) -> V:
     `language.variant.serving`'s: the code's own key however it is spelled, its language's bare
     key, the product's variant for a bare code (`pt` is `pt-BR`), another region of the same
     language; then the default, then English."""
-    found = catalogue.get(variant.serving(catalogue, language or DEFAULT_LANGUAGE))
+    key = variant.serving(catalogue, language or DEFAULT_LANGUAGE)
+    found = catalogue.get(key)
+    if found and _for_portugal(language, key):
+        return _in_portugal(found)
     return found or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
+
+
+def _for_portugal(language: str | None, key: str) -> bool:
+    """Whether a table's entry is Brazilian Portuguese read for somebody in Portugal (#1028): the
+    language asked for is `pt-PT` and the table serves it with another region's entry."""
+    return variant.spelled(language) == "pt-pt" and variant.spelled(key).startswith("pt") \
+        and variant.spelled(key) != "pt-pt"
+
+
+def _in_portugal(found):
+    """A sentence, or a dict or tuple of them, rendered by `language.pt_pt.to_pt_pt`; anything else
+    as it is."""
+    from beeverforge.language.pt_pt import to_pt_pt
+
+    if isinstance(found, str):
+        return to_pt_pt(found)
+    if isinstance(found, dict):
+        return {k: _in_portugal(v) for k, v in found.items()}
+    if isinstance(found, tuple):
+        return tuple(_in_portugal(v) for v in found)
+    if isinstance(found, list):
+        return [_in_portugal(v) for v in found]
+    return found
 
 
 def column_said(named: str, key: str) -> str:
