@@ -155,6 +155,26 @@ class Proposal(BaseModel):
     summary: list[str] = []
     #: every related requirement with its whole explanation, in the record's words
     relations: list[Relation] = []
+    #: what the draft replaces (by number) and the areas it says it affects, verbatim
+    supersedes: list[int] = []
+    affects: list[str] = []
+
+    def framed(self) -> dict:
+        """This proposal as the panel's frames carry it (`events.Proposal`)."""
+        return proposal_frame(self.model_dump(mode="json")) or {}
+
+
+def proposal_frame(dumped: dict | None) -> dict | None:
+    """A dumped `Proposal` as a frame says it: `relations` is what it supersedes and affects, and
+    `related` the requirements it relies on, narrows, repeats or reverses, whole. A proposal that
+    is already framed, or none, is handed back as it came."""
+    if not dumped or isinstance(dumped.get("relations"), dict):
+        return dumped or None
+    framed = {k: v for k, v in dumped.items() if k not in ("relations", "supersedes", "affects")}
+    framed["relations"] = {"supersedes": list(dumped.get("supersedes") or []),
+                           "affects": list(dumped.get("affects") or [])}
+    framed["related"] = list(dumped.get("relations") or [])
+    return framed
 
 
 class Reply(BaseModel):
@@ -2200,6 +2220,8 @@ def proposal_of(entry: dict, project=None) -> Proposal | None:
                     questions=[str(q) for q in getattr(draft, "questions", None) or []],
                     record_language=recorded(project) if project is not None else "",
                     summary=_told_briefly(draft),
+                    supersedes=[int(n) for n in getattr(draft, "supersedes", None) or []],
+                    affects=[str(a) for a in getattr(draft, "affects", None) or []],
                     relations=[Relation(number=c.requirement, kind=c.kind, text=c.explanation)
                                for c in getattr(draft, "conflicts", None) or []])
 

@@ -63,6 +63,12 @@ def _turn():
             "in_reply_to": "", "mine": True, "overheard": False}
 
 
+def _proposal():
+    return {"title": "Late fees", "criteria": ["a fee is charged"], "questions": [],
+            "record_language": "en", "summary": ["a fee"],
+            "relations": {"supersedes": [], "affects": ["billing"]}, "related": []}
+
+
 def _frames() -> list[tuple[str, str, dict]]:
     """(stream, kind, frame) — one representative frame of every kind every stream emits today."""
     from beeverforge.api.product_chat import frames_of, presence_for
@@ -89,12 +95,15 @@ def _frames() -> list[tuple[str, str, dict]]:
                               "audience": {"audience": "project", "kind": "room",
                                            "readers": "Everybody in the project can read it."}}),
         (CHAT, "history", {"kind": "history", "turns": [_turn()],
-                           "staged": {"token": "t", "approve": "yes", "reject": "no"},
+                           "staged": {"token": "t", "approve": "yes", "reject": "no",
+                                      "proposal": _proposal()},
                            "earlier": "c1"}),
         (CHAT, "earlier", {"kind": "earlier", "turns": [_turn()], "earlier": ""}),
         (CHAT, "said", said[0]),
         (CHAT, "reply", reply[0]),
         (CHAT, "staged", {"kind": "staged", "staged": None}),
+        (CHAT, "staged", {"kind": "staged", "staged": {"token": "t", "approve": "yes",
+                                                       "reject": "no", "proposal": _proposal()}}),
         (CHAT, "presence", presence_for({"running": True, "stage": "lendo o quadro"}, "ana")),
         (CHAT, "ack", {"kind": "ack", "id": "m1", "ok": True, "text": "sent", "state": "queued",
                        "ahead": 0, "product": PRODUCT}),
@@ -698,6 +707,20 @@ def test_a_turn_and_what_waits_are_the_rows_their_builders_write():
         named, required = _named_and_required(model)
         assert always | sometimes <= named, (model.__name__, sorted((always | sometimes) - named))
         assert required == always, (model.__name__, sorted(required ^ always))
+
+
+def test_what_waits_is_the_row_staged_for_writes_with_its_proposal():
+    """`staged_for` adds the proposal to what `staging.waiting_in` says waits, for the page to
+    redraw the card; `Staged` names it, optional, because a defect or a fact has none."""
+    from beeverforge.api.events import Proposal, Staged
+
+    chat = _tree(PRODUCT_CHAT)
+    found = [n for n in ast.walk(_function(chat, "staged_for"))
+             if isinstance(n, ast.Dict) and "proposal" in _keys(n)]
+    assert found, "`staged_for` no longer writes the proposal"
+    assert "proposal" in Staged.model_fields
+    assert not Staged.model_fields["proposal"].is_required()
+    assert Staged.model_fields["proposal"].annotation == Proposal | None
 
 
 def test_the_temporal_frame_writes_only_what_jobs_data_names():

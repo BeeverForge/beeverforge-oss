@@ -362,6 +362,9 @@ OWNED = {
                      # says who may read it and deletes it, through the module's own gate
                      "product_documents/product_document/product_document_upload/"
                      "product_document_audience/product_document_delete/"
+                     # the gaps the panel found in the core: a requirement's body, and what a
+                     # conversation touched — reads of the corpus and the conversation's records
+                     "product_requirement/product_conversation_context/"
                      # #448: another pass from the card, through the same seam — the module
                      # decides who may send a card's change back
                      "product_adjust/"
