@@ -193,18 +193,18 @@ def test_past_the_threshold_the_oldest_turns_are_folded_and_the_recent_ones_stay
 
 def test_the_cut_only_moves_forward(books):
     turns = _turns(books, 40, size=1000)
-    first = thread.extend(books, THREAD, turns, ask=_Asked(_summary_of("zebragist")))
+    first = thread.extend(books, THREAD, turns, ask=_Asked(_summary_of("EARLIER-GIST")))
     assert first is not None
     # a few more turns: the tail is still under the threshold, so there is nothing to fold
     more = _turns(books, 45, size=1000)
     assert thread.extend(books, THREAD, more, ask=_Asked(_summary_of("two"))) is None
-    assert thread.read(books, THREAD).summary == "zebragist"
+    assert thread.read(books, THREAD).summary == "EARLIER-GIST"
     # many more: the cut advances, and the new summary was told the old one
     longer = _turns(books, 70, size=1000)
     asked = _Asked(_summary_of("three", "- fact: two"))
     third = thread.extend(books, THREAD, longer, ask=asked)
     assert third is not None and thread.when(third.through) > thread.when(first.through)
-    assert "zebragist" in asked.prompts[0], "the earlier summary is carried into the next"
+    assert "EARLIER-GIST" in asked.prompts[0], "the earlier summary is carried into the next"
     # a writer that read less cannot pull the cut back
     assert thread.write(books, THREAD, first) is False
     assert thread.read(books, THREAD).through == third.through
@@ -583,3 +583,19 @@ def test_a_turn_near_the_threshold_ends_by_asking_for_a_summary_and_one_far_from
 
     [asked] = a_turn.asked
     assert asked["thread"] == THREAD and asked["keep"] is engine._not_the_platform
+
+
+# ── what the fallback keeps and names ───────────────────────────────────────────────────────────
+
+def test_a_reply_longer_than_the_threshold_is_kept_whole_behind_a_later_line():
+    """#713 holds past lot 6: the role's latest reply is what the next message is about, and the
+    fallback reads it whole even when it alone passes the threshold."""
+    long_reply = "r" * (thread.THRESHOLD + 5000)
+    turns = [transcript.Turn(role="person", text="a" * 500, ts="2026-01-01T10:00:00+00:00"),
+             transcript.Turn(role="agent", text=long_reply, ts="2026-01-01T10:01:00+00:00"),
+             transcript.Turn(role="person", text="one moment", ts="2026-01-01T10:02:00+00:00")]
+
+    got = thread.reading(turns, None)
+
+    assert got.fell_back and long_reply in [t.text for t in got.verbatim]
+    assert "one moment" in [t.text for t in got.verbatim]
