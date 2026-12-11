@@ -208,8 +208,8 @@ install the panel is an **empty floor** with "+ New project" — that is correct
 <a id="the-new-panel"></a>
 > **The new panel, if you want to try it.** The panel is being rebuilt in React, on the
 > [front-end API](reference/the-front-end-api.md) alone, in a repository of its own:
-> [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)
-> ([ADR-0059](adr/0059-the-react-panel-replaces-panel-html.md)). It reaches a deployment as that
+> [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel), which is to
+> replace the core's page. It reaches a deployment as that
 > repository's image, which `docker-compose.yml` names as the service `panel`, pinned by digest, in
 > front of the core (the service `core`) on the same address. It is not the default yet: until the
 > switch ([BeeverForge/beeverforge-panel#20](https://github.com/BeeverForge/beeverforge-panel/issues/20))
