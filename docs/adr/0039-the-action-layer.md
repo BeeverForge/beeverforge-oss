@@ -200,3 +200,15 @@ past what their credential cannot press, and a refusal (`DENIED`) names the peop
   discard #56", issue #966) never maps to a verb. A deterministic guard in the floor matcher answers
   with one fixed question and nothing is done. A question, a long message and an `adjust` sentence
   are not doubts: they go on to the tech-lead.
+
+## Amended 2026-12-09 (#1032)
+
+- Four rows for the product area's view of the board: `product_board_columns` (the read: six
+  columns, the backlog's readiness verdict, the queue with each card's place and what it waits for,
+  the needs-action conversation of a stopped card, the project's lane), `product_ask_queue`,
+  `product_ask_reorder` and `product_requests`. All four are in the product scope and none needs an
+  admin: whoever may use the product area may ASK.
+- The asks are the one place where the actor that performs differs from the actor that asked, on
+  purpose: the person asks, and the Tech Lead performs through `perform` with its own actor, so the
+  scope and admin checks of `card_move` are applied to the Tech Lead and a person without the power
+  to queue cannot gain it by asking. The request names the person in the ledger.

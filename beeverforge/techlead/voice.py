@@ -743,6 +743,91 @@ NARRATION: dict[str, dict[str, str]] = {
         "en": "asked the product's record first: {answered} settled, {asked} put to the requester",
         "pt-BR": "perguntei antes ao registro do produto: {answered} resolvida(s), {asked} para o "
                  "solicitante"},
+    # ── what the Tech Lead answers the product owner who asks what to queue and in which order
+    # (#1032). The person asks; the Tech Lead decides and answers in place.
+    "board.queued": {
+        "en": "Queued. {card} is ready: everything it must do has a check that proves it. It is "
+              "number {n} in the queue.",
+        "pt-BR": "Na fila. {card} está pronto: tudo o que ele precisa fazer tem uma verificação "
+                 "que prova. Ele é o número {n} da fila."},
+    "board.already": {
+        "en": "{card} is already in the queue, number {n}.",
+        "pt-BR": "{card} já está na fila, número {n}."},
+    "board.not-ready": {
+        "en": "Not queued. {reason}",
+        "pt-BR": "Não entrou na fila. {reason}"},
+    "board.needs-person": {
+        "en": "Not queued. {reason} I asked the PO first, and what is recorded does not settle "
+              "it. It is in Needs action for you.",
+        "pt-BR": "Não entrou na fila. {reason} Perguntei antes ao PO, e o que está registrado não "
+                 "resolve. Está em Precisa de ação, para você."},
+    "board.nobody": {
+        "en": "Not queued. {reason} I could not put the question to anybody: the card names "
+              "nobody I can notify, so nobody was asked.",
+        "pt-BR": "Não entrou na fila. {reason} Não consegui fazer a pergunta a ninguém: o cartão "
+                 "não nomeia ninguém que eu possa avisar, então ninguém foi perguntado."},
+    "board.answered-by-record": {
+        "en": "Not queued yet. The product's record settled what was missing and I wrote it on "
+              "{card}. Ask again and I will check it once more.",
+        "pt-BR": "Ainda não entrou na fila. O registro do produto resolveu o que faltava e eu "
+                 "escrevi em {card}. Peça de novo que eu confiro mais uma vez."},
+    "board.unchecked": {
+        "en": "Not queued. I could not check whether {card} is ready just now, so I did not queue "
+              "it. Ask again in a moment.",
+        "pt-BR": "Não entrou na fila. Não consegui conferir agora se {card} está pronto, então "
+                 "não o coloquei na fila. Peça de novo em um instante."},
+    "board.not-found": {
+        "en": "I do not find {card} on this board, so I changed nothing.",
+        "pt-BR": "Não encontro {card} neste quadro, então não mudei nada."},
+    "board.not-in-backlog": {
+        "en": "Not queued. {card} is not in the backlog, and only a card in the backlog is queued.",
+        "pt-BR": "Não entrou na fila. {card} não está no backlog, e só entra na fila um cartão do "
+                 "backlog."},
+    "board.not-moved": {
+        "en": "Not done. I tried and the board did not take it: {why}. Nothing changed.",
+        "pt-BR": "Não foi feito. Tentei e o quadro não aceitou: {why}. Nada mudou."},
+    "board.unreadable": {
+        "en": "I could not read the board just now, so I changed nothing. Ask again in a moment.",
+        "pt-BR": "Não consegui ler o quadro agora, então não mudei nada. Peça de novo em um "
+                 "instante."},
+    "board.moved-before": {
+        "en": "Done. {card} is now before {other} in the queue.",
+        "pt-BR": "Pronto. {card} agora está antes de {other} na fila."},
+    "board.moved-after": {
+        "en": "Done. {card} is now after {other} in the queue.",
+        "pt-BR": "Pronto. {card} agora está depois de {other} na fila."},
+    "board.waits": {
+        "en": "Not moved. {card} waits for {dep}, so {card} cannot go before it.",
+        "pt-BR": "Não foi movido. {card} espera por {dep}, então {card} não pode ir antes dele."},
+    "board.waits-after": {
+        "en": "Not moved. {dep} waits for {card}, so {card} cannot go after it.",
+        "pt-BR": "Não foi movido. {dep} espera por {card}, então {card} não pode ir depois dele."},
+    "board.not-queued": {
+        "en": "Not moved. {card} is not in the queue, and only a queued card is moved.",
+        "pt-BR": "Não foi movido. {card} não está na fila, e só se move um cartão da fila."},
+    "board.same": {
+        "en": "Nothing to do. {card} is already there.",
+        "pt-BR": "Nada a fazer. {card} já está lá."},
+    "board.invalid": {
+        "en": "Say which card it goes before or after, one of the two and a card that is in the "
+              "queue.",
+        "pt-BR": "Diga antes ou depois de qual cartão ele vai: um dos dois, e um cartão que "
+                 "esteja na fila."},
+    "board.q.no-check": {
+        "en": "How can we check that this holds: {criteria}?",
+        "pt-BR": "Como podemos verificar que isto vale: {criteria}?"},
+    "board.q.uncited": {
+        "en": "{card} cites {material}, which the builder cannot open. Which part of it does the "
+              "card need, in your words?",
+        "pt-BR": "{card} cita {material}, que o construtor não consegue abrir. Qual parte dele o "
+                 "cartão precisa, em suas palavras?"},
+    "board.q.manual": {
+        "en": "A person must check this by hand: {criteria}. Do you accept verifying it by hand?",
+        "pt-BR": "Uma pessoa precisa verificar isto à mão: {criteria}. Você aceita verificar à "
+                 "mão?"},
+    "board.q.generic": {
+        "en": "{card} cannot start yet: {reason} What should it say instead?",
+        "pt-BR": "{card} ainda não pode começar: {reason} O que ele deveria dizer no lugar?"},
     "preflight.too-large": {
         "en": "Pre-flight: too large for one ticket ({why})\nProposed split:\n{children}",
         "pt-BR": "Pré-voo: grande demais para um ticket só ({why})\nDivisão proposta:"

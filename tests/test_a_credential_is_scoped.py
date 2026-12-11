@@ -68,6 +68,9 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_import",
                 # #384 — the cards on the product view, and the close and removal on a card
                 "product_board", "product_withdraw_card",
+                # flow v2 lot 5 — the board the product owner sees and the asks to the Tech Lead
+                "product_board_columns", "product_ask_queue", "product_ask_reorder",
+                "product_requests",
                 # #448 — another pass on a card's change, from the card itself, and its other
                 # half: the requester's "that's it"
                 "product_adjust", "product_accept_change",
