@@ -65,7 +65,7 @@ def _env(service: str) -> dict[str, str]:
 def test_every_piece_a_factory_needs_is_declared():
     """A durable engine, something that runs jobs, and something a human can look at. Missing any
     one leaves a stack that starts and then does nothing, which is the hardest kind to diagnose."""
-    assert {"temporal", "worker", "panel"} <= set(SERVICES)
+    assert {"temporal", "worker", "core"} <= set(SERVICES)
 
 
 def test_the_worker_waits_for_a_temporal_that_is_actually_READY():
@@ -92,7 +92,7 @@ def test_the_distribution_names_no_aws_service():
                 pytest.fail(f"the OSS distribution references {banned!r}: {line.strip()}")
 
 
-@pytest.mark.parametrize("service", ["worker", "panel"])
+@pytest.mark.parametrize("service", ["worker", "core"])
 def test_telemetry_is_configured_explicitly_rather_than_inferred(service):
     """`metrics_sink_kind()` infers `null` when BEEVERFORGE_METRICS_TABLE is absent, so leaving it unsaid
     would give a distribution that silently records nothing and loses the cost dashboard —
@@ -100,7 +100,7 @@ def test_telemetry_is_configured_explicitly_rather_than_inferred(service):
     assert _env(service)["BEEVERFORGE_METRICS_SINK"] == "sqlite"
 
 
-@pytest.mark.parametrize("service", ["worker", "panel"])
+@pytest.mark.parametrize("service", ["worker", "core"])
 def test_the_sink_kind_is_one_the_platform_actually_has(service):
     from beeverforge.observability.registry import METRICS_SINKS
 
@@ -125,7 +125,7 @@ def test_the_panel_is_not_told_boxes_are_remote():
     AWS and log an alarm about a service this deployment does not run."""
     from beeverforge.api.app import _boxes_are_remote
 
-    env = _env("panel")
+    env = _env("core")
     assert env.get("BEEVERFORGE_SANDBOX", "container") != "fargate"
     assert not env.get("BEEVERFORGE_FARGATE_CLUSTER")
     assert callable(_boxes_are_remote)
@@ -161,10 +161,10 @@ def test_the_repository_cache_has_a_volume_of_its_own_and_not_the_registrys():
 def test_the_panel_and_the_worker_share_the_registry_and_the_journals():
     """Two processes, one truth. A panel reading a different registry would list no jobs and say
     nothing about why."""
-    w, p = _env("worker"), _env("panel")
+    w, p = _env("worker"), _env("core")
     assert w["BEEVERFORGE_REGISTRY"] == p["BEEVERFORGE_REGISTRY"]
     shared = {v.split(":")[0] for v in SERVICES["worker"]["volumes"] if not v.startswith("/")}
-    assert shared & {v.split(":")[0] for v in SERVICES["panel"]["volumes"] if not v.startswith("/")}
+    assert shared & {v.split(":")[0] for v in SERVICES["core"]["volumes"] if not v.startswith("/")}
 
 
 def test_every_named_volume_is_declared():

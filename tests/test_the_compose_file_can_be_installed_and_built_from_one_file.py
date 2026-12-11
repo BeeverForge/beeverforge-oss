@@ -123,13 +123,14 @@ def test_every_image_this_project_distributes_is_pinned_to_the_declared_version(
 #: set and the assertion together. `docs/ONBOARDING.md` §0 tells a reader how many containers to
 #: expect; this is the same fact, where a test can see it.
 #:
-#: `front-end` IS THE NEW PANEL (ADR-0059 D7), and it is in the set at ZERO REPLICAS: rows of
-#: `.env.compose` turn it on, never a profile, because a profile on it either starts no panel for
-#: a file that does not name it or drops it under `--profile build` without a word (measured for
-#: ADR-0059). So `up -d` always considers it, and starts no container of it until a deployment asks
-#: (`tests/test_the_new_panel_is_a_service_a_deployment_turns_on.py`).
-THE_RUNNING_FACTORY = frozenset({"temporal-db", "temporal", "temporal-ui", "worker", "panel",
-                                 "front-end"})
+#: `core` IS THE CORE, the API and its own page, and was called `panel` until the new panel took
+#: that name (BeeverForge/beeverforge-panel#9). `panel` IS THE NEW PANEL (ADR-0059 D7), in the set
+#: at ZERO REPLICAS: rows of `.env.compose` turn it on, never a profile, because a profile on it
+#: either starts no panel for a file that does not name it or drops it under `--profile build`
+#: without a word (measured for ADR-0059). So `up -d` always considers it, and starts no container
+#: of it until a deployment asks (`tests/test_the_new_panel_is_a_service_a_deployment_turns_on.py`).
+THE_RUNNING_FACTORY = frozenset({"temporal-db", "temporal", "temporal-ui", "worker", "core",
+                                 "panel"})
 
 
 def test_the_install_starts_the_factory_and_nothing_that_only_produces_an_image():

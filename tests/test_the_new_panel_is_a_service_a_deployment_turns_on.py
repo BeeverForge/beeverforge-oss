@@ -1,8 +1,10 @@
 """The new panel is a service of the compose file, off until a deployment turns it on.
 
 BeeverForge/beeverforge-panel#9. The panel rebuilt in React (ADR-0059) reaches a deployment as an
-image of its own, the `front-end` service: nginx serving its files in front of the core, on the same
-origin. Until the switch (BeeverForge/beeverforge-panel#20) it is opt-in. A deployment that writes
+image of its own, the `panel` service: nginx serving its files in front of the core, on the same
+origin. The core, the service called `panel` before it, is `core`, and its container is
+`beeverforge-core`. Until the switch (BeeverForge/beeverforge-panel#20) the new panel is opt-in. A
+deployment that writes
 nothing gets the core's page on PANEL_PORT exactly as before, and never downloads the panel's image.
 Three rows of `.env.compose` turn it on (ADR-0059 D7's rows, with the way back as their default):
 
@@ -15,7 +17,9 @@ Held here, from the parsed file and from what Compose itself makes of it:
   · turned on, it takes PANEL_PORT and the core moves to BEEVERFORGE_CORE_PORT;
   · the rows the example file shows, uncommented, are the rows that turn it on;
   · it finds the core by the core's service name and container port, holds the core's preview
-    domain by the same expression, and is handed its two settings and no row of `.env.compose`.
+    domain by the same expression, and is handed its two settings and no row of `.env.compose`;
+  · the core's container has a name the service `panel` never held, which is what lets an
+    installation upgrade across the rename in one `up -d`.
 
 Whether the image it names answers in front of a core is
 `test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core.py`.
@@ -38,7 +42,7 @@ SERVICES: dict[str, dict] = yaml.safe_load((ROOT / "docker-compose.yml").read_te
 EXAMPLE = ROOT / ".env.compose.example"
 
 #: The new panel's service, and the core's: the name the image finds the core by.
-NEW_PANEL, CORE = "front-end", "panel"
+NEW_PANEL, CORE = "panel", "core"
 #: The three rows that turn it on.
 ON = {"BEEVERFORGE_PANEL_REPLICAS": "1", "BEEVERFORGE_PANEL_PULL": "missing",
       "BEEVERFORGE_CORE_PORT": "8786"}
@@ -89,9 +93,10 @@ def test_the_core_keeps_the_persons_port_until_the_new_panel_takes_it(env, core,
 
 
 def test_it_reaches_the_core_by_the_cores_service_name_and_its_container_port():
-    """The image's default is `http://panel:8787` (BeeverForge/beeverforge-panel's `docker/
-    Dockerfile`); written here so the file says it, and held to what the core listens on. Inside
-    the compose network a client dials the CONTAINER's port, whatever is published."""
+    """WRITTEN HERE, AND THE IMAGE'S DEFAULT WOULD BE WRONG. That default is `http://panel:8787`
+    (BeeverForge/beeverforge-panel's `docker/Dockerfile`), the core's name before the new panel
+    took it, so left unsaid every request would come back to the new panel itself. Held to what
+    the core listens on: inside the compose network a client dials the CONTAINER's port."""
     url = SERVICES[NEW_PANEL]["environment"]["BEEVERFORGE_CORE_URL"]
     command = [str(part) for part in SERVICES[CORE]["command"]]
     listens = int(command[command.index("--port") + 1])
@@ -116,6 +121,26 @@ def test_it_is_handed_its_two_settings_and_no_row_of_the_env_file():
     service = SERVICES[NEW_PANEL]
     assert "env_file" not in service
     assert set(service["environment"]) == {"BEEVERFORGE_CORE_URL", "BEEVERFORGE_PREVIEW_DOMAIN"}
+
+
+def test_the_cores_container_has_a_name_the_service_panel_never_held():
+    """MEASURED 2026-12-11, Docker Compose v5.7.1, a running stack whose core was the service
+    `panel` with the container `beeverforge-panel`, upgraded to this file: with the core's container
+    still named `beeverforge-panel`, `up -d` stopped the old one, could not create the new one under
+    a name still taken, exited 1 and left nothing answering. With a name of its own, one `up -d`
+    replaced it. And the name the worker connects to each preview is that same one, which `init`
+    writes and rewrites from the old value (`deployment.carry_over`)."""
+    from beeverforge.onboarding.deployment import _FORMER_DEFAULTS, CORE_CONTAINER
+
+    named = SERVICES[CORE]["container_name"]
+    assert named == CORE_CONTAINER
+    assert named not in _FORMER_DEFAULTS["BEEVERFORGE_PANEL_CONTAINER"]
+    assert dockerfiles.interpolate(
+        SERVICES["worker"]["environment"]["BEEVERFORGE_PANEL_CONTAINER"]) == named
+    assert "container_name" not in SERVICES[NEW_PANEL], (
+        "the new panel holds a fixed container name: as `beeverforge-panel` it would collide with "
+        "the core's old container during an upgrade, and a file still naming that container in "
+        "BEEVERFORGE_PANEL_CONTAINER would have the worker join it to every preview's network")
 
 
 def _example_rows() -> dict[str, str]:

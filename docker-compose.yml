@@ -396,15 +396,15 @@ services:
       BEEVERFORGE_TOOLBOX: /var/lib/beeverforge-toolbox
       BEEVERFORGE_TOOLBOX_VOLUME: beeverforge_beeverforge_toolbox
       # A PREVIEW OF THE PRODUCT (ADR-0050, #265) runs on THIS stack's daemon, through the compose
-      # plugin the worker image carries: the worker brings a unit up, and connects the panel's
-      # container (named below, on the panel service) to that unit's own edge network so the panel
+      # plugin the worker image carries: the worker brings a unit up, and connects the core's
+      # container (named below, on the `core` service) to that unit's own edge network so the core
       # can proxy to it — no network is shared between two units. The pull credentials previews
       # may use live in their own directory on the state volume (`beeverforge preview login
       # <registry>` fills it), never in the worker's own docker config. `:-` defaults, so a row in
       # .env.compose can still say otherwise (`none` turns previews off).
       BEEVERFORGE_PREVIEW_RUNTIME: ${BEEVERFORGE_PREVIEW_RUNTIME:-compose}
       BEEVERFORGE_PREVIEW_REACH: ${BEEVERFORGE_PREVIEW_REACH:-network}
-      BEEVERFORGE_PANEL_CONTAINER: ${BEEVERFORGE_PANEL_CONTAINER:-beeverforge-panel}
+      BEEVERFORGE_PANEL_CONTAINER: ${BEEVERFORGE_PANEL_CONTAINER:-beeverforge-core}
       BEEVERFORGE_PREVIEW_DOCKER_CONFIG: ${BEEVERFORGE_PREVIEW_DOCKER_CONFIG:-/var/lib/beeverforge/docker}
       # The SAME domain the panel serves previews under: the worker writes each exposed service's
       # address into the others' environment, and the two must agree.
@@ -511,8 +511,15 @@ services:
       # far larger blast radius — the box runs an agent's arbitrary code.
       - /var/run/docker.sock:/var/run/docker.sock
 
-  panel:
-    # THE WORKER'S IMAGE, deliberately the same reference and not a fourth published one: the panel
+  core:
+    # THE CORE: the API, the streams, the sockets, the sign-in, the previews, and until
+    # BeeverForge/beeverforge-panel#21 its own page, `panel.html`. CALLED `panel` UNTIL THE NEW PANEL
+    # ARRIVED (BeeverForge/beeverforge-panel#9): that name is the new panel's, below, and a person
+    # who opens the panel opens that service. An installation upgraded across the rename loses
+    # nothing: this service's container has a name of its own too (below), and Compose replaces
+    # the old one in a single `up -d`.
+    #
+    # THE WORKER'S IMAGE, deliberately the same reference and not a fourth published one: the core
     # is `python -m beeverforge.cli serve` out of the very same wheel, and `docker/worker.Dockerfile`
     # has always built both. A second tag over identical bytes would double the registry cost and
     # give a reader two versions to reconcile where there is only one.
@@ -529,10 +536,19 @@ services:
     # An init as PID 1, as on the worker (#532): the panel's git work orphans the same children.
     init: true
     # A NAME THE WORKER CAN ADDRESS (ADR-0050 D7): a preview's exposed services sit on that unit's
-    # own internal edge network, and the worker — which holds the socket, where the panel holds
+    # own internal edge network, and the worker — which holds the socket, where the core holds
     # none — connects this container to it at start and disconnects it at the end. The worker's
     # BEEVERFORGE_PANEL_CONTAINER names it.
-    container_name: beeverforge-panel
+    #
+    # `beeverforge-core`, AND NOT THE `beeverforge-panel` IT WAS, because the service was renamed
+    # with it. Measured 2026-12-11 on Docker Compose v5.7.1, upgrading a running stack whose core
+    # was the service `panel` to this file: with the container name kept, `up -d` stopped the old
+    # container, refused to create the new one under a name still taken, exited 1, and left no
+    # panel answering. With a name of its own, it created `core`, removed the old container, then
+    # started `core` on the port the old one had freed, exit 0. `beeverforge init --force`, which
+    # every upgrade through the installer runs, rewrites the old default of
+    # BEEVERFORGE_PANEL_CONTAINER in `.env.compose` to this name (`deployment.carry_over`).
+    container_name: beeverforge-core
     depends_on: [worker]
     # READY, NOT MERELY RUNNING (#681): the panel's own /readyz, on the port its command serves —
     # the engine answers, the registry reads and the identity provider can admit.
@@ -606,14 +622,14 @@ services:
     # says so with PANEL_BIND (an address, e.g. 0.0.0.0) and puts TLS in front of it — a reverse
     # proxy or a VPN. PANEL_BIND and never PANEL_PORT: other rows build URLs out of the port.
     #
-    # BEEVERFORGE_CORE_PORT IS PANEL_PORT UNTIL A DEPLOYMENT TURNS THE NEW PANEL ON (`front-end`
+    # BEEVERFORGE_CORE_PORT IS PANEL_PORT UNTIL A DEPLOYMENT TURNS THE NEW PANEL ON (`panel`
     # below, ADR-0059 D7). A host port has one owner: with the new panel on, it takes PANEL_PORT and
     # this service moves to the port this row names, on the same PANEL_BIND. Written nowhere, it is
     # PANEL_PORT, so a file from before the new panel publishes exactly what it did.
     ports: ["${PANEL_BIND:-127.0.0.1}:${BEEVERFORGE_CORE_PORT:-${PANEL_PORT:-8787}}:8787"]
 
-  # ── the new panel (BeeverForge/beeverforge-panel#9, ADR-0059) ───────────────────────────────
-  front-end:
+  # ── the panel (BeeverForge/beeverforge-panel#9, ADR-0059) ───────────────────────────────────
+  panel:
     # THE PANEL REBUILT IN REACT ON THE PUBLIC API ONLY, in a repository of its own: nginx serving
     # its built files, and passing every other request (the API, the streams, the sockets, the
     # sign-in, every host under the preview domain) to the core above, on the same origin, so the
@@ -643,14 +659,15 @@ services:
     deploy:
       replicas: ${BEEVERFORGE_PANEL_REPLICAS:-0}
     pull_policy: ${BEEVERFORGE_PANEL_PULL:-never}
-    depends_on: [panel]
+    depends_on: [core]
     # ITS TWO SETTINGS, AND NOT .env.compose. The image reads these two and nothing else, and every
     # row of that file — the panel's tokens, a forge's key — has no business in a container that
-    # serves files. `panel` IS THE CORE: the service above, by the name the compose network gives
-    # it. The preview domain is the core's own, and must be the same value, or a preview's host
-    # would be answered with the panel's page instead of the preview.
+    # serves files. `core` is the service above, by the name the compose network gives it; the
+    # image's own default, `http://panel:8787`, is the name the core had before it, and would now
+    # send every request back to this container. The preview domain is the core's own, and must be
+    # the same value, or a preview's host would be answered with the panel's page.
     environment:
-      BEEVERFORGE_CORE_URL: http://panel:8787
+      BEEVERFORGE_CORE_URL: http://core:8787
       BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PREVIEW_DOMAIN:-preview.localhost}
     # THE ADDRESS A PERSON TYPES, when it is on: the same PANEL_BIND and PANEL_PORT the core's page
     # answered on, so BEEVERFORGE_PANEL_URL and every link already written stay right. The image

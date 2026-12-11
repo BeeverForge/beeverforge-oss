@@ -1,5 +1,7 @@
-"""BeeverForge/beeverforge-panel#9: the new panel is a compose service, off until a deployment turns
-it on, pinned by digest, and the release names the digest it was tested with.
+"""BeeverForge/beeverforge-panel#9: the new panel is the compose service `panel`, off until a
+deployment turns it on, pinned by digest, and the release names the digest it was tested with. The
+core, the service called `panel` before it, is `core`, in a container of a name of its own, and a
+re-run of `init` rewrites the old one.
 
 Run:  .venv/bin/python tools/mutate.py tools/mutations/the_new_panel_is_a_service_a_deployment_turns_on.py
 
@@ -15,6 +17,9 @@ EXAMPLE = ".env.compose.example"
 LIVE = "tests/test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core.py"
 IMAGES = "tests/test_every_image_the_compose_file_names_is_one_the_release_builds.py"
 PAGE = "tests/test_a_release_page_tells_how_to_install_what_it_is.py"
+RERUN = "tests/test_a_re_run_keeps_every_value_the_file_holds.py"
+FORGET = "tests/test_a_project_is_forgotten_in_one_command.py"
+DEPLOYMENT = "beeverforge/onboarding/deployment.py"
 
 MUTATIONS = [
     # ── off until a deployment turns it on ───────────────────────────────────────────────────────
@@ -46,23 +51,69 @@ MUTATIONS = [
     # ── wired to the core ────────────────────────────────────────────────────────────────────────
     ("the new panel looks for the core on a port it does not listen on",
      COMPOSE,
-     "      BEEVERFORGE_CORE_URL: http://panel:8787\n",
-     "      BEEVERFORGE_CORE_URL: http://panel:8788\n"),
+     "      BEEVERFORGE_CORE_URL: http://core:8787\n",
+     "      BEEVERFORGE_CORE_URL: http://core:8788\n"),
 
     ("the new panel holds a preview domain of its own",
      COMPOSE,
-     "      BEEVERFORGE_CORE_URL: http://panel:8787\n"
+     "      BEEVERFORGE_CORE_URL: http://core:8787\n"
      "      BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PREVIEW_DOMAIN:-preview.localhost}\n",
-     "      BEEVERFORGE_CORE_URL: http://panel:8787\n"
+     "      BEEVERFORGE_CORE_URL: http://core:8787\n"
      "      BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PANEL_PREVIEW_DOMAIN:-preview.localhost}\n"),
 
     ("every row of .env.compose reaches a container that serves files",
      COMPOSE,
-     "    depends_on: [panel]\n",
-     "    depends_on: [panel]\n"
+     "    depends_on: [core]\n",
+     "    depends_on: [core]\n"
      "    env_file:\n"
      "      - path: .env.compose\n"
      "        required: false\n"),
+
+    # ── the core's own name, and an upgrade across it ────────────────────────────────────────────
+    ("the core keeps the container name it had as the service `panel`, which `up -d` refuses",
+     COMPOSE,
+     "    container_name: beeverforge-core\n",
+     "    container_name: beeverforge-panel\n"),
+
+    ("the new panel takes a fixed container name",
+     COMPOSE,
+     "    depends_on: [core]\n",
+     "    depends_on: [core]\n    container_name: beeverforge-panel\n"),
+
+    ("the worker joins previews to the core's old container",
+     COMPOSE,
+     "${BEEVERFORGE_PANEL_CONTAINER:-beeverforge-core}",
+     "${BEEVERFORGE_PANEL_CONTAINER:-beeverforge-panel}"),
+
+    ("a re-run carries the old default as if somebody had chosen it",
+     DEPLOYMENT,
+     "        if name not in never and not _a_former_default(name, row.group(2)):",
+     "        if name not in never:",
+     RERUN),
+
+    ("a quoted old default is carried",
+     DEPLOYMENT,
+     "    if len(read) >= 2 and read[0] == read[-1] and read[0] in \"\\\"'\":",
+     "    if False:",
+     RERUN),
+
+    ("the old default is rewritten in every row that holds it",
+     DEPLOYMENT,
+     "    return read in _FORMER_DEFAULTS.get(name, frozenset())",
+     "    return read in {v for vs in _FORMER_DEFAULTS.values() for v in vs}",
+     RERUN),
+
+    ("`init` still writes the core's old container name",
+     DEPLOYMENT,
+     "BEEVERFORGE_PANEL_CONTAINER={CORE_CONTAINER}\n",
+     "BEEVERFORGE_PANEL_CONTAINER=beeverforge-panel\n",
+     RERUN),
+
+    ("the forget command tells a person to restart the service that, as shipped, runs nothing",
+     "beeverforge/product/forget.py",
+     "(`docker compose restart worker core`)",
+     "(`docker compose restart worker panel`)",
+     FORGET + "::test_the_restart_it_names_restarts_the_processes_that_hold_the_copies"),
 
     # ── pinned by digest, and the exception earned ───────────────────────────────────────────────
     ("the panel is named by a tag that can move",
@@ -102,15 +153,15 @@ MUTATIONS = [
 
     ("LIVE: the new panel cannot reach the core",
      COMPOSE,
-     "      BEEVERFORGE_CORE_URL: http://panel:8787\n",
-     "      BEEVERFORGE_CORE_URL: http://panel:8788\n",
+     "      BEEVERFORGE_CORE_URL: http://core:8787\n",
+     "      BEEVERFORGE_CORE_URL: http://core:8788\n",
      LIVE),
 
     ("LIVE: a preview's host is answered with the panel's page",
      COMPOSE,
-     "      BEEVERFORGE_CORE_URL: http://panel:8787\n"
+     "      BEEVERFORGE_CORE_URL: http://core:8787\n"
      "      BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PREVIEW_DOMAIN:-preview.localhost}\n",
-     "      BEEVERFORGE_CORE_URL: http://panel:8787\n"
+     "      BEEVERFORGE_CORE_URL: http://core:8787\n"
      "      BEEVERFORGE_PREVIEW_DOMAIN: previews.example\n",
      LIVE),
 

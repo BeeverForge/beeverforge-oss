@@ -178,7 +178,9 @@ MUTATIONS = [
     ("init leaves the preview key for somebody to fill", DEPLOY,
      "BEEVERFORGE_PREVIEW_SECRET={p.secret()}\n", "BEEVERFORGE_PREVIEW_SECRET=\n", DEPLOY_TEST),
     ("the panel's container is not the name the worker connects", "docker-compose.yml",
-     "    container_name: beeverforge-panel\n", "    container_name: panel\n", DEPLOY_TEST),
+     # RE-PINNED 2026-12-11 (BeeverForge/beeverforge-panel#9): the core's service is `core`, and
+     # its container `beeverforge-core`
+     "    container_name: beeverforge-core\n", "    container_name: core\n", DEPLOY_TEST),
     ("the worker image loses the compose plugin", "docker/worker.Dockerfile",
      # re-pinned for #753: the plugin is copied per platform from the compose-plugin stage
      "COPY --from=compose-plugin /${TARGETARCH}/docker-compose /usr/local/lib/docker/cli-plugins/"

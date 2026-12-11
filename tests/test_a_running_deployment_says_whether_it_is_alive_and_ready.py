@@ -1026,7 +1026,7 @@ def _answers_on(svc: dict) -> int | None:
 
 def test_every_process_the_compose_file_starts_is_health_checked_by_readyz():
     services = _compose_services()
-    assert {"worker", "panel"} <= set(services), sorted(services)
+    assert {"worker", "core"} <= set(services), sorted(services)
 
     for name, svc in services.items():
         test = (svc.get("healthcheck") or {}).get("test") or []

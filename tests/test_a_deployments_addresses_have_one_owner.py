@@ -491,7 +491,9 @@ def _compose(env: dict[str, str]) -> dict:
         for var, value in (service.get("environment") or {}).items():
             if var in _EVERY_VAR:
                 out["reach"].setdefault(var, {})[name] = _interpolate(str(value), env)
-    out["panel argv"] = [str(part) for part in services["panel"]["command"]]
+    # `core` RUNS THE PANEL'S SERVER (`serve`): the service called `panel` until the new panel
+    # took that name (BeeverForge/beeverforge-panel#9).
+    out["panel argv"] = [str(part) for part in services["core"]["command"]]
     return out
 
 
@@ -502,7 +504,7 @@ _NEW_PANEL_ON = {"BEEVERFORGE_PANEL_REPLICAS": "1", "BEEVERFORGE_PANEL_PULL": "m
 
 def _answers_the_person(compose: dict) -> str:
     """The service on the address a person types: the new panel when it runs, else the core."""
-    return "front-end" if compose["replicas"].get("front-end") else "panel"
+    return "panel" if compose["replicas"].get("panel") else "core"
 
 
 @pytest.mark.parametrize("env", [
@@ -524,13 +526,13 @@ def test_the_compose_file_links_to_the_ports_it_PUBLISHES(env):
     answers = _answers_the_person(compose)
     for service, url in compose["reach"]["BEEVERFORGE_PANEL_URL"].items():
         assert urlsplit(url).port == compose["published"][answers], (service, url, answers)
-    if answers == "front-end":
-        assert compose["published"]["panel"] != compose["published"]["front-end"], (
+    if answers == "panel":
+        assert compose["published"]["core"] != compose["published"]["panel"], (
             "the core and the new panel publish one host port: the second to start is refused")
     # Inside the compose network a client dials the CONTAINER's port, whatever is published.
     for service, where in compose["reach"]["TEMPORAL_ADDRESS"].items():
         assert urlsplit(f"//{where}").port == compose["container"]["temporal"], (service, where)
-    assert _after(compose["panel argv"], "--port") == compose["container"]["panel"]
+    assert _after(compose["panel argv"], "--port") == compose["container"]["core"]
 
 
 def test_the_compose_file_publishes_the_definitions_ports_under_the_definitions_names():
@@ -539,9 +541,10 @@ def test_the_compose_file_publishes_the_definitions_ports_under_the_definitions_
     # READ BY WHAT THE ROW DOES, not by its spelling: the core's mapping now nests the panel's
     # variable inside BEEVERFORGE_CORE_PORT (BeeverForge/beeverforge-panel#9), and the property
     # was always that the definition's variable and default decide the port. The new panel
-    # (`front-end`) answers the same address when it runs, so the definition holds it too.
-    for service, listener in (("temporal", ENGINE), ("temporal-ui", ENGINE_UI), ("panel", PANEL),
-                              ("front-end", PANEL)):
+    # (`panel`) answers the same address when it runs, so the definition holds it too, and so it
+    # does the core (`core`, the service called `panel` before it).
+    for service, listener in (("temporal", ENGINE), ("temporal-ui", ENGINE_UI), ("core", PANEL),
+                              ("panel", PANEL)):
         as_shipped = _compose({})["published"][service]
         moved = _compose({listener.port_var: "9999"})["published"][service]
         assert (as_shipped, moved) == (listener.default_port, 9999), (

@@ -754,13 +754,13 @@ def _preview_block(a: Answers, p: Probes, out: Rendered) -> str:
 BEEVERFORGE_PREVIEW_SECRET={p.secret()}
 """
     if a.runtime == "compose":
-        return head + """\
-# Run on this stack's own Docker daemon; the worker connects the panel's container to each
+        return head + f"""\
+# Run on this stack's own Docker daemon; the worker connects the core's container to each
 # unit's own network. The pull credentials previews may use are their own
 # (`beeverforge preview login <registry>` writes them), never the worker's.
 BEEVERFORGE_PREVIEW_RUNTIME=compose
 BEEVERFORGE_PREVIEW_REACH=network
-BEEVERFORGE_PANEL_CONTAINER=beeverforge-panel
+BEEVERFORGE_PANEL_CONTAINER={CORE_CONTAINER}
 BEEVERFORGE_PREVIEW_DOCKER_CONFIG=/var/lib/beeverforge/docker
 """
     if a.runtime == "local":
@@ -795,6 +795,31 @@ BEEVERFORGE_PREVIEW_RUNTIME=none
 #: (`install.sh`), and a copy carried from the file being replaced would hold an upgraded stack on
 #: the release it was upgrading FROM.
 _NEVER_CARRIED = frozenset({"BEEVERFORGE_VERSION"})
+
+#: The core's container on the compose stack: `docker-compose.yml` names it (`container_name`)
+#: and the worker connects it to each preview's network by this name.
+CORE_CONTAINER = "beeverforge-core"
+
+#: Values this file once WROTE for a row and no longer does, by row. A previous file that holds
+#: one of them holds a default nobody chose, so a re-run writes today's instead of carrying it.
+#:
+#: `beeverforge-panel` was the core's container while the core was the compose service `panel`.
+#: That name went to the new panel's service (BeeverForge/beeverforge-panel#9), and the core's
+#: container became `beeverforge-core` with it, because keeping the old container name made
+#: `docker compose up -d` refuse the upgrade (measured; `docker-compose.yml` says how). Carried,
+#: the old value would point the worker at a container that no longer exists, and no preview
+#: could be reached. A value somebody set to anything else is theirs, and is carried as always.
+_FORMER_DEFAULTS: dict[str, frozenset[str]] = {
+    "BEEVERFORGE_PANEL_CONTAINER": frozenset({"beeverforge-panel"}),
+}
+
+
+def _a_former_default(name: str, value: str) -> bool:
+    """Whether `value`, as compose would read it, is one this file used to write for `name`."""
+    read = value.strip()
+    if len(read) >= 2 and read[0] == read[-1] and read[0] in "\"'":
+        read = read[1:-1]
+    return read in _FORMER_DEFAULTS.get(name, frozenset())
 
 #: `NAME=value` at the start of a line — with the `export ` prefix compose's parser also accepts —
 #: the only shape compose reads from an env file as a row.
@@ -833,6 +858,9 @@ def carry_over(previous: str, rendered: str, *,
     - `BEEVERFORGE_VERSION` is never carried (`_NEVER_CARRIED`), nor any row in `ours`, which this
       run's caller DECLARED (the work directory the installer resolved and mounts, say): there the
       rendered value is the one that is true now;
+    - a value this file once wrote for a row and no longer does (`_FORMER_DEFAULTS`) is not
+      carried either: nobody chose it, and it names what no longer exists. Today that is one,
+      `BEEVERFORGE_PANEL_CONTAINER=beeverforge-panel`, the core's container before it was renamed;
     - an OpenFactory 0.7 row, `OPENFACTORY_<NAME>`, is carried AS `BEEVERFORGE_<NAME>` (#266), and
       a `BEEVERFORGE_<NAME>` the previous file also holds with a value wins over it, as it does in
       a process's environment (`former_names`). The installer's upgrade of a 0.7 deployment is a
@@ -855,7 +883,7 @@ def carry_over(previous: str, rendered: str, *,
             name, into = PREFIX + name[len(FORMER_PREFIX):], former
         else:
             into = held
-        if name not in never:
+        if name not in never and not _a_former_default(name, row.group(2)):
             into[name] = row.group(2)
     for name, value in former.items():
         if not held.get(name, "").strip():

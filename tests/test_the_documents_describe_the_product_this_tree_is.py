@@ -796,7 +796,7 @@ def test_the_services_that_need_a_projects_credential_forward_the_whole_env_file
     credential at all. The mechanism has to exist AND the file a reader copies has to name each
     vendor's variable, or "put it in .env.compose" is advice with nowhere to land."""
     compose = _compose()
-    for service in ("worker", "panel"):
+    for service in ("worker", "core"):
         rows = compose["services"][service].get("env_file") or []
         named = {row["path"] if isinstance(row, dict) else row for row in rows}
         assert ".env.compose" in named, (

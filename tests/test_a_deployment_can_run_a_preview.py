@@ -25,7 +25,7 @@ import yaml
 from typer.testing import CliRunner
 
 from beeverforge import doctor, preflight, preview
-from beeverforge.onboarding.deployment import Answers, Probes, render
+from beeverforge.onboarding.deployment import CORE_CONTAINER, Answers, Probes, render
 from tests.pinned_probes import a_fully_pinned_probe_set
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -56,7 +56,9 @@ def test_the_worker_carries_the_compose_plugin_the_cli_image_pins():
 
 def test_the_stack_names_the_runtime_and_the_panel_is_the_container_it_names():
     worker = COMPOSE["services"]["worker"]["environment"]
-    panel = COMPOSE["services"]["panel"]
+    # THE CORE, the service called `panel` until the new panel took that name
+    # (BeeverForge/beeverforge-panel#9). It serves the previews, so it is what joins their networks.
+    panel = COMPOSE["services"]["core"]
 
     def default(expr: str) -> str:
         return re.fullmatch(r"\$\{[A-Z_]+:-([^}]*)\}", expr).group(1)
@@ -64,7 +66,7 @@ def test_the_stack_names_the_runtime_and_the_panel_is_the_container_it_names():
     assert default(worker["BEEVERFORGE_PREVIEW_RUNTIME"]) == "compose"
     assert default(worker["BEEVERFORGE_PREVIEW_REACH"]) == "network"
     assert default(worker["BEEVERFORGE_PANEL_CONTAINER"]) == panel["container_name"] == \
-        "beeverforge-panel"
+        CORE_CONTAINER
     assert default(worker["BEEVERFORGE_PREVIEW_DOCKER_CONFIG"]).startswith("/var/lib/beeverforge/")
     assert default(worker["BEEVERFORGE_PREVIEW_DOMAIN"]) == default(
         panel["environment"]["BEEVERFORGE_PREVIEW_DOMAIN"]), (
@@ -88,7 +90,7 @@ def test_the_compose_stack_renders_a_runtime_and_a_generated_key():
     assert rows["BEEVERFORGE_PREVIEW_SECRET"] == "K3Y"
     assert "BEEVERFORGE_PREVIEW_SECRET" in out.obtained
     assert (rows["BEEVERFORGE_PREVIEW_RUNTIME"], rows["BEEVERFORGE_PREVIEW_REACH"],
-            rows["BEEVERFORGE_PANEL_CONTAINER"]) == ("compose", "network", "beeverforge-panel")
+            rows["BEEVERFORGE_PANEL_CONTAINER"]) == ("compose", "network", CORE_CONTAINER)
     assert rows["BEEVERFORGE_PREVIEW_DOCKER_CONFIG"] == "/var/lib/beeverforge/docker"
 
 

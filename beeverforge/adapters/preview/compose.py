@@ -1003,7 +1003,7 @@ class ComposeRuntime:
         if self.reach == "network":
             if not self.panel_container:
                 out.append("BEEVERFORGE_PANEL_CONTAINER is not set — the panel cannot join a "
-                           "preview's network, so nobody could open one (`beeverforge-panel` on "
+                           "preview's network, so nobody could open one (`beeverforge-core` on "
                            "the compose stack)")
             else:
                 seen = _host(["docker", "inspect", "--format", "{{.State.Running}}",

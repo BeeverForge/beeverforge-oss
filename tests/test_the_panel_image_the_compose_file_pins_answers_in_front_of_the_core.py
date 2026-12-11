@@ -14,7 +14,7 @@ TWO HALVES.
      it emulated, or not at all), and the tag must still name that digest, or the version a reader
      sees in the file is not the one that runs.
 
-  2. THE SERVICE, AS THE COMPOSE FILE WRITES IT. This file's own `front-end` service, brought up by
+  2. THE SERVICE, AS THE COMPOSE FILE WRITES IT. This file's own `panel` service, brought up by
      `docker compose` twice: first as shipped, when no container of it may start, then with the
      three rows that turn it on, when it runs beside a core still answering on a port of its own
      (which of the two holds PANEL_PORT is read from the file, by
@@ -25,7 +25,7 @@ TWO HALVES.
      to the core the way the image expects: by the core's service name, over the compose network's
      DNS, with the core's preview domain.
 
-A STAND-IN FOR THE CORE, under the core's own service name `panel`. The core runs from the worker
+A STAND-IN FOR THE CORE, under the core's own service name `core`. The core runs from the worker
 image, several gigabytes that a pull request does not build, and what is under test here is the
 panel's image and this file's wiring of it. The stand-in answers every request with what reached
 it: the path, the Host and the X-Forwarded-Proto. It runs on `python:3.12-slim`, which the suite's
@@ -57,7 +57,7 @@ COMPOSE = ROOT / "docker-compose.yml"
 SERVICES: dict[str, dict] = yaml.safe_load(COMPOSE.read_text())["services"]
 
 #: The new panel's service, and the core's: the name the image finds the core by.
-NEW_PANEL, CORE = "front-end", "panel"
+NEW_PANEL, CORE = "panel", "core"
 #: What the stand-in core runs on.
 STAND_IN_IMAGE = "python:3.12-slim"
 #: How long one image may take to pull, where this machine does not hold it yet.
@@ -251,7 +251,7 @@ def _override(where: Path) -> Path:
 
 @pytest.fixture(scope="module")
 def stack(tmp_path_factory):
-    """The compose file's own `front-end` and a stand-in core, up as shipped, then turned on."""
+    """The compose file's own `panel` and a stand-in core, up as shipped, then turned on."""
     for image in (STAND_IN_IMAGE, SERVICES[NEW_PANEL]["image"]):
         _pulled(image)
     here = tmp_path_factory.mktemp("new-panel")

@@ -71,7 +71,7 @@ def test_every_page_names_the_images_published_under_its_tag(tag):
 
 def _panel_image() -> str:
     services = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
-    return services["front-end"]["image"]
+    return services["panel"]["image"]
 
 
 @pytest.mark.parametrize("tag", ["v0.5.0-rc.1", "v0.5.0"])

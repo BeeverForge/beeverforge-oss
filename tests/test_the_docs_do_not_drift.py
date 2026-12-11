@@ -132,7 +132,7 @@ def test_the_quickstart_describes_what_compose_actually_starts():
     records both as no longer used, and it brings up the worker, the panel and Temporal."""
     compose = (ROOT / "docker-compose.yml").read_text()
     assert "Postgres + Redis" not in README
-    for service in ("worker", "panel"):
+    for service in ("worker", "core"):
         assert f"{service}:" in compose
 
 

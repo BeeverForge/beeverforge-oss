@@ -64,11 +64,12 @@ def test_the_engine_and_its_ui_are_loopback_whatever_the_env_file_says():
             assert mapping.startswith("127.0.0.1:"), (service, mapping)
 
 
-@pytest.mark.parametrize("service", ["panel", "front-end"])
+@pytest.mark.parametrize("service", ["core", "panel"])
 def test_the_panel_is_opened_only_by_its_own_variable(service):
-    """BOTH PANELS, ONE SWITCH. The core's page and the new panel (`front-end`, ADR-0059) each
-    publish a port a person signs in through, and PANEL_BIND is the one row that opens either: a
-    deployment that opened one has opened the other, never one of them behind its back."""
+    """BOTH PANELS, ONE SWITCH. The core's page (`core`, called `panel` until the new panel took
+    the name) and the new panel (`panel`, ADR-0059) each publish a port a person signs in through,
+    and PANEL_BIND is the one row that opens either: a deployment that opened one has opened the
+    other, never one of them behind its back."""
     (mapping,) = _ports()[service]
     assert mapping.startswith("${PANEL_BIND:-127.0.0.1}:"), mapping
 
