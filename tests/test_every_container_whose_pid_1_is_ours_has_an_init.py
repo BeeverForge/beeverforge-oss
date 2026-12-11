@@ -54,8 +54,9 @@ def _ours() -> dict[str, dict]:
 
 def test_the_guard_sees_the_two_long_lived_services():
     """THE SCOPE IS ASSERTED, so a renamed image or a moved registry cannot empty it: a guard over
-    no service passes for ever."""
-    assert {"worker", "panel"} <= set(_ours()), sorted(_ours())
+    no service passes for ever. `core` is the panel's server, called `panel` until the new panel,
+    `panel` now, took that name (BeeverForge/beeverforge-panel#9)."""
+    assert {"worker", "core", "panel"} <= set(_ours()), sorted(_ours())
 
 
 @pytest.mark.parametrize("name", sorted(_ours()))
@@ -70,8 +71,8 @@ def test_the_panel_runs_the_worker_image_so_it_runs_the_worker_entrypoint():
     """The panel overrides only the COMMAND, so its process runs under the worker image's init —
     the property `test_the_long_lived_images_start_an_init` checks holds for both."""
     services = _services()
-    assert services["panel"]["image"] == services["worker"]["image"]
-    assert "entrypoint" not in services["panel"], "the panel would bypass the image's init"
+    assert services["core"]["image"] == services["worker"]["image"]
+    assert "entrypoint" not in services["core"], "the core would bypass the image's init"
 
 
 # ── the box ─────────────────────────────────────────────────────────────────────────────────────

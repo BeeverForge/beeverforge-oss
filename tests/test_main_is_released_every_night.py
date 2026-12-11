@@ -1469,6 +1469,59 @@ def test_quotes_alone_are_not_a_value_lost():
     assert UPGRADE.problems(before, after, "v0.3.0") == []
 
 
+#: The core's container as the previous release's `init` wrote it, and as this one writes it.
+OLD_CORE, NEW_CORE = "beeverforge-panel", "beeverforge-core"
+
+
+def _with_the_cores_container(before_value: str, after_value: str) -> tuple[str, str]:
+    before, after = _upgraded()
+    return (before + f"BEEVERFORGE_PANEL_CONTAINER={before_value}\n",
+            after + f"BEEVERFORGE_PANEL_CONTAINER={after_value}\n")
+
+
+def test_a_default_the_platform_renamed_is_not_a_value_lost_and_is_said():
+    """BeeverForge/beeverforge-panel#9 renamed the core's container, and `init --force` rewrites
+    the old name it once wrote. That is the upgrade doing its job: counted as a loss, every
+    rehearsal from a release before the rename fails, and the release with it."""
+    before, after = _with_the_cores_container(OLD_CORE, NEW_CORE)
+
+    assert UPGRADE.problems(before, after, "v0.3.0", _compose(*MOVED)) == []
+    said = UPGRADE.report(before, after, "v0.3.0", _compose(*MOVED), [])
+    assert "Upgrade rehearsal: passed" in said
+    assert (f"rows whose old default was renamed: `BEEVERFORGE_PANEL_CONTAINER` "
+            f"(`{OLD_CORE}` → `{NEW_CORE}`)") in said
+
+
+@pytest.mark.parametrize("was, now", [
+    (OLD_CORE, "beeverforge-other"),
+    ("edge-core", NEW_CORE),
+    (OLD_CORE, ""),
+], ids=["renamed to something else", "a name somebody chose, overwritten", "emptied"])
+def test_any_other_change_to_a_renamed_row_is_still_a_value_lost(was, now):
+    before, after = _with_the_cores_container(was, now)
+
+    shown = "empty" if now == "" else f"`{now}`"
+    assert UPGRADE.problems(before, after, "v0.3.0") == [
+        f"`BEEVERFORGE_PANEL_CONTAINER` was `{was}` and is now {shown}"]
+
+
+def test_the_rehearsal_allows_exactly_the_renames_init_makes():
+    """TWO COPIES, HELD EQUAL. The rehearsal reads no package, so its table of renames is its own;
+    `init`'s is `deployment._FORMER_DEFAULTS`, and the new value is what `init` writes now. A
+    rename added to one and not the other either fails every rehearsal or lets a lost value
+    through unseen."""
+    from beeverforge.onboarding.deployment import _FORMER_DEFAULTS, Answers, render
+
+    written = dict(re.findall(r"(?m)^([A-Z][A-Z0-9_]*)=(.*)$",
+                              render(Answers(runtime="compose", forge="github",
+                                             tracker="github")).text))
+    assert set(UPGRADE.RENAMED) == set(_FORMER_DEFAULTS)
+    for key, olds in _FORMER_DEFAULTS.items():
+        assert set(UPGRADE.RENAMED[key]) == set(olds), key
+        assert set(UPGRADE.RENAMED[key].values()) == {written[key]}, key
+    assert UPGRADE.RENAMED["BEEVERFORGE_PANEL_CONTAINER"] == {OLD_CORE: NEW_CORE}
+
+
 @pytest.mark.parametrize("change, named", [
     (lambda text: re.sub(r"(?m)^BEEVERFORGE_FORGE_TOKEN=.*$", "BEEVERFORGE_FORGE_TOKEN=", text),
      "`BEEVERFORGE_FORGE_TOKEN` was `rehearsal-beeverforge-forge-token` and is now empty"),

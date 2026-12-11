@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+from collections.abc import Mapping
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 DOCKER = ROOT / "docker"
@@ -64,20 +65,44 @@ def base_of(name: str) -> str:
     return found[0][0]
 
 
-#: Compose's `${NAME}` / `${NAME:-default}` / `${NAME-default}`.
-_COMPOSE_VAR = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*(?::?-([^}]*))?\}")
+#: Compose's `${NAME}` / `${NAME:-default}` / `${NAME-default}`, whose default holds no other `${…}`.
+_COMPOSE_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:?)-([^${}]*))?\}")
 
 
-def interpolate(reference: str) -> str:
-    """A compose reference with its `${…}` expressions replaced by their defaults."""
-    return _COMPOSE_VAR.sub(lambda m: m.group(1) or "", reference)
+def interpolate(reference: str, env: Mapping[str, str] | None = None) -> str:
+    """A compose value with its `${…}` expressions resolved against `env`, else their defaults.
+
+    INNERMOST FIRST, AS COMPOSE DOES: the file nests one default inside another
+    (`${BEEVERFORGE_CORE_PORT:-${PANEL_PORT:-8787}}`), and read outermost first the inner `}`
+    closes the outer default. `${A:-d}` takes `d` when A is unset or empty, `${A-d}` only when it is
+    unset — the one-character difference `test_the_version_row_of_the_example_file_is_what_the_
+    images_resolve_to` measures on Compose itself."""
+    env = env or {}
+
+    def one(match: re.Match[str]) -> str:
+        name, colon, default = match.group(1), match.group(2), match.group(3)
+        if default is None:
+            return env.get(name, "")
+        if colon:
+            return env.get(name) or default
+        return env[name] if name in env else default
+
+    previous = None
+    while previous != reference:
+        previous, reference = reference, _COMPOSE_VAR.sub(one, reference)
+    return reference
 
 
 def compose_image_name(reference: str) -> str:
-    """`ghcr.io/org/name:tag` -> `name`, and `name:tag` -> `name`.
+    """`ghcr.io/org/name:tag` -> `name`, `name:tag` -> `name`, and `…/name:tag@sha256:…` -> `name`.
 
     The reduction that makes a LOCAL spelling and a REGISTRY spelling of the same artefact compare
     equal — which is exactly the distinction the v0.1.0 release failure turned on.
+
+    THE DIGEST GOES BEFORE THE TAG IS SPLIT OFF (BeeverForge/beeverforge-panel#9). The panel's
+    image is named `…/beeverforge-panel:v0.1.1@sha256:<digest>` (ADR-0059 D4), and the last colon
+    of that is the one inside `sha256:`: split there, it reduced to `beeverforge-panel:v0.1.1@sha256`,
+    a name no set of images holds.
 
     IT INTERPOLATES FIRST, AND THAT IS NOT A DETAIL. Splitting the tag off before resolving
     `${BEEVERFORGE_VERSION:-main}` splits at the LAST colon, which is the one INSIDE the
@@ -86,7 +111,7 @@ def compose_image_name(reference: str) -> str:
     match anything, so the guard built on it passed over the exact defect it was written for —
     caught by its own mutation plan the day it was written (2026-08-31), which is the only reason
     this comment exists rather than a second incident."""
-    return interpolate(reference).rsplit(":", 1)[0].rsplit("/", 1)[-1]
+    return interpolate(reference).split("@", 1)[0].rsplit(":", 1)[0].rsplit("/", 1)[-1]
 
 
 def compose_image(service: str) -> str:

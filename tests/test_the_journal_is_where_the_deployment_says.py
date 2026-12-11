@@ -162,7 +162,7 @@ def test_compose_mounts_the_directory_it_configures():
     compose = yaml.safe_load((root / "docker-compose.yml").read_text())
     services = compose["services"]
 
-    for name in ("worker", "panel"):
+    for name in ("worker", "core"):
         env = services[name].get("environment") or {}
         configured = env.get("BEEVERFORGE_LOG_DIR")
         assert configured, f"{name} does not configure BEEVERFORGE_LOG_DIR, so it uses the repo-relative " \
@@ -174,7 +174,7 @@ def test_compose_mounts_the_directory_it_configures():
         )
 
     worker_env = (services["worker"].get("environment") or {}).get("BEEVERFORGE_LOG_DIR")
-    panel_env = (services["panel"].get("environment") or {}).get("BEEVERFORGE_LOG_DIR")
+    panel_env = (services["core"].get("environment") or {}).get("BEEVERFORGE_LOG_DIR")
     assert worker_env == panel_env, (
         f"the worker writes to {worker_env} and the panel reads {panel_env}"
     )

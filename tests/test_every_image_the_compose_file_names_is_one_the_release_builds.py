@@ -39,6 +39,15 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 
 REGISTRY_PREFIX = "ghcr.io/beeverforge/"
 
+#: The images `docker-compose.yml` names that ANOTHER repository's release publishes, and which.
+#: ONE, AND NAMED HERE, as ADR-0059 D4 says it is to be (ADR-0043 §1's note): the panel's image is
+#: built from a tree this repository does not hold, by BeeverForge/beeverforge-panel's own release
+#: workflow, so no job of `release.yml` could publish it. What stands in for "this release built
+#: it" is that the compose file names it by the digest of a release of it, which the suite pulls
+#: and serves through (`test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core`).
+#: `test_the_image_published_elsewhere_earns_its_exception` holds each row to that.
+PUBLISHED_ELSEWHERE = {"beeverforge-panel": "BeeverForge/beeverforge-panel"}
+
 
 def _referenced() -> set[str]:
     """Every image of ours `docker-compose.yml` names, from any key — `image:` on a service, and
@@ -124,7 +133,7 @@ def test_the_sweep_finds_images_on_both_sides():
 
 def test_every_image_the_compose_file_names_is_one_the_release_builds():
     """The direction that fails at the user, on their first command."""
-    missing = sorted(_referenced() - _published())
+    missing = sorted(_referenced() - _published() - set(PUBLISHED_ELSEWHERE))
     assert not missing, (
         f"docker-compose.yml references {missing} and .github/workflows/release.yml publishes "
         f"{sorted(_published())} — `docker compose up -d` would answer `manifest unknown` for a "
@@ -137,6 +146,61 @@ def test_every_image_the_release_builds_is_one_something_references():
     assert not stray, (
         f"release.yml publishes {stray}, which nothing in docker-compose.yml names — an image "
         f"nobody pulls is an image nobody notices breaking.")
+
+
+#: `<registry path>:<tag>@sha256:<64 hex>`: a tag a person can read, and the digest Docker pulls.
+_PINNED_BY_DIGEST = re.compile(r"^(?P<path>[a-z0-9./-]+):(?P<tag>v[0-9][0-9A-Za-z.-]*)"
+                               r"@sha256:(?P<digest>[0-9a-f]{64})$")
+
+
+def _named_by_compose() -> dict[str, list[str]]:
+    """Every reference to one of our images in `docker-compose.yml`, by repository name."""
+    found: dict[str, list[str]] = {}
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+        elif isinstance(node, str) and node.startswith(REGISTRY_PREFIX):
+            found.setdefault(_repository(node), []).append(node)
+
+    walk(COMPOSE)
+    return found
+
+
+@pytest.mark.parametrize("image", sorted(PUBLISHED_ELSEWHERE))
+def test_the_image_published_elsewhere_earns_its_exception(image):
+    """AN EXCEPTION NOBODY RE-EARNS IS A HOLE. Each row of `PUBLISHED_ELSEWHERE` is an image this
+    file names, that `release.yml` does not publish (or it would need no exception), and that is
+    named the one way an image built elsewhere stays the image this tree was tested with: by the
+    digest of a release, never by a tag that can move or by this repository's version row, which
+    names tags that repository never pushes."""
+    named = _named_by_compose().get(image)
+    assert named, f"{image} is excepted as published elsewhere, and docker-compose.yml names it nowhere"
+    assert image not in _published(), (
+        f"release.yml publishes {image}, so it needs no exception: remove it from PUBLISHED_ELSEWHERE")
+    for reference in named:
+        assert _PINNED_BY_DIGEST.match(reference), (
+            f"docker-compose.yml names {reference!r}, which {PUBLISHED_ELSEWHERE[image]} publishes: "
+            f"name it as `<tag>@sha256:<digest of its multi-arch index>`, the reference that "
+            f"repository's release page gives (ADR-0059 D4)")
+        assert "${" not in reference
+
+
+@pytest.mark.parametrize("reference, name", [
+    ("ghcr.io/beeverforge/beeverforge-worker:${BEEVERFORGE_VERSION:-main}", "beeverforge-worker"),
+    ("beeverforge-base:latest", "beeverforge-base"),
+    ("ghcr.io/beeverforge/beeverforge-panel:v0.1.1@sha256:" + "0" * 64, "beeverforge-panel"),
+    ("ghcr.io/beeverforge/beeverforge-panel@sha256:" + "0" * 64, "beeverforge-panel"),
+])
+def test_a_reference_reduces_to_its_repository_whatever_pins_it(reference, name):
+    """`dockerfiles.compose_image_name` is the one reduction every image guard uses, so a spelling
+    it cannot read is a spelling every one of them misreads. The digest was that spelling: the last
+    colon of `…:v0.1.1@sha256:…` is the digest's, and splitting there kept the tag."""
+    assert dockerfiles.compose_image_name(reference) == name
 
 
 @pytest.mark.parametrize("image, dockerfile", sorted(_published_with_dockerfiles().items()))

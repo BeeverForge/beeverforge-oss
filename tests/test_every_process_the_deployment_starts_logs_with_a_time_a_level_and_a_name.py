@@ -85,7 +85,9 @@ def test_every_process_the_deployment_starts_is_driven_here(tmp_path, monkeypatc
     monkeypatch.setattr("beeverforge.runtime.host.the_client", lambda: True)
     started = {**_compose_processes(), **_up_processes(tmp_path)}
 
-    assert {"compose:worker", "compose:panel", "up:worker", "up:panel"} <= set(started), started
+    # `compose:core` serves the panel (`serve`): the compose service called `panel` until the new
+    # panel, which this tree does not build, took that name (BeeverForge/beeverforge-panel#9).
+    assert {"compose:worker", "compose:core", "up:worker", "up:panel"} <= set(started), started
     assert {_which(argv) for argv in started.values()} == set(DRIVEN), started
 
 

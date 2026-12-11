@@ -214,7 +214,7 @@ def test_what_the_role_remembers_answers_the_same_on_the_deployment_it_moved_to(
     # what was pasted as a credential is withheld in the archive, so it reads withheld here
     assert after == json.loads(json.dumps(before).replace(PASTED_TOKEN, "[credential withheld]")
                                .replace(DEPLOYMENT_SECRET, "[credential withheld]")), after
-    assert "docker compose restart worker panel" in done.output, "the processes were not told"
+    assert "docker compose restart worker core" in done.output, "the processes were not told"
 
 
 def test_another_projects_memory_does_not_travel_with_it(remembered, tmp_path):

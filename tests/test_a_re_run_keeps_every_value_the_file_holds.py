@@ -17,7 +17,9 @@ These tests hold what a regression would cost:
   5. a file that exists and cannot be read is refused, never written over;
   6. a first run, with no file to keep from, is unchanged;
   7. the work directory the file ends with is the one that is made (review of #366);
-  8. the to-do list drops a sentence only when every row it names was kept (review of #366).
+  8. the to-do list drops a sentence only when every row it names was kept (review of #366);
+  9. a value this file once wrote and no longer does is today's after the re-run, and the same
+     value set anywhere else, or any other value set there, is kept (BeeverForge/beeverforge-panel#9).
 """
 
 from __future__ import annotations
@@ -28,7 +30,13 @@ import pytest
 from typer.testing import CliRunner
 
 from beeverforge.cli import app
-from beeverforge.onboarding.deployment import Answers, carry_over, render, still_to_do
+from beeverforge.onboarding.deployment import (
+    CORE_CONTAINER,
+    Answers,
+    carry_over,
+    render,
+    still_to_do,
+)
 
 #: The installer's own answers (`install.sh` states the runtime; the rest is what an unattended
 #: install passes after `--`).
@@ -90,6 +98,64 @@ def test_an_upgrade_keeps_every_value_the_file_holds(tmp_path):
     assert "BEEVERFORGE_VERSION" not in rows, (
         "the old pin was carried over, and the installer only writes one when there is none")
     assert (dest.stat().st_mode & 0o777) == 0o600
+
+
+# ── 9. a default the platform has since changed ──────────────────────────────────────────────────
+
+def test_an_upgrade_rewrites_the_cores_old_container_name_and_keeps_the_rest(tmp_path):
+    """THE CORE'S CONTAINER WAS `beeverforge-panel`, and every compose `.env.compose` says so in
+    BEEVERFORGE_PANEL_CONTAINER, because `init` wrote it there. The core's service is `core` now
+    and its container `beeverforge-core` (BeeverForge/beeverforge-panel#9). Carried as the
+    person's value, the old name would have the worker join a container that no longer exists to
+    every preview's network, and no preview could be opened, while nothing else looked wrong."""
+    dest = tmp_path / ".env.compose"
+    _the_file_a_person_has(dest)
+    text = re.sub(r"^BEEVERFORGE_PANEL_CONTAINER=.*$", "BEEVERFORGE_PANEL_CONTAINER=beeverforge-panel",
+                  dest.read_text(), flags=re.MULTILINE)
+    assert "\nBEEVERFORGE_PANEL_CONTAINER=beeverforge-panel\n" in text
+    dest.write_text(text)
+
+    result = CliRunner().invoke(app, ["init", *_FLAGS, "--panel-exposed", "--out", str(dest),
+                                      "--force"])
+
+    assert result.exit_code == 0, result.output
+    rows = _rows(dest.read_text())
+    assert rows["BEEVERFORGE_PANEL_CONTAINER"] == CORE_CONTAINER == "beeverforge-core"
+    assert rows["BEEVERFORGE_BOT_TOKEN"] == _BOT and rows["PANEL_PORT"] == "8899", (
+        "rewriting one former default took a value the person set with it")
+    kept = next((line for line in result.output.splitlines()
+                 if "kept from the file it replaced" in line), "")
+    assert "BEEVERFORGE_PANEL_CONTAINER" not in kept, "the old default is said to be kept"
+
+
+@pytest.mark.parametrize("held, after", [
+    ("beeverforge-panel", CORE_CONTAINER),
+    ('"beeverforge-panel"', CORE_CONTAINER),
+    ("beeverforge-panel  ", CORE_CONTAINER),
+    ("edge-core", "edge-core"),
+], ids=["the old default", "quoted", "with trailing spaces", "a name somebody chose"])
+def test_only_the_old_default_is_rewritten_never_a_choice(held, after):
+    """Compose reads `"x"` and `x  ` as `x`, so those are the old default too. A name somebody
+    gave the core's container is theirs, and is carried as every value is."""
+    rendered = f"BEEVERFORGE_PANEL_CONTAINER={CORE_CONTAINER}\nPANEL_PORT=8787\n"
+
+    out, kept = carry_over(f"BEEVERFORGE_PANEL_CONTAINER={held}\nPANEL_PORT=8899\n", rendered)
+
+    assert _rows(out)["BEEVERFORGE_PANEL_CONTAINER"] == after
+    assert _rows(out)["PANEL_PORT"] == "8899"
+    assert ("BEEVERFORGE_PANEL_CONTAINER" in kept) is (after != CORE_CONTAINER)
+
+
+def test_the_same_value_in_another_row_is_carried():
+    """The rule is a row's and a value's together: `beeverforge-panel` is also the name of the new
+    panel's repository and image, and nobody's platform name or added row is touched for it."""
+    previous = "BEEVERFORGE_PLATFORM_NAME=beeverforge-panel\nMY_OWN_ROW=beeverforge-panel\n"
+
+    out, kept = carry_over(previous, "BEEVERFORGE_PLATFORM_NAME=BeeverForge\n")
+
+    assert _rows(out)["BEEVERFORGE_PLATFORM_NAME"] == "beeverforge-panel"
+    assert _rows(out)["MY_OWN_ROW"] == "beeverforge-panel"
+    assert set(kept) == {"BEEVERFORGE_PLATFORM_NAME", "MY_OWN_ROW"}
 
 
 def test_what_was_kept_is_named_and_never_shown(tmp_path):

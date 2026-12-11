@@ -35,7 +35,9 @@ def _env_file_entries(service: dict) -> list[dict]:
 
 
 def test_worker_and_panel_read_env_compose_as_an_env_file():
-    for name in ("worker", "panel"):
+    # `core` IS THE PANEL'S SERVER, the service called `panel` until the new panel took that name
+    # (BeeverForge/beeverforge-panel#9). The new panel serves files and reads no credential.
+    for name in ("worker", "core"):
         entries = _env_file_entries(_service(name))
         ours = [e for e in entries if e.get("path") == ".env.compose"]
         assert ours, (f"service {name!r} does not read .env.compose as an env_file — every "
