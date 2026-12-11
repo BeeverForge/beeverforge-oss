@@ -26,6 +26,7 @@ DIAGNOSIS = "beeverforge/techlead/diagnosis.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 PANEL = "beeverforge/api/panel.html"
 CATALOG = "beeverforge/actions/catalog.py"
+BOUND_TEST = "tests/test_a_decision_keeps_the_excerpt_of_a_log_not_the_log.py"
 CHANGE_TEST = "tests/test_an_on_demand_diagnosis_reads_the_branch_of_the_change_that_parked.py"
 
 MUTATIONS = [
@@ -35,7 +36,9 @@ MUTATIONS = [
      '— needs a human",\n'),
 
     ("the decision stops carrying the typed failing checks", CHECKS,
-     "            advisory=advisory, failing=fixable[:MOST_KEPT])\n",
+     "            advisory=advisory,\n"
+     "            failing=[c.model_copy(update={\"evidence\": bounded_evidence(c.evidence)})\n"
+     "                     for c in fixable[:MOST_KEPT]])\n",
      "            advisory=advisory)\n"),
 
     ("the note drops the link", PARK,
@@ -121,4 +124,38 @@ MUTATIONS = [
      "        log.warning(\"the park of #%s on %s names a change that is not a number (%r): diagnosing \"\n"
      "                    \"the card's first change's branch\", ref, found.name, act.get(\"change\"))\n",
      "", CHANGE_TEST),
+
+    # a decision keeps the excerpt of a log, not the log (review of the flow-v2 PR)
+    ("the decision keeps every kept check's whole log again", CHECKS,
+     "            failing=[c.model_copy(update={\"evidence\": bounded_evidence(c.evidence)})\n"
+     "                     for c in fixable[:MOST_KEPT]])",
+     "            failing=fixable[:MOST_KEPT])", BOUND_TEST),
+
+    ("the bound is lifted to the whole of a log", CHECKS,
+     "    if len(log) <= limit:\n        return log\n", "    return log\n", BOUND_TEST),
+
+    ("the excerpt drops the heading of the step the first error is in", CHECKS,
+     "        keep = sorted(({heading} if heading is not None else set())\n"
+     "                      | set(range(",
+     "        keep = sorted(set()\n                      | set(range(", BOUND_TEST),
+
+    ("the excerpt of a log with no error line keeps nothing of its end", CHECKS,
+     "        keep = list(range(max(0, len(lines) - _TAIL_KEPT), len(lines)))",
+     "        keep = []", BOUND_TEST),
+
+    ("a cut is not said", CHECKS,
+     "    marker = f\"[{left_out} characters of the log left out]\"",
+     "    marker = \"\"", BOUND_TEST),
+
+    ("a minified line is kept whole", CHECKS,
+     "    kept = [lines[i][:_LINE_CHARS] for i in keep]", "    kept = [lines[i] for i in keep]",
+     BOUND_TEST),
+
+    ("the history keeps the whole log of every failing check in `evidence`", ACTIVITIES,
+     "        made = for_the_history(decide(read_checks(forge, inp.pr_url)))\n",
+     "        made = decide(read_checks(forge, inp.pr_url))\n", BOUND_TEST),
+
+    ("the history's decision keeps what the table put in `evidence`", CHECKS,
+     "    if not decision.evidence:\n        return decision\n    kept =",
+     "    if True:\n        return decision\n    kept =", BOUND_TEST),
 ]

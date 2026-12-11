@@ -25,35 +25,40 @@ _WORDS = re.compile(r"[^\W\d_]+(?:-[^\W\d_]+)?", re.UNICODE)
 #: Words of one language that the others in this list do not share. Common words every language
 #: spells alike (`a`, `no`, `me`, `de`) are left out on purpose: a count of them decides nothing.
 _LEXICON: dict[str, frozenset[str]] = {
-    "en": frozenset("""the and is are was were this that these those with for from have has had
-        will would should could can cannot not what which who how why when where please thanks
-        thank you your yours we our they their it its an of to in on at by be been being do does
-        did done just also about there then than but or if so yes no need want like make add show
-        tell give let can't don't it's i'm i've""".split()),
-    "pt": frozenset("""um uma uns umas é são foi foram isto isso este esta esse essa com
-        para por pelo pela que qual quais quem como porque quando onde não nao sim obrigado
-        obrigada olá ola você voce vocês eu meu minha seu sua nós nosso mas ou se também tambem
-        então entao já ja muito mais menos só todos todas estou está esta estão tem têm temos
-        preciso quero queria gostaria pode podem fazer feito precisa ainda sobre entre depois antes
-        aqui ali isso nada tudo bom boa dia tarde noite por-favor favor""".split()),
-    "es": frozenset("""el los las un una unos unas es son fue fueron esto eso este esta ese esa con
-        para por que cual quien como porque cuando donde sí si gracias hola usted ustedes yo mi su
-        nosotros pero también entonces ya muy más menos solo todos todas estoy está están tiene
-        tienen tengo necesito quiero quería puede pueden hacer hecho todavía sobre entre después
-        antes aquí allí nada todo bueno buena por-favor favor""".split()),
-    "fr": frozenset("""le la les un une des est sont était ceci cela ce cette avec pour par que qui
-        quel comment pourquoi quand où non oui merci bonjour vous je mon ma son sa nous mais ou
-        aussi alors déjà très plus moins seulement tous toutes suis êtes ont ai avons besoin veux
-        voudrais peut peuvent faire fait encore sur entre après avant ici rien tout bon
-        bonne""".split()),
-    "de": frozenset("""der die das ein eine einen ist sind war waren dies diese mit für von was wer
-        wie warum wann wo nicht ja nein danke hallo sie ich mein dein unser aber oder auch dann
-        schon sehr mehr weniger nur alle bin habe haben brauche möchte kann können machen noch über
-        zwischen nach vor hier nichts alles gut bitte""".split()),
-    "it": frozenset("""il lo gli le un una uno è sono era erano questo questa con per da che cosa
-        quale chi come perché quando dove non sì grazie ciao lei io mio suo noi ma anche allora già
-        molto più meno solo tutti tutte sto sei hanno ho abbiamo bisogno voglio vorrei può possono
-        fare fatto ancora su tra dopo prima qui niente tutto buono buona""".split()),
+    "en": frozenset("""
+        the and is are were this that these those with for from have had would should could
+        can cannot not what which who how why when where please thanks thank you your yours
+        we our they their it its of to at by be been being does did done just about there
+        then than but if yes need want like make add show tell give let can't don't it's i'm
+        i've""".split()),
+    "pt": frozenset("""
+        um uma uns umas é são foi foram isto isso esse essa com qual quais quem onde não nao
+        sim obrigado obrigada olá ola você voce vocês eu meu minha seu sua nós nosso também
+        tambem então entao já muito só estou estão tem têm temos preciso quero queria
+        gostaria pode podem fazer feito precisa ainda depois aqui ali isso tudo bom boa dia
+        noite em na nas ao aos num numa pelos pelas dele dela deles delas disso nele nela
+        aquele aquela mesmo sem há devem precisamos precisam querem
+        ficar fica ficam seja sejam dias""".split()),
+    "es": frozenset("""
+        el los las unos unas fue fueron esto eso ese esa cual quien cuando donde sí gracias
+        hola usted ustedes yo nosotros pero también entonces ya muy más estoy están tiene
+        tienen tengo necesito quiero quería puede pueden hacer hecho todavía después aquí
+        allí bueno buena cuándo cómo dónde qué quién cuál""".split()),
+    "fr": frozenset("""
+        les une est sont était ceci cela ce cette avec pour par quel pourquoi quand où oui
+        merci bonjour vous je mon sa nous aussi alors déjà très moins seulement tous toutes
+        suis êtes ont ai avons besoin veux voudrais peut peuvent faire fait encore sur après
+        avant ici rien tout bon bonne""".split()),
+    "de": frozenset("""
+        der die das ein eine einen ist sind war waren dies diese mit für von wer wie warum
+        wann wo nicht nein danke hallo sie ich mein dein unser aber oder auch dann schon
+        sehr mehr weniger nur alle bin habe haben brauche möchte kann können machen noch
+        über zwischen nach vor hier nichts alles gut bitte""".split()),
+    "it": frozenset("""
+        gli uno è erano questo questa per che cosa quale chi perché dove sì grazie ciao lei
+        io mio suo noi anche allora già molto più meno tutti tutte sto hanno ho abbiamo
+        bisogno voglio vorrei può possono fare fatto ancora tra dopo prima niente tutto
+        buono buona""".split()),
 }
 
 #: Letters that belong to one language of the list among the others.
@@ -116,23 +121,25 @@ def _portuguese(text: str) -> str | None:
     return None
 
 
-def read(text: str) -> str | None:
+def read(text: str, *, firm: bool = False) -> str | None:
     """The language a message is written in, or None when its words do not say.
 
     Portuguese comes back as `pt-PT` or `pt-BR` when the words tell them apart, and as bare `pt`
     when they do not (the caller chooses: the conversation's variant, the project's, else
-    Brazilian). Others come back as their two-letter code."""
+    Brazilian). Others come back as their two-letter code. `firm` asks for two words of evidence:
+    one word is too little to say a conversation changed language."""
     words = _WORDS.findall((text or "").lower())
     if not words:
         return None
     score = _score(text)
     ranked = sorted(score.items(), key=lambda kv: kv[1], reverse=True)
     (best, top), (_other, second) = ranked[0], ranked[1]
-    # enough evidence: two words of one language and a clear lead, or ONE word of a short message
-    # nobody else claims ("sim", "yes") — which is how a bare "sim" is still Portuguese
+    # enough evidence: two words of one language and a clear lead, or ONE word of a short
+    # message (six words or fewer: "Preciso do relatório no sistema") nobody else claims, which
+    # is how a bare "sim" is still Portuguese
     if top == 0 or top == second:
         return None
-    if top < 2 and len(words) > 3:
+    if top < 2 and (firm or len(words) > 6):
         return None
     if best == "pt":
         return _portuguese(text) or "pt"
@@ -150,6 +157,14 @@ def speaking(text: str, *, before: list[str] = (), project: str | None = None,
     environment's, `product/language.py::installation_portuguese`), then the project's own
     language when it is Portuguese, then Brazilian."""
     found = read(text)
+    # A SHORT MESSAGE WITH ONE WORD OF ANOTHER LANGUAGE ("Manda o PDF, please") IS NOT A CHANGE OF
+    # LANGUAGE: a change is followed at once on two words of evidence, and one word yields to what
+    # the conversation was already speaking
+    if found is not None and read(text, firm=True) is None:
+        spoke = next((read(earlier) for earlier in before if read(earlier)), None)
+        if spoke is not None and not (spoke == found or spoke.startswith(found)
+                                      or found.startswith(spoke)):
+            found = None
     if found is None:
         for earlier in before:
             found = read(earlier)

@@ -218,6 +218,19 @@ async def test_a_private_conversation_shared_is_read_and_continued_by_the_projec
 
 
 @pytest.mark.asyncio
+async def test_sharing_leaves_no_rolling_summary_of_the_private_conversation_behind(world):
+    from beeverforge.memory import thread
+
+    proj = world["acme"]
+    transcript.record(proj, thread="person:ana~aaaa1", role="person", actor="ana", text="hello")
+    thread.write(proj, "person:ana~aaaa1", thread.Cut(
+        summary="a private summary", notes="", through="2026-01-01T00:00:00+00:00", turns=1))
+    assert thread.read(proj, "person:ana~aaaa1") is not None
+    assert (await _do("product_session_share", "ana", session="aaaa1")).ok
+    assert thread.read(proj, "person:ana~aaaa1") is None
+
+
+@pytest.mark.asyncio
 async def test_only_the_owner_shares_and_only_what_was_said(world):
     transcript.record(world["acme"], thread="person:ana~aaaa1", role="person", actor="ana",
                       text="private words")

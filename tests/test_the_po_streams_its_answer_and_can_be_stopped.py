@@ -469,7 +469,8 @@ def test_the_stopped_line_is_said_in_the_persons_language(tmp_path, memory, mete
     module = _Module(tmp_path, _harness(tmp_path, [(0.0, _tool("Read", file_path="x"))],
                                         then_sleep=60), staged)
     stopper = stop.TurnStop()
-    thread, out = _turn_in_a_thread(_project("en"), module, stopper, lambda _t: None)
+    thread, out = _turn_in_a_thread(_project("en"), module, stopper, lambda _t: None,
+                                     text="export to PDF?")
     time.sleep(0.8)
     stopper.request("ana")
     thread.join(15)
@@ -582,7 +583,9 @@ def test_a_stop_after_a_write_does_not_say_nothing_was_recorded(tmp_path, memory
     module = _WroteBeforeTheStop(tmp_path, _harness(tmp_path, [(0.0, _tool("Read", file_path="x"))],
                                                     then_sleep=60), staged)
     stopper = stop.TurnStop()
-    thread, out = _turn_in_a_thread(_project("en"), module, stopper, lambda _t: None)
+    # an English message: the stop line is said in the language the message is written in
+    thread, out = _turn_in_a_thread(_project("en"), module, stopper, lambda _t: None,
+                                    text="can we export it as a PDF?")
     time.sleep(0.8)
     stopper.request("ana")
     thread.join(15)
