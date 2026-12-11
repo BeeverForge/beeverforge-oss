@@ -324,13 +324,23 @@ def test_a_stranger_may_not_destroy_a_proposal_by_click():
     assert pc.pending_for("C1") is not None, "an unauthorised reject must not consume"
 
 
-def test_the_requester_still_may_not_approve_by_click():
+def test_a_stranger_and_the_requester_still_may_not_ACCEPT_by_click():
+    """ADR-0047 (Amended 2026-12-09, #1012): the requester's own approve click on their DRAFT now
+    records it as `proposed`, so that click is no longer refused (the lot's tests drive it). What
+    stays admin-only is what the amendment leaves there: a stranger's approve click on somebody's
+    draft, and the requester's click on the ACCEPTANCE (the second yes). Neither consumes."""
     project = _Project(admins=["UADM"])
     pc.remember("C1", {"kind": "draft", "asked_by": "<@UREQ>", "channel": "C1"})
     token = pc.proposal_token("C1", pc._PENDING["C1"])
     pc.confirm_by_click(project, people=AS_NAMED, via=CHAT,
+                        token=token, approved=True, user="USTRANGER")
+    assert pc.pending_for("C1") is not None, "a stranger's approval must not consume"
+
+    pc.remember("C2", {"kind": "accept", "number": 7, "asked_by": "<@UREQ>", "channel": "C2"})
+    token = pc.proposal_token("C2", pc._PENDING["C2"])
+    pc.confirm_by_click(project, people=AS_NAMED, via=CHAT,
                         token=token, approved=True, user="UREQ")
-    assert pc.pending_for("C1") is not None, "approval stays admin-only, and must not consume"
+    assert pc.pending_for("C2") is not None, "acceptance stays an admin's, and must not consume"
 
 
 # ── no machinery reaches the channel ─────────────────────────────────────────────────────────────

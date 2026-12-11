@@ -205,8 +205,12 @@ def _staged(nina_factory, project, thread="t1"):
 
 
 def test_an_outsider_cannot_confirm_and_the_draft_SURVIVES(nina, project):
+    # ADR-0047 (Amended 2026-12-09, #1012): the requester's OWN yes records their draft as
+    # `proposed` even off the allowlist, so this test no longer uses the requester as its outsider.
+    # What it still protects is a real outsider: somebody who did not ask and cannot approve is
+    # refused, told who can, and does not consume the draft.
     mod = _staged(nina, project)
-    reply = chat_turn(project, text="sim", user=CLIENT, thread="t1", module=mod)
+    reply = chat_turn(project, text="sim", user="U0STRANGER", thread="t1", module=mod)
     assert "aprova" in reply.lower()
     assert pc.pending_for(_CLIENTS, project=project) is not None
 

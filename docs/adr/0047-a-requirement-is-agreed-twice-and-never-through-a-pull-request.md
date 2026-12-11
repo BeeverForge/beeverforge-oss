@@ -100,3 +100,29 @@ away with the mechanism that needed them. The promise is on the card.
   refuses to edit, close or reopen it. To change a requirement card, the product owner changes the
   requirement and the card is realigned to it. A new yes on an edited card would accept a text that
   no requirement holds.
+
+## Amended (2026-12-09, #1012) — recording is the requester's, accepting is an admin's
+
+Conversations ended with nothing recorded: a client who is not on `product.admins` was shown the
+buttons and every yes was refused (§4, "the allowlist decides who may act at all"), and nobody was
+told when a proposal expired or was set aside. The owner asked for the role to record as the
+conversation goes. What changes, and only this:
+
+- **§1, the first yes.** The requester's own yes on the draft they were shown writes the requirement
+  as `proposed` whether or not an allowlist names them. The write promises nothing (§1: "a yes to
+  the draft creates no promise"), so it needs no allowlist; the executor passes
+  `propose(on_own_behalf=True)` and only after `not_theirs` said the proposal is theirs. A guest is
+  nobody and cannot. No card is opened and no second yes is staged for a person who cannot give it:
+  the reply says it is recorded as `REQ-NNNN`, `proposed`, waiting for the admins to accept.
+- **§4, the second yes.** Unchanged for a requester who is an admin (the requester accepts; another
+  admin only under `accept_on_behalf`). Added: when the requester cannot accept, an admin may accept
+  the requirement. Otherwise it would wait for a yes nobody could give. Acceptance stays an admin's
+  act (`accept` still asks `may_act`), and the breakdown that opens the cards runs at that yes.
+- **A proposal that lapsed is never lost silently, and never takes over a message.** One that
+  expired (two hours) or was set aside by another act is kept for its requester. If their next
+  message is a plain assent, or "record it" / "registrar", it is shown again with its own question.
+  Any other message is answered as it always was, followed by ONE line saying the proposal lapsed
+  and how to bring it back; the line is never repeated. Process memory only; a restart forgets the
+  offer, never a recorded requirement.
+- **A plain yes** in more of the ways people say it (`that's it`, `exactly`, `ok, pode registar`,
+  `yes, record it`) is read by the word list, without a model call.

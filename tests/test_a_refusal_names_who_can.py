@@ -84,6 +84,9 @@ SAYS = {
         "not_yours", ref="7", language=lang, approvers=who),
     "_SAID_RIGHT_ROOM": lambda lang, who: voice.requester_said_right(
         ref="7", told=False, language=lang, approvers=who),
+    # ADR-0047 (amended, #1012): the line a person off the allowlist reads after recording
+    "_WRITTEN_UP_AWAITING": lambda lang, who: voice.written_up_awaiting(
+        title="T", number=7, approvers=who, language=lang),
     "_PARKED_SAID": lambda lang, who: voice.parked_said("not_yours", ref="7", language=lang,
                                                         approvers=who),
 }

@@ -295,7 +295,10 @@ def test_the_chat_handler_and_the_panel_turn_share_ONE_settling_stage():
     assert "turn" in _calls(WORKER_TURN, "_conversation_turn"), (
         "the panel's turn no longer reaches the engine — acceptance, typed yes/no and expiry are "
         "Slack-only again")
-    assert "settle" in _calls(TURN_ENGINE, "_answer"), "the turn engine no longer settles"
+    # `_answer` wraps `_stages` since #1012 (it appends the one line about a lapsed proposal), so
+    # the stages, and the settle that opens them, are `_stages`'s; `_answer` must still reach them.
+    assert "_stages" in _calls(TURN_ENGINE, "_answer"), "the turn engine no longer runs its stages"
+    assert "settle" in _calls(TURN_ENGINE, "_stages"), "the turn engine no longer settles"
     callers = set()
     for path in PACKAGE.rglob("*.py"):
         for fn in ast.walk(parsed(path)):
