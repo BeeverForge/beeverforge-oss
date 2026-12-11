@@ -53,6 +53,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.language import variant
+from beeverforge.product import readiness
 from beeverforge.util import utf8, yaml_io
 from beeverforge.util.bounded import BoundedDict
 
@@ -257,16 +258,28 @@ def review_said(feedback: list[str], said: Ruling | None, language: str | None) 
     if said is not None and said.told:
         return list(said.told[:3])
     by_kind = _pick(_FLOOR_SAID, language)
-    told = [by_kind[p.kind].format(**p.fields) for p in feedback[:3]
-            if isinstance(p, Problem) and p.kind in by_kind]
+    told = []
+    for p in feedback[:3]:
+        if isinstance(p, Problem) and p.kind in by_kind:
+            told.append(by_kind[p.kind].format(**p.fields))
+        elif isinstance(p, Problem) and "problem" in p.fields:
+            told.append(readiness.said(p.fields["problem"], language))   # the readiness kinds
     return told or [_pick(_REVIEW_UNSAID, language)]
 
 
 def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
-          described: bool = True, language: str | None = None) -> list[str]:
+          described: bool = True, language: str | None = None, ready: bool = False,
+          gates: list[str] | None = None, board: dict | None = None) -> list[str]:
     """What is wrong with `draft` before any model looks at it — `[]` when nothing is.
 
-    Written for the drafting model to read on its redraft, so each problem says what to change."""
+    Written for the drafting model to read on its redraft, so each problem says what to change.
+
+    `ready` ASKS THE READINESS QUESTION TOO (S1, `product/readiness.py`): an undeclared card
+    reference, material the builder cannot open, a criterion no gate can execute, a deliverable
+    that is not code. Asked for the cards of a requirement, whose writer can declare a dependency
+    and name a check; the conversation's card has no field for either. `gates` and `board` are what
+    the caller knows (None: not read, so nothing is judged on them). A card marked for a person to
+    verify is written, and waits for its acceptance at the start (`readiness.WRITE_REFUSES`)."""
     from beeverforge.adapters.tracker.parse import parse_ticket_body
     from beeverforge.orchestrator.machine import spec_verdict
 
@@ -303,7 +316,12 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
         problems.append(_problem(
             "quote_not_said", "the quote in source_quote is not in the conversation — quote the "
             "person's words exactly, or leave it empty"))
-    refused = spec_verdict(parse_ticket_body(id="draft", title=draft.title, body=body, repo=""))
+    ticket = parse_ticket_body(id="draft", title=draft.title, body=body, repo="")
+    refused = spec_verdict(ticket)
+    if ready:
+        for found in readiness.readiness(ticket, board=board, gates=gates):
+            if found.kind in readiness.WRITE_REFUSES:
+                problems.append(_problem(found.kind, found.text, problem=found))
     if refused:
         problems.append(_problem("gate_refuses",
                                  f"the factory's pickup gate would refuse this card: {refused}"))
@@ -533,9 +551,13 @@ class Ruling:
 
 def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
                  source_note: str = "", reply: str = "", answer: str = "",
-                 language: str | None = None) -> str:
+                 language: str | None = None, names_a_check: bool = True) -> str:
     """The judge's whole prompt: the rubric, the conversation, the card, and the answer's shape.
-    SELF-CONTAINED — the judge stands in an empty directory and has nothing else to open."""
+    SELF-CONTAINED — the judge stands in an empty directory and has nothing else to open.
+
+    `names_a_check` is False for a card drafted from a conversation (a ticket, a defect): it has no
+    field to name the check that proves a criterion (`proves_with` belongs to a requirement's
+    breakdown), so `names_its_check` is not held against it."""
     criteria = []
     for c in rubric.criteria:
         ladder = "\n".join(f"    {n}: {text}" for n, text in sorted(c.levels.items()))
@@ -562,6 +584,11 @@ def judge_prompt(rubric: Rubric, *, conversation: str, request: str, card: str,
         "words; at most three `findings`, one line each. Nothing outside the JSON.\n"
         "- Describing a screen, a control or a message by what it shows is as good as its name: "
         "never mark a card down for a name the conversation did not give.\n"
+        + ("" if names_a_check else
+           "- `names_its_check`: this card was drafted from a conversation and has no field to "
+           "name a check. Score it 5 when each statement is something a check could execute, "
+           "whether or not the card says which.\n")
+        +
         "- `proposed`: ONLY with an `ask`, when the card decides something the requirement leaves "
         "open — the answer you would propose to that question, in the person's language, one "
         "line. Otherwise \"\".\n"
@@ -1069,7 +1096,7 @@ def compose(*, draft: Callable[[str], dict | None], judge: Judge | None, rubric:
         said = ruling(judge(judge_prompt(
             rubric, conversation=conversation, request=request, card=f"# {card.title}\n\n{body}",
             reply=reply, answer=answered.answer if answered is not None else "",
-            language=language)), rubric)
+            language=language, names_a_check=False)), rubric)
         if said is None:
             log.warning("BEEVERFORGE_CARD_JUDGE_UNREADABLE project=%s attempt=%s — the card is "
                         "shown unjudged", project_name, attempt)
@@ -1133,7 +1160,9 @@ def _pick(catalogue: dict[str, str], language: str | None) -> str:
 
 def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubric: Rubric,
               judge: Judge | None, redraft: Callable[[str], dict | None] | None,
-              project_name: str = "", language: str | None = None) -> tuple[dict | None, str]:
+              project_name: str = "", language: str | None = None,
+              gates: list[str] | None = None,
+              board: dict | None = None) -> tuple[dict | None, str]:
     """One card of a requirement's breakdown, checked by the floor and the judge before it is
     filed — `(fields, "")` to file (possibly redrafted once), `(None, why)` to refuse (#392).
 
@@ -1152,7 +1181,8 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
                          done_when=[str(c) for c in fields.get("acceptance_criteria") or []],
                          out_of_scope=[str(c) for c in fields.get("out_of_scope") or []])
         body = body_of(fields)
-        problems = floor(card, body, request=ask, conversation=source, described=False)
+        problems = floor(card, body, request=ask, conversation=source, described=False,
+                         ready=True, gates=gates, board=board)
         said = None
         if problems:
             log_verdict(project_name, attempt, rubric, floor=problems)
@@ -1188,12 +1218,14 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
             + f"\n\n## The card as drafted\n\n{json.dumps(fields, ensure_ascii=False)}"
             f"\n\n## The requirement\n\n{source.strip()}\n\n## Answer\n\nAnswer at once with "
             "ONLY a JSON object (no prose, no code fences): {\"title\": str, \"objective\": str, "
-            "\"acceptance_criteria\": [str], \"out_of_scope\": [str]}")
+            "\"acceptance_criteria\": [str], \"out_of_scope\": [str], \"proves_with\": [str], "
+            "\"depends_on\": [str]}")
         if not isinstance(again, dict):
             # the same input would reach the same verdict: a judge call spent for nothing
             break
         fields = {**fields, **{k: again[k] for k in
-                               ("title", "objective", "acceptance_criteria", "out_of_scope")
+                               ("title", "objective", "acceptance_criteria", "out_of_scope",
+                                "proves_with", "depends_on")
                                if k in again}}
     return None, _refused_why(feedback, said, language)
 

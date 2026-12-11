@@ -946,7 +946,9 @@ def requirement_file(requirement, *, requirements_dir: str = "") -> str:
 
 
 def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
-                            depends_on: tuple[str, ...] | list[str] = ()) -> list[str]:
+                            depends_on: tuple[str, ...] | list[str] = (), *,
+                            deliverable: str = "", manual_verify: bool = False,
+                            proves_with: tuple[str, ...] = ()) -> list[str]:
     """`requester:` (and `requester_forge:`) as YAML front matter — the machine-readable half of
     `Pedido por`.
 
@@ -960,17 +962,28 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
     `belongs_to` is the repository a card filed outside it belongs to (#665), read back by the
     queue, the pickup and the pre-flight so that it is never run in another one.
     `depends_on` is the cards this one waits for, written once they are filed (lot 3 S2): the
-    pickup reads it (`scan_todo`), where the prose `## Waiting on` is read by nobody."""
+    pickup reads it (`scan_todo`), where the prose `## Waiting on` is read by nobody.
+
+    THE READINESS KEYS (S1): `deliverable:` when the card delivers something other than code,
+    `manual_verify: true` when a criterion is verified by a person, and `proves_with:` (one entry
+    per criterion, in order) when any criterion names its check. Written only when set, so a card
+    that says none of them is the body it always was."""
     who = (who or "").strip()
     forge = (forge or "").strip()
     belongs_to = (belongs_to or "").strip()
     waits = list(dict.fromkeys(str(d).strip() for d in depends_on or () if str(d).strip()))
-    if not who and not forge and not belongs_to and not waits:
-        return []
     keys = ([f"requester: {json.dumps(who, ensure_ascii=False)}"] if who else []) + (
         [f"requester_forge: {json.dumps(forge, ensure_ascii=False)}"] if forge else []) + (
         [f"belongs_to: {json.dumps(belongs_to, ensure_ascii=False)}"] if belongs_to else []) + (
         [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits else [])
+    if deliverable and deliverable != "code":
+        keys.append(f"deliverable: {json.dumps(deliverable)}")
+    if manual_verify:
+        keys.append("manual_verify: true")
+    if any(proves_with):
+        keys.append(f"proves_with: {json.dumps(list(proves_with), ensure_ascii=False)}")
+    if not keys:
+        return []
     return ["---\n" + "\n".join(keys) + "\n---"]
 
 
@@ -1431,7 +1444,13 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
     one thing that makes an authored issue auditable, so a wrong link there is strictly worse than
     none — and only the caller, which can reach the project's forge, knows the right one
     (`ProductModule._docs_url`)."""
-    parts = [*_requester_front_matter(requester, requester_forge, belongs_to, depends_on),
+    checks = tuple((draft.proves_with + [""] * len(draft.acceptance_criteria))
+                   [:len(draft.acceptance_criteria)])
+    parts = [*_requester_front_matter(
+                 requester, requester_forge, belongs_to,
+                 tuple(dict.fromkeys([*(depends_on or ()), *draft.depends_on])),
+                 deliverable=draft.deliverable,
+                 manual_verify=any("manual" in c.lower() for c in checks), proves_with=checks),
              f"## Objective\n\n{draft.objective.strip()}", ""]
     if draft.acceptance_criteria:
         parts += ["## Acceptance criteria", ""]
