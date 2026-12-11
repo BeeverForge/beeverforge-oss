@@ -7,6 +7,51 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.9 (2026-12-11)
+
+### New behaviour
+
+- **A requirement is recorded as the conversation goes.** The product owner role proposes as soon as the need is clear, a plain yes in the conversation records it, a person who cannot accept still records their own request as proposed, and a proposal that lapsed is offered again without taking over the next message (#1012).
+  - "Record it" brings a set-aside draft back even while the proposal that displaced it is waiting, and the line about a lapsed draft is counted as said only when a reply shows it.
+  - When "record it" brings a lapsed draft back over a newer draft the person had just read, the newer one is set aside and the reply says so; "record it" brings it back in its turn.
+- **A private conversation can be shared with the project.** The conversation says who shared it and when, and every conversation says who can read it (#1023).
+- **A project can have several shared conversations, and every conversation can be renamed and deleted.** Deleting says what is erased and what stays (#1029).
+  - The subscription frame keeps its `subscribed` kind: who reads the conversation is now nested under `audience`.
+
+### Fixes
+
+- **A breakdown no longer loses a card because its title is long, and its summary says what is on the board.** The product role is told that a requirement's `REQ-NNNN: ` prefix counts against the 80-character bound, and a title still over it is sent back to be rewritten up to three times, never cut and never handed to the person; the summary counts the requirement's cards on the board, the ones just opened and the ones already there, instead of "0 of 10 filed" for a requirement whose cards were all there but one (#993).
+- **A card realigned to another requirement takes that requirement's number in its title.** An open card titled `REQ-0004: …` that now carries out requirement 9 is renamed `REQ-0009: …` and the realignment's note says so once; a closed card, and a title without that prefix, keep their title (#996).
+  - The note no longer asks whether the title should change when the platform has just changed it.
+  - Only a question about the title is left out, and the log names it; a question that cites the old number about what the card must do still reaches the card.
+- **A realignment no longer posts the open questions already asked on the card.** A question already asked in an earlier comment is not posted again; the note lists only the new questions and says how many earlier ones are still open; the questions of the card's Open questions section, which a realignment replaces, are carried into its note (#997).
+- **The requirements row says what replaced a requirement and why one was dropped** (`superseded_by`, `dropped_reason`), so a page can keep them in a read-only history (#1018).
+  - A requirement that is no longer dropped shows no drop reason, and a long `Dropped by:` line is read in linear time.
+
+### Upgrade notes
+
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.8
+
+- #993 A breakdown loses a card whose title is over 80 characters, and its summary says 0 of 10 filed when 9 were already on the board (pull request #1042)
+- #1077 A requirement is recorded as the conversation goes, and a lapsed proposal never takes over the next message (pull request #1043)
+- #1078 A project has several shared conversations, and every conversation can be renamed, deleted and say who reads it (pull request #1044)
+- #1079 The requirements list says what replaced a requirement and why it was dropped (pull request #1045)
+
+### Merged since v0.3.8
+
+- #1042 A card is no longer lost to a long title, and a realignment says only what is new, issue #993
+- #1043 A requirement is recorded as the conversation goes, and a lapsed proposal never takes over the next message, issue #1077
+- #1044 A project has several shared conversations, and every conversation can be renamed, deleted and say who reads it, issue #1078
+- #1045 The requirements row says what replaced a requirement and why it was dropped, issue #1079
+
 ## 0.3.8 (2026-12-10)
 
 ### New behaviour
