@@ -439,8 +439,16 @@ async def test_the_panels_scan_is_seen_by_the_next_list(monkeypatch):
 
     project = Project(name=PROJECT, repo_path="/tmp/books",
                       tracker=ProviderRef(kind="github", repo="o/books",
-                                          options={"board_owner": "o", "board_number": "1"}))
+                                          options={"board_owner": "o", "board_number": "1"}),
+                      # THE LANE IS WIDE, like the floor below: the engine lists eight running jobs
+                      # of this project to be shared, and the lane (default one) would hold the Scan
+                      lane=100)
     monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: project)
+    monkeypatch.setattr(ProjectRegistry, "list", lambda self: [project])
+    # THE SCAN READS EACH CARD for what it waits on, as the poller does: no tracker to ask here
+    from tests.test_the_action_layer import _CardsThatWaitOn
+    monkeypatch.setattr("beeverforge.runtime.temporal.activities._tracker_for",
+                        lambda p: _CardsThatWaitOn())
     monkeypatch.setattr("beeverforge.credentials.tracker_token", lambda: "tok")
     monkeypatch.setattr("beeverforge.factory.resolve_box_image", lambda *_a, **_kw: "an-image")
     monkeypatch.setattr("beeverforge.adapters.board.build_board", lambda *_a, **_kw: _Board())
@@ -473,8 +481,16 @@ async def test_a_scan_whose_second_start_raised_still_drops_the_list(monkeypatch
 
     project = Project(name=PROJECT, repo_path="/tmp/books",
                       tracker=ProviderRef(kind="github", repo="o/books",
-                                          options={"board_owner": "o", "board_number": "1"}))
+                                          options={"board_owner": "o", "board_number": "1"}),
+                      # THE LANE IS WIDE, like the floor below: the engine lists eight running jobs
+                      # of this project to be shared, and the lane (default one) would hold the Scan
+                      lane=100)
     monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: project)
+    monkeypatch.setattr(ProjectRegistry, "list", lambda self: [project])
+    # THE SCAN READS EACH CARD for what it waits on, as the poller does: no tracker to ask here
+    from tests.test_the_action_layer import _CardsThatWaitOn
+    monkeypatch.setattr("beeverforge.runtime.temporal.activities._tracker_for",
+                        lambda p: _CardsThatWaitOn())
     monkeypatch.setattr("beeverforge.credentials.tracker_token", lambda: "tok")
     monkeypatch.setattr("beeverforge.factory.resolve_box_image", lambda *_a, **_kw: "an-image")
     monkeypatch.setattr("beeverforge.adapters.board.build_board", lambda *_a, **_kw: _TwoCards())

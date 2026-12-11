@@ -497,6 +497,36 @@ policy SKIP + a 2-min per-poll timeout, so a stuck poll never blocks the next. P
 the Temporal Cloud UI (Schedules → `beeverforge-poller`) to halt pickup without stopping in-flight
 jobs.
 
+### How many cards of a project run at once: `lane`
+
+A project runs ONE card at a time unless its registry entry says otherwise. The lane is the
+project's own, in the registry and never the manifest (the agent edits the manifest):
+
+```yaml
+- name: tar
+  lane: 2        # two cards of this project at once; omitted means the deployment's, else 1
+```
+
+- **Which value:** the project's `lane`, else `BEEVERFORGE_JOBS_PER_PROJECT`
+  ([reference](reference/configuration.md#the-floor-the-limits-and-the-state-directory)), else
+  **1**. The default used to be no lane at all, the floor alone; it is one card now, on purpose:
+  cards of one project build on each other, and a second one started beside the first starts from a
+  base the first has not reached.
+- **`0` and below are refused** when the project loads, with the reason; they are never read as
+  "unlimited". For many at once, write a large number: the floor
+  (`BEEVERFORGE_MAX_CONCURRENT_JOBS`) bounds it.
+- **Nothing starts a card beyond it.** The poller, the **Scan TO-DO now** button and `start` by
+  name all keep to the lane. A start by name past it is refused with "acme runs one card at a time;
+  #58 is waiting behind #56." and the card starts from TO-DO when the lane frees. A product admin
+  may start it now with `force=yes`: the answer says it was forced and the log carries
+  `BEEVERFORGE_LANE_FORCED`. The floor is not lifted by it.
+- **A parked job holds its place** in the lane until somebody answers it (ADR-0010).
+- **With a lane above 1, cards that depend on each other do not run together.** A card whose
+  `depends_on` card is open (waiting in the column, running or parked) is not started beside it.
+- **Where it is said:** the floor read (`/api/floor`, `per_project.<project>.lane`) carries the
+  lane, how many run, the card each waiting card waits behind and the parked cards that hold the
+  lane.
+
 ### Which card goes first: `pickup_priority`
 
 By default a project takes its TO-DO cards in **board order**. To have urgent work go first
@@ -538,8 +568,7 @@ How the column is ordered:
   `depends_on` names a card that is still open (waiting in the column, running or parked) is not
   started, whatever the number of slots; see `depends_on` in the operations guide. What this
   setting adds is the order among the cards that can start. A project's lane
-  (`BEEVERFORGE_JOBS_PER_PROJECT=1`,
-  [reference](reference/configuration.md#the-floor-the-limits-and-the-state-directory)) still
+  (`lane: 1`, the default; [above](#how-many-cards-of-a-project-run-at-once-lane)) still
   picks up a project's next card only when its running job has ended, and keeps the card this
   order puts first.
 - **Empty is board order**, exactly as before the setting existed: the poller reads the column the

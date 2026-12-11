@@ -36,13 +36,13 @@ MUTATIONS = [
 
     ("an engine error is swallowed again: the scan fails open",
      ACTS,
-     "        async for wf in engine_client().list_workflows(\n"
+     "        async for wf in (engine or engine_client()).list_workflows(\n"
      "                'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'):\n"
      "            name, ref = parse_job_id(wf.id, known_projects=names)\n"
      "            if name == project_name and ref:\n"
      "                running.add(key(ref))\n",
      "        try:\n"
-     "            async for wf in engine_client().list_workflows(\n"
+     "            async for wf in (engine or engine_client()).list_workflows(\n"
      "                    'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'):\n"
      "                name, ref = parse_job_id(wf.id, known_projects=names)\n"
      "                if name == project_name and ref:\n"

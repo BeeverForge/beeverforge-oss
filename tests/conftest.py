@@ -265,6 +265,31 @@ def _a_board_publication_scheduled_by_a_test_ends_with_it():
     board_publication.drain()
 
 
+@pytest.fixture
+def an_idle_engine_for_pickup(monkeypatch, request, tmp_path_factory):
+    """FOR THE TESTS THAT RUN THE PICKUP PATH AND DO NOT CARE ABOUT THE ENGINE: ask for it with
+    `pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")`.
+
+    Every pickup reads the project's lane, which counts the jobs the engine lists, and leaves what
+    waits for the board under the state directory. This gives such a test an engine that runs
+    nothing and a state directory of its own. NOT AUTOUSE, on purpose: a test that expects
+    `NoEngineClientHere`, or counts real workflows, must meet the real client. A test that says what
+    runs patches `engine_client` itself afterwards and wins."""
+    import hashlib
+
+    from beeverforge.runtime.temporal import activities
+
+    own = hashlib.sha1(request.node.nodeid.encode()).hexdigest()[:12]
+    monkeypatch.setenv("BEEVERFORGE_STATE_DIR", str(tmp_path_factory.getbasetemp() / "state" / own))
+
+    class _Idle:
+        async def list_workflows(self, query: str):
+            return
+            yield  # an async generator that lists nothing
+
+    monkeypatch.setattr(activities, "engine_client", lambda: _Idle())
+
+
 @pytest.fixture(autouse=True)
 def _the_boards_process_state_starts_empty() -> None:
     """The board metadata cache and the GraphQL hold live for the process (#728): a test that

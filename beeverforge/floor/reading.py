@@ -541,6 +541,7 @@ def _projects() -> list[dict] | None:
     """
     from beeverforge.box_prove import health
     from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime import lanes
 
     try:
         found = ProjectRegistry().list()
@@ -553,7 +554,12 @@ def _projects() -> list[dict] | None:
         rows.append({"name": p.name,
                      "enabled": bool(p.enabled) if getattr(p, "enabled", None) is not None
                                 else None,
-                     "box": health(p)})
+                     "box": health(p),
+                     # THE LANE (ADR-0007, amended): how many of its cards run at once, and what
+                     # the poller last left waiting behind what. The ladder joins the running
+                     # count from the job list it reads.
+                     "lane": lanes.lane_of(p), "lane_waits": lanes.recorded(p.name),
+                     "language": str(getattr(p, "language", "") or "")})
     return rows
 
 

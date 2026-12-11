@@ -4720,7 +4720,7 @@ async def _not_claimed_elsewhere(project, admitted: list[str]) -> list[str]:
 async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[str],
                                             admitted: list[str],
                                             read: dict[str, object], *,
-                                            tracker=None) -> list[str]:
+                                            tracker=None, engine=None) -> list[str]:
     """`admitted`, without the cards that wait (`depends_on`, or the cards their criteria name when
     they declare none) on a card still open (#874, lot 3 S2).
 
@@ -4738,7 +4738,11 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
     only when an admitted card waits on a card that is not in the column. The one read made is of
     a card that is neither in the column nor running, to tell a delivered card from a dead wait.
     A card in a cycle of waits is not held by its own cycle, so the cycle cannot hold its cards for
-    ever."""
+    ever.
+
+    `engine` is the client that lists the running jobs when the caller is not an activity (the
+    panel's "Scan TO-DO now" button, which holds its own); an activity leaves it out and the
+    worker's client is used."""
     from beeverforge.lifecycle.ports import withdrawn
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
     from beeverforge.runtime.waits import said_dead, said_waits
@@ -4772,7 +4776,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
         # FAILS CLOSED: when the running jobs cannot be listed, whatever error the engine raises
         # reaches the activity, which retries. Answering from the column alone would start a card
         # beside a prerequisite that is running (the project's lane reads the same list, unguarded)
-        async for wf in engine_client().list_workflows(
+        async for wf in (engine or engine_client()).list_workflows(
                 'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'):
             name, ref = parse_job_id(wf.id, known_projects=names)
             if name == project_name and ref:
@@ -4964,12 +4968,21 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> l
     skipped it as already started, and a lane of two ran as a lane of one for as long as the card
     stayed (review of #479, measured on this function: `web-1` running, `["1", "2"]` waiting, a
     lane of two, answer `["1"]`)."""
-    from beeverforge.runtime.temporal import jobs_per_project
+    from beeverforge.runtime import lanes
     from beeverforge.runtime.temporal.view import parse_job_id
 
-    lane = jobs_per_project()
-    if lane <= 0 or not admitted:
+    if not admitted:
+        lanes.record(project_name, {})  # nothing waits: the board must not keep saying it does
         return admitted
+    try:
+        lane = lanes.lane_of(ProjectRegistry().get(project_name))
+    except KeyError:
+        # a project dropped from the registry between the scan and this cut: the activity keeps to
+        # the default lane instead of failing and being retried for ever
+        activity.logger.warning("BEEVERFORGE_LANE_PROJECT_UNKNOWN %s is not in the registry; "
+                                "keeping to the default lane of %d", project_name,
+                                lanes.DEFAULT_LANE)
+        lane = lanes.DEFAULT_LANE
     names = [p.name for p in ProjectRegistry().list()]
     running: list[str | None] = []  # the refs of this project's running jobs
     async for wf in engine_client().list_workflows(
@@ -4977,13 +4990,14 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> l
         name, ref = parse_job_id(wf.id, known_projects=names)
         if name == project_name:
             running.append(ref)
-    waiting = [ref for ref in admitted if ref not in running]
-    room = max(0, lane - len(running))
-    if room < len(waiting):
+    kept, waits = lanes.cut(lane, running, admitted)
+    # WHAT WAITS BEHIND WHAT, left for the board (it reads it in the panel's process).
+    lanes.record(project_name, waits)
+    if waits:
         activity.logger.info("BEEVERFORGE_PROJECT_LANE %s: %d of %d running; %d of %d TO-DO "
                              "card(s) wait their turn", project_name, len(running), lane,
-                             len(waiting) - room, len(waiting))
-    return waiting[:room]
+                             len(waits), len(waits) + len(kept))
+    return kept
 
 
 async def _prove_an_expired_box(project: str, repo: str, key: str, held: str) -> None:

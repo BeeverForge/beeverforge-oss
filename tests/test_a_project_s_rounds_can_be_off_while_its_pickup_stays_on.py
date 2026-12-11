@@ -321,3 +321,7 @@ def test_the_rest_route_reports_the_value_that_was_stored_not_the_spelling_sent(
     assert reply.status_code == 200, reply.text
     assert reply.json()["rounds"] == "off"
     assert ProjectRegistry().get(PROJECT).rounds == "off"
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")

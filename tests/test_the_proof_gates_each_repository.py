@@ -269,3 +269,7 @@ def test_a_foreign_repo_hold_reaches_the_channel_through_the_PROJECT(proofs, mon
     assert looked_up == ["dsk"], f"the notifier was looked up by the wrong name: {looked_up}"
     assert spoken and "dsk--acme--web" in spoken[0], (
         "the channel was not told which repo is held")
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")

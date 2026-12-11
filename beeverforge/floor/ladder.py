@@ -789,6 +789,16 @@ def _walk(inputs: FloorInputs) -> tuple[dict, dict]:
         one = state(inputs, name)
         per[name] = {"word": one.word, "short": one.short, "level": one.level,
                      "cause": one.cause, "clause": one.clause, "cmd": one.cmd}
+        # THE LANE, beside the verdict: how many of this project's cards run at once, how many
+        # do, which wait behind which, and which parked card holds it. Left out when the project
+        # list carried no lane (an older caller) and when the jobs were not read: a running count
+        # of a list nobody could read would be a claim.
+        if p.get("lane") is not None and inputs.jobs is not None:
+            from beeverforge.runtime import lanes
+
+            per[name]["lane"] = lanes.reading(name, int(p["lane"]), inputs.jobs,
+                                              p.get("lane_waits") or {},
+                                              language=p.get("language"))
         bucket = {"ok": "armed" if one.cause == "armed" else "working", "clock": "clock",
                   "warn": "needs", "err": "stopped", "unknown": "unknown"}[one.level]
         census[bucket] += 1
