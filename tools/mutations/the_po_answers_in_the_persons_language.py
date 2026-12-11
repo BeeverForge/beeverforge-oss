@@ -21,6 +21,7 @@ PT_TEST = "tests/test_a_pt_pt_reader_gets_pt_pt_platform_sentences.py"
 PROJECT = "beeverforge/contracts/project.py"
 VARIANT_TEST = "tests/test_a_plain_portuguese_takes_the_installations_variant.py"
 GERUND_TEST = "tests/test_the_pt_pt_gerund_rewrite_touches_only_gerunds.py"
+TECHLEAD_VOICE = "beeverforge/techlead/voice.py"
 SHARED_TEST = "tests/test_a_sentence_is_read_in_the_language_it_is_written_in.py"
 
 MUTATIONS = [
@@ -181,4 +182,11 @@ MUTATIONS = [
     ("the firm reading asks for no more evidence than the plain one", SPOKEN,
      "    if top < 2 and (firm or len(words) > 6):\n", "    if top < 2 and (len(words) > 6):\n",
      SHARED_TEST),
+
+    # the Tech Lead's sentences read in Portugal (a needs-action conversation on our factory)
+    ("the Tech Lead's catalogue serves the Brazilian entry to Portugal as it is", TECHLEAD_VOICE,
+     "    if found and _for_portugal(language, key):", "    if False:", PT_TEST),
+
+    ("the requirement's sentences lose their Portugal entry (\"aceito\" again)", TECHLEAD_VOICE,
+     "Continua aceite.\"},", "Continua aceito.\"},", PT_TEST),
 ]

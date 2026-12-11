@@ -178,3 +178,43 @@ def test_the_gate_of_a_requirement_speaks_portugal_s_portuguese():
     assert "aceite" in settled and "aceito" not in settled
     assert forced["many"].startswith("Aceite") and "aceite" in closing
     assert "*Needs action*" in open_["many"] and "Precisa de ação" not in open_["many"]
+
+
+# ── the Tech Lead's sentences too: a needs-action conversation read in Portugal ─────────────────
+
+@pytest.mark.parametrize("key", [
+    "action.ack.requirement", "action.ack.requirement-accepted", "action.blocks.requirement",
+])
+def test_the_tech_leads_requirement_sentences_say_aceite_in_portugal(key):
+    from beeverforge.techlead import voice as techlead
+
+    said = techlead.say(techlead.NARRATION, key, "pt-PT", card="REQ-0001")
+    assert "aceite" in said and "aceito" not in said, said
+    assert "REQ-0001" in said
+    brazil = techlead.say(techlead.NARRATION, key, "pt-BR", card="REQ-0001")
+    assert "aceito" in brazil and "aceite" not in brazil, brazil
+
+
+def test_a_tech_lead_sentence_with_no_portugal_entry_is_rendered_for_portugal():
+    from beeverforge.techlead import voice as techlead
+
+    said = techlead.say(techlead.NARRATION, "action.ack.conversation", "pt-PT", card="#27")
+    assert "Registrei" not in said and "registro" not in said, said
+    assert "#27" in said
+    assert techlead.say(techlead.NARRATION, "action.ack.conversation", "pt-BR", card="#27") != said
+
+
+def test_every_verb_the_hold_comment_opens_with_is_one_the_platform_recognises_in_portugal_too():
+    """`hold_verbs()` collects the catalogue's own entries; what a pt-PT reader's comment opens with
+    is the entry rendered for Portugal (`pick`). A row whose rendering differs from its Brazilian
+    entry (a gerund after `estar`, `registr...`) would leave a comment the platform wrote
+    unrecognised as its own."""
+    from beeverforge.techlead import voice as techlead
+
+    verbs = techlead.hold_verbs()
+    rows = {key: by_lang for key, by_lang in techlead.NARRATION.items()
+            if key.startswith("job.verb.")}
+    assert rows, "the hold verbs are catalogue rows"
+    for key, by_lang in rows.items():
+        for language in ("en", "pt-BR", "pt-PT"):
+            assert techlead.pick(by_lang, language) in verbs, (key, language)

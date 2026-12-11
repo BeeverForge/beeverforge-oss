@@ -141,8 +141,8 @@ MUTATIONS = [
      DIRECTIVE),
 
     ("the tech lead's `pick` matches the language key exactly", TECHLEAD,
-     "    found = catalogue.get(variant.serving(catalogue, language or DEFAULT_LANGUAGE))\n",
-     "    found = catalogue.get((language or DEFAULT_LANGUAGE).strip())\n",
+     "    key = variant.serving(catalogue, language or DEFAULT_LANGUAGE)\n    found = catalogue.get(key)\n",
+     "    key = (language or DEFAULT_LANGUAGE).strip()\n    found = catalogue.get(key)\n",
      TECH),
 
     ("an impediment's title looks the language up by its exact key", IMPEDIMENT,
