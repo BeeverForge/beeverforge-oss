@@ -657,7 +657,7 @@ def _stages(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     # is the only route from a conversation to something written down, and without it the whole
     # write path is unreachable from the conversation: every message would get a polite answer and
     # nothing would ever be recorded. A GESTURE the role read comes first, in its own order.
-    offered = gestures(ex, answer) or staging(ex, answer)
+    offered = _offer_the_answer(ex, answer) or gestures(ex, answer) or staging(ex, answer)
     if offered:
         # returned WHOLE and untouched, so the confirmation it carries survives: interpolating a
         # proposal into a sentence here is exactly what once posted it twice
@@ -1687,6 +1687,44 @@ def gestures(ex: Exchange, answer) -> Reply | str | None:
             # and the proposal went out twice.
             return proposed
     return None
+
+
+def _offer_the_answer(ex: Exchange, answer) -> Reply | str | None:
+    """The person's answer in a needs-action conversation, staged as ONE confirmation, "your answer
+    for the Tech Lead" (#1033) — or None when this message is no such answer.
+
+    A NEEDS-ACTION CONVERSATION IS AN ORDINARY ONE: the person's messages are ordinary turns of the
+    role, with the question for context, and a question put to the role is a conversation and not
+    an answer. The role's reply stays in front; what is staged is the person's own words (and the
+    files they attached), which they confirm before the Tech Lead is given anything."""
+    from beeverforge.product import action_sessions, shared
+    from beeverforge.product.voice import tl_answer_confirmation
+
+    if not str(ex.thread or "").startswith(shared.PREFIX):
+        return None
+    session = action_sessions.session_of(ex.project, ex.thread)
+    if session is None or session.about.get("settled_at"):
+        return None
+    if not action_sessions.is_the_person_asked(ex.project, session, ex.user):
+        # ONLY THE PERSON ASKED GIVES THE TECH LEAD THE ANSWER (#1094): an admin reads the
+        # conversation and talks in it, and what they say is a turn — never staged as the answer
+        return None
+    text = " ".join(str(ex.text or "").split())
+    files = [{"id": str(f.get("id") or ""), "name": str(f.get("name") or "")}
+             for f in (ex.message.attachments or ()) if isinstance(f, dict)]
+    if not text and not files:
+        return None
+    if text.endswith("?") and not files:
+        return None
+    card = str(session.about.get("card") or "")
+    replaced = remember(ex.key, {"kind": "tl_answer", "thread": ex.thread, "card": card,
+                                 "text": text, "attachments": files, "seq": ex.seen,
+                                 "source": ex.source or "", "channel": ex.channel},
+                        lang=ex.lang, project=ex.project, person=ex.user)
+    ask = tl_answer_confirmation(ref=card, text=text, files=[f["name"] for f in files],
+                                 language=ex.lang)
+    preamble = (answer.text + "\n\n") if getattr(answer, "text", "") else ""
+    return offer(ex.project, ex.key, replaced + preamble + ask)
 
 
 def _offer_adjust(ex: Exchange, answer) -> Reply | str | None:

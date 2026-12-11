@@ -16,7 +16,9 @@ refresh rebuilds it from the stores; it forgets what the stores forget (the oper
 A PRIVATE CONVERSATION STAYS PRIVATE. #46 made the per-person key the one control over who reads
 a conversation; a project-wide read that surfaced Ana's private turns to Bruno's question would
 undo it from the other side. A hit from a private conversation (`product/conversation.is_private`)
-is returned only to that conversation's own person; the room and the channel are everybody's.
+is returned only to that conversation's own person; the room and the channel are everybody's. A
+needs-action conversation (`product/shared.is_action_key`) is read by the person asked and the
+product's admins alone, and its lines are recalled into no other conversation.
 
 WHAT A GROUP SAID TO SOMEBODY ELSE IS SEARCHABLE AND NEVER PROMPTED (#266 slice 6, ADR-0051 D14,
 decision 3). A line not addressed to the role is indexed like every other — the explicit recall
@@ -398,11 +400,16 @@ def recall(project: str, query: str, *, index_dir: Path, own: str = "",
     not addressed to the role never reaches a prompt (ADR-0051 D14)."""
     index = refresh(project, index_dir, transcript_rows=transcript_rows,
                     messages_scan=messages_scan, now=now, partition=partition)
+    from beeverforge.product.shared import is_action_key
+
     hits = index.search(query, limit=limit * 4)
     kept = [h for h in hits
             if h.said.where != exclude_where
             and (overheard or h.said.addressed)
             and (not is_private(h.said.where) or owner_of(h.said.where) == owner_of(own))]
+    # A NEEDS-ACTION CONVERSATION IS READ BY THE PERSON ASKED AND THE ADMINS ALONE (#1094): its
+    # lines are never recalled into another conversation, the room's least of all
+    kept = [h for h in kept if not is_action_key(h.said.where) or h.said.where == own]
     return kept[:limit]
 
 

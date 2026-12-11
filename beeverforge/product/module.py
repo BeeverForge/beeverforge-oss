@@ -4396,6 +4396,19 @@ class ProductModule:
         return from_chat.file_cited(self, self.project, text, conversation=conversation,
                                     by=brought_by)
 
+    def answer_the_tech_lead(self, entry: dict, *, by: str):
+        """The person's confirmed answer to the Tech Lead's question, given from the needs-action
+        conversation it was asked in (#1033): exactly what the sweep does for
+        an answer on the card (`asks.apply_answer`), then the Tech Lead's acknowledgement in the
+        conversation and the session settled (`action_sessions.give_answer`).
+
+        WHOSE YES IS A CONFIRMATION'S: the person who gave the answer (`confirm._their_own_answer`)
+        or a product admin. A write that did not land is `ok=False` and leaves the question
+        open."""
+        from beeverforge.product import action_sessions
+
+        return action_sessions.give_answer(self.project, self, entry, by=by)
+
     def accept_manual_verify(self, ref: str, *, by: str) -> WriteResult:
         """A person accepted that a card's criteria are verified by hand: written into the card's
         front matter by the tracker's own edit (`readiness.accept_manual_verify`), ONCE PER CARD —

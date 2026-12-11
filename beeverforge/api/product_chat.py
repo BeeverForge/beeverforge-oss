@@ -485,7 +485,22 @@ def conversation_for(actor, project, asked: dict) -> tuple[str, str]:
             return "", "the shared conversations could not be read just now — try again."
         if known is None:
             return "", "there is no such conversation in this project."
+        if known.kind == shared.KIND_ACTION and not _reads_the_action(project, actor, known):
+            return "", "there is no such conversation in this project."
     return key or room, ""
+
+
+def _reads_the_action(project, actor, item) -> bool:
+    """Whether `actor` reads the needs-action conversation `item`: the person asked, and the
+    product's admins (`shared.may_read`) — for anybody else it does not exist."""
+    from beeverforge.actions.catalog import _tracker_identity
+    from beeverforge.product import shared
+    from beeverforge.product.module import may_act
+
+    person = str(getattr(actor, "id", "") or "")
+    return shared.may_read(item, person,
+                           admin=may_act(project, person, via=getattr(actor, "via", "") or "api"),
+                           identity=_tracker_identity(project, actor))
 
 
 def _echo_key(role: str, ident, text) -> tuple[str, str]:

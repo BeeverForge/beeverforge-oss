@@ -144,6 +144,12 @@ def audience(loop: Loop, *, room: str) -> Audience:
             # SEALED BY ITS OWNER (#335): what is owed in any of a person's sessions is on that
             # person's agenda, the way it was when they had one conversation
             return Audience(room=False, conversation=_sealed(owner_of(where)), person=requester)
+        from beeverforge.product.shared import is_action_key
+
+        if is_action_key(where):
+            # A NEEDS-ACTION CONVERSATION'S OWN (#1094): read by the person asked and the admins,
+            # never on the room's agenda
+            return Audience(room=False, conversation=_sealed(where), person=requester)
         return Audience(room=True, person=requester)
     asked_in = str(ctx.get("asked_in") or "")
     if asked_in:
