@@ -181,7 +181,7 @@ def test_a_request_becomes_a_draft_and_the_CONFLICT_comes_first(nina, project):
                       user=CLIENT, thread="t1", module=mod)
 
     assert "requisito 7" in reply
-    assert reply.index("requisito 7") < reply.index("Entendi certo")
+    assert reply.index("requisito 7") < reply.index("Responda *sim*")
     assert "mudança de ideia" in reply
     assert jargon_in(reply) == []
     assert pc.pending_for(_CLIENTS, project=project) is not None
@@ -390,7 +390,7 @@ def test_scenario_asking_for_something_that_ALREADY_EXISTS(nina, project):
     _, reply = _ask(nina, project, "quero que conciliado não possa ser editado",
                     answer=f"Isso já está garantido.\n{REQUEST_MARKER}", draft=draft)
     assert "requisito 7" in reply
-    assert reply.index("requisito 7") < reply.index("Entendi certo")
+    assert reply.index("requisito 7") < reply.index("Responda *sim*")
     assert jargon_in(reply) == []
 
 

@@ -97,7 +97,8 @@ def test_the_engine_hands_the_drafters_kind_to_the_frame(kind):
     reply = engine.offer_draft(_project(), request="x", user="U1", thread="t1", module=mod).text
 
     expected = _frame([(kind, "requisito 1 — o requisito 1 não define o formato")], "pt-BR")
-    assert expected[expected.index("⚠️"):] in reply, reply
+    # the conflict is told in full, before the question, in the short proposal as in the whole one
+    assert expected[expected.index("⚠️"):expected.index("\n\nEntendi certo")] in reply, reply
     assert (CHANGE_OF_MIND["pt-BR"] in reply) == (kind == "contradicts"), reply
 
 

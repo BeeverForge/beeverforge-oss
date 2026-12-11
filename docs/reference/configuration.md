@@ -432,6 +432,18 @@ Brazilian" nor "write European". And a product's own card layout: its `cards/tem
 serves a `pt-PT` conversation only, and a Brazilian one keeps the product's `cards/template.md`
 or the Brazilian layout that ships. A model is told to write in `pt-BR` for a bare `pt`.
 
+**`portuguese`** (`pt-PT` or `pt-BR`, optional) says which Portuguese a person is answered in when
+their message is Portuguese and does not say which — "Olá, preciso de ajuda" has no word only one
+variant uses. A message whose words do say decides first. Otherwise: the variant the conversation
+last showed; then this key; then the environment's `BEEVERFORGE_PORTUGUESE`; then what it always
+was (the project's own `language` when it is `pt-PT`/`pt-BR`, else Brazilian). Any other value is
+refused when the registry is loaded. It only chooses between the two variants: it never turns an
+English message into Portuguese.
+
+```yaml
+portuguese: pt-PT   # an installation in Portugal: a plain Portuguese message gets European forms
+```
+
 **An unknown key here is IGNORED and reported by name**, not fatal — the opposite of the manifest,
 and for a concrete reason: this file is often gitignored and baked into a worker image, so nobody
 reviews it, and one stale line becoming an outage is a failure the operator could not have caught.
@@ -631,6 +643,7 @@ read or ignored, never their values; rename them to `BEEVERFORGE_*` before 1.1, 
 | `BEEVERFORGE_SOURCES_FRESH_SECONDS` | how long a source brought up for the product role is served again without asking its forge, so a conversation's back-and-forth costs one question per source per window instead of per message. Unset → `60`; `0` asks on every turn; a value that is not a number of seconds is 60, said once. A commit pushed inside the window reaches the role on the first turn after it. Never applied to the system layer's refresh, which publishes the map right after a merge |
 | `BEEVERFORGE_BOX_REPROVE` | whether the worker proves an *expired* box proof itself, once per hold reason and only when the floor has a free job slot ([prove the box](../ONBOARDING.md#5--prove-the-box--and-watch-it)). Unset → on; `off`, `0`, `false` or `no` turns it off, and a person runs `beeverforge box prove` by hand. A box never proven, or whose last proof failed, is never proven by the worker either way |
 | `BEEVERFORGE_EMBED` · `BEEVERFORGE_EMBED_MODEL` · `BEEVERFORGE_EMBED_MODEL_SHA256` | the product's search by meaning (#337). `local` (unset means this) reads a model from the folder `BEEVERFORGE_EMBED_MODEL` names — the worker image carries `minishlab/potion-multilingual-128M` at a pinned revision and names it — and loads only a model whose weights' SHA-256 the platform pins or `…_SHA256` declares. Nothing is downloaded and no text leaves the machine. `none` turns it off on purpose; the search then runs by exact words, metadata and time, and `beeverforge doctor` says so |
+| `BEEVERFORGE_PORTUGUESE` | which Portuguese a person is answered in when their words do not say: `pt-PT` or `pt-BR`. Below the conversation's last variant and the project's `portuguese`; unset → the project's own language when it is Portuguese, else Brazilian. A value that is neither is ignored and said once in the log |
 | `BEEVERFORGE_OCR_LANGS` · `BEEVERFORGE_EXTRACT_ROWS` | how the product's documents are read: the languages OCR reads a scanned PDF in (`por+eng` unset; only those installed are asked for), and which row reads each document type as `type=row` pairs — images are described by the product role's model unset (charged per image), `image=ocr` reads them by OCR |
 
 There are around seventy `BEEVERFORGE_*` variables in total; the rest are per-job values the runtime sets

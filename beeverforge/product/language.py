@@ -15,6 +15,7 @@ The few places that write a record read `recorded`, and nothing else changes.
 from __future__ import annotations
 
 import logging
+import os
 
 from beeverforge.language import spoken
 
@@ -30,17 +31,37 @@ def recorded(project) -> str:
     return (getattr(project, "recorded_language", "") or getattr(project, "language", "") or "")
 
 
+#: The environment's word for which Portuguese this installation speaks, below the project's own
+PORTUGUESE_ENV = "BEEVERFORGE_PORTUGUESE"
+
+
+def installation_portuguese(project) -> str:
+    """`pt-PT` or `pt-BR` when the project (`portuguese:`) or else the environment
+    (`BEEVERFORGE_PORTUGUESE`) says which Portuguese a plain one is, "" when neither does. A
+    value that names neither variant is said in the log and ignored: a typo must not decide."""
+    named = str(getattr(project, "portuguese", "") or "")
+    if named:
+        return named
+    raw = os.environ.get(PORTUGUESE_ENV, "").strip()
+    chosen = {"pt-pt": "pt-PT", "pt-br": "pt-BR"}.get(raw.replace("_", "-").casefold(), "")
+    if raw and not chosen:
+        log.warning("BEEVERFORGE_PORTUGUESE_IGNORED %s=%r — it is pt-PT or pt-BR; a plain "
+                    "Portuguese keeps the default", PORTUGUESE_ENV, raw[:40])
+    return chosen
+
+
 def of_the_turn(project, message) -> str:
     """The language a reply to `message` is in (`language.spoken.speaking`), the project's when
     nothing says; the conversation's earlier messages from the person are read only when this one
     does not say. Never raises."""
     declared = recorded(project)
     text = getattr(message, "text", "") or ""
+    plain = installation_portuguese(project)
     found = spoken.read(text)
     # A PORTUGUESE THAT NAMES NO VARIANT (`pt`) TAKES THE CONVERSATION'S, as `speaking` promises:
     # only a message that is clear alone skips the history
     if found is not None and found != "pt":
-        return spoken.speaking(text, project=declared)
+        return spoken.speaking(text, project=declared, portuguese=plain)
     earlier: list[str] = []
     try:
         from beeverforge.memory import transcript
@@ -51,7 +72,7 @@ def of_the_turn(project, message) -> str:
         log.warning("BEEVERFORGE_PRODUCT_LANGUAGE_UNREAD project=%s — could not read the "
                     "conversation to find its language (%s)", getattr(project, "name", "?"),
                     str(exc)[:160])
-    return spoken.speaking(text, before=earlier, project=declared)
+    return spoken.speaking(text, before=earlier, project=declared, portuguese=plain)
 
 
 def held_in(project, message, module=None):

@@ -27,6 +27,7 @@ projects:
     name: tidewater
     people: {}
     pickup_priority: []
+    portuguese: ''
     preview: null
     product:
       accept_on_behalf: false
