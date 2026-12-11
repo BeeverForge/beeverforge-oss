@@ -2074,7 +2074,7 @@ async def test_diagnose_produces_an_analysis_and_publishes_NOTHING(monkeypatch):
                                  "attention": True, "action": {"note": "gates failed"}}])
     seen = {}
 
-    def _diagnose(project, *, issue, state, note, tracker=None):
+    def _diagnose(project, *, issue, state, note, tracker=None, branch=""):
         seen.update(project=project.name, issue=issue, state=state, note=note)
         return _HandOff()
 

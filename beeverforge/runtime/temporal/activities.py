@@ -4892,6 +4892,20 @@ async def coordinator_advise(item: CoordinatorItem) -> dict:
                                   f"coordinate {item.project}#{item.issue}")  # type: ignore[return-value]
 
 
+def _the_failing_log(project, inp: HoldSyncInput) -> str:
+    """The failing CI log of the parked card's pull request, for the diagnosis (#1022); "" when
+    the park has no pull request or the forge cannot say. Said in the log when it cannot, because
+    a diagnosis without its log reads thinner than it is."""
+    if not inp.pr_url:
+        return ""
+    try:
+        return str(_forge_for(project).failed_ci_logs(pr=inp.pr_url) or "")
+    except Exception as exc:  # noqa: BLE001 — the diagnosis is best-effort; the note still stands
+        activity.logger.warning("diagnosing %s#%s without the failing log (%s)", inp.project,
+                                inp.issue, str(exc)[:160])
+        return ""
+
+
 def _do_diagnose(inp: HoldSyncInput) -> bool:
     """The tech lead on an IMPEDIMENT (ADR-0015): produce a HandOff and render it to BOTH surfaces
     — a rich ticket comment (durable) and the channel (the voice).
@@ -4922,7 +4936,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     ref = str(inp.issue).strip()
 
     ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state, note=inp.note,
-                            tracker=tracker)
+                            tracker=tracker, branch=inp.branch,
+                            ci_log=_the_failing_log(project, inp))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "
                                        f"{inp.project}#{inp.issue}", logging.WARNING)

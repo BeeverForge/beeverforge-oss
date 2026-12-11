@@ -725,7 +725,7 @@ def test_the_diagnosis_a_rate_limit_refuses_is_queued_for_after_the_reset(tmp_pa
     monkeypatch.setattr(factory, "notifier_for_project",
                         lambda p: SimpleNamespace(notify=lambda **k: None))
     activities._do_diagnose(SimpleNamespace(project="acme", issue="#1", state="on_hold",
-                                            note="it broke"))
+                                            note="it broke", pr_url="", branch=""))
     assert (tmp_path / "logs" / "acme" / "queued-tracker-effects.json").exists()
     forge.limited = False
     factory.drain_queued_effects(project, tracker_for=lambda view: forge, clock=lambda: RESET)
