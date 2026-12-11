@@ -44,8 +44,13 @@ def test_each_former_name_is_read_until_the_release_the_register_names(starts, k
 
 
 def test_the_guide_names_the_images_the_compose_file_runs():
+    """THE RENAMED ONES: the images 0.7 ran under another name, which are the ones the version row
+    pins. The panel's image (BeeverForge/beeverforge-panel#9) had no 0.7 name to move from; it is
+    named by digest, not by `BEEVERFORGE_VERSION`, and the guide would be wrong to list it."""
     compose = (ROOT / "docker-compose.yml").read_text(encoding="utf-8")
-    ours = set(re.findall(r"image: ghcr\.io/beeverforge/beeverforge-([a-z]+):", compose))
+    ours = set(re.findall(r"image: ghcr\.io/beeverforge/beeverforge-([a-z]+):\$\{BEEVERFORGE_VERSION",
+                          compose))
+    assert {"worker", "cli"} <= ours, f"the scan lost its subject: {sorted(ours)}"
     [named] = re.findall(r"`ghcr\.io/beeverforge/beeverforge-\{([a-z,]+)\}`",
                          GUIDE.read_text(encoding="utf-8"))
 

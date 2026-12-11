@@ -605,7 +605,57 @@ services:
     # sign-in tokens cross in clear text. A deployment that means to serve it to other machines
     # says so with PANEL_BIND (an address, e.g. 0.0.0.0) and puts TLS in front of it — a reverse
     # proxy or a VPN. PANEL_BIND and never PANEL_PORT: other rows build URLs out of the port.
-    ports: ["${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8787}:8787"]
+    #
+    # BEEVERFORGE_CORE_PORT IS PANEL_PORT UNTIL A DEPLOYMENT TURNS THE NEW PANEL ON (`front-end`
+    # below, ADR-0059 D7). A host port has one owner: with the new panel on, it takes PANEL_PORT and
+    # this service moves to the port this row names, on the same PANEL_BIND. Written nowhere, it is
+    # PANEL_PORT, so a file from before the new panel publishes exactly what it did.
+    ports: ["${PANEL_BIND:-127.0.0.1}:${BEEVERFORGE_CORE_PORT:-${PANEL_PORT:-8787}}:8787"]
+
+  # ── the new panel (BeeverForge/beeverforge-panel#9, ADR-0059) ───────────────────────────────
+  front-end:
+    # THE PANEL REBUILT IN REACT ON THE PUBLIC API ONLY, in a repository of its own: nginx serving
+    # its built files, and passing every other request (the API, the streams, the sockets, the
+    # sign-in, every host under the preview domain) to the core above, on the same origin, so the
+    # `__Host-` cookie and the sockets work as they do on the core's own page. No Node runs here.
+    #
+    # PINNED BY DIGEST, AND NOT BY BEEVERFORGE_VERSION (ADR-0059 D4, ADR-0043 §3's note). This
+    # repository's release does not publish it — BeeverForge/beeverforge-panel's does — so the
+    # version row cannot name it. `<tag>@sha256:<digest>`, where the digest is the multi-arch index
+    # (`linux/amd64` and `linux/arm64`), never one platform's: the release's SHA256SUMS then covers
+    # what runs, and Docker pulls by the digest whatever the tag says. The core's maintainers move
+    # it, to a panel release that passed this repository's tests:
+    # `tests/test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core.py` pulls this
+    # digest and serves through it in CI, and a release's page names it.
+    image: ghcr.io/beeverforge/beeverforge-panel:v0.1.1@sha256:a250cb0e5d7d7c82a08daac666d4751756c9fc8f8b5a1d154b5b2dd297558ffc
+    # An init as PID 1, as on every service that runs one of our images (#532).
+    init: true
+    # OFF UNTIL A DEPLOYMENT TURNS IT ON, and turned on by rows, never by a profile (ADR-0059 D7,
+    # "Considered and rejected"). Zero replicas alone still PULLS the image on `up`; `never` beside
+    # it is what keeps a deployment that did not ask from downloading it — measured for ADR-0059 D7
+    # with Docker Compose v5.7.1, over a panel image that cannot be pulled: `up` and `pull` succeed
+    # and start the core only. To turn it on, three rows of .env.compose go together:
+    #
+    #     BEEVERFORGE_PANEL_REPLICAS=1   BEEVERFORGE_PANEL_PULL=missing   BEEVERFORGE_CORE_PORT=8786
+    #
+    # At the switch (BeeverForge/beeverforge-panel#20) the defaults turn, and the same rows
+    # become the way back.
+    deploy:
+      replicas: ${BEEVERFORGE_PANEL_REPLICAS:-0}
+    pull_policy: ${BEEVERFORGE_PANEL_PULL:-never}
+    depends_on: [panel]
+    # ITS TWO SETTINGS, AND NOT .env.compose. The image reads these two and nothing else, and every
+    # row of that file — the panel's tokens, a forge's key — has no business in a container that
+    # serves files. `panel` IS THE CORE: the service above, by the name the compose network gives
+    # it. The preview domain is the core's own, and must be the same value, or a preview's host
+    # would be answered with the panel's page instead of the preview.
+    environment:
+      BEEVERFORGE_CORE_URL: http://panel:8787
+      BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PREVIEW_DOMAIN:-preview.localhost}
+    # THE ADDRESS A PERSON TYPES, when it is on: the same PANEL_BIND and PANEL_PORT the core's page
+    # answered on, so BEEVERFORGE_PANEL_URL and every link already written stay right. The image
+    # listens on 8080, as the unprivileged user it runs as.
+    ports: ["${PANEL_BIND:-127.0.0.1}:${PANEL_PORT:-8787}:8080"]
 
 volumes:
   temporal_db:

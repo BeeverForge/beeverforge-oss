@@ -14,12 +14,14 @@ from __future__ import annotations
 import pathlib
 import re
 
+import pytest
 import yaml
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 COMPOSE = ROOT / "docker-compose.yml"
 
-_VAR = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}")
+#: `${VAR}` or `${VAR:-default}` whose default holds no other `${…}`: the innermost one.
+_VAR = re.compile(r"\$\{([A-Z_][A-Z0-9_]*)(?::-([^${}]*))?\}")
 
 
 def _ports() -> dict[str, list[str]]:
@@ -29,7 +31,14 @@ def _ports() -> dict[str, list[str]]:
 
 
 def _as_shipped(mapping: str) -> str:
-    return _VAR.sub(lambda m: m.group(2) or "", mapping)
+    """Every variable as its default, INNERMOST FIRST. The core's port defaults to the panel's
+    (`${BEEVERFORGE_CORE_PORT:-${PANEL_PORT:-8787}}`, BeeverForge/beeverforge-panel#9), and read
+    outermost first the inner `}` closed the outer default: the mapping came out with four parts
+    and was refused as one that names no address."""
+    previous = None
+    while previous != mapping:
+        previous, mapping = mapping, _VAR.sub(lambda m: m.group(2) or "", mapping)
+    return mapping
 
 
 def test_every_published_port_names_the_address_it_binds():
@@ -55,8 +64,12 @@ def test_the_engine_and_its_ui_are_loopback_whatever_the_env_file_says():
             assert mapping.startswith("127.0.0.1:"), (service, mapping)
 
 
-def test_the_panel_is_opened_only_by_its_own_variable():
-    (mapping,) = _ports()["panel"]
+@pytest.mark.parametrize("service", ["panel", "front-end"])
+def test_the_panel_is_opened_only_by_its_own_variable(service):
+    """BOTH PANELS, ONE SWITCH. The core's page and the new panel (`front-end`, ADR-0059) each
+    publish a port a person signs in through, and PANEL_BIND is the one row that opens either: a
+    deployment that opened one has opened the other, never one of them behind its back."""
+    (mapping,) = _ports()[service]
     assert mapping.startswith("${PANEL_BIND:-127.0.0.1}:"), mapping
 
 

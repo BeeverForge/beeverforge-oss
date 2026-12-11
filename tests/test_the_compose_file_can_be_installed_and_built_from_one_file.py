@@ -122,7 +122,14 @@ def test_every_image_this_project_distributes_is_pinned_to_the_declared_version(
 #: computed from the very keys the guard is meant to judge, so profiling the panel would move the
 #: set and the assertion together. `docs/ONBOARDING.md` §0 tells a reader how many containers to
 #: expect; this is the same fact, where a test can see it.
-THE_RUNNING_FACTORY = frozenset({"temporal-db", "temporal", "temporal-ui", "worker", "panel"})
+#:
+#: `front-end` IS THE NEW PANEL (ADR-0059 D7), and it is in the set at ZERO REPLICAS: rows of
+#: `.env.compose` turn it on, never a profile, because a profile on it either starts no panel for
+#: a file that does not name it or drops it under `--profile build` without a word (measured for
+#: ADR-0059). So `up -d` always considers it, and starts no container of it until a deployment asks
+#: (`tests/test_the_new_panel_is_a_service_a_deployment_turns_on.py`).
+THE_RUNNING_FACTORY = frozenset({"temporal-db", "temporal", "temporal-ui", "worker", "panel",
+                                 "front-end"})
 
 
 def test_the_install_starts_the_factory_and_nothing_that_only_produces_an_image():
@@ -238,5 +245,13 @@ def test_the_version_row_of_the_example_file_is_what_the_images_resolve_to():
 
     published = re.findall(rf"^\s*image:\s*({re.escape(REGISTRY_PREFIX)}\S+)$", done.stdout, re.M)
     assert published, f"no {REGISTRY_PREFIX}… image survived interpolation:\n{done.stdout[:800]}"
-    assert all(image.endswith(":main") for image in published), (
-        f"the empty version row did not fall back to `main`: {sorted(set(published))}")
+    # THE PANEL'S IMAGE IS NOT THE VERSION ROW'S (ADR-0043 §3's note): another repository publishes
+    # it, so it is named by the digest of a release of it, and Compose must hand that back as written.
+    pinned = {SERVICES[name]["image"] for name in SERVICES
+              if "@sha256:" in str(SERVICES[name].get("image", ""))}
+    versioned = [image for image in published if image not in pinned]
+    assert versioned, f"every image is pinned by digest, so the version row governs nothing: {published}"
+    assert all(image.endswith(":main") for image in versioned), (
+        f"the empty version row did not fall back to `main`: {sorted(set(versioned))}")
+    assert pinned <= set(published), (
+        f"an image named by digest came out of interpolation changed: {sorted(pinned - set(published))}")

@@ -480,8 +480,10 @@ def _interpolate(text: str, env: dict[str, str]) -> str:
 
 def _compose(env: dict[str, str]) -> dict:
     services = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
-    out: dict = {"published": {}, "container": {}, "reach": {}}
+    out: dict = {"published": {}, "container": {}, "reach": {}, "replicas": {}}
     for name, service in services.items():
+        replicas = (service.get("deploy") or {}).get("replicas", 1)
+        out["replicas"][name] = int(_interpolate(str(replicas), env))
         for mapping in service.get("ports") or []:
             # `host:published:container` — every mapping names the address it binds on.
             published, container = _interpolate(str(mapping), env).split(":")[-2:]
@@ -493,10 +495,22 @@ def _compose(env: dict[str, str]) -> dict:
     return out
 
 
+#: The three rows that turn the new panel on (BeeverForge/beeverforge-panel#9, ADR-0059 D7).
+_NEW_PANEL_ON = {"BEEVERFORGE_PANEL_REPLICAS": "1", "BEEVERFORGE_PANEL_PULL": "missing",
+                 "BEEVERFORGE_CORE_PORT": "8786"}
+
+
+def _answers_the_person(compose: dict) -> str:
+    """The service on the address a person types: the new panel when it runs, else the core."""
+    return "front-end" if compose["replicas"].get("front-end") else "panel"
+
+
 @pytest.mark.parametrize("env", [
     {},
     {"PANEL_PORT": "9000", "TEMPORAL_UI_PORT": "8081", "TEMPORAL_PORT": "7300"},
-], ids=["as shipped", "every port moved"])
+    _NEW_PANEL_ON,
+    {**_NEW_PANEL_ON, "PANEL_PORT": "9000"},
+], ids=["as shipped", "every port moved", "the new panel on", "the new panel on, moved"])
 def test_the_compose_file_links_to_the_ports_it_PUBLISHES(env):
     compose = _compose(env)
 
@@ -504,8 +518,15 @@ def test_the_compose_file_links_to_the_ports_it_PUBLISHES(env):
         assert urlsplit(url).port == compose["published"]["temporal-ui"], (
             f"{service} links the engine UI at {url}; it is published on "
             f"{compose['published']['temporal-ui']}")
+    # THE PERSON'S ADDRESS IS PANEL_PORT, WHICHEVER PANEL ANSWERS IT: the core's page until a
+    # deployment turns the new panel on, the new panel after. A link the board writes is the same
+    # link either way, and must land on the one that runs.
+    answers = _answers_the_person(compose)
     for service, url in compose["reach"]["BEEVERFORGE_PANEL_URL"].items():
-        assert urlsplit(url).port == compose["published"]["panel"], (service, url)
+        assert urlsplit(url).port == compose["published"][answers], (service, url, answers)
+    if answers == "front-end":
+        assert compose["published"]["panel"] != compose["published"]["front-end"], (
+            "the core and the new panel publish one host port: the second to start is refused")
     # Inside the compose network a client dials the CONTAINER's port, whatever is published.
     for service, where in compose["reach"]["TEMPORAL_ADDRESS"].items():
         assert urlsplit(f"//{where}").port == compose["container"]["temporal"], (service, where)
@@ -515,11 +536,17 @@ def test_the_compose_file_links_to_the_ports_it_PUBLISHES(env):
 def test_the_compose_file_publishes_the_definitions_ports_under_the_definitions_names():
     from beeverforge.listeners import ENGINE, ENGINE_UI, PANEL
 
-    raw = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
-    for service, listener in (("temporal", ENGINE), ("temporal-ui", ENGINE_UI), ("panel", PANEL)):
-        mapping = str(raw[service]["ports"][0])
-        assert f"${{{listener.port_var}:-{listener.default_port}}}:" in mapping, (
-            f"{service} publishes {mapping}; the definition says `{listener.port_var}`, default "
+    # READ BY WHAT THE ROW DOES, not by its spelling: the core's mapping now nests the panel's
+    # variable inside BEEVERFORGE_CORE_PORT (BeeverForge/beeverforge-panel#9), and the property
+    # was always that the definition's variable and default decide the port. The new panel
+    # (`front-end`) answers the same address when it runs, so the definition holds it too.
+    for service, listener in (("temporal", ENGINE), ("temporal-ui", ENGINE_UI), ("panel", PANEL),
+                              ("front-end", PANEL)):
+        as_shipped = _compose({})["published"][service]
+        moved = _compose({listener.port_var: "9999"})["published"][service]
+        assert (as_shipped, moved) == (listener.default_port, 9999), (
+            f"{service} publishes {as_shipped} as shipped and {moved} with "
+            f"{listener.port_var}=9999; the definition says `{listener.port_var}`, default "
             f"{listener.default_port}")
     assert _compose({})["container"]["temporal"] == ENGINE.default_port
 

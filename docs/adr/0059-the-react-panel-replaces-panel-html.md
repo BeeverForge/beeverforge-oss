@@ -1,6 +1,6 @@
 # ADR 0059 — The panel is rebuilt in React in a repository of its own, and replaces `panel.html`
 
-- **Status:** Accepted (decided on #547, 2026-11-16, 2026-11-17 and 2026-11-29; being built by the milestone "The new panel" in BeeverForge/beeverforge-panel; the core's compose file does not start it yet)
+- **Status:** Accepted (decided on #547, 2026-11-16, 2026-11-17 and 2026-11-29; being built by the milestone "The new panel" in BeeverForge/beeverforge-panel; the core's compose file starts it when `.env.compose` turns it on, from BeeverForge/beeverforge-panel#9, and not yet by default)
 - **Date:** 2026-11-17; revised in review on 2026-11-29 (D4's release rules and D7's way back, decided on #547; counts measured again)
 - **Implements:** #547, for BeeverForge/beeverforge-panel#2.
 - **Relates to:** [ADR-0038](./0038-the-platform-is-complete-channels-are-add-ons.md) D1 (the panel

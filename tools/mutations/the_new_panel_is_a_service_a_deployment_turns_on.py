@@ -1,0 +1,123 @@
+"""BeeverForge/beeverforge-panel#9: the new panel is a compose service, off until a deployment turns
+it on, pinned by digest, and the release names the digest it was tested with.
+
+Run:  .venv/bin/python tools/mutate.py tools/mutations/the_new_panel_is_a_service_a_deployment_turns_on.py
+
+One cut per property. The cuts marked LIVE are read by the module that pulls the pinned image and
+serves through it, so they go red only where a Docker daemon answers; without one that module
+skips, and the runner reports the cut as surviving. The other cuts need nothing but Python.
+"""
+
+TEST = "tests/test_the_new_panel_is_a_service_a_deployment_turns_on.py"
+
+COMPOSE = "docker-compose.yml"
+EXAMPLE = ".env.compose.example"
+LIVE = "tests/test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core.py"
+IMAGES = "tests/test_every_image_the_compose_file_names_is_one_the_release_builds.py"
+PAGE = "tests/test_a_release_page_tells_how_to_install_what_it_is.py"
+
+MUTATIONS = [
+    # ── off until a deployment turns it on ───────────────────────────────────────────────────────
+    ("as shipped, the new panel starts",
+     COMPOSE,
+     "      replicas: ${BEEVERFORGE_PANEL_REPLICAS:-0}",
+     "      replicas: ${BEEVERFORGE_PANEL_REPLICAS:-1}"),
+
+    ("as shipped, zero replicas still pull the image",
+     COMPOSE,
+     "    pull_policy: ${BEEVERFORGE_PANEL_PULL:-never}",
+     "    pull_policy: ${BEEVERFORGE_PANEL_PULL:-missing}"),
+
+    ("an older file that moved PANEL_PORT finds the core on 8787",
+     COMPOSE,
+     "${BEEVERFORGE_CORE_PORT:-${PANEL_PORT:-8787}}:8787",
+     "${BEEVERFORGE_CORE_PORT:-8787}:8787"),
+
+    ("turned on, the core keeps PANEL_PORT and the two collide",
+     COMPOSE,
+     "${BEEVERFORGE_CORE_PORT:-${PANEL_PORT:-8787}}:8787",
+     "${PANEL_PORT:-8787}:8787"),
+
+    ("the example's rows, uncommented, start nothing",
+     EXAMPLE,
+     "# BEEVERFORGE_PANEL_REPLICAS=1\n",
+     "# BEEVERFORGE_PANEL_REPLICAS=0\n"),
+
+    # ── wired to the core ────────────────────────────────────────────────────────────────────────
+    ("the new panel looks for the core on a port it does not listen on",
+     COMPOSE,
+     "      BEEVERFORGE_CORE_URL: http://panel:8787\n",
+     "      BEEVERFORGE_CORE_URL: http://panel:8788\n"),
+
+    ("the new panel holds a preview domain of its own",
+     COMPOSE,
+     "      BEEVERFORGE_CORE_URL: http://panel:8787\n"
+     "      BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PREVIEW_DOMAIN:-preview.localhost}\n",
+     "      BEEVERFORGE_CORE_URL: http://panel:8787\n"
+     "      BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PANEL_PREVIEW_DOMAIN:-preview.localhost}\n"),
+
+    ("every row of .env.compose reaches a container that serves files",
+     COMPOSE,
+     "    depends_on: [panel]\n",
+     "    depends_on: [panel]\n"
+     "    env_file:\n"
+     "      - path: .env.compose\n"
+     "        required: false\n"),
+
+    # ── pinned by digest, and the exception earned ───────────────────────────────────────────────
+    ("the panel is named by a tag that can move",
+     COMPOSE,
+     "    image: ghcr.io/beeverforge/beeverforge-panel:v0.1.1@sha256:"
+     "a250cb0e5d7d7c82a08daac666d4751756c9fc8f8b5a1d154b5b2dd297558ffc\n",
+     "    image: ghcr.io/beeverforge/beeverforge-panel:v0.1.1\n",
+     IMAGES),
+
+    ("a digest-pinned reference reduces to `name:tag@sha256`",
+     "tests/dockerfiles.py",
+     '    return interpolate(reference).split("@", 1)[0].rsplit(":", 1)[0].rsplit("/", 1)[-1]',
+     '    return interpolate(reference).rsplit(":", 1)[0].rsplit("/", 1)[-1]',
+     IMAGES),
+
+    # ── the release names the panel it was tested with ───────────────────────────────────────────
+    ("the release page names no panel",
+     "scripts/release-page-body.sh",
+     "if [ -n \"$panel\" ]; then",
+     "if false; then",
+     PAGE),
+
+    ("the release page keeps a copy of the reference instead of reading the file",
+     "scripts/release-page-body.sh",
+     "\"$compose\" | head -n 1)\n",
+     "\"$compose\" | head -n 1)\n"
+     "panel=ghcr.io/beeverforge/beeverforge-panel:v0.1.1@sha256:"
+     "a250cb0e5d7d7c82a08daac666d4751756c9fc8f8b5a1d154b5b2dd297558ffc\n",
+     PAGE),
+
+    # ── LIVE: the image, as the compose file starts it ───────────────────────────────────────────
+    ("LIVE: as shipped, a container of the new panel starts",
+     COMPOSE,
+     "      replicas: ${BEEVERFORGE_PANEL_REPLICAS:-0}",
+     "      replicas: ${BEEVERFORGE_PANEL_REPLICAS:-1}",
+     LIVE),
+
+    ("LIVE: the new panel cannot reach the core",
+     COMPOSE,
+     "      BEEVERFORGE_CORE_URL: http://panel:8787\n",
+     "      BEEVERFORGE_CORE_URL: http://panel:8788\n",
+     LIVE),
+
+    ("LIVE: a preview's host is answered with the panel's page",
+     COMPOSE,
+     "      BEEVERFORGE_CORE_URL: http://panel:8787\n"
+     "      BEEVERFORGE_PREVIEW_DOMAIN: ${BEEVERFORGE_PREVIEW_DOMAIN:-preview.localhost}\n",
+     "      BEEVERFORGE_CORE_URL: http://panel:8787\n"
+     "      BEEVERFORGE_PREVIEW_DOMAIN: previews.example\n",
+     LIVE),
+
+    # v0.1.1's linux/amd64 manifest, read from its index on 2026-12-11: a real image, one platform's
+    ("LIVE: the digest is one platform's manifest, not the index",
+     COMPOSE,
+     "@sha256:a250cb0e5d7d7c82a08daac666d4751756c9fc8f8b5a1d154b5b2dd297558ffc\n",
+     "@sha256:fce8500a90c9b86314c5c4d1d0df849e1382ae95fd1bed96049f569e651ba8e8\n",
+     LIVE),
+]
