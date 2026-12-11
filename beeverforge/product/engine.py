@@ -1717,12 +1717,31 @@ def _offer_the_answer(ex: Exchange, answer) -> Reply | str | None:
     if text.endswith("?") and not files:
         return None
     card = str(session.about.get("card") or "")
+    ref = card or (f"REQ-{int(session.about['requirement']):04d}"
+                   if str(session.about.get("requirement") or "").isdigit() else "")
+    # COMPOSED BY THE PO FROM THE WHOLE DIALOGUE, not the latest line (flow v2 lot 5): one model
+    # call that judges whether the person has settled the point and, if so, writes what will be
+    # passed on in the record's language and in the person's. A correction composes it again.
+    from beeverforge.product.language import recorded
+
+    try:
+        composed = action_sessions.compose_answer(
+            ex.project, ex.module, question=str(session.about.get("question") or ""),
+            dialogue=str(getattr(ex, "conversation", "") or ""), latest=text or "(a file)",
+            record_language=recorded(ex.project), person_language=ex.lang or "")
+        if composed is None:
+            return None
+    except Exception:  # noqa: BLE001 — the person's own words are the answer, and it is said
+        log.warning("[%s] could not compose the answer for the Tech Lead — the person's own "
+                    "words are offered", getattr(ex.project, "name", "?"), exc_info=True)
+        composed = {"record": text, "shown": text}
     replaced = remember(ex.key, {"kind": "tl_answer", "thread": ex.thread, "card": card,
-                                 "text": text, "attachments": files, "seq": ex.seen,
-                                 "source": ex.source or "", "channel": ex.channel},
+                                 "text": composed["record"], "shown": composed["shown"],
+                                 "attachments": files, "seq": ex.seen, "source": ex.source or "",
+                                 "channel": ex.channel},
                         lang=ex.lang, project=ex.project, person=ex.user)
-    ask = tl_answer_confirmation(ref=card, text=text, files=[f["name"] for f in files],
-                                 language=ex.lang)
+    ask = tl_answer_confirmation(ref=ref, text=composed["shown"],
+                                 files=[f["name"] for f in files], language=ex.lang)
     preamble = (answer.text + "\n\n") if getattr(answer, "text", "") else ""
     return offer(ex.project, ex.key, replaced + preamble + ask)
 

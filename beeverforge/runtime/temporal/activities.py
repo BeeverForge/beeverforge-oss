@@ -8617,13 +8617,21 @@ def _queued_cards_that_will_stop(project) -> list:
         activity.logger.warning("techlead watch: could not read the queue (%s) -- no card is "
                                 "announced as one that will stop", why)
         return []
+    judged: set[str] = set()
     try:
         found = sight.queue_not_ready(project, cards, tracker=tracker_for(project),
-                                      language=str(getattr(project, "language", "") or ""))
+                                      language=str(getattr(project, "language", "") or ""),
+                                      judged=judged)
     except Exception as exc:  # noqa: BLE001 — one unreadable queue must not fail the whole round
         activity.logger.warning("techlead watch: could not judge the queue (%s) -- no card is "
                                 "announced as one that will stop", str(exc)[:160])
         return []
+    # A BLOCK ONLY A PERSON CAN SETTLE IS ALSO A CONVERSATION (flow v2 lot 5): a `soon` session,
+    # opened once per card and situation, settled when the card starts or the block clears
+    from beeverforge.product import action_sessions
+
+    action_sessions.sync_expected(project, found, cards, judged=judged, complete=not why,
+                                  language=str(getattr(project, "language", "") or ""))
     return [WillStop(ticket=n.ref, title=n.title, reason=n.reason) for n in found]
 
 
