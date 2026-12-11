@@ -200,6 +200,11 @@ class Reply(BaseModel):
     addressed_to: str = ""
     in_reply_to: str = ""
     conversation: str = ""
+    #: HOW LONG THIS ANSWER TOOK, in seconds (#1017): from the person's message being received
+    #: to the moment the reply was written, as the transcript's row for it says. `None` for a reply
+    #: that is not recorded as an answer (a receipt, a hand-off) and for one whose duration could
+    #: not be measured - unknown, never zero.
+    took_s: float | None = None
 
 
 class Message(BaseModel):
@@ -474,6 +479,7 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         # platform's line
         reply = None
         halted = stopped_replies(project, message, shown=ended.shown, again=again,
+                                 received=arrival_ts or message.at,
                                  wrote=_wrote_so_far(ex.module if ex is not None else module))
     except Exception:  # noqa: BLE001 — a bad message must never kill the socket
         # SILENCE IS THE WORST ANSWER. Returning None here meant the person wrote to their PO and
@@ -493,7 +499,12 @@ def turn(project, message: Message, *, module=None, again: bool = False,
         if reply:
             # recorded from the TEXT even when it carries options — her memory must hold the
             # proposal she made, whichever way it reaches the person
-            _answered(project, message, reply, again=again)
+            # AND HOW LONG IT TOOK (#1017): from the person's line to this reply
+            took = _answered(project, message, reply, again=again,
+                             received=arrival_ts or message.at)
+            if took is not None:
+                reply = (reply if isinstance(reply, Reply) else Reply(text=str(reply))
+                         ).model_copy(update={"took_s": took})
         release(ex.module if ex is not None else module)
         turn_log.finish(spent, spending, project=name)
     said = list(ex.replies) if ex is not None else []
@@ -514,7 +525,7 @@ def _wrote_so_far(module) -> bool:
 
 
 def stopped_replies(project, message: Message, *, shown: str = "", again: bool = False,
-                    arrived: bool = True, wrote: bool = False) -> list[Reply]:
+                    arrived: bool = True, received: str = "", wrote: bool = False) -> list[Reply]:
     """What a stopped turn says and keeps (#1016): the words the person had been shown, recorded
     as the role's line and marked `stopped`, and the platform's own line in the person's language —
     the two replies, and the two rows the transcript keeps. `wrote`: something was written before
@@ -522,31 +533,43 @@ def stopped_replies(project, message: Message, *, shown: str = "", again: bool =
 
     THE ONLY THINGS A STOPPED TURN WRITES. `arrived` is False for a turn stopped before the engine
     began (it waited for a slot), whose arrival line was never written: it is written here, under
-    the moment it was said, as `turn` writes it."""
+    the moment it was said, as `turn` writes it.
+
+    `received` is the moment the person's line was recorded (what `turn` holds as its arrival),
+    so each line says how long it took (#1017): the LAST line, the platform's own, is the
+    answer, and the one the person's time is read from. Empty is the message's own moment."""
     from beeverforge.memory import transcript
     from beeverforge.product import voice
 
+    received = received or message.at
     if not arrived:
         project, _ = held_in(project, message, None)    # `turn` has done this for one that began
     line = voice.stopped(language=getattr(project, "language", None), wrote=wrote)
     text = str(shown or "").strip()
+    lines = ([text] if text else []) + [line]
+    took: list[float | None] = []
     try:
         if not arrived:
-            transcript.record(project, thread=message.conversation, role="person",
-                              text=message.text, actor=message.speaker, channel=message.room,
-                              message_id=message.id, in_reply_to=message.in_reply_to,
-                              at=message.at, **_files_of(message))
+            received = transcript.record(
+                project, thread=message.conversation, role="person", text=message.text,
+                actor=message.speaker, channel=message.room, message_id=message.id,
+                in_reply_to=message.in_reply_to, at=message.at,
+                **_files_of(message)) or received
         if again:
             transcript.supersede(project, thread=message.conversation, answering=message.id)
-        for said in ([text] if text else []) + [line]:
+        for said in lines:
+            moment = transcript.clock()
             transcript.record(project, thread=message.conversation, role="agent", text=said,
-                              channel=message.room, in_reply_to=message.id, kind=STOPPED)
+                              channel=message.room, in_reply_to=message.id, kind=STOPPED,
+                              at=moment.isoformat(), received=received)
+            took.append(transcript.seconds_between(received, moment))
     except Exception:  # noqa: BLE001 — the stop is the answer; a record that failed is logged
         log.warning("[%s] could not record the stopped turn", getattr(project, "name", "?"),
                     exc_info=True)
+    took += [None] * (len(lines) - len(took))
     return [Reply(text=said, addressed_to=message.speaker, in_reply_to=message.id,
-                  conversation=message.conversation)
-            for said in ([text] if text else []) + [line]]
+                  conversation=message.conversation, took_s=how_long)
+            for said, how_long in zip(lines, took, strict=True)]
 
 
 #: The kind a stopped turn's lines are recorded as: neither the role's answer nor a platform line a
@@ -593,20 +616,28 @@ def _summariser(project):
                            thread_memory.PHASE)
 
 
-def _answered(project, message: Message, reply: Reply | str, *, again: bool) -> None:
-    """Record the role's answer to `message` — ONE answer per message (#394).
+def _answered(project, message: Message, reply: Reply | str, *, again: bool,
+              received: str = "") -> float | None:
+    """Record the role's answer to `message` — ONE answer per message (#394) — and return how long
+    it took in seconds (#1017), or `None` when that could not be measured.
 
     A turn run again answers again, and the conversation publishes only this attempt's answer; an
     earlier attempt's, recorded before its worker died, is withdrawn first so it is not kept as
     something the person was told. Only on a retry: a first attempt has nothing to withdraw, and
-    the read it would cost is paid by the rare turn that needs it."""
+    the read it would cost is paid by the rare turn that needs it.
+
+    HOW LONG IT TOOK is measured from `received` - the moment the person's line was recorded - to
+    the moment THIS line is written: the final reply, whatever streamed before it. The line is
+    written under that moment, so the row and the number the reply carries are one."""
     from beeverforge.memory import transcript
 
     if again:
         transcript.supersede(project, thread=message.conversation, answering=message.id)
+    moment = transcript.clock()
     transcript.record(project, thread=message.conversation, role="agent",
                       text=_text_of(reply), channel=message.room, in_reply_to=message.id,
-                      kind=_reply_kind(reply))
+                      kind=_reply_kind(reply), at=moment.isoformat(), received=received)
+    return transcript.seconds_between(received, moment) if received else None
 
 
 def _text_of(reply: Reply | str) -> str:
@@ -1218,10 +1249,12 @@ def fast(project, message: Message, *, module=None, again: bool = False) -> list
     thread, channel = message.conversation, message.room
     reply: Reply | str | None = None
     ex: Exchange | None = None
+    arrival_ts = ""
     try:
-        transcript.record(project, thread=thread, role="person", text=message.text,
-                          actor=message.speaker, channel=channel, message_id=message.id,
-                          in_reply_to=message.in_reply_to, at=message.at, **_files_of(message))
+        arrival_ts = transcript.record(
+            project, thread=thread, role="person", text=message.text, actor=message.speaker,
+            channel=channel, message_id=message.id,
+            in_reply_to=message.in_reply_to, at=message.at, **_files_of(message)) or ""
     except Exception:  # noqa: BLE001 — the record must never cost the person their answer
         log.warning("[%s] could not record the incoming turn", name, exc_info=True)
     try:
@@ -1238,7 +1271,11 @@ def fast(project, message: Message, *, module=None, again: bool = False) -> list
         reply = broke(language=getattr(project, "language", None))
     finally:
         if reply:
-            _answered(project, message, reply, again=again)
+            took = _answered(project, message, reply, again=again,
+                             received=arrival_ts or message.at)
+            if took is not None:
+                reply = (reply if isinstance(reply, Reply) else Reply(text=str(reply))
+                         ).model_copy(update={"took_s": took})
         release(ex.module if ex is not None else module)
     said = list(ex.replies) if ex is not None else []
     if reply:

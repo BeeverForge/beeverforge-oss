@@ -29,6 +29,7 @@ import re
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -4209,6 +4210,28 @@ async def _product_session_share(*, project: str, by: Actor, session: str = "",
                 lines=out.lines, files=out.files, private_erased=out.private_erased)
 
 
+def _named_conversation(proj, by: Actor, *, session: str, thread: str):
+    """The conversation a read names, if the caller may read it: `(kind, item, key, None)` with
+    `kind` "room", "shared" or "private", or `(None, None, "", refusal)`. `thread` names the room
+    or a shared conversation, `session` one of the caller's own ("" the first); anything else - a
+    conversation of another project, one nobody opened, somebody's private one - is not found."""
+    named = str(thread or "").strip()
+    if named:
+        if named == proj.name:
+            return "room", None, named, None
+        item, why = _shared_conversation(proj, named)
+        if why:
+            return None, None, "", why
+        if not _may_read_it(proj, by, item):
+            return None, None, "", refused(NOT_FOUND, "there is no such conversation in this "
+                                                      "project.")
+        return "shared", item, item.key, None
+    key, why = _own_conversation(by, session)
+    if why:
+        return None, None, "", why
+    return "private", None, key, None
+
+
 async def _product_conversation(*, project: str, by: Actor, session: str = "",
                                 thread: str = "") -> Outcome:
     """WHO WILL BE ABLE TO READ a conversation, and what the caller may do with it — said before a
@@ -4224,28 +4247,96 @@ async def _product_conversation(*, project: str, by: Actor, session: str = "",
     from beeverforge.product import shared
     from beeverforge.product.sessions import ERASED, STAYS
 
-    named = str(thread or "").strip()
-    if named:
-        if named == proj.name:
-            kind, item, key = "room", None, named
-        else:
-            item, why = _shared_conversation(proj, named)
-            if why:
-                return why
-            if not _may_read_it(proj, by, item):
-                return refused(NOT_FOUND, "there is no such conversation in this project.")
-            kind, key = "shared", item.key
-    else:
-        key, why = _own_conversation(by, session)
-        if why:
-            return why
-        kind, item = "private", None
+    kind, item, key, why = _named_conversation(proj, by, session=session, thread=thread)
+    if why:
+        return why
     manage = kind == "shared" and _may_manage(proj, by, item)
     return done(shared.audience(proj, key)["readers"],
                 **shared.audience(proj, key),
                 can_rename=kind == "private" or manage, can_delete=kind == "private" or manage,
                 can_share=kind == "private",
                 on_delete={"erased": list(ERASED), "stays": list(STAYS)} if kind != "room" else {})
+
+
+async def _product_time(*, project: str, by: Actor, period: str = "day", since: str = "",
+                        until: str = "", person: str = "", format: str = "json") -> Outcome:  # noqa: A002
+    """HOW MUCH TIME THE PEOPLE SPEND WITH THE PO, per person and per UTC day or ISO week (
+    #1017): the PO's total answering time, and the person's total time in the conversation, with
+    the rule for pauses stated in the answer - `rule`, `rows`, `totals`, `unknown` (rows from
+    before the durations were written, counted in no figure) and `gaps`. `format="csv"` adds
+    `csv`, the same rows as a UTF-8 text with a header.
+
+    A PRODUCT ADMIN READS EVERYBODY'S; ANYBODY ELSE READS THEIR OWN, and is shown nothing of another
+    person's whoever they ask for. READ-ONLY, from the transcript every conversation is kept in."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.memory import transcript
+    from beeverforge.product import time_spent
+    from beeverforge.product.module import may_act
+
+    period, shape = str(period or "day").strip().lower(), str(format or "json").strip().lower()
+    if period not in time_spent.PERIODS:
+        return refused(INVALID, f"{period!r} is not a period: ask for `day` or `week`.")
+    if shape not in time_spent.FORMATS:
+        return refused(INVALID, f"{shape!r} is not a format: ask for `json` or `csv`.")
+    try:
+        start, end = time_spent.window(since, until)
+    except ValueError as exc:
+        return refused(INVALID, str(exc))
+    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    lookback = (start - timedelta(days=1)).isoformat() if start is not None else ""
+
+    def _read() -> list[dict]:
+        return [row for page in transcript.scan(proj, since=lookback) for row in page]
+
+    try:
+        found = await asyncio.to_thread(_read)
+    except Exception as exc:  # noqa: BLE001 — said: an unreadable record is not an empty one
+        log.warning("[%s] could not read the conversations to measure their time (%s)", proj.name,
+                    exc)
+        return refused(UNAVAILABLE, "I could not read the conversations just now, so no time "
+                                    "was measured — try again in a moment.")
+    from beeverforge.product.engine import _name_of
+
+    figures = time_spent.report(
+        found, period=period, pause_s=time_spent.pause_minutes() * 60, since=start, until=end,
+        person=str(person or "").strip(), only=None if admin else by.id,
+        display=lambda who: _name_of(who) or who, language=getattr(proj, "language", None))
+    extra = {"csv": time_spent.to_csv(figures)} if shape == "csv" else {}
+    return done(f"time spent in the conversation with the product role of {proj.name}, per "
+                f"{period}: {len(figures['rows'])} row(s)", project=proj.name, **figures, **extra)
+
+
+async def _product_conversation_time(*, project: str, by: Actor, session: str = "",
+                                     thread: str = "") -> Outcome:
+    """THE HEADER LINE OF A CONVERSATION (#1017): how long the PO took to answer and how long
+    the people in it took to reply, on average - `po_answered_avg_s`, `person_replied_avg_s`
+    (`null` with nothing measured behind it), how many `answers` and `messages` they are made of
+    and how many messages were a `paused` gap, which the average leaves out. Readable by whoever
+    may read the conversation (`product_conversation`'s rule), and by nobody else."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.memory import transcript
+    from beeverforge.product import time_spent
+
+    _kind, _item, key, why = _named_conversation(proj, by, session=session, thread=thread)
+    if why:
+        return why
+    try:
+        found = await asyncio.to_thread(transcript.rows_of, proj, key)
+    except Exception as exc:  # noqa: BLE001 — said: an unreadable conversation is not a quick one
+        log.warning("[%s] could not read a conversation to measure its time (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read the conversation just now — try again in a "
+                                    "moment.")
+    figures = time_spent.conversation_figures(found, pause_s=time_spent.pause_minutes() * 60)
+    return done("how long the product role took to answer here, and how long the person took to "
+                "reply", **figures)
 
 
 async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
@@ -12468,6 +12559,30 @@ CATALOG: dict[str, ActionSpec] = {
             summary="who will be able to read a conversation with the product role, and what you "
                     "may do with it — said before anybody writes",
             run=_product_conversation,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "thread"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_time",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="how much time people spend with the product role, per person and per day "
+                    "or week: its answering time, theirs, and the rule for pauses",
+            run=_product_time,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("period", "since", "until", "person", "format"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_conversation_time",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="how long the product role took to answer in a conversation, and how long "
+                    "the person took to reply, on average — the line for its header",
+            run=_product_conversation_time,
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
             optional=("session", "thread"),

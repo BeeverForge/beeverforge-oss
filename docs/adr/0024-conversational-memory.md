@@ -232,3 +232,24 @@ wrong was not the architecture; it was the conversation's identity.
 4. **Layer 2**: a conflict becomes a question.
 5. **Layer 3**: a per-thread summary on the existing sweep.
 6. **Only then** re-evaluate search, starting with lexical, at the threshold written above.
+
+## Amended 2026-12-09: answer and reply durations
+
+Layer 0 kept each message's time and nothing about how long the conversation took, so nobody could
+say how much time a product owner spends with the PO (#1017, asked for by the CTO).
+
+- **Two durations are written on the rows when each row is written**, in its `extra`, never inferred
+  afterwards. An agent row that answers a message carries `took_s`: the seconds from the person's
+  message being received to the reply being written (a streamed or stopped turn is measured to the
+  line written last). A person's row addressed to the role carries `after_s`: the seconds since the
+  role's previous answer in the same conversation, `null` for the first message and when the line
+  before it is a person's own.
+- **A row written before this has neither key, and readers say *unknown*, never zero.** A `null`
+  `after_s` is a measured "nothing to wait for", not an unknown.
+- **One pause rule**, `BEEVERFORGE_CONVERSATION_PAUSE_MINUTES` (default 30): a person's gap above it
+  is a pause and counts as nothing - not capped, because a capped gap still claims work that
+  nobody did. The PO's answering time is always counted. The rule is stated in every output.
+- **The figures are read, not stored**: `product_time` (per person, per UTC day or ISO week, with a
+  CSV export; a product admin reads everybody, anybody else their own rows) and
+  `product_conversation_time` (a conversation's header line). Nothing is aggregated into a second
+  store, so deleting a conversation deletes its time with it.
