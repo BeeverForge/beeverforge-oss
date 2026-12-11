@@ -20,6 +20,7 @@ PAGE = "tests/test_a_release_page_tells_how_to_install_what_it_is.py"
 RERUN = "tests/test_a_re_run_keeps_every_value_the_file_holds.py"
 FORGET = "tests/test_a_project_is_forgotten_in_one_command.py"
 DEPLOYMENT = "beeverforge/onboarding/deployment.py"
+REHEARSAL = "tests/test_main_is_released_every_night.py"
 
 MUTATIONS = [
     # ── off until a deployment turns it on ───────────────────────────────────────────────────────
@@ -114,6 +115,24 @@ MUTATIONS = [
      "(`docker compose restart worker core`)",
      "(`docker compose restart worker panel`)",
      FORGET + "::test_the_restart_it_names_restarts_the_processes_that_hold_the_copies"),
+
+    ("the upgrade rehearsal counts the rename `init` makes as a value lost",
+     "scripts/rehearse_upgrade.py",
+     "        elif now[key] != value and not renamed(key, value, now[key]):",
+     "        elif now[key] != value:",
+     REHEARSAL),
+
+    ("the upgrade rehearsal lets any change to a renamed row through",
+     "scripts/rehearse_upgrade.py",
+     "    return RENAMED.get(key, {}).get(was) == now",
+     "    return key in RENAMED",
+     REHEARSAL),
+
+    ("the upgrade rehearsal allows a rename `init` does not make",
+     "scripts/rehearse_upgrade.py",
+     '    "BEEVERFORGE_PANEL_CONTAINER": {"beeverforge-panel": "beeverforge-core"},',
+     '    "BEEVERFORGE_PANEL_CONTAINER": {"beeverforge-panel": "beeverforge-other"},',
+     REHEARSAL),
 
     # ── pinned by digest, and the exception earned ───────────────────────────────────────────────
     ("the panel is named by a tag that can move",

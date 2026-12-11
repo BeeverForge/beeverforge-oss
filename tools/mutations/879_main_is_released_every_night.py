@@ -226,7 +226,9 @@ MUTATIONS = [
      ""),
 
     ("THE DEFECT: a value the upgrade changed passes", MARKS,
-     "        elif now[key] != value:\n",
+     # RE-PINNED 2026-12-11 (BeeverForge/beeverforge-panel#9): a default the platform renamed is
+     # the one change allowed, on the same line
+     "        elif now[key] != value and not renamed(key, value, now[key]):\n",
      "        elif False:\n"),
 
     ("a pin that did not move passes", MARKS,
