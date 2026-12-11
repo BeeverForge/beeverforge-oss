@@ -342,8 +342,8 @@ MUTATIONS = [
      '        admin = role.get("permission") in ("admin", "maintain", "write")\n'),
 
     ("a role that cannot be read is an admin's", SCRIPT,
-     "    except (Stop, ValueError, AttributeError):\n        admin = False\n",
-     "    except (Stop, ValueError, AttributeError):\n        admin = True\n"),
+     "        except (Stop, ValueError, AttributeError):\n            admin = False\n",
+     "        except (Stop, ValueError, AttributeError):\n            admin = True\n"),
 
     ("a night started again by a person is still the night's", SCRIPT,
      '    if event == "schedule" and attempt == 1:\n',
