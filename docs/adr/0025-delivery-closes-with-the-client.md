@@ -154,3 +154,30 @@ difference between a report and the truth.
 - **Acceptance loops accumulate** if nobody answers. That is information, not litter: they are
   exactly the deliveries nobody confirmed. If the list grows, the problem belongs to the process, and
   the panel should show it.
+
+
+## Amended 2026-12-09 (lot 6, persistence) - product conversations are kept until a person deletes them
+
+The 180-day TTL above no longer applies to the product role's conversations. **A product
+conversation (`kind="message"`) is kept until a person deletes it, or until the operator's own bound
+says otherwise:** `BEEVERFORGE_CONVERSATION_RETENTION_DAYS` (a positive whole number of days; unset,
+or anything else, is for good - a value that is refused is said in the log and read as for good,
+never as a short period). The rows carry no `expires_at` by default; `transcript.retention_days()` is
+the one place the bound is read, and the recall index, the product index and the search record forget
+on it and on nothing else.
+
+- **Why.** The role's memory of a person is worth what it has gathered; a memory that forgets on a
+  date is the amnesiac the module's own docstring warns about. The honest controls are the person's
+  deletion (`sessions.delete`, which now erases a conversation from the metrics store, the product
+  index with every kind it holds, the recall index and the search record, and scrubs what it frees)
+  and a stated backup age.
+- **Only conversation rows change.** Invitations, staged suggestions, `person` events, previews and
+  every other row keep their `expires_at` and the six-hourly purge.
+- **The upgrade.** Rows written under the old rule carry an `expires_at`; `transcript.keep_forever()`
+  takes it off, idempotently, at the head of every purge, so the first purge after the upgrade deletes
+  none of them. Rows already purged cannot come back.
+- **What the deletion promises.** A deleted conversation can still exist in a backup, for as long as
+  `BEEVERFORGE_BACKUP_KEEP_DAYS` (30 by default); the daily backup is written only where the operator
+  named a directory (`BEEVERFORGE_BACKUP_DIR`).
+- **Not changed.** The distillate stays in the context repository, and a deployment whose store has
+  its own TTL (the DynamoDB add-on) removes it from conversation rows there by its own means.

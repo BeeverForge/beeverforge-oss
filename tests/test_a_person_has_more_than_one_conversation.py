@@ -485,11 +485,9 @@ async def test_deleting_a_conversation_erases_what_was_said_in_it_everywhere(pro
     assert out.ok and out.data["lines"] == 2 and out.data["complete"], out.message
     assert "stays" in out.message, "the person is not told what the conversation became stays"
 
-    # the transcript: its lines are empty and marked, and no reader hands them back
+    # the transcript: its lines are gone, and no reader hands them back
     rows, _full = transcript.rows(product_store)
-    erased = [r for r in rows if r["ticket"] == gone]
-    assert len(erased) == 2 and all(r["extra"]["text"] == "" and r["extra"][transcript.ERASED_MARK]
-                                    and "actor" not in r["extra"] for r in erased)
+    assert [r for r in rows if r["ticket"] == gone] == [], "a deleted line is deleted outright"
     assert transcript.recent(product_store, thread=gone, overheard=True) == []
     assert [t.text for t in transcript.recent(product_store, thread=kept)] == [
         "o fechamento contabil roda no quinto dia"]

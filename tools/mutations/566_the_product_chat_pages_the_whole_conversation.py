@@ -56,9 +56,8 @@ MUTATIONS = [
      "                (project, kind, ticket, before, before, int(time.time()), max(0, limit)))"),
 
     # 2. transcript.page
-    ("the store that reads by key is not asked; the product's rows are walked", TRANSCRIPT,
-     "    if isinstance(sink, TicketReadingSink):\n",
-     "    if False:\n"),
+    # RETIRED 2026-12-09 (lot 6): the walk `page` falls back to is complete now (`scan`), so not
+    # asking the store that reads by key returns the same rows, slower - an equivalent mutant.
     ("the members' old partitions are not read through", TRANSCRIPT,
      "        names = tuple(dict.fromkeys((where.key, *where.members))) if where.marked "
      "else (where.key,)",
@@ -80,11 +79,11 @@ MUTATIONS = [
 
     # 3. a store without the capability is walked
     ("the walk ignores the cursor", TRANSCRIPT,
-     '\n                 and (not before or str(r.get("sk", "")) < before)]',
+     '\n                 if not before or str(r.get("sk", "")) < before]',
      "]"),
     ("the walk reads every conversation", TRANSCRIPT,
-     'every if str(r.get("ticket", "")) == thread',
-     "every if True"),
+     'found += [r for r in chunk if str(r.get("ticket", "")) == thread]',
+     "found += [r for r in chunk if True]"),
 
     # 4. the panel's socket and page
     ("the catch-up is the prompt's read again", CHAT,
