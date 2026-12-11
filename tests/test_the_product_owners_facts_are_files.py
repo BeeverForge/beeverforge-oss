@@ -134,10 +134,14 @@ def test_the_previous_pack_is_removed_because_the_root_is_stable(tmp_path):
     (tmp_path / "docs").mkdir()
     (tmp_path / "docs" / "keep.md").write_text("theirs", encoding="utf-8")
 
+    (first / "stale.md").write_text("left by the last pass", encoding="utf-8")
+
     second = facts.write_facts(tmp_path, files=files, gaps=[])
 
-    assert second is not None and second != first
-    assert not first.exists() and second.is_dir()
+    # ONE NAME FOR EVERY PASS (lot 6, slice 2): the path the prompt names does not move, and what
+    # the previous pass left in it is gone
+    assert second is not None and second == first
+    assert not (first / "stale.md").exists() and second.is_dir()
     assert (tmp_path / "docs" / "keep.md").read_text() == "theirs", "only our prefix is touched"
 
 

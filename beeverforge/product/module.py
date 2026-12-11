@@ -2118,6 +2118,13 @@ class ProductModule:
                            # an answer whose facts pack is on disk, where its hits are written
                            search=(getattr(self, "_search_for_the_role", None)
                                    if _may_search(self) else None))
+        # THE LOOKUP FILES the lean prompt sends the role to (lot 6, slice 2): the requirements
+        # index, the glossary, the capabilities, the acts' procedures. Written beside the pack the
+        # role was just told about; when they could not be, the role carries what it always did.
+        if getattr(self, "_facts_dir", None) and not writing:
+            from beeverforge.product import facts as _facts
+
+            role.lookup_written = _facts.add_lookup(Path(self._facts_dir), role.lookup_files())
         # WHICH CARDS ARE PARKED (#482): the board's column alone read a parked card as "In
         # progress"
         _hand_the_role_its_parked(role, self, register=getattr(self, "_parked_register", ""))
@@ -3205,7 +3212,11 @@ class ProductModule:
         ordinary message never pays for a model call — and with nothing awaiting it HERE
         (`_acceptances_here`), neither does a message in another conversation."""
         from beeverforge.memory import store as loop_store
+        from beeverforge.product.followup import reads_as_a_reply
 
+        # A QUESTION, OR A PARAGRAPH, IS NOT AN ANSWER TO "DID IT WORK?": no ledger read, no model
+        if not reads_as_a_reply(text):
+            return ""
         try:
             open_acc = _acceptances_here(self.project, loop_store.read(self.project.name),
                                          conversation)

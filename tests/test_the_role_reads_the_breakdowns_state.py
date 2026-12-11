@@ -129,8 +129,9 @@ def test_the_card_marker_is_kept_off_an_agreed_requirements_work():
     requirement, and names the requirement in a card it drafts about one — which 18c's door then
     reads."""
     from beeverforge.product.role import _BREAKDOWN_COLUMN
+    from tests.the_po_turn_bed import role_source
 
-    source = (ROOT / "beeverforge/product/role.py").read_text(encoding="utf-8")
+    source = role_source()
 
     assert "NOR FOR THE WORK OF " in source and "AN AGREED REQUIREMENT" in source
     assert "never offer a free-standing card for it" in _BREAKDOWN_COLUMN

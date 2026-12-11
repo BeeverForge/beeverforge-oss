@@ -21,7 +21,6 @@ double that answers through `read_answer` — the model's text read the way the 
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -340,10 +339,10 @@ def test_no_write_on_a_card_or_a_breakdown_runs_in_the_turn():
 def test_the_close_instruction_refuses_a_question_and_a_negation():
     """What the pattern's negators and its question test refused — "não fecha o #511", "fecha o
     #511?" — is the role's to refuse now, and its instruction says so (#161's claim, carried)."""
-    src = (ROOT / "beeverforge" / "product" / "role.py").read_text(encoding="utf-8")
-    taught = src[src.index('"IF THEY ASK TO CLOSE A CARD'):]
-    # the paragraph as the model reads it: the source's adjacent string pieces joined
-    taught = re.sub(r'"\s*\n\s*f?"', "", taught[:taught.index('"IF THEY CORRECT WHAT A CARD')])
+    from beeverforge.product import acts
+
+    taught = acts.procedure("close")
+    assert "IF THEY ASK TO CLOSE A CARD" in taught
 
     assert "for a question about a card, nor for one they say NOT to close" in taught, taught
 

@@ -108,10 +108,10 @@ MUTATIONS = [
      '(?P<number>\\d+)", re.I)),)\n\n_INTENTS: tuple[tuple[str, re.Pattern[str]], ...] = _PATTERNS'),
 
     # ── 5. what the patterns guarded, in the instructions ──────────────────────────────────────
-    ("a card the person said NOT to close may be proposed for closing", ROLE,
+    ("a card the person said NOT to close may be proposed for closing", "beeverforge/product/acts.py",
      '"[[DESCARTE: …]]), for a question about a card, nor for one they say NOT to close "',
      '"[[DESCARTE: …]]), nor for a question about a card. "'),
-    ("the breakdown's instruction stops saying the platform asks after the reply", ROLE,
+    ("the breakdown's instruction stops saying the platform asks after the reply", "beeverforge/product/acts.py",
      'f"its own line. {STAGED_AFTER_YOUR_REPLY} It files the requirement\'s cards where new "',
      'f"its own line. It files the requirement\'s cards where new "', FRAME),
     # 6. no question nobody can answer (review of #634)

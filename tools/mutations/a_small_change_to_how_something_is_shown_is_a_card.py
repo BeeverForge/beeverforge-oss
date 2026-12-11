@@ -16,18 +16,18 @@ ROLE = "beeverforge/product/role.py"
 
 MUTATIONS = [
     # 1. the line
-    ("TODAY'S RUN: the card instruction does not take the change", ROLE,
+    ("TODAY'S RUN: the card instruction does not take the change", "beeverforge/product/acts.py",
      '            "product and the problem — never cut, never the request itself. The same marker "\n'
      '            f"when they ask to change {SHOWN_OR_WORDED} (\\"can you fix it?\\"). "\n',
      '            "product and the problem — never cut, never the request itself. "\n'),
-    ("the requirement instruction takes every change again", ROLE,
+    ("the requirement instruction takes every change again", "beeverforge/product/acts.py",
      '            f"marker {REQUEST_MARKER} on its own line — NOT for a change to {SHOWN_OR_WORDED}: "\n'
      '            f"that is a card they asked for, below. {STAGED_AFTER_YOUR_REPLY} If they "\n',
      '            f"marker {REQUEST_MARKER} on its own line. {STAGED_AFTER_YOUR_REPLY} If they "\n'),
-    ("the requirement instruction leaves it out without saying where it goes", ROLE,
+    ("the requirement instruction leaves it out without saying where it goes", "beeverforge/product/acts.py",
      'f"that is a card they asked for, below. {STAGED_AFTER_YOUR_REPLY} If they "',
      'f"that is not a requirement. {STAGED_AFTER_YOUR_REPLY} If they "'),
-    ("another instruction draws the line again", ROLE,
+    ("another instruction draws the line again", "beeverforge/product/acts.py",
      '            f"design. {STAGED_AFTER_YOUR_REPLY}\\n\\n"\n',
      '            f"design. Nor {SHOWN_OR_WORDED}. {STAGED_AFTER_YOUR_REPLY}\\n\\n"\n'),
     ("the line widens to any change, whatever it contradicts", ROLE,
