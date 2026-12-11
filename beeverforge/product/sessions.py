@@ -126,6 +126,8 @@ class Deleted:
     indexed: int
     searches: int
     complete: bool
+    #: the entries of the role's memory distilled from it (`memory/people.py`)
+    memories: int = 0
     erased: tuple[str, ...] = ERASED
     stays: tuple[str, ...] = STAYS
 
@@ -133,8 +135,9 @@ class Deleted:
 def delete(project, *, conversation: str) -> Deleted:
     """Erase `conversation` — see the module's table. The caller has already decided the caller may
     (one's own private one, or a shared one the caller opened or administers; the room never).
-    RAISES `filelock.Waited` when a store stayed locked past the wait: a deletion that did not run
-    everywhere is never reported as done."""
+    RAISES `filelock.Waited` when a store stayed locked past the wait, and what the role's memory
+    store raised (after every other erasure ran): a deletion that did not run everywhere is never
+    reported as done."""
     from beeverforge.memory import thread, transcript
     from beeverforge.memory.recall import forget_conversation as forget_remembered
     from beeverforge.paths import project_memory_dir
@@ -146,6 +149,21 @@ def delete(project, *, conversation: str) -> Deleted:
 
     key = product_key(project)
     lines, complete = transcript.erase(project, thread=conversation)
+    from beeverforge.memory import people
+
+    # THE ROLE'S MEMORY OF IT FIRST (ADR-0060): the events are the source the index folds its
+    # memory items from, so the source goes before the index that would be rebuilt from it
+    # ...and a failure of it never leaves the other erasures undone: it is said by name, the
+    # rest runs, and it is raised at the end - a deletion that did not run everywhere is never
+    # reported as done
+    memories, memory_failed = 0, None
+    try:
+        memories = people.forget_conversation(project, conversation)
+    except Exception as exc:  # noqa: BLE001 - raised below, after the other erasures
+        memory_failed = exc
+        log.warning("BEEVERFORGE_PRODUCT_MEMORY_NOT_ERASED product=%s conversation=%s (%s) - the "
+                    "other erasures go on and this is raised when they are done",
+                    key, conversation, str(exc)[:160])
     summaries = thread.forget(project, conversation)
     remembered = forget_remembered(str(getattr(project, "name", "") or ""), conversation,
                                    index_dir=project_memory_dir(project))
@@ -166,11 +184,14 @@ def delete(project, *, conversation: str) -> Deleted:
     else:
         shared.forget(key, conversation)
     log.warning("BEEVERFORGE_PRODUCT_CONVERSATION_DELETED product=%s lines=%d summaries=%d "
-                "remembered=%d indexed=%d searches=%d files=%d plans=%d waiting=%d complete=%s",
+                "remembered=%d indexed=%d searches=%d files=%d plans=%d waiting=%d memories=%d "
+                "complete=%s",
                 key, lines, summaries, remembered, indexed, searches, files, planned, dropped,
-                complete)
+                memories, complete)
+    if memory_failed is not None:
+        raise memory_failed
     return Deleted(lines=lines, remembered=remembered, indexed=indexed, searches=searches,
-                   complete=complete)
+                   complete=complete, memories=memories)
 
 
 def _drop_what_waits(project, conversation: str) -> int:
@@ -233,6 +254,9 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
     erased = True
     try:
         transcript.erase(project, thread=conversation)
+        from beeverforge.memory import people
+
+        people.forget_conversation(project, conversation)
         thread.forget(project, conversation)
         forget_remembered(str(getattr(project, "name", "") or ""), conversation,
                           index_dir=project_memory_dir(project))

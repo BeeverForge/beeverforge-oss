@@ -204,15 +204,18 @@ def conversations(where, members=()) -> dict[str, int]:
     RAISES `Unforgettable`, nothing deleted, for a partition somebody else also writes under and
     for a store that does not delete — `transcript.forget`'s two refusals, each in its own words.
     Anything else a store raises is raised as itself: a failure, never a refusal."""
-    from beeverforge.memory import transcript
+    from beeverforge.memory import thread, transcript
 
+    # THE STORE'S CAPABILITY IS CHECKED BEFORE ANYTHING GOES: the summaries and the memory events
+    # are deleted by kind through the same store as the rows, and a refusal after the transcript
+    # was deleted would be "nothing deleted" said about a half-deleted conversation
+    _sink()
     try:
         rows = transcript.forget(where)
     except (ValueError, NotImplementedError) as exc:
         raise Unforgettable(str(exc)) from exc
     counts = {"conversation rows": rows}
-    from beeverforge.memory import thread
-
+    # THE ROLLING SUMMARIES ARE DERIVED PERSONAL TEXT under the partition's key, marked or not
     counts["conversation summaries"] = thread.forget_product(where.key)
     if where.marked:
         from beeverforge.product.attachments import forget_product
@@ -222,6 +225,15 @@ def conversations(where, members=()) -> dict[str, int]:
         counts["index lines"] = forget_conversations(where.key, list(members))
         counts["files sent in them"] = forget_product(where.key)
         counts["people who named them"] = forget_names(where.key)
+        # WHAT THE ROLE REMEMBERED OF ITS PEOPLE (ADR-0060): the cards and the nameless views are
+        # derived from the conversations just deleted, and a store that does not delete by kind
+        # refuses here by name, as it does for the transcript
+        from beeverforge.memory import people
+
+        try:
+            counts["memory events"] = people.forget_product(where.key)
+        except NotImplementedError as exc:
+            raise Unforgettable(str(exc)) from exc
     return counts
 
 

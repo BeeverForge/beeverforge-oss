@@ -57,7 +57,13 @@ MetricKind = Literal["agent_run", "job", "product_sweep", "techlead_watch", "age
                      # A conversation's rolling summary and thread notes (`memory/thread.py`, lot
                      # 6): one row per conversation, beside its transcript rows, replaced as the
                      # cut moves forward. Read only by the role's own read of that conversation.
-                     "thread_summary"]
+                     "thread_summary",
+                     # What the product role REMEMBERS of its people and its product, one append-
+                     # only event per row (`memory/people.py`, lot 6, ADR-0060): a card entry, a
+                     # correction, a tombstone, the span a distiller has read. They are produced by
+                     # a model or a person and cannot be recomputed from the lines, so they are a
+                     # source of truth beside the conversation rows - and they carry NO expiry.
+                     "memory"]
 
 
 class MetricRecord(BaseModel):
