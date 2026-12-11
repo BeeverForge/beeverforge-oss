@@ -160,12 +160,20 @@ class _Board:
         return list(self.tickets.values()), ""
 
 
+class _Thread(list):
+    """The comments posted, as a list the tests inspect, and callable as the port reads them."""
+
+    def __call__(self, ref, *, limit=0):
+        from beeverforge.adapters.tracker.base import TicketComment
+        return [TicketComment(author="Nina", body=b) for r, b in self if r == ref]
+
+
 class _Tracker:
     """The tracker at the production seam, recording what was asked of it."""
 
     def __init__(self, *, breaks: str = "") -> None:
         self.closed: list[tuple[str, str]] = []
-        self.comments: list[tuple[str, str]] = []
+        self.comments: list[tuple[str, str]] = _Thread()
         self.bodies: list[tuple[str, str]] = []
         self.titles: list[tuple[str, str]] = []
         self.breaks = breaks

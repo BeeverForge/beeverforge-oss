@@ -6912,7 +6912,8 @@ class ProductModule:
                     f"below instead. Rewrite what has to be true for it to count as done, at the "
                     f"level of the PRODUCT and ONLY from this requirement: nothing may go in that "
                     f"the requirement does not ask for, and what it changed from the earlier text "
-                    f"has to show.\n\n"
+                    f"has to show. The platform renames the REQ prefix of the card's title "
+                    f"itself: never ask about the title.\n\n"
                     f"## Requirement REQ-{req.number:04d} — {req.title}\n\n{req.body}\n\n"
                     f"## Card #{card.number} — {card.title}\n\n{card.body}\n\n"
                     + self._REFINE_SCHEMA))
@@ -6973,16 +6974,68 @@ class ProductModule:
 
         forget_board(getattr(self.project, "name", ""))
         detail = criteria_counted(len(criteria), language=lang)
+        retitled = self._follow_the_requirement(tracker, card, requirement)
+        if retitled[0]:
+            # The prompt shows the OLD title, so the model may ask whether it should cite the new
+            # number — the platform has just done that and the note says so: asking too is noise.
+            # ONLY A QUESTION ABOUT THE TITLE: the card's body still cites the old requirement, so
+            # a question on what changed names the old number too, and it must reach the card. What
+            # is left out is named in the log, never dropped without a trace.
+            old = re.compile(rf"REQ-0*{int(retitled[0][4:])}\b", re.IGNORECASE)
+            kept, moot = [], []
+            for q in answer.get("questions") or ():
+                about_the_title = old.search(str(q)) and _TITLE_WORDS.search(str(q))
+                (moot if about_the_title else kept).append(q)
+            if moot:
+                log.info("BEEVERFORGE_PRODUCT_ALIGN_TITLE_QUESTION_LEFT_OUT card=#%s "
+                         "questions=%r — the platform renamed %s to %s itself", number, moot,
+                         *retitled)
+            answer["questions"] = kept
+        # WHAT THE CARD STILL SAYS, so a question is asked once: the comments only. `_rewritten`
+        # always drops the Open questions section, so a question whose only copy was there is
+        # listed in the note — counting it "still open, above" would let it vanish from the card.
+        # A thread that cannot be read (an exception, or `None` by the port's contract) is not an
+        # empty one: the questions are posted as before and the log says why.
+        try:
+            thread = tracker.comments(f"#{number}")
+            if thread is None:
+                raise RuntimeError("the tracker answered None: the thread could not be read")
+            earlier = [c.body for c in thread]
+        except Exception as exc:  # noqa: BLE001 — an unread thread repeats, it never blocks
+            log.info("BEEVERFORGE_PRODUCT_ALIGN_THREAD_UNREAD card=#%s (%s) — its open questions "
+                     "are listed again, the earlier ones could not be read", number, exc)
+            earlier = []
         try:
             tracker.comment(f"#{number}", align_note(
                 requirement=requirement, questions=answer.get("questions") or (), language=lang,
-                agent_name=self._name()))
+                agent_name=self._name(), retitled=retitled,
+                written=earlier))
         except Exception as exc:  # noqa: BLE001 — the card was rewritten; the note explains it
             log.warning("BEEVERFORGE_PRODUCT_ALIGN_UNEXPLAINED card=#%s requirement=%s (%s) — the "
                         "criteria were replaced and nothing on the card says so", number,
                         requirement, exc)
             detail = card_said("align_unnoted", number=number, language=lang)
         return WriteResult(ok=True, ref=f"#{number}", detail=detail)
+
+    def _follow_the_requirement(self, tracker, card, requirement: int) -> tuple[str, str]:
+        """An OPEN card's `REQ-NNNN` title prefix moved to the requirement it now carries out
+        (#996) — `(old, new)`, or `("", "")` when nothing changed: a closed card keeps its
+        title, a title with no such prefix has nothing to move, and a tracker that cannot rename
+        leaves the card as it is."""
+        found = _TITLE_PREFIX_RE.match(card.title or "")
+        rename = getattr(tracker, "update_title", None)
+        new = f"REQ-{requirement:04d}"
+        # THE NUMBER, NOT THE TEXT: `REQ-4` and `REQ-0004` are the same requirement
+        if (card.state == "closed" or not found or rename is None
+                or int(found[1][4:]) == requirement):
+            return "", ""
+        try:
+            rename(f"#{card.number}", card.title[:found.start(1)] + new + card.title[found.end(1):])
+        except Exception as exc:  # noqa: BLE001 — the criteria were rewritten; the title is a courtesy
+            log.warning("BEEVERFORGE_PRODUCT_ALIGN_TITLE card=#%s (%s) — the title still cites %s",
+                        card.number, exc, found[1])
+            return "", ""
+        return found[1], new
 
     def orphaned_cards(self) -> list[tuple[str, int, int]]:
         """`(card, the requirement it cites, the promise it should cite)` — read-only, no model.
@@ -7322,6 +7375,13 @@ def _with_the_instruction(body: str, text: str) -> str:
     answer. Headings inside `text` are flattened, so it can never open a section of its own."""
     said = "\n".join(re.sub(r"^\s*#+\s*", "", line) for line in (text or "").strip().splitlines())
     return _with_section(body, _NEXT_ATTEMPT, f"## {_NEXT_ATTEMPT}\n\n{said}")
+
+
+#: The requirement a card's title starts with: `REQ-0004: Reassign a request`.
+_TITLE_PREFIX_RE = re.compile(r"^\s*(REQ-\d+)(?=\s*[:—–-])")
+#: WHAT MAKES A QUESTION ONE ABOUT THE TITLE (#996), in each language a question may come in: the
+#: old number alone is not enough, since the card's body cites it too.
+_TITLE_WORDS = re.compile(r"(?i)\b(?:titles?|titled|t[ií]tulos?)\b")
 
 
 def _rewritten(body: str, canonical: str, headings: tuple[str, ...]) -> str:

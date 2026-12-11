@@ -56,6 +56,7 @@ MUTATIONS = [
 
     # 5. the redraft
     ("the redraft reads the person's words instead of the findings", CARDS,
-     "            feedback = list(said.findings) or list(said.because)\n        if attempt == ATTEMPTS",
-     "            feedback = list(said.told) or list(said.because)\n        if attempt == ATTEMPTS"),
+     # re-pinned for #993: `only_length` now sits between the feedback and the attempt bound
+     "            feedback = list(said.findings) or list(said.because)\n        only_length",
+     "            feedback = list(said.told) or list(said.because)\n        only_length"),
 ]

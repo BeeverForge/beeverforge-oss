@@ -169,8 +169,9 @@ MUTATIONS = [
      "                                   already=())\n",
      SAID_ALREADY),
     ("the summary does not say the card already on the board", VOICE,
-     "    if already:\n        out += said(\"already\")",
-     "    if False:\n        out += said(\"already\")",
+     "                                             refs=_joined([ref_label(r) for r in already],\n"
+     "                                                          said(\"and\")))",
+     "                                             refs=\"\")",
      SAID_ALREADY),
     ("the panel's rows carry no front, so the panel says the old sentences", ACTIVITIES,
      "            **{name: str(getattr(r, name, \"\") or \"\") for name in _FRONT_FIELDS},\n",

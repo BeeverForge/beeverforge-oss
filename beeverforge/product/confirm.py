@@ -1249,13 +1249,16 @@ def _breakdown_reply(results, number: int, name: str, lang=None, project=None, *
     placed = [r for r in fresh if not _unfinished(r)]
 
     said = _said(lang)
-    listed = ", ".join(r.ref for r in landed if r.ref)
-    noun = said["task"][0 if len(landed) == 1 else 1]
+    # A CARD THAT WAS THERE IS NAMED ONCE, in its own sentence below, not also in this list: this
+    # turn made the others
+    made = fresh or landed
+    listed = ", ".join(r.ref for r in made if r.ref)
+    noun = said["task"][0 if len(made) == 1 else 1]
     tail = f": {listed}" if listed else ""
     # nothing was created and nothing was moved: "became" would claim this turn did something
     # THE EMPHASIS IS THE CONVERSATION'S: the catalog's surfaces print it as literal asterisks
     # (`breakdown_outcome`, `test_the_layer_does_not_learn_a_transport`)
-    count = f"**{len(landed)}**" if marked else str(len(landed))
+    count = f"**{len(made)}**" if marked else str(len(made))
     out = head + said["became" if fresh else "already_split"].format(
         number=number, count=count, noun=noun, tail=tail)
     if placed:
