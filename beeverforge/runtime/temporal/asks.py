@@ -588,7 +588,8 @@ def apply_answer(project, tracker, loop, *, answer: str, who: str, lang: str, no
 
 
 def apply_the_answer_on_the_card(project, tracker, ref: str, *, question: str, requirement: str,
-                                 answer: str, who: str, lang: str) -> Applied:
+                                 answer: str, who: str, lang: str,
+                                 settles: list[str] | None = None) -> Applied:
     """The answer to a question about a card that is still in Backlog: the decision recorded and
     the answer written on the card, and NOTHING moved — the Tech Lead's own check decides whether
     the card may be queued, and is asked again."""
@@ -596,8 +597,9 @@ def apply_the_answer_on_the_card(project, tracker, ref: str, *, question: str, r
 
     result = ProductModule(project, via="api").record_answer(
         about=" ".join(question.split())[:120], question=question, answer=answer, said_by=who,
-        where=f"card #{ref}",
-        **({"requirement": int(requirement)} if str(requirement).isdigit() else {}))
+        where=f"card #{ref}" if ref else "the conversation",
+        **({"requirement": int(requirement)} if str(requirement).isdigit() else {}),
+        **({"settles": settles} if settles else {}))
     recorded = bool(result.ok or result.existed)
     on_the_card = (write_the_answer_on_the_card(tracker, ref, question=question, answer=answer,
                                                 who=who, lang=lang) if ref else False)

@@ -163,6 +163,8 @@ SENTENCES = {
     "_w('accept_not_found')": "NOT_FOUND",
     "_w('decision_not_found')": "NOT_FOUND",
     "_w('drop_not_found')": "NOT_FOUND",
+    # questions open: its gate conversation still holds open questions (409, ADR-0047)
+    "questions_still_open()": "QUESTIONS_OPEN",
     # not waiting: the state does not admit it now (409)
     "breakdown_said('retired')": "NOT_WAITING",
     "record_said('decision_on_retired')": "NOT_WAITING",

@@ -5413,6 +5413,10 @@ def _breakdown_row(r) -> dict:
             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
             "refusal": str(getattr(r, "refusal", "") or ""),
             "waits_for_code": bool(getattr(r, "waits_for_code", False)),
+            # A FRONT ROUTED TO THE REQUIREMENTS HAS NO REF AND IS NOT A CARD: without this key the
+            # panel rebuilt it as an ok row with no ref and counted it among the tasks ("became 4
+            # tasks: #26, #27, #28")
+            "routed": dict(r.routed) if getattr(r, "routed", None) else None,
             **{name: str(getattr(r, name, "") or "") for name in _FRONT_FIELDS},
             "waiting_at": int(getattr(r, "waiting_at", 0) or 0)}
 
