@@ -325,6 +325,9 @@ PARAMS: dict[str, str] = {
     "promote": "`true` to carry the change on through the promotion chain after it lands",
     "sandbox": "`true` to run the job without letting it write anywhere real",
     "durable": "`true` to run on the durable engine rather than in this process",
+    # the role's memory of a person (flow v2 lot 6)
+    "entry": "the id of one entry of your card, as the memory list gives it",
+    "forget_all": "`true` to have everything on your card forgotten, with the yes of the person",
     # the product role
     "token": "the token identifying the proposal being answered — copy it from the proposal",
     "thread": "the conversation this turn belongs to, if continuing one",

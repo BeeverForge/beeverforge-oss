@@ -1,11 +1,8 @@
 # ADR 0060 — The PO knows, and says what its audience may hear
 
-- **Status:** **Accepted** (decided by the product owner on 2026-12-09). **Slice 3 is built:** the
-  log, its marks and its erasure (`memory/people.py`), the distiller (`product/remember.py`) and the
-  check itself (`product/confidence.py`). **Slice 4 is not built yet** (#1098, the next change): the
-  three blocks fed to a turn (§2), the check run on every reply before it is sent
-  (`product/engine.py`'s `_guarded`, §3), and the rows `product_memory_of_me` and
-  `product_memory_correct` (§1). Where this record says a turn or a reply, it is slice 4.
+- **Status:** **Accepted** (decided by the product owner on 2026-12-09; built in lot 6, slices 3 and
+  4: `memory/people.py`, `product/remember.py`, `product/confidence.py`, `product/engine.py`'s
+  `_guarded`).
 - **Date:** 2026-12-09
 - **Amends:** ADR-0026 §1 (the line moves), ADR-0032 §3 (the client never receives a code link),
   ADR-0051 D5, D9 and D14 (names, anonymity, addressing), ADR-0053 D10 (visibility per document).

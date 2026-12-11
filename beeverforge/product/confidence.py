@@ -72,14 +72,23 @@ REPRODUCTION, ATTRIBUTION, EXISTENCE = "reproduction", "attribution", "existence
 #: the phrasing the rule is about, and a model that avoids the phrases while saying the thing is the
 #: limit named in the module's docstring.
 _EXISTENCE = {
-    "en": (r"\bin private\b", r"\bprivately\b", r"\bprivate (?:conversation|chat|talk|message)s?\b",
+    "en": (r"\bin private\b", r"\bprivately\b", r"\bprivate (?:conversation|chat|talk)s?\b",
            r"\b(?:confided|confides)\b", r"\bin confidence\b", r"\boff the record\b",
            r"\b(?:someone|somebody|another person|a colleague) (?:told|said to|mentioned to) me\b"),
-    "pt-BR": (r"\bem particular\b", r"\bem privado\b", r"\bprivadamente\b",
+    # "em particular" is also the ordinary "in particular" ("Em particular, o relatório...",
+    # "Você disse, em particular, que..."), so it is read as "in private" only RIGHT AFTER a verb
+    # of telling, with at most its pronoun between ("disse-me em particular", "me disse isso em
+    # particular", "falou comigo em particular") - never across a comma or a clause. Written once:
+    # every language's patterns are read on every reply (`_EXISTENCE_RE`), European ones included
+    "pt-BR": (r"\b(?:dit[oa]s?|disse(?:ram)?|cont(?:ou|aram|ad[oa]s?)|falou|falaram|"
+              r"confidenci(?:ou|aram|ad[oa]s?))(?:-(?:me|nos|lhe|lhes))?"
+              r"(?:\s+(?:isso|isto|me|nos|lhe|lhes|comigo|connosco|conosco|a\s+mim))?"
+              r"\s+em particular\b",
+              r"\bem privado\b", r"\bprivadamente\b",
               r"\bconversas? privadas?\b", r"\bconfidenci(?:ou|aram|ou-me)\b",
               r"\bem confian[cç]a\b", r"\bextraoficialmente\b",
               r"\b(?:algu[eé]m|outra pessoa|um colega) (?:me )?(?:disse|contou|falou)\b"),
-    "pt-PT": (r"\bem privado\b", r"\bem particular\b", r"\bconversas? privadas?\b",
+    "pt-PT": (r"\bem privado\b", r"\bconversas? privadas?\b",
               r"\bconfidenciou[- ]me\b", r"\bem confian[cç]a\b",
               r"\b(?:algu[eé]m|outra pessoa|um colega) (?:me )?(?:disse|contou|falou)\b"),
 }

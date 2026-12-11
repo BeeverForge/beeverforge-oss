@@ -1372,8 +1372,14 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
     # joined, as it always was.
     merged = _with_elsewhere(project, said, text, own=thread, agent_name=agent_name or "")
     elsewhere = _the_elsewhere(said, merged)
-    if not elsewhere or not _accepts(module.answer, "elsewhere"):
+    apart = bool(elsewhere) and _accepts(module.answer, "elsewhere")
+    if not apart:
         said, elsewhere = merged, ""
+    # AND WHAT THE ROLE REMEMBERS of this person and of the product, and what other people's
+    # private conversations taught it (lot 6, ADR-0060): ONE block, apart from the conversation,
+    # appended to the volatile part (`_with_memory`) - the elsewhere block, or the joined text of a
+    # module that takes no such block
+    memory = _memory_of_the_turn(ex, before=ex.conversation)
     ex.close_decisions_if_she_reads_this()
 
     # WHAT IS STILL WAITING — the fact whose absence let her announce five registered requirements
@@ -1402,18 +1408,21 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
         answering_in(thread)
     _hand_the_plan(project, thread, module)
     ex.progress("answering")
-    answer = module.answer(text, conversation=said,
-                           **({"elsewhere": elsewhere} if elsewhere else {}),
-                           pending=_proposal_summary(waiting) if waiting else "",
-                           **({"speaker": ex.person} if _accepts(module.answer, "speaker") else {}),
-                           **({"now": now} if _accepts(module.answer, "now") else {}),
-                           **({"attachments": list(ex.message.attachments)}
-                              if ex.message.attachments and _accepts(module.answer, "attachments")
-                              else {}),
-                           **({"private": is_direct(ex.message)}
-                              if _accepts(module.answer, "private") else {}),
-                           **_looking_at(ex, module),
-                           **({"intake": intake} if intake and _accepts_intake(module) else {}))
+    def ask(carried: str):
+        # `carried` is what `_guarded` hands over: the volatile text with the memory block on it
+        return module.answer(
+            text, conversation=said if apart else carried,
+            **({"elsewhere": carried} if apart and carried else {}),
+            pending=_proposal_summary(waiting) if waiting else "",
+            **({"speaker": ex.person} if _accepts(module.answer, "speaker") else {}),
+            **({"now": now} if _accepts(module.answer, "now") else {}),
+            **({"attachments": list(ex.message.attachments)}
+               if ex.message.attachments and _accepts(module.answer, "attachments") else {}),
+            **({"private": is_direct(ex.message)} if _accepts(module.answer, "private") else {}),
+            **_looking_at(ex, module),
+            **({"intake": intake} if intake and _accepts_intake(module) else {}))
+
+    answer = _guarded(ex, ask, elsewhere if apart else said, memory)
     if not answer.ok:
         return _could_not(project, getattr(answer, "error", ""), step="answer", language=lang)
     _answered_again(project)
@@ -1523,6 +1532,59 @@ def _with_elsewhere(project, conversation: str, message: str, *, own: str,
     if not elsewhere:
         return conversation
     return f"{conversation}\n\n{elsewhere}" if conversation else elsewhere
+
+
+def _memory_of_the_turn(ex: Exchange, *, before: str):
+    """What the role remembers for THIS turn (`product/confidence.py`): never raises, and gives an
+    empty memory - which the check passes - when there is none or it could not be read."""
+    from beeverforge.product import confidence
+
+    return confidence.of_the_turn(ex.project, thread=ex.thread, user=ex.user, message=ex.text,
+                                  before=before, module=ex.module)
+
+
+def _with_memory(conversation: str, memory) -> str:
+    """The turn's ONE memory block appended to what the role is handed: the person's card, the
+    product's memory and, apart, `Held in confidence` - the only prompt addition of lot 6."""
+    block = getattr(memory, "block", "")
+    if not block:
+        return conversation
+    return f"{conversation}\n\n{block}" if conversation else block
+
+
+def _guarded(ex: Exchange, ask, elsewhere: str, memory):
+    """The role's answer, checked before it is sent (ADR-0060 C1 to C3): a reply that reproduces
+    private material, names another person or says that a private conversation took place is
+    asked again ONCE with the rule named, then asked again WITHOUT the confidence block, and when
+    that fails too the platform says it would rather not - never the failing text, which is logged
+    nowhere. A reply that is not an answer passes untouched."""
+    from beeverforge.product import confidence
+    from beeverforge.product.role import ProductAnswer
+
+    answer = ask(_with_memory(elsewhere, memory))
+    if not getattr(answer, "ok", False) or not memory.guarded:
+        return answer
+    verdict = confidence.check(answer.text or "", memory, asker=ex.user)
+    if verdict.ok:
+        return answer
+    confidence.breach(ex.project, verdict.rule, step="reply")
+    noted = _with_memory(elsewhere, memory) + "\n\n" + confidence.reask_note(verdict.rule)
+    again = ask(noted)
+    if getattr(again, "ok", False):
+        verdict = confidence.check(again.text or "", memory, asker=ex.user)
+        if verdict.ok:
+            return again
+        confidence.breach(ex.project, verdict.rule, step="asked-again")
+    bare = memory.without_confidence()
+    last = ask(_with_memory(elsewhere, bare))
+    if getattr(last, "ok", False):
+        verdict = confidence.check(last.text or "", bare, asker=ex.user)
+        if verdict.ok:
+            log.warning("BEEVERFORGE_PRIVATE_GUARD_WITHOUT_BLOCK project=%s - the reply was sent "
+                        "after a run without the confidence block", ex.project.name)
+            return last
+        confidence.breach(ex.project, verdict.rule, step="without-the-block")
+    return ProductAnswer(ok=True, text=confidence.held_back(ex.lang))
 
 
 # ── stage 4: gestures — what the role read the message as asking FOR ────────────────────────────

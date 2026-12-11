@@ -383,6 +383,9 @@ OWNED = {
                      # a person's conversations (#335) are listed through the same seam, so the
                      # owner rule is the module's and never a front end's
                      "product_sessions/product_session_rename/product_session_delete/"
+                     # what the role remembers of a person (lot 6, ADR-0060): the card is read and
+                     # corrected through the module's seam, so the owner rule is the row's
+                     "product_memory_of_me/product_memory_correct/"
                      # shared conversations (#1029, #1023), through the same seam
                      "product_shared_create/product_session_share/product_conversation/"
                      # filing a conversation's file (#336) writes through the module's semaphore

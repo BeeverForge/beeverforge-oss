@@ -4557,6 +4557,91 @@ async def _product_cases(*, project: str, by: Actor, thread: str = "") -> Outcom
              "result": dict(c.result), "note": c.note} for c in cases]
     text = "\n\n".join(f"{c.opened_by}:\n{render_case(c)}" for c in cases)
     return done(text or "nothing is in progress in this conversation.", thread=key, cases=rows)
+async def _product_memory_of_me(*, project: str, by: Actor) -> Outcome:
+    """What the product role remembers about YOU (lot 6, ADR-0060): your card - what you asked,
+    decided and prefer, and what is open with you - exactly as it is written in its memory, so you
+    can correct it (`product_memory_correct`). It is yours alone: another person's card is never
+    read here, whatever this is asked with, and what the role learned from other people's
+    conversations is not on it."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.memory import people
+    from beeverforge.product.conversation import is_private
+
+    own = str(getattr(by, "conversation", "") or "").strip()
+    if not is_private(own):
+        return refused(DENIED, "only a person this panel identified has a card of their own - "
+                               "the project's room is everybody's")
+    me = people.person_digest(own, str(getattr(by, "id", "") or ""))
+    try:
+        card = await asyncio.to_thread(people.card_of, proj, me)
+    except Exception as exc:  # noqa: BLE001 - said, never a stack trace on the page
+        log.warning("[%s] could not read the memory of a person (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read what I remember about you just now - try "
+                                    "again in a moment.")
+    rows = [{"entry": e.id, "kind": e.kind, "text": e.text} for e in card]
+    said = ("\n".join(f"- {e.kind}: {e.text}" for e in card)
+            or "I do not remember anything about you yet.")
+    return done(said, entries=rows)
+
+
+async def _product_memory_correct(*, project: str, by: Actor, entry: str = "", text: str = "",
+                                  forget_all: bool = False) -> Outcome:
+    """Edit or remove one entry of YOUR card - or all of it ("forget me") - and be respected
+    (lot 6, ADR-0060). An edit is a superseding event, a removal a forget, and both leave a
+    tombstone, so the role does not learn the entry again from the lines it keeps. Another
+    person's entry is NOT_FOUND to you, never DENIED: what you cannot read you cannot name."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.memory import people
+    from beeverforge.product.conversation import is_private
+
+    own = str(getattr(by, "conversation", "") or "").strip()
+    if not is_private(own):
+        return refused(DENIED, "only a person this panel identified has a card of their own - "
+                               "the project's room is everybody's")
+    me = people.person_digest(own, str(getattr(by, "id", "") or ""))
+    named = str(entry or "").strip()
+    if not forget_all and not named:
+        return refused(INVALID, "say which entry to change - and its new text, or nothing to "
+                                "remove it.")
+    if not forget_all and len(" ".join(str(text or "").split())) > people.TEXT_CHARS:
+        # AN ENTRY KEEPS `TEXT_CHARS` CHARACTERS: an edit past that would be cut while the answer
+        # says it is kept as written, so it is refused and the entry stands
+        return refused(INVALID, f"an entry keeps at most {people.TEXT_CHARS} characters - say it "
+                                "shorter, and nothing is changed until then.")
+    try:
+        if forget_all:
+            gone = await asyncio.to_thread(people.forget_person, proj, me)
+            changed = {"removed": gone}
+        else:
+            corrected = await asyncio.to_thread(people.correct, proj, person=me, entry=named,
+                                                text=text)
+            if not corrected.ok and corrected.reason == people.NOT_WRITTEN:
+                raise RuntimeError("the store did not take the correction")
+            if not corrected.ok:
+                return refused(NOT_FOUND, "there is no such entry on your card.")
+            changed = {"removed": 1 if corrected.removed else 0,
+                       "entry": corrected.entry.id if corrected.entry else ""}
+        from beeverforge.product.index.retrieval import refresh_memory
+
+        await asyncio.to_thread(refresh_memory, proj)
+    except Exception as exc:  # noqa: BLE001 - said, and nothing is reported changed
+        log.warning("[%s] could not correct the memory of a person (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not change what I remember about you just now, and "
+                                    "nothing is reported changed - try again.")
+    said = ("done: I have forgotten everything on your card." if forget_all
+            else "done: that entry is gone and I will not learn it again." if not text.strip()
+            else "done: I have corrected that entry, and I will keep it as you wrote it.")
+    return done(said, **changed)
+
+
 async def _product_recall(*, project: str, query: str, by: Actor) -> Outcome:
     """What was said about something, anywhere in this project — by whom, where, when (#33 hole 3).
 
@@ -12050,6 +12135,30 @@ CATALOG: dict[str, ActionSpec] = {
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
             optional=("thread",),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_memory_of_me",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="what the product role remembers about you - your card, as it is written, "
+                    "which you may then correct",
+            run=_product_memory_of_me,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=(),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_memory_correct",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="edit or remove one entry of your card - or all of it, to be forgotten - and "
+                    "the product role will not learn it again from what you said",
+            run=_product_memory_correct,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("entry", "text", "forget_all"),
             needs_admin=False,
         ),
         ActionSpec(
