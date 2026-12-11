@@ -98,11 +98,16 @@ def test_two_slots_b_waits_on_a_both_in_the_column_only_a_starts(monkeypatch, tm
 
 
 def test_a_card_held_by_the_box_gate_holds_the_card_that_waits_on_it(monkeypatch, tmp_path):
-    _world(monkeypatch, tmp_path, cards=[(WEB, []), ("2", [WEB]), ("3", ["2"]), ("4", [])],
-           unproven=("acme/web",))
+    plain = _world(monkeypatch, tmp_path, cards=[(WEB, []), ("2", []), ("3", []), ("4", [])],
+                   unproven=("acme/web",))
     _floor(monkeypatch, 5)
+    _scan()
+    reads = _world(monkeypatch, tmp_path,
+                   cards=[(WEB, []), ("2", [WEB]), ("3", ["2"]), ("4", [])],
+                   unproven=("acme/web",))
 
     assert _scan() == ["4"]
+    assert sorted(reads) == sorted(plain), "a card the column holds was asked about again"
 
 
 def test_a_card_waits_while_its_prerequisite_runs_and_starts_when_it_closes(monkeypatch, tmp_path):

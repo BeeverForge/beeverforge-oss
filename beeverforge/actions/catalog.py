@@ -5334,6 +5334,69 @@ async def _product_correct_card(*, project: str, number: str, by: Actor, text: s
     return _write_outcome(result, did=f"corrected #{ref}", project=proj.name)
 
 
+async def _product_correct_split(*, project: str, number: str, by: Actor, criteria: object = None,
+                                 depends_on: object = None, verified_by: object = None,
+                                 yes: object = False) -> Outcome:
+    """Correct how the work of a requirement is split on one of its cards — the criteria it
+    carries, how each is verified, which cards it waits for — with the requirement untouched
+    (lot 3 S2, #1015).
+
+    THE ONE DOOR for the panel, the CLI and the Tech Lead. What the product promises is still
+    changed in the requirement (`product_align_card` follows); this is the other half. It spends no
+    agent pass. `criteria` is a list or one criterion per line, `depends_on` a list or
+    comma-separated refs (`none` alone clears them; empty or absent leaves them), `verified_by`
+    a mapping or one `criterion => how` per line."""
+    import asyncio
+
+    module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    ref = str(number or "").strip().lstrip("#")
+    if not ref:
+        return refused(INVALID, "say which card to correct.")
+    if not _said_yes(yes):
+        return refused(INVALID, f"nothing was changed: #{ref} stays as it is without `yes`.")
+    bar = [c.strip() for c in (criteria if isinstance(criteria, (list, tuple))
+                               else str(criteria or "").splitlines()) if str(c).strip()]
+    clears = _clears_the_waits(depends_on)
+    waits = _listed(depends_on)
+    if clears:
+        waits = []
+    elif _NO_WAITS in {w.lower() for w in waits}:
+        return refused(INVALID, f"`depends_on` says `{_NO_WAITS}` beside other cards: say "
+                                f"`{_NO_WAITS}` alone to make #{ref} wait for nothing, or list "
+                                f"the cards it waits for.")
+    if isinstance(verified_by, dict):
+        how = {str(k).strip(): str(v).strip() for k, v in verified_by.items()}
+    else:
+        how = {}
+        for line in str(verified_by or "").splitlines():
+            what, arrow, said = line.partition("=>")
+            if arrow and what.strip() and said.strip():
+                how[what.strip()] = said.strip()
+    if not bar and not waits and not how and not clears:
+        return refused(INVALID, f"say what to change on #{ref}: its criteria, how each is "
+                                f"verified or what it waits for — a correction with none changes "
+                                f"nothing.")
+    result = await asyncio.to_thread(lambda: module.correct_split(
+        ref, actor=by.id, criteria=bar or None,
+        depends_on=waits if (waits or clears) else None,
+        verified_by=how or None))
+    return _write_outcome(result, did=f"corrected the split of #{ref}", project=proj.name)
+
+
+#: The word that clears a card's waits. An absent or empty `depends_on` is "unchanged": a form that
+#: sends an empty field means it did not touch it, and must never drop what the card waits for.
+_NO_WAITS = "none"
+
+
+def _clears_the_waits(value: object) -> bool:
+    """Whether `depends_on` SAYS `none` — the card then waits for nothing — and nothing else: an
+    empty value, `[]` or a field left out is unchanged, never a clearing. `none` beside a card is
+    neither (the row refuses it)."""
+    return [w.lower() for w in _listed(value)] == [_NO_WAITS]
+
+
 async def _product_board(*, project: str, by: Actor, card: str = "") -> Outcome:
     """The cards on the board, and one card's own view — for the product surface (#384).
 
@@ -11494,6 +11557,21 @@ CATALOG: dict[str, ActionSpec] = {
             choose_when="when a card the product role opened from a request or a defect says the "
                         "wrong thing and the factory has not taken it up — the board refuses to "
                         "edit those cards, and this is the product owner's way to change one",
+        ),
+        ActionSpec(
+            name="product_correct_split",
+            scope=PRODUCT,
+            summary="correct how the work of a requirement is split on one of its cards — the "
+                    "criteria it carries, how each is verified, which cards it waits for — "
+                    "without changing the requirement",
+            run=_product_correct_split,
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "number"),
+            optional=("criteria", "depends_on", "verified_by", "yes"),
+            choose_when="when a card of a requirement should carry other criteria, be verified "
+                        "another way or wait for another card, and what the product promises is "
+                        "the same — a criterion no other card carries is never dropped; a change "
+                        "of promise goes through the requirement and `product_align_card`",
         ),
         ActionSpec(
             name="product_align_card",

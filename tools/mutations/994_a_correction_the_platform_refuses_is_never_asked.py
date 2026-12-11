@@ -69,8 +69,8 @@ MUTATIONS = [
      "        return refused"),
 
     ("the answer for a requirement's card does not offer the path (realign)", VOICE,
-     '"acordado, eu alinho o cartão a ele."',
-     '"acordado, fim."'),
+     '"muda nele, que eu proponho o texto novo e, depois de acordado, alinho o cartão a "\n              "ele. Se muda só',
+     '"muda nele, que eu proponho o texto novo e, depois de acordado, fim. "\n              "Se muda só'),
     ("the refusal after the yes does not say it was not applied (sentence)", VOICE,
      '"pt-BR": "Não apliquei a correção do {card}: {why}",',
      '"pt-BR": "{card}: {why}",'),

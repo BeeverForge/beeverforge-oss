@@ -348,6 +348,11 @@ PARAMS: dict[str, str] = {
              "person tried; empty takes the one the preview shows now"),
     "criteria": ("what must be true for the card to be done, one statement per line — it replaces "
                  "the card's acceptance criteria; empty leaves them as they are"),
+    "depends_on": ("the cards this card waits for, separated by commas (`#12, #15`) — it replaces "
+                   "what it waited for; `none` makes it wait for nothing, empty or left out is "
+                   "unchanged"),
+    "verified_by": ("how each criterion is verified, one `criterion => how` per line, the "
+                    "criterion as the card writes it — it replaces how they were verified"),
     "session": "which of your conversations — its id, as the page lists it; empty is your first",
     "attachments": "the ids of the files sent with the message, as the upload answered them",
     "attachment": "the id of one file sent in the conversation, as the upload answered it",

@@ -25,8 +25,8 @@ MUTATIONS = [
      '                                belongs_to="" if where else self._home_of(draft))\n',
      '                                belongs_to="")\n'),
     ("the front matter leaves the repository out", AUTH,
-     '        [f"belongs_to: {json.dumps(belongs_to, ensure_ascii=False)}"] if belongs_to else [])\n',
-     "        [])\n"),
+     '        [f"belongs_to: {json.dumps(belongs_to, ensure_ascii=False)}"] if belongs_to else []) + (\n',
+     "        []) + (\n"),
     ("the card's own repository is recorded as elsewhere", MOD,
      '        if not target or (default and repo_match(target, default)):\n'
      '            return ""\n'
