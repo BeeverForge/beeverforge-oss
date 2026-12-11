@@ -71,6 +71,9 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 # flow v2 lot 5 — the board the product owner sees and the asks to the Tech Lead
                 "product_board_columns", "product_ask_queue", "product_ask_reorder",
                 "product_requests",
+                # flow v2 lot 5 — the Documents area
+                "product_documents", "product_document", "product_document_upload",
+                "product_document_audience", "product_document_delete",
                 # #448 — another pass on a card's change, from the card itself, and its other
                 # half: the requester's "that's it"
                 "product_adjust", "product_accept_change",

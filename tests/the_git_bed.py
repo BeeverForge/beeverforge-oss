@@ -287,6 +287,25 @@ def a_served_tree(bed: Bed, src: Path, dest: Path) -> Path:
     return bed.copy(f"served-tree:{Path(src).resolve()}", dest, _served_tree(Path(src)))
 
 
+def _bare_origin(src: Path) -> Build:
+    def build(where: Path, env: pytest.MonkeyPatch) -> None:
+        lazy = os.environ | {"GIT_NO_LAZY_FETCH": "1"}
+        where.mkdir()
+        origin, seed = where / "origin.git", where / "seed"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(origin)],
+                       capture_output=True, check=True, env=lazy)
+        _served_tree(src)(seed, env)
+        _git(seed, "push", "-q", str(origin), "HEAD:main", env=lazy)
+    return build
+
+
+def a_bare_origin(bed: Bed, src: Path, dest: Path) -> Path:
+    """A bare repository `dest / "origin.git"` holding `src` as one commit on `main`, the origin a
+    test pushes to and clones from; `dest / "seed"` is the checkout that pushed it."""
+    return bed.copy(f"bare-origin:{Path(src).resolve()}", dest, _bare_origin(Path(src))) \
+        / "origin.git"
+
+
 #: The card's branch the worktree box's tests prepare.
 CARD_BRANCH = "beeverforge/28"
 WORK = "WORK = True\n"

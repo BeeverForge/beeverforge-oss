@@ -212,3 +212,12 @@ past what their credential cannot press, and a refusal (`DENIED`) names the peop
   purpose: the person asks, and the Tech Lead performs through `perform` with its own actor, so the
   scope and admin checks of `card_move` are applied to the Tech Lead and a person without the power
   to queue cannot gain it by asking. The request names the person in the ledger.
+- The Documents area (#1034) has five more: `product_documents` and `product_document` (reads),
+  `product_document_upload` (anybody in the product area adds a file sent in their conversation,
+  through the one filing function and with the record of who added it), `product_document_audience`
+  and `product_document_delete` (an admin's, decided by the module: who may read a document is where
+  it sits, so changing it MOVES the file and its id does not change; a delete answers first what
+  uses the document and is performed by the second call, with `yes`, which repeats it).
+- A needs-action conversation (#1033) adds no row: `product_sessions` lists them, `product_thread`
+  and `product_say` read and write them like any shared conversation, and a conversation that is
+  not the caller's is "not found" (ADR-0048).
