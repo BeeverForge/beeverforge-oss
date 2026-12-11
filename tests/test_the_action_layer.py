@@ -240,7 +240,7 @@ OWNED = {
     "set_enabled": "enable",                 # flipping a project's pickup
     "set_rounds": "project_set_rounds",      # flipping a project's scheduled rounds
     "list_workflows": "scan",                # the floor-counting query scan_now owned
-    "start_workflow": "start",               # launching the durable path (temporal_start)
+    "start_workflow": "start/recheck",       # launching the durable path (temporal_start)
     "Popen": "start",                        # launching the local subprocess path (trigger_job)
     "verify_approver": "approve_prod/promote",  # the credential check both release rows share
     "approve_job": "approve_prod",           # the durable signal to the parked release gate

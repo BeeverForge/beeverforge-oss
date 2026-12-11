@@ -102,7 +102,7 @@ async def test_a_routed_INSTRUCTION_is_written_down_too(recorded, monkeypatch):
     monkeypatch.setattr(catalog, "_project",
                         lambda name: (type("P", (), {"name": name})(), None))
 
-    async def _routed(said, *, project, by):
+    async def _routed(said, *, project, by, **_):
         return done("#87: merging the PR now")
 
     monkeypatch.setattr(catalog, "_floor_say_as_an_intent", _routed)
@@ -126,7 +126,7 @@ async def test_the_answer_is_never_lost_to_a_store_that_will_not_write(recorded,
     monkeypatch.setattr(messages, "told",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("disk is full")))
 
-    async def _routed(said, *, project, by):
+    async def _routed(said, *, project, by, **_):
         return done("#87: merging the PR now")
 
     monkeypatch.setattr(catalog, "_floor_say_as_an_intent", _routed)

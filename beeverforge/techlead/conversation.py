@@ -297,12 +297,20 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     # the client's entire source history. Only when there will be a pack at all: with no checkout
     # there is nowhere to put it and nothing that would read it.
     bundle, bundle_gaps = _bundle_for(project, source=tmp) if cloned else (None, [])
+    # THE WHOLE FACTORY AND THE PRODUCT'S RECORD (#1026): the queue with each card's start
+    # verdict, what waits for what, what each stop holds, and what the product recorded. Each is a
+    # file in the pack or a named gap in its manifest; none can cost the answer.
+    sees, record, sight_gaps = _whole_factory(project, jobs) if cloned else ({}, None, [])
     try:
         facts = pack.write_pack(tmp, floor=snapshot, board=_board_block(jobs), thread=thread,
                                 comments=_comment_files(jobs), verdicts=_verdict_files(jobs),
-                                diffs=_diff_files(jobs), gaps=_gaps(jobs) + bundle_gaps,
-                                bundle=bundle) if cloned else None
+                                diffs=_diff_files(jobs),
+                                gaps=_gaps(jobs) + bundle_gaps + sight_gaps,
+                                bundle=bundle, extras=sees, record=record) if cloned else None
     finally:
+        from beeverforge.techlead import sight
+
+        sight.discard_record(record)
         # `write_pack` COPIED the bundle into the pack; what is left here is the temp checkout it
         # arrived in, and one of those per question fills the worker's disk.
         from beeverforge.knowledge.pipeline import discard_fetched_bundle
@@ -354,6 +362,42 @@ def _answer(project, question: str, *, cap: int | None, can: tuple[str, ...] = (
     return Answer(prose, suggestion, spend=spend)
 
 
+
+
+def _whole_factory(project, jobs: list[dict]) -> tuple[dict[str, str], Path | None, list[str]]:
+    """`(files for the pack, the product's record, gaps)` -- what the Tech Lead sees of the factory
+    beyond the stopped card (#1026). NEVER RAISES: every read here degrades to a named gap."""
+    from beeverforge.techlead import sight
+
+    gaps: list[str] = []
+    try:
+        cards, why = sight.todo_cards(project)
+        language = getattr(project, "language", None)
+        judged: set[str] = set()
+        not_ready = sight.queue_not_ready(project, cards or [], tracker=tracker_for(project),
+                                          language=language, judged=judged) if cards else []
+        asked = sight._readiness_module() is not None
+        verdicts = {n.ref: n.reason for n in not_ready}
+        queued = [str(c.id).lstrip("#") for c in cards or []]
+        parked_rows = [{"issue": j.get("issue"), "title": j.get("title", ""),
+                        "waiting": waiting_on(j)} for j in jobs if parked(j)]
+        sees = {"queue.md": sight.render_queue(cards, verdicts, why=why, verdict_asked=asked,
+                                               judged=judged),
+                "dependencies.md": sight.render_edges(cards),
+                "holds.md": sight.render_holds(parked_rows, queued,
+                                               why="" if cards is not None else
+                                               "the queue could not be read, so what is held is "
+                                               "not known")}
+        if cards is None:
+            gaps.append(f"the TO-DO queue could not be read ({why}) -- this is NOT an empty queue")
+    except Exception as exc:  # noqa: BLE001 -- the answer matters more than the queue file
+        log.warning("could not read the whole factory for %s (%s)",
+                    getattr(project, "name", "?"), str(exc)[:160])
+        sees = {}
+        gaps.append("the queue, its dependencies and what the stops hold could not be read -- "
+                    "this is NOT 'nothing is queued'")
+    record, record_gaps = sight.product_record_for(project)
+    return sees, record, gaps + record_gaps
 
 
 def _verb_block(verbs) -> str:
@@ -630,6 +674,15 @@ def _guidance(can: tuple[str, ...] = ()) -> str:
     "word' and 'shall I?' are true; 'I'll do it' and 'doing it now' are not. The reader closes "
     "the tab believing the gate is cleared and the job sits exactly where it was. Say what is "
     "true right now, and what you are offering to do next.\n"
+    # BEFORE "I DO NOT KNOW" (#1026). The Tech Lead said it did not know things the product had
+    # recorded, because it never opened them. The record is in the pack now, and so is the queue.
+    "- BEFORE YOU SAY 'I do not know', LOOK. The product's own record is in the facts directory "
+    "under `record/` (requirements, decisions, the domain's facts and vocabulary, documents), and "
+    "the whole factory is in `queue.md` (the TO-DO queue, each card with whether it can start), "
+    "`dependencies.md` (what waits for what) and `holds.md` (what each stop holds behind it). "
+    "Open them for any question about what a card means, what was decided, what will start or "
+    "stop. Only when they do not say it, say so plainly and name what you looked in — and a file "
+    "listed under 'What could NOT be read' is a failed read, not an absence.\n"
     "- Be concise and honest; group into what's done, needs attention, and in flight.\n\n"
     )
 

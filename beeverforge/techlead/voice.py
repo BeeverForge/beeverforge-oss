@@ -303,6 +303,22 @@ FINDING: dict[str, dict[str, str]] = {
     "idle.action": {
         "en": "this should not happen — the queue should be being pulled",
         "pt-BR": "isso não deveria acontecer — a fila deveria estar sendo puxada"},
+    "held.detail": {
+        "en": "stopped, and {n} cards wait behind it",
+        "pt-BR": "parado, e {n} cartões esperam atrás dele"},
+    "held.action": {
+        "en": "the queue does not move until it is answered — reply `resume #{ticket}` to run it "
+              "again, or `skip #{ticket}` to free the queue",
+        "pt-BR": "a fila não anda até ele ser respondido — responda `resume #{ticket}` para "
+                 "rodar de novo, ou `skip #{ticket}` para liberar a fila"},
+    "willstop.detail": {
+        "en": "is in the queue{title} and will stop when it starts: {reason}",
+        "pt-BR": "está na fila{title} e vai parar quando começar: {reason}"},
+    "willstop.action": {
+        "en": "correct the card before it is picked up, or say `requeue #{ticket}` once it is "
+              "fixed",
+        "pt-BR": "corrija o cartão antes de ele ser pego, ou diga `requeue #{ticket}` quando "
+                 "estiver corrigido"},
     "recurring.detail": {
         "en": "{times} different tickets failed for {cause}",
         "pt-BR": "{times} tickets diferentes falharam por {cause}"},

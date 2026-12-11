@@ -59,10 +59,19 @@ GATE_WAIT_HOURS = 8
 #: How many times a cause must repeat across DIFFERENT tickets before it stops being bad luck.
 RECURRENCE = 3
 
+#: How many queued cards a stop must hold behind it before it is worth saying FIRST (#1026).
+#: One card behind a stop is the ordinary cost of a lane; three is a queue the factory is not
+#: working through, and the person who can clear it is not looking at the board.
+HELD_QUEUE_CARDS = 3
+
 STUCK, IDLE, RECURRING = "stuck-park", "idle-floor", "recurring-cause"
 #: A job waiting on a PERSON at a gate it opened on purpose. Its own kind, because everything about
 #: it differs from `STUCK`: the tone, the remedy, the verbs, and whether anything is wrong.
 WAITING = "waiting-on-you"
+#: A stop that holds N queued cards behind it, said once (#1026).
+HELD_QUEUE = "held-queue"
+#: A queued card that fails the start check, said BEFORE it starts and stops (#1026).
+WILL_STOP = "will-stop"
 
 
 #: THE TICKET IS THE PROVIDER'S OWN STRING, never a number (#69, and C-05's discipline).
@@ -100,6 +109,21 @@ class Parked:
     #: parked, so a job twenty-five minutes from resuming on its own was announced to a client as
     #: "waiting on a decision from you" — and the panel, reading the same job, said the opposite.
     wakes_at: str = ""
+    #: How many queued cards wait behind this stop (the lane holds one job). Set by the round from
+    #: the queue it just read; 0 where it could not be read, which says nothing about the queue.
+    holds: int = 0
+
+
+@dataclass
+class WillStop:
+    """A queued card the start check says cannot start, and the plain sentence it says it in.
+
+    The verdict comes from `product/readiness.py` through `techlead/sight.py`'s seam; this module
+    only carries it, so it stays pure."""
+
+    ticket: str
+    reason: str
+    title: str = ""
 
 
 @dataclass
@@ -169,6 +193,8 @@ class FloorState:
     at_a_gate: list[AtAGate] = field(default_factory=list)
     #: cause → how many DIFFERENT tickets failed that way recently
     recent_causes: dict[str, int] = field(default_factory=dict)
+    #: queued cards that fail the start check — said before they start and stop
+    will_stop: list[WillStop] = field(default_factory=list)
 
 
 def watch(state: FloorState, *, language: str | None = None,
@@ -226,6 +252,28 @@ def watch(state: FloorState, *, language: str | None = None,
                 kind=STUCK, ticket=job.ticket, resumable=False, progress=job.hours,
                 detail=voice.say(voice.FINDING, "park.needs-you", language, hours=job.hours),
                 action=remedy.say or voice.say(voice.OUTCOME, "still-holding", language)))
+
+    # A STOP THAT HOLDS A QUEUE (#1026), said while it is news and the person can still clear
+    # it from here. Its own finding, apart from `STUCK`, because the sentence is about the cards
+    # behind it and it must be said even before `STUCK_PARK_HOURS`: a card that stopped a minute
+    # ago with five waiting is already the news. A wait the engine owns is not a person's.
+    for job in state.parked:
+        if job.holds < HELD_QUEUE_CARDS or not wait_is_over(job.wakes_at or None, job.kind, when):
+            continue
+        out.append(Finding(
+            kind=HELD_QUEUE, ticket=job.ticket, resumable=False, progress=float(job.holds),
+            detail=voice.say(voice.FINDING, "held.detail", language, n=job.holds),
+            action=voice.say(voice.FINDING, "held.action", language, ticket=job.ticket)))
+
+    # A QUEUED CARD THAT WILL STOP, before it does (#1026): the verdict is the start check's,
+    # read through the seam, and one finding is one card.
+    for card in state.will_stop:
+        out.append(Finding(
+            kind=WILL_STOP, ticket=card.ticket, resumable=False, progress=0.0,
+            detail=voice.say(voice.FINDING, "willstop.detail", language,
+                             title=(f" ({card.title})" if card.title else ""),
+                             reason=card.reason),
+            action=voice.say(voice.FINDING, "willstop.action", language, ticket=card.ticket)))
 
     # A GATE, SAID AS A GATE. Nothing is wrong, nobody needs diagnosing, and the two verbs the
     # channel grammar accepts (`resume` / `skip`) do not apply — `contracts/commands.py` excludes
@@ -299,7 +347,11 @@ def watch(state: FloorState, *, language: str | None = None,
 #: `WAITING` is the loosest of them on purpose: a gate that is doing its job is news once a shift,
 #: not once an hour. Twice a day is enough to keep a forgotten pull request from becoming a
 #: forgotten week, and quiet enough that nobody learns to skim the channel.
-REPEAT_AFTER = {STUCK: 6.0, IDLE: 60.0, RECURRING: 2.0, WAITING: 12.0}
+#: `HELD_QUEUE`'s progress is the number of cards held: said again only when five MORE wait.
+#: `WILL_STOP` is said once per card and never repeated while it stays true (the memory forgets it
+#: the round the card is fixed or started).
+REPEAT_AFTER = {STUCK: 6.0, IDLE: 60.0, RECURRING: 2.0, WAITING: 12.0, HELD_QUEUE: 5.0,
+                WILL_STOP: 1e9}
 
 
 def worth_saying(findings: list[Finding], said: dict[str, float]) -> tuple[list[Finding], dict]:
