@@ -74,7 +74,7 @@ MUTATIONS = [
 
     # ── 2. the sizing rules ────────────────────────────────────────────────────────────────────
     ("the sizing rules are not in the task", ROLE,
-     '            + "\\n\\n" + BREAKDOWN_SIZING_RULES,\n', "            ,\n", RULES),
+     '            + "\\n\\n" + BREAKDOWN_SIZING_RULES\n', "", RULES),
 
     ("the rule that a new cross-language dependency gets its own card is dropped", ROLE,
      '"whole. A new dependency that needs cross-language tests gets its own card. UI and backend "',
@@ -147,8 +147,8 @@ MUTATIONS = [
      "        return sizing.unread(repo, _SIZING_READER_BROKE)\n", "        raise\n", ONE_FAILS),
 
     ("the sources are read a second time for the sizing", MODULE,
-     "**_breakdown_inputs(self, issues_for, carrying, sources))",
-     "**_breakdown_inputs(self, issues_for, carrying, self._sources()))", ONCE),
+     "inputs = _breakdown_inputs(self, issues_for, carrying, sources)",
+     "inputs = _breakdown_inputs(self, issues_for, carrying, self._sources())", ONCE),
 
     ("some ADRs unread is said as all of them unread", SIZING,
      "    if rules.adrs_unread and rules.adrs:", "    if False:", SOME_UNREAD),

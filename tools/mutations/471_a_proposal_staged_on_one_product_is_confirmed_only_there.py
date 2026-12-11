@@ -33,8 +33,8 @@ MUTATIONS = [
      "        current = _PENDING.get(key)\n"),
 
     ("consume pops the slot after taking its own entry from the store", STAGING,
-     "        _pop_if(key, verified)\n    # NO LONGER A DRAFT",
-     "        _PENDING.pop(key, None)\n    # NO LONGER A DRAFT"),
+     "        _pop_if(key, verified)\n    # A QUESTION THE PERSON DECLINES",
+     "        _PENDING.pop(key, None)\n    # A QUESTION THE PERSON DECLINES"),
 
     ("the scan behind find_waiting keeps another product's copies", STAGING,
      "for k, e in _PENDING.items() if _belongs(e, product)]",

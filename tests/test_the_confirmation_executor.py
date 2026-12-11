@@ -94,6 +94,20 @@ def _staged_kinds() -> set[str]:
                     if (isinstance(key, ast.Constant) and key.value == "kind"
                             and isinstance(value, ast.Constant)):
                         kinds.add(value.value)
+    # THE KINDS CHAINED BEHIND A FIRST YES (`then`): the second proposal is not `remember`ed by a
+    # site of its own, it is built by `confirm._what_waits_after_the_cards` as `out.append((entry,
+    # question))` and staged by the same executor when the first yes lands.
+    chained = ROOT / "beeverforge" / "product" / "confirm.py"
+    for node in ast.walk(parsed(chained)):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "append" and getattr(node.func.value, "id", "") == "out"
+                and node.args and isinstance(node.args[0], ast.Tuple)
+                and node.args[0].elts and isinstance(node.args[0].elts[0], ast.Dict)):
+            head = node.args[0].elts[0]
+            for key, value in zip(head.keys, head.values, strict=False):
+                if (isinstance(key, ast.Constant) and key.value == "kind"
+                        and isinstance(value, ast.Constant)):
+                    kinds.add(value.value)
     return kinds
 
 
@@ -104,7 +118,7 @@ def test_the_scan_finds_the_staging_sites_at_all():
     defects for exactly that reason."""
     kinds = _staged_kinds()
 
-    assert {"fact", "accept", "close", "draft"} <= kinds, (
+    assert {"fact", "accept", "close", "draft", "manual_verify"} <= kinds, (
         f"the staging-site scan found {sorted(kinds)} — it has broken, and a broken scan reports "
         f"an empty set, which reads as compliance")
 

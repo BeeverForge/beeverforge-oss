@@ -212,3 +212,17 @@ belongs with the requirements and is not a card for the builder, who can only ch
 repository; an ADR or a runbook of the code repository is code and stays a card. Who writes the
 technical cards of a confirmed requirement (the tech-lead, per the proposed §1/§2/§9) is not changed
 by this slice.
+
+## Amended 2026-12-09 — §1/§2/§9: the product role records requirements; the tech-lead writes their cards (S3)
+
+> The product role records requirements. The technical cards of a confirmed requirement are written
+> by the tech-lead, which must pass them through the same floor and judge (ADR-0054). The product
+> role writes a card only from a person's request or defect, in a conversation.
+
+§1 ("PO, BA and project manager collapse into one") keeps the role that records and decides what to
+build; §2 (the issue is an execution of the requirement) keeps every card citing its requirement;
+§9 (the sizing gate) keeps its meaning for the cards of the tech-lead, which the sizer judges at
+authoring time like any other. The tech-lead's authorship changes who drafts, never what a card is
+checked against. A deliverable that is a business document or a decision is not a card at all: the
+tech-lead hands its text to the product role, which records it with the requirements through
+`propose`, confirmed by the person. The §6 exchange of questions stays as amended above.

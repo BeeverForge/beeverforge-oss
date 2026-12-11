@@ -73,6 +73,19 @@ OPEN_QUESTION = "decides_open_question"
 #: at the same conversation is a loop; what is missing then is information only the person has.
 ATTEMPTS = 2
 
+#: WHO WRITES THE CARDS OF A REQUIREMENT'S BREAKDOWN (ADR-0054, amended 2026-12-09): the tech-lead
+#: by default, the product role when the project says `cards: {author: product}`. The judge is on
+#: the reviewer's axis either way, so the judge is never the author.
+AUTHOR_TECHLEAD = "techlead"
+AUTHOR_PRODUCT = "product"
+
+
+def author_of(project) -> str:
+    """Who writes the cards of `project`'s requirements: `AUTHOR_TECHLEAD` unless its registry row
+    says `cards.author: product`. A row with no `cards` (an older one, a double) is the default."""
+    said = getattr(getattr(project, "cards", None), "author", AUTHOR_TECHLEAD)
+    return AUTHOR_PRODUCT if said == AUTHOR_PRODUCT else AUTHOR_TECHLEAD
+
 #: A title over `TITLE_LIMIT` is sent back to be written shorter this many times (#993): the
 #: model's first rewrite often still carried the `REQ-NNNN: ` it writes in front, and one rewrite
 #: dropped the card. Length is the one problem a model fixes by itself, so it gets more tries.

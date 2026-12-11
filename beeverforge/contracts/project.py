@@ -230,6 +230,17 @@ def _names_by_service(v) -> dict[str, dict[str, str]]:
     return out
 
 
+class CardsConfig(BaseModel):
+    """Who writes the cards of a confirmed requirement's breakdown (flow v2, lot 3 slice S3).
+
+    `techlead` (the default): the tech-lead's harness, with its own instructions, drafts the cards
+    and they pass the floor and the card judge of ADR-0054 like any card. `product`: the product
+    role drafts them, exactly as before the slice, kept as the project's rollback. A person's own
+    request or defect card is the product role's whichever this says."""
+
+    author: Literal["techlead", "product"] = "techlead"
+
+
 class PreviewPolicy(BaseModel):
     """What the OPERATOR decides about a project's previews (ADR-0050 D6, D8, D9).
 
@@ -505,6 +516,10 @@ class Project(BaseModel):
     #: What the operator decides about this project's previews (ADR-0050). Absent is the default
     #: policy; the MANIFEST's `preview:` block is what says a project can be previewed at all.
     preview: PreviewPolicy | None = None
+
+    #: Who authors a requirement's cards (`CardsConfig`): the tech-lead unless the project says
+    #: `cards: {author: product}`. Absent is the default, which is the tech-lead.
+    cards: CardsConfig = Field(default_factory=CardsConfig)
 
     #: How many more passes one change may be sent back for once its pull request waits on a
     #: person — by the requester from the conversation or the card, or by an operator from the
