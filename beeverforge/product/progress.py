@@ -38,7 +38,10 @@ log = logging.getLogger("beeverforge.product.progress")
 #: `stage("card_draft", step=n, of=N)` before each draft and `stage("card_review", step=n, of=N)`
 #: before each judgement.
 STAGES = ("reading", "answering", "board", "drafting", "breaking_down", "writing",
-          "card_draft", "card_review")
+          "card_draft", "card_review",
+          # WHILE THE ANSWER IS WRITTEN (#1030), told from the tools the model uses
+          # (`product/streaming.py`)
+          "requirements", "looking", "composing")
 
 #: The running turn's sink: `(stage, counts)`, or None outside a turn.
 _SINK: ContextVar[Callable[[str, dict], None] | None] = ContextVar("beeverforge_turn_progress",
@@ -61,7 +64,22 @@ def stage(name: str, **counts: int) -> None:
     `counts` are the numbers a stage's sentence carries (`step`, `of`). A name that is not one of
     `STAGES` is a caller's bug, logged and not reported: a surface must never show a stage no
     language has words for."""
+    _tell(_SINK.get(), name, counts)
+
+
+def bound() -> Callable[..., None]:
+    """`stage`, bound to the sink of THIS thread's turn — for a thread the turn starts that does
+    not carry its context: the harness's output is read on a thread of its own, and a stage it
+    says (`product/streaming.py`) must reach the turn's sink all the same."""
     sink = _SINK.get()
+
+    def _say(name: str, **counts: int) -> None:
+        _tell(sink, name, counts)
+
+    return _say
+
+
+def _tell(sink: Callable[[str, dict], None] | None, name: str, counts: dict) -> None:
     if sink is None:
         return
     if name not in STAGES:

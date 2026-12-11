@@ -47,8 +47,8 @@ MUTATIONS = [
      '    _progress.stage("drafting")    # a model call of its own',
      "    # a model call of its own"),
     ("the turn is handed a sink and never installs it", ENGINE,
-     "        with _progress.reporting(progress):\n",
-     "        with _progress.reporting(None):\n"),
+     "        with _progress.reporting(progress), streaming.partials(partial), stop.holding(halt):\n",
+     "        with _progress.reporting(None), streaming.partials(partial), stop.holding(halt):\n"),
 
     ("a sink that raises takes the answer down with it", PROGRESS,
      "    try:\n        sink(name, dict(counts))\n",
@@ -62,25 +62,26 @@ MUTATIONS = [
      "    if False:\n        return sig + _pick(_HANDED_OFF_AT, language)"),
 
     ("the worker waits for the whole turn before it tells a single stage", ACTIVITIES,
-     "            await asyncio.wait(waiting, timeout=_TURN_PULSE,\n"
-     "                               return_when=asyncio.FIRST_COMPLETED)\n",
-     "            await asyncio.wait(waiting, timeout=_TURN_PULSE)\n"),
+     "            await asyncio.wait(waiting, timeout=min(_TURN_PULSE, _STOP_POLL) if asking\n"
+     "                               else _TURN_PULSE, return_when=asyncio.FIRST_COMPLETED)\n",
+     "            await asyncio.wait(waiting, timeout=min(_TURN_PULSE, _STOP_POLL) if asking\n"
+     "                               else _TURN_PULSE)\n"),
     ("a tell that failed is tried again on every stage", ACTIVITIES,
      "                if failed is not None:  # a status must never cost the turn\n"
      "                    telling = False\n",
      "                if failed is not None:  # a status must never cost the turn\n"
      "                    pass\n"),
     ("the heartbeat waits for the tell, so a slow status re-runs the turn", ACTIVITIES,
-     "                out = asyncio.ensure_future(asyncio.wait_for(tell(*stages.told),\n"
+     "                out = asyncio.ensure_future(asyncio.wait_for(tell(*step, **more),\n"
      "                                                             timeout=_TELL_WITHIN))\n",
-     "                await tell(*stages.told)\n"),
+     "                await tell(*step, **more)\n"),
     ("a tell that never answers is held until the turn ends", ACTIVITIES,
-     "                out = asyncio.ensure_future(asyncio.wait_for(tell(*stages.told),\n"
+     "                out = asyncio.ensure_future(asyncio.wait_for(tell(*step, **more),\n"
      "                                                             timeout=_TELL_WITHIN))\n",
-     "                out = asyncio.ensure_future(tell(*stages.told))\n"),
+     "                out = asyncio.ensure_future(tell(*step, **more))\n"),
     ("the activity hands the turn no sink", ACTIVITIES,
-     "                                                                  progress=stages.say),\n",
-     "                                                                  progress=None),\n"),
+     "                                                                  progress=stages.say,\n",
+     "                                                                  progress=None,\n"),
 
     ("the hand-off is composed without the stage the conversation holds", CONVERSATION,
      "                                                            stage=at),\n",
@@ -89,11 +90,11 @@ MUTATIONS = [
      "        if step.turn not in self._working:\n            return\n",
      "        if False:\n            return\n"),
     ("the running turn's stage outlives its answer", CONVERSATION,
-     "        self._working.pop(work.id, None)\n        self._publish(ids, self._replies_of(",
+     "        self._forget(work.id)\n        self._publish(ids, self._replies_of(",
      "        self._publish(ids, self._replies_of("),
     ("a turn past its bound is not counted as at work", CONVERSATION,
-     '                "working": len(self._working), "stage": self._stage_now()}',
-     '                "working": 0, "stage": self._stage_now()}'),
+     '"working": len(self._working), "stage": self._stage_now()}',
+     '"working": 0, "stage": self._stage_now()}'),
 
     ("a turn past its bound reads as a role with nothing to do", CHAT,
      "            or int(raw.get(\"working\") or 0) > 0)\n",

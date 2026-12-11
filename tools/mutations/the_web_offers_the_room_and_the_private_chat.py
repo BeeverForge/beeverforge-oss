@@ -39,8 +39,8 @@ MUTATIONS = [
     # after it, for the door
     ("`say` resolves the key but ignores the refusal",
      "beeverforge/actions/catalog.py",
-     "    if bad_key:\n        return bad_key\n    key = key or proj.name\n",
-     "    if False:\n        return bad_key\n    key = key or proj.name\n"),
+     "    key, bad_key = _conversation_key(thread, by, proj)\n    if bad_key:\n        return bad_key\n    key = key or proj.name\n",
+     "    key, bad_key = _conversation_key(thread, by, proj)\n    if False:\n        return bad_key\n    key = key or proj.name\n"),
 
     # RETIRED 2026-09-24: "`ask` resolves the key but ignores the refusal" — `product_ask` is the
     # one row `product_say` now, and the row above cuts its refusal

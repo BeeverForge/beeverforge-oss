@@ -15,9 +15,11 @@
       "presence": "#/$defs/PresenceEvent",
       "refused": "#/$defs/RefusedEvent",
       "reply": "#/$defs/ReplyEvent",
+      "reply_partial": "#/$defs/ReplyPartialEvent",
       "resync": "#/$defs/ResyncEvent",
       "said": "#/$defs/SaidEvent",
       "staged": "#/$defs/StagedEvent",
+      "status": "#/$defs/StatusEvent",
       "subscribed": "#/$defs/SubscribedEvent",
       "update": "#/$defs/UpdateEvent"
     },
@@ -47,6 +49,12 @@
     },
     {
       "$ref": "#/$defs/ReplyEvent"
+    },
+    {
+      "$ref": "#/$defs/ReplyPartialEvent"
+    },
+    {
+      "$ref": "#/$defs/StatusEvent"
     },
     {
       "$ref": "#/$defs/StagedEvent"
@@ -762,6 +770,8 @@
             "earlier",
             "said",
             "reply",
+            "reply_partial",
+            "status",
             "staged",
             "presence",
             "ack",
@@ -1959,6 +1969,84 @@
       "title": "ReplyEvent",
       "type": "object"
     },
+    "ReplyPartialData": {
+      "additionalProperties": true,
+      "description": "The role is writing its answer: `text` is what it has written so far, WHOLE — not a\nfragment, so a frame lost is made up for by the next — for the conversation's message `turn`\n(the id of the message being answered, the `in_reply_to` its `reply` will carry). `n` only\ngrows. The `reply` that follows is the answer, and replaces this; a page that ignores these\nshows the answer when it arrives.",
+      "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
+        "turn": {
+          "title": "Turn",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        },
+        "n": {
+          "title": "N",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "conversation",
+        "turn",
+        "text",
+        "n"
+      ],
+      "title": "ReplyPartialData",
+      "type": "object"
+    },
+    "ReplyPartialEvent": {
+      "properties": {
+        "kind": {
+          "const": "reply_partial",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        },
+        "product": {
+          "minLength": 1,
+          "title": "Product",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/ReplyPartialData"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "at",
+        "product",
+        "data"
+      ],
+      "title": "ReplyPartialEvent",
+      "type": "object"
+    },
     "ResyncData": {
       "additionalProperties": true,
       "description": "The socket fell behind: read the conversation again from the transcript.",
@@ -2340,6 +2428,79 @@
         }
       },
       "title": "StagedSuggestion",
+      "type": "object"
+    },
+    "StatusData": {
+      "additionalProperties": true,
+      "description": "ONE plain line, in the person's language, of what the role is doing for the message `turn`:\nreading the requirements, looking at the board, writing — or that a message of the person's\nwaits behind the answer in progress. The page replaces it in place; `text` is empty when the\nline goes. Never a path, a tool or a person.",
+      "properties": {
+        "conversation": {
+          "title": "Conversation",
+          "type": "string"
+        },
+        "turn": {
+          "title": "Turn",
+          "type": "string"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "conversation",
+        "turn",
+        "text"
+      ],
+      "title": "StatusData",
+      "type": "object"
+    },
+    "StatusEvent": {
+      "properties": {
+        "kind": {
+          "const": "status",
+          "title": "Kind",
+          "type": "string"
+        },
+        "id": {
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "title": "At",
+          "type": "string"
+        },
+        "project": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Project"
+        },
+        "product": {
+          "minLength": 1,
+          "title": "Product",
+          "type": "string"
+        },
+        "data": {
+          "$ref": "#/$defs/StatusData"
+        }
+      },
+      "required": [
+        "kind",
+        "id",
+        "at",
+        "product",
+        "data"
+      ],
+      "title": "StatusEvent",
       "type": "object"
     },
     "SubscribedData": {
