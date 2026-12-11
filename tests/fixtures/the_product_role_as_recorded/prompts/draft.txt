@@ -264,7 +264,7 @@ Return ONLY a JSON object (no prose, no code fences):
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
                  "kind": "contradicts"|"duplicates"|"narrows"|"depends_on",
-                 "explanation": str}]
+                 "explanation": str, "gist": str}]
 }
 Leave a list empty rather than inventing entries. If the request contradicts an existing
 requirement, `conflicts` must say so — that is more important than producing a draft.
@@ -293,4 +293,8 @@ in `questions`, which stays in the requirement as an open question.
 the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
 language of the rest; it is never recorded.
 
-Write `summary` in the language this person is speaking (en). Its dialect rule: Write in English.
+A conflict's `explanation` is written whole, in the language of the record. Its `gist` is ONE short
+line of it (what it ties to, or what it would change), in the language the person speaks: the chat
+says that and keeps the explanation for whoever asks for the whole text.
+
+Write `summary` and each conflict's `gist` in the language this person is speaking (en). Its dialect rule: Write in English.

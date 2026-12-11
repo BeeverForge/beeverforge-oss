@@ -128,6 +128,17 @@ class Confirmation(BaseModel):
     typed: str
 
 
+class Relation(BaseModel):
+    """A requirement a proposal relies on, narrows, repeats or reverses, with the record's whole
+    explanation of it — what the chat says in one line (`voice.relations_block`)."""
+
+    model_config = ConfigDict(frozen=True)
+
+    number: int | None = None
+    kind: str = "contradicts"
+    text: str = ""
+
+
 class Proposal(BaseModel):
     """A staged requirement, WHOLE, as a page may show it collapsed (ADR-0047, amended 2026-12-09).
 
@@ -142,6 +153,8 @@ class Proposal(BaseModel):
     questions: list[str] = []
     record_language: str = ""
     summary: list[str] = []
+    #: every related requirement with its whole explanation, in the record's words
+    relations: list[Relation] = []
 
 
 class Reply(BaseModel):
@@ -1984,7 +1997,9 @@ def proposal_of(entry: dict, project=None) -> Proposal | None:
                     criteria=[str(c) for c in getattr(draft, "must_be_true", None) or []],
                     questions=[str(q) for q in getattr(draft, "questions", None) or []],
                     record_language=recorded(project) if project is not None else "",
-                    summary=_told_briefly(draft))
+                    summary=_told_briefly(draft),
+                    relations=[Relation(number=c.requirement, kind=c.kind, text=c.explanation)
+                               for c in getattr(draft, "conflicts", None) or []])
 
 
 def offer_draft(project, *, request: str, user: str, thread: str, module,
@@ -2068,7 +2083,8 @@ def _the_short_proposal(project, draft) -> str:
     return short_confirmation(
         title=draft.title, summary=_told_briefly(draft), criteria=len(draft.must_be_true),
         questions=len(draft.questions or []),
-        conflicts=[(c.kind, _conflict_line(c, lang)) for c in draft.conflicts],
+        relations=[(c.kind, c.requirement, str(getattr(c, "gist", "") or ""))
+                   for c in draft.conflicts],
         recorded=recorded(project), language=lang)
 
 

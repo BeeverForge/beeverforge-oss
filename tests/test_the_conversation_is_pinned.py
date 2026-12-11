@@ -488,7 +488,7 @@ def _confirmation() -> str:
     # THE SHORT PROPOSAL (ADR-0047, amended 2026-12-09): the whole text is one word away
     return voice.short_confirmation(title=DRAFTED.draft.title,
                                     summary=DRAFTED.draft.told_briefly(),
-                                    criteria=len(DRAFTED.draft.must_be_true), conflicts=[],
+                                    criteria=len(DRAFTED.draft.must_be_true), relations=[],
                                     recorded=LANG, language=LANG)
 
 

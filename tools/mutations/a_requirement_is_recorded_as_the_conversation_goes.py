@@ -19,6 +19,10 @@ the whole frame again; "show it" does nothing, or reads any sentence holding its
 structured reply loses the proposal, or cuts its criteria; the summary has no fallback or is not
 asked for; the count, the record's language or a conflict is left out of the message; the whole
 frame cuts the criteria; the frame is not in the person's language.
+ROWS 26 to 33 (2026-12-09, what it relies on is one line): the chat carries the record's long
+paragraph again; a reversal is not warned; the tie line is dropped or loses its numbers; the
+structured reply loses the relations or cuts their text; the drafter is not asked for the gist; the
+lead is not told to be short.
 
 NOT CUT: the requester test inside `_their_own_draft`. It is defence in depth behind `not_theirs`,
 which refuses somebody else's draft before anything is consumed; cutting one leaves the other, so
@@ -27,6 +31,7 @@ no test can tell (found by running this plan: the cut stayed green, and rightly)
 
 TEST = "tests/test_a_requirement_is_recorded_as_the_conversation_goes.py"
 PROPOSAL = "tests/test_a_staged_draft_shows_every_criterion.py"
+RELATIONS = "tests/test_a_proposal_says_what_it_relies_on_in_one_line.py"
 
 MUTATIONS = [
     ("\"that's it\" is no longer a plain yes",
@@ -204,10 +209,62 @@ MUTATIONS = [
      "    if not recorded_base or recorded_base == spoken_base:", "    if True:", PROPOSAL),
 
     ("a conflict is left out of the short proposal", "beeverforge/product/voice.py",
-     "            + _conflict_block(conflicts or [], language)\n            + \"\\n\\n\" + _pick(_SHORT_FULL",
+     "            + relations_block(relations or [], language)\n            + \"\\n\\n\" + _pick(_SHORT_FULL",
      "            + \"\\n\\n\" + _pick(_SHORT_FULL", "tests/test_a_conflict_is_told_as_its_kind.py"),
 
     ("the short proposal speaks English to a Portuguese speaker", "beeverforge/product/voice.py",
      "    return (_pick(_SHORT_HEAD, language).format(title=title)",
      "    return (_SHORT_HEAD[\"en\"].format(title=title)", PROPOSAL),
+
+    # ── what a proposal relies on is one line in the chat; the paragraphs stay in the record ────
+    ("the chat carries the record's long explanation again", "beeverforge/product/engine.py",
+     "        relations=[(c.kind, c.requirement, str(getattr(c, \"gist\", \"\") or \"\"))\n"
+     "                   for c in draft.conflicts],",
+     "        relations=[(c.kind, c.requirement, c.explanation) for c in draft.conflicts],",
+     RELATIONS),
+
+    ("a requirement that would be reversed is not warned of", "beeverforge/product/voice.py",
+     "        if kind in reversed_words:", "        if False:", RELATIONS),
+
+    ("the tie line is left out", "beeverforge/product/voice.py",
+     "    if tied:\n        one, many", "    if False:\n        one, many", RELATIONS),
+
+    ("the tie line names no requirement", "beeverforge/product/voice.py",
+     "        lines.append(said.format(numbers=_numbers_said(tied, language)))",
+     "        lines.append(said.format(numbers=\"\"))", RELATIONS),
+
+    ("the structured reply loses the relations", "beeverforge/product/engine.py",
+     "                    relations=[Relation(number=c.requirement, kind=c.kind, text=c.explanation)",
+     "                    relations=[Relation(number=c.requirement, kind=c.kind, text=\"\")",
+     RELATIONS),
+
+    ("the whole frame says the gist in place of the explanation", "beeverforge/product/engine.py",
+     "    return f\"{ref} — {conflict.explanation}\"", "    return f\"{ref} — {conflict.gist}\"",
+     RELATIONS),
+
+    ("the drafter is not asked for the gist", "beeverforge/product/role.py",
+     "\"explanation\": str, \"gist\": str}]", "\"explanation\": str}]", RELATIONS),
+
+    ("the lead before a proposal is not told to be short", "beeverforge/product/role.py",
+     "reply is at most two sentences: what you understood", "reply is what you understood",
+     RELATIONS),
+
+    ("the phrase every staging marker shares tells a defect or a card about a summary it has not",
+     "beeverforge/product/role.py",
+     "    \"Before the marker, say in your reply what you understood; do NOT offer to write it up or \"\n",
+     "    \"Before the marker, say in your reply what you understood, in at most two sentences: what \"\n"
+     "    \"you understood that the proposal's summary will not say, and nothing the summary repeats; \"\n"
+     "    \"do NOT offer to write it up or \"\n", RELATIONS),
+
+    ("a duplicate is told under the header of a change of what was decided",
+     "beeverforge/product/voice.py",
+     "    lines = [heads[kind] + \"\\n\"", "    lines = [heads[\"contradicts\"] + \"\\n\"", RELATIONS),
+
+    ("a gist is told whole, however long", "beeverforge/product/voice.py",
+     "{_one_line(gist) or reversed_words[kind]}", "{gist.strip() or reversed_words[kind]}",
+     RELATIONS),
+
+    ("a Brazilian reads the European word order", "beeverforge/product/voice.py",
+     "\"Está ligado ao requisito {numbers}, sem alterá-lo.\"",
+     "\"Liga-se ao requisito {numbers}, sem o alterar.\"", RELATIONS),
 ]
