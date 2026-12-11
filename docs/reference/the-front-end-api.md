@@ -9,6 +9,18 @@ It is pinned: `tests/test_the_front_end_api_is_a_contract.py` fails when a route
 document does not list, when a row here names a route that does not exist or sits in another area,
 and when the default front end calls anything not listed here.
 
+**A worked example.** [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)
+is a whole front end built on this contract and nothing else: the panel rebuilt in React, which is to
+replace the default front end ([ADR-0059](../adr/0059-the-react-panel-replaces-panel-html.md)), in a
+repository of its own and served by an image of its own in front of the core. It copies
+[`openapi.json`](openapi.json), [`events.schema.json`](events.schema.json) and
+[`vocabulary.json`](vocabulary.json) at one commit of this repository, the one its
+`contract/core-ref` names, and generates its types from them. It reads the server's words from
+`GET /api/v1/vocabulary` and keeps no list of its own, keeps itself current from the streams of
+section 4, and calls nothing section 3 does not list. A read or a word it needs and this API does
+not publish is added here first, for any front end to read (ADR-0059 D5). Its README and its
+`contract/README.md` say how it is built and how it moves to a newer core.
+
 ## 1. Credentials
 
 **One credential, three ways to present it**, read in this order by every route and every stream:
@@ -522,7 +534,11 @@ itself is the next slice of #679.
 
 This is slice 1 of #561. The default front end still ships with the API, in the same process and
 image, and is turned off by its setting; moving it into a module of its own, built only on this
-contract, and a guide with a minimal example are the slices after it. Only the reads that declare
+contract, and a guide with a minimal example are the slices after it. Until that guide, the worked
+example is [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel) (above):
+the panel built outside this tree on this contract alone, which the compose file runs as the
+service `panel` when `.env.compose` turns it on, and which replaces the default front end at
+BeeverForge/beeverforge-panel#20. Only the reads that declare
 their model are under `/api/v1/` (#678, #940); the actions, the streams and the deliberately
 unversioned reads (section 3) are not versioned yet. No stream sends the envelope
 [`events.schema.json`](events.schema.json) describes (section 4): one stream at `/api/v1/events`

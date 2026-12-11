@@ -128,6 +128,17 @@ than from the website — a static host can serve a file and cannot checksum one
 
 Then open http://localhost:8787 in a browser — the panel (8080 is the engine's own UI).
 
+**The new panel, if you want to try it.** The panel is being rebuilt in React, on the
+[front-end API](docs/reference/the-front-end-api.md) alone, in a repository of its own:
+[BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel)
+([ADR-0059](docs/adr/0059-the-react-panel-replaces-panel-html.md)). The compose file names its image
+as the service `panel`, off until three rows of `.env.compose` turn it on; until the switch
+([BeeverForge/beeverforge-panel#20](https://github.com/BeeverForge/beeverforge-panel/issues/20))
+the address above serves the core's own page. [ONBOARDING, the new panel](docs/ONBOARDING.md#the-new-panel)
+has the three rows and the way back.
+
+![The new panel's floor: every production line with its live card and the station it has reached, the oldest ask a red plate with its answers, and what needs you beside them](docs/assets/panel-floor.png)
+
 **Two credentials are irreducible for a real ticket** — the coding agent's
 (`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`, or `ANTHROPIC_API_KEY`) and a forge
 credential (a PAT to try things out, a GitHub App for real use). `beeverforge init` asks for
@@ -224,6 +235,7 @@ form:
 | [docs/reference/cli.md](docs/reference/cli.md) | every command (the `env`/`box`/`product` surfaces are walked in ONBOARDING) |
 | [docs/reference/product-role.md](docs/reference/product-role.md) | switching on the product owner |
 | [docs/writing-an-addon.md](docs/writing-an-addon.md) | your deployment needs a provider the core does not ship — a row, end to end, editing nothing here |
+| [docs/reference/the-front-end-api.md](docs/reference/the-front-end-api.md) | screens of your own: what a front end may rely on, and [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel), the new panel, built on it alone |
 | [docs/adr/](docs/adr/) | why it is built this way (59 decision records) |
 
 ## Status

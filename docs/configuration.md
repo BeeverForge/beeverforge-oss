@@ -267,6 +267,14 @@ sign-in (`/auth/*`) and the previews, and no page: `/`, `/p/…`, `/product/…`
 another origin is admitted by `BEEVERFORGE_PANEL_ORIGINS`. A value that is neither `on` nor `off`
 keeps the page on, and the log says so. `beeverforge init` writes the line into `.env.compose`.
 
+The panel rebuilt in React ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel),
+[ADR-0059](adr/0059-the-react-panel-replaces-panel-html.md)) is such a front end, served by an
+image of its own in front of the core on the same address: in the compose stack it is the service
+`panel`, off until `.env.compose` turns it on ([ONBOARDING, the new panel](ONBOARDING.md#the-new-panel)).
+Turning it on does not change this setting: the core moves to the port `BEEVERFORGE_CORE_PORT`
+names and serves its page there as this setting says, until the switch
+([BeeverForge/beeverforge-panel#20](https://github.com/BeeverForge/beeverforge-panel/issues/20)).
+
 ## 4. Prod-release approvers (panel)
 
 Only relevant when a project promotes to prod. Approvers authenticate the durable
