@@ -173,8 +173,9 @@ MUTATIONS = [
     # RE-PINNED 2026-11-06 (#437): the same call, now inside `_not_the_platform(...)`
     # RE-PINNED 2026-12-01 (#713): the same read, now `recent_window`, which names what it left out
     ("the turn asks its history for what was not addressed to the role", ENGINE,
-     "                                      excluding=arrival_ts)",
-     "                                      excluding=arrival_ts, overheard=True)"),
+     # RE-PINNED 2026-12-09 (lot 6): the read is the whole conversation, by its key
+     "                                      excluding=arrival_ts, whole=True,",
+     "                                      excluding=arrival_ts, whole=True, overheard=True,"),
     ("the turn asks the recall for what was not addressed to the role", ENGINE,
      "                      partition=transcript.partition(project))",
      "                      partition=transcript.partition(project), overheard=True)"),

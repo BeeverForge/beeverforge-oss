@@ -102,8 +102,9 @@ MUTATIONS = [
      "        text = (text.rstrip() + \"\\n\\n\" + stale_caveat("),
 
     ("the blind spots never reach the prompt", "beeverforge/product/role.py",
-     "        parts += self._blind_spots_section()\n",
-     ""),
+     # RE-PINNED 2026-12-09 (lot 6): the sections are gathered, then placed in the answer's order
+     "        blind = self._blind_spots_section()\n",
+     "        blind = []\n"),
 
     ("a source with no bundle is not said to be one", SIGHT,
      "        if bundle is None:\n"
@@ -267,8 +268,8 @@ MUTATIONS = [
      "{slug!r} as \""),
 
     ("the capabilities never reach the prompt", "beeverforge/product/role.py",
-     "        parts += self._capabilities_section()\n",
-     ""),
+     "        system, capabilities = self._system_section(), self._capabilities_section()\n",
+     "        system, capabilities = self._system_section(), []\n"),
 
     ("a link to a concept that no longer exists is kept silent", CAPS,
      "        if not any(c.title.strip().lower() == wanted",

@@ -135,7 +135,7 @@ def delete(project, *, conversation: str) -> Deleted:
     (one's own private one, or a shared one the caller opened or administers; the room never).
     RAISES `filelock.Waited` when a store stayed locked past the wait: a deletion that did not run
     everywhere is never reported as done."""
-    from beeverforge.memory import transcript
+    from beeverforge.memory import thread, transcript
     from beeverforge.memory.recall import forget_conversation as forget_remembered
     from beeverforge.paths import project_memory_dir
     from beeverforge.product import shared
@@ -146,6 +146,7 @@ def delete(project, *, conversation: str) -> Deleted:
 
     key = product_key(project)
     lines, complete = transcript.erase(project, thread=conversation)
+    summaries = thread.forget(project, conversation)
     remembered = forget_remembered(str(getattr(project, "name", "") or ""), conversation,
                                    index_dir=project_memory_dir(project))
     indexed = Index(key).forget_conversation(conversation, wait=WAIT_SECONDS)
@@ -164,9 +165,10 @@ def delete(project, *, conversation: str) -> Deleted:
             _write(key, owner, names)
     else:
         shared.forget(key, conversation)
-    log.warning("BEEVERFORGE_PRODUCT_CONVERSATION_DELETED product=%s lines=%d remembered=%d "
-                "indexed=%d searches=%d files=%d plans=%d waiting=%d complete=%s", key, lines,
-                remembered, indexed, searches, files, planned, dropped, complete)
+    log.warning("BEEVERFORGE_PRODUCT_CONVERSATION_DELETED product=%s lines=%d summaries=%d "
+                "remembered=%d indexed=%d searches=%d files=%d plans=%d waiting=%d complete=%s",
+                key, lines, summaries, remembered, indexed, searches, files, planned, dropped,
+                complete)
     return Deleted(lines=lines, remembered=remembered, indexed=indexed, searches=searches,
                    complete=complete)
 
@@ -207,7 +209,7 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
     conversation is untouched. If only the erasure of the private lines fails afterwards, the share
     stands and `private_erased` says so — the lines are then in both places and an operator is
     told by the log."""
-    from beeverforge.memory import transcript
+    from beeverforge.memory import thread, transcript
     from beeverforge.memory.recall import forget_conversation as forget_remembered
     from beeverforge.paths import project_memory_dir
     from beeverforge.product import attachments, plans, shared
@@ -231,6 +233,7 @@ def share(project, *, conversation: str, name: str, by: str) -> Shared:
     erased = True
     try:
         transcript.erase(project, thread=conversation)
+        thread.forget(project, conversation)
         forget_remembered(str(getattr(project, "name", "") or ""), conversation,
                           index_dir=project_memory_dir(project))
         Index(key).forget_conversation(conversation, wait=WAIT_SECONDS)

@@ -1312,10 +1312,15 @@ def _parse_stream(
         retry_at=retry,
         # the effort currency (ADR-0013 D4)
         num_turns=_summed(results, lambda e: e.get("num_turns")),
-        # token usage for the cost dashboard — input includes cache reads/writes when the CLI
-        # reports them; absent on older CLIs → None (the dashboard just shows cost then).
+        # token usage for the cost dashboard — `input_tokens` is the input that was NEITHER read
+        # from the prompt cache NOR written to it: the CLI reports those two apart (measured by the
+        # lot 6 turn line), so they are read apart below and an older CLI leaves them None.
         input_tokens=_summed(results, lambda e: (e.get("usage") or {}).get("input_tokens")),
         output_tokens=_summed(results, lambda e: (e.get("usage") or {}).get("output_tokens")),
+        cache_read_tokens=_summed(
+            results, lambda e: (e.get("usage") or {}).get("cache_read_input_tokens")),
+        cache_creation_tokens=_summed(
+            results, lambda e: (e.get("usage") or {}).get("cache_creation_input_tokens")),
         raw_output=out,
         resume_handle=session_id,  # C2: raw session id; _invoke wraps it into the full handle
     )

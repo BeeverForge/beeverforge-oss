@@ -1306,7 +1306,8 @@ class ProductRole:
 
     def answer(self, *, sandbox, workspace, question: str, context: str = "",
                conversation: str = "", asked: str = "", speaker=None,
-               now: str = "", attached: list | None = None) -> ProductAnswer:
+               now: str = "", attached: list | None = None,
+               elsewhere: str = "") -> ProductAnswer:
         """A teammate's question about the product. Prose back — this renders as a chat message.
 
         `asked` is the "possibly already asked" section (`product/asked.py`, #33): the tickets,
@@ -1323,7 +1324,13 @@ class ProductRole:
 
         `attached` is one line per file the message carries (#336), and per file sent earlier in
         the conversation (#381, marked `earlier`): where its reading or the image itself is in the
-        facts pack, or why it could not be read — beside the question."""
+        facts pack, or why it could not be read — beside the question.
+
+        `conversation` is THIS conversation, whole (or its summary and the recent turns, see
+        `memory/thread.py`), and `elsewhere` is what was said about the same thing in other
+        conversations of the product (`engine._with_elsewhere`): the first is append-only between
+        two turns and sits where a prompt cache can keep it; the second changes with the question
+        and sits with the rest of the volatile blocks."""
         prompt = self._prompt(
             "Answer the message below the way \"How you talk\" says: a few sentences and one "
             "question at most; no preamble, no fenced JSON, no markdown headers. Point at the "
@@ -1496,7 +1503,7 @@ class ProductRole:
             # works by prefix, so anything that changes every turn must sit after everything that
             # does not — the conversation and the question are the only two that do.
             (f"## Current state\n{context}\n\n" if context else "")
-            + (f"{conversation}\n\n" if conversation else "")
+            + (f"{elsewhere}\n\n" if elsewhere else "")
             + (f"{asked}\n" if asked else "")
             + (f"{who}\n\n" if (who := render_speaker(speaker)) else "")
             + (f"{now}\n\n" if now else "")
@@ -1507,6 +1514,7 @@ class ProductRole:
             # in their head is what they answer from. A draft, a judgement and a breakdown are
             # built from what they are handed, and the breakdown reads the board section.
             briefed=True,
+            conversation=conversation,
         )
         res = self._searched(sandbox, workspace, prompt,
                              self._ask(sandbox, workspace, prompt, "product_answer"))
@@ -2566,7 +2574,7 @@ class ProductRole:
         return out
 
     def _prompt(self, instruction: str, body: str, schema: str = "", *,
-                audience: str = "team", briefed: bool = False) -> str:
+                audience: str = "team", briefed: bool = False, conversation: str = "") -> str:
         """`audience="client"` prepends the language rules (voice.py).
 
         Only the conversational operations get them. An issue body and a survey are read by the
@@ -2606,33 +2614,32 @@ class ProductRole:
                 if note:
                     parts += ["", note]
         column = self._breakdown_column()
-        parts += ["", "# Task", instruction, "",
-                 "# Requirements index (where to look — open the files that matter)",
+        parts += ["", "# Task", instruction]
+        index = ["", "# Requirements index (where to look — open the files that matter)",
                  requirement_index(self.corpus, breakdowns=column)]
         if column is not None:
-            parts += ["", _BREAKDOWN_COLUMN]
+            index += ["", _BREAKDOWN_COLUMN]
         # BEFORE the board and the sources: what she can do bounds everything she then says about
         # what she found. Placed in the stable half of the prompt, ahead of the volatile blocks.
-        if audience == "client":
-            parts += self._agency_section()
+        agency = self._agency_section() if audience == "client" else []
         briefing = self._briefing_section() if briefed else []
         board_in_prompt = not (briefing and self.mounted.get("facts"))
+        board: list[str] = []
         if board_in_prompt:
-            parts += self._board_section()
+            board += self._board_section()
         else:
             # …AND THE PARKED CARDS RIDE WITH IT (#482): the board section was where they were said
             briefing += self._parked_briefed()
-        parts += self._sources_section()
-        parts += self._map_section()
-        parts += self._bundle_section()
-        parts += self._facts_section(board_in_prompt=board_in_prompt)
-        parts += self._system_section()
-        parts += self._capabilities_section()
-        parts += self._blind_spots_section()
+        sources, mapped, bundle = (self._sources_section(), self._map_section(),
+                                   self._bundle_section())
+        facts = self._facts_section(board_in_prompt=board_in_prompt)
+        system, capabilities = self._system_section(), self._capabilities_section()
+        blind = self._blind_spots_section()
+        glossary: list[str] = []
         if self.domain is not None and self.domain.facts:
             from beeverforge.product.domain import glossary_index
 
-            parts += [
+            glossary += [
                 "",
                 "# What we have been told about this business",
                 glossary_index(self.domain),
@@ -2649,9 +2656,24 @@ class ProductRole:
                 "conversation. If it contradicts a requirement, the requirement wins and the "
                 "contradiction is worth raising.",
             ]
-        # LAST BEFORE THE BODY: its ages move on every turn, and a cache keeps a prefix (ADR-0024
-        # §2), so it goes after every section that changes less often than it does.
-        parts += briefing
+        if briefed:
+            # AN ANSWER'S ORDER IS A CACHE'S (#1035): a prompt cache keeps a PREFIX, and
+            # the conversation grows at its end, so everything that does not move between two turns
+            # of one conversation comes first, then the conversation (append-only, so turn k+1
+            # starts with turn k's bytes through it), then everything that can change under it —
+            # the product's state, this turn's pack, the briefing, who asks and the question. The
+            # blocks are the same; only their places moved, and the conversation is whole.
+            parts += sources + bundle + system
+            if conversation:
+                parts += ["", conversation]
+            parts += index + agency + board + mapped + capabilities + blind + glossary + facts
+            parts += briefing
+        else:
+            parts += index + agency + board + sources + mapped + bundle + facts + system
+            parts += capabilities + blind + glossary
+            # LAST BEFORE THE BODY: its ages move on every turn, and a cache keeps a prefix
+            # (ADR-0024 §2), so it goes after every section that changes less often than it does.
+            parts += briefing
         parts += ["", body]
         if schema:
             parts += ["", schema]
@@ -2728,22 +2750,33 @@ class ProductRole:
         refuse_a_model_here(phase)
         started = time.monotonic()
         res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
-        self._meter(res, phase, wall_s=round(time.monotonic() - started, 2))
+        self._meter(res, phase, wall_s=round(time.monotonic() - started, 2),
+                    prompt_chars=len(prompt))
         return res
 
-    def _meter(self, res, phase: str, *, wall_s: float | None = None) -> None:
-        meter(self.project_name, getattr(self.agent, "name", "") or "", res, phase, wall_s=wall_s)
+    def _meter(self, res, phase: str, *, wall_s: float | None = None,
+               prompt_chars: int = 0) -> None:
+        meter(self.project_name, getattr(self.agent, "name", "") or "", res, phase, wall_s=wall_s,
+              prompt_chars=prompt_chars)
 
 
 def meter(project_name: str, harness: str, res, phase: str, *,
-          wall_s: float | None = None) -> None:
+          wall_s: float | None = None, prompt_chars: int = 0) -> None:
     """One product model call, written to the metrics table.
 
     A FUNCTION, NOT ONLY THE ROLE'S METHOD, since the card judge (#383) runs on the reviewer's
     harness rather than through the role, and an unmetered judge is a cost nobody can see.
 
     Best-effort, like every other write to this table: a reply must never fail because the
-    meter did — but a meter that silently stops is why this gap existed unnoticed."""
+    meter did — but a meter that silently stops is why this gap existed unnoticed.
+
+    THE CALL IS ALSO COUNTED FOR THE TURN'S ONE LINE (`product/turn_log.py`, lot 6): every product
+    model call passes here, so the number of calls, the prompt's characters and what the cache
+    served add up in one place, whichever path made the call. `prompt_chars` is the prompt this
+    call was handed; 0 from a caller that does not say."""
+    from beeverforge.product import turn_log
+
+    turn_log.note_call(res, prompt_chars=prompt_chars)
     try:
         from beeverforge.observability.metrics import MetricRecord
         from beeverforge.observability.registry import deployment_metrics_sink
@@ -2760,7 +2793,11 @@ def meter(project_name: str, harness: str, res, phase: str, *,
             # nobody looks at.
             wall_s=wall_s,
             input_tokens=getattr(res, "input_tokens", None),
-            output_tokens=getattr(res, "output_tokens", None)))
+            output_tokens=getattr(res, "output_tokens", None),
+            # WHAT THE PROMPT CACHE SERVED AND WROTE (lot 6): `input_tokens` is neither
+            cache_read_tokens=getattr(res, "cache_read_tokens", None),
+            cache_creation_tokens=getattr(res, "cache_creation_tokens", None),
+            prompt_chars=prompt_chars or None))
     except Exception as exc:  # noqa: BLE001
         log.warning("could not meter the %s run (%s)", phase, exc)
 

@@ -718,7 +718,7 @@ def in_a_room(project, harness, phase: str) -> Judge:
             started = time.monotonic()
             res = harness.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
             meter(getattr(project, "name", "") or "", getattr(harness, "name", "") or "", res,
-                  phase, wall_s=round(time.monotonic() - started, 2))
+                  phase, wall_s=round(time.monotonic() - started, 2), prompt_chars=len(prompt))
         return final_text(res) if getattr(res, "ok", False) else None
 
     return ask

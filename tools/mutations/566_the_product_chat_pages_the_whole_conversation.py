@@ -63,9 +63,11 @@ MUTATIONS = [
      "else (where.key,)",
      "        names = (where.key,)"),
     ("a stranger's rows in the product's partition are read as the product's", TRANSCRIPT,
+     # RE-PINNED 2026-12-09 (lot 6): the same rule is written in the whole-conversation read too,
+     # so the page's is named by the line it appends to
      "                if not where.marked or mark == where.key or (not mark and name in "
-     "where.members):",
-     "                if True:"),
+     "where.members):\n                    found.append(row)",
+     "                if True:\n                    found.append(row)"),
     ("one row too few is asked, so there is never a page before", TRANSCRIPT,
      "before=before,\n                                              limit=limit + 1):",
      "before=before,\n                                              limit=limit):"),

@@ -301,7 +301,7 @@ def test_the_turn_of_the_role_reads_the_project_memory():
     """Both of the panel's turns read it — the ask and the say — and the chat handler did not.
     ONE turn now (#266 slice 2), and it reads it for every surface."""
     src = (ROOT / "beeverforge/product/engine.py").read_text(encoding="utf-8")
-    assert "said = _with_elsewhere(project, said, text, own=thread" in src, "the turn forgot"
+    assert "_with_elsewhere(project, said, text, own=thread" in src, "the turn forgot"
 
 
 @pytest.fixture
