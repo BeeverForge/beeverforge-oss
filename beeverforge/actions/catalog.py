@@ -3514,7 +3514,7 @@ async def _product_announce(*, project: str, by: Actor) -> Outcome:
     return done(strip_markup(str(text or "")), project=proj.name, measured_on=_measured_on(by))
 
 
-def _conversation_key(thread: str, by: Actor) -> tuple[str, Outcome | None]:
+def _conversation_key(thread: str, by: Actor, proj=None) -> tuple[str, Outcome | None]:
     """The conversation a product turn belongs to — ONE rule for `ask`, `say` and `thread`.
 
     The thread the caller named, else the actor's own (`Actor.conversation`, #33 slice 3); and a
@@ -3527,6 +3527,15 @@ def _conversation_key(thread: str, by: Actor) -> tuple[str, Outcome | None]:
     if key is None:
         return "", refused(DENIED, "that conversation is one person's alone — name the project's "
                                    "room, or nothing for your own.")
+    # A SHARED CONVERSATION IS ONE THE PRODUCT REGISTERED (#1029): `room:<id>` is a room in every
+    # rule, and a room is any thread a caller names, so the spelling alone opens nothing — an id
+    # this product never minted is "not found", which is also what another product is told
+    from beeverforge.product import shared
+
+    if proj is not None and key.startswith(shared.PREFIX):
+        _item, bad = _shared_conversation(proj, key)
+        if bad:
+            return "", bad
     return key, None
 
 
@@ -3576,6 +3585,21 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
     room = proj.name
     room_last: dict = {}
     sessions: dict[str, dict] = {}
+    # THE PROJECT'S SHARED CONVERSATIONS (#1029), as its registry holds them: an id nobody minted
+    # is not one, whatever the transcript says of it
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    registered: dict[str, dict] = {}
+    shared_readable = True
+    try:
+        for item in shared.listed(product_key(proj)):
+            registered[item.key] = {**shared.as_data(item), "turns": 0, "last_ts": item.created_at,
+                                    "last": "", "audience": "project"}
+    except Exception as exc:  # noqa: BLE001 — said; the room and the person's own still list
+        shared_readable = False
+        log.warning("[%s] could not read the shared conversations to list them (%s)", proj.name,
+                    exc)
     # OLDEST FIRST, whatever the store handed back: a title is the FIRST thing asked
     for row in sorted(found, key=lambda r: str(r.get("ts", "") or "")):
         key = str(row.get("ticket", "") or "")
@@ -3587,6 +3611,11 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
             continue  # an erased line: its conversation was deleted
         if key == room:
             room_last = {"ts": ts, "text": text[:160], "role": role}
+            continue
+        if key in registered:
+            one = registered[key]
+            one["turns"] += 1
+            one["last_ts"], one["last"] = ts, text[:160]
             continue
         if not own or not is_private(key) or owner_of(key) != own:
             continue
@@ -3607,8 +3636,18 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
         item["named"] = bool(named.get(item["session"]))
         item["title"] = named.get(item["session"]) or item["title"] or "Untitled conversation"
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
-    return done(f"{len(listed)} conversation(s) of yours with the product role",
-                room={"key": room, **room_last}, sessions=listed, keyed=bool(own), agent=agent)
+    from beeverforge.product.module import may_act
+
+    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    for item in listed:
+        item["audience"] = "owner"
+    held = sorted(registered.values(), key=lambda it: it["last_ts"], reverse=True)
+    for one in held:
+        one["can_manage"] = bool(by.id) and (one["created_by"] == by.id or admin)
+    return done(f"{len(listed)} conversation(s) of yours with the product role, and "
+                f"{len(held)} shared with the project",
+                room={"key": room, "audience": "project", **room_last}, sessions=listed,
+                shared=held, shared_readable=shared_readable, keyed=bool(own), agent=agent)
 
 
 def _listed(value: object) -> list[str]:
@@ -3638,15 +3677,79 @@ def _own_conversation(by: Actor, session: str) -> tuple[str, Outcome | None]:
     return key, None
 
 
+def _shared_conversation(proj, thread: str):
+    """`(Shared, None)` for the shared conversation `thread` of THIS product, or `(None, why)`.
+
+    NOT FOUND for every name this product did not register — an id never minted, one of another
+    product's, a name that is not a shared conversation's at all — so a person of another project
+    learns nothing of what this one holds (a 404, never a 403)."""
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    gone = refused(NOT_FOUND, "there is no such conversation in this project.")
+    thread = str(thread or "").strip()
+    if not shared.is_shared_key(thread):
+        return None, gone
+    try:
+        found = shared.get(product_key(proj), thread)
+    except Exception as exc:  # noqa: BLE001 — logged by the registry; the answer says so
+        log.warning("[%s] could not read the shared conversations (%s)", proj.name, exc)
+        return None, refused(UNAVAILABLE, "I could not read the project's shared conversations "
+                                          "just now — try again in a moment.")
+    return (found, None) if found is not None else (None, gone)
+
+
+def _may_manage(proj, by: Actor, item) -> bool:
+    """Who may rename or delete a shared conversation: the person who opened it (or shared it),
+    and the product's admins — the people the project allows (`module.may_act`)."""
+    from beeverforge.product.module import may_act
+
+    return bool(by.id) and (item.created_by == by.id
+                            or may_act(proj, by.id, via=getattr(by, "via", "") or "api"))
+
+
+def _manageable(proj, by: Actor, thread: str, *, verb: str):
+    """`(Shared, None)` — the shared conversation `thread` and the caller allowed to `verb` it — or
+    `(None, refusal)`. The project's room is never renamed or deleted: it is the project's."""
+    if str(thread or "").strip() == proj.name:
+        return None, refused(DENIED, f"the project's room is everybody's — it cannot be {verb}d.")
+    item, why = _shared_conversation(proj, thread)
+    if why:
+        return None, why
+    if not _may_manage(proj, by, item):
+        return None, refused(DENIED, f"only the person who opened this conversation, or a product "
+                                     f"admin, may {verb} it.")
+    return item, None
+
+
 async def _product_session_rename(*, project: str, by: Actor, session: str = "",
-                                  title: str = "") -> Outcome:
+                                  title: str = "", thread: str = "") -> Outcome:
     """Name one of your conversations, the way every chat lets you (#335) — or clear the name,
-    and it is titled by its first question again. Yours only: the room is everybody's."""
+    and it is titled by its first question again. EVERY ONE OF YOUR OWN, THE FIRST INCLUDED
+    (#1029): `session` empty is the first. `thread` names a SHARED conversation instead, and the
+    people the project allows rename it — whoever opened it, and the product's admins; its name
+    is never cleared, because it is how the project finds it. The room is the project's: no."""
     import asyncio
 
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
+    if str(thread or "").strip():
+        item, why = _manageable(proj, by, thread, verb="rename")
+        if why:
+            return why
+        from beeverforge.product import shared
+        from beeverforge.product.key import product_key
+
+        if not shared.clean_name(title):
+            return refused(INVALID, "a shared conversation needs a name — it is how the project "
+                                    "finds it.")
+        try:
+            name = await asyncio.to_thread(shared.rename, product_key(proj), item.key, title)
+        except Exception as exc:  # noqa: BLE001 — said, never a stack trace on the page
+            log.warning("[%s] could not rename a shared conversation (%s)", proj.name, exc)
+            return refused(UNAVAILABLE, "I could not keep that name just now — try again.")
+        return done(f"named “{name}”", thread=item.key, title=name)
     conversation, why = _own_conversation(by, session)
     if why:
         return why
@@ -3664,19 +3767,29 @@ async def _product_session_rename(*, project: str, by: Actor, session: str = "",
                 session=session_of(conversation), title=name)
 
 
-async def _product_session_delete(*, project: str, by: Actor, session: str = "") -> Outcome:
+async def _product_session_delete(*, project: str, by: Actor, session: str = "",
+                                  thread: str = "") -> Outcome:
     """Delete one of your conversations — ERASED, not hidden (`product/sessions.py`): what you
     said in it leaves the transcript, the product's memory and its index, and the role never reads
     it again. What it already became in the product — a requirement, a decision, a card — stays,
-    and the answer says so. Yours only: the room is everybody's and nobody deletes it."""
+    and the answer says so, as lists (`erased`, `stays`). Every private conversation of yours, the
+    first included (#1029); `thread` names a SHARED one instead, deleted by whoever opened it or
+    a product admin. The room is everybody's and nobody deletes it."""
     import asyncio
 
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    conversation, why = _own_conversation(by, session)
-    if why:
-        return why
+    named = str(thread or "").strip()
+    if named:
+        item, why = _manageable(proj, by, named, verb="delete")
+        if why:
+            return why
+        conversation = item.key
+    else:
+        conversation, why = _own_conversation(by, session)
+        if why:
+            return why
     from beeverforge.product.conversation import session_of
     from beeverforge.product.sessions import delete
     from beeverforge.util.filelock import Waited
@@ -3690,13 +3803,135 @@ async def _product_session_delete(*, project: str, by: Actor, session: str = "")
         log.warning("[%s] could not delete a conversation (%s)", proj.name, exc)
         return refused(UNAVAILABLE, "I could not delete that conversation just now, and nothing "
                                     "is reported deleted — try again.")
-    said = ("deleted: what you said in it is erased and the role will not read it again. What it "
+    said = ("deleted: what was said in it is erased and the role will not read it again. What it "
             "already became in the product — a requirement, a decision, a card — stays.")
     if not gone.complete:
         said += (" Older lines may lie beyond what one read reaches; ask an operator to "
                  "confirm the rest.")
-    return done(said, session=session_of(conversation), lines=gone.lines,
-                complete=gone.complete)
+    return done(said, session=session_of(conversation), thread=named, lines=gone.lines,
+                complete=gone.complete, erased=list(gone.erased), stays=list(gone.stays))
+
+
+async def _product_shared_create(*, project: str, by: Actor, title: str = "") -> Outcome:
+    """Open a conversation the whole project shares (#1029), called `title`: anybody in the project
+    opens it, reads it and writes in it, and the role answers in it as it does in the room — its
+    audience is the client's, never one person's. `thread` is the key to open it by."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    if not shared.clean_name(title):
+        return refused(INVALID, "name the conversation — the project finds it by its name.")
+    try:
+        item = await asyncio.to_thread(shared.create, product_key(proj), name=title, by=by.id)
+    except Exception as exc:  # noqa: BLE001 — said, never a stack trace on the page
+        log.warning("[%s] could not open a shared conversation (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not open that conversation just now — try again.")
+    return done(f"“{item.name}” is open to everybody in the project",
+                **{**shared.as_data(item), **shared.audience(proj, item.key)})
+
+
+async def _product_session_share(*, project: str, by: Actor, session: str = "",
+                                 title: str = "") -> Outcome:
+    """Share one of your private conversations with the project (#1023), the first included. Its
+    lines, files and plan MOVE to a shared conversation — the people of the project read it and
+    continue it, and it says who shared it and when — and the private ones are erased: there is
+    never one conversation read by one person and continued by all. Yours only. A proposal waiting
+    for your answer in it must be answered first: it would be left behind."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    conversation, why = _own_conversation(by, session)
+    if why:
+        return why
+    from beeverforge.memory import transcript
+    from beeverforge.product import shared, staging
+    from beeverforge.product.conversation import owner_of, session_of
+    from beeverforge.product.key import product_key
+    from beeverforge.product.sessions import share, titles
+
+    if staging.waiting_in(proj, conversation, by.id) is not None:
+        return refused(CONFLICT, "a proposal in this conversation is waiting for your answer — "
+                                 "confirm or reject it first, then share.")
+    try:
+        turns, _earlier = await asyncio.to_thread(transcript.page, proj, thread=conversation)
+    except Exception as exc:  # noqa: BLE001 — said; nothing was shared
+        log.warning("[%s] could not read a conversation to share it (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read that conversation just now — nothing was "
+                                    "shared; try again.")
+    spoken = [t for t in turns if t.text.strip()]
+    if not spoken:
+        return refused(INVALID, "nothing was said in this conversation yet — there is nothing to "
+                                "share.")
+    title = shared.clean_name(title)
+    if not title:
+        named = titles(product_key(proj), owner_of(conversation)).get(session_of(conversation), "")
+        first = next((t.text for t in spoken if t.role != "agent"), "")
+        title = named or _session_title(first) or "Shared conversation"
+    from beeverforge.util.filelock import Waited
+
+    try:
+        out = await asyncio.to_thread(share, proj, conversation=conversation, name=title,
+                                      by=by.id)
+    except Waited:
+        return refused(UNAVAILABLE, "the product's memory is busy writing — nothing was shared; "
+                                    "try again in a moment.")
+    except Exception as exc:  # noqa: BLE001 — said; the private conversation is untouched
+        log.warning("[%s] could not share a conversation (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not share that conversation just now, and it is "
+                                    "still yours alone — try again.")
+    item, _gone = _shared_conversation(proj, out.thread)
+    said = (f"“{title}” is shared with the project: everybody in it can read it and continue it, "
+            f"and it says you shared it.")
+    if not out.private_erased:
+        said += (" Your private copy could not be erased just now; an operator was told by the "
+                 "log.")
+    return done(said, **{**(shared.as_data(item) if item else {"thread": out.thread}),
+                         **shared.audience(proj, out.thread)},
+                lines=out.lines, files=out.files, private_erased=out.private_erased)
+
+
+async def _product_conversation(*, project: str, by: Actor, session: str = "",
+                                thread: str = "") -> Outcome:
+    """WHO WILL BE ABLE TO READ a conversation, and what the caller may do with it — said before a
+    person writes (#1023): `audience` ("project" or "owner"), the sentence for the page's
+    header, whether it is the room, a shared conversation or a private one, who shared it and
+    when, `can_rename`, `can_delete`, `can_share`, and what a deletion would erase and leave
+    (`on_delete`). `thread` names the room or a shared conversation; `session` one of the caller's
+    own, "" the first. Anything else — a conversation of another project, one nobody opened,
+    somebody's private one — is not found."""
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import shared
+    from beeverforge.product.sessions import ERASED, STAYS
+
+    named = str(thread or "").strip()
+    if named:
+        if named == proj.name:
+            kind, item, key = "room", None, named
+        else:
+            item, why = _shared_conversation(proj, named)
+            if why:
+                return why
+            kind, key = "shared", item.key
+    else:
+        key, why = _own_conversation(by, session)
+        if why:
+            return why
+        kind, item = "private", None
+    manage = kind == "shared" and _may_manage(proj, by, item)
+    return done(shared.audience(proj, key)["readers"],
+                **shared.audience(proj, key),
+                can_rename=kind == "private" or manage, can_delete=kind == "private" or manage,
+                can_share=kind == "private",
+                on_delete={"erased": list(ERASED), "stays": list(STAYS)} if kind != "room" else {})
 
 
 async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
@@ -3809,7 +4044,7 @@ async def _product_thread(*, project: str, by: Actor, thread: str = "",
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     from beeverforge.memory import transcript
@@ -3921,7 +4156,7 @@ async def _product_cases(*, project: str, by: Actor, thread: str = "") -> Outcom
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     from beeverforge.product.case import open_cases, render_case
@@ -4063,7 +4298,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     # THE CONVERSATION TRAVELS (#33): the key `_conversation_key` resolves — the thread the caller
     # named, else the actor's own, else the project's room; never somebody else's private
     # conversation, refused here before the door is asked.
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     key = key or proj.name
@@ -11540,23 +11775,60 @@ CATALOG: dict[str, ActionSpec] = {
             name="product_session_rename",
             scope=PRODUCT,
             needs_code=False,
-            summary="name one of your conversations with the product role, or clear its name",
+            summary="name one of your conversations with the product role (the first included), "
+                    "or a shared one you opened or administer",
             run=_product_session_rename,
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
-            optional=("session", "title"),
+            optional=("session", "title", "thread"),
             needs_admin=False,
         ),
         ActionSpec(
             name="product_session_delete",
             scope=PRODUCT,
             needs_code=False,
-            summary="delete one of your conversations with the product role — what you said in "
-                    "it is erased; what it became in the product stays",
+            summary="delete one of your conversations with the product role (the first "
+                    "included), or a shared one you opened or administer — what was said in it "
+                    "is erased; what it became in the product stays, and the answer lists both",
             run=_product_session_delete,
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
-            optional=("session",),
+            optional=("session", "thread"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_shared_create",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="open a named conversation with the product role that the whole project "
+                    "shares — anybody in it reads it and writes in it",
+            run=_product_shared_create,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "title"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_session_share",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="share one of your private conversations with the project — the people of "
+                    "the project read it and continue it, and it says who shared it and when",
+            run=_product_session_share,
+            refuses=(CONFLICT, INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "title"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_conversation",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="who will be able to read a conversation with the product role, and what you "
+                    "may do with it — said before anybody writes",
+            run=_product_conversation,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "thread"),
             needs_admin=False,
         ),
         ActionSpec(

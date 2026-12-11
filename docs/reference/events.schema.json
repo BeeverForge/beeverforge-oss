@@ -178,6 +178,67 @@
       "title": "AckEvent",
       "type": "object"
     },
+    "Audience": {
+      "additionalProperties": true,
+      "description": "WHO WILL READ A CONVERSATION, read before a person writes: what\n`product.shared.audience` says. `audience` is `project`, `owner` or `unknown`; `kind` is\n`room`, `shared` or `private`; `readers` is one plain sentence for the page's header; the\nrest only for a shared conversation.",
+      "properties": {
+        "audience": {
+          "title": "Audience",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "readers": {
+          "title": "Readers",
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Name"
+        },
+        "shared_by": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shared By"
+        },
+        "shared_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Shared At"
+        }
+      },
+      "required": [
+        "audience",
+        "kind",
+        "readers"
+      ],
+      "title": "Audience",
+      "type": "object"
+    },
     "ByeData": {
       "additionalProperties": true,
       "description": "A socket is closing. `ended` is there when the credential stopped opening it; without it,\n`reason` is what broke.",
@@ -2162,7 +2223,7 @@
     },
     "SubscribedData": {
       "additionalProperties": true,
-      "description": "The socket follows a conversation now: the room, or one of the person's own.",
+      "description": "The socket follows a conversation now: the room, or one of the person's own. Its own\n`kind` is `subscribed`; who reads the conversation is `audience`, nested.",
       "properties": {
         "project": {
           "title": "Project",
@@ -2179,13 +2240,17 @@
         "session": {
           "title": "Session",
           "type": "string"
+        },
+        "audience": {
+          "$ref": "#/$defs/Audience"
         }
       },
       "required": [
         "project",
         "private",
         "room",
-        "session"
+        "session",
+        "audience"
       ],
       "title": "SubscribedData",
       "type": "object"
