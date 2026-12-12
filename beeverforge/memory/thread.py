@@ -264,11 +264,26 @@ def _capped(text: str, ceiling: int, what: str) -> str:
     return cut.rstrip()
 
 
-def extend(project, thread: str, turns: list[Turn], *, ask) -> Cut | None:
+def extend(project, thread: str, turns: list[Turn], *, ask, channel: str = "") -> Cut | None:
     """Fold the oldest turns of `turns` into the conversation's summary when the turns after its
     cut pass `THRESHOLD`, by one call to `ask` (prompt in, text out). The new cut, or None when
     nothing was due, the call failed, or the answer could not be read — the last two logged as
-    `BEEVERFORGE_THREAD_SUMMARY_FAILED`, with the stored summary untouched. Never raises."""
+    `BEEVERFORGE_THREAD_SUMMARY_FAILED`, with the stored summary untouched. Never raises.
+
+    A SUMMARY IS KEPT ONLY WHILE ITS CONVERSATION STILL HOLDS THE TURN IT ENDS AT (review of
+    #1091). The call takes seconds, and a conversation deleted or shared meanwhile had its lines
+    erased and its summary forgotten before this wrote: a summary of the deleted words then
+    stayed for good, behind a deletion reported done. The delete may run in another process (the
+    panel) than this (the worker), so no lock here holds the two apart; the conversation is asked
+    instead (`_still_said`, read with the same `channel` the turns were), twice:
+
+      BEFORE THE WRITE, so a deletion that finished while the model wrote writes nothing;
+      AFTER IT, so a deletion that landed between that question and the write is undone
+      (`_withdrawn`).
+
+    Every deleting path erases the lines first and forgets the summary second, so with the two
+    questions no interleaving leaves a row: a summary written before the forget is taken by it,
+    and one written after it is written over erased lines, which the second question sees."""
     name = getattr(project, "name", project)
     try:
         cut = read(project, thread)
@@ -291,7 +306,15 @@ def extend(project, thread: str, turns: list[Turn], *, ask) -> Cut | None:
         new = Cut(summary=parsed[0], notes=parsed[1], through=folded[-1].ts,
                   turns=(cut.turns if cut else 0) + len(folded),
                   at=datetime.now(UTC).isoformat())
+        if not _still_said(project, thread, channel, new.through):
+            log.warning("BEEVERFORGE_THREAD_SUMMARY_WITHDRAWN project=%s conversation=%s — the "
+                        "conversation no longer holds the turn the summary ends at (deleted or "
+                        "shared while it was written); nothing was written", name, thread)
+            return None
         if not write(project, thread, new):
+            return None
+        if not _still_said(project, thread, channel, new.through):
+            _withdrawn(project, thread)
             return None
         log.info("BEEVERFORGE_THREAD_SUMMARY_WRITTEN project=%s turns=%d folded=%d "
                  "summary_chars=%d", name, new.turns, len(folded),
@@ -300,6 +323,39 @@ def extend(project, thread: str, turns: list[Turn], *, ask) -> Cut | None:
     except Exception as exc:  # noqa: BLE001 — the summary is a convenience of the NEXT turn
         log.warning("BEEVERFORGE_THREAD_SUMMARY_FAILED project=%s — %s", name, exc, exc_info=True)
         return None
+
+
+def _still_said(project, thread: str, channel: str, through: str) -> bool:
+    """Whether the conversation still holds the turn a cut ends at — what a summary of it may be
+    kept on. THE TURN, never "some line": the key is the person's or the room's, and a person who
+    deletes and writes again has a new conversation under it. A store that cannot be read
+    confirms nothing, so the answer is no, and the log says why."""
+    try:
+        turns = transcript.of_conversation(project, thread, channel=channel)
+    except Exception as exc:  # noqa: BLE001 — unconfirmed is not kept; the next reply folds again
+        log.warning("BEEVERFORGE_THREAD_SUMMARY_UNCONFIRMED project=%s conversation=%s — the "
+                    "conversation could not be read to confirm it is still there (%s)",
+                    getattr(project, "name", project), thread, exc)
+        return False
+    return any(turn.ts == through for turn in turns)
+
+
+def _withdrawn(project, thread: str) -> None:
+    """Take back a summary that was written over a conversation deleted meanwhile, and say so. A
+    row that could not be taken back is the one outcome that leaves deleted words behind: it is
+    logged under a code of its own, as an error, with the conversation. Never raises."""
+    name = getattr(project, "name", project)
+    try:
+        taken = forget(project, thread)
+    except Exception as exc:  # noqa: BLE001 — said under its own code; the fold never raises
+        log.error("BEEVERFORGE_THREAD_SUMMARY_NOT_WITHDRAWN project=%s conversation=%s — a "
+                  "summary was written after its conversation was deleted and could NOT be "
+                  "taken back (%s); it stays until the conversation is deleted again or the "
+                  "project is forgotten", name, thread, exc)
+        return
+    log.warning("BEEVERFORGE_THREAD_SUMMARY_WITHDRAWN project=%s conversation=%s — the "
+                "conversation was deleted or shared between the check and the write; the "
+                "summary was taken back (rows=%d)", name, thread, taken)
 
 
 # ── the store ───────────────────────────────────────────────────────────────────────────────────
@@ -438,7 +494,7 @@ def after_the_reply(project, *, thread: str, channel: str = "", ask=None, ask_wi
                 log.warning("BEEVERFORGE_THREAD_SUMMARY_FAILED project=%s — no model is "
                             "configured to write it", name)
                 return
-            extend(project, thread, turns, ask=call)
+            extend(project, thread, turns, ask=call, channel=channel)
         except Exception as exc:  # noqa: BLE001 — never the turn's problem
             log.warning("BEEVERFORGE_THREAD_SUMMARY_FAILED project=%s — %s", name, exc,
                         exc_info=True)
