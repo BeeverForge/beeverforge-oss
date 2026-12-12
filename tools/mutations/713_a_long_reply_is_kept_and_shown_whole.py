@@ -35,10 +35,14 @@ MUTATIONS = [
     ("the role's latest reply is dropped behind a later short line", TRANSCRIPT,
      "        if full and at != last_reply:\n", "        if full:\n", BEHIND),
 
-    ("the role's read-back does not ask to keep its latest reply whole", TRANSCRIPT,
-     # RE-PINNED 2026-12-09 (lot 6): `whole` and `answering` follow it
-     "                  keep_last_reply: bool = True, whole: bool = False,",
-     "                  keep_last_reply: bool = False, whole: bool = False,", BEHIND),
+    ("the role's read-back does not ask to keep its latest reply whole",
+     "beeverforge/memory/thread.py",
+     # RE-PINNED 2026-12-09 (lot 6): the role's read is `thread.reading`, whose fallback is the
+     # budget that keeps it
+     "    kept, left_turns, left_chars = transcript._budgeted(rest, threshold, keep_last_reply=True)",
+     "    kept, left_turns, left_chars = transcript._budgeted(rest, threshold, keep_last_reply=False)",
+     "tests/test_the_po_keeps_the_whole_conversation.py::"
+     "test_a_reply_longer_than_the_threshold_is_kept_whole_behind_a_later_line"),
 
     ("the role's read-back no longer hands the arrival to its window", ENGINE,
      # RE-PINNED 2026-12-09 (lot 6): the read is the whole conversation, by its key
@@ -60,8 +64,8 @@ MUTATIONS = [
      "beeverforge/memory/thread.py",
      # RE-PINNED 2026-12-09 (lot 6): what the read left out is `thread.reading`'s, handed to the
      # block by `thread.render` — the row cuts that hand-over
-     "    out += transcript._left_out_lines(len(lines), got.left_out)",
-     "    out += transcript._left_out_lines(len(lines), (0, 0))", LEFT_OUT),
+     "                                 somebody=somebody, stamp=stamp, left_out=got.left_out)",
+     "                                 somebody=somebody, stamp=stamp, left_out=(0, 0))", LEFT_OUT),
 
     ("the window counts nothing it left out", TRANSCRIPT,
      "            left_turns, left_chars = left_turns + 1, left_chars + len(turn.text)\n",

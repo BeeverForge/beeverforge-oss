@@ -104,7 +104,7 @@ MUTATIONS = [
      "(ts > ? OR (ts = ? AND sk > ?))", "(ts > ? OR (ts = ? AND sk > ? AND 0))"),
 
     ("a move copies nothing", TRANSCRIPT,
-     "    found = _conversation_rows(project, source)\n    sink = deployment_metrics_sink()",
+     "    found = _rows_of_conversation(project, source, complete=True)\n    sink = deployment_metrics_sink()",
      "    found = []\n    sink = deployment_metrics_sink()"),
 
     ("a conversation outside a product's own mark is deleted by nothing", TRANSCRIPT,
