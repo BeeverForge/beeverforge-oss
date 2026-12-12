@@ -1554,6 +1554,68 @@ async def _review(*, project: str, issue: str, by: Actor) -> Outcome:
         by=str(by))
 
 
+async def _recheck(*, project: str, issue: str, by: Actor) -> Outcome:
+    """Read the deploy of a card whose change merged once more (#1027).
+
+    A FRESH WATCH ON THE MERGE COMMIT, the one the job started when it merged: its green settles a
+    card the first watch left in Needs Action, its red says so again. It changes no code and no
+    card by itself, and it never gates the floor. For a pull request that is still open, the CI
+    check is re-read by `resume` on the park that waits for it -- this row refuses that case by
+    name rather than watching a deploy that has not happened."""
+    import asyncio
+    import uuid
+
+    from beeverforge.namespace import job_branch
+    from beeverforge.runtime.temporal import TASK_QUEUE
+    from beeverforge.util.causes import first_message
+
+    try:
+        proj, manifest, forge = await asyncio.to_thread(_forge_and_manifest, project)
+    except KeyError:
+        return refused(NOT_FOUND, f"there is no project called {project!r} on this deployment.")
+    except FileNotFoundError as exc:
+        return refused(UNAVAILABLE, f"{project}'s manifest could not be read here "
+                                    f"({first_message(exc, limit=120)}), so its deploy is unknown.")
+    watch = getattr(manifest, "post_merge_deploy", None)
+    if watch is None:
+        return refused(INVALID, f"{proj.name} declares no deploy to watch (`post_merge_deploy`), "
+                                f"so there is nothing to check again.")
+    try:
+        pr = await asyncio.to_thread(forge.pr_for_head, job_branch(issue))
+        merged = bool(pr) and await asyncio.to_thread(forge.pr_merged, pr=pr)
+    except Exception as exc:  # noqa: BLE001 — the forge not answering is said, not guessed
+        return refused(UNAVAILABLE, f"the forge did not answer about #{issue}'s pull request "
+                                    f"({first_message(exc, limit=120)}) — nothing was started.")
+    if not pr:
+        return refused(NOT_FOUND, f"no pull request was found for #{issue} on {proj.name}.")
+    if not merged:
+        return refused(CONFLICT, f"#{issue}'s pull request is not merged, so there is no deploy "
+                                 f"to check. If a check on it is what holds the job, `resume` "
+                                 f"reads it again.")
+    client, bad = await _connected()
+    if bad:
+        return bad
+    from beeverforge.runtime.temporal.io import DeployWatchInput
+    from beeverforge.runtime.temporal.workflow import DeployWatchWorkflow
+
+    try:
+        await client.start_workflow(
+            DeployWatchWorkflow.run,
+            DeployWatchInput(project=proj.name, issue=str(issue), pr_url=str(pr),
+                             workflow=watch.workflow, env=watch.env,
+                             timeout_minutes=watch.timeout_minutes,
+                             url=getattr(watch, "url", "") or "",
+                             delivers=not getattr(manifest, "environments", None)),
+            id=f"beeverforge-deploy-{proj.name}-{issue}-recheck-{uuid.uuid4().hex[:8]}",
+            task_queue=TASK_QUEUE)
+    except Exception as exc:  # noqa: BLE001
+        return refused(FAILED, f"the deploy watch could not be started "
+                               f"({first_message(exc, limit=140)}) — nothing was checked.")
+    return done(f"#{issue}: reading the {watch.env} deploy ({watch.workflow}) on its merge commit "
+                f"again for {by} — what it finds is said on the card's channel.",
+                project=proj.name, issue=str(issue), pr_url=str(pr), by=str(by))
+
+
 async def _discard(*, project: str, issue: str, by: Actor, reason: str = "") -> Outcome:
     """Close the PR without merging and free the floor.
 
@@ -2169,6 +2231,11 @@ async def run_staged(*, project: str, by: Actor, token: str = "") -> Outcome:
     # directions, so this widens what can be PROPOSED and not what can be performed.
     action, ref, params = proposal
     outcome = await actions.perform(action, by=by, project=project, issue=ref, **params)
+    if _door_refused(outcome):
+        # A YES THE DOOR REFUSED SAYS WHO MAY (#1027), as a refused instruction does: by the scope
+        # of the row that was staged, and a row's own refusal keeps the sentence it gave
+        outcome = Outcome(ok=False, message=f"{outcome.message} {_who_may(project, action, by.id)}",
+                          code=outcome.code, data=outcome.data)
     # THE DECISION IS RECORDED WHATEVER THE OUTCOME — it retires the button either way. A refusal
     # is an answer, and a proposal somebody has pressed and been refused must not sit there
     # inviting the same click. What went wrong travels in the thread beside it.
@@ -4442,7 +4509,119 @@ async def _waiting_on_a_human(project: str) -> list[dict] | None:
         return None
 
 
-async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor) -> Outcome | None:
+#: What a typed instruction costs when it cannot be undone, in the clause the one-sentence
+#: confirmation carries (#1027). These three are confirmed once; production is never typed.
+_CONFIRMED_ONCE = {
+    "merge": "lands the pull request on the main branch",
+    "discard": "closes the pull request without merging",
+    "stop": "ends the running job, which cannot resume",
+}
+
+
+def _language_of(project: str) -> str:
+    """The project's language for a fixed sentence, `en` when it cannot be read."""
+    try:
+        found, bad = _project(project)
+        return str(getattr(found, "language", "") or "en") if not bad else "en"
+    except Exception as exc:  # noqa: BLE001 — a sentence in the default language beats none
+        log.info("could not read %s's language for a fixed sentence (%s)", project, str(exc)[:80])
+        return "en"
+
+
+def _who_may(project: str, row: str = "", asker: str = "") -> str:
+    """The people a refusal of the door names: those who can really do what was refused.
+
+    BY THE SCOPE OF THE ROW REFUSED (review of #1084, fourth round), read off the catalogue.
+
+    A ROW OF THE FLOOR is decided by `Project.admins`, the list a floor actor's `admin` is made
+    from, and that list is named. NOT `product.admins`, who record requirements and are other
+    people: naming them sent a refused person to somebody who could not help.
+
+    A ROW OF THE PRODUCT is decided twice: the door asks for an admin of the project, and the row
+    asks the product's own list (`product.admins`, `module.may_act`). `reorder` is the one the
+    chat performs. Naming the project's admins for it did the same harm the other way round: a
+    project admin who is no product admin passes the door and is refused by the row. So it names
+    the people on BOTH lists, who pass the two on every surface; when nobody is on both, the
+    product's approvers, whom the row accepts, without `asker` (a product admin the door refused
+    is not sent to themselves); and when that leaves nobody, it says so. NEVER a project admin
+    the row is known to refuse."""
+    try:
+        found, bad = _project(project)
+        floor = [str(a) for a in (getattr(found, "admins", None) or [])
+                 if str(a).strip()] if not bad else []
+        approvers = [str(a) for a in (getattr(getattr(found, "product", None), "admins", None)
+                                      or []) if str(a).strip()] if not bad else []
+    except Exception as exc:  # noqa: BLE001
+        log.info("could not read %s's admins for a refusal (%s)", project, str(exc)[:80])
+        floor, approvers = [], []
+    spec = CATALOG.get(row)
+    if spec is None or spec.scope != PRODUCT:
+        return (f"Who may: {', '.join(floor)}." if floor
+                else "Who may: an admin of this project (the panel lists them).")
+    names = [a for a in approvers if a in floor] or [a for a in approvers if a != asker]
+    return (f"Who may: {', '.join(names)}." if names
+            else "Who may: nobody yet. It takes an admin of this project who is also one of the "
+                 "product's approvers.")
+
+
+def _door_refused(outcome: Outcome) -> bool:
+    """Did the DOOR refuse this, for want of an admin of the project, and not the row itself?
+
+    THE LIST THAT REFUSED IS THE LIST NAMED (review of #1084). The door's sentence names nobody, so
+    `_who_may` adds the people who can do it. A product row refuses a second time inside itself, by
+    `product.admins` (`product/module.py::may_act`): `reorder` is the one the chat performs. That
+    refusal is the module's own sentence, which says who can ("ask Ana or Bruno"), and it carries
+    the module's word in `data["refusal"]`. Adding the project's admins to it sent the person to
+    people the row refuses as well, and a project admin to themselves."""
+    return outcome.code == DENIED and not outcome.data.get("refusal")
+
+
+def _the_order_beside(matched, said: str = "") -> str:
+    """What a sentence that names a production release ALSO ordered, said so that it is not lost.
+
+    The production words stop the whole sentence, and the order in it with them: "resume #56, the
+    release to production waits on it" was answered "I did not approve anything" and the resume
+    was dropped without a word (review of #1084). Nothing more is done now; the reply says what
+    was read and how to ask for it.
+
+    AN ORDER THE MATCHER DOES NOT READ IS NOT NAMED, AND IS NOT PASSED OVER EITHER (fourth round).
+    "merge #87 before the release to prod" is no order to the matcher, so no card can be named;
+    but `said` names one of the floor's verbs, and its writer was told about the release alone.
+    They are told that nothing else was done, never which order: nothing here read one."""
+    if not matched:
+        from beeverforge.actions.floor_intents import verbs_named
+
+        if not verbs_named(said):
+            return ""
+        return (" Nothing else in that sentence was done either: I do nothing in a sentence that "
+                "names a production release. Say the order by itself and I will take it.")
+    intent, captures = matched
+    numbers = [str(n) for n in captures.get("numbers") or []]
+    ref = str(captures.get("ref") or "").lstrip("#")
+    subject = " ".join(f"#{n}" for n in numbers) or (f"#{ref}" if ref else "")
+    order = f"{intent} {subject}".strip()
+    return (f" I did not {order} either: I do nothing in a sentence that names a production "
+            f"release. Say `{order}` by itself and I will take it.")
+
+
+def _said_done(intent: str, subject: str, outcome: Outcome, project: str, extra: dict, *,
+               row: str = "", by: Actor | None = None) -> Outcome:
+    """What an instruction performed in the chat answers: what was done and its result, or that it
+    was not and why -- naming who may when the door said DENIED (#1027), by the scope of `row`,
+    the row that was asked for, and leaving a product row's own refusal as the module worded it
+    (`_door_refused`). `by` is who asked, so that nobody is sent to themselves."""
+    if outcome.ok:
+        said = f"I did {intent} {subject}: {outcome.message}"
+    else:
+        said = f"I did not {intent} {subject}: {outcome.message}"
+        if _door_refused(outcome):
+            said += f" {_who_may(project, row, getattr(by, 'id', ''))}"
+    return Outcome(ok=outcome.ok, message=said, code=outcome.code,
+                   data={**dict(outcome.data), "read_as": intent, **extra})
+
+
+async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
+                                  confirm_first: bool = True) -> Outcome | None:
     """The floor row a typed sentence asks for, performed — or None (#120).
 
     THE SIBLING OF THE PRODUCT SIDE'S INTENT ROUTING — `_say_as_an_intent`, which #266 slice 2
@@ -4461,12 +4640,53 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor) -> Outc
     WHICH JOB, ASKED RATHER THAN ASSUMED. One waiting → that one. None → hand the sentence to the
     tech-lead, who can say why nothing is waiting. More than one → say so and list them, because
     merging the wrong pull request is not a mistake a rephrase can undo."""
-    from beeverforge.actions.floor_intents import FLOOR_ROWS, match_floor_intent
+    from beeverforge.actions.floor_intents import (
+        FIXED_QUESTION,
+        FLOOR_ROWS,
+        doubt_of,
+        match_floor_intent,
+        names_production,
+    )
 
+    # THE TECH LEAD'S OWN DOOR (#1027, `confirm_first`): the chat answers what it did, asks once
+    # before what cannot be undone, never guesses a negated or ambiguous sentence, and never
+    # approves production. THE DEFAULT IS THE SAFE PATH for every caller and transport: a caller
+    # that forgot the flag still asks before a merge, a discard or a stop. No caller has already
+    # obtained the confirmation (`run_staged` performs through `perform`, not through this
+    # function), so none passes `False`.
+    if confirm_first:
+        if doubt_of(said):
+            language = _language_of(project)
+            return refused(INVALID, FIXED_QUESTION["pt-BR" if language.lower().startswith("pt")
+                                                   else "en"],
+                           read_as="doubt", performed=None)
+        if names_production(said):
+            return refused(DENIED, "I did not approve anything: a production release is approved "
+                                   "by a person, on the panel, and never by me for somebody "
+                                   "else." + _the_order_beside(match_floor_intent(said), said),
+                           read_as="production", performed=None)
     matched = match_floor_intent(said)
     if not matched:
         return None
     intent, captures = matched
+    from beeverforge import actions as _acts
+
+    if confirm_first and intent in ("requeue", "recheck", "reorder"):
+        # AT ONCE: the person typed the verb and the card, and their words are the confirmation.
+        if intent == "reorder":
+            numbers = list(captures.get("numbers") or [])
+            outcome = await _acts.perform("product_reorder", by=by, project=project,
+                                          numbers=numbers, yes=True)
+            return _said_done("reorder", " ".join(f"#{n}" for n in numbers), outcome, project,
+                              {"performed": "product_reorder"}, row="product_reorder", by=by)
+        ref = str(captures.get("ref") or "").lstrip("#")
+        row, extra = (("card_move", {"column": "todo"}) if intent == "requeue"
+                      else ("recheck", {}))
+        outcome = await _acts.perform(row, by=by, project=project, issue=ref, **extra)
+        return _said_done(intent, f"#{ref}", outcome, project,
+                          {"performed": row, "issue": ref}, row=row, by=by)
+    if intent in ("requeue", "recheck", "reorder"):
+        return None  # only reachable with the confirmation switched off, which nothing does
     # A JOB THAT IS NOT AT A GATE IS NOT IN THE MERGE-WAIT LIST (#127). `stop` exists precisely for
     # the job no gate can reach, so resolving it through "what is waiting on a human" would refuse
     # every sentence it was written for. Its matcher REQUIRES a ref for the same reason the row is
@@ -4481,7 +4701,13 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor) -> Outc
             return None
         from beeverforge import actions
 
+        if confirm_first and intent == "stop":
+            return _confirm_once(project, intent, ref, by)
         outcome = await actions.perform(FLOOR_ROWS[intent], by=by, project=project, issue=ref)
+        if confirm_first:
+            return _said_done(intent, f"#{ref}", outcome, project,
+                              {"performed": FLOOR_ROWS[intent], "issue": ref},
+                              row=FLOOR_ROWS[intent], by=by)
         return Outcome(ok=outcome.ok, message=outcome.message, code=outcome.code,
                        data={**dict(outcome.data), "read_as": intent,
                              "performed": FLOOR_ROWS[intent], "issue": ref})
@@ -4532,14 +4758,39 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor) -> Outc
              project, intent, row, issue, by)
     from beeverforge import actions
 
+    if confirm_first and intent in _CONFIRMED_ONCE:
+        return _confirm_once(project, intent, str(issue), by)
     extra = {"instruction": captures["instruction"]} if intent == "adjust" else {}
     outcome = await actions.perform(row, by=by, project=project, issue=issue, **extra)
+    if confirm_first:
+        return _said_done(intent, f"#{issue}", outcome, project, {"performed": row,
+                                                                  "issue": issue}, row=row, by=by)
     # THE ROUTE TRAVELS WITH THE ANSWER, exactly as the product side does: a surface can then say
     # "I read that as a merge" instead of leaving somebody wondering why a question about the
     # board produced a merged pull request.
     return Outcome(ok=outcome.ok, message=outcome.message, code=outcome.code,
                    data={**dict(outcome.data), "read_as": intent, "performed": row,
                          "issue": issue})
+
+
+def _confirm_once(project: str, intent: str, ref: str, by: Actor) -> Outcome:
+    """Stage the act and ask for the one yes, in one sentence (#1027). The proposal rides the
+    thread exactly as the Tech Lead's own suggestions do, so a typed "yes" or the button reaches
+    `run_staged` -- the same door, the same credential check, the same record.
+
+    A PERSON WHO MAY NOT PERFORM IT IS REFUSED NOW, naming who may, and nothing is staged: asking
+    them for a yes the door will refuse is a question with no answer they can give."""
+    from beeverforge.actions.floor_intents import FLOOR_ROWS
+
+    spec = CATALOG.get(FLOOR_ROWS.get(intent, intent))
+    if spec is not None and ((spec.needs_admin and not by.admin) or not by.may_enter(spec.scope)):
+        log.info("DENIED %s #%s typed by %s on %s: not staged", intent, ref, by, project)
+        return _said_done(intent, f"#{ref}", refused(DENIED, f"{by} is not allowed to {intent}."),
+                          project, {"performed": None, "issue": ref},
+                          row=FLOOR_ROWS.get(intent, intent), by=by)
+    _remember(project, f"{intent.title()} #{ref}", factory=True, suggestion=(intent, ref))
+    return done(f"{intent.title()} #{ref}: it {_CONFIRMED_ONCE[intent]}. Say yes and I do it.",
+                project=project, issue=ref, read_as=intent, performed=None, staged=True)
 
 
 async def _product_propose(*, project: str, by: Actor, answer: object = None,
@@ -11543,6 +11794,18 @@ CATALOG: dict[str, ActionSpec] = {
                         "on a verdict that is already current",
         ),
         ActionSpec(
+            name="recheck",
+            summary="read the watched deploy of a merged card again, on its merge commit",
+            run=_recheck,
+            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            required=("project", "issue"),
+            choose_when="when a card's change merged and its deploy was not seen green — the watch "
+                        "timed out, the trigger never fired, or the project's start check gave up "
+                        "while the build was fine. It changes nothing by itself: a green read "
+                        "settles the card the first watch left in Needs Action, a red one says "
+                        "so again",
+        ),
+        ActionSpec(
             name="discard",
             summary="close the PR without merging and free the floor — the branch is untouched",
             run=_discard,
@@ -11617,10 +11880,11 @@ CATALOG: dict[str, ActionSpec] = {
             name="ask",
             summary="ask the tech-lead a question about a project and get its read-only answer",
             run=_ask,
-            refuses=(INVALID, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
+            refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             # what a typed instruction or a staged proposal can perform: the operator grammar and
             # the floor's matcher, whose refusals come back as this row's own
-            relays=("resume", "skip", "review", "merge", "adjust", "discard", "stop"),
+            relays=("resume", "skip", "review", "merge", "adjust", "discard", "stop",
+                    "card_move", "product_reorder", "recheck"),
             required=("project", "question"),
             needs_admin=False,
         ),

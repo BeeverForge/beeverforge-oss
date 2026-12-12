@@ -135,7 +135,6 @@ def test_and_prose_about_resuming_still_reaches_nobody(prose):
 @pytest.mark.parametrize("said,row", [
     ("resume #103", "resume"),
     ("skip #103", "skip"),
-    ("stop #103", "stop"),
 ])
 async def test_the_chat_performs_the_ROW_the_word_names(said, row, monkeypatch):
     """BEHAVIOURAL, because the source-reading version of this guard was fooled: a mutation
