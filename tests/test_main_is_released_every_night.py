@@ -68,6 +68,14 @@ NOTES = _load(ROOT / "scripts" / "release_notes.py", "release_notes_for_the_nigh
 UTC = dt.UTC
 
 
+@pytest.fixture(autouse=True)
+def _no_wall_clock(monkeypatch):
+    """No test reads the wall clock: one that needs a date sets the script's `_now`."""
+    def unset() -> dt.datetime:
+        raise AssertionError("the script read its clock, and this test did not set `_now`")
+    monkeypatch.setattr(NIGHT, "_now", unset)
+
+
 def _workflow(path: Path = WORKFLOW) -> dict:
     return yaml.safe_load(path.read_text(encoding="utf-8"))
 
@@ -271,13 +279,7 @@ def _due(monkeypatch, capsys, runs: DueRuns, now: dt.datetime, started=SCHEDULED
     monkeypatch.setattr(NIGHT, "_command", runs)
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
-
-    class Clock(dt.datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return now
-
-    monkeypatch.setattr(NIGHT.dt, "datetime", Clock)
+    monkeypatch.setattr(NIGHT, "_now", lambda: now)
     assert NIGHT.main(["due", *started, "--run", str(runs.this[0])]) == 0
     return capsys.readouterr().out
 
@@ -958,7 +960,11 @@ def test_the_latest_run_of_a_name_is_read_and_a_run_set_aside_is_not():
 
 
 def test_the_names_it_waits_for_are_the_workflows_own():
-    """`EXPECTED`, the review's status and the label are other files' names, repeated here."""
+    """Kept as a YAML read: `EXPECTED`, the review's status and the label are other files' names,
+    repeated here, and a check renamed there is waited for until the release times out."""
+    assert "test" in _workflow(WORKFLOWS / "ci.yml")["jobs"]
+    assert NIGHT.NOTE_CHECK in _workflow(WORKFLOWS / "release-note.yml")["jobs"]
+    assert f'context="{NIGHT.REVIEW}"' in (WORKFLOWS / "opus-semantic-review.yml").read_text()
     assert set(NIGHT.EXPECTED) == {"test", NIGHT.NOTE_CHECK}
     assert NIGHT.LABEL == NOTES.LABEL
 
@@ -1291,6 +1297,8 @@ def test_the_move_of_main_is_an_exit_code_of_its_own(monkeypatch, capsys):
     monkeypatch.setenv("GITHUB_REPOSITORY", "acme/forge")
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
+    # the date is read from the script's clock, so a test sets the night instead of reading it
+    monkeypatch.setattr(NIGHT, "_now", lambda: dt.datetime(2027, 3, 28, 23, 30, tzinfo=UTC))
     asked = {}
 
     def ends(how):
@@ -1309,9 +1317,7 @@ def test_the_move_of_main_is_an_exit_code_of_its_own(monkeypatch, capsys):
     assert capsys.readouterr().out == "merged222\n"
     assert (asked["version"], asked["issue"], asked["author"], asked["repo"]) == (
         "0.3.0", "77", "release-bot", "acme/forge")
-    # the date is read from the script's clock, so a test sets the night instead of reading it
-    monkeypatch.setattr(NIGHT, "_now", lambda: dt.datetime(2027, 3, 28, 23, 30, tzinfo=UTC))
-    assert ends("merged222") == 0 and asked["today"] == "2027-03-29"     # already 00:30 in Lisbon
+    assert asked["today"] == "2027-03-29"                                # already 00:30 in Lisbon
 
 
 # ── main's CI, the commit to be tagged, the publication ──────────────────────────────────────
@@ -1917,11 +1923,16 @@ def test_the_installer_still_ends_the_way_the_rehearsal_reads_it():
 
 # ── what only the workflow can show ──────────────────────────────────────────────────────────
 #
-# These read a workflow because no script can answer them, and each says why:
+# These read a workflow because no script can answer them, and each says why in its docstring:
 #   - who sees the App's key is a property of the YAML (jobs, environments, secrets), which the
 #     script never sees;
-#   - a wrapper that gives the script a command it lacks fails only when the night runs.
-# Everything else is asserted on the script, with `gh` and the clock injected.
+#   - a wrapper that gives the script a command or an option it lacks fails only when the night
+#     runs, and a command no wrapper runs is code production never runs;
+#   - the names the script reads back from GitHub (the cron line, the plan job and step, the tag
+#     job, the variable, the other workflows' checks) are the workflows' to give: a drift there
+#     passes every script test and breaks the night (#906, #1136).
+# Each reads the parsed YAML, never its comments. Everything else is asserted on the script,
+# with `gh` and the clock injected.
 
 
 def _steps(job: dict) -> list[dict]:
@@ -1930,6 +1941,16 @@ def _steps(job: dict) -> list[dict]:
 
 def _text(thing) -> str:
     return yaml.safe_dump(thing, width=10000)
+
+
+def _step(job: dict, step_id: str) -> dict:
+    return next(step for step in _steps(job) if step.get("id") == step_id)
+
+
+def _runs() -> list[str]:
+    """Every `run:` the release's workflows hold, parsed: a comment naming a command runs nothing."""
+    return [step["run"] for path in (WORKFLOW, ON_A_PULL_REQUEST)
+            for job in _workflow(path)["jobs"].values() for step in job["steps"] if "run" in step]
 
 
 def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
@@ -1954,14 +1975,127 @@ def test_only_the_jobs_that_write_as_the_app_can_read_its_key():
                 assert step["with"]["persist-credentials"] is False, name
 
 
+def _usage(*command: str) -> str:
+    return subprocess.run([sys.executable, str(SCRIPT), *command, "--help"], capture_output=True,
+                          text=True, check=True).stdout
+
+
+def _given() -> dict[str, set[str]]:
+    """Each command the workflows give the script, with every option they give it."""
+    given: dict[str, set[str]] = {}
+    for run in _runs():
+        for command, words in re.findall(r"scripts/nightly_release\.py ([a-z-]+)([^|)\n]*)", run):
+            given.setdefault(command, set()).update(re.findall(r"(?<!\S)(--[a-z][a-z-]*)", words))
+    return given
+
+
 def test_every_command_the_workflows_give_the_script_is_one_it_has():
-    """Kept as a YAML read: a wrapper naming a command the script lacks fails only at 02:00."""
-    usage = subprocess.run([sys.executable, str(SCRIPT), "--help"], capture_output=True, text=True)
-    has = set(re.search(r"\{([a-z,-]+)\}", usage.stdout).group(1).split(","))
-    given = set()
-    for path in (WORKFLOW, ON_A_PULL_REQUEST):
-        given |= set(re.findall(r"scripts/nightly_release\.py ([a-z-]+)", path.read_text()))
-    assert given <= has, f"a workflow gives the script a command it lacks: {given - has}"
+    """Kept as a YAML read: a command the script lacks fails only at 02:00, and one no workflow
+    runs is code production never runs (`declare` is the release manager's, by hand)."""
+    has = set(re.search(r"\{([a-z,-]+)\}", _usage()).group(1).split(","))
+    given = set(_given())
+    assert given == has - {"declare"}, "a command no workflow runs, or one the script lacks"
+
+
+def test_every_option_the_workflows_give_a_command_is_one_it_has_and_the_other_way():
+    """Kept as a YAML read: argparse refuses an option it lacks only when the step runs, and an
+    option no workflow gives (a merge's number, `--started`, `--run`) is a wire cut."""
+    for command, options in _given().items():
+        usage = _usage(command).split("\n\n")[0]                # the usage line, not the help
+        has = set(re.findall(r"--[a-z][a-z-]*", usage)) - {"--help"}
+        assert options == has, f"`{command}`: lacks {options - has}, never given {has - options}"
+
+
+def test_the_workflow_starts_at_the_hours_the_script_knows():
+    """Kept as a YAML read: `due` stops a cron line it does not know, so a drift stops every run."""
+    lines = [entry["cron"] for entry in _on(_workflow())["schedule"]]
+    assert sorted(lines) == sorted(NIGHT.CRONS)
+
+
+def test_the_jobs_and_the_step_due_reads_back_are_named_as_the_script_names_them():
+    """Kept as a YAML read: `went_past` finds runs by these names; renamed, every scheduled run
+    is due and the night is released twice (#906), or a hotfix that tagged never takes it."""
+    jobs = _workflow()["jobs"]
+    assert (jobs["plan"]["name"], _step(jobs["plan"], "plan")["name"]) == (
+        NIGHT.PLAN_JOB, NIGHT.PLAN_STEP)
+    assert jobs["tag"]["name"] == NIGHT.TAG_JOB
+
+
+def test_every_step_that_asks_about_the_night_s_trigger_is_given_the_variable():
+    """Kept as a YAML read: a step not given it takes the trigger's run for a person's (#1136)."""
+    plan = _workflow()["jobs"]["plan"]
+    assert plan["env"][NIGHT.TRIGGER] == f"${{{{ vars.{NIGHT.TRIGGER} }}}}"
+    for name in ("kind", "due", "go"):
+        run = _step(plan, name)["run"]
+        assert (f'nightly_release.py {name} --event "$GITHUB_EVENT_NAME" --attempt '
+                f'"$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"') in run, name
+        assert f'--trigger "${NIGHT.TRIGGER}"' in run, name
+
+
+def test_what_a_run_releases_is_read_from_the_step_kind_never_from_the_inputs():
+    """Kept as a YAML read: the night's trigger's run is `nightly` whatever its inputs say, and an
+    input read past the step `kind` would plan, or wait for a go, as they say (#1136)."""
+    workflow = _workflow()
+    assert _step(workflow["jobs"]["plan"], "kind")["env"] == {
+        "INPUT_KIND": "${{ inputs.kind }}", "INPUT_MERGE": "${{ inputs.merge }}"}
+    assert _text(workflow).count("inputs.kind") == _text(workflow).count("inputs.merge") == 1
+
+
+def test_every_variable_a_step_sets_is_one_its_run_reads():
+    """Kept as a YAML read: a variable set and never passed is a wire cut, which no script test
+    sees (`GH_TOKEN` is read by `gh` itself)."""
+    for name, job in _workflow()["jobs"].items():
+        for step in _steps(job):
+            for variable in set(step.get("env", {})) - {"GH_TOKEN"}:
+                assert re.search(rf"\$\{{?{variable}\b", step.get("run", "")), (name, variable)
+
+
+def test_the_order_the_go_and_one_release_at_a_time_are_the_workflow_s_own():
+    """Kept as a YAML read: GitHub, not the script, runs the jobs in order, holds a release for a
+    release manager's go and keeps one release at a time; no script test can see any of it."""
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    # a release stopped between its version pull request and its tag needs a person; the run a
+    # merge makes is in a group of its own, or it would replace a release waiting in this one
+    assert workflow["concurrency"] == {
+        "group": "${{ github.event_name == 'pull_request_target' && "
+                 "format('nightly-release-merge-{0}', github.event.pull_request.number) || "
+                 "'nightly-release' }}",
+        "cancel-in-progress": False}
+    assert workflow["defaults"] == {"run": {"shell": "bash"}}   # pipefail: `cmd | tee` fails too
+    needs = {name: {job["needs"]} if isinstance(job.get("needs"), str) else set(job.get("needs", ()))
+             for name, job in jobs.items()}
+    assert needs == {"merge": set(), "plan": set(), "go": {"plan"}, "version": {"plan", "go"},
+                     "rehearse": {"plan", "version"}, "tag": {"plan", "version", "rehearse"},
+                     "after": {"plan", "version", "tag"}, "not-started": {"plan"}}
+    # only the word `release` goes through without a wait: a missing or misspelt answer waits
+    assert jobs["go"]["environment"] == (
+        "${{ needs.plan.outputs.go == 'release' && 'release' || 'release-by-hand' }}")
+    # no job runs past a plan that was skipped: `always()` would, `failure()` needs one that failed
+    assert jobs["not-started"]["if"] == "failure()"
+    assert not [name for name in ("rehearse", "tag", "after") if "if" in jobs[name]]
+
+
+def test_the_run_a_merge_makes_reads_main_and_reaches_nothing_but_the_hotfix_s_start():
+    """Kept as a YAML read: `pull_request_target` runs with this repository's token, so the event,
+    the code it checks out and the jobs it reaches are the workflow's to say (#982)."""
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    assert _on(workflow)["pull_request_target"] == {"types": ["closed"], "branches": ["main"]}
+    assert jobs["merge"]["if"] == (
+        "github.repository == 'BeeverForge/beeverforge-oss' && "
+        "github.event_name == 'pull_request_target' && "
+        "github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''")
+    assert jobs["plan"]["if"] == ("github.repository == 'BeeverForge/beeverforge-oss' && "
+                                  "github.event_name != 'pull_request_target'")
+    assert _steps(jobs["merge"])[0]["with"] == {"ref": "main", "persist-credentials": False}
+    assert "github.event.pull_request.head" not in _text(jobs["merge"])
+
+
+def test_every_path_that_starts_a_rehearsal_on_a_pull_request_is_one_this_tree_has():
+    """Kept as a YAML read: a path filter naming a file that moved rehearses nothing, silently."""
+    for path in _on(_workflow(ON_A_PULL_REQUEST))["pull_request"]["paths"]:
+        assert list(ROOT.glob(path)), f"{path} matches nothing in this repository"
 
 
 # ── a merged fix carrying a chosen label starts a hotfix run (#982) ──────────────────────────────
