@@ -599,8 +599,8 @@ def apply_the_answer_on_the_card(project, tracker, ref: str, *, question: str, r
         where=f"card #{ref}",
         **({"requirement": int(requirement)} if str(requirement).isdigit() else {}))
     recorded = bool(result.ok or result.existed)
-    on_the_card = write_the_answer_on_the_card(tracker, ref, question=question, answer=answer,
-                                               who=who, lang=lang)
+    on_the_card = (write_the_answer_on_the_card(tracker, ref, question=question, answer=answer,
+                                                who=who, lang=lang) if ref else False)
     if not recorded and not on_the_card:
         return Applied(refused=(result.detail or "the answer could not be written")[:160],
                        refusal=str(getattr(result, "refusal", "") or ""))
