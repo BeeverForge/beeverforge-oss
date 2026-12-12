@@ -24,10 +24,11 @@
 # branch, by hand.
 #
 # A RELEASE A PERSON STARTED HAS A RELEASE MANAGER'S GO. Anybody who can write here can start
-# this workflow, and the App would tag for them. The night needs no go, and an admin's start is
-# one; anybody else's waits in the job `go`, whose environment `release-by-hand` asks the team
-# `release-managers` for a review. `scripts/nightly_release.py go` says which, and stops when
-# that environment would let anybody through.
+# this workflow, and the App would tag for them. The night needs no go, whether the schedule or the
+# night's trigger started it, and an admin's start is one; anybody else's waits in the job `go`,
+# whose environment `release-by-hand` asks the team `release-managers` for a review.
+# `scripts/nightly_release.py go` says which, and stops when that environment would let anybody
+# through.
 #
 # A MERGED FIX CARRYING THE LABEL `HOTFIX_LABEL` STARTS THE HOTFIX (#982). The repository variable
 # names the label and is empty by default, and empty means a merge starts nothing. A pull request
@@ -64,6 +65,29 @@
 # summer and in winter. `scripts/nightly_release.py due` lets through the first run to start after
 # 02:00 in Lisbon, however late, and stops every later run of a night that one already took. A
 # test holds this line to that script.
+#
+# WHY A DISPATCH CAN BE THE NIGHT: THE NIGHT'S TRIGGER (#1136). Nine runs a night did not help:
+# GitHub created one a day, 7 to 14 hours late, and on 2026-12-12 none by 13:18 UTC, while the
+# panel's nightly release, on the same cron line, started within two minutes of this one. So a rule
+# outside GitHub (EventBridge, in beeverforge-infra's `distribution/aws`) dispatches this workflow
+# at 02:05 UTC, as a machine account whose token holds `Actions: write` and nothing else.
+#   - WHY A VARIABLE. A dispatch's body is `{"ref":"main"}`, and anybody who can write here can send
+#     one: the only thing that tells the night's dispatch apart is the account that sent it. The
+#     repository variable `NIGHTLY_TRIGGER` names its login, and only an admin can set one. Empty,
+#     which is the default, it names nobody, and every run decides what it decided before.
+#   - WHY THE FIRST ATTEMPT ONLY. The trigger only ever makes the first attempt. Whoever starts the
+#     run again is that person's start, as a scheduled run started again is, and waits for a go.
+#   - WHY ITS INPUTS ARE IGNORED. The night's run is `nightly`, never a hotfix nor a merge's run,
+#     whose go is a release manager's. So the step `kind` decides what a run releases, through the
+#     script, and every later step and job reads it there, never the inputs.
+#   - It needs no go, and `due` holds it as it holds a scheduled run: it releases only when no run
+#     took its night yet, names a missed night before it, and takes its night once it planned.
+#   - A variable that names `github-actions[bot]`, the token that dispatches a merge's hotfix,
+#     would make every merge the night: every run stops on it, by name, until an admin mends it.
+# WHY THE SCHEDULE STAYS: a night the trigger did not start is the first scheduled run's, as
+# before. Set the variable BEFORE the rule is turned on: until then the trigger's dispatch is the
+# start of somebody who is not an admin, waits in `release-by-hand` for a release manager, and
+# holds the night's scheduled runs behind it, in `concurrency`.
 name: nightly release
 
 on:
@@ -108,9 +132,9 @@ defaults:
   run:
     shell: bash
 
+# NO `KIND` HERE (#1136): what a run releases is the plan job's step `kind`, through the script,
+# because the night's trigger's run is `nightly` whatever its inputs say.
 env:
-  # A RUN A MERGE STARTED IS A HOTFIX, whatever `kind` says (#982).
-  KIND: ${{ inputs.merge && 'patch' || inputs.kind || 'nightly' }}
   RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
 jobs:
@@ -159,6 +183,8 @@ jobs:
       issues: write
       pull-requests: read
     outputs:
+      kind: ${{ steps.kind.outputs.kind }}
+      merge: ${{ steps.kind.outputs.merge }}
       release: ${{ steps.plan.outputs.release }}
       version: ${{ steps.plan.outputs.version }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -166,27 +192,36 @@ jobs:
       issue: ${{ steps.track.outputs.issue }}
       go: ${{ steps.go.outputs.go }}
       started: ${{ steps.go.outputs.started }}
-      stopped: ${{ steps.merge.outputs.stopped || steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
+      stopped: ${{ steps.kind.outputs.stopped || steps.due.outputs.stopped || steps.merge.outputs.stopped || steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
     env:
       GH_TOKEN: ${{ github.token }}
+      # THE NIGHT'S TRIGGER (#1136): the login of the account a rule outside GitHub dispatches this
+      # workflow as. Empty names nobody. `kind`, `due` and `go` each ask the script about it.
+      NIGHTLY_TRIGGER: ${{ vars.NIGHTLY_TRIGGER }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: main
           fetch-depth: 0
 
-      # `due` reads this workflow's runs since the night before (`actions: read`): one that ran the
-      # plan step took its night. A run started by hand is always due, and checks no night.
+      # WHAT THIS RUN RELEASES IS THE SCRIPT'S TO SAY, not the inputs' (#1136): the night's
+      # trigger's run is `nightly` whatever they say, a run a merge started is a hotfix (#982), and
+      # any other run is its input `kind`. Every later step and job reads `kind` and `merge` here.
+      - id: kind
+        name: what this run releases
+        env:
+          INPUT_KIND: ${{ inputs.kind }}
+          INPUT_MERGE: ${{ inputs.merge }}
+        run: python3 scripts/nightly_release.py kind --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR" --trigger "$NIGHTLY_TRIGGER" --kind "$INPUT_KIND" --merge "$INPUT_MERGE" | tee -a "$GITHUB_OUTPUT"
+
+      # `due` HOLDS A SCHEDULED RUN AND THE NIGHT'S TRIGGER'S TO THEIR NIGHT: it reads this
+      # workflow's runs since the night before (`actions: read`), and one that ran the plan step
+      # took its night. Any other run, a person's or a merge's, is always due, and checks no night.
       - id: due
         name: is tonight's release still to make
         env:
           SCHEDULE: ${{ github.event.schedule }}
-        run: |
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
-            python3 scripts/nightly_release.py due --schedule "$SCHEDULE" --run "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"
-          else
-            echo "due=true" | tee -a "$GITHUB_OUTPUT"
-          fi
+        run: python3 scripts/nightly_release.py due --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR" --trigger "$NIGHTLY_TRIGGER" --schedule "$SCHEDULE" --run "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"
 
       # A NIGHT GITHUB DID NOT START WRITES NOTHING BY ITSELF (#906). The run that takes a night
       # names the night before when no run went past `due` then, in the issue a night that started
@@ -220,10 +255,10 @@ jobs:
       # unless that merge starts a hotfix, and says which merge and which label in the summary.
       - id: merge
         name: the merge that started this hotfix
-        if: steps.due.outputs.due == 'true' && inputs.merge != ''
+        if: steps.due.outputs.due == 'true' && steps.kind.outputs.merge != ''
         env:
           HOTFIX_LABEL: ${{ vars.HOTFIX_LABEL }}
-          MERGE: ${{ inputs.merge }}
+          MERGE: ${{ steps.kind.outputs.merge }}
           ISSUE: ${{ inputs.issue }}
         run: python3 scripts/nightly_release.py labelled --label "$HOTFIX_LABEL" --pull "$MERGE" --issue "$ISSUE" --started | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
@@ -231,7 +266,8 @@ jobs:
         name: is there a release, and which
         if: steps.due.outputs.due == 'true'
         env:
-          MERGE: ${{ inputs.merge }}
+          KIND: ${{ steps.kind.outputs.kind }}
+          MERGE: ${{ steps.kind.outputs.merge }}
         run: |
           python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           echo "sha=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
@@ -247,14 +283,15 @@ jobs:
         name: whose go this release has
         if: steps.plan.outputs.release == 'true'
         env:
-          MERGE: ${{ inputs.merge }}
+          MERGE: ${{ steps.kind.outputs.merge }}
         run: |
-          python3 scripts/nightly_release.py go --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR" --merge "$MERGE" | tee -a "$GITHUB_OUTPUT"
+          python3 scripts/nightly_release.py go --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR" --merge "$MERGE" --trigger "$NIGHTLY_TRIGGER" | tee -a "$GITHUB_OUTPUT"
 
       - id: track
         name: the release's tracking issue
         if: steps.plan.outputs.release == 'true'
         env:
+          KIND: ${{ steps.kind.outputs.kind }}
           VERSION: ${{ steps.plan.outputs.version }}
           PREVIOUS: ${{ steps.plan.outputs.previous }}
           REASON: ${{ steps.plan.outputs.reason }}
@@ -316,6 +353,7 @@ jobs:
     outputs:
       sha: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}
     env:
+      KIND: ${{ needs.plan.outputs.kind }}
       VERSION: ${{ needs.plan.outputs.version }}
       ISSUE: ${{ needs.plan.outputs.issue }}
     steps:
@@ -335,7 +373,7 @@ jobs:
       - id: still
         name: main still releases what the plan said
         env:
-          MERGE: ${{ inputs.merge }}
+          MERGE: ${{ needs.plan.outputs.merge }}
         run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"
 
       - id: app
@@ -572,14 +610,18 @@ jobs:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
+      KIND: ${{ needs.plan.outputs.kind }}
       STOPPED: ${{ needs.plan.outputs.stopped }}
       TITLE: The nightly release did not start
     steps:
       # ONE ISSUE, NOT ONE A NIGHT: a reason that lasts a week is one issue with seven comments.
+      # A run that stopped at `kind` never said what it releases, and says nothing in its place.
       - name: the reason, in the issue that collects these
         run: |
+          kind=""
+          if [ -n "$KIND" ]; then kind=", \`$KIND\`"; fi
           {
-            echo "**$(TZ=Europe/Lisbon date +%F), \`$KIND\`: nothing was released.**"
+            echo "**$(TZ=Europe/Lisbon date +%F)$kind: nothing was released.**"
             echo
             echo "${STOPPED:-The plan job failed before it could say why: its log does.}"
             echo

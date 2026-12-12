@@ -7,7 +7,8 @@ as a patch, whatever `main` carries), and a hotfix, also the next patch but of f
 somebody starts it by hand. This file is every decision of that workflow that is not a call to
 GitHub or Docker, so each one is a function a test can ask:
 
-  due           does this scheduled run take tonight: the first to start after 02:00 in Lisbon
+  kind          what this run releases, the night's patch or a hotfix, and the merge that started it
+  due           does this run take tonight: the first to start after 02:00 in Lisbon
   plan          is there a release to make, which version, and upgraded from which release:
                 a fragment in `changes/`, or anything merged since the last release (#909)
   go            whose go the run has: the night's, an admin's, or a release manager's to wait for
@@ -40,6 +41,14 @@ run to start after 02:00 takes the night, however late GitHub started it, and ev
 that night stops there. The run that takes a night also looks at the night before. When no run
 went past `due` then, it names that night in the issue `The nightly release did not start`,
 because a run GitHub never started writes nothing.
+
+THE NIGHT'S TRIGGER (#1136). Nine runs a night did not help: GitHub created one a day, 7 to 14
+hours late (v0.3.1 to v0.3.9 were published between 09:09 and 16:43 UTC), and on 2026-12-12 none
+by 13:18 UTC. So a rule outside GitHub dispatches this workflow at 02:05 UTC, as a machine account
+whose login the repository variable `NIGHTLY_TRIGGER` names. The first attempt of a dispatch by
+that account is the night's run whatever its inputs say (`triggered`): it is `nightly`, it needs no
+go, and `due` holds it as it holds a scheduled run. Empty, the variable names nobody, and every run
+decides what it decided before. The schedule stays, for a night the trigger did not start.
 
 Standard library only, like `scripts/release_notes.py`: `plan` runs before anything is installed.
 `pull-request` is the one command that needs the package installed, to write the API's description.
@@ -82,6 +91,14 @@ PLAN_JOB = "what tonight releases"
 PLAN_STEP = "is there a release, and which"
 #: The job that tags: a run a person or a merge started takes its night only when this passed.
 TAG_JOB = "the tag, and its publication"
+
+#: The repository variable that names the night's trigger, the account a rule outside GitHub
+#: dispatches the workflow as (#1136). A test holds the workflow's wiring to this name.
+TRIGGER = "NIGHTLY_TRIGGER"
+#: Who dispatches the run a merge starts (#982): the workflow's own token. Never the night's.
+OWN_TOKEN = "github-actions[bot]"
+#: The kinds of release a run can be asked for: the night's patch, or a hotfix.
+KINDS = ("nightly", "patch")
 
 _FINAL_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 _FINAL = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -168,10 +185,69 @@ def night_of(now: dt.datetime) -> dt.datetime:
     return dt.datetime(day.year, day.month, day.day, HOUR, tzinfo=ZONE).astimezone(dt.UTC)
 
 
-def due(schedule: str, now: dt.datetime, taken: list[dt.datetime]) -> bool:
-    """Whether the run this cron line started at `now` takes its night: no run in `taken`, the
-    times other runs of this workflow went past `due`, is in the same night. `now` is aware."""
-    if schedule not in CRONS:
+def _trigger(named: str) -> str:
+    """The login `NIGHTLY_TRIGGER` names, as GitHub compares logins (without regard to case), or
+    "" when it names nobody.
+
+    THE WORKFLOW'S OWN TOKEN IS NEVER THE NIGHT'S TRIGGER (#1136): it dispatches the run a merge
+    starts (#982), and naming it would make every such hotfix the night's run, with no go. That is
+    a variable set wrong, and every run that asks stops on it, by name, until an admin mends it."""
+    login = named.strip().casefold()
+    if login == OWN_TOKEN:
+        raise Stop(f"the repository variable `{TRIGGER}` names `{OWN_TOKEN}`, the workflow's own "
+                   f"token, which dispatches the hotfix a merge starts: every such run would be "
+                   f"the night's, with no go, so nothing is released. Set it to the login of the "
+                   f"account the night's trigger dispatches as, or empty it (docs/RELEASING.md, "
+                   f"\"One-time setup\")")
+    return login
+
+
+def triggered(event: str, attempt: int, actor: str, trigger: str) -> bool:
+    """Whether this run is the night's trigger's (#1136): the first attempt of a dispatch by the
+    account `trigger` names, the value of the repository variable `NIGHTLY_TRIGGER`.
+
+    EMPTY NAMES NOBODY, and then no run is the trigger's: every run decides as it did before.
+
+    THE FIRST ATTEMPT ONLY. Whoever starts the run again is that person's start, as a scheduled
+    run started again is (`go`): the trigger only ever makes the first attempt, and a run that
+    releases in the afternoon needs a go."""
+    login = _trigger(trigger)
+    return (bool(login) and event == "workflow_dispatch" and attempt == 1
+            and actor.strip().casefold() == login)
+
+
+def held(event: str, attempt: int, actor: str, trigger: str) -> bool:
+    """Whether `due` holds this run to its night: a scheduled run, or the night's trigger's
+    (#1136). A run a person or a merge started is always due, and checks no night."""
+    return triggered(event, attempt, actor, trigger) or event == "schedule"
+
+
+def kind_of(event: str, attempt: int, actor: str, trigger: str, kind: str,
+            merge: str | None) -> tuple[str, int | None]:
+    """What this run releases, `nightly` or `patch`, and the pull request whose merge started it.
+
+    THE NIGHT'S TRIGGER RELEASES THE NIGHT, whatever its inputs say (#1136): never a hotfix, and
+    never a merge's run, so its go is never a release manager's. Its rule sends no input at all;
+    one that did would be read as nothing.
+
+    ANY OTHER RUN IS WHAT ITS INPUTS SAY. A run a merge started (`merge` holds a number) is a
+    hotfix, whatever `kind` says (#982); a scheduled run has no input, and is the night's."""
+    if triggered(event, attempt, actor, trigger):
+        return "nightly", None
+    if kind and kind not in KINDS:
+        raise Stop(f"the input `kind` is `{kind}`, which is not a kind of release: it is "
+                   f"`{'` or `'.join(KINDS)}`")
+    if merge:
+        return "patch", _number(merge, "merge")
+    return kind or "nightly", None
+
+
+def due(schedule: str | None, now: dt.datetime, taken: list[dt.datetime]) -> bool:
+    """Whether the run started at `now` takes its night: no run in `taken`, the times other runs
+    of this workflow went past `due`, is in the same night. `now` is aware. `schedule` is the cron
+    line of a scheduled run, and None for the night's trigger's (#1136), which no cron line
+    started."""
+    if schedule is not None and schedule not in CRONS:
         raise Stop(
             f"the cron line `{schedule}` is not one this script knows ({', '.join(CRONS)}): the "
             f"workflow's schedule and `CRONS` in scripts/nightly_release.py changed apart"
@@ -190,7 +266,7 @@ def missed(now: dt.datetime, taken: list[dt.datetime]) -> dt.date | None:
     return before.astimezone(ZONE).date()
 
 
-def verdict(schedule: str, now: dt.datetime, taken: list[dt.datetime]) -> str:
+def verdict(schedule: str | None, now: dt.datetime, taken: list[dt.datetime]) -> str:
     """What `due` writes: whether this run releases, and the night before it missed, if any."""
     if not due(schedule, now, taken):
         return "due=false\nmissed=\n"
@@ -218,12 +294,16 @@ def _went_past(step: dict) -> bool:
     return step.get("status") == "completed" and step.get("conclusion") not in (None, "skipped")
 
 
-def _took_the_night(jobs: list[dict], event: str) -> bool:
+def _took_the_night(jobs: list[dict], event: str, actor: str = "", trigger: str = "") -> bool:
     """Whether a run took its night. A run a person or a merge started takes it only when it
     tagged (reviews of 42f2609 and 4160808): a hotfix refused at its plan or at its go, or stopped
     at `still`, released nothing after 02:00, and the night's run releases `main` all the same, or
-    the night is written down as missed (#906)."""
-    if event == "workflow_dispatch":
+    the night is written down as missed (#906).
+
+    THE NIGHT'S TRIGGER'S RUN TAKES IT AS A SCHEDULED RUN DOES (#1136), once its plan step ran:
+    `actor` is the account that made the run's first attempt, and `trigger` the login
+    `NIGHTLY_TRIGGER` names (`_trigger`, already read)."""
+    if event == "workflow_dispatch" and not (trigger and actor.casefold() == trigger):
         return any(job.get("name") == TAG_JOB and job.get("conclusion") == "success"
                    for job in jobs)
     return any(_went_past(step) for job in jobs if job.get("name") == PLAN_JOB
@@ -231,15 +311,21 @@ def _took_the_night(jobs: list[dict], event: str) -> bool:
 
 
 def went_past(since: dt.datetime, this_run: int, *, repo: str,
-              run: Callable[[list[str]], str] | None = None) -> list[dt.datetime]:
+              run: Callable[[list[str]], str] | None = None,
+              trigger: str = "") -> list[dt.datetime]:
     """When each run of this workflow created since `since`, other than this one, went past `due`:
     its plan step ran, in any attempt. A run that stopped at `due` did not take its night.
 
     Reads, which `_command` tries again when the network drops them. EVERY PAGE (review of
     42f2609): every pull request closed into `main` makes a run of this workflow too (#982), and on
     a busy day they push the night's own runs, the oldest, off the first page. A run a merge made
-    (`pull_request_target`) never plans, so its jobs are not read."""
+    (`pull_request_target`) never plans, so its jobs are not read.
+
+    `trigger` is the value of `NIGHTLY_TRIGGER` (#1136). A run's `actor` in the listing is the
+    account that made its first attempt, whoever started it again: a dispatch by the trigger's
+    account is the night's run however often a person started it again, as a scheduled run is."""
     run = run or _command
+    login = _trigger(trigger)
     since_utc = since.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     found = []
     page = 1
@@ -253,7 +339,8 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
                 continue
             jobs = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{other['id']}/jobs"
                                                 f"?filter=all&per_page=100"]))
-            if _took_the_night(jobs.get("jobs", []), other.get("event", "schedule")):
+            if _took_the_night(jobs.get("jobs", []), other.get("event", "schedule"),
+                               (other.get("actor") or {}).get("login") or "", login):
                 found.append(_when(other["created_at"]))
         if len(runs) < 100:
             return sorted(found)
@@ -261,13 +348,17 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
 
 
 def go(event: str, attempt: int, actor: str, *, repo: str, merge: int | None = None,
-       run: Callable[[list[str]], str] | None = None) -> tuple[str, str]:
+       trigger: str = "", run: Callable[[list[str]], str] | None = None) -> tuple[str, str]:
     """Whose go this run has: the environment the job `go` names, and how the run started.
 
     THE NIGHT STARTS ITSELF. The first attempt of a scheduled run is nobody's start, and it is
     asked nothing: a night does not depend on what GitHub says of whoever last touched the cron
     line. A scheduled run that somebody starts AGAIN is that person's start, because `due` does not
     count the run it is asked in, and the run would release in the middle of the afternoon.
+
+    SO DOES THE NIGHT'S TRIGGER (#1136): the first attempt of a dispatch by the account
+    `NIGHTLY_TRIGGER` names (`trigger`) is the night's run, whatever its input `merge` says, and is
+    asked nothing either. Started again, it is that person's start, as a scheduled run is.
 
     AN ADMIN'S START IS A GO: the ruleset `release tag creation` lets the admin role create the
     tag, so an admin who starts a release could have made it by hand.
@@ -284,6 +375,9 @@ def go(event: str, attempt: int, actor: str, *, repo: str, merge: int | None = N
     run = run or _command
     if event == "schedule" and attempt == 1:
         return ENVIRONMENT, "by itself"
+    if triggered(event, attempt, actor, trigger):
+        return ENVIRONMENT, (f"by the night's trigger, {actor}, the account the repository "
+                             f"variable `{TRIGGER}` names")
     # A RUN A MERGE STARTED (#982) SAVES THE STEP OF STARTING IT, NOT THE GO: it is dispatched by
     # the workflow's own token, or by whoever typed a number in its input `merge`, an admin
     # included, and a release manager still lets it through.
@@ -1084,11 +1178,27 @@ def _outputs(found: Plan) -> str:
     ))
 
 
+def _who_started(parser: argparse.ArgumentParser) -> None:
+    """What GitHub says of how a run started, and the login `NIGHTLY_TRIGGER` names: `kind`, `due`
+    and `go` each ask `triggered` with them (#1136)."""
+    parser.add_argument("--event", required=True, help="what started the run")
+    parser.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
+    parser.add_argument("--actor", required=True, help="who started this attempt")
+    parser.add_argument("--trigger", default="",
+                        help=f"the login the variable `{TRIGGER}` names; empty: nobody")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    asking = commands.add_parser("due", help="does this scheduled run take tonight's release")
-    asking.add_argument("--schedule", required=True, help="the cron line that started the run")
+    kinding = commands.add_parser("kind", help="what this run releases, as `key=value` lines")
+    _who_started(kinding)
+    kinding.add_argument("--kind", default="", help="the input `kind`; empty: nightly")
+    kinding.add_argument("--merge", default=None, help="the input `merge`; empty: none")
+    asking = commands.add_parser("due", help="does this run take tonight's release")
+    _who_started(asking)
+    asking.add_argument("--schedule", default="",
+                        help="the cron line that started a scheduled run")
     asking.add_argument("--run", required=True, type=int,
                         help="this run's id, which `due` does not count")
     planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
@@ -1105,9 +1215,7 @@ def main(argv: list[str] | None = None) -> int:
     labelling.add_argument("--started", action="store_true",
                            help="this run is that merge's hotfix: stop unless it starts one")
     going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
-    going.add_argument("--event", required=True, help="what started the run")
-    going.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
-    going.add_argument("--actor", required=True, help="who started this attempt")
+    _who_started(going)
     going.add_argument("--merge", default=None,
                        help="the pull request whose merge started the run; empty: none")
     declaring = commands.add_parser("declare", help="write a version in the package's two files")
@@ -1132,13 +1240,25 @@ def main(argv: list[str] | None = None) -> int:
         needs_repo = ("due", "go", "labelled", "ci", "left", "published", "pull-request")
         if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
-        if args.command == "due":
+        if args.command == "kind":
+            kind, merge = kind_of(args.event, args.attempt, args.actor, args.trigger, args.kind,
+                                  args.merge)
+            print(f"kind={kind}\nmerge={'' if merge is None else merge}")
+        elif args.command == "due" and not held(args.event, args.attempt, args.actor,
+                                                args.trigger):
+            # A RUN A PERSON OR A MERGE STARTED IS ALWAYS DUE, and checks no night: it is
+            # somebody's start, and its go is a person's (`go`).
+            print("due=true\nmissed=")
+        elif args.command == "due":
             # THIS RUN IS PLACED BY WHEN IT WAS CREATED, as `went_past` places every other one: a
             # run created at 01:17 in Lisbon that waits past 02:00 for a runner is the night
             # before's, or two runs could each take tonight (review of #907).
             created = created_at(args.run, repo=repo)
             since = night_of(night_of(created) - dt.timedelta(seconds=1))
-            print(verdict(args.schedule, created, went_past(since, args.run, repo=repo)), end="")
+            # ONLY A SCHEDULED RUN HAS A CRON LINE TO CHECK: the night's trigger's has none.
+            schedule = args.schedule if args.event == "schedule" else None
+            print(verdict(schedule, created,
+                          went_past(since, args.run, repo=repo, trigger=args.trigger)), end="")
         elif args.command == "plan":
             listed = subprocess.run(
                 ["git", "tag", "--list", "v*"], check=True, capture_output=True, text=True
@@ -1172,7 +1292,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"start=true\nwhy={why}\nissue={issue or ''}" if why else "start=false")
         elif args.command == "go":
             environment, started = go(args.event, args.attempt, args.actor, repo=repo,
-                                      merge=_number(args.merge, "merge"))
+                                      merge=_number(args.merge, "merge"), trigger=args.trigger)
             print(f"go={environment}\nstarted={started}")
         elif args.command == "declare":
             declare(Path("."), args.version)
