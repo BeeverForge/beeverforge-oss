@@ -2277,6 +2277,41 @@ def test_what_cannot_be_read_stops_by_name_and_is_never_read_as_no_label():
         _labelled({})
 
 
+def test_a_role_that_cannot_be_read_stops_by_name_and_an_unknown_login_is_nobody(monkeypatch):
+    """Review of c21ba6f: a permission read that failed every try is not "not a triager". A login
+    GitHub no longer knows (404) is nobody, and the label it put on is no request."""
+    answers = {"graphql pull 7": _pull(labels=[("hotfix", "rm")])}
+
+    class Dropping(Graph):
+        def __call__(self, command):
+            if "/collaborators/" in command[2]:
+                raise NIGHT.Stop("`gh api repos/o/r/collaborators/rm/permission` failed in 4 tries: "
+                                 "HTTP 502: Bad Gateway")
+            return super().__call__(command)
+
+    with pytest.raises(NIGHT.Stop) as stopped:
+        NIGHT.labelled("hotfix", 7, repo="o/r", run=Dropping(answers))
+    said = str(stopped.value)
+    assert "role of rm could not be read" in said and "502" in said and "`kind: patch`" in said
+    gone = {"graphql pull 7": _pull(labels=[("hotfix", "stranger")])}       # 404: nobody
+    assert NIGHT.labelled("hotfix", 7, repo="o/r", run=Graph(gone)) == ("", None)
+
+
+def test_a_command_that_stops_says_why_in_the_run_s_summary_too(monkeypatch, tmp_path):
+    """Review of c21ba6f: a red run of the merge's job, which writes no issue, says why where
+    people look, not only in its log."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "outputs"))
+    summary = tmp_path / "summary"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    monkeypatch.setattr(NIGHT, "_command", Graph({}))
+    assert NIGHT.main(["labelled", "--label", "hotfix", "--pull", "7"]) == 1
+    written = summary.read_text()
+    assert "pull request #7 could not be read" in written and "**Stopped**" in written
+    job = _workflow()["jobs"]["merge"]
+    assert "GITHUB_STEP_SUMMARY" not in _text(job.get("env", {}))     # the runner's own file
+
+
 def test_a_dispatched_run_whose_read_dropped_names_that_cause(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     outputs = tmp_path / "outputs"
@@ -2770,7 +2805,8 @@ def test_releasing_says_how_a_label_starts_the_hotfix_and_what_still_holds():
     for said in ("closed by that merge", "the last person who put the label on",
                  "one release that carries both", "the night's runs wait behind it",
                  "does not take the night", "refused at its go", "with the night's release",
-                 "whose jobs are all skipped"):
+                 "whose jobs are all skipped", "only the job `merge` runs, and decides",
+                 "the run's summary says why"):
         assert said in part, said
     assert "never release at once" not in part
 
