@@ -68,13 +68,17 @@
 #
 # WHY A DISPATCH CAN BE THE NIGHT: THE NIGHT'S TRIGGER (#1136). Nine runs a night did not help:
 # GitHub created one a day, 7 to 14 hours late, and on 2026-12-12 none by 13:18 UTC, while the
-# panel's nightly release, on the same cron line, started within two minutes of this one. So a rule
-# outside GitHub (EventBridge, in beeverforge-infra's `distribution/aws`) dispatches this workflow
-# at 02:05 UTC, as a machine account whose token holds `Actions: write` and nothing else.
+# panel's nightly release, on the same cron line, started within two minutes of this one. So a
+# function outside GitHub dispatches this workflow at 02:05 in Lisbon, as a GitHub App of its own
+# (#1155): an EventBridge Scheduler schedule in beeverforge-infra's `distribution/aws` invokes it,
+# and it mints the App's installation token, which lasts one hour and holds `actions: write` on
+# this repository alone. The App's one permission is `Actions: Read and write`; it is not the
+# release App, which can tag and merge.
 #   - WHY A VARIABLE. A dispatch's body is `{"ref":"main"}`, and anybody who can write here can send
-#     one: the only thing that tells the night's dispatch apart is the account that sent it. The
-#     repository variable `NIGHTLY_TRIGGER` names its login, and only an admin can set one. Empty,
-#     which is the default, it names nobody, and every run decides what it decided before.
+#     one: the only thing that tells the night's dispatch apart is the account that sent it, the
+#     App's bot. The repository variable `NIGHTLY_TRIGGER` names its login, `<app-slug>[bot]`, and
+#     only an admin can set one. Empty, which is the default, it names nobody, and every run
+#     decides what it decided before.
 #   - WHY THE FIRST ATTEMPT ONLY. The trigger only ever makes the first attempt. Whoever starts the
 #     run again is that person's start, as a scheduled run started again is, and waits for a go.
 #   - WHY ITS INPUTS ARE IGNORED. The night's run is `nightly`, never a hotfix nor a merge's run,
@@ -85,8 +89,8 @@
 #   - A variable that names `github-actions[bot]`, the token that dispatches a merge's hotfix,
 #     would make every merge the night: every run stops on it, by name, until an admin mends it.
 # WHY THE SCHEDULE STAYS: a night the trigger did not start is the first scheduled run's, as
-# before. Set the variable BEFORE the rule is turned on: until then the trigger's dispatch is the
-# start of somebody who is not an admin, waits in `release-by-hand` for a release manager, and
+# before. Set the variable BEFORE the schedule is turned on: until then the trigger's dispatch is a
+# start by an account that is not an admin, waits in `release-by-hand` for a release manager, and
 # holds the night's scheduled runs behind it, in `concurrency`.
 name: nightly release
 
@@ -195,8 +199,9 @@ jobs:
       stopped: ${{ steps.kind.outputs.stopped || steps.due.outputs.stopped || steps.merge.outputs.stopped || steps.plan.outputs.stopped || steps.ci.outputs.stopped || steps.go.outputs.stopped }}
     env:
       GH_TOKEN: ${{ github.token }}
-      # THE NIGHT'S TRIGGER (#1136): the login of the account a rule outside GitHub dispatches this
-      # workflow as. Empty names nobody. `kind`, `due` and `go` each ask the script about it.
+      # THE NIGHT'S TRIGGER (#1136, #1155): the login of the GitHub App's bot a function outside
+      # GitHub dispatches this workflow as, `<app-slug>[bot]`. Empty names nobody. `kind`, `due` and
+      # `go` each ask the script about it.
       NIGHTLY_TRIGGER: ${{ vars.NIGHTLY_TRIGGER }}
     steps:
       - uses: actions/checkout@v4

@@ -36,9 +36,9 @@ BeeverForge is a beta (0.x). What `main` carries reaches the people who install 
   a real installation before everybody gets it.
 
 **The nightly release runs by itself**, from `.github/workflows/nightly-release.yml`, at 02:00 in
-Lisbon (`Europe/Lisbon`), summer and winter: [The night, by itself](#the-night-by-itself). A rule
-outside GitHub starts it at 02:05 UTC, and GitHub's schedule is its fallback. Nobody gives it a go:
-its checks stand in for one. It takes the steps of
+Lisbon (`Europe/Lisbon`), summer and winter: [The night, by itself](#the-night-by-itself). A
+scheduled function outside GitHub starts it at 02:05 in Lisbon, as a GitHub App of its own, and
+GitHub's schedule is its fallback. Nobody gives it a go: its checks stand in for one. It takes the steps of
 [Making a release](#making-a-release), which are also the steps of a release made by hand.
 
 When a release is made by hand (a candidate, a hotfix that needs a release branch, a night the
@@ -230,14 +230,17 @@ so in the issue `The nightly release did not start`. A maintainer starts the sam
 hand, from Actions → nightly release → Run workflow, on `main`: `nightly` is tonight's release now,
 and `patch` is [a hotfix](#a-hotfix). Both are the next patch.
 
-**The night's trigger starts it at 02:05 UTC** (#1136). Nine runs a night did not help: GitHub
-created one a day, 7 to 14 hours late, and on 2026-12-12 none by 13:18 UTC, so v0.3.1 to v0.3.9
-were published between 09:09 and 16:43 UTC. A scheduled rule in BeeverForge's cloud account, kept
-in `beeverforge-infra`, starts the workflow with `workflow_dispatch` at 02:05 UTC, as a machine
-account. The repository variable `NIGHTLY_TRIGGER` names that account's login
-([One-time setup](#one-time-setup-done-once-per-repository-by-an-admin)), and its run is the
-night's, and nothing more:
-- only the first attempt of a dispatch by that account is the night's run. Whoever starts the run
+**The night's trigger starts it at 02:05 in Lisbon** (#1136, #1155). Nine runs a night did not
+help: GitHub created one a day, 7 to 14 hours late, and on 2026-12-12 none by 13:18 UTC, so v0.3.1
+to v0.3.9 were published between 09:09 and 16:43 UTC. A scheduled function in BeeverForge's cloud
+account, kept in `beeverforge-infra`, starts the workflow with `workflow_dispatch` at 02:05 in
+Lisbon, as a GitHub App of its own: it reads the App's private key, mints an installation token
+that lasts one hour and holds `actions: write` on this repository alone, and dispatches
+`nightly-release.yml` on `main`. GitHub names the App's bot, `<app-slug>[bot]`, as the dispatch's
+actor, and the repository variable `NIGHTLY_TRIGGER` names that login
+([One-time setup](#one-time-setup-done-once-per-repository-by-an-admin)). Its run is the night's,
+and nothing more:
+- only the first attempt of a dispatch by the App's bot is the night's run. Whoever starts the run
   again starts it as their own, and it has the go such a start has, below;
 - it is `nightly` whatever its inputs `kind`, `merge` and `issue` say: never a hotfix, and never a
   merge's run;
@@ -746,26 +749,28 @@ release manager decides so.
   Actions → Variables, a repository variable): the label that makes a merged fix start the hotfix
   ([A hotfix](#a-hotfix)). Left unset, which is the default, no merge starts anything. The label
   itself is created like any other.
-- **The night's trigger** (#1136), which starts the night at 02:05 UTC
-  ([The night, by itself](#the-night-by-itself)):
-  - **a machine account**, a GitHub user of the organisation that is nobody's own, with write
-    access to this repository and to `beeverforge-panel`, because starting a workflow takes write
-    access. It is not an admin and not in `release-managers`: the night needs neither;
-  - **a fine-grained personal access token** of that account, on this repository and
-    `beeverforge-panel` only, with one permission, `Actions: Read and write` (GitHub adds
-    `Metadata: Read` to every token). It can start, re-run and cancel a workflow's runs, and
-    cannot push, merge, open or label anything;
-  - **the connection that holds the token**, and the rule that sends `{"ref":"main"}` to
-    `nightly-release.yml`'s `dispatches` at 02:05 UTC, both in `beeverforge-infra`, under
-    `distribution/`;
-  - **the repository variable `NIGHTLY_TRIGGER`** (Settings → Secrets and variables → Actions →
-    Variables), set to that account's login. Only an admin can set a repository variable. Never
-    `github-actions[bot]`, the workflow's own token, which dispatches a merge's hotfix: every run
-    then stops, and says why.
+- **The night's trigger** (#1136, #1155), which starts the night at 02:05 in Lisbon
+  ([The night, by itself](#the-night-by-itself)), made in this order:
+  1. **A GitHub App of its own**, made by hand in the organisation: private, with no webhook, and
+     one permission, `Actions: Read and write` (GitHub adds `Metadata: Read` to every App). It can
+     start, re-run and cancel a workflow's runs, and cannot push, merge, open or label anything. It
+     is not the release App, which can tag and merge.
+  2. **Installed on this repository and `beeverforge-panel` alone.**
+  3. **Its private key kept in BeeverForge's cloud account**, in the secret the scheduled function
+     reads, and rotated there by hand: make a new key on the App's page, put it in the secret, then
+     delete the old key on the App's page. `beeverforge-infra` holds the function and its schedule,
+     under `distribution/`, and names the secret without ever holding the key. The App's ID is not
+     a secret.
+  4. **The repository variable `NIGHTLY_TRIGGER`** (Settings → Secrets and variables → Actions →
+     Variables), set by an admin to the App's bot, `<app-slug>[bot]`: the actor GitHub gives a
+     dispatch the App sends. Only an admin can set a repository variable. Never
+     `github-actions[bot]`, the workflow's own token, which dispatches a merge's hotfix: every run
+     then stops, and says why.
+  5. **The schedule turned on**, in `beeverforge-infra`.
 
-  **Set the variable before the rule is turned on.** Until then the trigger's dispatch is the
-  start of somebody who is not an admin: it waits in `release-by-hand` for a release manager, and
-  since `concurrency` holds one release at a time, the night's scheduled run waits behind it.
+  **Set the variable before the schedule is turned on.** Until then the trigger's dispatch is a
+  start by an account that is not an admin: it waits in `release-by-hand` for a release manager,
+  and since `concurrency` holds one release at a time, the night's scheduled run waits behind it.
 - **The check `release-note` as a required status check** of `main`'s ruleset, if the maintainers
   want a pull request without its line to be unable to merge. Without it, the check still says
   which pull request lacks one, and the check before a release catches what merged red.
