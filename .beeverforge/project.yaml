@@ -68,9 +68,6 @@ validate:
 # checkout. Move them to `constraints:` once the prompt no longer travels in the argv.
 docs:
   architecture: docs/adr/**
-  # The reviewer is handed `docs.constraints` and nothing under `docs.guidelines`, so the two
-  # story and review rules are named here as well, to reach it (about 2.7 KB, one copy more).
-  constraints: .beeverforge/guidelines/*.md
   # Short on purpose: every inlined byte is prompt budget (ADR-0056).
   guidelines:
     - .beeverforge/guidelines/stories.md
