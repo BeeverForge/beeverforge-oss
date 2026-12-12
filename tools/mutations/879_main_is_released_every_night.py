@@ -23,6 +23,10 @@ each decision being a function of `scripts/nightly_release.py`, and the upgrade 
                  in an environment read before it is named
   the scope      every pull request of a release names #881, and a closing word in its notes
                  never reaches its description
+  the label      (#982) a merged pull request carrying `HOTFIX_LABEL`, in any case, or closing an
+                 issue that does, dispatches one `patch` run from `main`; an empty label, an
+                 unmerged pull request or another base starts nothing; the dispatched run asks
+                 again, is always a patch, and waits for a release manager whoever started it
 """
 
 TEST = "tests/test_main_is_released_every_night.py"
@@ -329,8 +333,9 @@ MUTATIONS = [
      "    if: false\n"),
 
     ("a fork's schedule releases too", WORKFLOW,
-     "    if: github.repository == 'BeeverForge/beeverforge-oss'\n",
-     ""),
+     "    if: github.repository == 'BeeverForge/beeverforge-oss' && "
+     "github.event_name != 'pull_request_target'\n",
+     "    if: github.event_name != 'pull_request_target'\n"),
 
     # ── the go ────────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: anybody who can write starts a release, and the App tags it", SCRIPT,
@@ -377,6 +382,84 @@ MUTATIONS = [
     ("the run is asked about whoever started its first attempt", WORKFLOW,
      '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"',
      '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_ACTOR"'),
+
+    # ── the label (#982) ──────────────────────────────────────────────────────────────────
+    ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,
+     '        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main '
+     '-f kind=patch -f merge="$PULL"\n',
+     "        run: true\n"),
+
+    ("the label is matched with its case", SCRIPT,
+     '        return any(str(one.get("name", "")).casefold() == wanted\n',
+     '        return any(str(one.get("name", "")) == wanted\n'),
+
+    ("an empty label is a label every pull request is asked about", SCRIPT,
+     '    if not wanted:\n        return ""\n',
+     '    if False:\n        return ""\n'),
+
+    ("a pull request closed without its merge starts a hotfix", SCRIPT,
+     '    if not merged.get("merged") or (merged.get("base") or {}).get("ref") != "main":\n',
+     '    if (merged.get("base") or {}).get("ref") != "main":\n'),
+
+    ("a pull request merged into another branch starts a hotfix", SCRIPT,
+     '    if not merged.get("merged") or (merged.get("base") or {}).get("ref") != "main":\n',
+     '    if not merged.get("merged"):\n'),
+
+    ("an issue the pull request closes is not read", SCRIPT,
+     '    for issue in closed_by(merged.get("body") or "", repo):\n',
+     "    for issue in []:\n"),
+
+    ("an admin who starts a merge's run gives its go", SCRIPT,
+     "    admin = False\n    if merge is None:\n",
+     "    admin = False\n    if True:\n"),
+
+    ("the run a merge dispatched releases though that merge starts no hotfix", SCRIPT,
+     "            if args.started and not why:\n",
+     "            if False:\n"),
+
+    ("the run a merge dispatched does not ask again", WORKFLOW,
+     '--pull "$MERGE" --started |',
+     '--pull "$MERGE" |'),
+
+    ("the merge job runs for a pull request closed without a merge", WORKFLOW,
+     " && github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''\n",
+     " && vars.HOTFIX_LABEL != ''\n"),
+
+    ("the merge job checks out the pull request's head", WORKFLOW,
+     "          ref: main\n          persist-credentials: false\n      - id: labelled\n",
+     "          ref: ${{ github.event.pull_request.head.sha }}\n"
+     "          persist-credentials: false\n      - id: labelled\n"),
+
+    ("a merge dispatches the night's kind, which ships features", WORKFLOW,
+     "-f kind=patch -f merge=",
+     "-f kind=nightly -f merge="),
+
+    ("a run a merge started plans as the night when kind says so", WORKFLOW,
+     "  KIND: ${{ inputs.merge && 'patch' || inputs.kind || 'nightly' }}\n",
+     "  KIND: ${{ inputs.kind || 'nightly' }}\n"),
+
+    ("a label put on after the merge starts a hotfix", WORKFLOW,
+     "    types: [closed]\n",
+     "    types: [closed, labeled]\n"),
+
+    ("the run a merge makes replaces a release waiting in the group", WORKFLOW,
+     "  group: ${{ github.event_name == 'pull_request_target' && "
+     "format('nightly-release-merge-{0}', github.event.pull_request.number) || "
+     "'nightly-release' }}\n",
+     "  group: nightly-release\n"),
+
+    ("the run a merge makes plans a release itself", WORKFLOW,
+     "    if: github.repository == 'BeeverForge/beeverforge-oss' && "
+     "github.event_name != 'pull_request_target'\n",
+     "    if: github.repository == 'BeeverForge/beeverforge-oss'\n"),
+
+    ("the go is not told a merge started the run", WORKFLOW,
+     '--actor "$GITHUB_TRIGGERING_ACTOR" --merge "$MERGE" |',
+     '--actor "$GITHUB_TRIGGERING_ACTOR" |'),
+
+    ("the tracking issue does not say which merge and label started it", WORKFLOW,
+     '              if [ -n "$WHY" ]; then echo "- $WHY"; fi\n',
+     ""),
 
     # ── the scope ─────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: a release's pull request names no scope, and the review cannot pass it", SCRIPT,
