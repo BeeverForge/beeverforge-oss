@@ -303,11 +303,11 @@ jobs:
           STARTED: ${{ needs.plan.outputs.started }}
         # "RE-RUN FAILED JOBS" INHERITS THIS GO (#883): it runs neither `plan` nor this job again,
         # and reuses their outputs, so `tag` pushes the tag without asking anybody. It only
-        # finishes a release that already had its go, on the commit that already merged, and the
-        # rehearsal has to pass again.
+        # finishes a release that already had its go, on the commit that already merged, and only
+        # once the rehearsal has passed on it.
         run: |
           echo "Started $STARTED. The run's page names who approved it, when a release manager had to (Actions → this run → approvals)."
-          echo "\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, and tags the commit that already merged once the rehearsal passed again."
+          echo "\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, and tags the commit that already merged only once the rehearsal passed on it."
 
   # A GO THAT DID NOT PASS IS WRITTEN IN THE TRACKING ISSUE, WHICH CLOSES (#883): a release
   # manager refused it, its wait ran out, or the run was cancelled while it waited. `version` is
@@ -360,17 +360,6 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       ISSUE: ${{ needs.plan.outputs.issue }}
     steps:
-      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed
-      # it, and the release that goes on now writes each step there.
-      - id: reopen
-        name: a re-run that got its go reopens the tracking issue
-        if: github.run_attempt != '1'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then
-            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run's failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"
-          fi
       - uses: actions/checkout@v4
         with:
           ref: main
@@ -389,6 +378,19 @@ jobs:
         env:
           MERGE: ${{ inputs.merge }}
         run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"
+
+      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed
+      # it, and the release that goes on now writes each step there. After `still`: a late re-run of
+      # a night another run released stops there, and reopens nothing.
+      - id: reopen
+        name: a re-run that got its go reopens the tracking issue
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then
+            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run's failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"
+          fi
 
       - id: app
         uses: actions/create-github-app-token@v2
