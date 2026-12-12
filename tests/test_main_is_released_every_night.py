@@ -800,6 +800,8 @@ class Asked:
             return json.dumps({"name": "release-by-hand", "protection_rules": rules,
                                "deployment_branch_policy": policy})
         if command[2] == "repos/o/r/environments/release-by-hand/deployment-branch-policies":
+            if self.branches is None:
+                raise NIGHT.Stop("`gh api` failed: HTTP 403: Resource not accessible")
             return json.dumps({"total_count": len(self.branches), "branch_policies": [
                 {"name": name, "type": "branch"} for name in self.branches]})
         raise AssertionError(command)
@@ -852,6 +854,7 @@ def test_a_night_started_again_by_a_person_is_a_start_by_hand():
     (Asked(branches=()), "from `main` only"),
     (Asked(branches=("main", "dev")), "dev"),
     (Asked(branches=("release/*",)), "release/*"),
+    (Asked(branches=None), "could not have its branches read (`gh api` failed: HTTP 403"),
 ])
 def test_a_start_by_hand_stops_when_its_environment_would_let_anybody_through(asked, said):
     """GitHub creates an environment a job names and nobody made, with no rule at all: the wait
