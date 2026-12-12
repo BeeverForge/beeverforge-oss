@@ -720,9 +720,10 @@ MUTATIONS = [
      "    if _CLOSING.search(notes):\n",
      "    if False:\n"),
 
-    # RETIRED 2026-12-12: "the scope is an issue the page does not name": #1128: no test reads
-    # docs/RELEASING.md any more, so which issue the page names is not checked; the scope line
-    # itself is still asserted on the script.
+    # Re-pinned (#1128): the page no longer names it; a test holds the value itself.
+    ("the scope is another issue", SCRIPT,
+     "SCOPE = 881\n",
+     "SCOPE = 882\n"),
 
     # ── the rehearsal's installer ─────────────────────────────────────────────────────────
     ("an installer without a function the rehearsal calls is run anyway", REHEARSAL,
@@ -741,4 +742,26 @@ MUTATIONS = [
     # RETIRED 2026-12-12: "the page says the night is the next minor again": #1128: no test
     # pins the wording of docs/RELEASING.md any more; the behaviour the sentence describes is
     # asserted on the script.
+
+    # Added (#1128, review of 40c95e0): what only the workflow says, held by parsed-YAML tests.
+    ('a failed version pull request writes nothing in the tracking issue', WORKFLOW,
+     '      - name: write it in the tracking issue\n        if: always()\n        env:\n          GH_TOKEN: ${{ github.token }}\n          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}\n          STOPPED: ${{ steps.still',
+     '      - name: write it in the tracking issue\n        env:\n          GH_TOKEN: ${{ github.token }}\n          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}\n          STOPPED: ${{ steps.still'),
+
+    ('the rehearsal runs on main, not on the commit to be tagged', WORKFLOW,
+     '      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n      - name: from the last release',
+     '      - uses: actions/checkout@v4\n        with:\n          ref: main\n      - name: from the last release'),
+
+    ("the App's token is made before main is planned again at the go", WORKFLOW,
+     '      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ needs.plan.outputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n\n      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - id: first\n',
+     '      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ needs.plan.outputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n\n      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n\n      - id: first\n'),
+
+    ("the tag job's token is made at its start, before the checkout", WORKFLOW,
+     '    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n',
+     '    steps:\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n'),
+
+    ('a night whose script cannot run is not written down', WORKFLOW,
+     '--run-url "$RUN" && exit 0\n',
+     '--run-url "$RUN"\n          exit 0\n'),
+
 ]

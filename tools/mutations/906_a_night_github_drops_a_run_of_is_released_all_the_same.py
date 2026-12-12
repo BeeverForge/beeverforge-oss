@@ -71,9 +71,10 @@ MUTATIONS = [
      "            since = night_of(night_of(created) - dt.timedelta(seconds=1))\n",
      "            since = night_of(created)\n"),
 
+    # Re-pinned (#1128): "when it asks" is the script's clock, `_now`, which the test sets.
     ("this run is placed by when it asks, not by when it was created", SCRIPT,
      "            created = created_at(args.run, repo=repo)\n",
-     "            created = dt.datetime.now(dt.UTC)\n"),
+     "            created = _now()\n"),
 
     # ── the gap ─────────────────────────────────────────────────────────────────────────────
     ("a night nothing started is never named", SCRIPT,

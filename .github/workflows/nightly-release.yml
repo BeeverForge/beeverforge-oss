@@ -638,5 +638,17 @@ jobs:
           persist-credentials: false
       # ONE ISSUE, NOT ONE A NIGHT: a reason that lasts a week is one issue with seven comments.
       # A run that stopped at `kind` never said what it releases, and says nothing in its place.
+      # A SCRIPT THAT CANNOT RUN STILL SAYS THE PLAN JOB FAILED (review of 40c95e0): the plan job
+      # may have failed on this very script, and a night must not fail in silence (#906).
       - name: the reason, in the issue that collects these
-        run: python3 scripts/nightly_release.py not-started --kind "$KIND" --stopped="$STOPPED" --run-url "$RUN"
+        run: |
+          python3 scripts/nightly_release.py not-started --kind "$KIND" --stopped="$STOPPED" --run-url "$RUN" && exit 0
+          printf '**Nothing was released, and the script that says why could not run.**\n\nThe plan job failed before it could say why: its log does.\n\n%s\n' "$RUN" > "$RUNNER_TEMP/not-started.md"
+          TITLE="The nightly release did not start"
+          issue=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
+                    --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/not-started.md"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body-file "$RUNNER_TEMP/not-started.md"
+          fi
