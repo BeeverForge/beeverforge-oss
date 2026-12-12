@@ -4,13 +4,14 @@ proven by breaking it.
 Run:  .venv/bin/python tools/mutate.py \
         tools/mutations/1136_a_trigger_outside_github_starts_the_night.py
 
-GitHub's scheduler created one run a day, 7 to 14 hours late, and some nights none. A rule outside
-GitHub dispatches `nightly-release.yml` at 02:05 UTC as a machine account, and the repository
-variable `NIGHTLY_TRIGGER` names its login. The claims, each broken:
+GitHub's scheduler created one run a day, 7 to 14 hours late, and some nights none. A function
+outside GitHub dispatches `nightly-release.yml` at 02:05 in Lisbon as a GitHub App of its own
+(#1155), and the repository variable `NIGHTLY_TRIGGER` names the App's bot. The claims, each broken:
 
-  the trigger   the first attempt of a dispatch by that account, in any letter case, is the
-                night's run; empty names nobody, a later attempt, another account or another
-                event is not; a variable naming the workflow's own token stops the run
+  the trigger   the first attempt of a dispatch by that login, in any letter case, is the night's
+                run, an App's `[bot]` login included; empty names nobody, a later attempt, another
+                account or another event is not; a variable naming the workflow's own token stops
+                the run
   the kind      the trigger's run is `nightly` whatever its inputs say; any other run is what they
                 say, and a kind that is not one stops
   the go        the trigger's run goes to `release` and asks nobody
@@ -18,7 +19,7 @@ variable `NIGHTLY_TRIGGER` names its login. The claims, each broken:
                 night once it planned; any other dispatch still needs its tag
   the workflow  the plan job reads the variable and gives it to `kind`, `due` and `go`; every
                 later step and job reads the kind and the merge from `kind`, never the inputs
-  the docs      RELEASING.md says to set the variable before the rule is turned on
+  the docs      RELEASING.md says to set the variable before the schedule is turned on
 
 `879_main_is_released_every_night.py` re-pins four rows this change moved: the kind is the
 script's `kind_of` now, and the go's flags carry the trigger.
@@ -55,6 +56,11 @@ MUTATIONS = [
      SCRIPT,
      "    if login == OWN_TOKEN:\n",
      "    if False:\n"),
+
+    # Added (#1155): the night's trigger is a GitHub App's bot, so refusing every bot refuses it.
+    ("every `[bot]` login is refused, the night's App's included", SCRIPT,
+     "    if login == OWN_TOKEN:\n",
+     '    if login.endswith("[bot]"):\n'),
 
     # ── the kind ────────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: the trigger's run is a hotfix, or a merge's run, when its inputs say so", SCRIPT,
@@ -139,7 +145,13 @@ MUTATIONS = [
      "steps.kind.outputs.stopped || "),
 
     # ── the docs ────────────────────────────────────────────────────────────────────────────
-    ("RELEASING.md no longer says to set the variable before the rule is turned on", RELEASING,
-     "  **Set the variable before the rule is turned on.**",
+    # Re-pinned (#1155): the switch outside GitHub is a schedule now, not a rule.
+    ("RELEASING.md no longer says to set the variable before the schedule is turned on", RELEASING,
+     "  **Set the variable before the schedule is turned on.**",
      "  **Set the variable when convenient.**"),
+
+    # Added (#1155): the one-time setup is in order, and the schedule is turned on last.
+    ("RELEASING.md turns the schedule on before the App is made", RELEASING,
+     "  1. **A GitHub App of its own**",
+     "  5. **The schedule turned on**, in `beeverforge-infra`.\n  1. **A GitHub App of its own**"),
 ]
