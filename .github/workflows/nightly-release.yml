@@ -273,7 +273,7 @@ jobs:
               echo "- started $STARTED"
               if [ -n "$WHY" ]; then
                 echo "- $WHY"
-                echo "- **while this run waits for a release manager's go, the night's runs wait behind it**: let it through or refuse it (docs/RELEASING.md, \"A hotfix\")"
+                echo "- **while this run waits for a release manager's go, the night's runs wait behind it**: let it through or refuse it; a run refused at its go does not take the night, and the night's run releases \`main\` after it (docs/RELEASING.md, \"A hotfix\")"
               fi
               echo "- $REASON"
               echo

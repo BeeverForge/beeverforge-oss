@@ -80,6 +80,8 @@ CRONS: tuple[str, ...] = ("17 1-9 * * *",)
 WORKFLOW_FILE = "nightly-release.yml"
 PLAN_JOB = "what tonight releases"
 PLAN_STEP = "is there a release, and which"
+#: The job that tags: a run a person or a merge started takes its night only when this passed.
+TAG_JOB = "the tag, and its publication"
 
 _FINAL_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 _FINAL = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -208,16 +210,24 @@ def created_at(run_id: int, *, repo: str,
     return _when(listed["created_at"])
 
 
-def _went_past(step: dict, event: str = "schedule") -> bool:
-    """Whether a run's plan step took its night. A night's run that stopped there took it, and said
-    why. A run a person or a merge started takes it only when its plan passed (review of 42f2609):
-    a hotfix refused after 02:00 because `main` carries more than fixes releases nothing, and the
-    night's run releases `main` all the same."""
+def _went_past(step: dict) -> bool:
+    """Whether a night's run took its night at its plan step: one that stopped there took it, and
+    said why."""
     if step.get("status") == "in_progress":
         return True
-    if event == "workflow_dispatch":
-        return step.get("status") == "completed" and step.get("conclusion") == "success"
     return step.get("status") == "completed" and step.get("conclusion") not in (None, "skipped")
+
+
+def _took_the_night(jobs: list[dict], event: str) -> bool:
+    """Whether a run took its night. A run a person or a merge started takes it only when it
+    tagged (reviews of 42f2609 and 4160808): a hotfix refused at its plan or at its go, or stopped
+    at `still`, released nothing after 02:00, and the night's run releases `main` all the same, or
+    the night is written down as missed (#906)."""
+    if event == "workflow_dispatch":
+        return any(job.get("name") == TAG_JOB and job.get("conclusion") == "success"
+                   for job in jobs)
+    return any(_went_past(step) for job in jobs if job.get("name") == PLAN_JOB
+               for step in job.get("steps", []) if step.get("name") == PLAN_STEP)
 
 
 def went_past(since: dt.datetime, this_run: int, *, repo: str,
@@ -243,10 +253,7 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
                 continue
             jobs = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{other['id']}/jobs"
                                                 f"?filter=all&per_page=100"]))
-            event = other.get("event", "schedule")
-            if any(_went_past(step, event) for job in jobs.get("jobs", [])
-                   if job.get("name") == PLAN_JOB
-                   for step in job.get("steps", []) if step.get("name") == PLAN_STEP):
+            if _took_the_night(jobs.get("jobs", []), other.get("event", "schedule")):
                 found.append(_when(other["created_at"]))
         if len(runs) < 100:
             return sorted(found)
@@ -322,18 +329,21 @@ def go(event: str, attempt: int, actor: str, *, repo: str, merge: int | None = N
 #: GitHub's own links (`closingIssuesReferences`), not words in a description its author writes.
 _PULL_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) {
-    merged baseRefName
+    merged mergedAt baseRefName
     labels(first: 100) { nodes { name } }
-    timelineItems(itemTypes: [LABELED_EVENT], last: 100) {
-      nodes { ... on LabeledEvent { label { name } actor { login } } } }
+    timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT], last: 100) { nodes {
+      __typename
+      ... on LabeledEvent { label { name } actor { login } createdAt }
+      ... on UnlabeledEvent { label { name } createdAt } } }
     closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } } }"""
 _ISSUE_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { issue(number: $number) {
     state
     labels(first: 100) { nodes { name } }
-    timelineItems(itemTypes: [LABELED_EVENT, CLOSED_EVENT], last: 100) { nodes {
+    timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT, CLOSED_EVENT], last: 100) { nodes {
       __typename
-      ... on LabeledEvent { label { name } actor { login } }
+      ... on LabeledEvent { label { name } actor { login } createdAt }
+      ... on UnlabeledEvent { label { name } createdAt }
       ... on ClosedEvent { closer { __typename ... on PullRequest { number } } } } } } } }"""
 #: The roles that may label here, which is what makes a label a request (docs/RELEASING.md).
 TRIAGE = ("triage", "write", "maintain", "admin")
@@ -367,13 +377,18 @@ def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str
         return "", None
     roles: dict[str, bool] = {}
 
-    def carries(thing: dict) -> bool:
+    def carries(thing: dict, merged_at: str) -> bool:
+        # ON NOW AND ON AT THE MERGE (review of 4160808): the merge is the event, so a label put
+        # on after it, read in the seconds before this job asks, is not a start.
         on = any(str(one.get("name", "")).casefold() == wanted
                  for one in (thing.get("labels") or {}).get("nodes") or [])
         put = [event for event in (thing.get("timelineItems") or {}).get("nodes") or []
-               if str((event.get("label") or {}).get("name", "")).casefold() == wanted]
-        login = ((put[-1].get("actor") or {}).get("login") or "") if put else ""
-        if not on or not login:
+               if str((event.get("label") or {}).get("name", "")).casefold() == wanted
+               and str(event.get("createdAt", "")) <= merged_at]
+        if not on or not put or put[-1].get("__typename") != "LabeledEvent":
+            return False
+        login = (put[-1].get("actor") or {}).get("login") or ""
+        if not login:
             return False
         if login not in roles:
             try:
@@ -393,7 +408,8 @@ def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str
         return "", None
     if not merged.get("merged") or merged.get("baseRefName") != "main":
         return "", None
-    if carries(merged):
+    merged_at = str(merged.get("mergedAt") or "")
+    if carries(merged, merged_at):
         return (f"pull request #{pull} was merged into `main` carrying the label "
                 f"`{label.strip()}`"), None
     if issues is None:
@@ -412,7 +428,7 @@ def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str
         if found.get("state") != "CLOSED" or closer.get("__typename") != "PullRequest" \
                 or closer.get("number") != pull:
             continue
-        if carries(found):
+        if carries(found, merged_at):
             return (f"pull request #{pull} was merged into `main` and closed issue #{issue}, "
                     f"which carries the label `{label.strip()}`"), issue
     return "", None
@@ -430,9 +446,20 @@ def _not_started(label: str, pull: int) -> str:
             f"start, releases nothing; {by_hand}")
 
 
-def _pull_or_none(given: str) -> int | None:
-    """`--merge`: a pull request's number, or nothing when the run no merge started gives ""."""
-    return int(given) if given.strip() else None
+def _number_missing() -> str:
+    return ("no pull request was named (`--pull` is empty), so there is no merge to ask about; "
+            "leave the input `merge` empty only when you start the workflow by hand")
+
+
+def _number(given: str | None, name: str) -> int | None:
+    """An input a person can type, `merge` or `issue`: a number, or None when it is empty. Anything
+    else stops the run with a reason (review of 4160808), not with argparse's usage."""
+    if given is None or not given.strip():
+        return None
+    if not given.strip().isdigit():
+        raise Stop(f"the input `{name}` is `{given}`, which is not a pull request's or an "
+                   f"issue's number; leave it empty when you start the workflow by hand")
+    return int(given)
 
 
 def _reviewer(reviewer: dict) -> str:
@@ -567,7 +594,8 @@ def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
     if kind == "patch":
         # THE LATER OF TWO CLOSE MERGES (review of 42f2609): its run waited behind the first, whose
         # go came after both merged and released `main` whole. Nothing merged since: it is out.
-        if merge is not None and not fragments and not merged:
+        if merge is not None and not fragments \
+                and not any(f"(#{merge})" in subject for _, _, subject in merged):
             return Plan(False, f"nothing merged since {previous} but the release's own pull "
                                f"requests: the merge of pull request #{merge} is in {previous}, "
                                f"which the run before released")
@@ -1049,14 +1077,14 @@ def main(argv: list[str] | None = None) -> int:
                         help="this run's id, which `due` does not count")
     planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
     planning.add_argument("--kind", required=True, choices=("nightly", "patch"))
-    planning.add_argument("--merge", default=None, type=_pull_or_none,
+    planning.add_argument("--merge", default=None,
                           help="the pull request whose merge started the run; empty: none")
     planning.add_argument("--still", default="",
                           help="at the go: stop unless `main` still releases this version")
     labelling = commands.add_parser("labelled", help="does a merged pull request start a hotfix")
     labelling.add_argument("--label", default="", help="the label that starts one; empty: none")
-    labelling.add_argument("--pull", required=True, type=int, help="the merged pull request")
-    labelling.add_argument("--issue", default=None, type=_pull_or_none,
+    labelling.add_argument("--pull", required=True, help="the merged pull request")
+    labelling.add_argument("--issue", default=None,
                            help="with --started: the issue the first check found; empty: none")
     labelling.add_argument("--started", action="store_true",
                            help="this run is that merge's hotfix: stop unless it starts one")
@@ -1064,7 +1092,7 @@ def main(argv: list[str] | None = None) -> int:
     going.add_argument("--event", required=True, help="what started the run")
     going.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
     going.add_argument("--actor", required=True, help="who started this attempt")
-    going.add_argument("--merge", default=None, type=_pull_or_none,
+    going.add_argument("--merge", default=None,
                        help="the pull request whose merge started the run; empty: none")
     declaring = commands.add_parser("declare", help="write a version in the package's two files")
     declaring.add_argument("version")
@@ -1104,26 +1132,31 @@ def main(argv: list[str] | None = None) -> int:
             last = last_final(tags)
             merged = merges(merged_commits("v{}.{}.{}".format(*last), "HEAD")) if last else []
             found = plan(args.kind, declared, tags, fragments_in(Path(".")), merged,
-                         merge=args.merge)
+                         merge=_number(args.merge, "merge"))
             if args.still and (not found.release or found.version != args.still):
                 # AT THE GO (review of 42f2609): what merged since the plan is checked as the plan
                 # checked it, and the release is `main` as it is now, or nothing.
                 raise Stop(
                     f"the run planned {args.still}, and `main` now plans "
-                    f"{found.version or 'nothing'} ({found.reason}), so nothing is released; "
-                    f"run it again, which plans `main` as it is"
+                    f"{found.version or 'nothing'} ({found.reason}), so nothing is released; the "
+                    f"night's run releases `main` as it is, or start one by hand with "
+                    f"`kind: nightly`"
                 )
             print(_outputs(found), end="")
         elif args.command == "labelled":
             # THE CHECK AGAIN READS WHAT THE FIRST FOUND: the pull request, and the issue it named
-            issues = ([args.issue] if args.issue is not None else []) if args.started else None
-            why, issue = labelled(args.label, args.pull, repo=repo, issues=issues)
+            pull = _number(args.pull, "merge")
+            given = _number(args.issue, "issue")
+            if pull is None:
+                raise Stop(_number_missing())
+            issues = ([given] if given is not None else []) if args.started else None
+            why, issue = labelled(args.label, pull, repo=repo, issues=issues)
             if args.started and not why:
-                raise Stop(_not_started(args.label, args.pull))
+                raise Stop(_not_started(args.label, pull))
             print(f"start=true\nwhy={why}\nissue={issue or ''}" if why else "start=false")
         elif args.command == "go":
             environment, started = go(args.event, args.attempt, args.actor, repo=repo,
-                                      merge=args.merge)
+                                      merge=_number(args.merge, "merge"))
             print(f"go={environment}\nstarted={started}")
         elif args.command == "declare":
             declare(Path("."), args.version)

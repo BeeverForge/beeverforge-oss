@@ -583,9 +583,14 @@ Variables. It is empty by default, and while it is empty a merge starts nothing.
   is a release of its own.
 - **While a hotfix waits for its go, the night's runs wait behind it**, in the same concurrency
   group, and GitHub keeps only the newest of them waiting. The tracking issue says so: let the run
-  through or refuse it. A night no run went past is written down as any other (#906). A hotfix
-  refused at its plan, because `main` carries more than fixes, does not take the night: the
-  night's run releases `main` all the same.
+  through or refuse it. A run a person or a merge started takes the night only when it tagged: a
+  hotfix refused at its plan, refused at its go, or stopped at its go because `main` no longer
+  plans what it planned, does not take the night, and the night's run releases `main` after it,
+  or the night is written down as missed (#906). A night's run that waited behind a hotfix may
+  take the place of the second merge's run: that fix then goes with the night's release, or with
+  the hotfix's if it is let through.
+- A label counts as it was at the merge: one put on after the merge starts nothing, even in the
+  seconds before the job reads it.
 - The run a merge makes, to decide, is in a concurrency group of its own, so it never replaces a
   release waiting in `nightly-release`. It checks out `main`, never the pull request's head, and
   its token can only read and start a workflow.
