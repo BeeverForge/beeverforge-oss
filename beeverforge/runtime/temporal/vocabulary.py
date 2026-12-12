@@ -36,6 +36,7 @@ from __future__ import annotations
 ATTENTION_STATES = {
     "failed", "needs_refinement", "on_hold", "blocked", "paused", "awaiting_prod_approval",
     "awaiting_your_merge",  # the PR is ready and only the OPERATOR's merge advances the queue
+    "needs_workflow_change",  # a person applies the dropped workflow patch, then Resumes (#1122)
 }
 
 #: The `action.kind` a job carries while its pull request waits for a person.
