@@ -375,6 +375,7 @@ def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str
     if not wanted:
         return "", None
     roles: dict[str, bool] = {}
+    by_hand = "start the hotfix by hand with `kind: patch` if it is one"
 
     def carries(thing: dict, merged_at: str) -> bool:
         # ON NOW AND ON AT THE MERGE (review of 4160808): the merge is the event, so a label put
@@ -395,13 +396,21 @@ def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str
                                        f"repos/{repo}/collaborators/{login}/permission"]))
                 roles[login] = (role.get("role_name") in TRIAGE
                                 or role.get("permission") in ("admin", "write"))
-            except (Stop, ValueError, AttributeError):
+            except Stop as error:
+                # A LOGIN GITHUB NO LONGER KNOWS (404) IS NOBODY; any other failure, after every
+                # try, is not an answer (review of c21ba6f), and stops by name.
+                if "HTTP 404" not in str(error):
+                    raise Stop(f"the role of {login} could not be read ({error}); {login} put the "
+                               f"label `{label.strip()}` on, so whether it is a request is not "
+                               f"known; {by_hand}") from None
                 roles[login] = False
+            except (ValueError, AttributeError) as error:
+                raise Stop(f"the role of {login} could not be read ({error}); {login} put the "
+                           f"label `{label.strip()}` on; {by_hand}") from None
         return roles[login]
 
     # WHAT CANNOT BE READ STOPS BY NAME (review of 9c1e9c7): a read the network dropped four times
     # is not "no label", which would end the merge's run green and start nothing.
-    by_hand = "start the hotfix by hand with `kind: patch` if it is one"
     try:
         merged = _asked(_PULL_QUERY, pull, repo=repo, run=run).get("pullRequest") or {}
     except (Stop, ValueError, AttributeError) as error:
@@ -1209,6 +1218,11 @@ def main(argv: list[str] | None = None) -> int:
         if os.environ.get("GITHUB_OUTPUT"):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
                 outputs.write(f"stopped={' '.join(str(stop).split())}\n")
+        # IN THE RUN'S SUMMARY TOO (review of c21ba6f): a run that writes no issue, the merge's,
+        # says why where people look, not only in its log.
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+                summary.write(f"\n**Stopped**: {' '.join(str(stop).split())}\n")
         return 1
     return 0
 

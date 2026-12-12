@@ -590,10 +590,13 @@ Variables. It is empty by default, and while it is empty a merge starts nothing.
   take the place of the second merge's run: that fix then goes with the night's release, or with
   the hotfix's if it is let through.
 - Every pull request closed into `main`, merged or not, with the label set or not, makes a run of
-  `nightly-release.yml` whose jobs are all skipped unless it starts a hotfix: GitHub cannot make a
-  trigger depend on a variable. The night's own count of runs leaves those runs out.
-- A pull request or an issue that GitHub does not answer for, after the tries every read gets,
-  stops the run by name, red; start the hotfix by hand then.
+  `nightly-release.yml`: GitHub cannot make a trigger depend on a variable. With no label set, or
+  for a pull request closed without a merge, it is a run whose jobs are all skipped. With a label set, only the
+  job `merge` runs, and decides; it ends green whether it started a hotfix or not. The night's own
+  count of runs leaves those runs out.
+- A pull request, an issue, or the role of whoever put the label on, that GitHub does not answer
+  for after the tries every read gets, stops the run by name, red, and the run's summary says why;
+  start the hotfix by hand then. A login GitHub no longer knows is nobody, and its label no request.
 - A label counts as it was at the merge: one put on after the merge starts nothing, even in the
   seconds before the job reads it.
 - The run a merge makes, to decide, is in a concurrency group of its own, so it never replaces a
