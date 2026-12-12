@@ -189,9 +189,12 @@ for.
 
 The tech-lead performs, through the action layer and the asker's own credential, what the asker
 names in words, and says what it did ("I did X: result"). It is `perform`, so a person cannot type
-past what their credential cannot press, and a refusal (`DENIED`) names the people who may: the
-project's admins when the door refused, and the product's own people, in the product's own
-sentence, when a product row did (`reorder`, which `product.admins` decide).
+past what their credential cannot press, and a refusal (`DENIED`) names the people who can do what
+was refused, by the scope of the row. For a row of the floor that is the project's admins. A row
+of the product (`reorder`) is decided twice, by the door and by the product's own list
+(`product.admins`): when the door refuses it, the reply names the people on both lists, or the
+product's approvers when nobody is on both, and never a project admin the row would refuse; when
+the row itself refuses, the product's own sentence stands, which names its approvers.
 
 - At once, because the person typed the verb and the card: `resume`, `skip`, `requeue` (the card's
   move to the queue), `reorder`, `recheck` (a fresh watch of a merged card's deploy; the new row).

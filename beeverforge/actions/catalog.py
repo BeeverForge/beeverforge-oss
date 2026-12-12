@@ -2231,9 +2231,10 @@ async def run_staged(*, project: str, by: Actor, token: str = "") -> Outcome:
     # directions, so this widens what can be PROPOSED and not what can be performed.
     action, ref, params = proposal
     outcome = await actions.perform(action, by=by, project=project, issue=ref, **params)
-    if outcome.code == DENIED:
-        # A YES THE DOOR REFUSED SAYS WHO MAY (#1027), as a refused instruction does
-        outcome = Outcome(ok=False, message=f"{outcome.message} {_who_may(project)}",
+    if _door_refused(outcome):
+        # A YES THE DOOR REFUSED SAYS WHO MAY (#1027), as a refused instruction does: by the scope
+        # of the row that was staged, and a row's own refusal keeps the sentence it gave
+        outcome = Outcome(ok=False, message=f"{outcome.message} {_who_may(project, action, by.id)}",
                           code=outcome.code, data=outcome.data)
     # THE DECISION IS RECORDED WHATEVER THE OUTCOME — it retires the button either way. A refusal
     # is an answer, and a proposal somebody has pressed and been refused must not sit there
@@ -4527,26 +4528,47 @@ def _language_of(project: str) -> str:
         return "en"
 
 
-def _who_may(project: str) -> str:
-    """The people a refusal names: those who may make the Tech Lead act, `Project.admins` — the
-    list a floor actor's `admin` is made from. NOT `product.admins`, who record requirements and
-    are other people: naming them sent a refused person to somebody who could not help."""
+def _who_may(project: str, row: str = "", asker: str = "") -> str:
+    """The people a refusal of the door names: those who can really do what was refused.
+
+    BY THE SCOPE OF THE ROW REFUSED (review of #1084, fourth round), read off the catalogue.
+
+    A ROW OF THE FLOOR is decided by `Project.admins`, the list a floor actor's `admin` is made
+    from, and that list is named. NOT `product.admins`, who record requirements and are other
+    people: naming them sent a refused person to somebody who could not help.
+
+    A ROW OF THE PRODUCT is decided twice: the door asks for an admin of the project, and the row
+    asks the product's own list (`product.admins`, `module.may_act`). `reorder` is the one the
+    chat performs. Naming the project's admins for it did the same harm the other way round: a
+    project admin who is no product admin passes the door and is refused by the row. So it names
+    the people on BOTH lists, who pass the two on every surface; when nobody is on both, the
+    product's approvers, whom the row accepts, without `asker` (a product admin the door refused
+    is not sent to themselves); and when that leaves nobody, it says so. NEVER a project admin
+    the row is known to refuse."""
     try:
         found, bad = _project(project)
-        names = [str(a) for a in (getattr(found, "admins", None) or [])
+        floor = [str(a) for a in (getattr(found, "admins", None) or [])
                  if str(a).strip()] if not bad else []
+        approvers = [str(a) for a in (getattr(getattr(found, "product", None), "admins", None)
+                                      or []) if str(a).strip()] if not bad else []
     except Exception as exc:  # noqa: BLE001
         log.info("could not read %s's admins for a refusal (%s)", project, str(exc)[:80])
-        names = []
+        floor, approvers = [], []
+    spec = CATALOG.get(row)
+    if spec is None or spec.scope != PRODUCT:
+        return (f"Who may: {', '.join(floor)}." if floor
+                else "Who may: an admin of this project (the panel lists them).")
+    names = [a for a in approvers if a in floor] or [a for a in approvers if a != asker]
     return (f"Who may: {', '.join(names)}." if names
-            else "Who may: an admin of this project (the panel lists them).")
+            else "Who may: nobody yet. It takes an admin of this project who is also one of the "
+                 "product's approvers.")
 
 
 def _door_refused(outcome: Outcome) -> bool:
     """Did the DOOR refuse this, for want of an admin of the project, and not the row itself?
 
     THE LIST THAT REFUSED IS THE LIST NAMED (review of #1084). The door's sentence names nobody, so
-    `_who_may` adds `Project.admins` to it. A product row refuses a second time inside itself, by
+    `_who_may` adds the people who can do it. A product row refuses a second time inside itself, by
     `product.admins` (`product/module.py::may_act`): `reorder` is the one the chat performs. That
     refusal is the module's own sentence, which says who can ("ask Ana or Bruno"), and it carries
     the module's word in `data["refusal"]`. Adding the project's admins to it sent the person to
@@ -4554,15 +4576,25 @@ def _door_refused(outcome: Outcome) -> bool:
     return outcome.code == DENIED and not outcome.data.get("refusal")
 
 
-def _the_order_beside(matched) -> str:
+def _the_order_beside(matched, said: str = "") -> str:
     """What a sentence that names a production release ALSO ordered, said so that it is not lost.
 
     The production words stop the whole sentence, and the order in it with them: "resume #56, the
     release to production waits on it" was answered "I did not approve anything" and the resume
     was dropped without a word (review of #1084). Nothing more is done now; the reply says what
-    was read and how to ask for it."""
+    was read and how to ask for it.
+
+    AN ORDER THE MATCHER DOES NOT READ IS NOT NAMED, AND IS NOT PASSED OVER EITHER (fourth round).
+    "merge #87 before the release to prod" is no order to the matcher, so no card can be named;
+    but `said` names one of the floor's verbs, and its writer was told about the release alone.
+    They are told that nothing else was done, never which order: nothing here read one."""
     if not matched:
-        return ""
+        from beeverforge.actions.floor_intents import verbs_named
+
+        if not verbs_named(said):
+            return ""
+        return (" Nothing else in that sentence was done either: I do nothing in a sentence that "
+                "names a production release. Say the order by itself and I will take it.")
     intent, captures = matched
     numbers = [str(n) for n in captures.get("numbers") or []]
     ref = str(captures.get("ref") or "").lstrip("#")
@@ -4572,16 +4604,18 @@ def _the_order_beside(matched) -> str:
             f"release. Say `{order}` by itself and I will take it.")
 
 
-def _said_done(intent: str, subject: str, outcome: Outcome, project: str, extra: dict) -> Outcome:
+def _said_done(intent: str, subject: str, outcome: Outcome, project: str, extra: dict, *,
+               row: str = "", by: Actor | None = None) -> Outcome:
     """What an instruction performed in the chat answers: what was done and its result, or that it
-    was not and why -- naming who may when the door said DENIED (#1027), and leaving a product
-    row's own refusal as the module worded it (`_door_refused`)."""
+    was not and why -- naming who may when the door said DENIED (#1027), by the scope of `row`,
+    the row that was asked for, and leaving a product row's own refusal as the module worded it
+    (`_door_refused`). `by` is who asked, so that nobody is sent to themselves."""
     if outcome.ok:
         said = f"I did {intent} {subject}: {outcome.message}"
     else:
         said = f"I did not {intent} {subject}: {outcome.message}"
         if _door_refused(outcome):
-            said += f" {_who_may(project)}"
+            said += f" {_who_may(project, row, getattr(by, 'id', ''))}"
     return Outcome(ok=outcome.ok, message=said, code=outcome.code,
                    data={**dict(outcome.data), "read_as": intent, **extra})
 
@@ -4629,7 +4663,7 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
         if names_production(said):
             return refused(DENIED, "I did not approve anything: a production release is approved "
                                    "by a person, on the panel, and never by me for somebody "
-                                   "else." + _the_order_beside(match_floor_intent(said)),
+                                   "else." + _the_order_beside(match_floor_intent(said), said),
                            read_as="production", performed=None)
     matched = match_floor_intent(said)
     if not matched:
@@ -4644,13 +4678,13 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
             outcome = await _acts.perform("product_reorder", by=by, project=project,
                                           numbers=numbers, yes=True)
             return _said_done("reorder", " ".join(f"#{n}" for n in numbers), outcome, project,
-                              {"performed": "product_reorder"})
+                              {"performed": "product_reorder"}, row="product_reorder", by=by)
         ref = str(captures.get("ref") or "").lstrip("#")
         row, extra = (("card_move", {"column": "todo"}) if intent == "requeue"
                       else ("recheck", {}))
         outcome = await _acts.perform(row, by=by, project=project, issue=ref, **extra)
         return _said_done(intent, f"#{ref}", outcome, project,
-                          {"performed": row, "issue": ref})
+                          {"performed": row, "issue": ref}, row=row, by=by)
     if intent in ("requeue", "recheck", "reorder"):
         return None  # only reachable with the confirmation switched off, which nothing does
     # A JOB THAT IS NOT AT A GATE IS NOT IN THE MERGE-WAIT LIST (#127). `stop` exists precisely for
@@ -4672,7 +4706,8 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
         outcome = await actions.perform(FLOOR_ROWS[intent], by=by, project=project, issue=ref)
         if confirm_first:
             return _said_done(intent, f"#{ref}", outcome, project,
-                              {"performed": FLOOR_ROWS[intent], "issue": ref})
+                              {"performed": FLOOR_ROWS[intent], "issue": ref},
+                              row=FLOOR_ROWS[intent], by=by)
         return Outcome(ok=outcome.ok, message=outcome.message, code=outcome.code,
                        data={**dict(outcome.data), "read_as": intent,
                              "performed": FLOOR_ROWS[intent], "issue": ref})
@@ -4729,7 +4764,7 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
     outcome = await actions.perform(row, by=by, project=project, issue=issue, **extra)
     if confirm_first:
         return _said_done(intent, f"#{issue}", outcome, project, {"performed": row,
-                                                                  "issue": issue})
+                                                                  "issue": issue}, row=row, by=by)
     # THE ROUTE TRAVELS WITH THE ANSWER, exactly as the product side does: a surface can then say
     # "I read that as a merge" instead of leaving somebody wondering why a question about the
     # board produced a merged pull request.
@@ -4751,7 +4786,8 @@ def _confirm_once(project: str, intent: str, ref: str, by: Actor) -> Outcome:
     if spec is not None and ((spec.needs_admin and not by.admin) or not by.may_enter(spec.scope)):
         log.info("DENIED %s #%s typed by %s on %s: not staged", intent, ref, by, project)
         return _said_done(intent, f"#{ref}", refused(DENIED, f"{by} is not allowed to {intent}."),
-                          project, {"performed": None, "issue": ref})
+                          project, {"performed": None, "issue": ref},
+                          row=FLOOR_ROWS.get(intent, intent), by=by)
     _remember(project, f"{intent.title()} #{ref}", factory=True, suggestion=(intent, ref))
     return done(f"{intent.title()} #{ref}: it {_CONFIRMED_ONCE[intent]}. Say yes and I do it.",
                 project=project, issue=ref, read_as=intent, performed=None, staged=True)

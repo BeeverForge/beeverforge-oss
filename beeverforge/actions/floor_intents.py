@@ -427,6 +427,13 @@ _VERB_WORDS: dict[str, re.Pattern[str]] = {name: re.compile(rx, re.I) for name, 
     "recheck": r"(?<![\w-])(?:re-?check\w*|rechec\w+|reverific\w+)\b",
 }.items()}
 
+def verbs_named(text: str) -> set[str]:
+    """The floor's verbs a sentence has a word for, whether or not any of them is an order the
+    matcher would read: what `doubt_of` counts, and what a refusal of the whole sentence uses to
+    know that something else was asked beside what it refuses."""
+    return {name for name, rx in _VERB_WORDS.items() if rx.search(text or "")}
+
+
 #: A refusal word, WITHOUT the hold-verbs `_NEGATORS` carries ("wait", "stop", "espera"): those
 #: are held by the clause rules above, and counting `stop` here would make the verb its own negator.
 _REFUSES = re.compile(r"\b(?:n[aã]o|nunca|jamais|nem|never|don'?t|do\s+not|dont)\b", re.I)
@@ -488,7 +495,7 @@ def doubt_of(text: str) -> str | None:
         return "ambiguous"
     if "?" in body or len(body) > _DOUBT_CHARS:
         return None
-    verbs = {name for name, rx in _VERB_WORDS.items() if rx.search(body)}
+    verbs = verbs_named(body)
     # THE ORDERS THE MATCHER ITSELF WOULD READ count too, not only the verbs `_VERB_WORDS` has a
     # word for: "put #56 back in the queue and resume #57", "check the deploy of #56 again and skip
     # #57", "stop #56, skip #57" and "re-review #56 and merge #57" counted one verb, so the first

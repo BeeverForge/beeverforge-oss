@@ -460,15 +460,15 @@ async def test_the_yes_to_a_staged_merge_goes_through_run_staged_with_the_yes_sa
 
 # -- review of #1084, third round: the list that refused is the list named --------------------------
 
-def _a_project_with_two_lists():
+def _a_project_with_two_lists(product=("carla",), project=("ana", "bruno")):
     """`ana` and `bruno` may make the Tech Lead act; `carla` alone approves for the product."""
     from beeverforge.contracts.product import ProductConfig
     from beeverforge.contracts.project import Project
 
     return Project(name="podbeam", repo_path="/t", language="en", channel_id="C0OPS",
-                   admins=["ana", "bruno"],
+                   admins=list(project),
                    product=ProductConfig(docs_repo="a/b", channel_id="C0PROD", agent_name="Nina",
-                                         admins=["carla"]))
+                                         admins=list(product)))
 
 
 @pytest.mark.asyncio
@@ -489,17 +489,91 @@ async def test_a_reorder_the_product_refuses_names_the_products_people_and_no_ot
         "the project's admins were named for a refusal the product made: the row refuses them too")
 
 
-@pytest.mark.asyncio
-async def test_a_reorder_the_door_refuses_names_the_projects_admins(monkeypatch):
-    project = _a_project_with_two_lists()
+async def _refused_at_the_door(monkeypatch, said: str, *, by: str = "dani", **lists):
+    """What a person who is no admin of the project is told when the door refuses what they
+    typed, through the real door."""
+    project = _a_project_with_two_lists(**lists)
     monkeypatch.setattr(catalog, "_project", lambda name: (project, None))
-
-    out = await catalog._floor_say_as_an_intent("reorder #5 #3 #9", project="podbeam",
-                                                by=Actor(id="dani"), confirm_first=True)
-
+    out = await catalog._floor_say_as_an_intent(said, project="podbeam", by=Actor(id=by),
+                                                confirm_first=True)
     assert out is not None and not out.ok and out.code == DENIED
     assert "refusal" not in out.data, "the door refused: the row never ran"
-    assert "Who may: ana, bruno." in out.message and "carla" not in out.message
+    return out.message
+
+
+@pytest.mark.asyncio
+async def test_a_reorder_the_door_refuses_names_the_people_who_can_really_reorder(monkeypatch):
+    """Review of #1084, fourth round. `reorder` is decided twice: the door asks for an admin of
+    the project and the row asks the product's own list. `ana` and `bruno` pass the door and are
+    refused by the row (the test above), so naming them sends the person to somebody who cannot
+    do it either. `carla` is the one the row accepts."""
+    said = await _refused_at_the_door(monkeypatch, "reorder #5 #3 #9")
+
+    assert said.endswith("Who may: carla."), said
+    assert "ana" not in said.replace("dani", "") and "bruno" not in said, (
+        "a project admin the row refuses was named")
+
+
+@pytest.mark.asyncio
+async def test_somebody_on_both_lists_is_the_one_named_for_a_product_row(monkeypatch):
+    """`bruno` passes the door and the row, on every surface. `ana` is refused by the row; `carla`
+    by the door wherever an admin is somebody on the project's list."""
+    said = await _refused_at_the_door(monkeypatch, "reorder #5 #3 #9",
+                                      product=("carla", "bruno"))
+
+    assert said.endswith("Who may: bruno."), said
+
+
+@pytest.mark.asyncio
+async def test_a_product_admin_the_door_refuses_is_not_sent_to_themselves(monkeypatch):
+    """`carla` is the product's only approver and no admin of the project: the door refuses her,
+    and nobody is on both lists. Naming her would send her to herself."""
+    said = await _refused_at_the_door(monkeypatch, "reorder #5 #3 #9", by="carla")
+
+    assert "Who may: carla" not in said
+    assert said.endswith("Who may: nobody yet. It takes an admin of this project who is also "
+                         "one of the product's approvers."), said
+
+
+@pytest.mark.asyncio
+async def test_a_product_with_no_approver_says_nobody_may_yet(monkeypatch):
+    said = await _refused_at_the_door(monkeypatch, "reorder #5 #3 #9", product=())
+
+    assert "ana" not in said.replace("dani", "") and "bruno" not in said
+    assert "Who may: nobody yet." in said
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", ["skip #56", "resume #56", "requeue #56", "recheck #56",
+                                  "stop #56"])
+async def test_a_floor_row_the_door_refuses_still_names_the_projects_admins(said, monkeypatch):
+    told = await _refused_at_the_door(monkeypatch, said)
+
+    assert told.endswith("Who may: ana, bruno."), told
+    assert "carla" not in told, "the product's approver decides nothing on the floor"
+
+
+def test_who_may_is_decided_by_the_scope_of_the_row_refused(monkeypatch):
+    """BY THE ROW'S SCOPE, for every row the chat performs and not for `reorder` by name: a row
+    of the product names nobody its own list refuses, a row of the floor names the project's
+    admins. A row added to the chat later is read off the catalogue here."""
+    from beeverforge.actions.base import FLOOR, PRODUCT
+    from beeverforge.actions.floor_intents import FLOOR_ROWS
+
+    project = _a_project_with_two_lists()
+    monkeypatch.setattr(catalog, "_project", lambda name: (project, None))
+    rows = sorted(set(FLOOR_ROWS.values()))
+    scopes = {row: catalog.CATALOG[row].scope for row in rows}
+    assert {PRODUCT, FLOOR} == set(scopes.values()), "the chat performs rows of both areas"
+
+    for row, scope in scopes.items():
+        named = catalog._who_may("podbeam", row)
+        if scope == PRODUCT:
+            assert named == "Who may: carla.", (row, named)
+        else:
+            assert named == "Who may: ana, bruno.", (row, named)
+    assert catalog._who_may("podbeam") == "Who may: ana, bruno.", "no row named: the floor's"
+    assert catalog._who_may("podbeam", "no-such-row") == "Who may: ana, bruno."
 
 
 def test_only_a_refusal_the_door_made_gets_the_projects_admins():
@@ -524,19 +598,39 @@ async def test_an_order_beside_a_production_release_is_not_done_and_the_reply_sa
     assert "Say `resume #56` by itself" in out.message
 
 
+NEVER_PRODUCTION = ("I did not approve anything: a production release is approved by a person, "
+                    "on the panel, and never by me for somebody else.")
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("said", ["approve production for #87",
-                                  "merge #87 before the release to prod"])
-async def test_a_production_sentence_the_matcher_reads_no_order_in_says_only_that(said, performed):
-    """`merge #87 before the release to prod` is no order to the matcher (`match_floor_intent`
-    answers None for it), so nothing was dropped and the reply adds nothing."""
+@pytest.mark.parametrize("said", ["approve production for #87", "release #87 to production",
+                                  "promote #87 to prod"])
+async def test_a_production_sentence_that_names_no_other_verb_says_only_that(said, performed):
+    out = await catalog._floor_say_as_an_intent(said, project="podbeam", by=BY,
+                                                confirm_first=True)
+
+    assert out is not None and not out.ok and performed == []
+    assert out.message == NEVER_PRODUCTION
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", ["merge #87 before the release to prod",
+                                  "skip #56 and release it to production",
+                                  "pode fazer o merge do #87 antes da liberação em produção"])
+async def test_a_verb_beside_a_production_release_is_told_that_nothing_else_was_done(
+        said, performed):
+    """Review of #1084, fourth round. The matcher reads no order in these (`match_floor_intent`
+    answers None), so no card can be named; but the sentence names one of the floor's verbs, and
+    the person who wrote "merge #87 before the release to prod" was told about the release alone.
+    They are told nothing else was done, never which order, which nothing here read."""
     assert match_floor_intent(said) is None
     out = await catalog._floor_say_as_an_intent(said, project="podbeam", by=BY,
                                                 confirm_first=True)
 
     assert out is not None and not out.ok and performed == []
-    assert out.message == ("I did not approve anything: a production release is approved by a "
-                           "person, on the panel, and never by me for somebody else.")
+    assert out.message == NEVER_PRODUCTION + (
+        " Nothing else in that sentence was done either: I do nothing in a sentence that names "
+        "a production release. Say the order by itself and I will take it.")
 
 
 def test_the_order_beside_is_said_with_its_cards():
@@ -544,3 +638,20 @@ def test_the_order_beside_is_said_with_its_cards():
     assert "`reorder #5 #3 #9`" in catalog._the_order_beside(
         ("reorder", {"numbers": ["5", "3", "9"]}))
     assert "`resume #56`" in catalog._the_order_beside(("resume", {"ref": "#56"}))
+
+
+@pytest.mark.asyncio
+async def test_a_staged_row_of_the_product_the_door_refuses_names_the_products_people_too(
+        thread, monkeypatch):
+    """The yes to a staged proposal goes through the same rule, by the scope of the row that was
+    staged: a product row with a card (`product_release`), said yes to by somebody the door
+    refuses, through the real door."""
+    project = _a_project_with_two_lists()
+    monkeypatch.setattr(catalog, "_project", lambda name: (project, None))
+    assert catalog.CATALOG["product_release"].scope == "product"
+    catalog._remember("podbeam", "Release #12", factory=True, suggestion=("product_release", "12"))
+
+    out = await catalog.run_staged(project="podbeam", by=Actor(id="dani"))
+
+    assert not out.ok and out.code == DENIED and "refusal" not in out.data
+    assert out.message.endswith("Who may: carla."), out.message
