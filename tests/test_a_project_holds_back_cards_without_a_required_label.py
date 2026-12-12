@@ -447,3 +447,7 @@ def test_on_github_the_hold_reads_the_column_in_the_same_pages_whatever_the_card
     assert len(sent) == math.ceil(cards / 100), f"{len(sent)} calls for {cards} cards"
     assert all(_points(q) == 1 for q in sent), [_points(q) for q in sent]
     assert all(int(ref) % 2 for ref in got) and got, "a card without the label was admitted"
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")

@@ -67,6 +67,7 @@ with workflow.unsafe.imports_passed_through():
     from beeverforge.runtime import ci_park
     from beeverforge.runtime.temporal.activities import (
         adjust_pr,
+        back_up_product_state,
         card_adjusted,
         card_question_sweep,
         check_ci_status,
@@ -1071,6 +1072,20 @@ class MetricsPurgeWorkflow:
         return await workflow.execute_activity(
             purge_expired_records,
             start_to_close_timeout=timedelta(minutes=10),
+            retry_policy=_ONCE,
+        )
+
+
+@workflow.defn
+class MetricsBackupWorkflow:
+    """Today's dated archive of what cannot be rebuilt (`beeverforge/backup.py`), once a day, only
+    on a deployment that set `BEEVERFORGE_BACKUP_DIR` (`schedule.ensure_metrics_backup`)."""
+
+    @workflow.run
+    async def run(self) -> str:
+        return await workflow.execute_activity(
+            back_up_product_state,
+            start_to_close_timeout=timedelta(minutes=30),
             retry_policy=_ONCE,
         )
 
@@ -3222,7 +3237,10 @@ class JobWorkflow:
         None → fit/degraded/error: run the job exactly as before;
         SPLIT → the ticket was SPLIT (children created, parent closed): complete, free floor;
         NEEDS_REFINEMENT → unclear: a preformed result the caller parks (Resume re-runs after
-        the human clarifies — preflight runs again then, judging the improved text)."""
+        the human clarifies — preflight runs again then, judging the improved text);
+        SKIPPED → `not_ready`: the card cannot start (a dependency it does not declare, material
+        the builder cannot open, a criterion no check can prove, a deliverable that is not code),
+        returned with its reason and without holding the floor."""
         try:
             v = await workflow.execute_activity(
                 preflight_check,
@@ -3236,6 +3254,18 @@ class JobWorkflow:
                                     "ungated, so an oversized ticket will not be caught here",
                                     params.issue, exc)
             return None
+        if v.verdict == "not_ready":
+            # THE CARD IS RETURNED WITH ITS REASON AND THE FLOOR IS FREE (S1): the activity wrote
+            # the reason on the card; this ends the run as SKIPPED, like the gather's question,
+            # so the next card in the queue starts instead of waiting behind a park.
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
+                             note=f"not ready to start: {v.reasons}"[:400])
+        if v.verdict == "asked":
+            # THE TECH LEAD ASKED BEFORE STARTING (S4): the product role settled the card's
+            # questions from the record and the card is back in TO-DO carrying them, or the rest
+            # waits on its requester, on the card. Either way the floor is free.
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
+                             note=f"asked before starting: {v.reasons}"[:400])
         if v.verdict == "unclear":
             qs = "; ".join(v.questions)[:300] or v.reasons[:300]
             return RunResult(ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,

@@ -237,3 +237,7 @@ def test_a_job_on_a_card_of_another_repository_is_parked_at_pre_flight(product_s
             assert sized == [], "a card of another repository was sized"
         else:
             assert verdict.verdict != "unclear" and sized, (member, verdict)
+
+
+# THE PICKUP PATH READS THE LANE, WHICH COUNTS THE ENGINE'S JOBS: this file does not care about the engine
+pytestmark = pytest.mark.usefixtures("an_idle_engine_for_pickup")

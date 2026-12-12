@@ -159,6 +159,11 @@ def test_the_declared_exemptions_still_exist():
 #: Every module-level dict that gets written by key, and what bounds it. A cache with no bound in
 #: a process that never restarts is a slow leak; a cache bounded "by nature" must say by what.
 _CACHES = {
+    # lot 6 — the conversations a summary is being written for, in this process, right now
+    ("beeverforge/memory/thread.py", "_BUSY"):
+        "a key is added only after one of `_SLOTS` (2) bounded-semaphore slots is taken and removed "
+        "when its work ends, so it never holds more than two — bounded by the code, never by "
+        "traffic",
     # ADR-0052 D15 — the knowledge sources this process does not ask for a minute after one was down
     ("beeverforge/product/knowledge_found.py", "_paused"):
         "one per knowledge-source row kind (`knowledge_source.registry.SOURCES` and the add-ons "
@@ -275,9 +280,15 @@ _CACHES = {
     ("beeverforge/product/staging.py", "_PENDING"): "_MAX_PENDING = 200, evicts oldest",
     ("beeverforge/product/staging.py", "_EXPIRED_TOMBSTONES"):
         "_MAX_TOMBSTONES = 64, evicts oldest",
-    # the drafts that lapsed, offered again on the requester's next message; an evicted
+    # #1012 — the drafts that lapsed, offered again on the requester's next message; an evicted
     # one is only not offered again
     ("beeverforge/product/staging.py", "_LAPSED"): "BoundedDict(64)",
+    # #1015 — what a card was told it waits for, said once per process; an evicted entry costs one
+    # read of the card's thread, never a repeated comment
+    ("beeverforge/runtime/temporal/activities.py", "_WAITS_SAID"): "BoundedDict(4096)",
+    # #1086 — the Tech Lead's rounds with the product role a ledger write lost, by project, until a
+    # write takes them; an evicted project's rounds can be asked once more, as after a restart
+    ("beeverforge/runtime/temporal/asks.py", "_UNCOUNTED"): "BoundedDict(256)",
     ("beeverforge/product/staging.py", "_ENTRY_MODELS"):
         "one per pydantic model class that can appear in a staged entry — a registry, not traffic",
     ("beeverforge/adapters/agent/registry.py", "NATIVE_REVIEWERS"):

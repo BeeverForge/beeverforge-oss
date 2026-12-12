@@ -164,6 +164,26 @@ ADJUST_PASSES = 2
 #: `adjust_passes: 100` is clamped here, said in the log, and is never a budget nobody chose.
 ADJUST_PASSES_CEILING = 10
 
+
+def refuse_a_lane(value):
+    """`value` as a lane (`Project.lane`): a whole number of cards, one or more, or `None` for a
+    project that says nothing. ANYTHING ELSE RAISES, with the reason: `0` is not "unlimited" and a
+    negative number is not a lane, and a bad line must not become a factory that quietly runs
+    every card of a project at once. An unlimited lane is a large number, bounded by the floor."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | str):
+        raise ValueError(f"lane must be a whole number of cards, one or more (got {value!r})")
+    try:
+        lane = int(value)
+    except ValueError:
+        raise ValueError(f"lane must be a whole number of cards, one or more (got {value!r})"
+                         ) from None
+    if lane < 1:
+        raise ValueError(f"lane must be 1 or more (got {lane}): 0 is not 'unlimited' — a project "
+                         "that wants many cards at once says a number, and the floor bounds it")
+    return lane
+
 #: Names a preview may never be handed, whatever the registry lists — the factory's own
 #: credentials. Prefixes are matched by `startswith`; `ProjectRegistry.list()` also refuses every
 #: project's `token_env`, which only the registry as a whole knows.
@@ -230,6 +250,17 @@ def _names_by_service(v) -> dict[str, dict[str, str]]:
             kept[str(container)] = str(worker)
         out[str(svc)] = kept
     return out
+
+
+class CardsConfig(BaseModel):
+    """Who writes the cards of a confirmed requirement's breakdown (flow v2, lot 3 slice S3).
+
+    `techlead` (the default): the tech-lead's harness, with its own instructions, drafts the cards
+    and they pass the floor and the card judge of ADR-0054 like any card. `product`: the product
+    role drafts them, exactly as before the slice, kept as the project's rollback. A person's own
+    request or defect card is the product role's whichever this says."""
+
+    author: Literal["techlead", "product"] = "techlead"
 
 
 class PreviewPolicy(BaseModel):
@@ -500,6 +531,25 @@ class Project(BaseModel):
     #: registry and never dumped — "" means `language` is both (`product/language.py::recorded`).
     recorded_language: str = Field(default="", exclude=True)
 
+    #: WHICH PORTUGUESE A PERSON IS ANSWERED IN WHEN THEIR WORDS DO NOT SAY (2026-12-09): `pt-PT` or
+    #: `pt-BR`, "" when the installation says nothing. A message with no word that only one
+    #: variant uses ("Olá, preciso de ajuda") reads as plain `pt`, and the default for plain `pt`
+    #: is Brazilian — which answered a person in Portugal with "registrado", "você" and "time".
+    #: The order is the conversation's own last variant, then this, then `BEEVERFORGE_PORTUGUESE`,
+    #: then the default (`product/language.py`). A value that names neither is refused at load.
+    portuguese: str = ""
+
+    @field_validator("portuguese", mode="before")
+    @classmethod
+    def _a_portuguese_that_is_one_of_the_two(cls, value):
+        spelled = str(value or "").strip().replace("_", "-").casefold()
+        if not spelled:
+            return ""
+        named = {"pt-pt": "pt-PT", "pt-br": "pt-BR"}.get(spelled)
+        if named is None:
+            raise ValueError(f"portuguese is `pt-PT` or `pt-BR`, not {value!r}")
+        return named
+
     # ADR-0019 — the PRODUCT MODULE (the PO/BA role that turns a conversation into a requirement),
     # opt-in per client:
     #
@@ -526,6 +576,10 @@ class Project(BaseModel):
     #: What the operator decides about this project's previews (ADR-0050). Absent is the default
     #: policy; the MANIFEST's `preview:` block is what says a project can be previewed at all.
     preview: PreviewPolicy | None = None
+
+    #: Who authors a requirement's cards (`CardsConfig`): the tech-lead unless the project says
+    #: `cards: {author: product}`. Absent is the default, which is the tech-lead.
+    cards: CardsConfig = Field(default_factory=CardsConfig)
 
     #: How many more passes one change may be sent back for once its pull request waits on a
     #: person — by the requester from the conversation or the card, or by an operator from the
@@ -570,6 +624,22 @@ class Project(BaseModel):
     #: reason. Every deployment that shares one board should carry the same list, or one starts a
     #: card another holds.
     pickup_requires_any: list[str] = Field(default_factory=list)
+
+    #: THE LANE: HOW MANY OF THIS PROJECT'S CARDS RUN AT ONCE (ADR-0007, amended 2026-12-09). `None`
+    #: is "this project says nothing": the deployment's `BEEVERFORGE_JOBS_PER_PROJECT`, else ONE.
+    #: THE DEFAULT IS ONE CARD AT A TIME, a deliberate change from "no lane" (the floor alone):
+    #: cards of one project build on each other, and a second one started beside the first starts
+    #: from a base the first has not reached. `0` and below are REFUSED when the project loads, with
+    #: the reason, and never read as "unlimited": a project that wants many says a number, and the
+    #: floor (`BEEVERFORGE_MAX_CONCURRENT_JOBS`) bounds it. THE OPERATOR'S, in the registry and
+    #: never the manifest, for the reason `adjust_passes` is: it decides what the factory spends its
+    #: slots on, and the agent edits the manifest. Read through `runtime.lanes.lane_of`.
+    lane: int | None = None
+
+    @field_validator("lane", mode="before")
+    @classmethod
+    def _lane_is_a_whole_number_above_zero(cls, v):
+        return refuse_a_lane(v)
 
     @field_validator("rounds", mode="before")
     @classmethod

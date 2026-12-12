@@ -136,9 +136,10 @@ MUTATIONS = [
      "        while (tmp / path).exists():",
      "        while False:"),
 
-    ("a filed file waits for the next pass to be read", CATALOG,
-     "            ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit, paths=[written.ref],",
-     "            ingest, proj, root=Path(ctx.docs_path), commit=ctx.docs_commit, paths=[],"),
+    # MOVED (S3): the filing is `from_chat.file_attachment`, shared with a requirement's first yes
+    ("a filed file waits for the next pass to be read", "beeverforge/product/from_chat.py",
+     "                        paths=[written.ref], terms=",
+     "                        paths=[], terms="),
 
     ("any file of the context repository is downloaded, recorded or not", APP,
      '    if path not in (Store(product_key(proj)).index().get("paths") or {}):',

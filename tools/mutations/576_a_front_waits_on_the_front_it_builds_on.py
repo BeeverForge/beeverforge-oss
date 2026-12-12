@@ -28,8 +28,8 @@ CONFIRM = "beeverforge/product/confirm.py"
 MUTATIONS = [
     # 1. the decomposition says it
     ("the decomposition is never asked what a front builds on", ROLE,
-     '             "already_on_board": str|null, "builds_on": [int]}]}\n',
-     '             "already_on_board": str|null}]}\n'),
+     '             "already_on_board": str|null, "builds_on": [int],\n',
+     '             "already_on_board": str|null,\n'),
     ("a position outside the breakdown is kept as a dependency", ROLE,
      "            kept = [b for b in dict.fromkeys(issue.builds_on)\n"
      "                    if 1 <= b <= len(issues) and b != position]\n",

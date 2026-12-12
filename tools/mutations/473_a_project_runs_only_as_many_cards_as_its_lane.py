@@ -25,6 +25,8 @@ each a row:
      its place.
 """
 
+SUPERSEDED_BY = "a_projects_lane_is_its_own_and_nothing_bypasses_it.py"  # the lane is the project's own now
+
 TEST = "tests/test_a_project_runs_only_as_many_cards_as_its_lane.py"
 DOCS = "tests/test_the_floor_the_limits_and_the_state_directory_are_documented.py"
 

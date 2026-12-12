@@ -31,10 +31,8 @@ MUTATIONS = [
     # ── 1. one scenario is one criterion ───────────────────────────────────────────────────────
     ("THE DEFECT ITSELF: criteria are read one `- ` line at a time again, so a scenario on plain "
      "lines is no criterion and a bulleted one is three", PARSE,
-     '            AcceptanceCriterion(text=t) for t in _criteria_items(s.get("acceptance '
-     'criteria", ""))',
-     '            AcceptanceCriterion(text=t) for t in _list_items(s.get("acceptance '
-     'criteria", ""))'),
+     '            _criteria_items(s.get("acceptance criteria", "")), fm),',
+     '            _list_items(s.get("acceptance criteria", "")), fm),'),
 
     ("a `Given` after a `Then` continues the scenario, so two headerless scenarios become one",
      PARSE,

@@ -705,11 +705,10 @@ def test_a_reopened_card_is_kept_open_and_a_card_outside_the_read_stays(tmp_path
     assert "card:tidewater:731" in groups, "the board a turn reads is a window; the index remembers"
 
 
-def test_lines_past_the_transcript_s_retention_leave_the_index(tmp_path):
-    from beeverforge.memory.transcript import RETENTION_DAYS
-
+def test_lines_past_the_operator_s_bound_leave_the_index(tmp_path, monkeypatch):
+    monkeypatch.setenv("BEEVERFORGE_CONVERSATION_RETENTION_DAYS", "180")
     now = datetime.now(UTC)
-    old = (now - timedelta(days=RETENTION_DAYS + 3)).isoformat()
+    old = (now - timedelta(days=183)).isoformat()
     new = (now - timedelta(days=2)).isoformat()
     lines = [bed.said("tidewater", "the zeppelin tariff was discussed", ts=old),
              bed.said("tidewater", "the zeppelin tariff again", ts=new)]

@@ -611,6 +611,9 @@ _WRITES_ONCE = {
     # ADR-0047 §3: the acceptance written on each card — one comment per card, each carrying its
     # own result; a comment the tracker refused is a failed result, never a residue on a success.
     "stamp_acceptance": "one comment per card, each carrying its own result",
+    # flow v2 S3: the requester's yes on a card verified by hand — one edit of the card's front
+    # matter; a refusal is a failed result, never a residue on a success.
+    "accept_manual_verify": "one edit of the card's front matter",
 }
 #: Everything else the channel asks the module: reads, judgements and bookkeeping. Listed so that a
 #: WRITE added later cannot arrive unclassified — an unknown name is a failure, not a silence.

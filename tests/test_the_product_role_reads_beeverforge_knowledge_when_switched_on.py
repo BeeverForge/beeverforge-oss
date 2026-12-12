@@ -654,6 +654,19 @@ def clock(monkeypatch):
     return now
 
 
+def _once_it_has_written_what_it_was_sent(service) -> int:
+    """How many requests the service holds once it has stopped taking new ones. The turn gives up
+    after its own bound (0.3 s here) and the fake service writes down a request when its thread
+    gets to it, which on a loaded machine is later than that: the count read the instant the turn
+    ends can be one short of what the service was in fact asked."""
+    settled, seen = time.monotonic(), len(service.requests)
+    while time.monotonic() - settled < 0.5:
+        time.sleep(0.05)
+        if len(service.requests) != seen:
+            settled, seen = time.monotonic(), len(service.requests)
+    return seen
+
+
 @pytest.mark.parametrize("down", ["silent", "trickling", "unreachable"])
 def test_a_service_that_is_down_is_not_asked_again_for_a_minute(
         down, tmp_path, project, knowledge, monkeypatch, clock):
@@ -667,7 +680,7 @@ def test_a_service_that_is_down_is_not_asked_again_for_a_minute(
     else:
         _switched_on(monkeypatch, service, **{TIMEOUT: "0.3"})
     first = _pack(tmp_path, project, ws="first")
-    asked_first = len(service.requests)
+    asked_first = _once_it_has_written_what_it_was_sent(service)
     assert FILE not in first
 
     clock[0] = knowledge_found.PAUSE_SECONDS - 1
@@ -677,7 +690,7 @@ def test_a_service_that_is_down_is_not_asked_again_for_a_minute(
     paused = _pack(tmp_path, project, ws="paused")
     took = time.monotonic() - started
 
-    assert again.requests == [] and len(service.requests) == asked_first, (
+    assert again.requests == [] and _once_it_has_written_what_it_was_sent(service) == asked_first, (
         "a service that was down was asked again within the pause")
     (line,) = _gaps_added(paused)
     assert "a moment ago" in line and f"{knowledge_found.PAUSE_SECONDS:g} seconds" in line, line

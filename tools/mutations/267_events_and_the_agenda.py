@@ -275,8 +275,8 @@ MUTATIONS = [
      "                owed=self._track_defect(key))\n"),
     ("the official cards forget where the requirement was asked for", MODULE,
      "        return self.file_issues(requirement, actor=actor, tracker=tracker, board=board,\n"
-     "                                conversation=conversation, requester=requester)\n",
-     "        return self.file_issues(requirement, actor=actor, tracker=tracker, board=board)\n"),
+     "                                conversation=conversation, requester=requester,\n",
+     "        return self.file_issues(requirement, actor=actor, tracker=tracker, board=board,\n"),
     ("the breakdown forgets where the requirement was asked for", MODULE,
      "        return self.file_issues(requirement, actor=actor, board=board,\n"
      "                                conversation=conversation, requester=requester)\n",

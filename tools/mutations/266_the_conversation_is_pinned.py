@@ -228,7 +228,8 @@ MUTATIONS = [
 
     # RE-PINNED (#992): a product before its code stages the second yes with no card
     ("a draft that landed opens its card and asks for no second yes", CONFIRM,
-     '    if cards or code_less:\n        entry["next"] = {', '    if False:\n        entry["next"] = {'),
+     '    if cards or code_less:\n        out.append(({"kind": "accept"',
+     '    if False:\n        out.append(({"kind": "accept"'),
 
     ("the second yes is not written on the card", CONFIRM,
      "    if cards:\n        return _stamped_on_the_cards(",
@@ -730,10 +731,10 @@ MUTATIONS = [
      "they must read it.\n        body = replaced + (",
      "they must read it.\n        body = ("),
 
-    # RE-PINNED 2026-09-24: moved to engine.py
+    # RE-PINNED 2026-09-24: moved to engine.py; 2026-12-09: the proposal is the short one
     ("a draft displaces a waiting proposal in silence", ENGINE,
-     "    return offer(project, thread, preamble + replaced + confirmation_request(",
-     "    return offer(project, thread, preamble + confirmation_request("),
+     "    return offer(project, thread, preamble + replaced + _the_short_proposal(project, draft))",
+     "    return offer(project, thread, preamble + _the_short_proposal(project, draft))"),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("a ticket outranks a defect in the one slot the stage has", ENGINE,
@@ -936,8 +937,9 @@ MUTATIONS = [
     # RE-PINNED 2026-11-06 (#437): the same filter, inside `_not_the_platform(...)`
     # RE-PINNED 2026-12-01 (#713): the filter is the window's own, handed the arrival's ts
     ("the current message is handed to the model as its own history", ENGINE,
-     "                                      excluding=arrival_ts)",
-     '                                      excluding="")'),
+     # RE-PINNED 2026-12-09 (lot 6): the read is the whole conversation, by its key
+     "                                      excluding=arrival_ts, whole=True,",
+     '                                      excluding="", whole=True,'),
 
     # RE-PINNED 2026-09-24 (#266 slice 4): the scan moved into `_staged_here`, which finds a
     # proposal by its room OR by its conversation (another person's key in the same one); the cut

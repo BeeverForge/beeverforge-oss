@@ -343,6 +343,15 @@ async def test_a_claim_github_did_not_answer_is_asked_again_and_the_card_worked(
     assert shared.refs == {}, "claimed on the second ask, and released at the job's end (#750)"
 
 
+class _NoJobRuns:
+    """The engine a start by name asks for its project's lane (ADR-0007): nothing runs, so the
+    lane and the floor are free and the start reaches the claim this file is about."""
+
+    async def list_workflows(self, query: str):
+        return
+        yield  # an async generator that lists nothing
+
+
 async def test_the_deployment_is_decided_by_the_worker_not_by_whoever_started_the_job(
         env, shared, monkeypatch):
     """The panel that starts a card may run with another environment than the worker that runs
@@ -362,7 +371,7 @@ async def test_the_deployment_is_decided_by_the_worker_not_by_whoever_started_th
     started: list[JobParams] = []
 
     async def connected():
-        return object(), None
+        return _NoJobRuns(), None
 
     async def start_job(client, params):
         started.append(params)
@@ -593,7 +602,7 @@ def test_a_card_started_by_name_claims_like_the_pollers(monkeypatch, on):
     started: list[JobParams] = []
 
     async def connected():
-        return object(), None
+        return _NoJobRuns(), None
 
     async def start_job(client, params):
         started.append(params)

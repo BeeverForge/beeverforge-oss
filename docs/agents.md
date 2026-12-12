@@ -229,7 +229,7 @@ because it holds a particular installation's coordinates. It lives wherever
 | who may authorise | the registry → `product.admins` |
 | delete a client's conversations | `beeverforge project forget-conversations <project>` |
 | forget everything the product role remembers about a project | `beeverforge project forget <project>` — every layer, each through its own store; see [the CLI reference](reference/cli.md) |
-| how long a conversation is kept | `beeverforge/memory/transcript.py` → `RETENTION_DAYS` (180; only conversations expire, the agents' memory never does) |
+| how long a conversation is kept | `beeverforge/memory/transcript.py` → `retention_days()`, set by `BEEVERFORGE_CONVERSATION_RETENTION_DAYS` (unset: for good, a conversation is kept until a person deletes it; the agents' memory never expires) |
 | who is who (mentions) | the registry → `people:` (forge login → channel id) — read backwards, the same map names a card's requester in the TRACKER's namespace, which is who the gather asks before starting (ADR-0048 §5); a requester the map does not list is asked by nobody |
 | which engine serves each role | the registry → `harness:` |
 

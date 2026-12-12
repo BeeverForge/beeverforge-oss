@@ -52,6 +52,16 @@ class Ticket(BaseModel):
     # loaded regardless; this is for the large architecture docs (D-9).
     relevant_docs: list[str] = Field(default_factory=list)
 
+    #: WHAT THE CARD DELIVERS — `code`, `document` or `decision` — as its writer said it in the
+    #: front matter; None when nobody did (a card written by hand, or before the field existed).
+    #: `product/readiness.py` reads it: a card whose deliverable is not code is not for the builder.
+    deliverable: str | None = None
+    #: THE CARD CARRIES A CRITERION A PERSON VERIFIES (`manual_verify:` in the front matter), and
+    #: the person who accepted that, once per card (`manual_verify_accepted_by:`). The card does not
+    #: start before one did; each criterion's own check is its `verified_by`.
+    manual_verify: bool = False
+    manual_verify_accepted_by: str | None = None
+
     #: WHERE THE TRACKER KEEPS THE CARD — never read as the repository a pull request lives in
     #: (#403). A GitHub issue lives in a repository, so there the two coincide; the local board
     #: says the project's registry name, Azure Boards its project, Jira its project key. The

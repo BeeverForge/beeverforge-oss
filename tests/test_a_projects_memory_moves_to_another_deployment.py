@@ -246,9 +246,12 @@ def test_the_layers_carried_are_the_ones_forget_forgets(remembered, tmp_path):
 
 def test_a_layer_forget_learns_and_the_archive_does_not_refuses_the_export(remembered,
                                                                             monkeypatch):
-    monkeypatch.setattr(forget, "LAYERS", (*forget.LAYERS, "dreams"))
+    # IMPORTED BEFORE forget's list is patched: a first import here would bind the archive's `LAYERS` to the
+    # patched tuple, and monkeypatch would then "restore" that same tuple, so the made-up layer would outlive this
+    # test and every later test in the process would see an archive that refuses to export.
     from beeverforge.product import memory_archive as carry
 
+    monkeypatch.setattr(forget, "LAYERS", (*forget.LAYERS, "dreams"))
     monkeypatch.setattr(carry, "LAYERS", forget.LAYERS)
 
     out = _act("project_memory_export", project="books")

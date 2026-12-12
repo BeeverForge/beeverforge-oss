@@ -32,10 +32,13 @@ def _floor(monkeypatch, slots: int) -> None:
     monkeypatch.setattr(acts, "_floor_free", free)
 
 
-def _world(monkeypatch, tmp_path, *, cards, running=(), unproven=(), closed=(), titles=None):
+def _world(monkeypatch, tmp_path, *, cards, running=(), unproven=(), closed=(), titles=None,
+           lane=5):
     """A product on one board whose pickup column holds `cards` — `(ref, depends_on)` — in that
     order, with no `pickup_priority`. `running` are refs whose job runs, `closed` refs whose issue
-    is closed (a closed card is not in the column)."""
+    is closed (a closed card is not in the column). The project's lane is wide (`lane`), so the
+    floor and the dependencies are what decide: the lane's own cut is in
+    `test_a_projects_lane_is_its_own_and_nothing_bypasses_it.py`."""
     import beeverforge.adapters.board as board_pkg
     from beeverforge import box_prove
     from beeverforge.contracts.project import Project, ProviderRef
@@ -46,7 +49,7 @@ def _world(monkeypatch, tmp_path, *, cards, running=(), unproven=(), closed=(), 
     project = Project(name="dsk", repo_path=str(tmp_path),
                       tracker=ProviderRef(kind="github", repo="acme/api",
                                           options={"board_owner": "acme", "board_number": "1"}),
-                      forge=ProviderRef(kind="github", repo="acme/api"))
+                      forge=ProviderRef(kind="github", repo="acme/api"), lane=lane)
     monkeypatch.setattr(acts.ProjectRegistry, "get", lambda self, name: project)
     titles = titles or {}
     tickets = {ref: Ticket(id=ref, title=titles.get(ref, f"Card {ref}"), objective="x",
@@ -98,11 +101,16 @@ def test_two_slots_b_waits_on_a_both_in_the_column_only_a_starts(monkeypatch, tm
 
 
 def test_a_card_held_by_the_box_gate_holds_the_card_that_waits_on_it(monkeypatch, tmp_path):
-    _world(monkeypatch, tmp_path, cards=[(WEB, []), ("2", [WEB]), ("3", ["2"]), ("4", [])],
-           unproven=("acme/web",))
+    plain = _world(monkeypatch, tmp_path, cards=[(WEB, []), ("2", []), ("3", []), ("4", [])],
+                   unproven=("acme/web",))
     _floor(monkeypatch, 5)
+    _scan()
+    reads = _world(monkeypatch, tmp_path,
+                   cards=[(WEB, []), ("2", [WEB]), ("3", ["2"]), ("4", [])],
+                   unproven=("acme/web",))
 
     assert _scan() == ["4"]
+    assert sorted(reads) == sorted(plain), "a card the column holds was asked about again"
 
 
 def test_a_card_waits_while_its_prerequisite_runs_and_starts_when_it_closes(monkeypatch, tmp_path):

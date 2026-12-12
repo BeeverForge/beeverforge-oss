@@ -54,8 +54,9 @@ MUTATIONS = [
 
     ("the section is built and never joined to the prompt",
      "beeverforge/product/role.py",
-     "        parts += self._bundle_section()",
-     "        parts += []"),
+     # RE-PINNED 2026-12-09 (lot 6): the sections are gathered, then placed in the answer's order
+     "                                   self._bundle_section())",
+     "                                   [])"),
 
     ("the boundary goes unsaid — a concept becomes usable as an accepted requirement, which is "
      "how a bug gets frozen into a promise the factory then DEFENDS",
@@ -88,8 +89,8 @@ MUTATIONS = [
     ("the fetched bundle never reaches `write_pack`, so the tech-lead is handed a pack that says "
      "nothing about the code it is being asked about",
      "beeverforge/techlead/conversation.py",
-     "                                bundle=bundle) if cloned else None",
-     "                                bundle=None) if cloned else None"),
+     "                                bundle=bundle, extras=sees, record=record) if cloned else None",
+     "                                bundle=None, extras=sees, record=record) if cloned else None"),
 
     ("the temp checkout the bundle arrived in is never discarded — one per question, on a path "
      "that runs once per chat message, until the worker's disk is full",
@@ -107,8 +108,8 @@ MUTATIONS = [
     ("the bundle's gap is collected and never rendered, so the manifest tells the model "
      "everything asked for was read",
      "beeverforge/techlead/conversation.py",
-     "                                diffs=_diff_files(jobs), gaps=_gaps(jobs) + bundle_gaps,",
-     "                                diffs=_diff_files(jobs), gaps=_gaps(jobs),"),
+     "                                gaps=_gaps(jobs) + bundle_gaps + sight_gaps,",
+     "                                gaps=_gaps(jobs) + sight_gaps,"),
 
     ("a read that FAILED is carried as an absence — the tech-lead is handed no bundle and told "
      "nothing, and answers that this codebase has no map",
