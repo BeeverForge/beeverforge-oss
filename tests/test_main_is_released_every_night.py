@@ -277,6 +277,8 @@ SCHEDULED = ("--event", "schedule", "--attempt", "1", "--actor", "somebody",
 
 
 def _due(monkeypatch, capsys, runs: DueRuns, now: dt.datetime, started=SCHEDULED) -> str:
+    """`due` as the step runs it, asked at `now`. The script places a run by when GitHub created
+    it, never by its clock: `now` is set so that a cut placing it by when it asks is red."""
     monkeypatch.setattr(NIGHT, "_command", runs)
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
@@ -980,12 +982,20 @@ def test_the_latest_run_of_a_name_is_read_and_a_run_set_aside_is_not():
     assert alone.state == "waiting" and alone.names == ("release-note",)
 
 
+def test_the_scope_the_release_s_pull_requests_name_is_the_issue_881():
+    """Its value, not the name: renumbered, the review reads a release against another issue."""
+    assert NIGHT.SCOPE == 881
+
+
 def test_the_names_it_waits_for_are_the_workflows_own():
     """Kept as a YAML read: `EXPECTED`, the review's status and the label are other files' names,
     repeated here, and a check renamed there is waited for until the release times out."""
     assert "test" in _workflow(WORKFLOWS / "ci.yml")["jobs"]
     assert NIGHT.NOTE_CHECK in _workflow(WORKFLOWS / "release-note.yml")["jobs"]
-    assert f'context="{NIGHT.REVIEW}"' in (WORKFLOWS / "opus-semantic-review.yml").read_text()
+    posted = [line for job in _workflow(WORKFLOWS / "opus-semantic-review.yml")["jobs"].values()
+              for step in job["steps"] for line in step.get("run", "").splitlines()
+              if not line.lstrip().startswith("#")]                  # the YAML's and the shell's
+    assert [line for line in posted if f'-f context="{NIGHT.REVIEW}"' in line], "no status posted"
     assert set(NIGHT.EXPECTED) == {"test", NIGHT.NOTE_CHECK}
     assert NIGHT.LABEL == NOTES.LABEL
 
@@ -2030,6 +2040,47 @@ def test_a_go_that_did_not_pass_has_a_job_of_its_own_that_writes_to_the_issue_an
                               "VERSION": "${{ needs.plan.outputs.version }}",
                               "STARTED": "${{ needs.plan.outputs.started }}",
                               "GO": "${{ needs.go.result }}"}
+
+
+def test_a_night_whose_script_cannot_run_still_says_the_plan_job_failed(tmp_path):
+    """#906, review of 40c95e0: `not-started` runs the script the plan job may just have failed
+    on; a script that cannot run must not make the night fail in silence."""
+    job = _workflow()["jobs"]["not-started"]
+    step = _steps(job)[-1]
+    checkout = tmp_path / "checkout"
+    (checkout / "scripts").mkdir(parents=True)
+    (checkout / "scripts" / "nightly_release.py").write_text("import a_module_a_merge_lost\n")
+    bin_, log = _a_fake_gh(tmp_path, {})
+    code, said = _execute(job, step, {"github.token": "a-token", "needs.plan.outputs.kind": "",
+                                      "needs.plan.outputs.stopped": ""}, tmp_path, bin_,
+                          cwd=checkout)
+    assert code == 0, said
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert calls[0][:2] == ["issue", "list"]
+    (create,) = [call for call in calls if call[:2] == ["issue", "create"]]
+    assert create[create.index("--title") + 1] == NIGHT.NOT_STARTED
+    body = (tmp_path / "not-started.md").read_text()
+    assert "The plan job failed before it could say why: its log does." in body
+    assert "https://github.com/o/r/actions/runs/1" in body
+
+
+def test_each_job_writes_its_result_on_the_commit_and_with_the_token_it_should():
+    """Kept as a YAML read: a step's `if`, a checkout's ref, the order of steps and where a token
+    is made are the workflow's; no script runs them."""
+    jobs = _workflow()["jobs"]
+    for name in ("version", "rehearse", "tag", "after"):        # a failure is written down too
+        last = _steps(jobs[name])[-1]
+        assert last["if"] == "always()" and "gh issue comment" in last["run"], name
+    assert _steps(jobs["rehearse"])[0]["with"]["ref"] == "${{ needs.version.outputs.sha }}"
+    ids = [step.get("id") for step in _steps(jobs["version"])]
+    assert ids.index("still") < ids.index("app") < ids.index("first")   # no go, no token
+    for name in ("version", "tag", "after"):           # an hour's token, made just before its use
+        steps = _steps(jobs[name])
+        for index, step in enumerate(steps):
+            if str(step.get("uses", "")).startswith("actions/create-github-app-token@"):
+                assert step["with"] == {"app-id": "${{ vars.RELEASE_APP_ID }}",
+                                        "private-key": "${{ secrets.RELEASE_APP_PRIVATE_KEY }}"}
+                assert f"steps.{step['id']}.outputs.token" in _text(steps[index + 1]), name
 
 
 def _the_refused_job_runs(tmp_path: Path, go: str) -> tuple[list[list[str]], str]:
