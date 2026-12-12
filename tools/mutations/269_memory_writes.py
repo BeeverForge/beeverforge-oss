@@ -179,7 +179,8 @@ MUTATIONS = [
 
     ("a distillate's conversation is not kept in the index", ITEMS,
      "    if distilled is not None:\n        base.update(private=distilled[0], "
-     "conversation=distilled[1])\n",
+     "conversation=distilled[1],\n"
+     "                    origin_kind=\"private\" if distilled[0] else \"room\")\n",
      ""),
 
     # ── 3. a quiet conversation, distilled once per span, through the semaphore, naming nobody ─

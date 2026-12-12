@@ -307,6 +307,10 @@ PARAMS: dict[str, str] = {
     # confirmation and shape
     "yes": "`true` to actually do it — without it the action reports what it WOULD do",
     "number": "the ticket's number on the client's board, digits only",
+    "card": "the card's number on the board, digits only",
+    "after": "the number of the queued card to put it right after - empty to put it first",
+    "id": "the document's id, as the product's documents list gives it",
+    "audience": "who may read the document: `internal` (the product's own people) or `client`",
     "numbers": "the ticket numbers, comma-separated, e.g. `87,88,91`",
     "limit": "how many rows to return at most; the default is this deployment's",
     "force": "`true` to proceed past a check that would otherwise stop it — say why in `reason`",
@@ -330,6 +334,9 @@ PARAMS: dict[str, str] = {
     "promote": "`true` to carry the change on through the promotion chain after it lands",
     "sandbox": "`true` to run the job without letting it write anywhere real",
     "durable": "`true` to run on the durable engine rather than in this process",
+    # the role's memory of a person (flow v2 lot 6)
+    "entry": "the id of one entry of your card, as the memory list gives it",
+    "forget_all": "`true` to have everything on your card forgotten, with the yes of the person",
     # the product role
     "token": "the token identifying the proposal being answered — copy it from the proposal",
     "thread": "the conversation this turn belongs to, if continuing one",

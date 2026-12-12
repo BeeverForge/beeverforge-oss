@@ -259,7 +259,8 @@ def test_a_block_names_nobody_unless_its_caller_asks_for_names():
             Hit(_said("2", "fechamento na fila", days=2), 1.0)]
     text = render_recall(hits)
     assert "alice" not in text and "ana" not in text
-    assert "- 2026-09-02 · someone, in a private conversation: fechamento mensal" in text
+    assert "- 2026-09-02 · someone, in an earlier conversation of yours: fechamento mensal" in text
+    assert "private conversation" not in text, "a label must not say that one exists (ADR-0060)"
     assert "- 2026-09-03 · someone, in `acme`: fechamento na fila" in text, \
         "a room's name is not a person's, and stays"
     named = render_recall(hits, name_people=True)

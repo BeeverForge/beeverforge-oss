@@ -305,8 +305,9 @@ def test_every_writer_addresses_the_docs_repo_through_one_helper():
     # fact about the file) — both through the one helper — a capability's confirmation
     # (#268 slice 3), a conversation's distillate (#269 slice 3, `record_distillate`), a file
     # filed from the chat into `from-chat/` (#336, `file_document`), and a folder imported under
-    # the corpus's rules (#993, `import_requirements`)
-    assert source.count("self._clone_url(") == 14, (
+    # the corpus's rules (#993, `import_requirements`), and the one door of a document's move and
+    # removal (`_document_write`, lot 5)
+    assert source.count("self._clone_url(") == 15, (
         "every clone on the product path goes through the one helper — a new writer that spells "
         "its own URL is how the github.com literal came back")
 

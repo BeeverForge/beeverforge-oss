@@ -51,6 +51,9 @@ WORKER = "<the worker>"
 BREAKDOWN = "<the worker's breakdown>"
 #: The module methods that answer a LIST of results, of which the row renders none made.
 LISTS = {"promote", "reorder"}
+#: A document of the product, by its id (`documents_view.doc_id`): the Documents area's writes read
+#: the index before they ask the module.
+DOCUMENT = "<a document of the product>"
 #: A folder in the product's import inbox — the one place a caller over the API may name (#993).
 INBOX = "<a folder in the product's import inbox>"
 
@@ -82,6 +85,8 @@ ROWS: dict[str, tuple[dict[str, object], str]] = {
     "card_remove": ({"issue": CARD, "reason": "filed twice"}, "withdraw_card"),
     "product_promote": ({"numbers": "7", "yes": True}, "promote"),
     "product_reorder": ({"numbers": "7,8", "yes": True}, "reorder"),
+    "product_document_audience": ({"id": DOCUMENT, "audience": "client"}, "set_document_audience"),
+    "product_document_delete": ({"id": DOCUMENT, "yes": True}, "remove_document"),
     "product_break_down": ({"number": "7", "yes": True}, BREAKDOWN),
     "product_import": ({"source": INBOX, "yes": True}, "import_requirements"),
 }
@@ -215,6 +220,21 @@ def test_each_refusal_reason_answers_its_code_and_the_modules_sentence_on_every_
         # the row asks `may_act` itself, before it reads the folder: the operator administers the
         # floor, not acme's product — what is driven here is the rendering, not that gate
         monkeypatch.setattr(product_module, "may_act", lambda *_a, **_k: True)
+
+    if DOCUMENT in params.values():
+        # the Documents area reads the index to turn an id into a path before it asks the module,
+        # and a delete asks `may_act` itself: what is driven here is the rendering of the refusal
+        from beeverforge.product import documents_view
+        from beeverforge.product import module as product_module
+
+        path = "from-chat/2026-12-09-plan.pdf"
+        ident = documents_view.doc_id(path)
+        monkeypatch.setattr(catalog, "_document_at", lambda proj, i: (path, {}, None))
+        monkeypatch.setattr(documents_view, "product_document", lambda proj, i, **kw: {
+            "id": ident, "path": path, "name": "plan.pdf",
+            "used_by": {"requirements": [], "cards": []}})
+        monkeypatch.setattr(product_module, "may_act", lambda *_a, **_k: True)
+        params = {k: (ident if v == DOCUMENT else v) for k, v in params.items()}
 
     said_as = sentence
     if method in (WORKER, BREAKDOWN):

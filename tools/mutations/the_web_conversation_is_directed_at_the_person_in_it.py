@@ -83,8 +83,8 @@ MUTATIONS = [
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the role is handed the question alone", ENGINE,
-     "    answer = module.answer(text, conversation=said,\n",
-     '    answer = module.answer(text, conversation="",\n'),
+     "            text, conversation=said if apart else carried,\n",
+     '            text, conversation="",\n'),
 
     # RE-PINNED 2026-09-24: moved to engine.py
     ("the reply is not recorded", ENGINE,

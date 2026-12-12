@@ -155,6 +155,26 @@ class Proposal(BaseModel):
     summary: list[str] = []
     #: every related requirement with its whole explanation, in the record's words
     relations: list[Relation] = []
+    #: what the draft replaces (by number) and the areas it says it affects, verbatim
+    supersedes: list[int] = []
+    affects: list[str] = []
+
+    def framed(self) -> dict:
+        """This proposal as the panel's frames carry it (`events.Proposal`)."""
+        return proposal_frame(self.model_dump(mode="json")) or {}
+
+
+def proposal_frame(dumped: dict | None) -> dict | None:
+    """A dumped `Proposal` as a frame says it: `relations` is what it supersedes and affects, and
+    `related` the requirements it relies on, narrows, repeats or reverses, whole. A proposal that
+    is already framed, or none, is handed back as it came."""
+    if not dumped or isinstance(dumped.get("relations"), dict):
+        return dumped or None
+    framed = {k: v for k, v in dumped.items() if k not in ("relations", "supersedes", "affects")}
+    framed["relations"] = {"supersedes": list(dumped.get("supersedes") or []),
+                           "affects": list(dumped.get("affects") or [])}
+    framed["related"] = list(dumped.get("relations") or [])
+    return framed
 
 
 class Reply(BaseModel):
@@ -657,7 +677,7 @@ def _stages(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     # is the only route from a conversation to something written down, and without it the whole
     # write path is unreachable from the conversation: every message would get a polite answer and
     # nothing would ever be recorded. A GESTURE the role read comes first, in its own order.
-    offered = gestures(ex, answer) or staging(ex, answer)
+    offered = _offer_the_answer(ex, answer) or gestures(ex, answer) or staging(ex, answer)
     if offered:
         # returned WHOLE and untouched, so the confirmation it carries survives: interpolating a
         # proposal into a sentence here is exactly what once posted it twice
@@ -1379,8 +1399,14 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
     # joined, as it always was.
     merged = _with_elsewhere(project, said, text, own=thread, agent_name=agent_name or "")
     elsewhere = _the_elsewhere(said, merged)
-    if not elsewhere or not _accepts(module.answer, "elsewhere"):
+    apart = bool(elsewhere) and _accepts(module.answer, "elsewhere")
+    if not apart:
         said, elsewhere = merged, ""
+    # AND WHAT THE ROLE REMEMBERS of this person and of the product, and what other people's
+    # private conversations taught it (lot 6, ADR-0060): ONE block, apart from the conversation,
+    # appended to the volatile part (`_with_memory`) - the elsewhere block, or the joined text of a
+    # module that takes no such block
+    memory = _memory_of_the_turn(ex, before=ex.conversation)
     ex.close_decisions_if_she_reads_this()
 
     # WHAT IS STILL WAITING — the fact whose absence let her announce five registered requirements
@@ -1409,18 +1435,21 @@ def converse(ex: Exchange, waiting: dict | None, *, arrival_ts: str = ""):
         answering_in(thread)
     _hand_the_plan(project, thread, module)
     ex.progress("answering")
-    answer = module.answer(text, conversation=said,
-                           **({"elsewhere": elsewhere} if elsewhere else {}),
-                           pending=_proposal_summary(waiting) if waiting else "",
-                           **({"speaker": ex.person} if _accepts(module.answer, "speaker") else {}),
-                           **({"now": now} if _accepts(module.answer, "now") else {}),
-                           **({"attachments": list(ex.message.attachments)}
-                              if ex.message.attachments and _accepts(module.answer, "attachments")
-                              else {}),
-                           **({"private": is_direct(ex.message)}
-                              if _accepts(module.answer, "private") else {}),
-                           **_looking_at(ex, module),
-                           **({"intake": intake} if intake and _accepts_intake(module) else {}))
+    def ask(carried: str):
+        # `carried` is what `_guarded` hands over: the volatile text with the memory block on it
+        return module.answer(
+            text, conversation=said if apart else carried,
+            **({"elsewhere": carried} if apart and carried else {}),
+            pending=_proposal_summary(waiting) if waiting else "",
+            **({"speaker": ex.person} if _accepts(module.answer, "speaker") else {}),
+            **({"now": now} if _accepts(module.answer, "now") else {}),
+            **({"attachments": list(ex.message.attachments)}
+               if ex.message.attachments and _accepts(module.answer, "attachments") else {}),
+            **({"private": is_direct(ex.message)} if _accepts(module.answer, "private") else {}),
+            **_looking_at(ex, module),
+            **({"intake": intake} if intake and _accepts_intake(module) else {}))
+
+    answer = _guarded(ex, ask, elsewhere if apart else said, memory)
     if not answer.ok:
         return _could_not(project, getattr(answer, "error", ""), step="answer", language=lang)
     _answered_again(project)
@@ -1530,6 +1559,59 @@ def _with_elsewhere(project, conversation: str, message: str, *, own: str,
     if not elsewhere:
         return conversation
     return f"{conversation}\n\n{elsewhere}" if conversation else elsewhere
+
+
+def _memory_of_the_turn(ex: Exchange, *, before: str):
+    """What the role remembers for THIS turn (`product/confidence.py`): never raises, and gives an
+    empty memory - which the check passes - when there is none or it could not be read."""
+    from beeverforge.product import confidence
+
+    return confidence.of_the_turn(ex.project, thread=ex.thread, user=ex.user, message=ex.text,
+                                  before=before, module=ex.module)
+
+
+def _with_memory(conversation: str, memory) -> str:
+    """The turn's ONE memory block appended to what the role is handed: the person's card, the
+    product's memory and, apart, `Held in confidence` - the only prompt addition of lot 6."""
+    block = getattr(memory, "block", "")
+    if not block:
+        return conversation
+    return f"{conversation}\n\n{block}" if conversation else block
+
+
+def _guarded(ex: Exchange, ask, elsewhere: str, memory):
+    """The role's answer, checked before it is sent (ADR-0060 C1 to C3): a reply that reproduces
+    private material, names another person or says that a private conversation took place is
+    asked again ONCE with the rule named, then asked again WITHOUT the confidence block, and when
+    that fails too the platform says it would rather not - never the failing text, which is logged
+    nowhere. A reply that is not an answer passes untouched."""
+    from beeverforge.product import confidence
+    from beeverforge.product.role import ProductAnswer
+
+    answer = ask(_with_memory(elsewhere, memory))
+    if not getattr(answer, "ok", False) or not memory.guarded:
+        return answer
+    verdict = confidence.check(answer.text or "", memory, asker=ex.user)
+    if verdict.ok:
+        return answer
+    confidence.breach(ex.project, verdict.rule, step="reply")
+    noted = _with_memory(elsewhere, memory) + "\n\n" + confidence.reask_note(verdict.rule)
+    again = ask(noted)
+    if getattr(again, "ok", False):
+        verdict = confidence.check(again.text or "", memory, asker=ex.user)
+        if verdict.ok:
+            return again
+        confidence.breach(ex.project, verdict.rule, step="asked-again")
+    bare = memory.without_confidence()
+    last = ask(_with_memory(elsewhere, bare))
+    if getattr(last, "ok", False):
+        verdict = confidence.check(last.text or "", bare, asker=ex.user)
+        if verdict.ok:
+            log.warning("BEEVERFORGE_PRIVATE_GUARD_WITHOUT_BLOCK project=%s - the reply was sent "
+                        "after a run without the confidence block", ex.project.name)
+            return last
+        confidence.breach(ex.project, verdict.rule, step="without-the-block")
+    return ProductAnswer(ok=True, text=confidence.held_back(ex.lang))
 
 
 # ── stage 4: gestures — what the role read the message as asking FOR ────────────────────────────
@@ -1694,6 +1776,63 @@ def gestures(ex: Exchange, answer) -> Reply | str | None:
             # and the proposal went out twice.
             return proposed
     return None
+
+
+def _offer_the_answer(ex: Exchange, answer) -> Reply | str | None:
+    """The person's answer in a needs-action conversation, staged as ONE confirmation, "your answer
+    for the Tech Lead" (#1033) — or None when this message is no such answer.
+
+    A NEEDS-ACTION CONVERSATION IS AN ORDINARY ONE: the person's messages are ordinary turns of the
+    role, with the question for context, and a question put to the role is a conversation and not
+    an answer. The role's reply stays in front; what is staged is the person's own words (and the
+    files they attached), which they confirm before the Tech Lead is given anything."""
+    from beeverforge.product import action_sessions, shared
+    from beeverforge.product.voice import tl_answer_confirmation
+
+    if not str(ex.thread or "").startswith(shared.PREFIX):
+        return None
+    session = action_sessions.session_of(ex.project, ex.thread)
+    if session is None or session.about.get("settled_at"):
+        return None
+    if not action_sessions.is_the_person_asked(ex.project, session, ex.user):
+        # ONLY THE PERSON ASKED GIVES THE TECH LEAD THE ANSWER (#1094): an admin reads the
+        # conversation and talks in it, and what they say is a turn — never staged as the answer
+        return None
+    text = " ".join(str(ex.text or "").split())
+    files = [{"id": str(f.get("id") or ""), "name": str(f.get("name") or "")}
+             for f in (ex.message.attachments or ()) if isinstance(f, dict)]
+    if not text and not files:
+        return None
+    if text.endswith("?") and not files:
+        return None
+    card = str(session.about.get("card") or "")
+    ref = card or (f"REQ-{int(session.about['requirement']):04d}"
+                   if str(session.about.get("requirement") or "").isdigit() else "")
+    # COMPOSED BY THE PO FROM THE WHOLE DIALOGUE, not the latest line (flow v2 lot 5): one model
+    # call that judges whether the person has settled the point and, if so, writes what will be
+    # passed on in the record's language and in the person's. A correction composes it again.
+    from beeverforge.product.language import recorded
+
+    try:
+        composed = action_sessions.compose_answer(
+            ex.project, ex.module, question=str(session.about.get("question") or ""),
+            dialogue=str(getattr(ex, "conversation", "") or ""), latest=text or "(a file)",
+            record_language=recorded(ex.project), person_language=ex.lang or "")
+        if composed is None:
+            return None
+    except Exception:  # noqa: BLE001 — the person's own words are the answer, and it is said
+        log.warning("[%s] could not compose the answer for the Tech Lead — the person's own "
+                    "words are offered", getattr(ex.project, "name", "?"), exc_info=True)
+        composed = {"record": text, "shown": text}
+    replaced = remember(ex.key, {"kind": "tl_answer", "thread": ex.thread, "card": card,
+                                 "text": composed["record"], "shown": composed["shown"],
+                                 "attachments": files, "seq": ex.seen, "source": ex.source or "",
+                                 "channel": ex.channel},
+                        lang=ex.lang, project=ex.project, person=ex.user)
+    ask = tl_answer_confirmation(ref=ref, text=composed["shown"],
+                                 files=[f["name"] for f in files], language=ex.lang)
+    preamble = (answer.text + "\n\n") if getattr(answer, "text", "") else ""
+    return offer(ex.project, ex.key, replaced + preamble + ask)
 
 
 def _offer_adjust(ex: Exchange, answer) -> Reply | str | None:
@@ -2088,6 +2227,8 @@ def proposal_of(entry: dict, project=None) -> Proposal | None:
                     questions=[str(q) for q in getattr(draft, "questions", None) or []],
                     record_language=recorded(project) if project is not None else "",
                     summary=_told_briefly(draft),
+                    supersedes=[int(n) for n in getattr(draft, "supersedes", None) or []],
+                    affects=[str(a) for a in getattr(draft, "affects", None) or []],
                     relations=[Relation(number=c.requirement, kind=c.kind, text=c.explanation)
                                for c in getattr(draft, "conflicts", None) or []])
 

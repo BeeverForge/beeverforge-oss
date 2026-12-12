@@ -363,6 +363,17 @@ OWNED = {
                      # #384: the product view's cards, and the control on a card, reach the role
                      # through the same seam — the module decides who may drop a card
                      "product_board/product_withdraw_card/"
+                     # flow v2 lot 5 (#1032): the board the product owner sees, and the asks
+                     # the Tech Lead answers — the module decides who may use the product area
+                     "product_board_columns/product_ask_queue/product_ask_reorder/"
+                     "product_requests/"
+                     # flow v2 lot 5 (#1034): the Documents area — a person adds one, an admin
+                     # says who may read it and deletes it, through the module's own gate
+                     "product_documents/product_document/product_document_upload/"
+                     "product_document_audience/product_document_delete/"
+                     # the gaps the panel found in the core: a requirement's body, and what a
+                     # conversation touched — reads of the corpus and the conversation's records
+                     "product_requirement/product_conversation_context/"
                      # #448: another pass from the card, through the same seam — the module
                      # decides who may send a card's change back
                      "product_adjust/"
@@ -384,6 +395,9 @@ OWNED = {
                      # a person's conversations (#335) are listed through the same seam, so the
                      # owner rule is the module's and never a front end's
                      "product_sessions/product_session_rename/product_session_delete/"
+                     # what the role remembers of a person (lot 6, ADR-0060): the card is read and
+                     # corrected through the module's seam, so the owner rule is the row's
+                     "product_memory_of_me/product_memory_correct/"
                      # shared conversations (#1029, #1023), through the same seam
                      "product_shared_create/product_session_share/product_conversation/"
                      # filing a conversation's file (#336) writes through the module's semaphore

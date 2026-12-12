@@ -2791,9 +2791,10 @@ def test_a_number_that_is_not_one_stops_with_a_reason(monkeypatch, tmp_path):
 
 # ── the night's trigger (#1136) ──────────────────────────────────────────────────────────────
 #
-# GitHub created one scheduled run a day, 7 to 14 hours late, and some nights none. A rule outside
-# GitHub dispatches the workflow at 02:05 UTC as a machine account, and the repository variable
-# `NIGHTLY_TRIGGER` names its login: the first attempt of a dispatch by it is the night's run.
+# GitHub created one scheduled run a day, 7 to 14 hours late, and some nights none. A function
+# outside GitHub dispatches the workflow at 02:05 in Lisbon as a GitHub App of its own (#1155), and
+# the repository variable `NIGHTLY_TRIGGER` names the App's bot: the first attempt of a dispatch by
+# it is the night's run. Most tests below name a plain login; the App's own is held further down.
 
 
 #: The login `NIGHTLY_TRIGGER` names here, in the case an admin typed it. The account's own runs
@@ -2909,9 +2910,9 @@ def test_the_night_s_trigger_is_due_when_its_night_is_free_and_names_a_missed_ni
     assert _due(monkeypatch, capsys, free, now, TRIGGERED) == "due=true\nmissed=\n"
     nothing = EventRuns({}, this=(33, "2027-01-15T02:05:00Z"))
     assert _due(monkeypatch, capsys, nothing, now, TRIGGERED) == "due=true\nmissed=2027-01-14\n"
-    # summer: 02:05 UTC is 03:05 in Lisbon, still the night that started at 02:00 there
+    # summer (#1155): 02:05 in Lisbon is 01:05 UTC, already the night that started at 02:00 there
     summer = EventRuns({41: ("2027-07-14T09:52:00Z", "completed", "success", "schedule")},
-                       this=(42, "2027-07-15T02:05:00Z"))
+                       this=(42, "2027-07-15T01:05:00Z"))
     assert _due(monkeypatch, capsys, summer, now, TRIGGERED) == "due=true\nmissed=\n"
 
 
@@ -3018,3 +3019,48 @@ def test_a_trigger_that_names_the_workflow_s_own_token_stops_every_run_that_asks
         assert said.startswith("stopped=") and "`NIGHTLY_TRIGGER`" in said, command
 
 
+#: #1155: the night's trigger is a GitHub App of its own, and GitHub names its bot as the actor of
+#: the dispatch the App sends. The slug is an example; the variable names whatever the App's is.
+APP_BOT = "beeverforge-nightly[bot]"
+
+
+@pytest.mark.parametrize("named, actor", [
+    (APP_BOT, APP_BOT),
+    ("BeeverForge-Nightly[bot]", APP_BOT),
+    (APP_BOT, "BEEVERFORGE-NIGHTLY[BOT]"),
+], ids=["as GitHub writes it", "the variable in another case", "the actor in another case"])
+def test_a_github_app_s_bot_named_in_the_variable_is_the_night_s_trigger(
+        named, actor, monkeypatch, capsys):
+    """Only `github-actions[bot]` is refused, so an App's bot is a trigger like any login: the
+    night's run in `triggered`, `release` in `go`, held to its night in `due`, and its own earlier
+    run takes the night."""
+    assert NIGHT.triggered("workflow_dispatch", 1, actor, named)
+    assert not NIGHT.triggered("workflow_dispatch", 2, actor, named)            # started again
+    assert not NIGHT.triggered("workflow_dispatch", 1, "github-actions[bot]", named)   # a merge's
+    assert not NIGHT.triggered("workflow_dispatch", 1, "beeverforge-release[bot]", named)
+    assert NIGHT.kind_of("workflow_dispatch", 1, actor, named, "patch", "7") == ("nightly", None)
+
+    asked = Asked(role=None)
+    environment, started = NIGHT.go("workflow_dispatch", 1, actor, repo="o/r", run=asked,
+                                    trigger=named)
+    assert environment == "release" and asked.calls == [] and actor in started
+
+    now = dt.datetime(2027, 1, 15, 2, 5, tzinfo=UTC)
+    started = ("--event", "workflow_dispatch", "--attempt", "1", "--actor", actor,
+               "--trigger", named)
+    free = EventRuns({}, this=(32, "2027-01-15T02:05:00Z"))
+    assert _due(monkeypatch, capsys, free, now, started) == "due=true\nmissed=2027-01-14\n"
+    taken = EventRuns({31: ("2027-01-15T02:01:00Z", "completed", "success", "schedule")},
+                      this=(32, "2027-01-15T02:05:00Z"))
+    assert _due(monkeypatch, capsys, taken, now, started) == "due=false\nmissed=\n"
+    own = EventRuns({31: ("2027-01-15T02:05:00Z", "completed", "failure", "workflow_dispatch")},
+                    actors={31: APP_BOT}, this=(32, "2027-01-15T02:06:00Z"))
+    assert _due(monkeypatch, capsys, own, now, started) == "due=false\nmissed=\n"
+
+
+@pytest.mark.parametrize("named", ["github-actions[bot]", "GitHub-Actions[Bot]"])
+def test_the_workflow_s_own_bot_is_still_refused_beside_an_app_s(named):
+    """#1155 changes who sends the dispatch, not what is refused."""
+    with pytest.raises(NIGHT.Stop, match="`NIGHTLY_TRIGGER` names `github-actions\\[bot\\]`"):
+        NIGHT.triggered("workflow_dispatch", 1, APP_BOT, named)
+    assert NIGHT.triggered("workflow_dispatch", 1, APP_BOT, APP_BOT)

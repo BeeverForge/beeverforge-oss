@@ -22,8 +22,8 @@ MUTATIONS = [
 
     ("a kind joins the index and nobody classifies it as published or a conversation's",
      ITEMS,
-     "KINDS = (DOCUMENT, DECISION, REQUIREMENT, CARD, TURN, DISTILLATE)",
-     'KINDS = (DOCUMENT, DECISION, REQUIREMENT, CARD, TURN, DISTILLATE, "note")'),
+     "KINDS = (DOCUMENT, DECISION, REQUIREMENT, CARD, TURN, DISTILLATE, MEMORY)",
+     'KINDS = (DOCUMENT, DECISION, REQUIREMENT, CARD, TURN, DISTILLATE, MEMORY, "note")'),
 
     ("the read records like a turn — a read becomes a write",
      RETRIEVAL,

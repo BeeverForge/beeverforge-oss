@@ -111,7 +111,7 @@ MUTATIONS = [
      "            language=last.language, context=dict(last.context),",
      "            language=last.language, context={},"),
     ("the engine never reads the context into the role's current state", ENGINE,
-     "                           **_looking_at(ex, module),\n",
+     "            **_looking_at(ex, module),\n",
      ""),
     ("the door carries a context nobody admitted", DOOR,
      "    if set(context) - _CONTEXT_KEYS or any(len(str(v)) > MAX_ID for v in context.values()):\n",

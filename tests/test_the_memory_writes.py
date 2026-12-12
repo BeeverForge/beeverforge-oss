@@ -1181,7 +1181,10 @@ WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
           # starts it on the worker (#563 slice 18b), the refine's writes the criteria
           "breakdown": "breaking.start_now", "refine": "refine",
           # flow v2 S3: the requester's yes on a card a person verifies, written into the card
-          "manual_verify": "accept_manual_verify"}
+          "manual_verify": "accept_manual_verify",
+          # flow v2 lot 5: the person's answer to the Tech Lead's question, given from the
+          # needs-action conversation it was asked in
+          "tl_answer": "answer_the_tech_lead"}
 
 
 def _entry(kind: str) -> dict:
@@ -1214,6 +1217,9 @@ def test_every_confirmation_writes_when_it_is_confirmed(kind, monkeypatch):
     entry = staging.pending_for("walk")
     monkeypatch.setattr("beeverforge.product.module.may_act", lambda *a, **k: True)
     monkeypatch.setattr(confirm_module, "not_theirs", lambda *a, **k: "")
+    # WHO MAY SAY YES is not this walk's question: an answer for the Tech Lead is the person
+    # asked's alone, an admin included (`test_a_needs_action_is_a_conversation.py`)
+    monkeypatch.setattr(confirm_module, "_may_say_yes", lambda *a, **k: "")
 
     confirm_module.confirm(project, key="walk", entry=entry, module=module, user="helena")
 

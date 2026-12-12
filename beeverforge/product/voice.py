@@ -1343,6 +1343,56 @@ def manual_verify_accepted(*, ref: str, language: str | None = None) -> str:
     return _pick(_MANUAL_VERIFY_ACCEPTED, language).format(ref=ref_label(ref))
 
 
+#: YOUR ANSWER FOR THE TECH LEAD (#1033): the one confirmation the role stages in
+#: a needs-action conversation when it holds the person's answer — and what is said when given.
+_TL_ANSWER_ASK = {
+    "pt-BR": "Isto é o que vou passar ao Tech Lead sobre {ref}:\n\n> {text}{files}\n\n"
+             "Posso enviar? Diga sim para enviar, ou me corrija e eu reescrevo.",
+    "en": "This is what I will pass to the Tech Lead about {ref}:\n\n> {text}{files}\n\n"
+          "Shall I send it? Say yes to send it, or correct me and I will write it again.",
+}
+_TL_ANSWER_FILES = {"pt-BR": "\n\nDocumentos: {files}", "en": "\n\nDocuments: {files}"}
+_TL_ANSWER_SAID = {
+    "given": {
+        "pt-BR": "Entreguei ao Tech Lead. {ack}",
+        "en": "I gave it to the Tech Lead. {ack}",
+    },
+    "already": {
+        "pt-BR": "Isto já estava resolvido: {where}. Nada mais a fazer aqui.",
+        "en": "This was already settled: {where}. Nothing more to do here.",
+    },
+    "not_recorded": {
+        "pt-BR": "Não consegui registrar a sua resposta agora, então nada mudou. Diga sim de novo "
+                 "em um instante.",
+        "en": "I could not record your answer just now, so nothing changed. Say yes again in a "
+              "moment.",
+    },
+    "no_session": {
+        "pt-BR": "Esta conversa não está ligada a uma pergunta do Tech Lead, então não há a quem "
+                 "entregar.",
+        "en": "This conversation is not tied to a question of the Tech Lead, so there is nobody "
+              "to give it to.",
+    },
+    "not_yours": {
+        "pt-BR": "Só a pessoa a quem a pergunta foi feita pode entregar esta resposta ao Tech "
+                 "Lead. Nada foi enviado.",
+        "en": "Only the person this question was put to can give the Tech Lead this answer. "
+              "Nothing was sent.",
+    },
+}
+
+
+def tl_answer_confirmation(*, ref: str, text: str, files: list[str],
+                           language: str | None = None) -> str:
+    named = (_pick(_TL_ANSWER_FILES, language).format(files=", ".join(files)) if files else "")
+    return _pick(_TL_ANSWER_ASK, language).format(ref=ref_label(ref), text=" ".join(
+        str(text or "").split())[:600], files=named)
+
+
+def tl_answer_said(kind: str, *, language: str | None = None, **params: str) -> str:
+    return _pick(_TL_ANSWER_SAID[kind], language).format(**params)
+
+
 #: A DELIVERABLE THAT IS NOT A CARD FOR THE BUILDER (S3, #1021): a business document or a
 #: decision, which the tech-lead handed to the product role to record with the requirements.
 _ROUTED_TO_THE_REQUIREMENTS = {
@@ -2963,6 +3013,38 @@ _RECORD_SAID = {
         "en": ("I could not write the survey just now. Nothing was recorded — the team has been "
                "told and will sort it out.")},
 }
+
+
+#: WHAT A DOCUMENT'S MOVE OR REMOVAL REFUSES WITH, in the person's language: the document is not
+#: one of the product's, its new place is taken, or the audience is not one of the two.
+_DOCUMENT_SAID = {
+    "not_a_document": {"pt-BR": "{path} não é um documento de {repo}.",
+                       "en": "{path} is not a document of {repo}."},
+    "taken": {"pt-BR": "{path} já está ocupado.", "en": "{path} is already taken."},
+    "not_reachable_folder": {
+        "pt-BR": "{path} não pode passar a ser lido por {audience} só mudando de lugar: uma pasta "
+                 "em que está diz {label}.",
+        "en": "{path} cannot be read by {audience} just by moving it: a folder it sits in says "
+              "{label}."},
+    "not_reachable_front_matter": {
+        "pt-BR": "{path} não pode passar a ser lido por {audience} só mudando de lugar: o "
+                 "cabeçalho do próprio documento diz {label}.",
+        "en": "{path} cannot be read by {audience} just by moving it: the document's own front "
+              "matter says {label}."},
+    "not_movable": {
+        "pt-BR": "{path} é de uma conversa e fica onde está: quem a lê é decidido pela conversa.",
+        "en": "{path} belongs to a conversation and stays where it is: who reads it is the "
+              "conversation's to decide."},
+    "not_an_audience": {"pt-BR": "{audience} não é quem pode ler um documento - diga {audiences}.",
+                        "en": "{audience} is not who may read a document - say {audiences}."},
+}
+
+
+def document_said(reason: str, *, path: str = "", repo: str = "", audience: str = "",
+                  audiences: str = "", label: str = "", language: str | None = None) -> str:
+    """What a document's move or removal answers for itself, in the person's language."""
+    return _pick(_DOCUMENT_SAID[reason], language).format(
+        path=path, repo=repo, audience=audience, audiences=audiences, label=label)
 
 
 def record_said(reason: str, *, number: object = "", term: str = "", body: str = "",

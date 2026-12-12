@@ -89,7 +89,8 @@ def cited(key: str, conversation: str, text: str) -> list[dict]:
 
 
 def file_attachment(module, project, *, key: str, conversation: str, found, data: bytes,
-                    by: str, budget_seconds: int = INGEST_SECONDS, filer=None) -> Filing:
+                    by: str, budget_seconds: int = INGEST_SECONDS, filer=None,
+                    source: str = "conversation") -> Filing:
     """File one attachment of a conversation into the product's documents (#336): committed to
     `from-chat/` in the context repository, read at once, and from then on the product's.
 
@@ -109,6 +110,12 @@ def file_attachment(module, project, *, key: str, conversation: str, found, data
     if not written.ok or not written.ref:
         return Filing(ok=False, why=written.detail or "the document could not be filed just now.")
     files.mark_filed(key, found.id, written.ref)
+    # WHO BROUGHT IT, WHEN AND FROM WHERE — the one thing the repository does not say of a PDF
+    # (`documents/provenance.py`); a line that could not be written is logged there
+    from beeverforge.product.documents import provenance
+
+    provenance.record(key, written.ref, by=by, source=source, thread=conversation,
+                      name=found.name)
     # READ AT ONCE, from a checkout that holds the commit just made: the role finds it in the next
     # turn of any conversation, and the conversation it was brought from is told it was read
     from beeverforge.product.documents.ingest import ingest

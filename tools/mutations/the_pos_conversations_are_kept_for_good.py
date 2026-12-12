@@ -104,7 +104,7 @@ MUTATIONS = [
      "(ts > ? OR (ts = ? AND sk > ?))", "(ts > ? OR (ts = ? AND sk > ? AND 0))"),
 
     ("a move copies nothing", TRANSCRIPT,
-     "    found = _conversation_rows(project, source)\n    sink = deployment_metrics_sink()",
+     "    found = _rows_of_conversation(project, source, complete=True)\n    sink = deployment_metrics_sink()",
      "    found = []\n    sink = deployment_metrics_sink()"),
 
     ("a conversation outside a product's own mark is deleted by nothing", TRANSCRIPT,
@@ -123,9 +123,8 @@ MUTATIONS = [
      "                erased += sink.delete_ticket(name, TRANSCRIPT_KIND, thread)"),
 
     ("deleting a conversation leaves its rolling summary", SESSIONS,
-     "    lines, complete = transcript.erase(project, thread=conversation)\n"
-     "    summaries = thread.forget(project, conversation)\n",
-     "    lines, complete = transcript.erase(project, thread=conversation)\n    summaries = 0\n"),
+     "    summaries = thread.forget(project, conversation)\n    remembered = forget_remembered(",
+     "    summaries = 0\n    remembered = forget_remembered("),
 
     ("a summary is stamped with the old retention period", THREAD,
      "    expires = transcript._expiry(datetime.now(UTC))",

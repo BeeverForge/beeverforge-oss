@@ -54,6 +54,8 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_shared_create", "product_session_share", "product_conversation",
                 "product_file_attachment", "product_discard_attachment",
                 "product_cases", "product_recall", "product_pending", "product_triage",
+                # what the role remembers of a person, and their correction of it (lot 6)
+                "product_memory_of_me", "product_memory_correct",
                 "product_announce", "product_needs_action", "product_baseline",
                 "product_answer", "product_correct_card", "product_correct_split",
                 # what the role owes, and to whom (#267 slice 3) — filtered by the credential
@@ -68,6 +70,14 @@ PRODUCT_ROWS = ("product_status", "product_requirements", "product_propose",
                 "product_import",
                 # #384 — the cards on the product view, and the close and removal on a card
                 "product_board", "product_withdraw_card",
+                # flow v2 lot 5 — the board the product owner sees and the asks to the Tech Lead
+                "product_board_columns", "product_ask_queue", "product_ask_reorder",
+                "product_requests",
+                # flow v2 lot 5 — the Documents area
+                "product_documents", "product_document", "product_document_upload",
+                "product_document_audience", "product_document_delete",
+                # the gaps the panel found: a requirement's body, what a conversation touched
+                "product_requirement", "product_conversation_context",
                 # #448 — another pass on a card's change, from the card itself, and its other
                 # half: the requester's "that's it"
                 "product_adjust", "product_accept_change",

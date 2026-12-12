@@ -53,6 +53,7 @@ the lock is for a comparison and a write.
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 import re
@@ -118,6 +119,13 @@ class Query:
     overheard: bool = False
     limit: int = DEFAULT_LIMIT
     kinds: tuple[str, ...] = ()
+    #: the sealed digest of the person asking (`memory.people.person_digest`) - the one whose own
+    #: private memory they may be shown, in their own private conversation - "" for nobody
+    person: str = ""
+    #: THE CONFIDENCE READ (ADR-0060): ONLY what other people's private conversations taught the
+    #: role, as nameless paraphrases about the product - for `product/confidence.py`'s block and
+    #: for nothing else. Every other search sees a private memory only when it is the asker's own.
+    held: bool = False
 
 
 @dataclass
@@ -149,6 +157,8 @@ class Hit:
     semantic: int | None = None
     #: not matched by the query: here because it superseded a hit
     pulled: bool = False
+    #: what the item says about itself beyond its columns (a memory's label and topic)
+    extra: dict = field(default_factory=dict)
     #: what this item superseded, oldest first — shown with it, never on its own
     history: list[Hit] = field(default_factory=list)
 
@@ -282,6 +292,24 @@ def _filters(key: str, query: Query) -> tuple[str, list]:
     params: list = [key, *allowed, conversation_digest(query.own) or "-",
                     1 if query.overheard else 0, conversation_digest(query.exclude) or "-",
                     conversation_digest(query.own) or "-"]
+    from beeverforge.memory.people import person_digest
+    from beeverforge.product.conversation import is_private
+
+    # THE ASKER, SEALED: named by the caller or read off the private conversation searching
+    asker = query.person or (person_digest(query.own) if is_private(query.own) else "")
+    if query.held:
+        # WHAT OTHER PEOPLE'S PRIVATE CONVERSATIONS TAUGHT THE ROLE, about the product, and nothing
+        # else: a card entry is about its person and never goes
+        clauses.append("(items.kind = 'memory' AND items.origin_kind = 'private' "
+                       "AND items.person != ? "
+                       "AND json_extract(items.extra, '$.scope') = 'product')")
+        params.append(asker or "-")
+    else:
+        # a private memory is its own person's: found by them in their own private conversation
+        # and by nobody else - another person's reaches a turn only through the confidence block
+        clauses.append("(items.kind != 'memory' OR items.origin_kind != 'private' "
+                       "OR items.person = ?)")
+        params.append(asker or "-")
     if query.kinds:
         clauses.append(f"items.kind IN ({','.join('?' * len(query.kinds))})")
         params += list(query.kinds)
@@ -399,6 +427,14 @@ def _standing(row: sqlite3.Row,
     return status, ()
 
 
+def _extra(row: sqlite3.Row) -> dict:
+    try:
+        loaded = json.loads(row["extra"] or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
 def _hit(row: sqlite3.Row, *, status: str, successors: tuple[int, ...] = ()) -> Hit:
     return Hit(id=str(row["id"]), grp=str(row["grp"]), kind=str(row["kind"]),
                source=str(row["source"]), title=str(row["title"]),
@@ -407,7 +443,7 @@ def _hit(row: sqlite3.Row, *, status: str, successors: tuple[int, ...] = ()) -> 
                audience=str(row["audience"]), status=status, locator=str(row["locator"]),
                requirements=tuple(_ints(row["requirements"])),
                cards=tuple(str(row["cards"]).split()), number=_number(row),
-               successors=successors, addressed=bool(row["addressed"]))
+               successors=successors, addressed=bool(row["addressed"]), extra=_extra(row))
 
 
 def _day(date: str) -> str:

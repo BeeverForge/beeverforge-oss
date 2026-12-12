@@ -16,7 +16,9 @@ refresh rebuilds it from the stores; it forgets what the stores forget (the oper
 A PRIVATE CONVERSATION STAYS PRIVATE. #46 made the per-person key the one control over who reads
 a conversation; a project-wide read that surfaced Ana's private turns to Bruno's question would
 undo it from the other side. A hit from a private conversation (`product/conversation.is_private`)
-is returned only to that conversation's own person; the room and the channel are everybody's.
+is returned only to that conversation's own person; the room and the channel are everybody's. A
+needs-action conversation (`product/shared.is_action_key`) is read by the person asked and the
+product's admins alone, and its lines are recalled into no other conversation.
 
 WHAT A GROUP SAID TO SOMEBODY ELSE IS SEARCHABLE AND NEVER PROMPTED (#266 slice 6, ADR-0051 D14,
 decision 3). A line not addressed to the role is indexed like every other — the explicit recall
@@ -398,11 +400,16 @@ def recall(project: str, query: str, *, index_dir: Path, own: str = "",
     not addressed to the role never reaches a prompt (ADR-0051 D14)."""
     index = refresh(project, index_dir, transcript_rows=transcript_rows,
                     messages_scan=messages_scan, now=now, partition=partition)
+    from beeverforge.product.shared import is_action_key
+
     hits = index.search(query, limit=limit * 4)
     kept = [h for h in hits
             if h.said.where != exclude_where
             and (overheard or h.said.addressed)
             and (not is_private(h.said.where) or owner_of(h.said.where) == owner_of(own))]
+    # A NEEDS-ACTION CONVERSATION IS READ BY THE PERSON ASKED AND THE ADMINS ALONE (#1094): its
+    # lines are never recalled into another conversation, the room's least of all
+    kept = [h for h in kept if not is_action_key(h.said.where) or h.said.where == own]
     return kept[:limit]
 
 
@@ -415,7 +422,8 @@ def render_recall(hits: list[Hit], *, agent_name: str = "", budget: int = DEFAUL
     conversation may inform the answer, but the role never names a person from outside the one it
     is in — so the model is not handed a name it could repeat. The role's own turns keep its name;
     a person becomes "someone", and a private conversation's key, which names its person, becomes
-    "a private conversation". The explicit recall action, asked by an operator, opts into names.
+    "an earlier conversation of yours" (only its own person is ever handed it). The explicit
+    recall action, asked by an operator, opts into names.
 
     WITHOUT NAMES IS THE DEFAULT because this is a privacy rule: a new caller that forgets the
     argument is coy, never a surface that leaks names."""
@@ -432,8 +440,10 @@ def render_recall(hits: list[Hit], *, agent_name: str = "", budget: int = DEFAUL
         if s.store == CHANNEL and s.where in ("", "channel"):
             where = "the channel"
         elif not name_people and is_private(s.where):
-            # the speaker withheld and the key that names them printed beside it said who anyway
-            where = "a private conversation"
+            # the speaker withheld and the key that names them printed beside it said who anyway.
+            # AND NO LABEL THAT SAYS A PRIVATE CONVERSATION EXISTS (ADR-0060): only the asker's
+            # own private lines come back here, so this is "an earlier conversation of yours"
+            where = "an earlier conversation of yours"
         else:
             where = f"`{s.where}`"
         line = f"- {s.ts[:10]} · {who}, in {where}: {s.text}"

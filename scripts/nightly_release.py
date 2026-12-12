@@ -48,11 +48,12 @@ because a run GitHub never started writes nothing.
 
 THE NIGHT'S TRIGGER (#1136). Nine runs a night did not help: GitHub created one a day, 7 to 14
 hours late (v0.3.1 to v0.3.9 were published between 09:09 and 16:43 UTC), and on 2026-12-12 none
-by 13:18 UTC. So a rule outside GitHub dispatches this workflow at 02:05 UTC, as a machine account
-whose login the repository variable `NIGHTLY_TRIGGER` names. The first attempt of a dispatch by
-that account is the night's run whatever its inputs say (`triggered`): it is `nightly`, it needs no
-go, and `due` holds it as it holds a scheduled run. Empty, the variable names nobody, and every run
-decides what it decided before. The schedule stays, for a night the trigger did not start.
+by 13:18 UTC. So a function outside GitHub dispatches this workflow at 02:05 in Lisbon, as a GitHub
+App of its own (#1155), and the repository variable `NIGHTLY_TRIGGER` names the App's bot,
+`<app-slug>[bot]`. The first attempt of a dispatch by that bot is the night's run whatever its
+inputs say (`triggered`): it is `nightly`, it needs no go, and `due` holds it as it holds a
+scheduled run. Empty, the variable names nobody, and every run decides what it decided before. The
+schedule stays, for a night the trigger did not start.
 
 Standard library only, like `scripts/release_notes.py`: `plan` runs before anything is installed.
 `pull-request` is the one command that needs the package installed, to write the API's description.
@@ -96,8 +97,9 @@ PLAN_STEP = "is there a release, and which"
 #: The job that tags: a run a person or a merge started takes its night only when this passed.
 TAG_JOB = "the tag, and its publication"
 
-#: The repository variable that names the night's trigger, the account a rule outside GitHub
-#: dispatches the workflow as (#1136). A test holds the workflow's wiring to this name.
+#: The repository variable that names the night's trigger, the bot of the GitHub App a function
+#: outside GitHub dispatches the workflow as, `<app-slug>[bot]` (#1136, #1155). A test holds the
+#: workflow's wiring to this name.
 TRIGGER = "NIGHTLY_TRIGGER"
 #: Who dispatches the run a merge starts (#982): the workflow's own token. Never the night's.
 OWN_TOKEN = "github-actions[bot]"

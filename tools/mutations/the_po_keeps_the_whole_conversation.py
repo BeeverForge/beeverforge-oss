@@ -31,8 +31,8 @@ MUTATIONS = [
      "    if False:\n        try:\n            return Window(turns=of_conversation("),
 
     ("the whole read stops at its first page", TRANSCRIPT,
-     "            if len(page) < want or not before:\n                break\n        else:",
-     "            if True:\n                break\n        else:",
+     "            if len(page) < want or not earlier:\n                break\n",
+     "            if True:\n                break\n",
      "tests/test_the_po_keeps_the_whole_conversation.py::"
      "test_a_conversation_longer_than_a_page_is_read_page_by_page"),
 
@@ -114,8 +114,8 @@ MUTATIONS = [
      '                parts += ["", conversation]\n'),
 
     ("what was said elsewhere is joined to the conversation again", ENGINE,
-     '    if not elsewhere or not _accepts(module.answer, "elsewhere"):',
-     "    if True:"),
+     '    apart = bool(elsewhere) and _accepts(module.answer, "elsewhere")',
+     "    apart = False"),
 
     ("the volatile body carries the conversation a second time", ROLE,
      '            + (f"{elsewhere}\\n\\n" if elsewhere else "")',

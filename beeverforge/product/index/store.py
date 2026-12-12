@@ -22,8 +22,11 @@ product it raises `ForeignIndex` rather than answer, an item of another product 
 write, and every read filters on the product as well (`search.py`). No product's row reaches
 another product's search by any one of these failing alone.
 
-DERIVED, SO NEVER MIGRATED. A file of another schema version is deleted and built again from the
-sources; so is one that cannot be opened. The next sync fills it.
+DERIVED, SO REBUILT; SCHEMA 2 IS MIGRATED IN PLACE. A file of another schema version is deleted and
+built again from the sources; so is one that cannot be opened. The next sync fills it. The one
+exception is the file of schema 2, which lot 6 widened by two columns: it is altered where it
+stands (its vectors are the slowest thing to make again), and every conversation line in it is
+marked for a re-read, so the person digest the old file never held is written by the next sync.
 
 THE WORDS ARE FOLDED AND STEMMED: FTS5's `unicode61` tokenizer with accents removed (`ação` is
 `acao`), under its `porter` stemmer — so "payments" finds "payment". Porter is English's; on
@@ -55,7 +58,10 @@ FILENAME = "memory.sqlite"
 #: The schema this code reads and writes. Another is rebuilt, never migrated: the index is derived.
 #: 2 (#269 slice 3): a conversation's distillate is an item of its own kind, carrying whose
 #: conversation it is — an index built before would hold one as a plain document, for everybody.
-SCHEMA_VERSION = 2
+#: 3 (lot 6, ADR-0060): every item carries `origin_kind` and `person`, and `memory` is a kind.
+#: A file of schema 2 is MIGRATED IN PLACE (`_migrate_2`), not rebuilt: its columns are added, its
+#: marks derived from what it already says, and its conversation lines re-read by the next sync.
+SCHEMA_VERSION = 3
 #: How long a statement waits for a writer's lock before it fails — a sync commits in batches.
 BUSY_SECONDS = 10.0
 #: What a symbolic link at the index's path is told to do (#308): the file is derived, so a regular
@@ -87,7 +93,9 @@ CREATE TABLE IF NOT EXISTS items (
     private INTEGER NOT NULL DEFAULT 0,
     addressed INTEGER NOT NULL DEFAULT 1,
     extra TEXT NOT NULL DEFAULT '{}',
-    vector BLOB
+    vector BLOB,
+    origin_kind TEXT NOT NULL DEFAULT '',
+    person TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS items_grp ON items(grp);
 CREATE INDEX IF NOT EXISTS items_kind ON items(kind);
@@ -172,6 +180,9 @@ class Index:
                       "is not read", self.path, found.get("product"), self.key)
             raise ForeignIndex(f"the index at {self.path} belongs to {found.get('product')!r}, "
                                f"not {self.key!r}")
+        if found.get("schema") == "2":
+            self._migrate_2(con)
+            found["schema"] = str(SCHEMA_VERSION)
         if found.get("schema") not in (None, str(SCHEMA_VERSION)):
             con.close()
             log.info("[%s] the index is of schema %s — rebuilt as %s", self.key,
@@ -184,6 +195,28 @@ class Index:
                 con.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)",
                             (str(SCHEMA_VERSION),))
         return con
+
+    def _migrate_2(self, con: sqlite3.Connection) -> None:
+        """Schema 2 to 3, in place and idempotent: the two columns added when they are not there,
+        `origin_kind` derived from what the item already says (a private flag is a private item, a
+        conversation's line or distillate is a room's, everything else the product's), and every
+        conversation line's group stamped so the next sync reads it again and writes the person
+        digest the old file never held. Nothing is deleted: a crash half way leaves a file the
+        next open finishes."""
+        have = {str(r[1]) for r in con.execute("PRAGMA table_info(items)")}
+        with con:
+            for column in ("origin_kind", "person"):
+                if column not in have:
+                    con.execute(f"ALTER TABLE items ADD COLUMN {column} "  # nosec B608
+                                f"TEXT NOT NULL DEFAULT ''")
+            con.execute("UPDATE items SET origin_kind = CASE WHEN private = 1 THEN 'private' "
+                        "WHEN kind IN ('turn', 'distillate', 'memory') THEN 'room' "
+                        "ELSE 'product' END WHERE origin_kind = ''")
+            con.execute("UPDATE groups SET digest = 'migrated:' || digest "
+                        "WHERE substr(grp, 1, 5) = 'turn:' AND substr(digest, 1, 9) != 'migrated:'")
+            con.execute("INSERT OR REPLACE INTO meta VALUES ('schema', ?)", (str(SCHEMA_VERSION),))
+        log.info("[%s] the index was migrated from schema 2 to %s in place", self.key,
+                 SCHEMA_VERSION)
 
     def _opened(self) -> sqlite3.Connection:
         """The file opened — created `0600` first, and an existing one narrowed to it (#308): it
@@ -238,13 +271,14 @@ class Index:
             cur = con.execute(
                 "INSERT INTO items (id, grp, product, kind, source, locator, title, text, date, "
                 "date_from, origin, audience, status, successor, requirements, cards, "
-                "conversation, private, addressed, extra) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "conversation, private, addressed, extra, origin_kind, person) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (item.id, item.grp, item.product, item.kind, item.source, item.locator,
                  item.title, item.text, item.date, item.date_from, item.origin, item.audience,
                  item.status, item.successor, " ".join(str(n) for n in item.requirements),
                  " ".join(item.cards), item.conversation, int(item.private), int(item.addressed),
-                 json.dumps(item.extra, ensure_ascii=False, sort_keys=True)))
+                 json.dumps(item.extra, ensure_ascii=False, sort_keys=True), item.marked(),
+                 item.person))
             con.execute("INSERT INTO fts (rowid, title, text, terms) VALUES (?,?,?,?)",
                         (cur.lastrowid, item.title, item.text, terms_of(item)))
         con.execute("INSERT OR REPLACE INTO groups VALUES (?, ?)", (grp, digest))
