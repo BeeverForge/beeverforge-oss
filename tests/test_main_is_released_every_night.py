@@ -775,9 +775,10 @@ class Asked:
     start by hand asks for a review."""
 
     def __init__(self, role: str | None = "write", reviewers=(("Team", "release-managers"),),
-                 environment: bool = True, branches=("main",), custom: bool = True):
+                 environment: bool = True, branches=("main",), custom: bool = True,
+                 protected: bool = False):
         self.role, self.reviewers, self.environment = role, reviewers, environment
-        self.branches, self.custom = branches, custom
+        self.branches, self.custom, self.protected = branches, custom, protected
         self.calls: list[str] = []
 
     def __call__(self, command: list[str]) -> str:
@@ -791,8 +792,8 @@ class Asked:
             if not self.environment:
                 raise NIGHT.Stop("`gh api` failed: HTTP 404: Not Found")
             rules = [{"type": "branch_policy"}]
-            policy = ({"protected_branches": False, "custom_branch_policies": True} if self.custom
-                      else None)
+            policy = ({"protected_branches": self.protected, "custom_branch_policies": self.custom}
+                      if self.custom or self.protected else None)
             if self.reviewers:
                 rules.append({"type": "required_reviewers", "reviewers": [
                     {"type": kind, "reviewer": {"slug": name, "login": name}}
@@ -803,7 +804,8 @@ class Asked:
             if self.branches is None:
                 raise NIGHT.Stop("`gh api` failed: HTTP 403: Resource not accessible")
             return json.dumps({"total_count": len(self.branches), "branch_policies": [
-                {"name": name, "type": "branch"} for name in self.branches]})
+                {"name": name, "type": "branch"} if isinstance(name, str)
+                else {"name": name[1], "type": name[0]} for name in self.branches]})
         raise AssertionError(command)
 
 
@@ -850,7 +852,11 @@ def test_a_night_started_again_by_a_person_is_a_start_by_hand():
     (Asked(reviewers=()), "asks nobody"),
     (Asked(reviewers=(("Team", "everybody"),)), "everybody"),
     (Asked(reviewers=(("Team", "release-managers"), ("User", "a-friend"))), "a-friend"),
-    (Asked(custom=False), "from `main` only"),
+    (Asked(custom=False), "does not deploy from `main` only: it allows every branch"),
+    (Asked(custom=False, protected=True),
+     "does not deploy from `main` only: it allows the protected branches"),
+    (Asked(branches=(("tag", "v*"),)), "it allows tag v*"),
+    (Asked(branches=("main", ("tag", "v*"))), "it allows branch main, tag v*"),
     (Asked(branches=()), "from `main` only"),
     (Asked(branches=("main", "dev")), "dev"),
     (Asked(branches=("release/*",)), "release/*"),
@@ -2159,7 +2165,8 @@ def _the_refused_job_runs(tmp_path: Path, go: str) -> tuple[list[list[str]], str
 
 
 @pytest.mark.parametrize("go, said", [
-    ("failure", "a release manager refused it, or nobody answered before its wait ran out"),
+    ("failure", "a release manager refused it, nobody answered before its wait ran out, or its "
+                "job could not start: the run's page says which"),
     ("cancelled", "the run was cancelled while it waited for its go"),
 ])
 def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it(tmp_path, go, said):
@@ -2169,7 +2176,8 @@ def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it(tm
         ["issue", "close", "12", "--repo", "o/r", "--reason", "not planned"]]
     assert comment.startswith("**Release 0.3.1 did not get its go, and nothing was tagged:** ")
     assert said in comment and "by hand, by someone" in comment
-    assert "start the release again" in comment                       # the remedy
+    assert ("To release, start the release again, or re-run this run's failed jobs: that asks "
+            "for the go again, and reopens this issue once it is given.") in comment  # the remedy
     assert "https://github.com/o/r/actions/runs/1" in comment
 
 
@@ -2187,11 +2195,40 @@ def test_a_go_that_passed_says_a_re_run_of_failed_jobs_inherits_it(tmp_path):
             "and tags the commit that already merged once the rehearsal passed again.") in said
 
 
+def _the_reopen_step_runs(tmp_path: Path, state: str) -> list[list[str]]:
+    job = _workflow()["jobs"]["version"]
+    step = _steps(job)[0]
+    assert step.get("id") == "reopen" and step["if"] == "github.run_attempt != '1'"
+    bin_, log = _a_fake_gh(tmp_path, {"issue view 12": state})
+    code, said = _execute(job, step, {"github.token": "a-token", "needs.plan.outputs.issue": "12",
+                                      "needs.plan.outputs.version": "0.3.1"}, tmp_path, bin_)
+    assert code == 0, said
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def test_a_re_run_given_its_go_after_a_refusal_reopens_the_tracking_issue(tmp_path):
+    """#883, review: `refused` closed the issue; a re-run of the failed jobs asks for the go again,
+    and once given, the release goes on and writes in the issue, which is open again."""
+    calls = _the_reopen_step_runs(tmp_path, "CLOSED")
+    assert calls[0][:3] == ["issue", "view", "12"]
+    assert calls[1:] == [
+        ["issue", "reopen", "12", "--repo", "o/r", "--comment",
+         "**This run's failed jobs were re-run, and the release got its go:** it goes on, and "
+         "this issue is open again. https://github.com/o/r/actions/runs/1"]]
+
+
+def test_a_re_run_whose_issue_is_open_writes_nothing_before_its_steps(tmp_path):
+    calls = _the_reopen_step_runs(tmp_path, "OPEN")
+    assert [call[:2] for call in calls] == [["issue", "view"]]
+
+
 def test_the_page_says_a_re_run_of_failed_jobs_inherits_the_first_runs_go():
     night = (ROOT / "docs" / "RELEASING.md").read_text().split("## The night, by itself")[1]
     night = night.split("\n## ")[0]
     assert "**\"Re-run failed jobs\" inherits the first run's go.**" in night
     assert "the rehearsal has to pass again" in night
+    # review: a run whose go did not pass asks for it again, and its closed issue opens again
+    assert "asks for the go again, and reopens the tracking issue once it is given" in night
 
 
 def test_every_command_the_workflows_give_the_script_is_one_it_has():
@@ -2655,6 +2692,8 @@ def _a_fake_gh(tmp_path: Path, answers: dict) -> tuple[Path, Path]:
         "    key = 'graphql ' + ('pull' if 'pullRequest(' in query else 'issue') + ' ' + number\n"
         "elif argv[1] == 'api':\n"
         "    key = argv[2]\n"
+        "elif argv[1:3] == ['issue', 'view']:\n"
+        "    print(answers.get('issue view ' + argv[3], 'OPEN')); sys.exit(0)\n"
         "elif argv[1:3] == ['issue', 'create']:\n"
         "    print('https://github.com/o/r/issues/12'); sys.exit(0)\n"
         "else:\n"
