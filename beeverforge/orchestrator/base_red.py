@@ -118,14 +118,26 @@ def _checkout_dir(branch: str, ref: str) -> str:
     return f"{tempfile.gettempdir()}/beeverforge-base-{digest}"
 
 
+def _anchored(runner: str) -> str:
+    """`runner` with a relative interpreter (`.venv/bin/python`) made absolute against the card's
+    own tree — the base checkout has no `.venv` of its own. `$root` is the card's tree, taken
+    before the `cd`, so this holds on any box whatever its path to the tree."""
+    tokens = shlex.split(runner)
+    if tokens and "/" in tokens[0] and not tokens[0].startswith(("/", "~", "$", "-")):
+        rest = shlex.join(tokens[1:])
+        return f'"$root"/{shlex.quote(tokens[0].removeprefix("./"))} {rest}'.rstrip()
+    return runner
+
+
 def _rerun(box: _Box, ws: Workspace, ref: str, runner: str, ids: list[str],
            parse: Callable[[str], set[tuple[str, str]]], timeout: int
            ) -> set[tuple[str, str]] | None:
     """The tests among `ids` that fail on `ref`, or None when that could not be established."""
     branch = ws.branch
     where = shlex.quote(_checkout_dir(branch, ref))
-    drop = (f"git worktree remove --force {where} >/dev/null 2>&1; rm -rf {where}; "
-            "git worktree prune")
+    # only the entry for the tree THIS code added is dropped: a prune would also forget every
+    # other worktree whose folder happens to be missing at the moment
+    drop = f"git worktree remove --force {where} >/dev/null 2>&1; rm -rf {where}"
     try:
         box.run(workspace=ws, command=drop, timeout=60)  # a leftover of an earlier try
         rc, out = box.run(workspace=ws, timeout=120,
@@ -140,7 +152,8 @@ def _rerun(box: _Box, ws: Workspace, ref: str, runner: str, ids: list[str],
             quoted = " ".join(shlex.quote(i) for i in remaining)
             rc, out = box.run(
                 workspace=ws, timeout=timeout,
-                command=f"cd {where} && {runner} -q -p no:cacheprovider -rfE {quoted}")
+                command=(f'root="$PWD"; cd {where} && {_anchored(runner)} -q '
+                         f"-p no:cacheprovider -rfE {quoted}"))
             if rc == 0:
                 return set()
             if rc == 1:

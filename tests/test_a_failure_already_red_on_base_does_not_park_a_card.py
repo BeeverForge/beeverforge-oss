@@ -277,6 +277,54 @@ def test_the_base_checkout_is_removed_when_the_rerun_times_out(repo, tmp_path):
     assert not Path(base_red._checkout_dir(ws.branch, "main")).exists()
 
 
+# ── 7b. a relative interpreter in the gate, and other worktrees' records ─────────────────────────
+
+def test_a_gate_with_a_relative_interpreter_still_reruns_on_the_base(repo, tmp_path):
+    """This repo's own gate is `.venv/bin/python -m pytest`: the base checkout has no `.venv`."""
+    _base_with(repo, {"a": _RED})
+    gate = ".venv/bin/python -m pytest -q -p no:cacheprovider tests"
+
+    class _WithVenv(_Agent):
+        def execute(self, *, sandbox, workspace, context):
+            (workspace.path / ".venv" / "bin").mkdir(parents=True)
+            py = workspace.path / ".venv" / "bin" / "python"
+            py.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+            py.chmod(0o755)
+            return super().execute(sandbox=sandbox, workspace=workspace, context=context)
+
+    agent = _WithVenv()
+    tracker = spine.FakeTracker(_ticket("2009"), assignees=["someone"])
+    runner = spine._runner(repo, tracker, Manifest(validate={"test": gate},
+                                                   repair_max_attempts=2), tmp_path, agent=agent)
+    result = runner.run("#2009")
+
+    assert result.state is JobState.PR_OPEN
+    assert result.repair_attempts == 0 and agent.briefs == []
+    assert result.base_red == ["tests/test_a.py::test_a"]
+
+
+def test_the_rerun_leaves_the_record_of_another_worktree_whose_folder_is_missing(repo, tmp_path):
+    _base_with(repo, {"a": _RED})
+    sandbox = _Recording(root=tmp_path / "wt")
+    ws = sandbox.prepare(repo_path=repo, base_branch="main", branch="beeverforge/probe")
+    other = tmp_path / "other-tree"
+    _git(["worktree", "add", "--detach", str(other), "main"], repo)
+    import shutil
+    shutil.rmtree(other)
+    from beeverforge.contracts import ValidationResult
+    from beeverforge.orchestrator.machine import _failing_tests
+    failed = ValidationResult(
+        name="test", command=_GATE, exit_code=1, passed=False,
+        output_tail="FAILED tests/test_a.py::test_a - AssertionError\n1 failed in 0.1s\n")
+
+    got = base_red.compare(sandbox=sandbox, ws=ws, ref="main", failing=[failed],
+                           parse=_failing_tests, criteria="", timeout=120)
+
+    assert got is not None
+    assert str(other) in _git(["worktree", "list", "--porcelain"], repo)
+    assert not any("worktree prune" in c for c in sandbox.commands)
+
+
 # ── 8. upgrade: a job parked on a base-red failure resumes into the new comparison ───────────────
 
 def test_a_job_parked_on_a_base_red_failure_resumes_into_the_new_comparison(
