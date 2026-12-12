@@ -23,6 +23,7 @@ import hashlib
 import logging
 import re
 import shlex
+import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Protocol
@@ -36,6 +37,7 @@ log = logging.getLogger("beeverforge.base_red")
 RERUN_TIMEOUT = 600
 
 _SEPARATORS = {"&&", ";", "||", "|"}
+_CONFIG_FLAGS = {"-c", "--config-file", "--rootdir", "-p", "-o"}
 _HEADER = re.compile(r"^_{3,} (.+?) _{3,}$")
 _SECTION = re.compile(r"^={3,}")
 _NOT_FOUND = re.compile(r"not found: (\S+)")
@@ -79,21 +81,41 @@ def runner_of(command: str) -> str | None:
     for i, tok in enumerate(tokens):
         if tok.rsplit("/", 1)[-1] == "pytest":
             start = max((j + 1 for j, t in enumerate(tokens[:i]) if t in _SEPARATORS), default=0)
-            head = tokens[start:i + 1]
-            return shlex.join(head) if head else None
+            head = tokens[start:i + 1] + _config_flags(tokens[i + 1:])
+            return shlex.join(head)
     return None
+
+
+def _config_flags(rest: list[str]) -> list[str]:
+    """The gate's options that decide WHICH config pytest reads, so the rerun reads it too."""
+    kept: list[str] = []
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok in _CONFIG_FLAGS and i + 1 < len(rest) and rest[i + 1] not in _SEPARATORS:
+            kept += [tok, rest[i + 1]]
+            i += 2
+            continue
+        if tok in _SEPARATORS:
+            break
+        if tok.startswith(("--rootdir=", "--config-file=")):
+            kept.append(tok)
+        i += 1
+    return kept
 
 
 def _named(file: str, name: str, criteria: str) -> bool:
     """Whether the card's criteria name this test, or a file it lives in."""
-    if file.rsplit("/", 1)[-1] in criteria:
+    base = file.rsplit("/", 1)[-1]
+    if re.search(rf"(?<![\w.-]){re.escape(base)}(?![\w.])", criteria):
         return True
     func = name.split("::")[-1].split("[")[0]
     return bool(func) and re.search(rf"(?<!\w){re.escape(func)}(?!\w)", criteria) is not None
 
 
 def _checkout_dir(branch: str, ref: str) -> str:
-    return "/tmp/beeverforge-base-" + hashlib.sha256(f"{branch}\0{ref}".encode()).hexdigest()[:16]
+    digest = hashlib.sha256(f"{branch}\0{ref}".encode()).hexdigest()[:16]
+    return f"{tempfile.gettempdir()}/beeverforge-base-{digest}"
 
 
 def _rerun(box: _Box, ws: Workspace, ref: str, runner: str, ids: list[str],

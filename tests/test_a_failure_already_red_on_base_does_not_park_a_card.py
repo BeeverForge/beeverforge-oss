@@ -318,3 +318,14 @@ def test_a_summary_without_the_failed_test_is_cut_from_a_brief():
     kept = base_red.without(out, {("tests/t.py", "test_a")})
     assert "test_c" in kept and "boom c" in kept
     assert "test_a" not in kept and "boom a" not in kept
+
+
+def test_the_gates_config_flags_follow_it_into_the_rerun():
+    got = base_red.runner_of("python -m pytest -c ci/pytest.ini --rootdir=. -q -n 4 tests")
+    assert got == "python -m pytest -c ci/pytest.ini --rootdir=."
+
+
+def test_a_criterion_mentioning_a_name_in_passing_does_not_remove_the_exemption():
+    assert not base_red._named("tests/test_a.py", "test_x", "the test_all.py suite and test_xy")
+    assert base_red._named("tests/test_a.py", "test_x", "fix tests/test_a.py")
+    assert base_red._named("tests/test_a.py", "test_x", "make test_x pass")
