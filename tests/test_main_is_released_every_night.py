@@ -778,8 +778,10 @@ class Asked:
     start by hand asks for a review."""
 
     def __init__(self, role: str | None = "write", reviewers=(("Team", "release-managers"),),
-                 environment: bool = True):
+                 environment: bool = True, branches=("main",), custom: bool = True,
+                 protected: bool = False):
         self.role, self.reviewers, self.environment = role, reviewers, environment
+        self.branches, self.custom, self.protected = branches, custom, protected
         self.calls: list[str] = []
 
     def __call__(self, command: list[str]) -> str:
@@ -793,11 +795,20 @@ class Asked:
             if not self.environment:
                 raise NIGHT.Stop("`gh api` failed: HTTP 404: Not Found")
             rules = [{"type": "branch_policy"}]
+            policy = ({"protected_branches": self.protected, "custom_branch_policies": self.custom}
+                      if self.custom or self.protected else None)
             if self.reviewers:
                 rules.append({"type": "required_reviewers", "reviewers": [
                     {"type": kind, "reviewer": {"slug": name, "login": name}}
                     for kind, name in self.reviewers]})
-            return json.dumps({"name": "release-by-hand", "protection_rules": rules})
+            return json.dumps({"name": "release-by-hand", "protection_rules": rules,
+                               "deployment_branch_policy": policy})
+        if command[2] == "repos/o/r/environments/release-by-hand/deployment-branch-policies":
+            if self.branches is None:
+                raise NIGHT.Stop("`gh api` failed: HTTP 403: Resource not accessible")
+            return json.dumps({"total_count": len(self.branches), "branch_policies": [
+                {"name": name, "type": "branch"} if isinstance(name, str)
+                else {"name": name[1], "type": name[0]} for name in self.branches]})
         raise AssertionError(command)
 
 
@@ -844,6 +855,15 @@ def test_a_night_started_again_by_a_person_is_a_start_by_hand():
     (Asked(reviewers=()), "asks nobody"),
     (Asked(reviewers=(("Team", "everybody"),)), "everybody"),
     (Asked(reviewers=(("Team", "release-managers"), ("User", "a-friend"))), "a-friend"),
+    (Asked(custom=False), "does not deploy from `main` only: it allows every branch"),
+    (Asked(custom=False, protected=True),
+     "does not deploy from `main` only: it allows the protected branches"),
+    (Asked(branches=(("tag", "v*"),)), "it allows tag v*"),
+    (Asked(branches=("main", ("tag", "v*"))), "it allows branch main, tag v*"),
+    (Asked(branches=()), "from `main` only"),
+    (Asked(branches=("main", "dev")), "dev"),
+    (Asked(branches=("release/*",)), "release/*"),
+    (Asked(branches=None), "could not have its branches read (`gh api` failed: HTTP 403"),
 ])
 def test_a_start_by_hand_stops_when_its_environment_would_let_anybody_through(asked, said):
     """GitHub creates an environment a job names and nobody made, with no rule at all: the wait
@@ -1990,6 +2010,107 @@ def _given() -> dict[str, set[str]]:
     return given
 
 
+#: #883: the one `if` that runs a job after a `go` that did not pass. `always()` is needed, as a
+#: `go` whose wait was cancelled is no failure; and it is behind the plan's tracking issue, which
+#: only a `plan` that ran makes, so a skipped `plan` is never run past (review of 9c1e9c7).
+REFUSED_IF = ("always() && needs.plan.outputs.issue != '' && "
+              "(needs.go.result == 'failure' || needs.go.result == 'cancelled')")
+
+
+def test_a_go_that_did_not_pass_has_a_job_of_its_own_that_writes_to_the_issue_and_only_that():
+    """#883: `version` is skipped when `go` fails, and `not-started` needs only `plan`: the issue
+    `plan` opened would stay open and empty."""
+    refused = _workflow()["jobs"]["refused"]
+    assert refused["needs"] == ["plan", "go"] and refused["if"] == REFUSED_IF
+    assert refused["permissions"] == {"issues": "write"}
+    assert "environment" not in refused and "secrets." not in _text(refused)
+    assert [step for step in _steps(refused) if "uses" in step] == []
+    assert refused["env"] == {"GH_TOKEN": "${{ github.token }}",
+                              "ISSUE": "${{ needs.plan.outputs.issue }}",
+                              "VERSION": "${{ needs.plan.outputs.version }}",
+                              "STARTED": "${{ needs.plan.outputs.started }}",
+                              "GO": "${{ needs.go.result }}"}
+
+
+def _the_refused_job_runs(tmp_path: Path, go: str) -> tuple[list[list[str]], str]:
+    """The job `refused` of a run whose `go` ended as `go`, step by step against a fake `gh`: the
+    calls it made, and the comment it wrote."""
+    job = _workflow()["jobs"]["refused"]
+    bin_, log = _a_fake_gh(tmp_path, {})
+    values = {"github.token": "a-token", "needs.plan.outputs.issue": "12",
+              "needs.plan.outputs.version": "0.3.1", "needs.go.result": go,
+              "needs.plan.outputs.started": "by hand, by someone"}
+    for step in _steps(job):
+        assert "if" not in step, step
+        code, said = _execute(job, step, values, tmp_path, bin_)
+        assert code == 0, said
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    comment = tmp_path / "comment.md"
+    return calls, comment.read_text() if comment.exists() else ""
+
+
+@pytest.mark.parametrize("go, said", [
+    ("failure", "a release manager refused it, nobody answered before its wait ran out, or its "
+                "job could not start: the run's page says which"),
+    ("cancelled", "the run was cancelled while it waited for its go"),
+])
+def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it(tmp_path, go, said):
+    calls, comment = _the_refused_job_runs(tmp_path, go)
+    assert calls == [
+        ["issue", "comment", "12", "--repo", "o/r", "--body-file", str(tmp_path / "comment.md")],
+        ["issue", "close", "12", "--repo", "o/r", "--reason", "not planned"]]
+    assert comment.startswith("**Release 0.3.1 did not get its go, and nothing was tagged:** ")
+    assert said in comment and "by hand, by someone" in comment
+    assert ("To release, start the release again, or re-run this run's failed jobs: that asks "
+            "for the go again, and reopens this issue once it is given") in comment  # the remedy
+    assert "https://github.com/o/r/actions/runs/1" in comment
+
+
+def test_a_go_that_passed_says_a_re_run_of_failed_jobs_inherits_it(tmp_path):
+    """#883: "Re-run failed jobs" runs neither `plan` nor `go` again: the go a re-run tags with
+    is this one, and the log of the job that gave it says so."""
+    job = _workflow()["jobs"]["go"]
+    bin_, _ = _a_fake_gh(tmp_path, {})
+    (step,) = _steps(job)
+    code, said = _execute(job, step, {"needs.plan.outputs.started": "by hand, by someone"},
+                          tmp_path, bin_)
+    assert code == 0, said
+    assert "Started by hand, by someone." in said
+    assert ("\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, "
+            "and tags the commit that already merged only once the rehearsal passed on it.") in said
+
+
+def _the_reopen_step_runs(tmp_path: Path, state: str) -> list[list[str]]:
+    job = _workflow()["jobs"]["version"]
+    ids = [one.get("id") for one in _steps(job)]
+    # review: after `still`, so a late re-run of a night another run released stops first
+    assert ids.index("still") < ids.index("reopen") < ids.index("app")
+    step = _steps(job)[ids.index("reopen")]
+    assert step["if"] == "github.run_attempt != '1'"
+    bin_, log = _a_fake_gh(tmp_path, {"issue view 12": state})
+    code, said = _execute(job, step, {"github.token": "a-token", "needs.plan.outputs.issue": "12",
+                                      "needs.plan.outputs.version": "0.3.1",
+                                      "needs.plan.outputs.kind": "nightly"}, tmp_path, bin_)
+    assert code == 0, said
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def test_a_re_run_given_its_go_after_a_refusal_reopens_the_tracking_issue(tmp_path):
+    """#883, review: `refused` closed the issue; a re-run of the failed jobs asks for the go again,
+    and once given, the release goes on and writes in the issue, which is open again."""
+    calls = _the_reopen_step_runs(tmp_path, "CLOSED")
+    assert calls[0][:3] == ["issue", "view", "12"]
+    assert calls[1:] == [
+        ["issue", "reopen", "12", "--repo", "o/r", "--comment",
+         "**This run's failed jobs were re-run, and the release got its go:** it goes on, and "
+         "this issue is open again. https://github.com/o/r/actions/runs/1"]]
+
+
+def test_a_re_run_whose_issue_is_open_writes_nothing_before_its_steps(tmp_path):
+    calls = _the_reopen_step_runs(tmp_path, "OPEN")
+    assert [call[:2] for call in calls] == [["issue", "view"]]
+
+
 def test_every_command_the_workflows_give_the_script_is_one_it_has():
     """Kept as a YAML read: a command the script lacks fails only at 02:00, and one no workflow
     runs is code production never runs (`declare` is the release manager's, by hand)."""
@@ -2066,16 +2187,18 @@ def test_the_order_the_go_and_one_release_at_a_time_are_the_workflow_s_own():
     assert workflow["defaults"] == {"run": {"shell": "bash"}}   # pipefail: `cmd | tee` fails too
     needs = {name: {job["needs"]} if isinstance(job.get("needs"), str) else set(job.get("needs", ()))
              for name, job in jobs.items()}
-    assert needs == {"merge": set(), "plan": set(), "go": {"plan"}, "version": {"plan", "go"},
-                     "rehearse": {"plan", "version"}, "tag": {"plan", "version", "rehearse"},
-                     "after": {"plan", "version", "tag"}, "not-started": {"plan"}}
+    assert needs == {"merge": set(), "plan": set(), "go": {"plan"}, "refused": {"plan", "go"},
+                     "version": {"plan", "go"}, "rehearse": {"plan", "version"},
+                     "tag": {"plan", "version", "rehearse"}, "after": {"plan", "version", "tag"},
+                     "not-started": {"plan"}}
     # only the word `release` goes through without a wait: a missing or misspelt answer waits
     assert jobs["go"]["environment"] == (
         "${{ needs.plan.outputs.go == 'release' && 'release' || 'release-by-hand' }}")
     # no job runs past a plan that was skipped: `always()` would, `failure()` needs one that failed
     assert jobs["not-started"]["if"] == "failure()"
-    for name, job in jobs.items():
-        assert not re.search(r"always\(\)|cancelled\(\)", str(job.get("if", ""))), name
+    for name, job in jobs.items():           # #883: `refused` alone, behind the plan's issue
+        assert name == "refused" and job["if"] == REFUSED_IF or not re.search(
+            r"always\(\)|cancelled\(\)", str(job.get("if", ""))), name
     assert not [name for name in ("rehearse", "tag", "after") if "if" in jobs[name]]
 
 
@@ -2474,6 +2597,90 @@ class Gh(Graph):
             self.writes.append(command)
             return "https://github.com/o/r/issues/12\n" if command[2] == "create" else ""
         return super().__call__(command)
+
+
+# ── #883's steps, run as the runner runs them, until they move into the script ───────────────
+#
+# `refused` and the step `reopen` are inline `gh` in the workflow (#883, a follow-up of #1128):
+# these run them against a fake `gh` and read what they wrote.
+
+_EXPRESSION = re.compile(r"^\$\{\{ (.+?) \}\}$")
+_FROM_A_STEP = re.compile(r"^steps\.([a-z-]+)\.outputs\.([a-z-]+)$")
+
+
+def _a_fake_gh(tmp_path: Path, answers: dict) -> tuple[Path, Path]:
+    """A `gh` that answers `gh api` as `Graph` does, prints an issue's address for
+    `gh issue create`, prints nothing for anything else, and writes down every call."""
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    (tmp_path / "answers.json").write_text(json.dumps(
+        {**answers, **{f"repos/o/r/collaborators/{login}/permission": _role(login)
+                       for login in ROLES}}))
+    log = tmp_path / "gh.log"
+    gh = bin_ / "gh"
+    gh.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"open({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n"
+        f"answers = json.load(open({str(tmp_path / 'answers.json')!r}))\n"
+        "argv = sys.argv\n"
+        "if argv[1:3] == ['api', 'graphql']:\n"
+        "    query = next(w[6:] for w in argv if w.startswith('query='))\n"
+        "    number = next(w[7:] for w in argv if w.startswith('number='))\n"
+        "    key = 'graphql ' + ('pull' if 'pullRequest(' in query else 'issue') + ' ' + number\n"
+        "elif argv[1] == 'api':\n"
+        "    key = argv[2]\n"
+        "elif argv[1:3] == ['issue', 'view']:\n"
+        "    print(answers.get('issue view ' + argv[3], 'OPEN')); sys.exit(0)\n"
+        "elif argv[1:3] == ['issue', 'create']:\n"
+        "    print('https://github.com/o/r/issues/12'); sys.exit(0)\n"
+        "else:\n"
+        "    sys.exit(0)\n"
+        "if key not in answers:\n"
+        "    sys.exit('HTTP 404: Not Found')\n"
+        "print(json.dumps(answers[key]))\n")
+    gh.chmod(0o755)
+    python = bin_ / "python3"                 # the steps say `python3`: this interpreter, then
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+    python.chmod(0o755)
+    return bin_, log
+
+
+def _resolved(env: dict, values: dict, outputs: dict) -> dict:
+    """A job's or a step's `env:`, each `${{ … }}` given the value a run would have: a step's
+    output from what that step wrote, anything else from `values`."""
+    found = {}
+    for name, value in (env or {}).items():
+        asked = _EXPRESSION.match(str(value))
+        assert asked, f"{name}: {value} is not one expression this test can give"
+        if _FROM_A_STEP.match(asked.group(1)) and asked.group(1) not in values:
+            found[name] = outputs.get(_FROM_A_STEP.match(asked.group(1)).group(2), "")
+            continue
+        assert asked.group(1) in values, f"{name}: no value for {asked.group(1)}"
+        found[name] = values[asked.group(1)]
+    return found
+
+
+def _execute(job: dict, step: dict, values: dict, tmp_path: Path, bin_: Path,
+             cwd: Path = ROOT, more: dict | None = None) -> tuple[int, str]:
+    """Run one step's `run` as the runner does (`bash -eo pipefail`), in this repository or in
+    `cwd`, with `more` in the environment."""
+    outputs = _outputs_of(tmp_path)
+    env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(tmp_path),
+           "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(tmp_path / "outputs"),
+           "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"), "RUNNER_TEMP": str(tmp_path),
+           "RUN": "https://github.com/o/r/actions/runs/1",
+           **_resolved(job.get("env"), values, outputs),
+           **_resolved(step.get("env"), values, outputs), **(more or {})}
+    done = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=cwd, env=env,
+                          capture_output=True, text=True, timeout=60)
+    return done.returncode, done.stdout + done.stderr
+
+
+def _outputs_of(tmp_path: Path) -> dict:
+    path = tmp_path / "outputs"
+    lines = path.read_text().splitlines() if path.exists() else []
+    return dict(line.split("=", 1) for line in lines if "=" in line)
 
 
 def _dispatch(issue: str = "") -> list[str]:
