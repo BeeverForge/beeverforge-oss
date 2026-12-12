@@ -81,9 +81,8 @@ MUTATIONS = [
      '                return None, _pick(_JUDGE_UNREAD, "pt-BR")\n'),
 
     ("the module does not hand the vet the project's language", MOD,
-     '                project_name=getattr(self.project, "name", "") or "",\n'
-     '                language=getattr(self.project, "language", None))\n',
-     '                project_name=getattr(self.project, "name", "") or "")\n'),
+     '                language=getattr(self.project, "language", None), gates=gates, board=board)\n',
+     '                gates=gates, board=board)\n'),
 
     ("the decision row names its conversation in the default language", "beeverforge/product/confirm.py",
      '    room = _pick(_PRODUCT_ROOM, getattr(project, "language", None))\n',
