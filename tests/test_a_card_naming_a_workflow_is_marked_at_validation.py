@@ -23,8 +23,10 @@ class _Sink:
 class _PorcelainSandbox:
     def __init__(self, porcelain: str) -> None:
         self.porcelain = porcelain
+        self.calls: list[tuple[object, str, int]] = []
 
-    def run(self, *, workspace, command: str, timeout: int):  # noqa: ARG002
+    def run(self, *, workspace, command: str, timeout: int):
+        self.calls.append((workspace, command, timeout))
         return (0, self.porcelain if "status --porcelain" in command else "")
 
 
