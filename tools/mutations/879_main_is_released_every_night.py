@@ -20,7 +20,9 @@ each decision being a function of `scripts/nightly_release.py`, and the upgrade 
                  the way the installer does, and removes what it made
   the workflow   the order of the jobs, who can read the App's key, and a night that says why
   the go         a night needs none; an admin's start is one; anybody else's waits for the team,
-                 in an environment read before it is named
+                 in an environment read before it is named, that deploys from `main` only
+                 (#883); a go that does not pass is written in the issue, which closes, and a
+                 re-run says it inherits the first run's go
   the scope      every pull request of a release names #881, and a closing word in its notes
                  never reaches its description
   the label      (#982) a merged pull request carrying `HOTFIX_LABEL`, in any case, or closing an
@@ -384,6 +386,107 @@ MUTATIONS = [
     ("the run is asked about whoever started its first attempt", WORKFLOW,
      '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"',
      '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_ACTOR"'),
+
+    # Added (#883): the go a person's start waits for is a go for `main` only.
+    ("THE DEFECT: a start by hand never reads the branches its environment deploys from", SCRIPT,
+     "    _from_main_only(rules, run, repo, cannot, setup)\n",
+     ""),
+
+    ("an environment that deploys from every branch lets the run through", SCRIPT,
+     "    if not policy.get(\"custom_branch_policies\"):\n",
+     "    if False:\n"),
+
+    ("an environment that deploys from main and another branch lets the run through", SCRIPT,
+     '    if named != [f"branch {MAIN}"]:\n',
+     '    if f"branch {MAIN}" not in named:\n'),
+
+    ("branches that cannot be read are taken as main alone", SCRIPT,
+     '        raise Stop(f"{cannot}could not have its branches read ({error}){setup}") from None\n',
+     '        listed = {"branch_policies": [{"name": MAIN}]}\n'),
+
+    # Added (#883): a go that did not pass is written in the issue, which closes.
+    ("THE DEFECT: a refused go leaves its tracking issue open and empty", WORKFLOW,
+     '          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file '
+     '"$RUNNER_TEMP/comment.md"\n          gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY" '
+     '--reason "not planned"\n',
+     "          true\n"),
+
+    ("the issue is written in and left open", WORKFLOW,
+     '          gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY" --reason "not planned"\n',
+     ""),
+
+    ("a go cancelled while it waited is not written", WORKFLOW,
+     " || needs.go.result == 'cancelled')",
+     ")"),
+
+    ("the job runs past a plan that was skipped", WORKFLOW,
+     "    if: always() && needs.plan.outputs.issue != '' && ",
+     "    if: always() && "),
+
+    ("the job does not wait for the go it writes about", WORKFLOW,
+     "    needs: [plan, go]\n    if: always()",
+     "    needs: plan\n    if: always()"),
+
+    ("a cancelled go is said to be refused", WORKFLOW,
+     '          if [ "$GO" = "cancelled" ]; then\n',
+     '          if [ "$GO" = "never" ]; then\n'),
+
+    ("the comment does not say how to release", WORKFLOW,
+     " To release, start the release again, or re-run",
+     " Re-run"),
+
+    ("the go's log does not say a re-run inherits it", WORKFLOW,
+     '          echo "\\"Re-run failed jobs\\" inherits this go: it runs neither the plan nor '
+     'this job again, and tags the commit that already merged only once the rehearsal passed on '
+     'it."\n',
+     ""),
+
+    ("the page no longer says a re-run inherits the first run's go", RELEASING,
+     "**\"Re-run failed jobs\" inherits the first run's go.**",
+     "**\"Re-run failed jobs\" runs the whole release again.**"),
+
+    # Added (#883, review of 40a9e26): each cause said, and a re-run after a refusal.
+    ("an environment that deploys from protected branches is said to allow every branch", SCRIPT,
+     '"the protected branches" if policy.get("protected_branches") else "every branch"',
+     '"every branch"'),
+
+    ("a go whose job could not start is said to be refused", WORKFLOW,
+     ", or its job could not start: the run's page says which\"\n",
+     "\"\n"),
+
+    ("the comment does not say a re-run asks for the go again", WORKFLOW,
+     " or re-run this run's failed jobs: that asks for the go again, and reopens this issue once "
+     "it is given",
+     ""),
+
+    ("THE DEFECT: a re-run given its go goes on into a closed issue", WORKFLOW,
+     '            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment',
+     '            true || gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment'),
+
+    ("an open issue is reopened and a closed one is not", WORKFLOW,
+     '--json state --jq .state)" = "CLOSED" ]; then\n',
+     '--json state --jq .state)" = "OPEN" ]; then\n'),
+
+    ("the reopen step runs only on a first attempt", WORKFLOW,
+     "        if: github.run_attempt != '1'\n",
+     "        if: github.run_attempt == '1'\n"),
+
+    ("the page does not say a refused run's re-run asks for the go again", RELEASING,
+     "jobs, which asks for the go again, and reopens the tracking issue once it is given.",
+     "jobs."),
+
+    # Added (#883, review of a0a838f).
+    ("a late re-run reopens an old issue before `still` stops it", WORKFLOW,
+     '      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ inputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n\n      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n',
+     '      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n\n      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ inputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n'),
+
+    ("the setup does not say the environment deploys from main only", RELEASING,
+     ", or if it deploys from\n  anything but `main`:",
+     ":"),
+
+    ("the page says a re-run always rehearses again", RELEASING,
+     "and only once the rehearsal has passed on it.\nA run",
+     "and the rehearsal has to pass again.\nA run"),
 
     # ── the label (#982) ──────────────────────────────────────────────────────────────────
     ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,

@@ -237,6 +237,19 @@ again, has the go of whoever may tag:
   of them approves it on the run's page. Being able to write here is not being allowed to tag.
 
 `scripts/nightly_release.py go` says which, and the tracking issue says how the release started.
+It also reads `release-by-hand` before any job names it, and stops unless the environment deploys
+from `main` only, as `release` does.
+
+A go that does not pass (a release manager refuses it, nobody answers before its wait runs out,
+or the run is cancelled while it waits) is written in the tracking issue by the job `refused`,
+which then closes the issue: nothing was tagged.
+
+**"Re-run failed jobs" inherits the first run's go.** `plan` and `go` are not run again and their
+outputs are reused, so `tag` pushes the tag without asking anybody. It only finishes a release that
+already had its go, on the commit that already merged, and only once the rehearsal has passed on it.
+A run whose go did not pass has no go to inherit: start the release again, or re-run its failed
+jobs, which asks for the go again, and reopens the tracking issue once it is given. That is for the
+same night only: a re-run of a version another run released since stops at `still`.
 
 What a run does, each step being the one [Making a release](#making-a-release) describes:
 
@@ -288,7 +301,8 @@ says why, as below.
 **A night that cannot release says why in an issue**, and takes no further step:
 - before the release has a tracking issue (a red CI on `main`, a release left half made, a hotfix
   `main` cannot carry), in the issue `The nightly release did not start`, one comment a night;
-- after that, in the tracking issue, which then stays open.
+- after that, in the tracking issue, which then stays open, except when a go was refused: the
+  issue says so and is closed.
 
 A release that stopped after its version pull request merged leaves `main` declaring a final
 version that has no tag. The next night does not release over it: finish that release by hand from
@@ -714,7 +728,8 @@ release manager decides so.
 - **The environment `release-by-hand`**, where a release a person started waits for its go. Its
   one rule is a required review by the team `release-managers`, and nobody else, deployed from
   `main` only. It holds no secret. `scripts/nightly_release.py go` reads it before the job names
-  it, and stops the release if it asks nobody or anybody besides that team: GitHub would create
+  it, and stops the release if it asks nobody or anybody besides that team, or if it deploys from
+  anything but `main`: GitHub would create
   an environment a job names and nobody made, with no rule, and let the run straight through.
 - **The labels** `backport-x.y`, one per release branch that exists (`backport-0.1`,
   `backport-0.2`), and
