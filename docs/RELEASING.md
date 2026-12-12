@@ -301,8 +301,9 @@ says why, as below.
 **A night that cannot release says why in an issue**, and takes no further step:
 - before the release has a tracking issue (a red CI on `main`, a release left half made, a hotfix
   `main` cannot carry), in the issue `The nightly release did not start`, one comment a night;
-- after that, in the tracking issue, which then stays open, except when a go was refused: the
-  issue says so and is closed.
+- after that, in the tracking issue, which then stays open, except when its go did not pass
+  (refused, its wait ran out, its job could not start, or the run was cancelled): the issue says
+  so and is closed.
 
 A release that stopped after its version pull request merged leaves `main` declaring a final
 version that has no tag. The next night does not release over it: finish that release by hand from
