@@ -107,6 +107,29 @@ class Store:
         replace_atomically(self.record_path(record.path, record.digest),
                            record.model_dump_json(indent=1))
 
+    def move_record(self, old: str, new: str, digest: str, *, audience: str) -> bool:
+        """The record of `old`@`digest` kept under `new`, with the audience it has there — the
+        records are keyed by path, so a moved document would otherwise read as one with no text
+        until the next pass. False when there was no record to move."""
+        if not digest:
+            return False
+        record = self.get(old, digest)
+        if record is None:
+            return False
+        self.put(record.model_copy(update={"path": new, "audience": audience,
+                                           "audience_from": "path"}))
+        self.forget_record(old, digest)
+        return True
+
+    def forget_record(self, path: str, digest: str) -> None:
+        """Drop the record of one version of a document that is gone from `path`."""
+        where = self.record_path(path, digest)
+        where.unlink(missing_ok=True)
+        try:
+            where.parent.rmdir()
+        except OSError:
+            log.debug("the record directory %s still holds other versions", where.parent)
+
     def version_lock(self, path: str, digest: str):
         return lock_beside(self.record_path(path, digest))
 
