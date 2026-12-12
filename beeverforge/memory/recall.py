@@ -422,7 +422,8 @@ def render_recall(hits: list[Hit], *, agent_name: str = "", budget: int = DEFAUL
     conversation may inform the answer, but the role never names a person from outside the one it
     is in — so the model is not handed a name it could repeat. The role's own turns keep its name;
     a person becomes "someone", and a private conversation's key, which names its person, becomes
-    "a private conversation". The explicit recall action, asked by an operator, opts into names.
+    "an earlier conversation of yours" (only its own person is ever handed it). The explicit
+    recall action, asked by an operator, opts into names.
 
     WITHOUT NAMES IS THE DEFAULT because this is a privacy rule: a new caller that forgets the
     argument is coy, never a surface that leaks names."""
@@ -439,8 +440,10 @@ def render_recall(hits: list[Hit], *, agent_name: str = "", budget: int = DEFAUL
         if s.store == CHANNEL and s.where in ("", "channel"):
             where = "the channel"
         elif not name_people and is_private(s.where):
-            # the speaker withheld and the key that names them printed beside it said who anyway
-            where = "a private conversation"
+            # the speaker withheld and the key that names them printed beside it said who anyway.
+            # AND NO LABEL THAT SAYS A PRIVATE CONVERSATION EXISTS (ADR-0060): only the asker's
+            # own private lines come back here, so this is "an earlier conversation of yours"
+            where = "an earlier conversation of yours"
         else:
             where = f"`{s.where}`"
         line = f"- {s.ts[:10]} · {who}, in {where}: {s.text}"
