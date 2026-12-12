@@ -82,10 +82,10 @@ MUTATIONS = [
      '                for action in agent_result.actions:\n'
      '                    self._emit(ticket, "agent_action", action,\n'),
     ("the gate repair's actions reach the journal as written", MACHINE,
-     '                                   _gates_brief(validations))\n'
+     '                                   _gates_brief(validations, compared))\n'
      '                for action in rep.actions:\n'
      '                    self._emit(ticket, "agent_action", _without_credentials(action),\n',
-     '                                   _gates_brief(validations))\n'
+     '                                   _gates_brief(validations, compared))\n'
      '                for action in rep.actions:\n'
      '                    self._emit(ticket, "agent_action", action,\n'),
     ("the suppression repair's actions reach the journal as written", MACHINE,
