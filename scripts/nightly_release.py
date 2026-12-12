@@ -369,8 +369,7 @@ def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str
     GitHub's closing links, and one counts only when this merge closed it; the label counts only
     when the last person who put it on holds the triage role or above. `issues` is the issue the
     first check found, given to the check again so that nothing it reads changes when the
-    description is edited after the merge: [] for none. What cannot be read is not a start: a
-    hotfix is something somebody chose, and the night releases the fix all the same."""
+    description is edited after the merge: [] for none. What cannot be read stops by name."""
     run = run or _command
     wanted = label.strip().casefold()
     if not wanted:
@@ -400,12 +399,14 @@ def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str
                 roles[login] = False
         return roles[login]
 
+    # WHAT CANNOT BE READ STOPS BY NAME (review of 9c1e9c7): a read the network dropped four times
+    # is not "no label", which would end the merge's run green and start nothing.
+    by_hand = "start the hotfix by hand with `kind: patch` if it is one"
     try:
         merged = _asked(_PULL_QUERY, pull, repo=repo, run=run).get("pullRequest") or {}
     except (Stop, ValueError, AttributeError) as error:
-        print(f"pull request #{pull} could not be read, so it starts no hotfix: {error}",
-              file=sys.stderr)
-        return "", None
+        raise Stop(f"pull request #{pull} could not be read ({error}), so whether it starts a "
+                   f"hotfix is not known; {by_hand}") from None
     if not merged.get("merged") or merged.get("baseRefName") != "main":
         return "", None
     merged_at = str(merged.get("mergedAt") or "")
@@ -420,8 +421,8 @@ def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str
         try:
             found = _asked(_ISSUE_QUERY, issue, repo=repo, run=run).get("issue") or {}
         except (Stop, ValueError, AttributeError) as error:
-            print(f"issue #{issue}: its labels could not be read: {error}", file=sys.stderr)
-            continue
+            raise Stop(f"issue #{issue} could not be read ({error}); pull request #{pull} closed "
+                       f"it, so whether it starts a hotfix is not known; {by_hand}") from None
         closed = [event for event in (found.get("timelineItems") or {}).get("nodes") or []
                   if event.get("__typename") == "ClosedEvent"]
         closer = (closed[-1].get("closer") or {}) if closed else {}
@@ -786,6 +787,12 @@ def _again(command: list[str]) -> bool:
         return True
     if command[:3] in (["gh", "run", "list"], ["gh", "run", "view"]):
         return True
+    # A GRAPHQL QUERY IS A READ (review of 9c1e9c7): its `-f` and `-F` carry the query and its
+    # variables. A mutation, or a body from a file, may write.
+    if command[:3] == ["gh", "api", "graphql"]:
+        asked = [word[len("query="):].lstrip() for word in command[3:] if word.startswith("query=")]
+        return bool(asked) and all(query.startswith(("query", "{")) for query in asked) \
+            and "--input" not in command
     return command[:2] == ["gh", "api"] and not any(word in _WRITES for word in command[2:])
 
 
