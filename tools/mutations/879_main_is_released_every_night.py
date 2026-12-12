@@ -432,8 +432,8 @@ MUTATIONS = [
      '          if [ "$GO" = "never" ]; then\n'),
 
     ("the comment does not say how to release", WORKFLOW,
-     ' To release, start the release again (docs/RELEASING.md, \\"The night, by itself\\").',
-     ""),
+     " To release, start the release again, or re-run",
+     " Re-run"),
 
     ("the go's log does not say a re-run inherits it", WORKFLOW,
      '          echo "\\"Re-run failed jobs\\" inherits this go: it runs neither the plan nor '
