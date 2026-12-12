@@ -397,9 +397,10 @@ MUTATIONS = [
      '    if not wanted:\n        return "", None\n',
      '    if False:\n        return "", None\n'),
 
-    ("a pull request closed without its merge starts a hotfix", SCRIPT,
-     '    if not merged.get("merged") or merged.get("baseRefName") != "main":\n',
-     '    if merged.get("baseRefName") != "main":\n'),
+    # RETIRED 2026-12-12: "a pull request closed without its merge starts a hotfix" survived once
+    # a label counts only as it was at the merge (review of 4160808): a pull request that is not
+    # merged has no `mergedAt`, so no label counts and the cut cannot be seen. The `merged` check
+    # stays as the line that says it; the label-at-the-merge rows prove the refusal.
 
     ("a pull request merged into another branch starts a hotfix", SCRIPT,
      '    if not merged.get("merged") or merged.get("baseRefName") != "main":\n',
