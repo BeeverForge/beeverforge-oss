@@ -2201,6 +2201,15 @@ def test_the_setup_says_a_start_by_hand_stops_unless_its_environment_deploys_fro
     assert "or if it deploys from anything but `main`" in " ".join(setup.split())
 
 
+def test_the_page_says_every_go_that_did_not_pass_closes_the_issue_not_only_a_refusal():
+    """Review of 9d2fd1e: `refused` closes the issue on a refusal, a wait that ran out, a job that
+    could not start and a cancelled run, and the page says so where it lists what a night writes."""
+    page = " ".join((ROOT / "docs" / "RELEASING.md").read_text().split())
+    assert ("which then stays open, except when its go did not pass (refused, its wait ran out, "
+            "its job could not start, or the run was cancelled): the issue says so and is "
+            "closed.") in page
+
+
 def _the_reopen_step_runs(tmp_path: Path, state: str) -> list[list[str]]:
     job = _workflow()["jobs"]["version"]
     ids = [one.get("id") for one in _steps(job)]
