@@ -152,8 +152,9 @@ MUTATIONS = [
      "    if False:"),
 
     ("the map section never reaches the prompt", ROLE,
-     "        parts += self._map_section()",
-     "        parts += []"),
+     # RE-PINNED 2026-12-09 (lot 6): the sections are gathered, then placed in the answer's order
+     "        sources, mapped, bundle = (self._sources_section(), self._map_section(),\n",
+     "        sources, mapped, bundle = (self._sources_section(), [],\n"),
 
     # RE-PINNED 2026-09-24 (#268 slice 3): the role is handed the turn's sight after the documents
     ("the onboarding's documents are never named", MODULE,

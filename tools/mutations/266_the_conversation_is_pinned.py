@@ -937,8 +937,9 @@ MUTATIONS = [
     # RE-PINNED 2026-11-06 (#437): the same filter, inside `_not_the_platform(...)`
     # RE-PINNED 2026-12-01 (#713): the filter is the window's own, handed the arrival's ts
     ("the current message is handed to the model as its own history", ENGINE,
-     "                                      excluding=arrival_ts)",
-     '                                      excluding="")'),
+     # RE-PINNED 2026-12-09 (lot 6): the read is the whole conversation, by its key
+     "                                      excluding=arrival_ts, whole=True,",
+     '                                      excluding="", whole=True,'),
 
     # RE-PINNED 2026-09-24 (#266 slice 4): the scan moved into `_staged_here`, which finds a
     # proposal by its room OR by its conversation (another person's key in the same one); the cut

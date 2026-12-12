@@ -147,8 +147,11 @@ def test_a_reply_within_the_ceiling_carries_no_mark(store):
 
 
 def test_turns_the_prompts_budget_leaves_out_are_named(store):
-    older = [f"older turn {i:02d} " + "x" * (1000 - len(f"older turn {i:02d} "))
-             for i in range(10)]
+    """SINCE LOT 6 THE BUDGET IS `thread.THRESHOLD` (24,000 characters), and what it leaves out is
+    named while the summary — written after a reply — has not caught up: twelve turns of two
+    thousand characters and the reply pass it."""
+    older = [f"older turn {i:02d} " + "x" * (2000 - len(f"older turn {i:02d} "))
+             for i in range(12)]
     for i, text in enumerate(older):
         _say("person" if i % 2 else "agent", text, i + 1)
     _say("agent", "r" * 1000, 20)
