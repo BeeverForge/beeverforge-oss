@@ -3,6 +3,7 @@
 # WHAT A RUN DOES, which is "Making a release" in RELEASING.md, step by step, with nobody at it:
 #   plan      is there a release tonight, which version, and is `main`'s CI green on its commit
 #   go        a release a person started waits here for a release manager's go
+#   refused   a go that did not pass is written in the tracking issue, which closes
 #   version   the pull request that declares the version and assembles its notes, to its merge
 #   rehearse  the upgrade rehearsal (rule 2) on that merge commit, with the CLI built from it
 #   tag       the tag on that commit, then `release.yml` publishes it, as for a tag made by hand
@@ -300,8 +301,48 @@ jobs:
       - name: who let it through
         env:
           STARTED: ${{ needs.plan.outputs.started }}
+        # "RE-RUN FAILED JOBS" INHERITS THIS GO (#883): it runs neither `plan` nor this job again,
+        # and reuses their outputs, so `tag` pushes the tag without asking anybody. It only
+        # finishes a release that already had its go, on the commit that already merged, and the
+        # rehearsal has to pass again.
         run: |
           echo "Started $STARTED. The run's page names who approved it, when a release manager had to (Actions → this run → approvals)."
+          echo "\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, and tags the commit that already merged once the rehearsal passed again."
+
+  # A GO THAT DID NOT PASS IS WRITTEN IN THE TRACKING ISSUE, WHICH CLOSES (#883): a release
+  # manager refused it, its wait ran out, or the run was cancelled while it waited. `version` is
+  # skipped then, and `not-started` needs `plan` alone, so without this job the issue `plan` opened
+  # would stay open with nothing in it. `always()` because a cancelled `go` is no failure; it is
+  # behind the issue, which only a `plan` that ran makes, so a skipped `plan` is never run past.
+  refused:
+    name: a go that did not pass says so in the tracking issue
+    needs: [plan, go]
+    if: always() && needs.plan.outputs.issue != '' && (needs.go.result == 'failure' || needs.go.result == 'cancelled')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE: ${{ needs.plan.outputs.issue }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      STARTED: ${{ needs.plan.outputs.started }}
+      GO: ${{ needs.go.result }}
+    steps:
+      - name: write it in the tracking issue, and close it
+        run: |
+          if [ "$GO" = "cancelled" ]; then
+            why="the run was cancelled while it waited for its go"
+          else
+            why="a release manager refused it, or nobody answered before its wait ran out"
+          fi
+          {
+            echo "**Release $VERSION did not get its go, and nothing was tagged:** $why. It was started $STARTED. To release, start the release again (docs/RELEASING.md, \"The night, by itself\")."
+            echo
+            echo "$RUN"
+          } > "$RUNNER_TEMP/comment.md"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+          gh issue close "$ISSUE" --repo "$GITHUB_REPOSITORY" --reason "not planned"
 
   version:
     name: the version pull request

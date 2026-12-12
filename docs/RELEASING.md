@@ -240,13 +240,14 @@ again, has the go of whoever may tag:
 It also reads `release-by-hand` before any job names it, and stops unless the environment deploys
 from `main` only, as `release` does.
 
-A go that is refused, or whose approval times out, is written in the tracking issue, which is then
-closed: nothing was tagged.
+A go that does not pass (a release manager refuses it, nobody answers before its wait runs out,
+or the run is cancelled while it waits) is written in the tracking issue by the job `refused`,
+which then closes the issue: nothing was tagged.
 
 **"Re-run failed jobs" inherits the first run's go.** `plan` and `go` are not run again and their
 outputs are reused, so `tag` pushes the tag without asking anybody. It only finishes a release that
 already had its go, on the commit that already merged, and the rehearsal has to pass again. A
-release that was refused is not finished that way: start it again.
+run whose go did not pass has no go to inherit: start the release again.
 
 What a run does, each step being the one [Making a release](#making-a-release) describes:
 
