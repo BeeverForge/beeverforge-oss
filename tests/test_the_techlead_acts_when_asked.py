@@ -456,3 +456,91 @@ async def test_the_yes_to_a_staged_merge_goes_through_run_staged_with_the_yes_sa
     assert again.ok and again.data["staged"]
     accepted = await catalog.run_staged(project="podbeam", by=BY)
     assert accepted.ok and calls[-1][1] is BY and calls[-1][0] == "merge"
+
+
+# -- review of #1084, third round: the list that refused is the list named --------------------------
+
+def _a_project_with_two_lists():
+    """`ana` and `bruno` may make the Tech Lead act; `carla` alone approves for the product."""
+    from beeverforge.contracts.product import ProductConfig
+    from beeverforge.contracts.project import Project
+
+    return Project(name="podbeam", repo_path="/t", language="en", channel_id="C0OPS",
+                   admins=["ana", "bruno"],
+                   product=ProductConfig(docs_repo="a/b", channel_id="C0PROD", agent_name="Nina",
+                                         admins=["carla"]))
+
+
+@pytest.mark.asyncio
+async def test_a_reorder_the_product_refuses_names_the_products_people_and_no_others(monkeypatch):
+    """Through the real door, the real row and the real module: a project admin who is not a
+    product admin types `reorder`, and `ProductModule.reorder` refuses by `product.admins`."""
+    project = _a_project_with_two_lists()
+    monkeypatch.setattr(catalog, "_project", lambda name: (project, None))
+
+    out = await catalog._floor_say_as_an_intent("reorder #5 #3 #9", project="podbeam", by=BY,
+                                                confirm_first=True)
+
+    assert out is not None and not out.ok and out.code == DENIED
+    assert out.data["refusal"] == "not_yours", "the module refused, not the door"
+    assert out.message.startswith("I did not reorder #5 #3 #9: ")
+    assert "carla" in out.message, "the people who may reorder are the product's"
+    assert "bruno" not in out.message and "Who may" not in out.message, (
+        "the project's admins were named for a refusal the product made: the row refuses them too")
+
+
+@pytest.mark.asyncio
+async def test_a_reorder_the_door_refuses_names_the_projects_admins(monkeypatch):
+    project = _a_project_with_two_lists()
+    monkeypatch.setattr(catalog, "_project", lambda name: (project, None))
+
+    out = await catalog._floor_say_as_an_intent("reorder #5 #3 #9", project="podbeam",
+                                                by=Actor(id="dani"), confirm_first=True)
+
+    assert out is not None and not out.ok and out.code == DENIED
+    assert "refusal" not in out.data, "the door refused: the row never ran"
+    assert "Who may: ana, bruno." in out.message and "carla" not in out.message
+
+
+def test_only_a_refusal_the_door_made_gets_the_projects_admins():
+    assert catalog._door_refused(refused(DENIED, "dani is not allowed to skip."))
+    assert not catalog._door_refused(refused(DENIED, "ask carla.", refusal="not_yours"))
+    assert not catalog._door_refused(refused(INVALID, "say which tickets."))
+    assert not catalog._door_refused(done("skip done"))
+
+
+# -- review of #1084, third round: an order beside the production words is said --------------------
+
+@pytest.mark.asyncio
+async def test_an_order_beside_a_production_release_is_not_done_and_the_reply_says_so(performed):
+    out = await catalog._floor_say_as_an_intent(
+        "resume #56, the release to production waits on it", project="podbeam", by=BY,
+        confirm_first=True)
+
+    assert out is not None and not out.ok and out.code == DENIED and performed == []
+    assert out.data["read_as"] == "production"
+    assert out.message.startswith("I did not approve anything: ")
+    assert "I did not resume #56 either" in out.message
+    assert "Say `resume #56` by itself" in out.message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("said", ["approve production for #87",
+                                  "merge #87 before the release to prod"])
+async def test_a_production_sentence_the_matcher_reads_no_order_in_says_only_that(said, performed):
+    """`merge #87 before the release to prod` is no order to the matcher (`match_floor_intent`
+    answers None for it), so nothing was dropped and the reply adds nothing."""
+    assert match_floor_intent(said) is None
+    out = await catalog._floor_say_as_an_intent(said, project="podbeam", by=BY,
+                                                confirm_first=True)
+
+    assert out is not None and not out.ok and performed == []
+    assert out.message == ("I did not approve anything: a production release is approved by a "
+                           "person, on the panel, and never by me for somebody else.")
+
+
+def test_the_order_beside_is_said_with_its_cards():
+    assert catalog._the_order_beside(None) == ""
+    assert "`reorder #5 #3 #9`" in catalog._the_order_beside(
+        ("reorder", {"numbers": ["5", "3", "9"]}))
+    assert "`resume #56`" in catalog._the_order_beside(("resume", {"ref": "#56"}))

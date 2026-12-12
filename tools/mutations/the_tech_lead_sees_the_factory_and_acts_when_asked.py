@@ -40,7 +40,7 @@ MUTATIONS = [
      '        if confirm_first and intent == "stop":\n            return _confirm_once(project, intent, ref, by)\n',
      ""),
     ("a refusal no longer names who may", CAT,
-     '        if outcome.code == DENIED:\n            said += f" {_who_may(project)}"',
+     '        if _door_refused(outcome):\n            said += f" {_who_may(project)}"',
      "        pass"),
     ("the result is not said as what was done", CAT,
      '        said = f"I did {intent} {subject}: {outcome.message}"',
@@ -132,4 +132,17 @@ MUTATIONS = [
     ("a queue the watch cannot judge fails the whole round", "beeverforge/runtime/temporal/activities.py",
      "    except Exception as exc:  # noqa: BLE001 — one unreadable queue must not fail the whole round\n",
      "    except ZeroDivisionError as exc:  # noqa: BLE001\n"),
+    # -- review of #1050, third round: the list that refused is the list named, and an order
+    # beside the production words is said
+    ("a refusal the product made is given the project's admins as well", CAT,
+     '    return outcome.code == DENIED and not outcome.data.get("refusal")',
+     "    return outcome.code == DENIED"),
+    ("a refusal that is no denial is given the project's admins", CAT,
+     '    return outcome.code == DENIED and not outcome.data.get("refusal")',
+     '    return not outcome.data.get("refusal")'),
+    ("an order beside the production words is dropped without a word", CAT,
+     '"else." + _the_order_beside(match_floor_intent(said)),', '"else.",'),
+    ("the order beside the production words is said without its cards", CAT,
+     '    subject = " ".join(f"#{n}" for n in numbers) or (f"#{ref}" if ref else "")',
+     '    subject = ""'),
 ]

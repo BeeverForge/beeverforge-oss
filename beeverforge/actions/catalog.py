@@ -4542,14 +4542,45 @@ def _who_may(project: str) -> str:
             else "Who may: an admin of this project (the panel lists them).")
 
 
+def _door_refused(outcome: Outcome) -> bool:
+    """Did the DOOR refuse this, for want of an admin of the project, and not the row itself?
+
+    THE LIST THAT REFUSED IS THE LIST NAMED (review of #1084). The door's sentence names nobody, so
+    `_who_may` adds `Project.admins` to it. A product row refuses a second time inside itself, by
+    `product.admins` (`product/module.py::may_act`): `reorder` is the one the chat performs. That
+    refusal is the module's own sentence, which says who can ("ask Ana or Bruno"), and it carries
+    the module's word in `data["refusal"]`. Adding the project's admins to it sent the person to
+    people the row refuses as well, and a project admin to themselves."""
+    return outcome.code == DENIED and not outcome.data.get("refusal")
+
+
+def _the_order_beside(matched) -> str:
+    """What a sentence that names a production release ALSO ordered, said so that it is not lost.
+
+    The production words stop the whole sentence, and the order in it with them: "resume #56, the
+    release to production waits on it" was answered "I did not approve anything" and the resume
+    was dropped without a word (review of #1084). Nothing more is done now; the reply says what
+    was read and how to ask for it."""
+    if not matched:
+        return ""
+    intent, captures = matched
+    numbers = [str(n) for n in captures.get("numbers") or []]
+    ref = str(captures.get("ref") or "").lstrip("#")
+    subject = " ".join(f"#{n}" for n in numbers) or (f"#{ref}" if ref else "")
+    order = f"{intent} {subject}".strip()
+    return (f" I did not {order} either: I do nothing in a sentence that names a production "
+            f"release. Say `{order}` by itself and I will take it.")
+
+
 def _said_done(intent: str, subject: str, outcome: Outcome, project: str, extra: dict) -> Outcome:
     """What an instruction performed in the chat answers: what was done and its result, or that it
-    was not and why -- naming who may when the door said DENIED (#1027)."""
+    was not and why -- naming who may when the door said DENIED (#1027), and leaving a product
+    row's own refusal as the module worded it (`_door_refused`)."""
     if outcome.ok:
         said = f"I did {intent} {subject}: {outcome.message}"
     else:
         said = f"I did not {intent} {subject}: {outcome.message}"
-        if outcome.code == DENIED:
+        if _door_refused(outcome):
             said += f" {_who_may(project)}"
     return Outcome(ok=outcome.ok, message=said, code=outcome.code,
                    data={**dict(outcome.data), "read_as": intent, **extra})
@@ -4598,7 +4629,8 @@ async def _floor_say_as_an_intent(said: str, *, project: str, by: Actor,
         if names_production(said):
             return refused(DENIED, "I did not approve anything: a production release is approved "
                                    "by a person, on the panel, and never by me for somebody "
-                                   "else.", read_as="production", performed=None)
+                                   "else." + _the_order_beside(match_floor_intent(said)),
+                           read_as="production", performed=None)
     matched = match_floor_intent(said)
     if not matched:
         return None
