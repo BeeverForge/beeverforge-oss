@@ -877,6 +877,13 @@ def fragments_in(root: Path) -> list[str]:
 WAITS = (15, 30, 60)
 #: How a wait is waited: the tests take it.
 _pause = time.sleep
+
+
+def _now() -> dt.datetime:
+    """The wall clock, in one place, so a test sets the night instead of reading it."""
+    return dt.datetime.now(ZONE)
+
+
 #: What makes a `gh api` call one that writes. With none of them it is a GET.
 _WRITES = ("-X", "--method", "-f", "--raw-field", "-F", "--field", "--input")
 
@@ -1324,7 +1331,7 @@ def main(argv: list[str] | None = None) -> int:
                          f"/actions/runs/{os.environ['GITHUB_RUN_ID']}")
             print(pull_request(
                 args.version, repo=repo, issue=args.issue, where=where, author=args.author,
-                today=dt.datetime.now(ZONE).date().isoformat(),
+                today=_now().astimezone(ZONE).date().isoformat(),
                 timeout=float(os.environ.get("RELEASE_PR_TIMEOUT", "2400")),
                 poll=float(os.environ.get("RELEASE_PR_POLL", "20")),
             ))
