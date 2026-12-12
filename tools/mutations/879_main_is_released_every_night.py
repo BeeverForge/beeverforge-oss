@@ -437,7 +437,8 @@ MUTATIONS = [
 
     ("the go's log does not say a re-run inherits it", WORKFLOW,
      '          echo "\\"Re-run failed jobs\\" inherits this go: it runs neither the plan nor '
-     'this job again, and tags the commit that already merged once the rehearsal passed again."\n',
+     'this job again, and tags the commit that already merged only once the rehearsal passed on '
+     'it."\n',
      ""),
 
     ("the page no longer says a re-run inherits the first run's go", RELEASING,
@@ -473,6 +474,19 @@ MUTATIONS = [
     ("the page does not say a refused run's re-run asks for the go again", RELEASING,
      "jobs, which asks for the go again, and reopens the tracking issue once it is given.",
      "jobs."),
+
+    # Added (#883, review of a0a838f).
+    ("a late re-run reopens an old issue before `still` stops it", WORKFLOW,
+     '      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ inputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n\n      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n',
+     '      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n\n      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ inputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n'),
+
+    ("the setup does not say the environment deploys from main only", RELEASING,
+     ", or if it deploys from\n  anything but `main`:",
+     ":"),
+
+    ("the page says a re-run always rehearses again", RELEASING,
+     "and only once the rehearsal has passed on it.\nA run",
+     "and the rehearsal has to pass again.\nA run"),
 
     # ── the label (#982) ──────────────────────────────────────────────────────────────────
     ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,
