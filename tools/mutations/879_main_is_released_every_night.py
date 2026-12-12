@@ -511,6 +511,29 @@ MUTATIONS = [
      "wait behind it**",
      "                echo \"- **while this run waits"),
 
+    # ── what cannot be read (review of 9c1e9c7) ────────────────────────────────────────────
+    ("THE DEFECT: a GraphQL read the network drops is never tried again", SCRIPT,
+     '    if command[:3] == ["gh", "api", "graphql"]:\n',
+     "    if False:\n"),
+
+    ("a GraphQL mutation is tried again like a read", SCRIPT,
+     '        return bool(asked) and all(query.startswith(("query", "{")) for query in asked) \\\n',
+     "        return bool(asked) and True \\\n"),
+
+    ("THE DEFECT: a pull request that cannot be read is read as no label", SCRIPT,
+     '        raise Stop(f"pull request #{pull} could not be read ({error}), so whether it starts a "\n'
+     '                   f"hotfix is not known; {by_hand}") from None\n',
+     '        return "", None\n'),
+
+    ("an issue that cannot be read is skipped", SCRIPT,
+     '            raise Stop(f"issue #{issue} could not be read ({error}); pull request #{pull} closed "\n'
+     '                       f"it, so whether it starts a hotfix is not known; {by_hand}") from None\n',
+     "            continue\n"),
+
+    ("a job runs past a plan that was skipped", WORKFLOW,
+     "    if: failure()\n",
+     "    if: always()\n"),
+
     # ── two close merges are one release (review of 42f2609) ──────────────────────────────
     ("THE DEFECT: the later of two close merges releases a second patch, or fails", SCRIPT,
      "        if merge is not None and not fragments \\\n",
