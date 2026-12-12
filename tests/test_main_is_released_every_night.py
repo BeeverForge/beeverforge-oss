@@ -3375,7 +3375,8 @@ def test_releasing_says_how_the_night_s_trigger_starts_the_night_and_how_to_name
         assert said in night, said
     setup = " ".join(page.split("## One-time setup")[1].split("\n## ")[0].split())
     for said in ("**The night's trigger** (#1136)", "**a machine account**",
-                 "`Actions: Read and write`", "`beeverforge-infra`", "`distribution/aws`",
+                 "`Actions: Read and write`", "**the connection that holds the token**",
+                 "both in `beeverforge-infra`, under `distribution/`",
                  f"**the repository variable `{NIGHT.TRIGGER}`**",
                  "Only an admin can set a repository variable", f"`{NIGHT.OWN_TOKEN}`",
                  "**Set the variable before the rule is turned on.**", "`release-by-hand`",

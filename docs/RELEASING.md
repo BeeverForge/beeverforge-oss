@@ -232,9 +232,9 @@ and `patch` is [a hotfix](#a-hotfix). Both are the next patch.
 
 **The night's trigger starts it at 02:05 UTC** (#1136). Nine runs a night did not help: GitHub
 created one a day, 7 to 14 hours late, and on 2026-12-12 none by 13:18 UTC, so v0.3.1 to v0.3.9
-were published between 09:09 and 16:43 UTC. An EventBridge rule in BeeverForge's AWS account
-(`beeverforge-infra`, `distribution/aws`) starts the workflow with `workflow_dispatch` at 02:05
-UTC, as a machine account. The repository variable `NIGHTLY_TRIGGER` names that account's login
+were published between 09:09 and 16:43 UTC. A scheduled rule in BeeverForge's cloud account, kept
+in `beeverforge-infra`, starts the workflow with `workflow_dispatch` at 02:05 UTC, as a machine
+account. The repository variable `NIGHTLY_TRIGGER` names that account's login
 ([One-time setup](#one-time-setup-done-once-per-repository-by-an-admin)), and its run is the
 night's, and nothing more:
 - only the first attempt of a dispatch by that account is the night's run. Whoever starts the run
@@ -755,9 +755,9 @@ release manager decides so.
     `beeverforge-panel` only, with one permission, `Actions: Read and write` (GitHub adds
     `Metadata: Read` to every token). It can start, re-run and cancel a workflow's runs, and
     cannot push, merge, open or label anything;
-  - **the EventBridge connection that holds the token**, and the rule that sends
-    `{"ref":"main"}` to `nightly-release.yml`'s `dispatches` at 02:05 UTC, in `beeverforge-infra`,
-    `distribution/aws`;
+  - **the connection that holds the token**, and the rule that sends `{"ref":"main"}` to
+    `nightly-release.yml`'s `dispatches` at 02:05 UTC, both in `beeverforge-infra`, under
+    `distribution/`;
   - **the repository variable `NIGHTLY_TRIGGER`** (Settings → Secrets and variables → Actions →
     Variables), set to that account's login. Only an admin can set a repository variable. Never
     `github-actions[bot]`, the workflow's own token, which dispatches a merge's hotfix: every run
