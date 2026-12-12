@@ -64,6 +64,7 @@ STATUS_MAP: dict[JobState, str] = {
     JobState.ON_HOLD: "Needs Action",
     JobState.BLOCKED: "Needs Action",  # parked on a DecisionRequest — options are in the ticket
     JobState.FAILED: "Needs Action",
+    JobState.NEEDS_WORKFLOW_CHANGE: "Needs Action",  # a person applies the dropped workflow patch
     JobState.MERGED: "In review",  # merged → deploying/verifying, still overseen
     JobState.STAGING_VERIFYING: "In review",
     # A PRODUCTION GATE IS A PERSON (#166) — `view.ATTENTION_STATES` has always named it, so the

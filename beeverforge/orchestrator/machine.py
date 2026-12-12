@@ -99,7 +99,7 @@ from beeverforge.policy.census import vanished as census_vanished
 from beeverforge.policy.protected import violations as protected_violations
 from beeverforge.product.model import WITHHELD_CREDENTIAL, scrub_credentials
 from beeverforge.techlead import voice as tl_voice
-from beeverforge.techlead.classify import CODE, ENVIRONMENT, TREE, UNKNOWN
+from beeverforge.techlead.classify import CODE, ENVIRONMENT, REQUIREMENT, TREE, UNKNOWN
 
 _SETUP_TIMEOUT = 1800
 #: The census ENUMERATES; it does not build. `_SETUP_TIMEOUT` is sized for `dotnet restore`
@@ -1828,6 +1828,59 @@ def _note_left_out(runner: JobRunner, ticket: Ticket, left_out: list[str]) -> No
         runner._note_left_out_binaries(ticket, left_out)
 
 
+#: The most workflow files whose dropped diff is kept, and the most characters of patch a pull
+#: request's body or a ticket's comment carries. A forge refuses a body past 65 536 characters, and
+#: a patch cut short would not apply, so a patch past the cap is left out and SAID to be (#1122).
+_MAX_PATCHED_WORKFLOWS = 50
+_MAX_PATCH_CHARS = 30000
+
+
+def _fenced(text: str, language: str = "") -> list[str]:
+    """`text` as a fenced block no line of it can close: the fence is one backtick longer than the
+    longest run in the text (the writer of the text cannot choose the fence)."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [f"{fence}{language}", text.rstrip("\n"), fence]
+
+
+def _dropped_patch(runner: object) -> str:
+    """The diff `_commit` dropped from the workflow files, as one patch `git apply` accepts on the
+    base branch, or "" when none was kept (#1122)."""
+    kept: dict[str, str] = getattr(runner, "_stripped_patches", {})
+    return "".join(kept[p] if kept[p].endswith("\n") else kept[p] + "\n" for p in sorted(kept))
+
+
+def _patch_lines(patch: str, *, apply_on: str) -> list[str]:
+    """The sentences and the fenced block that hand a person the dropped patch."""
+    if not patch:
+        return ["The diff could not be kept, so the change has to be written again from the "
+                "card."]
+    if len(patch) > _MAX_PATCH_CHARS:
+        return [f"The dropped diff is {len(patch)} characters, too long to carry here whole (a "
+                "cut patch would not apply), so it has to be written again from the card."]
+    return [f"The dropped diff, as a patch — save it as `workflows.patch` and run "
+            f"`git apply workflows.patch` {apply_on}:", "", *_fenced(patch, "diff")]
+
+
+#: A failing test the way pytest names it in the short summary at the end of a run, and the counts
+#: of its last line. The summary is the only place a gate's own output says which tests failed.
+_FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (\w[\w./-]*\.py)(?:::\S*)?", re.M)
+_COUNTED = re.compile(r"\b(\d+) (?:failed|errors?)\b")
+
+
+def _failing_test_files(output: str) -> set[str]:
+    """The test files a gate's output names as failing — or an EMPTY set when it cannot say that it
+    named them all: no short summary at all, or a summary counting more failures than it lists (the
+    gate keeps only the last lines of what it printed). A reading that might be partial must never
+    be taken for the whole of it (#1122)."""
+    named = [m for m in _FAILED_TEST.finditer(output)]
+    counted = sum(int(n) for n in _COUNTED.findall(output))
+    if not named or counted == 0 or len(named) < counted:
+        return set()
+    files = {m.group(1) for m in named}
+    return {f for f in files if ".." not in f.split("/")}
+
+
 def _dropped_from_the_commit(runner: object) -> list[str]:
     """The pull request's sections for what `_commit` dropped: CI/workflow changes the bot may not
     push, and files left out of the commit (#801). Empty when nothing was dropped."""
@@ -1841,6 +1894,8 @@ def _dropped_from_the_commit(runner: object) -> list[str]:
             "ticket could land — **a human must apply them separately**:",
         ]
         lines += [f"- `{p}`" for p in stripped]
+        lines += ["", *_patch_lines(_dropped_patch(runner), apply_on="on this pull request's "
+                                    "branch")]
     # A reader must not mistake a binary that is not in this pull request for one that never
     # existed.
     left_out = sorted(getattr(runner, "_left_out_binaries", set()))
@@ -2587,8 +2642,13 @@ class JobRunner:
 
             # Bounded repair loop (D-12): let the agent fix failing validations.
             attempts = 0
+            # A GATE THAT FAILS ONLY ON TESTS THAT READ WHAT `_commit` DROPPED is not a diff to
+            # repair (#1122): no edit of the code makes a test read a workflow the bot may not
+            # push. Asked after every gate run, so the loop below never spends a repair on it.
+            needs_workflow = self._failures_read_only_dropped_paths(ws, validations)
             while (
                 not _all_passed(validations)
+                and not needs_workflow
                 # A GATE THAT COULD NOT RUN IS NOT A DIFF TO REPAIR. Entering this loop spends the
                 # whole repair budget — real model calls, on real money — asking an agent to fix
                 # code that is not what is wrong, and ends in a hold naming the wrong cause.
@@ -2617,6 +2677,13 @@ class JobRunner:
                 passes.append(PassAccount(kind=f"gate repair {attempts}", words=_pass_words(rep),
                                           head=self._head(ws)))
                 touched, validations = self._validate(ws, ticket)
+                needs_workflow = self._failures_read_only_dropped_paths(ws, validations)
+
+            if needs_workflow:
+                return self._hand_over_the_workflow_change(
+                    ticket, owner, ws, branch, validations, attempts,
+                    resume_handle=rep.resume_handle if attempts else agent_result.resume_handle,
+                    touched=touched, passes=passes, account=account)
 
             # Stopped repairing because the ticket got too expensive (not because it's
             # green): hold with a cost reason rather than the generic "validations failed".
@@ -4898,10 +4965,10 @@ class JobRunner:
                         "that CI files were dropped, but not which ones", exc)
             return
         # porcelain lines are "XY path" (and "XY old -> new" on a rename) — we want the paths
-        paths = {
-            ln[3:].strip().split(" -> ")[-1].strip('"')
-            for ln in out.splitlines() if ln.strip()
-        }
+        entries = [(ln[:2], ln[3:].strip().split(" -> ")[-1].strip('"'))
+                   for ln in out.splitlines() if ln.strip()]
+        paths = {path for _, path in entries}
+        self._keep_the_dropped_diff(ws, entries)
         known: set[str] = getattr(self, "_stripped_workflows", set())
         fresh = sorted(p for p in paths if p and p not in known)
         if not fresh:
@@ -4912,6 +4979,102 @@ class JobRunner:
             "⚠️ CI/workflow change dropped from the commit (the bot is denied the `workflows` "
             f"permission — human-only by design): {', '.join(fresh)}",
         )
+
+    def _failures_read_only_dropped_paths(
+            self, ws: Workspace, validations: list[ValidationResult]) -> bool:
+        """Whether the blocking gates failed, and EVERY test they name as failing sits in a file
+        that reads a path `_commit` dropped (#1122).
+
+        Conservative on every side: nothing dropped, a gate that never ran, a failing gate that
+        names no test (or fewer than it counts), a file that cannot be read, or one failing test
+        file that reads none of the dropped paths — each is "no", and the repair loop runs as it
+        always did. The test file is the unit: a test reads a path through its module's helpers as
+        often as in its own body."""
+        dropped = sorted(getattr(self, "_stripped_workflows", set()))
+        if not dropped or _all_passed(validations) or _never_ran(validations):
+            return False
+        failing = _failing_gates(validations)
+        if not failing:
+            return False
+        files: set[str] = set()
+        for gate in failing:
+            named = _failing_test_files(gate.output_tail)
+            if not named:
+                return False
+            files |= named
+        needles = sorted({*dropped, *(p.rsplit("/", 1)[-1] for p in dropped)})
+        grep = "grep -qF " + " ".join(f"-e {shlex.quote(n)}" for n in needles)
+        for test_file in sorted(files):
+            try:
+                rc, _ = self.sandbox.run(
+                    workspace=ws, command=f"{grep} -- {shlex.quote(test_file)}", timeout=60)
+            except Exception as exc:  # noqa: BLE001 — unknown is "no": the loop runs as before
+                log.warning("could not read %s to see whether it reads a dropped workflow (%s)",
+                            test_file, exc)
+                return False
+            if rc != 0:
+                return False
+        return True
+
+    def _hand_over_the_workflow_change(
+            self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str,
+            validations: list[ValidationResult], attempts: int, *, resume_handle: object,
+            touched: list[str], passes: list[PassAccount], account: str) -> RunResult:
+        """Park the card as `needs_workflow_change`: the gate failed only on tests that read a
+        workflow file the bot may not push, so a person applies the dropped patch (#1122).
+
+        The agent's work is pushed like any gate park's, the patch is said on the card, and the
+        verdict is declared (`REQUIREMENT`: a person acts) so the tech-lead never reads the failing
+        tests' own names as a throttle and resumes the job."""
+        dropped = sorted(getattr(self, "_stripped_workflows", set()))
+        secrets = self._in_the_gates_reach()
+        reason = ("this card needs a workflow change only a person can apply: the bot may not "
+                  "push " + ", ".join(f"`{p}`" for p in dropped) + ", and the gate fails only on "
+                  "tests that read it, so no repair was spent and no second gate was run")
+        reason += "\n\n" + _failing_gates_said(validations, secrets)
+        result = RunResult(
+            ticket_id=ticket.id, state=JobState.NEEDS_WORKFLOW_CHANGE, branch=branch,
+            touched_components=touched, validations=validations, repair_attempts=attempts,
+            total_cost_usd=self._reported_cost(), spent_turns=getattr(self, "_turns", 0),
+            agent_runs=getattr(self, "_agent_runs", []),
+            agent_account=account[:4 * AGENT_ACCOUNT_MAX], agent_account_chars=len(account),
+            agent_passes=passes, hold_cause=REQUIREMENT,
+        )
+        result.resume_handle = self._preserve_for_hold(ticket, ws, resume_handle)
+        where = _where_the_work_is(branch, self._preserve_outcome, self._kept_after_cleanup(ws),
+                                   self._preserve_refusal)
+        result.note = reason + "\n\n" + where
+        patch = _dropped_patch(self)
+        said = "\n".join([
+            f"{f'@{owner} ' if owner else ''}Needs a person — {reason}", "",
+            *_patch_lines(patch, apply_on=f"on branch `{branch}`"), "",
+            "Then Resume: the gate runs again with the change in place.", "", where])
+        self._say_on_ticket(ticket.id, said)
+        self._set_state(ticket, JobState.NEEDS_WORKFLOW_CHANGE, reason=result.note)
+        return self._charged(result)
+
+    def _keep_the_dropped_diff(self, ws: Workspace, entries: list[tuple[str, str]]) -> None:
+        """Keep, per workflow file about to be stripped, its diff against HEAD — new files too — so
+        a person applies it with `git apply` and never rebuilds it (#1122). HEAD is the base's
+        workflow files, because every commit before this one stripped them too. The latest diff of
+        a file wins; a file a later pass left unchanged keeps the diff it had. Best effort, like
+        the note: a diff that could not be read leaves the file named and its diff unkept."""
+        kept: dict[str, str] = vars(self).setdefault("_stripped_patches", {})
+        for status, path in entries[:_MAX_PATCHED_WORKFLOWS]:
+            if not path.startswith(".github/workflows/"):
+                continue
+            quoted = shlex.quote(path)
+            diff = "git diff --no-ext-diff --src-prefix=a/ --dst-prefix=b/"
+            command = (f"{diff} --no-index -- /dev/null {quoted}" if status == "??"
+                       else f"{diff} HEAD -- {quoted}")
+            try:
+                rc, text = self.sandbox.run(workspace=ws, command=command, timeout=60)
+            except Exception as exc:  # noqa: BLE001 — the strip itself still runs
+                log.warning("could not keep the dropped diff of %s (%s)", path, exc)
+                continue
+            # `--no-index` exits 1 when the files differ, which is the answer, not a failure
+            if rc in (0, 1) and text.strip():
+                kept[path] = text
 
     def _note_left_out_binaries(self, ticket: Ticket, names: list[str]) -> None:
         """Remember and announce the files `_commit` leaves out (#801), each once: the file stays

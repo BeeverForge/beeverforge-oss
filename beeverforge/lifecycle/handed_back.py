@@ -61,6 +61,7 @@ OUTCOMES: dict[JobState, CardEvent] = {
     JobState.ON_HOLD: CardEvent.PARKED,
     JobState.BLOCKED: CardEvent.PARKED,
     JobState.FAILED: CardEvent.PARKED,
+    JobState.NEEDS_WORKFLOW_CHANGE: CardEvent.PARKED,
     # A PRODUCTION GATE IS A STAGE (#448 slice 6): the change waits there to be tried before it
     # reaches everyone, and the record says so — no column can (`table.READ_FROM_THE_RECORD`)
     JobState.AWAITING_PROD_APPROVAL: CardEvent.STAGED,

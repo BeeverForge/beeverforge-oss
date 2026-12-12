@@ -73,6 +73,15 @@ class JobState(StrEnum):
     #: reason that one is.
     CLAIMED_ELSEWHERE = "claimed_elsewhere"
 
+    #: THE CARD NEEDS A CHANGE ONLY A PERSON CAN MAKE (#1122): the agent wrote under
+    #: `.github/workflows/`, the commit dropped it (the bot may not push a workflow file), and the
+    #: gate then failed only on tests that read what was dropped. No edit of the code settles
+    #: that, so the job parks at once — no repair, no second gate — and hands over the dropped
+    #: diff as a patch. A park like `ON_HOLD`, and one a person answers, so it keeps the card's
+    #: claim; declared after `CLAIMED_ELSEWHERE` for the reason that one is (never between
+    #: `MERGED` and `DONE`).
+    NEEDS_WORKFLOW_CHANGE = "needs_workflow_change"
+
 
 #: THE STATES PAST THE MERGE, read off the machine's own order: every state from `MERGED` to
 #: `DONE`, as ADR-0001 D-12 lays them out. A job that ENDED in one of them landed its change. It
@@ -90,7 +99,8 @@ PAST_THE_MERGE = frozenset(
 #: two lists would let the boot release a claim the exit kept. `CLAIMED_ELSEWHERE` is no park: the
 #: claim is another deployment's, never this job's to release.
 KEEPS_ITS_CLAIM = frozenset({JobState.ON_HOLD, JobState.NEEDS_REFINEMENT, JobState.BLOCKED,
-                             JobState.PAUSED, JobState.CLAIMED_ELSEWHERE})
+                             JobState.PAUSED, JobState.CLAIMED_ELSEWHERE,
+                             JobState.NEEDS_WORKFLOW_CHANGE})
 
 #: THE REASON A CANCELLED JOB'S ENDING CARRIES (`JobWorkflow.run`): it is journalled `on_hold`, so
 #: the panel holds it for a person to dismiss, and IT IS NO PARK — nobody is answering a job that

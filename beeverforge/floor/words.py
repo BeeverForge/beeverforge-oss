@@ -68,6 +68,7 @@ STATES: dict[str, tuple[str, str]] = {
     "failed": ("", "Stopped"),
     "split": ("", "Split into smaller cards"),
     "claimed_elsewhere": ("", "Claimed by another deployment — this one did not work it"),
+    "needs_workflow_change": ("", "Needs a person to apply the workflow change"),
     # beside `JobState`: the engine's own row (`view._domain_state`) …
     "running": ("", "Running"),
     # … a standing pull-request wait, in the engine's own words for what it is on (#148) …

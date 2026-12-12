@@ -3606,7 +3606,7 @@ class JobWorkflow:
             # workflow and silently free the floor with the ticket abandoned, violating
             # single-line strict (ADR-0010: every non-progressing outcome parks).
             if result.state in (JobState.NEEDS_REFINEMENT, JobState.ON_HOLD, JobState.FAILED,
-                                JobState.BLOCKED):
+                                JobState.BLOCKED, JobState.NEEDS_WORKFLOW_CHANGE):
                 if self._skipped:  # the operator already gave up inside the merge loop
                     return result
                 parked = result
