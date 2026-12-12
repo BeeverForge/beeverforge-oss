@@ -488,6 +488,12 @@ MUTATIONS = [
      "and only once the rehearsal has passed on it.\nA run",
      "and the rehearsal has to pass again.\nA run"),
 
+    # Added (#883, review of 9d2fd1e).
+    ("the page says only a refused go closes the issue", RELEASING,
+     "except when its go did not pass\n  (refused, its wait ran out, its job could not start, or the "
+     "run was cancelled): the issue says\n  so and is closed.",
+     "except when a go was refused: the\n  issue says so and is closed."),
+
     # ── the label (#982) ──────────────────────────────────────────────────────────────────
     ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,
      '        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main '
