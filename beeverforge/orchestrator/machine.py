@@ -1540,6 +1540,20 @@ def _spec_gate(ticket: Ticket) -> None:
     # TODO(next): referenced docs/deps exist (repo-dependent) + optional LLM judge score.
 
 
+_WORKFLOW_PATH = re.compile(r"\.github/workflows/[\w./-]*[\w-]")
+
+
+def workflow_paths_named(ticket: Ticket) -> list[str]:
+    """The paths under `.github/workflows/` the card's criteria name, sorted, each once.
+
+    The bot may not push a workflow file (`_commit` strips it), so a card that needs one can never
+    pass its gate; naming it is the earliest sign, read before any gate runs."""
+    found: set[str] = set()
+    for criterion in ticket.acceptance_criteria:
+        found.update(m.rstrip(".") for m in _WORKFLOW_PATH.findall(criterion.text))
+    return sorted(found)
+
+
 def spec_verdict(ticket: Ticket) -> str:
     """What pickup would say about this ticket: `""` when the gate takes it, its refusal otherwise.
 
@@ -4287,6 +4301,17 @@ class JobRunner:
         """Deterministic spec-quality gate (D-8). Must NOT judge front/back — that is
         resolved from the diff (D-6). An optional LLM score is a later second stage."""
         _spec_gate(ticket)
+        # A card naming a workflow file needs a person to apply it (the bot may not push one).
+        # Marked here, in the record, before any gate runs; `_commit`'s strip still catches the
+        # card this misses.
+        named = workflow_paths_named(ticket)
+        self._workflow_named = named
+        if named:
+            self._emit(
+                ticket, "warning",
+                "⚠️ the criteria name a workflow file, which the bot may not push (CI/CD is "
+                f"human-only) — a person must apply that change: {', '.join(named)}",
+            )
 
     def _plan_gate(
         self, ticket: Ticket, plan: str, owner: str | None, branch: str
