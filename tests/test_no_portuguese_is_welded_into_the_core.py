@@ -125,6 +125,16 @@ RECOGNISERS = {
     ("beeverforge/product/index/search.py", "_CAPITALISED"): "A-Z",
     ("beeverforge/product/index/search.py", "_NOT_NAMES"): "what when where",
     ("beeverforge/product/index/search.py", "_ASKING"): "hold holds",
+    # DECLARED 2026-12-09 (lot 3 S1, readiness): what reads the card's own text for what it points
+    # at but the builder cannot open — a card, a table of a document, an attachment, a screen, a
+    # business paper. A card is written in either language, so each table carries both.
+    ("beeverforge/product/readiness.py", "_NAMED"): "card",
+    ("beeverforge/product/readiness.py", "_LOCATOR"): "table",
+    ("beeverforge/product/readiness.py", "_LOCATED"): "from",
+    ("beeverforge/product/readiness.py", "_AS_WRITTEN"): "written",
+    ("beeverforge/product/readiness.py", "_ATTACHED"): "attached",
+    ("beeverforge/product/readiness.py", "_UI"): "button",
+    ("beeverforge/product/readiness.py", "_DOCUMENT_TITLE"): "contract",
     # DECLARED 2026-12-09 (#1028): what reads WHICH language a person writes in — the words each
     # language does not share with the others, English first, and the letters only one of them uses
     # (English owns none and says so with an empty row under `en`).
