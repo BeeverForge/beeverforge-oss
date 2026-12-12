@@ -739,6 +739,17 @@ NARRATION: dict[str, dict[str, str]] = {
     "ask.park-question": {
         "en": "The work on this card stopped because: {note} What should be done?",
         "pt-BR": "O trabalho neste cartão parou porque: {note} O que deve ser feito?"},
+    "ask.asked-gate": {
+        "en": "{marker}\n{mention} — before this card can be queued I looked in the product's "
+              "record and it does not settle:\n{questions}\n\nAnswer in the conversation, in "
+              "Needs action in the product area. I will write your answer on the card and in the "
+              "product's record. Your answer does not queue the card: ask me to queue it once "
+              "it is ready.",
+        "pt-BR": "{marker}\n{mention} — antes deste cartão entrar na fila, procurei no registro "
+                 "do produto e ele não resolve:\n{questions}\n\nResponda na conversa, em "
+                 "Precisa de ação, na área do produto. Escrevo a sua resposta no cartão e no "
+                 "registro do produto. A sua resposta não coloca o cartão na fila: peça-me que o "
+                 "coloque quando estiver pronto."},
     "ask.nothing-asked": {
         "en": "asked the product's record first: {answered} settled, {asked} put to the requester",
         "pt-BR": "perguntei antes ao registro do produto: {answered} resolvida(s), {asked} para o "
@@ -828,6 +839,53 @@ NARRATION: dict[str, dict[str, str]] = {
     "board.q.generic": {
         "en": "{card} cannot start yet: {reason} What should it say instead?",
         "pt-BR": "{card} ainda não pode começar: {reason} O que ele deveria dizer no lugar?"},
+    # ── a needs-action conversation: what the Tech Lead says in it (#1033) ───
+    "action.blocks.now": {
+        "en": "{card} is stopped until this is settled.",
+        "pt-BR": "{card} está parado até isto ser resolvido."},
+    "action.blocks.soon": {
+        "en": "{card} is queued and I expect it to stop: it will need this answered.",
+        "pt-BR": "{card} está na fila e espero que ele pare: vai precisar desta resposta."},
+    "action.blocks.gate": {
+        "en": "{card} cannot go into To do until this is settled.",
+        "pt-BR": "{card} não pode entrar na fila até isto ser resolvido."},
+    "action.seed.question": {
+        "en": "Before {card} can go on I need to know:\n{questions}",
+        "pt-BR": "Antes de {card} seguir, preciso saber:\n{questions}"},
+    "action.seed.reopened": {
+        "en": "I have a new question about {card}:\n{questions}",
+        "pt-BR": "Tenho uma nova pergunta sobre {card}:\n{questions}"},
+    "action.seed.found": {
+        "en": "I looked in the product's record first. {found}",
+        "pt-BR": "Procurei antes no registro do produto. {found}"},
+    "action.seed.found-nothing": {
+        "en": "What is recorded does not settle it.",
+        "pt-BR": "O que está registrado não resolve."},
+    "action.seed.found-quotes": {
+        "en": "It says: {quotes}. That does not settle it.",
+        "pt-BR": "Ele diz: {quotes}. Isso não resolve."},
+    "action.seed.po": {
+        "en": "{who}, tell me how you see it, in your own words. If a document settles it, attach "
+              "it here. When I have your answer I will ask you to confirm before I give it to "
+              "the Tech Lead.",
+        "pt-BR": "{who}, conte como você vê isto, com as suas palavras. Se um documento resolve, "
+                 "anexe aqui. Quando eu tiver a sua resposta, peço a sua confirmação antes de "
+                 "entregá-la ao Tech Lead."},
+    "action.ack.conversation": {
+        "en": "Thank you. I wrote your answer on {card} and in the product's record. "
+              "{card} goes on.",
+        "pt-BR": "Obrigado. Escrevi a sua resposta em {card} e no registro do produto. "
+                 "{card} segue."},
+    "action.ack.gate": {
+        "en": "Thank you. I wrote your answer on {card} and in the product's record. Ask me to "
+              "queue it again and I will check it once more.",
+        "pt-BR": "Obrigado. Escrevi a sua resposta em {card} e no registro do produto. Peça de "
+                 "novo para colocá-lo na fila e eu confiro mais uma vez."},
+    "action.ack.card": {
+        "en": "{who} answered this on {card}, so it is settled: the answer is in the product's "
+              "record and {card} goes on.",
+        "pt-BR": "{who} respondeu isto em {card}, então está resolvido: a resposta está no "
+                 "registro do produto e {card} segue."},
     "preflight.too-large": {
         "en": "Pre-flight: too large for one ticket ({why})\nProposed split:\n{children}",
         "pt-BR": "Pré-voo: grande demais para um ticket só ({why})\nDivisão proposta:"

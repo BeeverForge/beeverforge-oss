@@ -207,8 +207,8 @@ MUTATIONS = [
     # producer is on the panel's path — so the guard now fails when one LEAVES it, cut here
     ("a staging producer leaves the panel's path — a request typed there is never staged",
      ENGINE,
-     "    offered = gestures(ex, answer) or staging(ex, answer)\n",
-     "    offered = gestures(ex, answer)\n"),
+     "    offered = _offer_the_answer(ex, answer) or gestures(ex, answer) or staging(ex, answer)\n",
+     "    offered = _offer_the_answer(ex, answer) or gestures(ex, answer)\n"),
     # ── after the second review: the VALUE at every hop, keyword kept ─────────────────────────
     # re-pinned 2026-10-19: the route hands the gate `user` (the answering credential's id) now,
     # not `by` (the record's name) — the claim, the transport's value, is unchanged

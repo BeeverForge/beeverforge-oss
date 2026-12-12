@@ -208,11 +208,16 @@ def _cards(index: Index, con, cards, member: str, done: Synced) -> None:
 
 def _said(index: Index, con, said, done: Synced) -> None:
     from beeverforge.memory.recall import CONVERSATION
+    from beeverforge.product.shared import is_action_key
 
     known = Index.groups(con, "turn:")
     with con:
         for line in said:
             if getattr(line, "store", CONVERSATION) != CONVERSATION or not str(line.text).strip():
+                continue
+            if is_action_key(str(line.where or "")):
+                # A NEEDS-ACTION CONVERSATION IS NOT THE PRODUCT'S TO SEARCH (#1094): only the
+                # person asked and the admins read it, and what it settles is recorded elsewhere
                 continue
             item = from_turn(line, product=index.key)
             version = digest_of(item.text, item.addressed)
