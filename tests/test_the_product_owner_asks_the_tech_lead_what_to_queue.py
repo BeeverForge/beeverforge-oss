@@ -247,7 +247,7 @@ async def test_a_door_that_refuses_the_move_is_said_and_nothing_is_called_queued
     assert "queued" not in answer["said"].lower().replace("not queued", "")
 
 
-async def test_the_answer_is_in_the_language_of_the_person():
+async def test_the_answer_is_in_the_language_of_the_project():
     answer = await techlead_asks.ask_queue(World(language="pt-BR"), "10", by="ana")
     assert "fila" in answer["said"] and "queue" not in answer["said"]
 
@@ -431,13 +431,32 @@ async def test_a_queue_the_board_will_not_rank_says_which_card_and_stops():
 
 # ── the live world: a card nobody could check is never queued (review of #1059, F2/F9) ─────────
 
-def _live_world(monkeypatch, *, judged=({}, False), todo=()):
+def _the_check_answers(monkeypatch, verdicts_and_asked, conclusive=None):
+    """The start check, doubled AS IT ANSWERS: the `(verdicts, asked)` pair, and the `judged` set a
+    caller hands in filled with the refs whose verdict is conclusive: every one of them, unless
+    `conclusive` names fewer (a card cleared without the project's checks is in the verdicts and
+    not in it)."""
+    from beeverforge.techlead import sight
+
+    verdicts, _asked = verdicts_and_asked
+
+    def _judge(*_a, judged=None, **_k):
+        if judged is not None:
+            judged.update(verdicts if conclusive is None else conclusive)
+        return verdicts_and_asked
+
+    monkeypatch.setattr(sight, "judge", _judge)
+
+
+def _live_world(monkeypatch, *, judged=({}, False), todo=(), conclusive=None, proj=None,
+                real_check=False):
     from beeverforge.actions import catalog
     from beeverforge.techlead import sight
 
     monkeypatch.setattr(sight, "todo_cards", lambda *a, **k: (list(todo), ""))
-    monkeypatch.setattr(sight, "judge", lambda *a, **k: judged)
-    proj = SimpleNamespace(name="acme", language="en")
+    if not real_check:
+        _the_check_answers(monkeypatch, judged, conclusive)
+    proj = proj or SimpleNamespace(name="acme", language="en")
     world = catalog._LiveWorld(proj, tracker=SimpleNamespace(), board=None,
                                by=catalog.Actor(id="mara", via="panel"))
     moved: list = []
@@ -482,7 +501,7 @@ async def test_a_card_the_check_found_ready_is_queued(monkeypatch):
     assert moved == ["10"] and answer["ok"]
 
 
-async def test_an_unchecked_card_is_said_in_the_persons_language_and_asks_nobody(monkeypatch):
+async def test_an_unchecked_card_is_said_in_the_projects_language_and_asks_nobody(monkeypatch):
     world, moved = _live_world(monkeypatch, judged=({}, False))
     world.language = "pt-BR"
     world.ask_first = lambda *a, **k: (_ for _ in ()).throw(AssertionError("a person was asked"))
@@ -676,3 +695,150 @@ def test_a_board_whose_stages_cannot_be_read_says_so_and_never_raises(monkeypatc
     board = board_view.product_board(SimpleNamespace(name="acme", language="en"))
 
     assert board["read"] is False and "stage map is unreadable" in board["why"]
+
+
+# ── review of #1093, fourth round (F1): cleared without the project's checks is not "ready" ────
+#
+# `sight.judge` clears a card when nothing blocks it, and says in `judged` whether that verdict is
+# conclusive. With the project's manifest out of reach its gates are not known, the criterion no
+# check can prove is not judged, and the card comes back cleared and OUTSIDE `judged`. The queue
+# request and the board read took that for "ready".
+
+LAYOUT = "The two panels are aligned in the layout of the dashboard"
+
+
+def _a_registered_project():
+    from beeverforge.contracts.product import ProductConfig
+    from beeverforge.contracts.project import Project, ProviderRef
+
+    return Project(name="acme", repo_path="/t", language="en",
+                   tracker=ProviderRef(kind="github", repo="acme/app"),
+                   forge=ProviderRef(kind="github", repo="acme/app"),
+                   product=ProductConfig(docs_repo="acme/docs", agent_name="Nina"))
+
+
+def _a_card_about(number: int, criterion: str):
+    return Ticket(id=f"#{number}", title="A card", repo="acme/app", objective="x",
+                  acceptance_criteria=[AcceptanceCriterion(text=criterion)],
+                  raw="Executes **REQ-0007**")
+
+
+@pytest.fixture
+def no_manifest(monkeypatch):
+    """THE OUTAGE: the worker's checkout of the code repository cannot be reached, so the
+    project's gates are not known. Everything else of the start check is the real one."""
+    from beeverforge.runtime import repo_cache
+
+    monkeypatch.setattr(repo_cache.RepoCache, "sync", lambda self, *a, **k: None)
+
+
+@pytest.fixture
+def a_project_with_no_browser_gate(monkeypatch):
+    """The same project with its manifest read: one blocking gate, the tests, and none that can
+    prove a layout."""
+    from beeverforge.techlead import sight
+
+    manifest = SimpleNamespace(components={}, validation={
+        "tests": SimpleNamespace(command="pytest -q", advisory=False)})
+    monkeypatch.setattr(sight, "_manifest_of", lambda project: manifest)
+
+
+async def _asked_to_queue(monkeypatch, card):
+    world, moved = _live_world(monkeypatch, proj=_a_registered_project(), real_check=True)
+    world.card = lambda ref: card
+    # what only a person can settle is put to a person first; here nobody can be asked
+    world.ask_first = lambda *a, **k: SimpleNamespace(outcome="nobody")
+    return await techlead_asks.ask_queue(world, "10", by="mara"), moved
+
+
+async def test_a_card_the_real_check_could_not_judge_is_not_queued_and_is_said_not_checked(
+        monkeypatch, no_manifest, caplog):
+    """Through the REAL `sight.judge` and the real `_LiveWorld.verdict`, with the manifest out of
+    reach: the card was moved to To do and the answer said "everything it must do has a check
+    that proves it"."""
+    with caplog.at_level("WARNING"):
+        answer, moved = await _asked_to_queue(monkeypatch, _a_card_about(10, LAYOUT))
+
+    assert moved == [], "a card nobody could judge was moved to To do"
+    assert not answer["ok"] and answer["outcome"] == "not-ready"
+    assert "could not check" in answer["said"], answer["said"]
+    assert "has a check that proves it" not in answer["said"]
+    assert "BEEVERFORGE_QUEUE_UNCHECKED" in caplog.text
+    assert "the project's checks could not be read" in caplog.text
+
+
+async def test_the_same_card_with_the_checks_known_is_refused_for_what_no_check_proves(
+        monkeypatch, a_project_with_no_browser_gate):
+    """What the false "ready" hid: with the gates read, this card is not ready at all."""
+    answer, moved = await _asked_to_queue(monkeypatch, _a_card_about(10, LAYOUT))
+
+    assert moved == [] and not answer["ok"]
+    assert "could not check" not in answer["said"] and LAYOUT in answer["said"], answer["said"]
+
+
+async def test_a_card_the_real_check_cleared_with_the_checks_known_is_queued(
+        monkeypatch, a_project_with_no_browser_gate):
+    answer, moved = await _asked_to_queue(monkeypatch, _a_card_about(10, "It works"))
+
+    assert moved == ["10"] and answer["ok"], answer["said"]
+
+
+async def test_a_card_the_check_cleared_but_did_not_judge_is_not_queued_either(monkeypatch):
+    """The double, answering as the real check does in that round: cleared, and not in `judged`."""
+    world, moved = _live_world(monkeypatch, judged=({"10": None}, True), conclusive=())
+
+    answer = await techlead_asks.ask_queue(world, "10", by="mara")
+
+    assert moved == [] and not answer["ok"] and answer["outcome"] == "not-ready"
+    assert "could not check" in answer["said"], answer["said"]
+
+
+def _the_board_read(monkeypatch, *cards):
+    """The product's board read (`board_view.product_board`) over a backlog of `cards`, with the
+    start check as the caller left it."""
+    from beeverforge.memory import store as loop_store
+    from beeverforge.product import board as product_board_module
+    from beeverforge.techlead import sight
+
+    tickets = [_board_ticket(str(c.id).lstrip("#"), "Backlog") for c in cards]
+    by_ref = {str(c.id).lstrip("#"): c for c in cards}
+    monkeypatch.setattr(product_board_module, "read_board", lambda *a, **k: (tickets, ""))
+    monkeypatch.setattr(product_board_module, "stages_for", lambda *a, **k: STAGES)
+    monkeypatch.setattr(sight, "todo_cards", lambda *a, **k: ([], ""))
+    monkeypatch.setattr(loop_store, "read", lambda name: [])
+    tracker = SimpleNamespace(get_ticket=lambda ref: by_ref[str(ref).lstrip("#")])
+    board = board_view.product_board(_a_registered_project(), jobs=[], tracker=tracker)
+    assert board["read"], board["why"]
+    return board
+
+
+def test_the_board_does_not_call_ready_a_card_the_real_check_could_not_judge(
+        monkeypatch, no_manifest):
+    board = _the_board_read(monkeypatch, _a_card_about(10, LAYOUT), _a_card_about(11, "It works"))
+
+    assert [(c["ref"], c["ready"], c["reason"]) for c in board["columns"]["backlog"]] == [
+        ("10", None, ""), ("11", None, "")], "a card nobody could judge is shown as ready"
+    assert any("2 backlog card(s)" in gap and "could not be read" in gap
+               for gap in board["gaps"]), board["gaps"]
+
+
+def test_the_board_says_ready_and_not_ready_when_the_checks_are_known(
+        monkeypatch, a_project_with_no_browser_gate):
+    board = _the_board_read(monkeypatch, _a_card_about(10, LAYOUT), _a_card_about(11, "It works"))
+
+    stuck, ready = board["columns"]["backlog"]
+    assert stuck["ready"] is False and LAYOUT in stuck["reason"]
+    assert ready["ready"] is True and ready["reason"] == ""
+    assert not any("could not be read" in gap for gap in board["gaps"]), board["gaps"]
+
+
+def test_the_board_reads_only_the_verdicts_the_check_calls_conclusive(monkeypatch):
+    """The double: both cards cleared, one of them outside `judged`."""
+    _the_check_answers(monkeypatch, ({"10": None, "11": None}, True), conclusive={"11"})
+
+    board = _the_board_read(monkeypatch, _a_card_about(10, "It works"),
+                            _a_card_about(11, "It works"))
+
+    unjudged, judged = board["columns"]["backlog"]
+    assert unjudged["ready"] is None and judged["ready"] is True
+    assert any("1 backlog card(s)" in gap for gap in board["gaps"]), board["gaps"]

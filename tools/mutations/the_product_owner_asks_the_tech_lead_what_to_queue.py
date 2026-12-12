@@ -13,7 +13,9 @@ The claims, each held by a test this plan cuts under:
     flight" only while it is recent;
   - (second review of #1059) a request whose ref the ledger cuts is still closed; the world's
     blocking reads run off the event loop; an answer of the record never moves a backlog card; the
-    board read never raises.
+    board read never raises;
+  - (fourth review of #1059) a card the start check cleared without the project's checks is not
+    queued and not drawn as ready, and a card it cleared with them still is.
 """
 
 TEST = "tests/test_the_product_owner_asks_the_tech_lead_what_to_queue.py"
@@ -123,4 +125,21 @@ MUTATIONS = [
      "    except Exception as exc:  # noqa: BLE001 — the stage map, the tracker, the check: a reader "
      "degrades\n",
      "    except ZeroDivisionError as exc:  # noqa: BLE001\n"),
+
+    # -- fourth review of #1059 (F1): a card cleared without the project's checks is not "ready"
+    ("a card the check cleared without the project's checks is queued as ready", CATALOG,
+     "        if not asked or ref not in found or ref not in judged:",
+     "        if not asked or ref not in found:"),
+    ("the queue request does not ask the check which verdicts are conclusive, so no card is ever "
+     "queued", CATALOG,
+     "                                   siblings=[*self.todo(), card], judged=judged)",
+     "                                   siblings=[*self.todo(), card])"),
+    ("the board draws as ready a card the check cleared without the project's checks", VIEW,
+     "    verdicts = {ref: verdict for ref, verdict in verdicts.items() if ref in judged}\n", ""),
+    ("the board read does not say that cards went unchecked", VIEW,
+     "    if unjudged:\n        gaps.append(", "    if False:\n        gaps.append("),
+    ("the board read does not ask the check which verdicts are conclusive, so no card is ever "
+     "ready", VIEW,
+     "                                  siblings=[*todo, *cards], judged=judged)",
+     "                                  siblings=[*todo, *cards])"),
 ]

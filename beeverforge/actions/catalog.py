@@ -5881,17 +5881,23 @@ class _LiveWorld:
     def verdict(self, card):
         from beeverforge.techlead import sight
 
+        judged: set[str] = set()
         found, asked = sight.judge(self.proj, [card], tracker=self.tracker, language=self.language,
-                                   siblings=[*self.todo(), card])
+                                   siblings=[*self.todo(), card], judged=judged)
         ref = str(card.id).lstrip("#")
-        if not asked or ref not in found:
+        if not asked or ref not in found or ref not in judged:
             # A CHECK THAT DID NOT RUN IS NOT A "READY" (review of #1059): `None` queues the card
             # as the Tech Lead, with an answer that says everything it must do has a check.
+            # NEITHER IS ONE THAT RAN WITHOUT THE PROJECT'S CHECKS (fourth round): with the
+            # manifest out of reach `judge` clears the card and leaves it out of `judged`, and a
+            # criterion no check can prove was never looked at. Only a conclusive verdict queues.
             from beeverforge.product import techlead_asks
 
             log.warning("BEEVERFORGE_QUEUE_UNCHECKED [%s] the start check did not run for #%s "
                         "(%s) — the card is not queued", self.proj.name, ref,
-                        "readiness module absent" if not asked else "the check failed for it")
+                        "readiness module absent" if not asked
+                        else "the check failed for it" if ref not in found
+                        else "the project's checks could not be read, so it was not judged")
             return techlead_asks.unchecked(card, self.language)
         return found[ref]
 

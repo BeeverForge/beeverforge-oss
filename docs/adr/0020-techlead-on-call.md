@@ -148,12 +148,16 @@ arrive are worth reading, because they are the ones nothing automatic could fix.
 
 - The product owner SEES the board and has no power to put a card in To do; the Tech Lead says what
   is ready. A person asks it to queue a backlog card or to move a queued card before or after
-  another one (`product_ask_queue`, `product_ask_reorder`), and it answers in place, in the person's
+  another one (`product_ask_queue`, `product_ask_reorder`), and it answers in place, in the project's
   language, with ITS authority (an admin of the floor named `techlead`) and never the asker's: the
   moves go through the same door the panel's buttons use (`card_move`) and the board's own ranking.
 - To queue, the Tech Lead runs the start check (`product/readiness.py`, with the project's gates, as
   its seam does for the queue). A ready card is queued and its number in the queue is said; a card
-  that is not ready is refused with the plain reason. What only a person can settle (a criterion no
+  that is not ready is refused with the plain reason. A card the check could not judge is neither:
+  when the check did not run, or ran without the project's gates because the manifest could not be
+  read (`sight.judge` leaves it out of `judged`), the card is refused as not checked and never
+  queued, and the board read shows it as not checked, never as ready (amended 2026-12-12, review
+  of #1059). What only a person can settle (a criterion no
   check proves, material the builder cannot open, a manual verification nobody accepted) goes first
   through the ask-first flow of ADR-0048, and becomes a needs-action conversation.
 - A reorder is refused, with the reason, when the card would go before one it waits for or after

@@ -189,10 +189,20 @@ def _product_board(project, *, jobs, tracker, token, sessions, language) -> dict
             log.info("could not read backlog card %s (%s)", ref, str(exc)[:120])
     if missed:
         gaps.append(f"{missed} backlog card(s) could not be read and were not checked")
+    judged: set[str] = set()
     verdicts, asked = sight.judge(project, cards, tracker=tracker, language=language,
-                                  siblings=[*todo, *cards])
+                                  siblings=[*todo, *cards], judged=judged)
     if not asked:
         gaps.append("the readiness check is not available on this deployment")
+    # ONLY A CONCLUSIVE VERDICT IS A VERDICT (review of #1059, fourth round). A card `judge` cleared
+    # without the project's checks (the manifest could not be read) is in `verdicts` as None and
+    # not in `judged`: read as it stood, it was drawn as ready. It is handed on as a card nobody
+    # checked, which `compose` draws as `ready: None`, and the read says how many.
+    unjudged = sorted(set(verdicts) - judged)
+    if unjudged:
+        gaps.append(f"{len(unjudged)} backlog card(s) were not checked: the project's checks "
+                    f"could not be read")
+    verdicts = {ref: verdict for ref, verdict in verdicts.items() if ref in judged}
     try:
         ledger = list(loop_store.read(name))
         asking = (techlead_asks.in_flight(ledger, now=techlead_asks.stamp())
