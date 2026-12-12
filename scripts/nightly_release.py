@@ -208,9 +208,15 @@ def created_at(run_id: int, *, repo: str,
     return _when(listed["created_at"])
 
 
-def _went_past(step: dict) -> bool:
+def _went_past(step: dict, event: str = "schedule") -> bool:
+    """Whether a run's plan step took its night. A night's run that stopped there took it, and said
+    why. A run a person or a merge started takes it only when its plan passed (review of 42f2609):
+    a hotfix refused after 02:00 because `main` carries more than fixes releases nothing, and the
+    night's run releases `main` all the same."""
     if step.get("status") == "in_progress":
         return True
+    if event == "workflow_dispatch":
+        return step.get("status") == "completed" and step.get("conclusion") == "success"
     return step.get("status") == "completed" and step.get("conclusion") not in (None, "skipped")
 
 
@@ -219,22 +225,32 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
     """When each run of this workflow created since `since`, other than this one, went past `due`:
     its plan step ran, in any attempt. A run that stopped at `due` did not take its night.
 
-    Two reads, which `_command` tries again when the network drops them. A night has nine runs at
-    most, and `since` is one night back, so one page of a hundred holds them."""
+    Reads, which `_command` tries again when the network drops them. EVERY PAGE (review of
+    42f2609): every pull request closed into `main` makes a run of this workflow too (#982), and on
+    a busy day they push the night's own runs, the oldest, off the first page. A run a merge made
+    (`pull_request_target`) never plans, so its jobs are not read."""
     run = run or _command
     since_utc = since.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    listed = json.loads(run(["gh", "api", f"repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs"
-                                          f"?per_page=100&created=%3E%3D{since_utc}"]))
     found = []
-    for other in listed.get("workflow_runs", []):
-        if other["id"] == this_run:
-            continue
-        jobs = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{other['id']}/jobs"
-                                            f"?filter=all&per_page=100"]))
-        if any(_went_past(step) for job in jobs.get("jobs", []) if job.get("name") == PLAN_JOB
-               for step in job.get("steps", []) if step.get("name") == PLAN_STEP):
-            found.append(_when(other["created_at"]))
-    return sorted(found)
+    page = 1
+    while True:
+        listed = json.loads(run(["gh", "api",
+                                 f"repos/{repo}/actions/workflows/{WORKFLOW_FILE}/runs"
+                                 f"?per_page=100&created=%3E%3D{since_utc}&page={page}"]))
+        runs = listed.get("workflow_runs", [])
+        for other in runs:
+            if other["id"] == this_run or other.get("event") == "pull_request_target":
+                continue
+            jobs = json.loads(run(["gh", "api", f"repos/{repo}/actions/runs/{other['id']}/jobs"
+                                                f"?filter=all&per_page=100"]))
+            event = other.get("event", "schedule")
+            if any(_went_past(step, event) for job in jobs.get("jobs", [])
+                   if job.get("name") == PLAN_JOB
+                   for step in job.get("steps", []) if step.get("name") == PLAN_STEP):
+                found.append(_when(other["created_at"]))
+        if len(runs) < 100:
+            return sorted(found)
+        page += 1
 
 
 def go(event: str, attempt: int, actor: str, *, repo: str, merge: int | None = None,
@@ -302,43 +318,104 @@ def go(event: str, attempt: int, actor: str, *, repo: str, merge: int | None = N
                      f"environment `{BY_HAND}`")
 
 
-def labelled(label: str, pull: int, *, repo: str,
-             run: Callable[[list[str]], str] | None = None) -> str:
-    """Why a merged pull request starts a hotfix run (#982), or "" when it starts none.
+#: What `labelled` asks GitHub (#982): GraphQL, because the issues a pull request closes are
+#: GitHub's own links (`closingIssuesReferences`), not words in a description its author writes.
+_PULL_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+    merged baseRefName
+    labels(first: 100) { nodes { name } }
+    timelineItems(itemTypes: [LABELED_EVENT], last: 100) {
+      nodes { ... on LabeledEvent { label { name } actor { login } } } }
+    closingIssuesReferences(first: 50) { nodes { number repository { nameWithOwner } } } } } }"""
+_ISSUE_QUERY = """query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) { issue(number: $number) {
+    state
+    labels(first: 100) { nodes { name } }
+    timelineItems(itemTypes: [LABELED_EVENT, CLOSED_EVENT], last: 100) { nodes {
+      __typename
+      ... on LabeledEvent { label { name } actor { login } }
+      ... on ClosedEvent { closer { __typename ... on PullRequest { number } } } } } } } }"""
+#: The roles that may label here, which is what makes a label a request (docs/RELEASING.md).
+TRIAGE = ("triage", "write", "maintain", "admin")
 
-    A pull request merged into `main` starts one when it carries `label`, or closes an issue that
-    does. With no label set nothing is asked and nothing starts. The label is compared as GitHub
-    does, without regard to case. An issue that cannot be read is not a start: a hotfix is
-    something somebody chose, and the night releases the fix all the same."""
+
+def _asked(query: str, number: int, *, repo: str, run: Callable[[list[str]], str]) -> dict:
+    owner, name = repo.split("/", 1)
+    found = json.loads(run(["gh", "api", "graphql", "-f", f"query={query}", "-f", f"owner={owner}",
+                            "-f", f"name={name}", "-F", f"number={number}"]))
+    return ((found.get("data") or {}).get("repository") or {})
+
+
+def labelled(label: str, pull: int, *, repo: str, run: Callable[[list[str]], str] | None = None,
+             issues: list[int] | None = None) -> tuple[str, int | None]:
+    """Why a merged pull request starts a hotfix run (#982), and the issue that does, or ("", None)
+    when it starts none.
+
+    A pull request merged into `main` starts one when it carries `label`, or when an issue it
+    closed carries it. With no label set nothing is asked and nothing starts. The label is
+    compared as GitHub does, without regard to case.
+
+    NOTHING THE PULL REQUEST'S AUTHOR WRITES IS A START (review of 42f2609). The issues are
+    GitHub's closing links, and one counts only when this merge closed it; the label counts only
+    when the last person who put it on holds the triage role or above. `issues` is the issue the
+    first check found, given to the check again so that nothing it reads changes when the
+    description is edited after the merge: [] for none. What cannot be read is not a start: a
+    hotfix is something somebody chose, and the night releases the fix all the same."""
     run = run or _command
     wanted = label.strip().casefold()
     if not wanted:
-        return ""
+        return "", None
+    roles: dict[str, bool] = {}
 
     def carries(thing: dict) -> bool:
-        return any(str(one.get("name", "")).casefold() == wanted
-                   for one in thing.get("labels") or [])
+        on = any(str(one.get("name", "")).casefold() == wanted
+                 for one in (thing.get("labels") or {}).get("nodes") or [])
+        put = [event for event in (thing.get("timelineItems") or {}).get("nodes") or []
+               if str((event.get("label") or {}).get("name", "")).casefold() == wanted]
+        login = ((put[-1].get("actor") or {}).get("login") or "") if put else ""
+        if not on or not login:
+            return False
+        if login not in roles:
+            try:
+                role = json.loads(run(["gh", "api",
+                                       f"repos/{repo}/collaborators/{login}/permission"]))
+                roles[login] = (role.get("role_name") in TRIAGE
+                                or role.get("permission") in ("admin", "write"))
+            except (Stop, ValueError, AttributeError):
+                roles[login] = False
+        return roles[login]
 
     try:
-        merged = json.loads(run(["gh", "api", f"repos/{repo}/pulls/{pull}"]))
-    except (Stop, ValueError) as error:
+        merged = _asked(_PULL_QUERY, pull, repo=repo, run=run).get("pullRequest") or {}
+    except (Stop, ValueError, AttributeError) as error:
         print(f"pull request #{pull} could not be read, so it starts no hotfix: {error}",
               file=sys.stderr)
-        return ""
-    if not merged.get("merged") or (merged.get("base") or {}).get("ref") != "main":
-        return ""
+        return "", None
+    if not merged.get("merged") or merged.get("baseRefName") != "main":
+        return "", None
     if carries(merged):
-        return f"pull request #{pull} was merged into `main` carrying the label `{label.strip()}`"
-    for issue in closed_by(merged.get("body") or "", repo):
+        return (f"pull request #{pull} was merged into `main` carrying the label "
+                f"`{label.strip()}`"), None
+    if issues is None:
+        issues = [int(one["number"])
+                  for one in (merged.get("closingIssuesReferences") or {}).get("nodes") or []
+                  if (one.get("repository") or {}).get("nameWithOwner") == repo]
+    for issue in issues:
         try:
-            found = json.loads(run(["gh", "api", f"repos/{repo}/issues/{issue}"]))
-        except (Stop, ValueError) as error:
+            found = _asked(_ISSUE_QUERY, issue, repo=repo, run=run).get("issue") or {}
+        except (Stop, ValueError, AttributeError) as error:
             print(f"issue #{issue}: its labels could not be read: {error}", file=sys.stderr)
             continue
+        closed = [event for event in (found.get("timelineItems") or {}).get("nodes") or []
+                  if event.get("__typename") == "ClosedEvent"]
+        closer = (closed[-1].get("closer") or {}) if closed else {}
+        if found.get("state") != "CLOSED" or closer.get("__typename") != "PullRequest" \
+                or closer.get("number") != pull:
+            continue
         if carries(found):
-            return (f"pull request #{pull} was merged into `main` and closes issue #{issue}, "
-                    f"which carries the label `{label.strip()}`")
-    return ""
+            return (f"pull request #{pull} was merged into `main` and closed issue #{issue}, "
+                    f"which carries the label `{label.strip()}`"), issue
+    return "", None
 
 
 def _not_started(label: str, pull: int) -> str:
@@ -452,7 +529,7 @@ def merged_since(previous: str, ref: str, *, repo: str,
 
 
 def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
-         merged: list[tuple[str, str, str]] | tuple = ()) -> Plan:
+         merged: list[tuple[str, str, str]] | tuple = (), merge: int | None = None) -> Plan:
     """What tonight's run, or a hotfix started by hand, releases.
 
     `declared` is the version `main` declares, `tags` every tag of the repository, `fragments`
@@ -488,6 +565,12 @@ def plan(kind: str, declared: str, tags: list[str], fragments: list[str],
                           f"{previous}", following, previous)
 
     if kind == "patch":
+        # THE LATER OF TWO CLOSE MERGES (review of 42f2609): its run waited behind the first, whose
+        # go came after both merged and released `main` whole. Nothing merged since: it is out.
+        if merge is not None and not fragments and not merged:
+            return Plan(False, f"nothing merged since {previous} but the release's own pull "
+                               f"requests: the merge of pull request #{merge} is in {previous}, "
+                               f"which the run before released")
         if not fragments:
             raise Stop(
                 f"`changes/` holds no fragment, so there is no fix to release since {previous}"
@@ -966,9 +1049,15 @@ def main(argv: list[str] | None = None) -> int:
                         help="this run's id, which `due` does not count")
     planning = commands.add_parser("plan", help="what to release, as `key=value` lines")
     planning.add_argument("--kind", required=True, choices=("nightly", "patch"))
+    planning.add_argument("--merge", default=None, type=_pull_or_none,
+                          help="the pull request whose merge started the run; empty: none")
+    planning.add_argument("--still", default="",
+                          help="at the go: stop unless `main` still releases this version")
     labelling = commands.add_parser("labelled", help="does a merged pull request start a hotfix")
     labelling.add_argument("--label", default="", help="the label that starts one; empty: none")
     labelling.add_argument("--pull", required=True, type=int, help="the merged pull request")
+    labelling.add_argument("--issue", default=None, type=_pull_or_none,
+                           help="with --started: the issue the first check found; empty: none")
     labelling.add_argument("--started", action="store_true",
                            help="this run is that merge's hotfix: stop unless it starts one")
     going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
@@ -1014,13 +1103,24 @@ def main(argv: list[str] | None = None) -> int:
             declared = declared_in(PYPROJECT.read_text(encoding="utf-8"))
             last = last_final(tags)
             merged = merges(merged_commits("v{}.{}.{}".format(*last), "HEAD")) if last else []
-            found = plan(args.kind, declared, tags, fragments_in(Path(".")), merged)
+            found = plan(args.kind, declared, tags, fragments_in(Path(".")), merged,
+                         merge=args.merge)
+            if args.still and (not found.release or found.version != args.still):
+                # AT THE GO (review of 42f2609): what merged since the plan is checked as the plan
+                # checked it, and the release is `main` as it is now, or nothing.
+                raise Stop(
+                    f"the run planned {args.still}, and `main` now plans "
+                    f"{found.version or 'nothing'} ({found.reason}), so nothing is released; "
+                    f"run it again, which plans `main` as it is"
+                )
             print(_outputs(found), end="")
         elif args.command == "labelled":
-            why = labelled(args.label, args.pull, repo=repo)
+            # THE CHECK AGAIN READS WHAT THE FIRST FOUND: the pull request, and the issue it named
+            issues = ([args.issue] if args.issue is not None else []) if args.started else None
+            why, issue = labelled(args.label, args.pull, repo=repo, issues=issues)
             if args.started and not why:
                 raise Stop(_not_started(args.label, args.pull))
-            print(f"start=true\nwhy={why}" if why else "start=false")
+            print(f"start=true\nwhy={why}\nissue={issue or ''}" if why else "start=false")
         elif args.command == "go":
             environment, started = go(args.event, args.attempt, args.actor, repo=repo,
                                       merge=args.merge)

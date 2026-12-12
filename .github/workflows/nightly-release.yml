@@ -32,8 +32,9 @@
 # A MERGED FIX CARRYING THE LABEL `HOTFIX_LABEL` STARTS THE HOTFIX (#982). The repository variable
 # names the label and is empty by default, and empty means a merge starts nothing. A pull request
 # merged into `main` makes a run of its own (`pull_request_target`), whose one job `merge` asks
-# `scripts/nightly_release.py labelled` whether the pull request, or an issue it closes, carries
-# the label, and if so dispatches this workflow with `kind: patch` and `merge: <its number>`. That
+# `scripts/nightly_release.py labelled` whether the pull request, or an issue that merge closed
+# (GitHub's closing links, never the description), carries the label, put on by somebody with the
+# triage role or above, and if so dispatches this workflow with `kind: patch` and `merge: <its number>`. That
 # dispatched run is the hotfix above, guard for guard: it asks again before it plans, it is always
 # `patch`, and its go is a release manager's whoever dispatched it. The run a merge makes is not
 # the release itself because of `concurrency`: GitHub keeps one run waiting in a group and cancels
@@ -77,6 +78,10 @@ on:
         default: nightly
       merge:
         description: "Leave empty. Filled by the run a merged pull request carrying HOTFIX_LABEL makes: its number. Such a run is a hotfix, and waits for a release manager's go."
+        type: string
+        default: ""
+      issue:
+        description: "Leave empty. Filled with merge: the issue that merge closed, when the label is on the issue."
         type: string
         default: ""
   # A MERGE INTO `main` (#982): the job `merge` alone runs, and dispatches the hotfix when the
@@ -137,7 +142,9 @@ jobs:
       - id: dispatch
         name: start the hotfix, which waits for a release manager's go
         if: steps.labelled.outputs.start == 'true'
-        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f kind=patch -f merge="$PULL"
+        env:
+          ISSUE: ${{ steps.labelled.outputs.issue }}
+        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main -f kind=patch -f merge="$PULL" -f issue="$ISSUE"
 
   plan:
     name: what tonight releases
@@ -217,13 +224,16 @@ jobs:
         env:
           HOTFIX_LABEL: ${{ vars.HOTFIX_LABEL }}
           MERGE: ${{ inputs.merge }}
-        run: python3 scripts/nightly_release.py labelled --label "$HOTFIX_LABEL" --pull "$MERGE" --started | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          ISSUE: ${{ inputs.issue }}
+        run: python3 scripts/nightly_release.py labelled --label "$HOTFIX_LABEL" --pull "$MERGE" --issue "$ISSUE" --started | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
 
       - id: plan
         name: is there a release, and which
         if: steps.due.outputs.due == 'true'
+        env:
+          MERGE: ${{ inputs.merge }}
         run: |
-          python3 scripts/nightly_release.py plan --kind "$KIND" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+          python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
           echo "sha=$(git rev-parse HEAD)" | tee -a "$GITHUB_OUTPUT"
 
       - id: ci
@@ -261,7 +271,10 @@ jobs:
               echo "- kind: \`$KIND\`, planned on \`main\` at $SHA, whose CI is green, upgrading from \`$PREVIOUS\`"
               echo "- the version pull request is built on \`main\` as it is when it opens, which may be a later commit, and merges only when the whole of CI passed on its own head"
               echo "- started $STARTED"
-              if [ -n "$WHY" ]; then echo "- $WHY"; fi
+              if [ -n "$WHY" ]; then
+                echo "- $WHY"
+                echo "- **while this run waits for a release manager's go, the night's runs wait behind it**: let it through or refuse it (docs/RELEASING.md, \"A hotfix\")"
+              fi
               echo "- $REASON"
               echo
               echo "Every step writes its result below (docs/RELEASING.md, \"Making a release\")."
@@ -316,6 +329,15 @@ jobs:
           python-version: "3.12"
       - run: make install
 
+      # AT THE GO, `main` IS PLANNED AGAIN (review of 42f2609): a hotfix waits for its go, and a
+      # fix merged meanwhile is released with it, checked as the plan checked the first. Two
+      # close merges are one release, and the later one's run finds nothing left.
+      - id: still
+        name: main still releases what the plan said
+        env:
+          MERGE: ${{ inputs.merge }}
+        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"
+
       - id: app
         uses: actions/create-github-app-token@v2
         with:
@@ -369,7 +391,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}
-          STOPPED: ${{ steps.first.outputs.stopped || steps.second.outputs.stopped || steps.left.outputs.stopped }}
+          STOPPED: ${{ steps.still.outputs.stopped || steps.first.outputs.stopped || steps.second.outputs.stopped || steps.left.outputs.stopped }}
         run: |
           if [ "${{ job.status }}" = "success" ]; then
             echo "**Version declared, notes assembled.** The version pull request merged as $SHA, the commit to be tagged, and \`changes/\` holds no fragment there." > "$RUNNER_TEMP/comment.md"

@@ -558,23 +558,34 @@ Variables. It is empty by default, and while it is empty a merge starts nothing.
 - When a pull request is merged into `main`, the job `merge` of `nightly-release.yml` asks
   `scripts/nightly_release.py labelled` whether the pull request carries the label, or closes an
   issue that carries it. Labels are compared without regard to case. If one does, the job starts
-  the workflow with `kind: patch` and the pull request's number in the input `merge`. A pull
-  request that carries neither starts nothing.
+  the workflow with `kind: patch`, the pull request's number in the input `merge`, and the issue
+  in the input `issue`. A pull request that carries neither starts nothing.
+- **Nothing the pull request's author writes counts.** The issues are GitHub's own closing links,
+  not words in the description, and an issue counts only when it was closed by that merge: one
+  closed before, or still open, does not. A label counts only when the last person who put the label
+  on holds the triage role or above; a label an issue form puts on for its author does not.
 - Only the merge itself starts anything: a label put on after the merge starts nothing. Start the
   hotfix by hand with `kind: patch` then.
-- The run it starts is the hotfix above, unchanged. It asks `labelled` again before it plans, and
-  stops, saying why, when that pull request no longer starts a hotfix. It is always `patch`. It
+- The run it starts is the hotfix above, unchanged. It asks `labelled` again before it plans, about
+  that pull request and the issue it was given, never the description, and stops, saying why,
+  when they no longer start a hotfix. It is always `patch`. It
   refuses when `main` carries more than fixes, needs `main`'s CI green on the commit it starts
   from, takes the same next patch as the night's release, and is held back by a candidate being
   tried. **The go stays**: the run waits in the environment `release-by-hand` for a release
   manager, whoever merged the pull request and whoever started the run, an admin included. The
   label only saves the step of starting the run.
 - The run's summary and the release's tracking issue say which merge and which label started it.
-- Two such pull requests merged close together never release at once: the hotfix runs are in the
-  workflow's concurrency group, one at a time. While one runs, GitHub keeps only the newest run
-  waiting and cancels the one it replaces. A run that waited plans from `main` as it is when it
-  starts, so it carries every fix merged by then, and releases nothing when the run before it
-  released them already.
+- Two such pull requests merged close together are one release that carries both. The first run
+  waits for its go; at the go it plans `main` again and releases it as it is then, checked as the
+  plan checked it (fixes only, the version it planned), so a fix merged meanwhile goes with it.
+  The second run waits behind it in the concurrency group, finds nothing merged since that
+  release, and ends green, naming the release that carried its merge. A fix merged after the go
+  is a release of its own.
+- **While a hotfix waits for its go, the night's runs wait behind it**, in the same concurrency
+  group, and GitHub keeps only the newest of them waiting. The tracking issue says so: let the run
+  through or refuse it. A night no run went past is written down as any other (#906). A hotfix
+  refused at its plan, because `main` carries more than fixes, does not take the night: the
+  night's run releases `main` all the same.
 - The run a merge makes, to decide, is in a concurrency group of its own, so it never replaces a
   release waiting in `nightly-release`. It checks out `main`, never the pull request's head, and
   its token can only read and start a workflow.
