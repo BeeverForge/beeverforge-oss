@@ -13,7 +13,7 @@ Reading is open to the channel, as it is for the tech-lead (ADR-0016): asking wh
 already promises is not a privileged operation. Writing is not. An empty allowlist means nobody can
 act — the safe default, so enabling the module never silently hands out authoring rights.
 
-WHAT WRITES WITHOUT ASKING `may_act` ALONE, AND ON WHOSE AUTHORITY. Ten methods here change a
+WHAT WRITES WITHOUT ASKING `may_act` ALONE, AND ON WHOSE AUTHORITY. Eleven methods here change a
 client's board or their documentation without the gate alone deciding. They are LISTED, rather than
 left to be found by reading all of them, because a deliberate exception nobody wrote down is
 indistinguishable from a forgotten one — the reason the tracker contract declares `link_child` and
@@ -73,6 +73,14 @@ indistinguishable from a forgotten one — the reason the tracker contract decla
                                           checked it was theirs (`confirm._their_own_question`) —
                                           a requester is on no product allowlist — and the write
                                           only records it: the card may start, nothing is spent.
+
+    file_cited_documents                  THE FIRST YES AUTHORISES IT (#1020). The attachments the
+                                          confirmed draft cites are committed to the product's
+                                          documents, internal by default, on the yes of whoever
+                                          gave it: an admin, or the requester recording their own
+                                          request, who is on no allowlist. The conversation gated
+                                          that yes (`confirm._may_say_yes`); this only files what
+                                          the confirmed text names, and nothing it does not.
 
 Adding another is not forbidden. Leaving it off this list is.
 

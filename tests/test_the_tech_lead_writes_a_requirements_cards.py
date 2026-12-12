@@ -852,3 +852,262 @@ def test_what_a_first_yes_filed_is_said_in_the_persons_language():
     assert "kept" in voice.documents_filed([doc], language="en")
     failed = FiledDocument(name="decisoes.md", path="", why="the forge refused.")
     assert "decisoes.md" in voice.documents_filed([failed], language="en")
+
+
+# ── review of #1085, third round ─────────────────────────────────────────────────────────────
+#
+# F1: every breakdown asks about a card a person verifies, not only the first yes.
+
+ROOM = pinned.ROOM
+CRITERION = "Os dois painéis ficam alinhados"
+
+
+def test_a_breakdown_asked_for_puts_the_question_to_its_requester(table, ledger):
+    """A breakdown a conversation started, ended on the worker: the question is staged for the
+    person the breakdown was started for, and the real conversation takes their yes."""
+    from beeverforge.product import confirm
+
+    module = _Writer(_project(), [])
+    talk = _Conversation(_project(), module)
+
+    said = confirm.asked_after_a_breakdown(_project(), 6, [_manual()], conversation=ROOM,
+                                           room=ROOM, requester=CLIENT)
+
+    assert CRITERION in said and "#31" in said
+    assert said == "\n\n" + voice.manual_verify_question(ref="#31", criteria=[CRITERION],
+                                                         language=pinned.LANG)
+    staged = _staged()
+    assert staged["kind"] == "manual_verify" and staged["card"] == "#31"
+    assert staged["requester"] == CLIENT and staged["number"] == 6
+
+    refused = talk.say("sim", user=ADMIN)
+
+    assert not module.asked("accept_manual_verify") and "#31" in refused, (
+        "an admin answered the question the requester was asked")
+    talk.say("sim", user=CLIENT)
+    assert module.asked("accept_manual_verify") == [{"ref": "#31", "by": CLIENT}]
+
+
+def test_two_cards_a_person_verifies_are_asked_about_one_after_the_other(table, ledger):
+    from beeverforge.product import confirm
+
+    second = WriteResult(ok=True, ref="#32", manual_verify=["O total confere com a planilha"])
+    module = _Writer(_project(), [])
+    talk = _Conversation(_project(), module)
+
+    said = confirm.asked_after_a_breakdown(_project(), 6, [_manual(), second], conversation=ROOM,
+                                           room=ROOM, requester=CLIENT)
+
+    assert said.index("#31") < said.index("#32"), "each card's question is said, in order"
+    assert _staged()["card"] == "#31" and _staged()["then"]["card"] == "#32"
+    talk.say("sim", user=CLIENT)
+    assert _staged()["card"] == "#32", "the second card's question waits behind the first"
+    talk.say("sim", user=CLIENT)
+    assert [a["ref"] for a in module.asked("accept_manual_verify")] == ["#31", "#32"]
+
+
+@pytest.mark.parametrize("where", [{}, {"conversation": pinned.ROOM},
+                                   {"requester": CLIENT}])
+def test_a_breakdown_with_nobody_to_ask_says_which_cards_wait_and_stages_nothing(
+        where, table, ledger, caplog):
+    from beeverforge.product import confirm
+
+    with caplog.at_level("WARNING"):
+        said = confirm.asked_after_a_breakdown(_project(), 6, [_manual()], **where)
+
+    assert said == "\n\n" + voice.manual_verify_unasked(refs=["#31"], language=pinned.LANG)
+    assert "#31" in said and "manual_verify_accepted_by" in said
+    assert pinned._nothing_staged(), "a question was staged with nobody to answer it"
+    assert "BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED" in caplog.text and "#31" in caplog.text
+
+
+def test_a_question_that_cannot_be_staged_is_not_said_as_if_it_were_asked(
+        table, ledger, monkeypatch, caplog):
+    from beeverforge.product import confirm
+
+    def broken(*_a, **_kw):
+        raise RuntimeError("the store is away")
+
+    monkeypatch.setattr(staging, "remember", broken)
+    with caplog.at_level("ERROR"):
+        said = confirm.asked_after_a_breakdown(_project(), 6, [_manual()], conversation=ROOM,
+                                               room=ROOM, requester=CLIENT)
+
+    assert said == "\n\n" + voice.manual_verify_unasked(refs=["#31"], language=pinned.LANG)
+    assert "BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED" in caplog.text
+
+
+@pytest.mark.parametrize("result", [
+    WriteResult(ok=True, ref="#31"),                                          # nothing by hand
+    WriteResult(ok=True, ref="#31", existed=True, manual_verify=[CRITERION]),  # asked when written
+    WriteResult(ok=False, detail="refused", manual_verify=[CRITERION]),        # never filed
+])
+def test_a_card_that_needs_no_question_adds_nothing_to_the_breakdown(result, table, ledger):
+    from beeverforge.product import confirm
+
+    assert confirm.asked_after_a_breakdown(_project(), 6, [result], conversation=ROOM, room=ROOM,
+                                           requester=CLIENT) == ""
+    assert confirm.asked_after_a_breakdown(_project(), 6, None) == ""
+    assert pinned._nothing_staged()
+
+
+def _the_worker_tells(monkeypatch, results, **inp):
+    """What the worker announces when a breakdown ends, through `_tell_the_breakdown` itself."""
+    import asyncio
+
+    from beeverforge.product import confirm, door
+    from beeverforge.runtime.temporal import activities
+    from beeverforge.runtime.temporal.io import ProductBreakdownInput
+
+    told: list[str] = []
+
+    async def _announce(project, *, id, conversation, text, room="", client=None):
+        told.append(text)
+        return SimpleNamespace(accepted=True)
+
+    monkeypatch.setattr(door, "announce", _announce)
+    monkeypatch.setattr(confirm, "_board_word", lambda module, key: "")
+    asked = ProductBreakdownInput(project=pinned.PROJECT, number=6, actor=CLIENT, asked_for=True,
+                                  language=pinned.LANG, **inp)
+    asyncio.run(activities._tell_the_breakdown(_project(), asked, results))
+    return told
+
+
+def test_the_worker_asks_the_requester_when_the_breakdown_it_ran_ends(table, ledger, monkeypatch):
+    [told] = _the_worker_tells(monkeypatch, [_manual()], conversation=ROOM, room=ROOM,
+                               requester=CLIENT)
+
+    assert "#31" in told and CRITERION in told, "the conversation is asked the question"
+    assert told.endswith(voice.manual_verify_question(ref="#31", criteria=[CRITERION],
+                                                      language=pinned.LANG))
+    assert _staged()["kind"] == "manual_verify" and _staged()["card"] == "#31"
+
+
+def test_a_door_that_knows_no_requester_tells_the_conversation_the_card_waits(
+        table, ledger, monkeypatch):
+    """The panel's and the command line's doors name the conversation the requirement was written
+    in and no requester: nobody can be asked, and that conversation hears so."""
+    [told] = _the_worker_tells(monkeypatch, [_manual()], conversation=ROOM, room=ROOM)
+
+    assert told.endswith(voice.manual_verify_unasked(refs=["#31"], language=pinned.LANG))
+    assert pinned._nothing_staged()
+
+
+def test_what_was_filed_is_told_even_when_the_question_cannot_be_asked(
+        table, ledger, monkeypatch, caplog):
+    from beeverforge.product import confirm
+
+    def broken(*_a, **_kw):
+        raise RuntimeError("the wording is away")
+
+    monkeypatch.setattr(confirm, "asked_after_a_breakdown", broken)
+    with caplog.at_level("ERROR"):
+        [told] = _the_worker_tells(monkeypatch, [_manual()], conversation=ROOM, room=ROOM,
+                                   requester=CLIENT)
+
+    assert "#31" in told, "the breakdown's own sentence was lost with the question"
+    assert "BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED" in caplog.text
+
+
+def test_the_workers_row_carries_what_a_person_verifies_and_every_door_says_the_card_waits(
+        monkeypatch):
+    from beeverforge.product import confirm
+    from beeverforge.runtime.temporal import activities
+
+    row = activities._breakdown_row(_manual())
+    plain = activities._breakdown_row(WriteResult(ok=True, ref="#31"))
+
+    assert row["manual_verify"] == [CRITERION] and plain["manual_verify"] == []
+    said = confirm.breakdown_outcome([row], number=6, project=_project())
+    before = confirm.breakdown_outcome([plain], number=6, project=_project())
+    assert "#31" in before and "manual_verify_accepted_by" not in before, (
+        "a card no person verifies says nothing more than before")
+    assert said == before + "\n\n" + voice.manual_verify_unasked(refs=["#31"],
+                                                                 language=pinned.LANG)
+
+
+# F2: a product that starts before its code files the cited attachments at the first yes too.
+
+def test_a_product_before_its_code_files_the_attachments_at_the_first_yes(table, ledger):
+    from beeverforge.contracts.project import before_its_code
+    from beeverforge.product.from_chat import FiledDocument
+
+    project = _project().model_copy(update={"repo_path": ""})
+    assert before_its_code(project)
+    filed = FiledDocument(name="decisoes.md", path="from-chat/2026-12-09-decisoes.md",
+                          text="Tabela B8: regra R1 usa o campo renda.")
+    module = _Writer(project, [], documents=[filed])
+    talk = _Conversation(project, module)
+    talk.say(REQUEST, user=CLIENT)
+
+    first = talk.say("sim", user=ADMIN)
+
+    [asked] = module.asked("file_cited_documents")
+    assert asked["brought_by"] == ADMIN and asked["conversation"]
+    assert "from-chat/2026-12-09-decisoes.md" in first, "the person is told the path"
+    assert module.asked("open_cards_for") == [], "no card is opened before the code"
+    assert first.index("from-chat/2026-12-09-decisoes.md") < first.index(
+        voice.written_before_code(number=_staged()["number"], language=pinned.LANG))
+    assert _staged()["kind"] == "accept"
+
+
+# F3: the question about a card a person verifies is the requester's alone, yes AND no.
+
+def test_an_admins_no_does_not_drop_the_question_the_requester_was_asked(table, ledger):
+    module = _Writer(_project(), [_manual()])
+    talk = _Conversation(_project(), module)
+    talk.say(REQUEST, user=CLIENT)
+    talk.say("sim", user=ADMIN)
+    assert _staged()["kind"] == "manual_verify"
+
+    refused = talk.say("não", user=ADMIN)
+
+    assert refused == voice.manual_verify_not_theirs(ref="#31", language=pinned.LANG)
+    assert _staged()["kind"] == "manual_verify" and _staged()["card"] == "#31", (
+        "an admin's no dropped the requester's question: the card stays held with nothing asking")
+
+    talk.say("não", user=CLIENT)
+    assert _staged()["kind"] == "accept", "the requester's own no drops it, as before"
+    assert not module.asked("accept_manual_verify")
+
+
+def test_an_admins_clicked_no_does_not_drop_it_either(table, ledger):
+    from beeverforge.product import confirm
+
+    module = _Writer(_project(), [_manual()])
+    talk = _Conversation(_project(), module)
+    talk.say(REQUEST, user=CLIENT)
+    talk.say("sim", user=ADMIN)
+
+    outcome, said = confirm.answer_staged(_project(), token=pinned._token(), approved=False,
+                                          user=ADMIN, module=module)
+
+    assert outcome == "unauthorized"
+    assert said == voice.manual_verify_not_theirs(ref="#31", language=pinned.LANG)
+    assert _staged()["kind"] == "manual_verify"
+    outcome, _said = confirm.answer_staged(_project(), token=pinned._token(), approved=False,
+                                           user=CLIENT, module=module)
+    assert outcome == "rejected" and _staged()["kind"] == "accept"
+
+
+def test_an_admins_no_to_any_other_question_is_taken_as_before(table, ledger):
+    from beeverforge.product import confirm
+
+    assert confirm.not_theirs_to_refuse(_project(), {"kind": "draft", "requester": CLIENT},
+                                        ADMIN) == ""
+    assert confirm.not_theirs_to_refuse(
+        _project(), {"kind": "manual_verify", "card": "#31", "requester": CLIENT}, CLIENT) == ""
+    assert confirm.not_theirs_to_refuse(
+        _project(), {"kind": "manual_verify", "card": "#31", "requester": CLIENT}, ADMIN)
+
+
+# F4: the filing at the first yes is on the module's list of writes `may_act` alone does not gate.
+
+def test_the_filing_at_the_first_yes_is_declared_where_the_gate_is():
+    from beeverforge.product import module as product_module
+
+    doc = product_module.__doc__
+    authority = doc[doc.index("WHAT WRITES WITHOUT ASKING"):doc.index("Adding another is not")]
+    assert "file_cited_documents" in authority and "accept_manual_verify" in authority
+    filing = ast.unparse(_code_of(product_module.ProductModule.file_cited_documents))
+    assert "may_act" not in filing, "it asks the allowlist now: take it off the list"

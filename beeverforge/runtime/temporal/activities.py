@@ -5302,6 +5302,9 @@ def _breakdown_row(r) -> dict:
     return {"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
             "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
             "existed": bool(getattr(r, "existed", False)),
+            # THE CRITERIA A PERSON VERIFIES (#1085): without them the panel could not say that a
+            # card it was just told of waits for its requester
+            "manual_verify": [str(c) for c in getattr(r, "manual_verify", None) or []],
             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
             "refusal": str(getattr(r, "refusal", "") or ""),
             "waits_for_code": bool(getattr(r, "waits_for_code", False)),
@@ -5347,6 +5350,9 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results) -> N
     try:
         text = await asyncio.to_thread(breakdown_told, project, inp.number, results,
                                        asked_for=inp.asked_for, language=inp.language or None)
+        # A CARD A PERSON VERIFIES IS ASKED ABOUT HERE (#1085, review), of its requester, in the
+        # conversation that started the breakdown: the first yes asked and this path did not
+        text += await _asked_about_what_a_person_verifies(project, inp, results)
         # THE HAPPENING'S ID, so a retried telling is one item the conversation drops
         run = activity.info().workflow_run_id if activity.in_activity() else ""
         await announce(project, id=f"breakdown-{inp.project}-{inp.number}" + (f"-{run}" if run
@@ -5355,6 +5361,24 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results) -> N
     except Exception:  # noqa: BLE001 — the cards stand; only the telling failed, and says so
         activity.logger.exception("BEEVERFORGE_PRODUCT_BREAKDOWN_UNTOLD project=%s req=%s "
                                   "conversation=%s", inp.project, inp.number, inp.conversation)
+
+
+async def _asked_about_what_a_person_verifies(project, inp: ProductBreakdownInput, results) -> str:
+    """The question about each card of this breakdown a person verifies, staged for the requester
+    and returned to be said (`confirm.asked_after_a_breakdown`). NEVER COSTS THE TELLING: what was
+    filed is said whether or not the question could be asked, and one that could not is logged."""
+    from beeverforge.product.confirm import asked_after_a_breakdown
+
+    try:
+        return await asyncio.to_thread(
+            asked_after_a_breakdown, project, inp.number, results,
+            conversation=inp.conversation, room=inp.room, requester=inp.requester,
+            language=inp.language or None)
+    except Exception:  # noqa: BLE001 — the cards stand and are told; only the question was lost
+        activity.logger.exception("BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED project=%s req=%s "
+                                  "conversation=%s — the question about a card a person verifies "
+                                  "could not be asked", inp.project, inp.number, inp.conversation)
+        return ""
 
 
 @activity.defn

@@ -850,14 +850,16 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
 
     code_less = before_its_code(project)
     results: list = []
+    # THE DOCUMENTS THE DRAFT CITES ARE FILED AT THIS YES (S3, #1020), before the cards are
+    # written, so the Tech Lead's breakdown is handed their text and the person is told where.
+    # A PRODUCT BEFORE ITS CODE FILES THEM TOO (#1085, review): the file stayed with the
+    # conversation there, because this ran only where cards are opened
+    documents, said = _the_documents(module, project, entry, user, lang, said)
     if code_less:
         from beeverforge.product.voice import written_before_code
 
         said, cards = said + "\n\n" + written_before_code(number=number, language=lang), []
     else:
-        # THE DOCUMENTS THE DRAFT CITES ARE FILED AT THIS YES (S3, #1020), before the cards are
-        # written, so the Tech Lead's breakdown is handed their text and the person is told where
-        documents, said = _the_documents(module, project, entry, user, lang, said)
         said, cards = _the_official_cards(module, number, user, project, lang, said, entry=entry,
                                           documents=documents, into=results)
     follow = _what_waits_after_the_cards(project, entry, results, number, cards, code_less, lang)
@@ -1076,6 +1078,25 @@ def _their_own_draft(entry: dict, user: str) -> bool:
 
     return (str(entry.get("kind") or "") == "draft" and bool(user) and not is_guest(user)
             and _is_requester(entry, user))
+
+
+def not_theirs_to_refuse(project, entry: dict, user: str) -> str:
+    """The refusal of this person's NO to a question that is somebody else's alone — "" when the
+    usual rule of a no decides (an admin, or the requester taking their own proposal back).
+
+    ONE QUESTION IS THE REQUESTER'S ALONE, YES AND NO (#1085, review): what was asked about a card
+    a person verifies. `_may_say_yes` refused an admin's yes, and an admin's no was taken: it
+    dropped the question, nothing asked again, and the card stayed held at the start
+    (`readiness.MANUAL_UNACCEPTED`). Asked by the typed no (`engine.settle`) and by the clicked one
+    (`answer_staged`), before either drops anything."""
+    asked_of_another = (str(entry.get("kind") or "") == "manual_verify"
+                        and not _their_own_question(entry, user))
+    if asked_of_another:
+        from beeverforge.product.voice import manual_verify_not_theirs
+
+        return manual_verify_not_theirs(ref=str(entry.get("card") or ""),
+                                        language=getattr(project, "language", None))
+    return ""
 
 
 def _their_own_question(entry: dict, user: str) -> bool:
@@ -1524,6 +1545,63 @@ def _summary(results, head: str, lang, *, project=None) -> str:
     return out if unplaced is None else _still_to_say(out, unplaced, lang, project=project)
 
 
+def asked_after_a_breakdown(project, number: int, results, *, conversation: str = "",
+                            room: str = "", requester: str = "",
+                            language: str | None = None) -> str:
+    """THE QUESTION EVERY BREAKDOWN OWES A CARD A PERSON VERIFIES (#1085, review), staged and
+    said: "" when no card of `results` needs it.
+
+    THE FIRST YES ASKED IT AND NO OTHER BREAKDOWN DID. `_what_waits_after_the_cards` stages the
+    requester's question after `open_cards_for`. A breakdown somebody asked for, a retry, an
+    acceptance's second act and a product whose code arrived all file through `break_down`, whose
+    results carry `manual_verify` as well: their card was filed marked, nobody was asked, and
+    `readiness.MANUAL_UNACCEPTED` held it at the start with nothing left to ask.
+
+    WITH A CONVERSATION AND A REQUESTER the questions are staged for that person in that
+    conversation, the first waiting and the others behind it (`_chained`), and their words come
+    back to be said after the breakdown's own sentence, with what the staging displaced.
+
+    WITH NEITHER, NOBODY CAN BE ASKED, AND THE REPLY SAYS SO: the catalogue's row, and a breakdown
+    no conversation started, name each card and say it waits for its requester
+    (`voice.manual_verify_unasked`), logged as `BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED`. So
+    does a staging that raised: a question said and not staged is a yes that finds nothing.
+
+    A card that already existed is not asked about: it was asked when it was written."""
+    from beeverforge.product.voice import manual_verify_question, manual_verify_unasked
+
+    lang = language or getattr(project, "language", None)
+    marked = [(str(r.ref), [str(c) for c in r.manual_verify]) for r in results or []
+              if getattr(r, "manual_verify", None) and getattr(r, "ok", False)
+              and getattr(r, "ref", "") and not getattr(r, "existed", False)]
+    if not marked:
+        return ""
+    refs = [ref for ref, _criteria in marked]
+    name = getattr(project, "name", "?")
+    if conversation and requester:
+        from beeverforge.product import staging
+
+        who = {"asked_by": requester, "channel": room, "requester": requester,
+               "conversation": conversation}
+        asks = [{"kind": "manual_verify", "card": ref, "criteria": criteria, "number": number,
+                 **who} for ref, criteria in marked]
+        try:
+            displaced = staging.remember(staging.key_for(conversation, requester), _chained(asks),
+                                         lang=lang, project=project, person=requester)
+        except Exception:  # noqa: BLE001 — the cards stand; the question was not staged, and says so
+            log.exception("BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED project=%s req=%s cards=%s "
+                          "— the question could not be staged", name, number, ", ".join(refs))
+        else:
+            return "".join("\n\n" + manual_verify_question(ref=ref, criteria=criteria,
+                                                            language=lang)
+                           for ref, criteria in marked) + (f"\n\n{displaced}" if displaced
+                                                           else "")
+    else:
+        log.warning("BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED project=%s req=%s cards=%s — "
+                    "written with a criterion a person verifies, by a breakdown with no "
+                    "conversation or no requester to ask", name, number, ", ".join(refs))
+    return "\n\n" + manual_verify_unasked(refs=refs, language=lang)
+
+
 def breakdown_outcome(rows, *, number: int, project=None, backlog: str = "") -> str:
     """THE ONE RENDERING OF A BREAKDOWN'S OUTCOME, for the catalog's two doors (#564) — the
     conversation's own `_breakdown_reply`, so every surface says what landed, what already
@@ -1560,8 +1638,10 @@ def breakdown_outcome(rows, *, number: int, project=None, backlog: str = "") -> 
         return WriteResult(**fields)
 
     results = [r if isinstance(r, WriteResult) else _rebuilt(r) for r in rows or []]
-    return _breakdown_reply(results, number, "", getattr(project, "language", None),
+    said = _breakdown_reply(results, number, "", getattr(project, "language", None),
                             project=project, backlog=backlog, marked=False)
+    # NO CONVERSATION REACHES THESE DOORS, so a card a person verifies is said to wait (#1085)
+    return said + asked_after_a_breakdown(project, number, results)
 
 
 # ── the gate a token arrives at: a click, the panel, the `product_answer` row ────────────────────
@@ -1682,6 +1762,10 @@ def answer_staged(project, *, token: str, approved: bool, user: str, module=None
         # while the typed path allowed the requester was the same act with two different rules.
         if not may_act(project, user, via=via) and not _is_requester(entry, user):
             return "unauthorized", unauthorized_message(project)
+        said = not_theirs_to_refuse(project, entry, user)
+        if said:
+            # the requester's own question (#1085): an admin's click drops it no more than a yes
+            return "unauthorized", said
         if consume(key, entry, fingerprint=verified, project=project, by=user,
                    approved=False) is None:
             # destroying is an act too, and a race here would throw away a proposal this button

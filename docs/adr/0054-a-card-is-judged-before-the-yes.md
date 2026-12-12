@@ -210,10 +210,20 @@ the requester answer, in the conversation, "this will be verified by a person; s
 yes is written into the card (`readiness.accept_manual_verify`, through the tracker's edit); the card
 never starts without it.
 
+*Amended 2026-12-12 (review of #1085).* Every breakdown asks, not only the first yes. A breakdown a
+conversation started, and an acceptance's second act, put the question to the requester that
+conversation names, there, when the breakdown ends (`confirm.asked_after_a_breakdown`). A breakdown
+no conversation started (the catalogue's row, from the panel or the command line), or one whose
+requester is not known, can ask nobody: its reply names each such card and says it stays held until
+the acceptance is written on the card. The question is the requester's alone for a no as for a yes:
+an admin's no does not drop it.
+
 **Documents.** At the first yes, the attachments the draft cites are filed into the product's
 documents (`from-chat/`, internal by default) by the function the catalogue's row uses, without
 asking an admin, and the person is told the path. The breakdown is handed the text, so a card
-carries the part it needs, quoted.
+carries the part it needs, quoted. A product that starts before its code files them at that yes
+too (amended 2026-12-12); the breakdown that runs later, when the code arrives, is not handed
+their text, and they are among the product's documents by then.
 
 **Not built here.** The first yes still opens the cards in the same request. Moving the breakdown to
 a queue (the acceptance staged when the cards exist) needs the workflow to open cards of a

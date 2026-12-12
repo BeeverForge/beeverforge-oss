@@ -738,6 +738,13 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
         # point of the draft loop; the second is vandalism. So: an admin, or the requester.
         if not may_act(project, user, via=via) and not _is_requester(waiting, user):
             return Settled(unauthorized_message(project), waiting)
+        # THE QUESTION ABOUT A CARD A PERSON VERIFIES IS ITS REQUESTER'S ALONE (#1085): an admin's
+        # no dropped it, and nothing asked again
+        from beeverforge.product.confirm import not_theirs_to_refuse
+
+        said_no_to_anothers = not_theirs_to_refuse(project, waiting, user)
+        if said_no_to_anothers:
+            return Settled(said_no_to_anothers, waiting)
         # the same compare-and-swap the approvals use, and the return is deliberately unread: a
         # refusal that lost its race destroyed nothing, which is the outcome we wanted anyway. What
         # replaced it announced itself when it was staged (`remember` returns that notice).

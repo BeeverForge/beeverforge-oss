@@ -6,7 +6,10 @@ or from its instructions, the redraft goes to the wrong author, the vetter is no
 gates and the board, a document is sent to the builder, a conversation's attachments are not
 filed (or are all filed, or the person is not told where), the breakdown is not handed their
 text, the manual-verify question is not asked (or is asked twice, or its yes is not written, or
-its no loses the requirement's second yes) and a staged question loses the one behind it.
+its no loses the requirement's second yes) and a staged question loses the one behind it. The last
+twelve are the third review's: a breakdown that is not the first yes asks too (or says nobody
+could be asked), an admin's no does not drop the requester's question, a product before its code
+files its documents, and the filing is declared where the gate is.
 """
 
 TEST = "tests/test_the_tech_lead_writes_a_requirements_cards.py"
@@ -16,6 +19,8 @@ ROLE = "beeverforge/product/role.py"
 CONFIRM = "beeverforge/product/confirm.py"
 STAGING = "beeverforge/product/staging.py"
 CHAT = "beeverforge/product/from_chat.py"
+ENGINE = "beeverforge/product/engine.py"
+ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 CATALOG = "beeverforge/actions/catalog.py"
 
 MUTATIONS = [
@@ -56,8 +61,8 @@ MUTATIONS = [
      "        if False:"),
 
     ("the attachments a draft cites are not filed at the first yes",
-     CONFIRM, "        documents, said = _the_documents(module, project, entry, user, lang, said)",
-     "        documents = []"),
+     CONFIRM, "    documents, said = _the_documents(module, project, entry, user, lang, said)",
+     "    documents = []"),
 
     ("the person is not told where their file was kept",
      CONFIRM, '        said += "\\n\\n" + documents_filed(documents, language=lang)',
@@ -131,4 +136,40 @@ MUTATIONS = [
     ("the tech lead's cards are drafted by another asker than the tech lead's", MODULE,
      '        return build_asker(self.project, role="techlead")',
      '        return build_asker(self.project, role="product")'),
+
+    # -- review of #1051, third round: every breakdown asks about a card a person verifies, the
+    # question is the requester's for a no as well, a product before its code files its documents
+    ("a breakdown the worker ran ends without asking about a card a person verifies", ACTIVITIES,
+     "        text += await _asked_about_what_a_person_verifies(project, inp, results)\n", ""),
+    ("the question after a breakdown is said and never staged", CONFIRM,
+     "            displaced = staging.remember(staging.key_for(conversation, requester), _chained(asks),\n"
+     "                                         lang=lang, project=project, person=requester)\n",
+     '            displaced = ""\n'),
+    ("a breakdown with nobody to ask says nothing about the card that waits", CONFIRM,
+     '    return "\\n\\n" + manual_verify_unasked(refs=refs, language=lang)', '    return ""'),
+    ("a card that already existed is asked about again after a breakdown", CONFIRM,
+     '              and getattr(r, "ref", "") and not getattr(r, "existed", False)]',
+     '              and getattr(r, "ref", "")]'),
+    ("the worker's row drops the criteria a person verifies", ACTIVITIES,
+     '            "manual_verify": [str(c) for c in getattr(r, "manual_verify", None) or []],\n', ""),
+    ("the doors with no conversation say nothing about a card that waits for its requester", CONFIRM,
+     "    return said + asked_after_a_breakdown(project, number, results)", "    return said"),
+    ("a question that could not be asked costs the telling of what was filed", ACTIVITIES,
+     "    except Exception:  # noqa: BLE001 — the cards stand and are told; only the question was lost",
+     "    except ZeroDivisionError:  # noqa: BLE001"),
+    ("a product before its code files no attachment at the first yes", CONFIRM,
+     "    documents, said = _the_documents(module, project, entry, user, lang, said)\n    if code_less:",
+     "    documents = []\n    if not code_less:\n"
+     "        documents, said = _the_documents(module, project, entry, user, lang, said)\n    if code_less:"),
+    ("an admin's typed no drops the question the requester was asked", ENGINE,
+     "        if said_no_to_anothers:\n            return Settled(said_no_to_anothers, waiting)\n", ""),
+    ("an admin's clicked no drops the question the requester was asked", CONFIRM,
+     "        said = not_theirs_to_refuse(project, entry, user)\n        if said:",
+     "        said = not_theirs_to_refuse(project, entry, user)\n        if False:"),
+    ("the requester's own no to their question is refused too", CONFIRM,
+     "                        and not _their_own_question(entry, user))\n    if asked_of_another:",
+     "                        )\n    if asked_of_another:"),
+    ("the filing at the first yes is not declared among the writes the allowlist does not gate", MODULE,
+     "    file_cited_documents                  THE FIRST YES AUTHORISES IT (#1020).",
+     "    the filing of what a draft cites      THE FIRST YES AUTHORISES IT (#1020)."),
 ]

@@ -1132,6 +1132,28 @@ def manual_verify_not_theirs(*, ref: str, language: str | None = None) -> str:
     return _pick(_MANUAL_VERIFY_NOT_THEIRS, language).format(ref=ref_label(ref))
 
 
+#: A CARD A PERSON VERIFIES, WRITTEN WHERE NOBODY COULD BE ASKED (#1085): a breakdown no
+#: conversation started, or one whose requester is not known. The cards are named, and so is what
+#: holds them and what lets them start: the question was put to nobody, and until the acceptance
+#: is written on the card, the card does not start.
+_MANUAL_VERIFY_UNASKED = {
+    "pt-BR": "Ninguém foi perguntado sobre {refs}: há critério que uma pessoa verifica, e um "
+             "cartão assim só começa depois que quem pediu o trabalho disser que pode. Esta "
+             "quebra não tinha conversa ou solicitante a quem perguntar, então o cartão fica "
+             "parado até essa autorização ser escrita no próprio cartão "
+             "(`manual_verify_accepted_by`).",
+    "en": "Nobody was asked about {refs}: there is a criterion a person verifies, and a card like "
+          "that starts only after whoever asked for the work says it may. This breakdown had no "
+          "conversation or no requester to ask, so the card stays held until that acceptance is "
+          "written on the card itself (`manual_verify_accepted_by`).",
+}
+
+
+def manual_verify_unasked(*, refs: list[str], language: str | None = None) -> str:
+    return _pick(_MANUAL_VERIFY_UNASKED, language).format(
+        refs=", ".join(ref_label(ref) for ref in refs))
+
+
 
 def manual_verify_question(*, ref: str, criteria: list[str], language: str | None = None) -> str:
     return _pick(_MANUAL_VERIFY_QUESTION, language).format(
