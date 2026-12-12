@@ -55,16 +55,17 @@ MUTATIONS = [
      '    if step.get("status") == "in_progress":\n        return False\n'),
 
     ("this run counts itself, and never releases", SCRIPT,
-     '        if other["id"] == this_run:\n            continue\n',
-     ""),
+     '            if other["id"] == this_run or other.get("event") == "pull_request_target":\n'
+     '                continue\n',
+     '            if other.get("event") == "pull_request_target":\n                continue\n'),
 
     ("only the last attempt of a run is read", SCRIPT,
      '                                            f"?filter=all&per_page=100"]))\n',
      '                                            f"?per_page=100"]))\n'),
 
     ("the runs are listed from no time", SCRIPT,
-     '                                          f"?per_page=100&created=%3E%3D{since_utc}"]))\n',
-     '                                          f"?per_page=100"]))\n'),
+     '                                 f"?per_page=100&created=%3E%3D{since_utc}&page={page}"]))\n',
+     '                                 f"?per_page=100&page={page}"]))\n'),
 
     ("the night before is not read: every night is named as missed", SCRIPT,
      "            since = night_of(night_of(created) - dt.timedelta(seconds=1))\n",

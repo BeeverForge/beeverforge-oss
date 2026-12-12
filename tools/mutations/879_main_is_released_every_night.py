@@ -23,6 +23,10 @@ each decision being a function of `scripts/nightly_release.py`, and the upgrade 
                  in an environment read before it is named
   the scope      every pull request of a release names #881, and a closing word in its notes
                  never reaches its description
+  the label      (#982) a merged pull request carrying `HOTFIX_LABEL`, in any case, or closing an
+                 issue that does, dispatches one `patch` run from `main`; an empty label, an
+                 unmerged pull request or another base starts nothing; the dispatched run asks
+                 again, is always a patch, and waits for a release manager whoever started it
 """
 
 TEST = "tests/test_main_is_released_every_night.py"
@@ -331,8 +335,9 @@ MUTATIONS = [
      "    if: false\n"),
 
     ("a fork's schedule releases too", WORKFLOW,
-     "    if: github.repository == 'BeeverForge/beeverforge-oss'\n",
-     ""),
+     "    if: github.repository == 'BeeverForge/beeverforge-oss' && "
+     "github.event_name != 'pull_request_target'\n",
+     "    if: github.event_name != 'pull_request_target'\n"),
 
     # ── the go ────────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: anybody who can write starts a release, and the App tags it", SCRIPT,
@@ -344,8 +349,8 @@ MUTATIONS = [
      '        admin = role.get("permission") in ("admin", "maintain", "write")\n'),
 
     ("a role that cannot be read is an admin's", SCRIPT,
-     "    except (Stop, ValueError, AttributeError):\n        admin = False\n",
-     "    except (Stop, ValueError, AttributeError):\n        admin = True\n"),
+     "        except (Stop, ValueError, AttributeError):\n            admin = False\n",
+     "        except (Stop, ValueError, AttributeError):\n            admin = True\n"),
 
     ("a night started again by a person is still the night's", SCRIPT,
      '    if event == "schedule" and attempt == 1:\n',
@@ -379,6 +384,208 @@ MUTATIONS = [
     ("the run is asked about whoever started its first attempt", WORKFLOW,
      '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"',
      '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_ACTOR"'),
+
+    # ── the label (#982) ──────────────────────────────────────────────────────────────────
+    ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,
+     '        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main '
+     '-f kind=patch -f merge="$PULL" -f issue="$ISSUE"\n',
+     "        run: true\n"),
+
+    ("the label is matched with its case", SCRIPT,
+     '        on = any(str(one.get("name", "")).casefold() == wanted\n',
+     '        on = any(str(one.get("name", "")) == wanted\n'),
+
+    ("an empty label is a label every pull request is asked about", SCRIPT,
+     '    if not wanted:\n        return "", None\n',
+     '    if False:\n        return "", None\n'),
+
+    # RETIRED 2026-12-12: "a pull request closed without its merge starts a hotfix" survived once
+    # a label counts only as it was at the merge (review of 4160808): a pull request that is not
+    # merged has no `mergedAt`, so no label counts and the cut cannot be seen. The `merged` check
+    # stays as the line that says it; the label-at-the-merge rows prove the refusal.
+
+    ("a pull request merged into another branch starts a hotfix", SCRIPT,
+     '    if not merged.get("merged") or merged.get("baseRefName") != "main":\n',
+     '    if not merged.get("merged"):\n'),
+
+    ("an issue the pull request closes is not read", SCRIPT,
+     "    for issue in issues:\n        try:\n            found = _asked(",
+     "    for issue in []:\n        try:\n            found = _asked("),
+
+    ("an issue of another repository is read as this one's", SCRIPT,
+     '                  if (one.get("repository") or {}).get("nameWithOwner") == repo]\n',
+     "                  ]\n"),
+
+    ("THE DEFECT: an issue another pull request closed, months ago, starts a hotfix", SCRIPT,
+     "                or closer.get(\"number\") != pull:\n",
+     "                or False:\n"),
+
+    ("an issue still open starts a hotfix", SCRIPT,
+     '        if found.get("state") != "CLOSED" or closer',
+     "        if False or closer"),
+
+    ("THE DEFECT: a label anybody put on is a request", SCRIPT,
+     '                roles[login] = (role.get("role_name") in TRIAGE\n',
+     "                roles[login] = (True\n"),
+
+    ("THE DEFECT: a role that cannot be read is read as nobody's, and no hotfix starts", SCRIPT,
+     '                if "HTTP 404" not in str(error):\n',
+     "                if False:\n"),
+
+    ("a login GitHub no longer knows stops the run instead of being nobody", SCRIPT,
+     '                if "HTTP 404" not in str(error):\n',
+     "                if True:\n"),
+
+    ("a command that stops says why in its log and output only", SCRIPT,
+     '        if os.environ.get("GITHUB_STEP_SUMMARY"):\n',
+     "        if False:\n"),
+
+    ("the first person who put the label on counts, not the last", SCRIPT,
+     '        login = (put[-1].get("actor")',
+     '        login = (put[0].get("actor")'),
+
+    ("THE DEFECT: a label put on after the merge starts a hotfix", SCRIPT,
+     '               and str(event.get("createdAt", "")) <= merged_at]\n',
+     "               ]\n"),
+
+    ("a label taken off before the merge, put back after it, starts a hotfix", SCRIPT,
+     '        if not on or not put or put[-1].get("__typename") != "LabeledEvent":\n',
+     "        if not on or not put:\n"),
+
+    ("an input that is not a number is taken as one", SCRIPT,
+     "    if not given.strip().isdigit():\n",
+     "    if False:\n"),
+
+    ("the check again reads the closing links, which an edited description changes", SCRIPT,
+     "            issues = ([given] if given is not None else []) if args.started else None\n",
+     "            issues = None\n"),
+
+    ("an admin who starts a merge's run gives its go", SCRIPT,
+     "    admin = False\n    if merge is None:\n",
+     "    admin = False\n    if True:\n"),
+
+    ("the run a merge dispatched releases though that merge starts no hotfix", SCRIPT,
+     "            if args.started and not why:\n",
+     "            if False:\n"),
+
+    ("the run a merge dispatched does not ask again", WORKFLOW,
+     '--issue "$ISSUE" --started |',
+     '--issue "$ISSUE" |'),
+
+    ("the dispatch does not say which issue the first check found", WORKFLOW,
+     '-f merge="$PULL" -f issue="$ISSUE"',
+     '-f merge="$PULL"'),
+
+    ("the merge job runs for a pull request closed without a merge", WORKFLOW,
+     " && github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''\n",
+     " && vars.HOTFIX_LABEL != ''\n"),
+
+    ("the merge job checks out the pull request's head", WORKFLOW,
+     "          ref: main\n          persist-credentials: false\n      - id: labelled\n",
+     "          ref: ${{ github.event.pull_request.head.sha }}\n"
+     "          persist-credentials: false\n      - id: labelled\n"),
+
+    ("a merge dispatches the night's kind, which ships features", WORKFLOW,
+     "-f kind=patch -f merge=",
+     "-f kind=nightly -f merge="),
+
+    ("a run a merge started plans as the night when kind says so", WORKFLOW,
+     "  KIND: ${{ inputs.merge && 'patch' || inputs.kind || 'nightly' }}\n",
+     "  KIND: ${{ inputs.kind || 'nightly' }}\n"),
+
+    ("a label put on after the merge starts a hotfix", WORKFLOW,
+     "    types: [closed]\n",
+     "    types: [closed, labeled]\n"),
+
+    ("the run a merge makes replaces a release waiting in the group", WORKFLOW,
+     "  group: ${{ github.event_name == 'pull_request_target' && "
+     "format('nightly-release-merge-{0}', github.event.pull_request.number) || "
+     "'nightly-release' }}\n",
+     "  group: nightly-release\n"),
+
+    ("the run a merge makes plans a release itself", WORKFLOW,
+     "    if: github.repository == 'BeeverForge/beeverforge-oss' && "
+     "github.event_name != 'pull_request_target'\n",
+     "    if: github.repository == 'BeeverForge/beeverforge-oss'\n"),
+
+    ("the go is not told a merge started the run", WORKFLOW,
+     '--actor "$GITHUB_TRIGGERING_ACTOR" --merge "$MERGE" |',
+     '--actor "$GITHUB_TRIGGERING_ACTOR" |'),
+
+    ("the tracking issue does not say which merge and label started it", WORKFLOW,
+     '                echo "- $WHY"\n',
+     ""),
+
+    ("THE DEFECT: a hotfix holds the night's runs back, and its tracking issue says nothing", WORKFLOW,
+     "                echo \"- **while this run waits for a release manager's go, the night's runs "
+     "wait behind it**",
+     "                echo \"- **while this run waits"),
+
+    # ── what cannot be read (review of 9c1e9c7) ────────────────────────────────────────────
+    ("THE DEFECT: a GraphQL read the network drops is never tried again", SCRIPT,
+     '    if command[:3] == ["gh", "api", "graphql"]:\n',
+     "    if False:\n"),
+
+    ("a GraphQL mutation is tried again like a read", SCRIPT,
+     '        return bool(asked) and all(query.startswith(("query", "{")) for query in asked) \\\n',
+     "        return bool(asked) and True \\\n"),
+
+    ("THE DEFECT: a pull request that cannot be read is read as no label", SCRIPT,
+     '        raise Stop(f"pull request #{pull} could not be read ({error}), so whether it starts a "\n'
+     '                   f"hotfix is not known; {by_hand}") from None\n',
+     '        return "", None\n'),
+
+    ("an issue that cannot be read is skipped", SCRIPT,
+     '            raise Stop(f"issue #{issue} could not be read ({error}); pull request #{pull} closed "\n'
+     '                       f"it, so whether it starts a hotfix is not known; {by_hand}") from None\n',
+     "            continue\n"),
+
+    ("a job runs past a plan that was skipped", WORKFLOW,
+     "    if: failure()\n",
+     "    if: always()\n"),
+
+    # ── two close merges are one release (review of 42f2609) ──────────────────────────────
+    ("THE DEFECT: the later of two close merges releases a second patch, or fails", SCRIPT,
+     "        if merge is not None and not fragments \\\n",
+     "        if False and not fragments \\\n"),
+
+    ("the run for a merge still to release, with no fragment, ends green", SCRIPT,
+     '                and not any(f"(#{merge})" in subject for _, _, subject in merged):\n',
+     "                and True:\n"),
+
+    ("the plan is not told a merge started the run", WORKFLOW,
+     'plan --kind "$KIND" --merge "$MERGE" | tee',
+     'plan --kind "$KIND" | tee'),
+
+    ("THE DEFECT: at its go a run releases what merged since its plan unchecked", SCRIPT,
+     "            if args.still and (not found.release or found.version != args.still):\n",
+     "            if False:\n"),
+
+    ("at its go a run releases another version than it planned", SCRIPT,
+     "            if args.still and (not found.release or found.version != args.still):\n",
+     "            if args.still and not found.release:\n"),
+
+    ("the version job does not plan main again at its go", WORKFLOW,
+     '        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" '
+     '--still "$VERSION"\n',
+     "        run: true\n"),
+
+    # ── the night, beside the runs a merge makes (review of 42f2609) ──────────────────────
+    ("THE DEFECT: the runs of a busy day past the first page are not read", SCRIPT,
+     "        if len(runs) < 100:\n            return sorted(found)\n",
+     "        return sorted(found)\n"),
+
+    ("the jobs of every run a merge made are read", SCRIPT,
+     '            if other["id"] == this_run or other.get("event") == "pull_request_target":\n',
+     '            if other["id"] == this_run:\n'),
+
+    ("THE DEFECT: a hotfix refused at its plan takes the night", SCRIPT,
+     '    if event == "workflow_dispatch":\n        return',
+     "    if False:\n        return"),
+
+    ("a run started by hand takes the night whether it tagged or not", SCRIPT,
+     '        return any(job.get("name") == TAG_JOB and job.get("conclusion") == "success"\n',
+     '        return any(job.get("name") == TAG_JOB\n'),
 
     # ── the scope ─────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: a release's pull request names no scope, and the review cannot pass it", SCRIPT,
