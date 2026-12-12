@@ -20,6 +20,7 @@ projects:
       repo: tidewater/tidewater
     harness: null
     knowledge_experiment: false
+    lane: null
     language: en
     manifest_path: .beeverforge/project.yaml
     model: null
