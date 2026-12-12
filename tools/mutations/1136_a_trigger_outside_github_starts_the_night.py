@@ -145,13 +145,8 @@ MUTATIONS = [
      "steps.kind.outputs.stopped || "),
 
     # ── the docs ────────────────────────────────────────────────────────────────────────────
-    # Re-pinned (#1155): the switch outside GitHub is a schedule now, not a rule.
-    ("RELEASING.md no longer says to set the variable before the schedule is turned on", RELEASING,
-     "  **Set the variable before the schedule is turned on.**",
-     "  **Set the variable when convenient.**"),
-
-    # Added (#1155): the one-time setup is in order, and the schedule is turned on last.
-    ("RELEASING.md turns the schedule on before the App is made", RELEASING,
-     "  1. **A GitHub App of its own**",
-     "  5. **The schedule turned on**, in `beeverforge-infra`.\n  1. **A GitHub App of its own**"),
+    # RETIRED 2026-12-12: "RELEASING.md no longer says to set the variable before the schedule is
+    # turned on" and "RELEASING.md turns the schedule on before the App is made" (#1155): #1128:
+    # no test pins the wording of docs/RELEASING.md any more; the behaviour the sentences
+    # describe is asserted on the script.
 ]

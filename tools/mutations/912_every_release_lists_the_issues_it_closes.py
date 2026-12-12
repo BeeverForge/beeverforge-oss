@@ -99,7 +99,7 @@ MUTATIONS = [
      NOTES_TEST),
 
     # ── the docs ────────────────────────────────────────────────────────────────────────────
-    ("RELEASING.md no longer says the issues come first", RELEASING,
-     '**"Issues closed since vX.Y.Z" comes before that list** (#912).',
-     "**The issues are listed too** (#912)."),
+    # RETIRED 2026-12-12: "RELEASING.md no longer says the issues come first": #1128: no test
+    # pins the wording of docs/RELEASING.md any more; the behaviour the sentence describes is
+    # asserted on the script.
 ]

@@ -71,9 +71,10 @@ MUTATIONS = [
      "            since = night_of(night_of(created) - dt.timedelta(seconds=1))\n",
      "            since = night_of(created)\n"),
 
+    # Re-pinned (#1128): "when it asks" is the script's clock, `_now`, which the test sets.
     ("this run is placed by when it asks, not by when it was created", SCRIPT,
      "            created = created_at(args.run, repo=repo)\n",
-     "            created = dt.datetime.now(dt.UTC)\n"),
+     "            created = _now()\n"),
 
     # ── the gap ─────────────────────────────────────────────────────────────────────────────
     ("a night nothing started is never named", SCRIPT,
@@ -112,21 +113,17 @@ MUTATIONS = [
      "        if: steps.due.outputs.missed != ''\n",
      "        if: false\n"),
 
-    ("a missed night is written in an issue nobody watches", WORKFLOW,
-     "          MISSED: ${{ steps.due.outputs.missed }}\n"
-     "          TITLE: The nightly release did not start\n",
-     "          MISSED: ${{ steps.due.outputs.missed }}\n"
-     "          TITLE: A missed night\n"),
+    # Re-pinned (#1128): the missed night is written by the script's `missed`.
+    ("a missed night is written in an issue nobody watches", SCRIPT,
+     "            note_in_issue(NOT_STARTED, missed_note(args.night, args.run_url), repo=repo)\n",
+     '            note_in_issue("A missed night", missed_note(args.night, args.run_url), repo=repo)\n'),
 
     ("the plan step `due` looks for is renamed", WORKFLOW,
      "        name: is there a release, and which\n",
      "        name: what to release\n"),
 
     # ── the docs ────────────────────────────────────────────────────────────────────────────
-    ("RELEASING.md no longer says a dropped run does not lose the night", RELEASING,
-     "however late, and every later run of that night stops there: it counts the runs of the"
-     " workflow\nthat went past it, not the clock's hour. A run GitHub dropped does not lose the"
-     " night. The run\n",
-     "however late, and every later run of that night stops there: it counts the runs of the"
-     " workflow\nthat went past it, not the clock's hour. The run\n"),
+    # RETIRED 2026-12-12: "RELEASING.md no longer says a dropped run does not lose the night":
+    # #1128: no test pins the wording of docs/RELEASING.md any more; the behaviour the
+    # sentence describes is asserted on the script.
 ]

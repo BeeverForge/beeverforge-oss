@@ -443,9 +443,9 @@ MUTATIONS = [
      'it."\n',
      ""),
 
-    ("the page no longer says a re-run inherits the first run's go", RELEASING,
-     "**\"Re-run failed jobs\" inherits the first run's go.**",
-     "**\"Re-run failed jobs\" runs the whole release again.**"),
+    # RETIRED 2026-12-12: "the page no longer says a re-run inherits the first run's go":
+    # (#883) #1128: no test pins the wording of docs/RELEASING.md any more; the behaviour the
+    # sentence describes is asserted on the workflow's steps and the script.
 
     # Added (#883, review of 40a9e26): each cause said, and a re-run after a refusal.
     ("an environment that deploys from protected branches is said to allow every branch", SCRIPT,
@@ -473,34 +473,38 @@ MUTATIONS = [
      "        if: github.run_attempt != '1'\n",
      "        if: github.run_attempt == '1'\n"),
 
-    ("the page does not say a refused run's re-run asks for the go again", RELEASING,
-     "jobs, which asks for the go again, and reopens the tracking issue once it is given.",
-     "jobs."),
+    # RETIRED 2026-12-12: "the page does not say a refused run's re-run asks for the go
+    # again": (#883) #1128: no test pins the wording of docs/RELEASING.md any more; the
+    # behaviour the sentence describes is asserted on the workflow's steps and the script.
 
     # Added (#883, review of a0a838f).
     ("a late re-run reopens an old issue before `still` stops it", WORKFLOW,
      '      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ needs.plan.outputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n\n      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n',
      '      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n\n      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ needs.plan.outputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n'),
 
-    ("the setup does not say the environment deploys from main only", RELEASING,
-     ", or if it deploys from\n  anything but `main`:",
-     ":"),
+    # RETIRED 2026-12-12: "the setup does not say the environment deploys from main only":
+    # (#883) #1128: no test pins the wording of docs/RELEASING.md any more; the behaviour the
+    # sentence describes is asserted on the workflow's steps and the script.
 
-    ("the page says a re-run always rehearses again", RELEASING,
-     "and only once the rehearsal has passed on it.\nA run",
-     "and the rehearsal has to pass again.\nA run"),
+    # RETIRED 2026-12-12: "the page says a re-run always rehearses again": (#883) #1128: no
+    # test pins the wording of docs/RELEASING.md any more; the behaviour the sentence
+    # describes is asserted on the workflow's steps and the script.
 
     # Added (#883, review of 9d2fd1e).
-    ("the page says only a refused go closes the issue", RELEASING,
-     "except when its go did not pass\n  (refused, its wait ran out, its job could not start, or the "
-     "run was cancelled): the issue says\n  so and is closed.",
-     "except when a go was refused: the\n  issue says so and is closed."),
+    # RETIRED 2026-12-12: "the page says only a refused go closes the issue": (#883) #1128: no
+    # test pins the wording of docs/RELEASING.md any more; the behaviour the sentence
+    # describes is asserted on the workflow's steps and the script.
 
     # ── the label (#982) ──────────────────────────────────────────────────────────────────
-    ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,
-     '        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main '
-     '-f kind=patch -f merge="$PULL" -f issue="$ISSUE"\n',
-     "        run: true\n"),
+    # Re-pinned (#1128): the dispatch moved from the merge job into the script's `hotfix`.
+    ("THE DEFECT: a merged fix carrying the label starts nothing", SCRIPT,
+     '    if why:\n        run(["gh", "workflow", "run", "nightly-release.yml",',
+     '    if False:\n        run(["gh", "workflow", "run", "nightly-release.yml",'),
+
+    # Added (#1128): the merge job only calls the script now.
+    ("the merge job no longer calls the command that starts the hotfix", WORKFLOW,
+     '        run: python3 scripts/nightly_release.py hotfix --label "$HOTFIX_LABEL" --pull "$PULL"',
+     '        run: true'),
 
     ("the label is matched with its case", SCRIPT,
      '        on = any(str(one.get("name", "")).casefold() == wanted\n',
@@ -583,22 +587,24 @@ MUTATIONS = [
      '--issue "$ISSUE" --started |',
      '--issue "$ISSUE" |'),
 
-    ("the dispatch does not say which issue the first check found", WORKFLOW,
-     '-f merge="$PULL" -f issue="$ISSUE"',
-     '-f merge="$PULL"'),
+    # Re-pinned (#1128): the dispatch is the script's `start_hotfix`.
+    ("the dispatch does not say which issue the first check found", SCRIPT,
+     '"-f", f"merge={pull}", "-f", f"issue={issue or \'\'}"]',
+     '"-f", f"merge={pull}"]'),
 
     ("the merge job runs for a pull request closed without a merge", WORKFLOW,
      " && github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''\n",
      " && vars.HOTFIX_LABEL != ''\n"),
 
     ("the merge job checks out the pull request's head", WORKFLOW,
-     "          ref: main\n          persist-credentials: false\n      - id: labelled\n",
+     "          ref: main\n          persist-credentials: false\n      - id: hotfix\n",
      "          ref: ${{ github.event.pull_request.head.sha }}\n"
-     "          persist-credentials: false\n      - id: labelled\n"),
+     "          persist-credentials: false\n      - id: hotfix\n"),
 
-    ("a merge dispatches the night's kind, which ships features", WORKFLOW,
-     "-f kind=patch -f merge=",
-     "-f kind=nightly -f merge="),
+    # Re-pinned (#1128): the dispatch is the script's `start_hotfix`.
+    ("a merge dispatches the night's kind, which ships features", SCRIPT,
+     '"-f", "kind=patch", "-f", f"merge={pull}"',
+     '"-f", "kind=nightly", "-f", f"merge={pull}"'),
 
     # Re-pinned (#1136): the kind is the script's `kind_of` now, not the workflow's `KIND`.
     ("a run a merge started plans as the night when kind says so", SCRIPT,
@@ -625,14 +631,14 @@ MUTATIONS = [
      '--actor "$GITHUB_TRIGGERING_ACTOR" --merge "$MERGE" --trigger',
      '--actor "$GITHUB_TRIGGERING_ACTOR" --trigger'),
 
-    ("the tracking issue does not say which merge and label started it", WORKFLOW,
-     '                echo "- $WHY"\n',
+    # Re-pinned (#1128): the tracking issue's body is the script's `tracking_body`.
+    ("the tracking issue does not say which merge and label started it", SCRIPT,
+     '            f"- {why}",\n',
      ""),
 
-    ("THE DEFECT: a hotfix holds the night's runs back, and its tracking issue says nothing", WORKFLOW,
-     "                echo \"- **while this run waits for a release manager's go, the night's runs "
-     "wait behind it**",
-     "                echo \"- **while this run waits"),
+    ("THE DEFECT: a hotfix holds the night's runs back, and its tracking issue says nothing", SCRIPT,
+     "            \"- **while this run waits for a release manager's go, the night's runs wait behind \"",
+     "            \"- **while this run waits \""),
 
     # ── what cannot be read (review of 9c1e9c7) ────────────────────────────────────────────
     ("THE DEFECT: a GraphQL read the network drops is never tried again", SCRIPT,
@@ -714,7 +720,8 @@ MUTATIONS = [
      "    if _CLOSING.search(notes):\n",
      "    if False:\n"),
 
-    ("the scope is an issue the page does not name", SCRIPT,
+    # Re-pinned (#1128): the page no longer names it; a test holds the value itself.
+    ("the scope is another issue", SCRIPT,
      "SCOPE = 881\n",
      "SCOPE = 882\n"),
 
@@ -728,12 +735,33 @@ MUTATIONS = [
      'main "$@"\n',
      'main "$@"\nexit 0\n'),
 
-    ("the page still says the night is made by hand", RELEASING,
-     "**The nightly release runs by itself**",
-     "**The nightly release is made by hand**"),
+    # RETIRED 2026-12-12: "the page still says the night is made by hand": #1128: no test pins
+    # the wording of docs/RELEASING.md any more; the behaviour the sentence describes is
+    # asserted on the script.
 
-    # Added (#917): the page says the night is the next patch.
-    ("the page says the night is the next minor again", RELEASING,
-     "- **Every night, `main` is released as the next patch**",
-     "- **Every night, `main` is released as the next minor**"),
+    # RETIRED 2026-12-12: "the page says the night is the next minor again": #1128: no test
+    # pins the wording of docs/RELEASING.md any more; the behaviour the sentence describes is
+    # asserted on the script.
+
+    # Added (#1128, review of 40c95e0): what only the workflow says, held by parsed-YAML tests.
+    ('a failed version pull request writes nothing in the tracking issue', WORKFLOW,
+     '      - name: write it in the tracking issue\n        if: always()\n        env:\n          GH_TOKEN: ${{ github.token }}\n          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}\n          STOPPED: ${{ steps.still',
+     '      - name: write it in the tracking issue\n        env:\n          GH_TOKEN: ${{ github.token }}\n          SHA: ${{ steps.second.outputs.sha || steps.first.outputs.sha }}\n          STOPPED: ${{ steps.still'),
+
+    ('the rehearsal runs on main, not on the commit to be tagged', WORKFLOW,
+     '      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n      - name: from the last release',
+     '      - uses: actions/checkout@v4\n        with:\n          ref: main\n      - name: from the last release'),
+
+    ("the App's token is made before main is planned again at the go", WORKFLOW,
+     '      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ needs.plan.outputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n\n      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - id: first\n',
+     '      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - id: still\n        name: main still releases what the plan said\n        env:\n          MERGE: ${{ needs.plan.outputs.merge }}\n        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" --still "$VERSION"\n\n      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed\n      # it, and the release that goes on now writes each step there. After `still`: a late re-run of\n      # a night another run released stops there, and reopens nothing.\n      - id: reopen\n        name: a re-run that got its go reopens the tracking issue\n        if: github.run_attempt != \'1\'\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then\n            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run\'s failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"\n          fi\n\n      - id: first\n'),
+
+    ("the tag job's token is made at its start, before the checkout", WORKFLOW,
+     '    steps:\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n',
+     '    steps:\n      - id: app\n        uses: actions/create-github-app-token@v2\n        with:\n          app-id: ${{ vars.RELEASE_APP_ID }}\n          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}\n      - uses: actions/checkout@v4\n        with:\n          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n'),
+
+    ('a night whose script cannot run is not written down', WORKFLOW,
+     '--run-url "$RUN" && exit 0\n',
+     '--run-url "$RUN"\n          exit 0\n'),
+
 ]
