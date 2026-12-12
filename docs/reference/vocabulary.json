@@ -410,6 +410,7 @@
     "blocked",
     "failed",
     "needs_refinement",
+    "needs_workflow_change",
     "on_hold",
     "paused"
   ],

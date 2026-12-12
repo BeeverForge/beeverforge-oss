@@ -74,6 +74,7 @@ from beeverforge.contracts.run import (
 from beeverforge.contracts.state import PROGRESS_MARKS
 from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventSink, now_iso
 from beeverforge.orchestrator.context import build_context
+from beeverforge.orchestrator.dropped_reads import reads_a_dropped_path
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
 from beeverforge.orchestrator.merge_policy import (
     auto_but_for_the_look,
@@ -1833,6 +1834,8 @@ def _note_left_out(runner: JobRunner, ticket: Ticket, left_out: list[str]) -> No
 #: a patch cut short would not apply, so a patch past the cap is left out and SAID to be (#1122).
 _MAX_PATCHED_WORKFLOWS = 50
 _MAX_PATCH_CHARS = 30000
+#: the shortest comment a shipped tracker accepts (`activities.CARD_BODY_LIMIT`, Jira Cloud's)
+_CARD_COMMENT_LIMIT = 32_767
 
 
 def _fenced(text: str, language: str = "") -> list[str]:
@@ -1850,12 +1853,15 @@ def _dropped_patch(runner: object) -> str:
     return "".join(kept[p] if kept[p].endswith("\n") else kept[p] + "\n" for p in sorted(kept))
 
 
-def _patch_lines(patch: str, *, apply_on: str) -> list[str]:
-    """The sentences and the fenced block that hand a person the dropped patch."""
+def _patch_lines(patch: str, *, apply_on: str, limit: int = _MAX_PATCH_CHARS) -> list[str]:
+    """The sentences and the fenced block that hand a person the dropped patch. `limit` is what the
+    place it is written in accepts: a tracker comment is bounded by the tracker (Jira's is 32 767
+    characters in all, `body_limit`), and a comment the tracker refuses is a hand-over lost."""
+    limit = min(limit, _MAX_PATCH_CHARS)
     if not patch:
         return ["The diff could not be kept, so the change has to be written again from the "
                 "card."]
-    if len(patch) > _MAX_PATCH_CHARS:
+    if len(patch) > limit:
         return [f"The dropped diff is {len(patch)} characters, too long to carry here whole (a "
                 "cut patch would not apply), so it has to be written again from the card."]
     return [f"The dropped diff, as a patch — save it as `workflows.patch` and run "
@@ -1864,12 +1870,13 @@ def _patch_lines(patch: str, *, apply_on: str) -> list[str]:
 
 #: A failing test the way pytest names it in the short summary at the end of a run, and the counts
 #: of its last line. The summary is the only place a gate's own output says which tests failed.
-_FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (\w[\w./-]*\.py)(?:::\S*)?", re.M)
+_FAILED_TEST = re.compile(r"^(?:FAILED|ERROR) (\w[\w./-]*\.py)(?:::(\S*))?", re.M)
 _COUNTED = re.compile(r"\b(\d+) (?:failed|errors?)\b")
 
 
-def _failing_test_files(output: str) -> set[str]:
-    """The test files a gate's output names as failing — or an EMPTY set when it cannot say that it
+def _failing_tests(output: str) -> set[tuple[str, str]]:
+    """The tests a gate's output names as failing, each as (file, the test's name inside it, or ""
+    for a module that failed to load) — or an EMPTY set when it cannot say that it
     named them all: no short summary at all, or a summary counting more failures than it lists (the
     gate keeps only the last lines of what it printed). A reading that might be partial must never
     be taken for the whole of it (#1122)."""
@@ -1877,8 +1884,8 @@ def _failing_test_files(output: str) -> set[str]:
     counted = sum(int(n) for n in _COUNTED.findall(output))
     if not named or counted == 0 or len(named) < counted:
         return set()
-    files = {m.group(1) for m in named}
-    return {f for f in files if ".." not in f.split("/")}
+    tests = {(m.group(1), m.group(2) or "") for m in named}
+    return {t for t in tests if ".." not in t[0].split("/")}
 
 
 def _dropped_from_the_commit(runner: object) -> list[str]:
@@ -4958,7 +4965,7 @@ class JobRunner:
                 command="git status --porcelain --untracked-files=all -- .github/workflows",
                 timeout=60,
             )
-        except Exception as exc:  # the strip itself still runs
+        except Exception as exc:  # noqa: BLE001 — the strip itself still runs
             # Without this list nobody is told WHICH workflow files were dropped and must be
             # re-applied by hand — the strip stays correct, the hand-off stops being actionable.
             log.warning("could not list the stripped workflow files (%s) — the ticket will say "
@@ -4982,39 +4989,40 @@ class JobRunner:
 
     def _failures_read_only_dropped_paths(
             self, ws: Workspace, validations: list[ValidationResult]) -> bool:
-        """Whether the blocking gates failed, and EVERY test they name as failing sits in a file
-        that reads a path `_commit` dropped (#1122).
+        """Whether the blocking gates failed, and EVERY test they name as failing reads a path
+        `_commit` dropped (#1122).
 
         Conservative on every side: nothing dropped, a gate that never ran, a failing gate that
-        names no test (or fewer than it counts), a file that cannot be read, or one failing test
-        file that reads none of the dropped paths — each is "no", and the repair loop runs as it
-        always did. The test file is the unit: a test reads a path through its module's helpers as
-        often as in its own body."""
+        names no test (or fewer than it counts), a file that cannot be read, a test not found in
+        its file, or one failing test that reads none of the dropped paths — each is "no", and the
+        repair loop runs as it always did. THE UNIT IS THE TEST, and a match is the dropped path
+        itself, never its file name (`dropped_reads`): a file that names the workflow also holds
+        tests whose failure it has nothing to do with."""
         dropped = sorted(getattr(self, "_stripped_workflows", set()))
         if not dropped or _all_passed(validations) or _never_ran(validations):
             return False
         failing = _failing_gates(validations)
         if not failing:
             return False
-        files: set[str] = set()
+        tests: set[tuple[str, str]] = set()
         for gate in failing:
-            named = _failing_test_files(gate.output_tail)
+            named = _failing_tests(gate.output_tail)
             if not named:
                 return False
-            files |= named
-        needles = sorted({*dropped, *(p.rsplit("/", 1)[-1] for p in dropped)})
-        grep = "grep -qF " + " ".join(f"-e {shlex.quote(n)}" for n in needles)
-        for test_file in sorted(files):
+            tests |= named
+        sources: dict[str, str] = {}
+        for test_file in sorted({f for f, _ in tests}):
             try:
-                rc, _ = self.sandbox.run(
-                    workspace=ws, command=f"{grep} -- {shlex.quote(test_file)}", timeout=60)
+                rc, text = self.sandbox.run(
+                    workspace=ws, command=f"cat -- {shlex.quote(test_file)}", timeout=60)
             except Exception as exc:  # unknown is "no": the loop runs as before
                 log.warning("could not read %s to see whether it reads a dropped workflow (%s)",
                             test_file, exc)
                 return False
             if rc != 0:
                 return False
-        return True
+            sources[test_file] = text
+        return all(reads_a_dropped_path(sources[f], name, dropped) for f, name in sorted(tests))
 
     def _hand_over_the_workflow_change(
             self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str,
@@ -5045,10 +5053,16 @@ class JobRunner:
                                    self._preserve_refusal)
         result.note = reason + "\n\n" + where
         patch = _dropped_patch(self)
-        said = "\n".join([
-            f"{f'@{owner} ' if owner else ''}Needs a person — {reason}", "",
-            *_patch_lines(patch, apply_on=f"on branch `{branch}`"), "",
-            "Then Resume: the gate runs again with the change in place.", "", where])
+        apply_on = f"on branch `{branch}`"
+        then = [f"Then commit the applied change and push it to branch `{branch}`, and only then "
+                "press Resume: the gate runs again with the change in place (a Resume before the "
+                "push runs it on a branch that still lacks the change).", "", where]
+        head = [f"{f'@{owner} ' if owner else ''}Needs a person — {reason}", ""]
+        # the card is written to a tracker that bounds a comment (`body_limit`, the smallest a
+        # shipped tracker declares when it names none): the patch gets what the rest leaves
+        room = (getattr(self.tracker, "body_limit", None) or _CARD_COMMENT_LIMIT) - 100 - len(
+            "\n".join([*head, *_patch_lines("", apply_on=apply_on), "", *then]))
+        said = "\n".join([*head, *_patch_lines(patch, apply_on=apply_on, limit=room), "", *then])
         self._say_on_ticket(ticket.id, said)
         self._set_state(ticket, JobState.NEEDS_WORKFLOW_CHANGE, reason=result.note)
         return self._charged(result)
