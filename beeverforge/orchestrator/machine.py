@@ -4305,8 +4305,8 @@ class JobRunner:
         # Marked here, in the record, before any gate runs; `_commit`'s strip still catches the
         # card this misses.
         named = workflow_paths_named(ticket)
-        self._workflow_named = named
         if named:
+            self._workflow_named = named
             self._emit(
                 ticket, "warning",
                 "⚠️ the criteria name a workflow file, which the bot may not push (CI/CD is "
