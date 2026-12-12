@@ -2157,13 +2157,24 @@ def test_the_agent_no_longer_makes_the_nightly_release_by_hand():
 # ── a merged fix carrying a chosen label starts a hotfix run (#982) ──────────────────────────────
 
 
+MERGED_AT = "2027-01-15T10:00:00Z"
+BEFORE, AFTER = "2027-01-15T09:00:00Z", "2027-01-15T10:00:05Z"
+
+
 def _labels(labels) -> dict:
-    """A pull request's or an issue's labels, and the events that put them on: `(name, login)`,
-    oldest first. A login of None is an actor GitHub no longer knows."""
-    return {"labels": {"nodes": [{"name": name} for name, _ in labels]},
-            "timelineItems": {"nodes": [
-                {"__typename": "LabeledEvent", "label": {"name": name},
-                 "actor": {"login": login} if login else None} for name, login in labels]}}
+    """A pull request's or an issue's labels, and the events that put them on or took them off:
+    `(name, login)` or `(name, login, when)`, oldest first, before the merge unless `when` says;
+    a name `-x` takes `x` off. A login of None is an actor GitHub no longer knows."""
+    events, on = [], []
+    for name, login, *when in labels:
+        off = name.startswith("-")
+        name = name.lstrip("-")
+        events.append({"__typename": "UnlabeledEvent" if off else "LabeledEvent",
+                       "label": {"name": name}, "createdAt": when[0] if when else BEFORE,
+                       "actor": {"login": login} if login else None})
+        on = [one for one in on if one != name] if off else [*on, name]
+    return {"labels": {"nodes": [{"name": name} for name in on]},
+            "timelineItems": {"nodes": events}}
 
 
 def _pull(labels=(), closes=(), merged=True, base="main") -> dict:
@@ -2172,7 +2183,8 @@ def _pull(labels=(), closes=(), merged=True, base="main") -> dict:
     linked = [{"number": n, "repository": {"nameWithOwner": "o/r"}} if isinstance(n, int)
               else {"number": n[0], "repository": {"nameWithOwner": n[1]}} for n in closes]
     return {"data": {"repository": {"pullRequest": {
-        "merged": merged, "baseRefName": base, **_labels(labels),
+        "merged": merged, "mergedAt": MERGED_AT if merged else None, "baseRefName": base,
+        **_labels(labels),
         "closingIssuesReferences": {"nodes": linked}}}}}
 
 
@@ -2292,6 +2304,18 @@ def test_a_label_put_on_by_somebody_without_triage_is_not_a_start():
     # by the author is the author's
     again = _pull(labels=[("hotfix", "rm"), ("hotfix", "author")])
     assert _labelled({"graphql pull 7": again})[0] == ""
+
+
+def test_a_label_put_on_after_the_merge_is_not_a_start():
+    """Review of 4160808: the merge is the event, so the label is read as it was at the merge."""
+    assert _labelled({"graphql pull 7": _pull(labels=[("hotfix", "rm", AFTER)])})[0] == ""
+    assert _labelled({"graphql pull 7": _pull(closes=[4]),
+                      "graphql issue 4": _issue(labels=[("hotfix", "rm", AFTER)])})[0] == ""
+    # on before the merge, taken off before it, put back after it: not on at the merge
+    back = [("hotfix", "rm"), ("-hotfix", "rm", BEFORE), ("hotfix", "rm", AFTER)]
+    assert _labelled({"graphql pull 7": _pull(labels=back)})[0] == ""
+    # on at the merge and since: a start
+    assert _labelled({"graphql pull 7": _pull(labels=[("hotfix", "rm", BEFORE)])})[0]
 
 
 def test_the_check_again_reads_the_issue_it_is_given_and_never_the_closing_links():
@@ -2436,16 +2460,18 @@ def _resolved(env: dict, values: dict, outputs: dict) -> dict:
     return found
 
 
-def _execute(job: dict, step: dict, values: dict, tmp_path: Path, bin_: Path) -> tuple[int, str]:
-    """Run one step's `run` as the runner does (`bash -eo pipefail`), in this repository."""
+def _execute(job: dict, step: dict, values: dict, tmp_path: Path, bin_: Path,
+             cwd: Path = ROOT, more: dict | None = None) -> tuple[int, str]:
+    """Run one step's `run` as the runner does (`bash -eo pipefail`), in this repository or in
+    `cwd`, with `more` in the environment."""
     outputs = _outputs_of(tmp_path)
     env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(tmp_path),
            "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(tmp_path / "outputs"),
            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"), "RUNNER_TEMP": str(tmp_path),
            "RUN": "https://github.com/o/r/actions/runs/1", "KIND": "patch",
            **_resolved(job.get("env"), values, outputs),
-           **_resolved(step.get("env"), values, outputs)}
-    done = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=ROOT, env=env,
+           **_resolved(step.get("env"), values, outputs), **(more or {})}
+    done = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=cwd, env=env,
                           capture_output=True, text=True, timeout=60)
     return done.returncode, done.stdout + done.stderr
 
@@ -2600,6 +2626,7 @@ def test_the_tracking_issue_of_a_run_a_merge_started_says_which_merge_and_label(
     # review of 42f2609: while it waits for its go, the night's runs wait behind it, and it says so
     held = [line for line in written if "waits for a release manager's go" in line]
     assert held and "the night's runs wait behind it" in held[0]
+    assert "a run refused at its go does not take the night" in held[0]   # review of 4160808
     # a run no merge started writes neither line
     (tmp_path / "issue.md").unlink()
     code, said = _execute(job, track, {**values, "steps.merge.outputs.why": ""}, tmp_path, bin_)
@@ -2618,8 +2645,14 @@ def test_a_merge_s_run_after_a_release_that_carried_it_ends_green_and_says_so():
     assert found.release is False and "#8" in found.reason and "v0.2.1" in found.reason
     with pytest.raises(NIGHT.Stop, match="no fix to release"):         # a person's start still
         NIGHT.plan("patch", "0.2.1.dev0", ["v0.2.0", "v0.2.1"], [], [])
-    with pytest.raises(NIGHT.Stop, match="no fix to release"):         # merged, yet no fragment
-        NIGHT.plan("patch", "0.2.1.dev0", ["v0.2.0", "v0.2.1"], [], [("a", "b", "c")], merge=8)
+    # review of 4160808: a pull request without a note merged since is not the one this run is for
+    other = [("a" * 40, "Roberto", "A typo in the runbook (#70901)")]
+    found = NIGHT.plan("patch", "0.2.1.dev0", ["v0.2.0", "v0.2.1"], [], other, merge=8)
+    assert found.release is False and "#8" in found.reason
+    # but when that merge itself is still to release, and carries no fragment, it stops by name
+    itself = [("a" * 40, "Roberto", "A fix without its note (#8)")]
+    with pytest.raises(NIGHT.Stop, match="no fix to release"):
+        NIGHT.plan("patch", "0.2.1.dev0", ["v0.2.0", "v0.2.1"], [], itself, merge=8)
 
 
 def test_two_fixes_merged_close_together_are_released_once(tmp_path):
@@ -2648,7 +2681,10 @@ def test_at_its_go_a_run_stops_when_main_no_longer_holds_what_it_planned(tmp_pat
                     "--still", "0.2.1", tags="v0.2.0 v0.2.1", outputs=outputs)
     assert moved.returncode == 1
     said = outputs.read_text().splitlines()[-1]
-    assert "0.2.1" in said and "0.2.2" in said and "run it again" in said
+    # review of 4160808: a run of `patch` again would refuse again; the night's run, or a
+    # `nightly` one by hand, releases `main` as it is
+    assert "0.2.1" in said and "0.2.2" in said and "`kind: nightly`" in said
+    assert "run it again" not in said
 
 
 def test_the_version_job_plans_main_again_at_its_go_before_anything_is_written():
@@ -2677,7 +2713,7 @@ def test_releasing_says_how_a_label_starts_the_hotfix_and_what_still_holds():
     # review of 42f2609: what a label is worth, two close merges, and the night a hotfix holds
     for said in ("closed by that merge", "the last person who put the label on",
                  "one release that carries both", "the night's runs wait behind it",
-                 "does not take the night"):
+                 "does not take the night", "refused at its go", "with the night's release"):
         assert said in part, said
     assert "never release at once" not in part
 
@@ -2688,14 +2724,21 @@ def test_releasing_says_how_a_label_starts_the_hotfix_and_what_still_holds():
 class EventRuns(Runs):
     """`Runs`, each with the event that started it, listed a hundred to a page."""
 
-    def __init__(self, runs: dict[int, tuple[str, str | None, str | None, str]]):
+    def __init__(self, runs: dict[int, tuple]):
+        # id -> (created_at, plan step's status, its conclusion, event[, the tag job's conclusion])
         super().__init__({rid: run[:3] for rid, run in runs.items()})
         self.events = {rid: run[3] for rid, run in runs.items()}
+        self.tagged = {rid: run[4] for rid, run in runs.items() if len(run) > 4}
 
     def __call__(self, command: list[str]) -> str:
         path = command[2]
         if "/actions/workflows/" not in path:
-            return super().__call__(command)
+            jobs = json.loads(super().__call__(command))
+            rid = int(re.search(r"/actions/runs/(\d+)/jobs", path).group(1))
+            if rid in self.tagged:
+                jobs["jobs"].append({"name": NIGHT.TAG_JOB, "status": "completed",
+                                     "conclusion": self.tagged[rid], "steps": []})
+            return json.dumps(jobs)
         self.asked.append(command)
         page = int(re.search(r"[?&]page=(\d+)", path).group(1))
         assert "per_page=100" in path
@@ -2724,17 +2767,58 @@ def test_the_runs_of_a_busy_day_are_read_to_the_last_page_and_a_merge_s_run_is_n
                             "repos/o/r/actions/runs/300/jobs?filter=all&per_page=100"]
 
 
-def test_a_run_started_by_hand_or_by_a_merge_takes_the_night_only_when_its_plan_passed():
-    """A hotfix a label started after 02:00, refused because `main` carries more than fixes, does
-    not take the night: the night's run releases `main` all the same. A night's run that stopped
-    at its plan did take it, and says why once rather than at every hour."""
+def test_a_run_started_by_hand_or_by_a_merge_takes_the_night_only_when_it_tagged():
+    """Review of 4160808: a hotfix refused at its plan, at its go, or stopped at `still` after
+    02:00 released nothing, and must not take the night: the night's run releases `main`, or the
+    night is written down as missed (#906). A night's run that stopped at its plan did take it,
+    and says why once rather than at every hour."""
     runs = EventRuns({
         11: ("2027-01-15T02:05:00Z", "completed", "failure", "workflow_dispatch"),   # refused
-        12: ("2027-01-15T02:06:00Z", "in_progress", None, "workflow_dispatch"),      # planning
-        13: ("2027-01-15T02:07:00Z", "completed", "success", "workflow_dispatch"),   # planned
-        14: ("2027-01-15T03:17:00Z", "completed", "failure", "schedule"),            # the night's
+        12: ("2027-01-15T02:06:00Z", "completed", "success", "workflow_dispatch", "skipped"),
+        13: ("2027-01-15T02:07:00Z", "completed", "success", "workflow_dispatch", "failure"),
+        14: ("2027-01-15T02:08:00Z", "completed", "success", "workflow_dispatch", "success"),
+        15: ("2027-01-15T03:17:00Z", "completed", "failure", "schedule"),            # the night's
     })
     got = NIGHT.went_past(dt.datetime(2027, 1, 14, 2, 0, tzinfo=UTC), 99, repo="o/r", run=runs)
-    assert got == [dt.datetime(2027, 1, 15, 2, 6, tzinfo=UTC),
-                   dt.datetime(2027, 1, 15, 2, 7, tzinfo=UTC),
+    assert got == [dt.datetime(2027, 1, 15, 2, 8, tzinfo=UTC),
                    dt.datetime(2027, 1, 15, 3, 17, tzinfo=UTC)]
+    assert _workflow()["jobs"]["tag"]["name"] == NIGHT.TAG_JOB
+
+
+def test_a_number_that_is_not_one_stops_with_a_reason(monkeypatch, tmp_path):
+    """Review of 4160808: `merge` and `issue` are inputs a person can type. Not a number, the run
+    stops with one sentence in its output, which the tracking issue or the issue of nights that
+    did not start then holds, and not with argparse's usage."""
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    outputs = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    for argv, named in ((["labelled", "--label", "hotfix", "--pull", "seven", "--started"], "merge"),
+                        (["labelled", "--label", "hotfix", "--pull", "7", "--issue", "4x",
+                          "--started"], "issue"),
+                        (["go", "--event", "workflow_dispatch", "--attempt", "1",
+                          "--actor", "somebody", "--merge", "#7"], "merge")):
+        assert NIGHT.main(argv) == 1, argv
+        said = outputs.read_text().splitlines()[-1]
+        assert said.startswith("stopped=") and f"`{named}`" in said and "number" in said, said
+        assert "leave it empty" in said
+
+
+def test_at_its_go_the_version_job_plans_main_as_the_job_s_own_environment_gives_it(tmp_path):
+    """Review of 4160808: the step `still` run as the runner runs it, with the version job's own
+    environment, on a checkout that carries the tags, for the night and for a hotfix."""
+    job, still = _the_plan_step("still", "version")
+    assert _steps(job)[0]["with"]["fetch-depth"] == 0              # `plan` reads every tag
+    assert job["env"]["VERSION"] == "${{ needs.plan.outputs.version }}"
+    checkout = _a_checkout(tmp_path / "checkout", ["70876.fix.md"])
+    (checkout / "scripts").mkdir()
+    (checkout / "scripts" / "nightly_release.py").write_text(SCRIPT.read_text())
+    bin_, _ = _a_fake_gh(tmp_path, {})
+    (bin_ / "git").write_text(FAKE_GIT)
+    (bin_ / "git").chmod(0o755)
+    for kind, merge, version, passes in (("nightly", "", "0.2.1", True), ("patch", "7", "0.2.1", True),
+                                          ("patch", "7", "0.2.2", False)):
+        values = {"needs.plan.outputs.version": version, "needs.plan.outputs.issue": "12",
+                  "inputs.merge": merge}
+        code, said = _execute(job, still, values, tmp_path, bin_, cwd=checkout,
+                              more={"KIND": kind, "FAKE_TAGS": "v0.2.0", "FAKE_LOG": ""})
+        assert (code == 0) is passes, (kind, version, said)
