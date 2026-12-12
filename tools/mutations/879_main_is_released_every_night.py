@@ -444,6 +444,36 @@ MUTATIONS = [
      "**\"Re-run failed jobs\" inherits the first run's go.**",
      "**\"Re-run failed jobs\" runs the whole release again.**"),
 
+    # Added (#883, review of 40a9e26): each cause said, and a re-run after a refusal.
+    ("an environment that deploys from protected branches is said to allow every branch", SCRIPT,
+     '"the protected branches" if policy.get("protected_branches") else "every branch"',
+     '"every branch"'),
+
+    ("a go whose job could not start is said to be refused", WORKFLOW,
+     ", or its job could not start: the run's page says which\"\n",
+     "\"\n"),
+
+    ("the comment does not say a re-run asks for the go again", WORKFLOW,
+     " or re-run this run's failed jobs: that asks for the go again, and reopens this issue once "
+     "it is given",
+     ""),
+
+    ("THE DEFECT: a re-run given its go goes on into a closed issue", WORKFLOW,
+     '            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment',
+     '            true || gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment'),
+
+    ("an open issue is reopened and a closed one is not", WORKFLOW,
+     '--json state --jq .state)" = "CLOSED" ]; then\n',
+     '--json state --jq .state)" = "OPEN" ]; then\n'),
+
+    ("the reopen step runs only on a first attempt", WORKFLOW,
+     "        if: github.run_attempt != '1'\n",
+     "        if: github.run_attempt == '1'\n"),
+
+    ("the page does not say a refused run's re-run asks for the go again", RELEASING,
+     "jobs, which asks for the go again, and reopens the tracking issue once it is given.",
+     "jobs."),
+
     # ── the label (#982) ──────────────────────────────────────────────────────────────────
     ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,
      '        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main '
