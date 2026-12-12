@@ -1540,6 +1540,23 @@ def _spec_gate(ticket: Ticket) -> None:
     # TODO(next): referenced docs/deps exist (repo-dependent) + optional LLM judge score.
 
 
+# A path (or a glob, or the directory itself) under the REPOSITORY'S `.github/workflows`: not one
+# preceded by a path character, so `docs/.github/workflows/x.yml` is another directory's file.
+# It ends on a name character, so a sentence's closing dot is never part of it.
+_WORKFLOW_PATH = re.compile(r"(?<![\w./-])\.github/workflows(?:/(?:[\w./*-]*[\w*-])?)?")
+
+
+def workflow_paths_named(ticket: Ticket) -> list[str]:
+    """The paths under `.github/workflows/` the card's criteria name, sorted, each once.
+
+    The bot may not push a workflow file (`_commit` strips it), so a card that needs one can never
+    pass its gate; naming it is the earliest sign, read before any gate runs."""
+    found: set[str] = set()
+    for criterion in ticket.acceptance_criteria:
+        found.update(_WORKFLOW_PATH.findall(criterion.text))
+    return sorted(found)
+
+
 def spec_verdict(ticket: Ticket) -> str:
     """What pickup would say about this ticket: `""` when the gate takes it, its refusal otherwise.
 
@@ -1874,6 +1891,8 @@ class JobRunner:
     #: The outcomes this call reached on the card and did not write, in order — stamped on the
     #: result its public method returns (`outcomes.hands_back`, ADR-0055 D7, #414).
     _handed_back: list[HandedBack] = field(default_factory=list, init=False, repr=False)
+    # The workflow paths the criteria named at spec validation (set there, reset each run).
+    _workflow_named: list[str] = field(default_factory=list, init=False, repr=False)
     #: WHICH CHANGE OF ITS CARD THIS RUNNER BUILDS (#448 slice 4): 0 the first, one more for each
     #: "not yet" its requester said at the last gate, after the change before it had merged. It
     #: names the branch (`namespace.job_branch`), so a new change never pushes over a merged one —
@@ -4287,6 +4306,21 @@ class JobRunner:
         """Deterministic spec-quality gate (D-8). Must NOT judge front/back — that is
         resolved from the diff (D-6). An optional LLM score is a later second stage."""
         _spec_gate(ticket)
+        # A card naming a workflow file needs a person to apply it (the bot may not push one).
+        # Marked here, in the record, before any gate runs; `_commit`'s strip still catches the
+        # card this misses.
+        named = workflow_paths_named(ticket)
+        # Called unbound (`JobRunner._spec_validation(None, ticket)`, as tests do for the gate
+        # alone) there is no runner to mark; the production caller always has one.
+        if self is None:
+            return
+        self._workflow_named = named  # reset: a run that names none forgets an earlier run's
+        if named:
+            self._emit(
+                ticket, "warning",
+                "⚠️ the criteria name a workflow file, which the bot may not push (CI/CD is "
+                f"human-only) — a person must apply that change: {', '.join(named)}",
+            )
 
     def _plan_gate(
         self, ticket: Ticket, plan: str, owner: str | None, branch: str
