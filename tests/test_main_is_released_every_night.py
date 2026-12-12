@@ -2236,7 +2236,8 @@ def _the_reopen_step_runs(tmp_path: Path, state: str) -> list[list[str]]:
     assert step["if"] == "github.run_attempt != '1'"
     bin_, log = _a_fake_gh(tmp_path, {"issue view 12": state})
     code, said = _execute(job, step, {"github.token": "a-token", "needs.plan.outputs.issue": "12",
-                                      "needs.plan.outputs.version": "0.3.1"}, tmp_path, bin_)
+                                      "needs.plan.outputs.version": "0.3.1",
+                                      "needs.plan.outputs.kind": "nightly"}, tmp_path, bin_)
     assert code == 0, said
     return [json.loads(line) for line in log.read_text().splitlines()]
 
@@ -3502,9 +3503,15 @@ def test_the_step_go_gives_the_night_s_trigger_the_environment_release_as_the_ru
     bin_, _ = _a_fake_gh(tmp_path, {
         "repos/o/r/collaborators/night-bot/permission": {"permission": "write",
                                                          "role_name": "write"},
+        # #883: a start by hand stops unless its environment deploys from `main` only
         "repos/o/r/environments/release-by-hand": {"protection_rules": [
+            {"type": "branch_policy"},
             {"type": "required_reviewers", "reviewers": [
-                {"type": "Team", "reviewer": {"slug": "release-managers"}}]}]}})
+                {"type": "Team", "reviewer": {"slug": "release-managers"}}]}],
+            "deployment_branch_policy": {"protected_branches": False,
+                                         "custom_branch_policies": True}},
+        "repos/o/r/environments/release-by-hand/deployment-branch-policies": {
+            "total_count": 1, "branch_policies": [{"name": "main", "type": "branch"}]}})
     values = {"github.token": "a-token", "vars.NIGHTLY_TRIGGER": variable,
               "steps.kind.outputs.merge": ""}
     code, said = _execute(job, step, values, tmp_path, bin_, more={
