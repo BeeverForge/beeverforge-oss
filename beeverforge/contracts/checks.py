@@ -172,6 +172,20 @@ class CiDecision(BaseModel):
     #: whole answer, not a pull request nobody has looked at yet, and the merge watch does not
     #: wait on it. False on every other forge, and in every history recorded before it existed.
     nothing_expected: bool = False
+    #: The checks a repair is about, typed — name, link and failure log — so a park can say WHICH
+    #: check, WHICH step and WHY (#1022). Bounded (`MOST_KEPT`): `checks` still names every one.
+    #: Empty on every decision recorded before it, which then parks with its first line alone.
+    failing: list[Check] = Field(default_factory=list)
+    #: THE BLOCKING CHECKS FAILING BESIDE THEM THAT NO REPAIR IS ABOUT: one with no log (a status
+    #: another app posted, red beside a failed build) or one a person settles. A park names EACH
+    #: failing check, not only the ones a repair could read, so these travel too — their name, link
+    #: and remedy, WITHOUT evidence: a line each in the history, never a log. Filled beside a
+    #: repair only; empty on every decision recorded before it.
+    unrepaired: list[Check] = Field(default_factory=list)
+
+
+#: How many failing checks a decision carries whole, with their logs: the history stores them.
+MOST_KEPT = 6
 
 
 def _names(checks: list[Check]) -> str:
@@ -204,10 +218,13 @@ def decide(checks: list[Check]) -> CiDecision:
     # afterwards, about whatever is still in the way.
     fixable = [c for c in failing if c.kind != PROCESS and c.evidence.strip()]
     if fixable:
+        unrepaired = [c.model_copy(update={"evidence": ""}) for c in failing
+                      if c.kind == PROCESS or not c.evidence.strip()]
         return CiDecision(
             verdict="failure", action=REPAIR, checks=[c.name for c in fixable],
+            unrepaired=unrepaired,
             evidence="\n\n".join(dict.fromkeys(c.evidence.strip() for c in fixable)),
-            advisory=advisory)
+            advisory=advisory, failing=fixable[:MOST_KEPT])
 
     process = [c for c in failing if c.kind == PROCESS]
     blind = [c for c in failing if c.kind != PROCESS]
