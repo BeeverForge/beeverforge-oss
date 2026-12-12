@@ -118,7 +118,6 @@ MOVED = 3
 #: the team below for a review, and nobody else (`docs/RELEASING.md`, "One-time setup").
 ENVIRONMENT = "release"
 BY_HAND = "release-by-hand"
-LABELLED_EVENT = "pull_request_target"
 MANAGERS = "release-managers"
 
 #: The issue that says what a release's own pull requests may contain. Each of them names it with
@@ -238,7 +237,7 @@ def went_past(since: dt.datetime, this_run: int, *, repo: str,
     return sorted(found)
 
 
-def go(event: str, attempt: int, actor: str, *, repo: str,
+def go(event: str, attempt: int, actor: str, *, repo: str, merge: int | None = None,
        run: Callable[[list[str]], str] | None = None) -> tuple[str, str]:
     """Whose go this run has: the environment the job `go` names, and how the run started.
 
@@ -262,11 +261,11 @@ def go(event: str, attempt: int, actor: str, *, repo: str,
     run = run or _command
     if event == "schedule" and attempt == 1:
         return ENVIRONMENT, "by itself"
-    # A LABELLED MERGE (#982) SAVES THE STEP OF STARTING THE RUN, NOT THE GO: whoever merged it, an
-    # admin included, the release manager still lets it through.
-    labelled = event == LABELLED_EVENT
+    # A RUN A MERGE STARTED (#982) SAVES THE STEP OF STARTING IT, NOT THE GO: it is dispatched by
+    # the workflow's own token, or by whoever typed a number in its input `merge`, an admin
+    # included, and a release manager still lets it through.
     admin = False
-    if not labelled:
+    if merge is None:
         try:
             role = json.loads(run(["gh", "api", f"repos/{repo}/collaborators/{actor}/permission"]))
             admin = role.get("permission") == "admin"
@@ -277,9 +276,9 @@ def go(event: str, attempt: int, actor: str, *, repo: str,
     cannot = (f"{actor} started this release by hand and is not an admin of this repository, so "
               f"it waits for a release manager's go in the environment `{BY_HAND}`; but that "
               f"environment ")
-    if labelled:
-        cannot = (f"this release was started by a merge ({actor}) and waits for a release "
-                  f"manager's go in the environment `{BY_HAND}`; but that environment ")
+    if merge is not None:
+        cannot = (f"this release was started by the merge of pull request #{merge} and waits for "
+                  f"a release manager's go in the environment `{BY_HAND}`; but that environment ")
     setup = ". Nothing is released (docs/RELEASING.md, \"One-time setup\")"
     try:
         rules = json.loads(run(["gh", "api", f"repos/{repo}/environments/{BY_HAND}"]))
@@ -296,9 +295,9 @@ def go(event: str, attempt: int, actor: str, *, repo: str,
     if asked != [f"Team {MANAGERS}"]:
         raise Stop(f"{cannot}asks {', '.join(asked)} for a review, and not the team "
                    f"`{MANAGERS}` alone{setup}")
-    if labelled:
-        return BY_HAND, (f"by a merge ({actor}): a release manager lets it through, in the "
-                         f"environment `{BY_HAND}`")
+    if merge is not None:
+        return BY_HAND, (f"by the merge of pull request #{merge}, dispatched by {actor}: a release "
+                         f"manager lets it through, in the environment `{BY_HAND}`")
     return BY_HAND, (f"by hand, by {actor}: a release manager lets it through, in the "
                      f"environment `{BY_HAND}`")
 
@@ -340,6 +339,23 @@ def labelled(label: str, pull: int, *, repo: str,
             return (f"pull request #{pull} was merged into `main` and closes issue #{issue}, "
                     f"which carries the label `{label.strip()}`")
     return ""
+
+
+def _not_started(label: str, pull: int) -> str:
+    """Why a run a merge was to start releases nothing (#982), and what to do instead."""
+    by_hand = ("start the hotfix by hand with `kind: patch` (docs/RELEASING.md, \"A label starts "
+               "the hotfix run for a merged fix\")")
+    if not label.strip():
+        return (f"the repository variable `HOTFIX_LABEL` is empty, so the merge of pull request "
+                f"#{pull} starts no hotfix and this run releases nothing; set it, or {by_hand}")
+    return (f"pull request #{pull} is not a merge into `main` that carries the label "
+            f"`{label.strip()}` or closes an issue that does, so this run, which its merge was to "
+            f"start, releases nothing; {by_hand}")
+
+
+def _pull_or_none(given: str) -> int | None:
+    """`--merge`: a pull request's number, or nothing when the run no merge started gives ""."""
+    return int(given) if given.strip() else None
 
 
 def _reviewer(reviewer: dict) -> str:
@@ -953,10 +969,14 @@ def main(argv: list[str] | None = None) -> int:
     labelling = commands.add_parser("labelled", help="does a merged pull request start a hotfix")
     labelling.add_argument("--label", default="", help="the label that starts one; empty: none")
     labelling.add_argument("--pull", required=True, type=int, help="the merged pull request")
+    labelling.add_argument("--started", action="store_true",
+                           help="this run is that merge's hotfix: stop unless it starts one")
     going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
     going.add_argument("--event", required=True, help="what started the run")
     going.add_argument("--attempt", required=True, type=int, help="which attempt of the run")
     going.add_argument("--actor", required=True, help="who started this attempt")
+    going.add_argument("--merge", default=None, type=_pull_or_none,
+                       help="the pull request whose merge started the run; empty: none")
     declaring = commands.add_parser("declare", help="write a version in the package's two files")
     declaring.add_argument("version")
     following = commands.add_parser("next-dev", help="the development version after a release")
@@ -998,9 +1018,12 @@ def main(argv: list[str] | None = None) -> int:
             print(_outputs(found), end="")
         elif args.command == "labelled":
             why = labelled(args.label, args.pull, repo=repo)
+            if args.started and not why:
+                raise Stop(_not_started(args.label, args.pull))
             print(f"start=true\nwhy={why}" if why else "start=false")
         elif args.command == "go":
-            environment, started = go(args.event, args.attempt, args.actor, repo=repo)
+            environment, started = go(args.event, args.attempt, args.actor, repo=repo,
+                                      merge=args.merge)
             print(f"go={environment}\nstarted={started}")
         elif args.command == "declare":
             declare(Path("."), args.version)

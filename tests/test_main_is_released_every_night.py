@@ -2471,6 +2471,7 @@ def test_the_tracking_issue_of_a_run_a_merge_started_says_which_merge_and_label(
 def test_releasing_says_how_a_label_starts_the_hotfix_and_what_still_holds():
     page = RELEASING.read_text()
     part = page.split("**A label starts the hotfix run for a merged fix.**")[1].split("\n### ")[0]
+    part = " ".join(part.split())                         # a line of the page may break anywhere
     for said in ("`HOTFIX_LABEL`", "Settings → Secrets and variables → Actions → Variables",
                  "empty by default", "`kind: patch`", "`release-by-hand`", "triage",
                  "closes an issue", "after the merge starts nothing", "`merge`"):

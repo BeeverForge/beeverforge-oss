@@ -552,28 +552,41 @@ it is merged:
 
 The next night's patch carries the fix as well.
 
-**A label starts the hotfix run for a merged fix.** The repository variable `HOTFIX_LABEL` (Settings →
-Secrets and variables → Actions → Variables) names a label, for example `hotfix`. It is empty by
-default, and with none set a merge starts nothing.
-- A pull request merged into `main` that carries the label, or whose description closes an issue
-  that carries it, starts the workflow as `kind: patch` for that merge. A pull request that does
-  not carry it, and a label put on after the merge, start nothing. `scripts/nightly_release.py
-  labelled` decides, reading the labels as GitHub does, without regard to case.
-- It is the hotfix above, unchanged. The run refuses when `main` carries more than fixes, needs
-  `main`'s CI green on the commit it starts from, takes the same next patch as the night's
-  release, and is held back by a candidate being tried. **The go stays**: the run waits in the
-  environment `release-by-hand` for a release manager, **including when an admin merged the pull
-  request**. The label only saves the step of starting the run.
-- Two such pull requests merged close together are one run. The workflow's concurrency group keeps
-  one run waiting behind the one in progress, so the run that goes on plans from `main` as it is
-  then, with both fixes.
+**A label starts the hotfix run for a merged fix.** The repository variable `HOTFIX_LABEL` names a
+label, for example `hotfix`. An admin sets it in Settings → Secrets and variables → Actions →
+Variables. It is empty by default, and while it is empty a merge starts nothing.
+- When a pull request is merged into `main`, the job `merge` of `nightly-release.yml` asks
+  `scripts/nightly_release.py labelled` whether the pull request carries the label, or closes an
+  issue that carries it. Labels are compared without regard to case. If one does, the job starts
+  the workflow with `kind: patch` and the pull request's number in the input `merge`. A pull
+  request that carries neither starts nothing.
+- Only the merge itself starts anything: a label put on after the merge starts nothing. Start the
+  hotfix by hand with `kind: patch` then.
+- The run it starts is the hotfix above, unchanged. It asks `labelled` again before it plans, and
+  stops, saying why, when that pull request no longer starts a hotfix. It is always `patch`. It
+  refuses when `main` carries more than fixes, needs `main`'s CI green on the commit it starts
+  from, takes the same next patch as the night's release, and is held back by a candidate being
+  tried. **The go stays**: the run waits in the environment `release-by-hand` for a release
+  manager, whoever merged the pull request and whoever started the run, an admin included. The
+  label only saves the step of starting the run.
 - The run's summary and the release's tracking issue say which merge and which label started it.
+- Two such pull requests merged close together never release at once: the hotfix runs are in the
+  workflow's concurrency group, one at a time. While one runs, GitHub keeps only the newest run
+  waiting and cancels the one it replaces. A run that waited plans from `main` as it is when it
+  starts, so it carries every fix merged by then, and releases nothing when the run before it
+  released them already.
+- The run a merge makes, to decide, is in a concurrency group of its own, so it never replaces a
+  release waiting in `nightly-release`. It checks out `main`, never the pull request's head, and
+  its token can only read and start a workflow.
 - **Who may apply the label:** anybody who can label a pull request or an issue here, which GitHub
   gives at the triage role and above. The label is a request and not a go: it starts a run a
   release manager still has to let through, and the guards still refuse what is not a hotfix.
-  Release managers may restrict the label to themselves by deciding who gets the triage role. Whether
+  Release managers decide who may use the label by deciding who gets the triage role. Whether
   a label from a release manager may go ahead without the go is a decision of the maintainers, and
   not made here.
+- The input `merge` is for that run alone. Leave it empty when you start the workflow by hand: a
+  number there makes the run a merge's, which asks `labelled` about that pull request and waits
+  for a release manager's go, an admin's start included.
 
 ### A fix on a release branch
 
@@ -683,6 +696,10 @@ release manager decides so.
   `backport-0.2`), and
   `no-release-note`, which exempts a pull request from the release-note check.
   The weekly cycle's `release-blocker` is no longer used.
+- **The variable `HOTFIX_LABEL`, if the maintainers want one** (Settings → Secrets and variables →
+  Actions → Variables, a repository variable): the label that makes a merged fix start the hotfix
+  ([A hotfix](#a-hotfix)). Left unset, which is the default, no merge starts anything. The label
+  itself is created like any other.
 - **The check `release-note` as a required status check** of `main`'s ruleset, if the maintainers
   want a pull request without its line to be unable to merge. Without it, the check still says
   which pull request lacks one, and the check before a release catches what merged red.
