@@ -278,6 +278,9 @@ _CACHES = {
     # the drafts that lapsed, offered again on the requester's next message; an evicted
     # one is only not offered again
     ("beeverforge/product/staging.py", "_LAPSED"): "BoundedDict(64)",
+    # what a card was told it waits for, said once per process; an evicted entry costs one
+    # read of the card's thread, never a repeated comment
+    ("beeverforge/runtime/temporal/activities.py", "_WAITS_SAID"): "BoundedDict(4096)",
     ("beeverforge/product/staging.py", "_ENTRY_MODELS"):
         "one per pydantic model class that can appear in a staged entry — a registry, not traffic",
     ("beeverforge/adapters/agent/registry.py", "NATIVE_REVIEWERS"):

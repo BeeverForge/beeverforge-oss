@@ -118,3 +118,27 @@ prod-approval window — complete without parking, because the dependency guaran
 satisfied at merge (the next ticket safely builds on a base containing this one). `PAUSED` has no
 board column (the card stays "In progress" during a pause); the panel is the source of truth for
 parked state.
+
+## Amended 2026-12-09 (lot 3, slice S2; #874)
+
+**"No `depends_on`" no longer stands.** The ordering between cards is now declared and enforced:
+ordering across cards is declared (`depends_on`), written when the card is written, and the pickup
+never starts a card before its prerequisites are delivered. A card that cannot start for readiness
+reasons is returned with the reason and does not hold the floor.
+
+What the code does today, and where this ADR's first reading was wrong:
+
+- `scan_todo` honours `depends_on` since #874: a card waits while a card it depends on is in the
+  pickup column or running as a job, on a floor of one slot or of several.
+- The product role writes `depends_on` in the fence of every card of a breakdown that builds on a
+  card it filed (`IssueDraft.builds_on`), beside the prose `## Waiting on`, which stays for a base
+  that was not filed. A card written before that, which declares none, is held on the cards its
+  acceptance criteria name (`#N`).
+- A wait on a card closed without delivery, or not found, is reported on the card and never kept:
+  the card starts.
+- `correct_split` (the `product_correct_split` row) sets and corrects a card's dependencies without
+  revising its requirement.
+
+What does not change: a park still holds the floor until the operator acts (the single line above).
+The readiness half of the sentence, that a card which cannot start for readiness reasons does not
+hold the floor, is carried by ADR-0048's `SKIPPED` park and is the work of slice S1.

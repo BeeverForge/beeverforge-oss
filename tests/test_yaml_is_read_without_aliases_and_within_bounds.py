@@ -77,6 +77,7 @@ from beeverforge.preflight import _probe_sandbox_image
 from beeverforge.preview.product import _declares_preview, read_docs
 from beeverforge.preview.read import prescan
 from beeverforge.product import onboard as product_onboard
+from beeverforge.product.authoring import with_depends_on
 from beeverforge.product.capabilities import parse_capability
 from beeverforge.product.cards import Rubric
 from beeverforge.product.evaluation.battery import BatteryRefused, load_battery
@@ -427,6 +428,10 @@ READERS: dict[str, Reader] = {
     "beeverforge/preview/read.py::prescan":
         Reader(lambda tmp, t, mp: prescan({"app/docker-compose.yml": t}).refused[0],
                loader="counting"),
+    # lot 3 S2: the card's fence rewritten to carry `depends_on`; a fence it cannot read is refused
+    # by name (`ValueError`), never written into
+    "beeverforge/product/authoring.py::with_depends_on":
+        Reader(lambda tmp, t, mp: _raised(lambda: with_depends_on(_fenced(t), ["7"]), ValueError)),
     "beeverforge/product/capabilities.py::parse_capability":
         Reader(lambda tmp, t, mp: parse_capability(_fenced(t), path="c/a.md")[1][0].message),
     "beeverforge/product/cards.py::Rubric.parse":
