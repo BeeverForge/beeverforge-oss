@@ -2074,12 +2074,15 @@ def test_the_order_the_go_and_one_release_at_a_time_are_the_workflow_s_own():
         "${{ needs.plan.outputs.go == 'release' && 'release' || 'release-by-hand' }}")
     # no job runs past a plan that was skipped: `always()` would, `failure()` needs one that failed
     assert jobs["not-started"]["if"] == "failure()"
+    for name, job in jobs.items():
+        assert not re.search(r"always\(\)|cancelled\(\)", str(job.get("if", ""))), name
     assert not [name for name in ("rehearse", "tag", "after") if "if" in jobs[name]]
 
 
 def test_the_run_a_merge_makes_reads_main_and_reaches_nothing_but_the_hotfix_s_start():
     """Kept as a YAML read: `pull_request_target` runs with this repository's token, so the event,
-    the code it checks out and the jobs it reaches are the workflow's to say (#982)."""
+    the code it checks out, what reaches its shell and what its token may do are the workflow's to
+    say (#982)."""
     workflow = _workflow()
     jobs = workflow["jobs"]
     assert _on(workflow)["pull_request_target"] == {"types": ["closed"], "branches": ["main"]}
@@ -2091,6 +2094,32 @@ def test_the_run_a_merge_makes_reads_main_and_reaches_nothing_but_the_hotfix_s_s
                                   "github.event_name != 'pull_request_target'")
     assert _steps(jobs["merge"])[0]["with"] == {"ref": "main", "persist-credentials": False}
     assert "github.event.pull_request.head" not in _text(jobs["merge"])
+    # no text of the pull request is put into a script, and its token starts a workflow, no more
+    assert not [step for step in _steps(jobs["merge"]) if "${{" in step.get("run", "")]
+    assert jobs["merge"]["permissions"] == {"contents": "read", "pull-requests": "read",
+                                            "issues": "read", "actions": "write"}
+    assert "environment" not in jobs["merge"] and "secrets." not in _text(jobs["merge"])
+    # the issue the first check found travels with the dispatch, to the check again
+    issue = _on(workflow)["workflow_dispatch"]["inputs"]["issue"]
+    assert issue["type"] == "string" and issue["default"] == ""
+
+
+def test_a_missed_night_and_a_run_stopped_at_due_are_written_down():
+    """Kept as a YAML read: whether a step runs and which stop the job reports are GitHub's
+    expressions, which no script evaluates (#906: a night lost in silence; #1136)."""
+    plan = _workflow()["jobs"]["plan"]
+    assert _step(plan, "missed")["if"] == "steps.due.outputs.missed != ''"
+    assert re.findall(r"steps\.([a-z-]+)\.outputs\.stopped", plan["outputs"]["stopped"]) == [
+        "kind", "due", "merge", "plan", "ci", "go"]
+
+
+def test_the_second_try_runs_only_when_main_moved_and_the_tag_is_pushed_as_the_app():
+    """Kept as a YAML read: a step's condition and its token are the workflow's, and a tag pushed
+    with the workflow's own token starts no `release.yml`."""
+    jobs = _workflow()["jobs"]
+    assert _step(jobs["version"], "second")["if"] == "steps.first.outputs.moved == 'true'"
+    push = next(step for step in _steps(jobs["tag"]) if "nightly_release.py push" in step.get("run", ""))
+    assert push["env"]["GH_TOKEN"] == "${{ steps.app.outputs.token }}"
 
 
 def test_every_path_that_starts_a_rehearsal_on_a_pull_request_is_one_this_tree_has():
