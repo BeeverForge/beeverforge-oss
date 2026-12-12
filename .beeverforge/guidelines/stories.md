@@ -1,6 +1,6 @@
 **Stories: whoever writes or splits a ticket (product role, sizer, planner, developer, reviewer) states the real conditions and keeps it to one small PR.**
 
-Sizing is ADR-0002; the release note is in CONTRIBUTING.md.
+ADR-0002 bounds a plan by files and steps; the lines rule below is this project's convention, from its defect history (2026). The release note is in CONTRIBUTING.md.
 
 - One PR is about 500 changed lines or fewer, tests included (generated files excluded). Defects rise with size: 4% under 300 lines, 23% above 2,500.
 - Split by user-visible behaviour, never by layer. Each part is releasable on its own, since `main` ships nightly.
