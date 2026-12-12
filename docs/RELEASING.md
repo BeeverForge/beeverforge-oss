@@ -247,7 +247,8 @@ which then closes the issue: nothing was tagged.
 **"Re-run failed jobs" inherits the first run's go.** `plan` and `go` are not run again and their
 outputs are reused, so `tag` pushes the tag without asking anybody. It only finishes a release that
 already had its go, on the commit that already merged, and the rehearsal has to pass again. A
-run whose go did not pass has no go to inherit: start the release again.
+run whose go did not pass has no go to inherit: start the release again, or re-run its failed
+jobs, which asks for the go again, and reopens the tracking issue once it is given.
 
 What a run does, each step being the one [Making a release](#making-a-release) describes:
 

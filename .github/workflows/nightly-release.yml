@@ -334,10 +334,10 @@ jobs:
           if [ "$GO" = "cancelled" ]; then
             why="the run was cancelled while it waited for its go"
           else
-            why="a release manager refused it, or nobody answered before its wait ran out"
+            why="a release manager refused it, nobody answered before its wait ran out, or its job could not start: the run's page says which"
           fi
           {
-            echo "**Release $VERSION did not get its go, and nothing was tagged:** $why. It was started $STARTED. To release, start the release again (docs/RELEASING.md, \"The night, by itself\")."
+            echo "**Release $VERSION did not get its go, and nothing was tagged:** $why. It was started $STARTED. To release, start the release again, or re-run this run's failed jobs: that asks for the go again, and reopens this issue once it is given (docs/RELEASING.md, \"The night, by itself\")."
             echo
             echo "$RUN"
           } > "$RUNNER_TEMP/comment.md"
@@ -360,6 +360,17 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       ISSUE: ${{ needs.plan.outputs.issue }}
     steps:
+      # A RE-RUN GIVEN ITS GO AFTER A REFUSAL REOPENS THE TRACKING ISSUE (#883): `refused` closed
+      # it, and the release that goes on now writes each step there.
+      - id: reopen
+        name: a re-run that got its go reopens the tracking issue
+        if: github.run_attempt != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh issue view "$ISSUE" --repo "$GITHUB_REPOSITORY" --json state --jq .state)" = "CLOSED" ]; then
+            gh issue reopen "$ISSUE" --repo "$GITHUB_REPOSITORY" --comment "**This run's failed jobs were re-run, and the release got its go:** it goes on, and this issue is open again. $RUN"
+          fi
       - uses: actions/checkout@v4
         with:
           ref: main

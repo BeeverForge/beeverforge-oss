@@ -335,7 +335,8 @@ def _from_main_only(rules: dict, run: Callable[[list[str]], str], repo: str, can
     only = f"{cannot}does not deploy from `{MAIN}` only"
     policy = rules.get("deployment_branch_policy") or {}
     if not policy.get("custom_branch_policies"):
-        raise Stop(f"{only}: it allows every branch{setup}")
+        allowed = "the protected branches" if policy.get("protected_branches") else "every branch"
+        raise Stop(f"{only}: it allows {allowed}{setup}")
     try:
         listed = json.loads(run(["gh", "api", f"repos/{repo}/environments/{BY_HAND}"
                                               f"/deployment-branch-policies"]))

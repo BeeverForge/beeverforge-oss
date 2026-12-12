@@ -2177,7 +2177,7 @@ def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it(tm
     assert comment.startswith("**Release 0.3.1 did not get its go, and nothing was tagged:** ")
     assert said in comment and "by hand, by someone" in comment
     assert ("To release, start the release again, or re-run this run's failed jobs: that asks "
-            "for the go again, and reopens this issue once it is given.") in comment  # the remedy
+            "for the go again, and reopens this issue once it is given") in comment  # the remedy
     assert "https://github.com/o/r/actions/runs/1" in comment
 
 
@@ -3084,7 +3084,9 @@ def test_at_its_go_the_version_job_plans_main_as_the_job_s_own_environment_gives
     """Review of 4160808: the step `still` run as the runner runs it, with the version job's own
     environment, on a checkout that carries the tags, for the night and for a hotfix."""
     job, still = _the_plan_step("still", "version")
-    assert _steps(job)[0]["with"]["fetch-depth"] == 0              # `plan` reads every tag
+    checkout = next(step for step in _steps(job)
+                    if str(step.get("uses", "")).startswith("actions/checkout@"))
+    assert checkout["with"]["fetch-depth"] == 0                     # `plan` reads every tag
     assert job["env"]["VERSION"] == "${{ needs.plan.outputs.version }}"
     checkout = _a_checkout(tmp_path / "checkout", ["70876.fix.md"])
     (checkout / "scripts").mkdir()
