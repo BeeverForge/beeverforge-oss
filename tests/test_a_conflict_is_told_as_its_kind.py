@@ -91,14 +91,22 @@ def test_a_proposal_with_several_kinds_says_each_under_its_own_words(lang):
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_the_engine_hands_the_drafters_kind_to_the_frame(kind):
-    mod = _Module(draft=_draft_answer(conflicts=[
-        Conflict(requirement=1, kind=kind, explanation="o requisito 1 não define o formato")]))
+    """The whole frame (what "show it" returns) tells the kind in its own words, the long text in
+    full; the short proposal tells the person, before the yes, in one line (see
+    test_a_proposal_says_what_it_relies_on_in_one_line)."""
+    answer = _draft_answer(conflicts=[
+        Conflict(requirement=1, kind=kind, explanation="o requisito 1 não define o formato",
+                 gist="não define o formato")])
+    reply = engine.offer_draft(_project(), request="x", user="U1", thread="t1",
+                               module=_Module(draft=answer)).text
+    assert "requisito 1" in reply and "o requisito 1 não define o formato" not in reply, reply
+    assert reply.index("requisito 1") < reply.index("*sim*"), reply
+    assert ("⚠️" in reply) == (kind in ("contradicts", "duplicates")), reply
 
-    reply = engine.offer_draft(_project(), request="x", user="U1", thread="t1", module=mod).text
-
+    shown = engine._the_whole_proposal(_project(), {"answer": answer})
     expected = _frame([(kind, "requisito 1 — o requisito 1 não define o formato")], "pt-BR")
-    assert expected[expected.index("⚠️"):] in reply, reply
-    assert (CHANGE_OF_MIND["pt-BR"] in reply) == (kind == "contradicts"), reply
+    assert expected[expected.index("⚠️"):expected.index("\n\nEntendi certo")] in shown, shown
+    assert (CHANGE_OF_MIND["pt-BR"] in shown) == (kind == "contradicts"), shown
 
 
 # ── 4. what is not known is told as the strongest ───────────────────────────────────────────────

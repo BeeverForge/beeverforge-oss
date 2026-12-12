@@ -28,6 +28,7 @@ projects:
     people: {}
     pickup_priority: []
     pickup_requires_any: []
+    portuguese: ''
     preview: null
     product:
       accept_on_behalf: false
