@@ -2267,8 +2267,55 @@ def test_a_pull_request_not_merged_or_not_into_main_starts_nothing():
     assert _labelled({"graphql pull 7": _pull(labels=[("hotfix", "rm")], base="release/0.2")})[0] == ""
 
 
-def test_an_issue_that_cannot_be_read_is_not_a_start():
-    assert _labelled({"graphql pull 7": _pull(closes=[9])}) == ("", None)
+def test_what_cannot_be_read_stops_by_name_and_is_never_read_as_no_label():
+    """Review of 9c1e9c7: a read GitHub did not answer is not an answer. The merge's run goes red
+    and says why, and the dispatched run names that cause, not a missing label."""
+    with pytest.raises(NIGHT.Stop, match="issue #9 could not be read") as stopped:
+        _labelled({"graphql pull 7": _pull(closes=[9])})
+    assert "`kind: patch`" in str(stopped.value)
+    with pytest.raises(NIGHT.Stop, match="pull request #7 could not be read"):
+        _labelled({})
+
+
+def test_a_dispatched_run_whose_read_dropped_names_that_cause(monkeypatch, tmp_path):
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    outputs = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    monkeypatch.setattr(NIGHT, "_command", Graph({}))
+    assert NIGHT.main(["labelled", "--label", "hotfix", "--pull", "7", "--started"]) == 1
+    said = outputs.read_text().splitlines()[-1]
+    assert "could not be read" in said and "is not a merge" not in said
+
+
+GRAPHQL_READ = ["gh", "api", "graphql", "-f", "query=query($owner: String!) { viewer { login } }",
+                "-f", "owner=o", "-F", "number=7"]
+
+
+def test_a_graphql_query_is_a_read_the_network_may_drop_and_a_mutation_is_not():
+    """Review of 9c1e9c7: `-f` and `-F` carry a GraphQL query's variables, not a write."""
+    assert NIGHT._again(GRAPHQL_READ)
+    assert NIGHT._again(["gh", "api", "graphql", "-f", "query=\n  query { viewer { login } }"])
+    assert not NIGHT._again(["gh", "api", "graphql", "-f", "query=mutation { addStar }"])
+    assert not NIGHT._again(["gh", "api", "graphql", "--input", "x.json"])
+
+
+def test_a_label_read_the_network_drops_once_is_read_again(monkeypatch, slept):
+    """The whole path, through `_command`: GitHub drops the first read of the pull request."""
+    answers = {"graphql pull 7": _pull(labels=[("hotfix", "rm")])}
+    tries = []
+
+    def run(command, **_):
+        tries.append(command)
+        if len(tries) == 1:
+            return subprocess.CompletedProcess(command, 1, "", "unexpected EOF")
+        key = _key(command)
+        login = re.fullmatch(r"repos/o/r/collaborators/([^/]+)/permission", key)
+        answer = _role(login.group(1)) if login else answers[key]
+        return subprocess.CompletedProcess(command, 0, json.dumps(answer), "")
+
+    monkeypatch.setattr(NIGHT.subprocess, "run", run)
+    said, _ = NIGHT.labelled("hotfix", 7, repo="o/r")
+    assert "#7" in said and slept == [15] and _key(tries[0]) == _key(tries[1]) == "graphql pull 7"
 
 
 # Review of efa41ad: the description is the author's to write, so what it names is not a start.
@@ -2528,6 +2575,15 @@ def test_the_run_a_merge_makes_is_only_for_a_merge_into_main_with_a_label_set():
         if name not in ("merge", "plan"):
             assert "plan" in ([other["needs"]] if isinstance(other["needs"], str)
                               else other["needs"]), name
+    # review of 9c1e9c7: no job runs past a `plan` that was skipped. A status function in a job's
+    # `if` (`always()`, `!cancelled()`) would run it all the same; `failure()` alone needs a
+    # `plan` that failed, which a skipped one is not.
+    for name, other in workflow["jobs"].items():
+        if name in ("merge", "plan"):
+            continue
+        condition = str(other.get("if", ""))
+        assert "always()" not in condition and "cancelled()" not in condition, name
+        assert "failure()" not in condition or condition == "failure()", name
     # the issue the first check found travels with the dispatch, to the check again
     issue = _on(workflow)["workflow_dispatch"]["inputs"]["issue"]
     assert issue["type"] == "string" and issue["default"] == ""
@@ -2713,7 +2769,8 @@ def test_releasing_says_how_a_label_starts_the_hotfix_and_what_still_holds():
     # review of 42f2609: what a label is worth, two close merges, and the night a hotfix holds
     for said in ("closed by that merge", "the last person who put the label on",
                  "one release that carries both", "the night's runs wait behind it",
-                 "does not take the night", "refused at its go", "with the night's release"):
+                 "does not take the night", "refused at its go", "with the night's release",
+                 "whose jobs are all skipped"):
         assert said in part, said
     assert "never release at once" not in part
 
