@@ -305,22 +305,20 @@ MUTATIONS = [
      "    name: the upgrade rehearsal\n    needs: [plan, version]\n",
      "    name: the upgrade rehearsal\n    needs: [plan, version]\n    environment: release\n"),
 
-    ("the second try runs whether main moved or not", WORKFLOW,
-     "        name: once more, because main moved while the first was checked\n"
-     "        if: steps.first.outputs.moved == 'true'\n",
-     "        name: once more, because main moved while the first was checked\n"),
+    # RETIRED 2026-12-12: "the second try runs whether main moved or not": #1128: a step's
+    # condition and the token it is given are no longer pinned by a test; the workflow only
+    # calls the script, whose commands are tested, and the order, the go and the events GitHub
+    # enforces are.
 
     ("a commit that still holds a fragment is tagged", WORKFLOW,
      '        run: python scripts/nightly_release.py left "$SHA"\n',
      "        run: true\n"),
 
-    ("the tag is pushed with the workflow's own token, which starts no release", WORKFLOW,
-     "          GH_TOKEN: ${{ steps.app.outputs.token }}\n"
-     "          AUTHOR: ${{ steps.app.outputs.app-slug }}\n"
-     "        run: |\n          gh auth setup-git\n",
-     "          GH_TOKEN: ${{ github.token }}\n"
-     "          AUTHOR: ${{ steps.app.outputs.app-slug }}\n"
-     "        run: |\n          gh auth setup-git\n"),
+    # RETIRED 2026-12-12: "the tag is pushed with the workflow's own token, which starts no
+    # release": #1128: a step's condition and the token it is given are no longer pinned by a
+    # test; the workflow only calls the script, whose commands are tested, and the order, the
+    # go and the events GitHub enforces are. A tag pushed with the workflow's token starts no
+    # release.yml, and `published` then stops the night by name.
 
     ("the checkout of the tag job keeps a token in the repository's configuration", WORKFLOW,
      "          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n",
@@ -388,10 +386,15 @@ MUTATIONS = [
      'go --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_ACTOR"'),
 
     # ── the label (#982) ──────────────────────────────────────────────────────────────────
-    ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,
-     '        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main '
-     '-f kind=patch -f merge="$PULL" -f issue="$ISSUE"\n',
-     "        run: true\n"),
+    # Re-pinned (#1128): the dispatch moved from the merge job into the script's `hotfix`.
+    ("THE DEFECT: a merged fix carrying the label starts nothing", SCRIPT,
+     '    if why:\n        run(["gh", "workflow", "run", "nightly-release.yml",',
+     '    if False:\n        run(["gh", "workflow", "run", "nightly-release.yml",'),
+
+    # Added (#1128): the merge job only calls the script now.
+    ("the merge job no longer calls the command that starts the hotfix", WORKFLOW,
+     '        run: python3 scripts/nightly_release.py hotfix --label "$HOTFIX_LABEL" --pull "$PULL"',
+     '        run: true'),
 
     ("the label is matched with its case", SCRIPT,
      '        on = any(str(one.get("name", "")).casefold() == wanted\n',
@@ -474,22 +477,24 @@ MUTATIONS = [
      '--issue "$ISSUE" --started |',
      '--issue "$ISSUE" |'),
 
-    ("the dispatch does not say which issue the first check found", WORKFLOW,
-     '-f merge="$PULL" -f issue="$ISSUE"',
-     '-f merge="$PULL"'),
+    # Re-pinned (#1128): the dispatch is the script's `start_hotfix`.
+    ("the dispatch does not say which issue the first check found", SCRIPT,
+     '"-f", f"merge={pull}", "-f", f"issue={issue or \'\'}"]',
+     '"-f", f"merge={pull}"]'),
 
     ("the merge job runs for a pull request closed without a merge", WORKFLOW,
      " && github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''\n",
      " && vars.HOTFIX_LABEL != ''\n"),
 
     ("the merge job checks out the pull request's head", WORKFLOW,
-     "          ref: main\n          persist-credentials: false\n      - id: labelled\n",
+     "          ref: main\n          persist-credentials: false\n      - id: hotfix\n",
      "          ref: ${{ github.event.pull_request.head.sha }}\n"
-     "          persist-credentials: false\n      - id: labelled\n"),
+     "          persist-credentials: false\n      - id: hotfix\n"),
 
-    ("a merge dispatches the night's kind, which ships features", WORKFLOW,
-     "-f kind=patch -f merge=",
-     "-f kind=nightly -f merge="),
+    # Re-pinned (#1128): the dispatch is the script's `start_hotfix`.
+    ("a merge dispatches the night's kind, which ships features", SCRIPT,
+     '"-f", "kind=patch", "-f", f"merge={pull}"',
+     '"-f", "kind=nightly", "-f", f"merge={pull}"'),
 
     # Re-pinned (#1136): the kind is the script's `kind_of` now, not the workflow's `KIND`.
     ("a run a merge started plans as the night when kind says so", SCRIPT,
@@ -516,14 +521,14 @@ MUTATIONS = [
      '--actor "$GITHUB_TRIGGERING_ACTOR" --merge "$MERGE" --trigger',
      '--actor "$GITHUB_TRIGGERING_ACTOR" --trigger'),
 
-    ("the tracking issue does not say which merge and label started it", WORKFLOW,
-     '                echo "- $WHY"\n',
+    # Re-pinned (#1128): the tracking issue's body is the script's `tracking_body`.
+    ("the tracking issue does not say which merge and label started it", SCRIPT,
+     '            f"- {why}",\n',
      ""),
 
-    ("THE DEFECT: a hotfix holds the night's runs back, and its tracking issue says nothing", WORKFLOW,
-     "                echo \"- **while this run waits for a release manager's go, the night's runs "
-     "wait behind it**",
-     "                echo \"- **while this run waits"),
+    ("THE DEFECT: a hotfix holds the night's runs back, and its tracking issue says nothing", SCRIPT,
+     "            \"- **while this run waits for a release manager's go, the night's runs wait behind \"",
+     "            \"- **while this run waits \""),
 
     # ── what cannot be read (review of 9c1e9c7) ────────────────────────────────────────────
     ("THE DEFECT: a GraphQL read the network drops is never tried again", SCRIPT,
@@ -605,9 +610,9 @@ MUTATIONS = [
      "    if _CLOSING.search(notes):\n",
      "    if False:\n"),
 
-    ("the scope is an issue the page does not name", SCRIPT,
-     "SCOPE = 881\n",
-     "SCOPE = 882\n"),
+    # RETIRED 2026-12-12: "the scope is an issue the page does not name": #1128: no test reads
+    # docs/RELEASING.md any more, so which issue the page names is not checked; the scope line
+    # itself is still asserted on the script.
 
     # ── the rehearsal's installer ─────────────────────────────────────────────────────────
     ("an installer without a function the rehearsal calls is run anyway", REHEARSAL,
@@ -619,12 +624,11 @@ MUTATIONS = [
      'main "$@"\n',
      'main "$@"\nexit 0\n'),
 
-    ("the page still says the night is made by hand", RELEASING,
-     "**The nightly release runs by itself**",
-     "**The nightly release is made by hand**"),
+    # RETIRED 2026-12-12: "the page still says the night is made by hand": #1128: no test pins
+    # the wording of docs/RELEASING.md any more; the behaviour the sentence describes is
+    # asserted on the script.
 
-    # Added (#917): the page says the night is the next patch.
-    ("the page says the night is the next minor again", RELEASING,
-     "- **Every night, `main` is released as the next patch**",
-     "- **Every night, `main` is released as the next minor**"),
+    # RETIRED 2026-12-12: "the page says the night is the next minor again": #1128: no test
+    # pins the wording of docs/RELEASING.md any more; the behaviour the sentence describes is
+    # asserted on the script.
 ]

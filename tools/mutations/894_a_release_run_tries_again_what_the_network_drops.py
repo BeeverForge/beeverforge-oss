@@ -99,7 +99,7 @@ MUTATIONS = [
      "rehearsal_again sh -c 'cd \"$0\" && sha256sum -c SHA256SUMS --ignore-missing >/dev/null 2>&1' \"$rehearsal_scratch/previous\" \\\n"),
 
     # ── the page ────────────────────────────────────────────────────────────────────────────
-    ("the page does not say what a run tries again", RELEASING,
-     "**What the network drops is tried again, and nothing else** (#894)",
-     "**What a run does when the network drops**"),
+    # RETIRED 2026-12-12: "the page does not say what a run tries again": #1128: no test pins
+    # the wording of docs/RELEASING.md any more; the behaviour the sentence describes is
+    # asserted on the script.
 ]

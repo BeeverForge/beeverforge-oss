@@ -134,12 +134,13 @@ MUTATIONS = [
      "        if: steps.due.outputs.due == 'true' && steps.kind.outputs.merge != ''\n",
      "        if: steps.due.outputs.due == 'true' && inputs.merge != ''\n"),
 
-    ("a run stopped at `due` writes nothing in the issue of nights that did not start", WORKFLOW,
-     "steps.kind.outputs.stopped || steps.due.outputs.stopped || ",
-     "steps.kind.outputs.stopped || "),
+    # RETIRED 2026-12-12: "a run stopped at `due` writes nothing in the issue of nights that
+    # did not start": #1128: a step's condition and the token it is given are no longer pinned
+    # by a test; the workflow only calls the script, whose commands are tested, and the order,
+    # the go and the events GitHub enforces are.
 
     # ── the docs ────────────────────────────────────────────────────────────────────────────
-    ("RELEASING.md no longer says to set the variable before the rule is turned on", RELEASING,
-     "  **Set the variable before the rule is turned on.**",
-     "  **Set the variable when convenient.**"),
+    # RETIRED 2026-12-12: "RELEASING.md no longer says to set the variable before the rule is
+    # turned on": #1128: no test pins the wording of docs/RELEASING.md any more; the behaviour
+    # the sentence describes is asserted on the script.
 ]

@@ -24,10 +24,11 @@ inputs, and runs `scripts/rehearse-upgrade.sh` against a `docker` and a `curl` t
   the rehearsal  what it writes into an installation and what it reads back; the script uses the
                  installer's own functions, fails when a value is lost, and leaves nothing behind
 
-Nothing here reads `docs/RELEASING.md` or pins the shape of a workflow: the workflows are thin
-wrappers, and the script is what is tested. The only tests that still read a workflow are those
-under "what only the workflow can show" below, and each says why. No test waits on real time:
-the script's clock (`_now`), its pause and its poll clock are all taken by the tests.
+Nothing here reads `docs/RELEASING.md` or a workflow's step text: the workflows are thin
+wrappers that call the script, and the script is what is tested. The only tests that still read
+a workflow are those under "what only the workflow can show" below, and each says why. No test
+waits on real time or reads the wall clock: the script's clock (`_now`), its pause and its poll
+clock are all taken by the tests, and `_now` fails in a test that did not set it.
 """
 
 from __future__ import annotations

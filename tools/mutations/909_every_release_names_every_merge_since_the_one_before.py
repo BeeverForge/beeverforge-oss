@@ -129,7 +129,7 @@ MUTATIONS = [
      NOTES_TEST),
 
     # ── the docs ────────────────────────────────────────────────────────────────────────────
-    ("RELEASING.md no longer says what the notes end with", RELEASING,
-     '**"Merged since vX.Y.Z" ends every release\'s notes** (#909).',
-     "**The notes end with a list** (#909)."),
+    # RETIRED 2026-12-12: "RELEASING.md no longer says what the notes end with": #1128: no
+    # test pins the wording of docs/RELEASING.md any more; the behaviour the sentence
+    # describes is asserted on the script.
 ]

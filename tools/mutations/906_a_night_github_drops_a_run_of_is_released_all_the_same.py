@@ -108,25 +108,22 @@ MUTATIONS = [
      ' --run "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"\n',
      ' | tee -a "$GITHUB_OUTPUT"\n'),
 
-    ("a missed night is not written down", WORKFLOW,
-     "        if: steps.due.outputs.missed != ''\n",
-     "        if: false\n"),
+    # RETIRED 2026-12-12: "a missed night is not written down": #1128: a step's condition and
+    # the token it is given are no longer pinned by a test; the workflow only calls the
+    # script, whose commands are tested, and the order, the go and the events GitHub enforces
+    # are.
 
-    ("a missed night is written in an issue nobody watches", WORKFLOW,
-     "          MISSED: ${{ steps.due.outputs.missed }}\n"
-     "          TITLE: The nightly release did not start\n",
-     "          MISSED: ${{ steps.due.outputs.missed }}\n"
-     "          TITLE: A missed night\n"),
+    # Re-pinned (#1128): the missed night is written by the script's `missed`.
+    ("a missed night is written in an issue nobody watches", SCRIPT,
+     "            note_in_issue(NOT_STARTED, missed_note(args.night, args.run_url), repo=repo)\n",
+     '            note_in_issue("A missed night", missed_note(args.night, args.run_url), repo=repo)\n'),
 
     ("the plan step `due` looks for is renamed", WORKFLOW,
      "        name: is there a release, and which\n",
      "        name: what to release\n"),
 
     # ── the docs ────────────────────────────────────────────────────────────────────────────
-    ("RELEASING.md no longer says a dropped run does not lose the night", RELEASING,
-     "however late, and every later run of that night stops there: it counts the runs of the"
-     " workflow\nthat went past it, not the clock's hour. A run GitHub dropped does not lose the"
-     " night. The run\n",
-     "however late, and every later run of that night stops there: it counts the runs of the"
-     " workflow\nthat went past it, not the clock's hour. The run\n"),
+    # RETIRED 2026-12-12: "RELEASING.md no longer says a dropped run does not lose the night":
+    # #1128: no test pins the wording of docs/RELEASING.md any more; the behaviour the
+    # sentence describes is asserted on the script.
 ]
