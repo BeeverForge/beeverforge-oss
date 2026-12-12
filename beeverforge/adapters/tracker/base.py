@@ -126,7 +126,7 @@ _REVIEW = (JobState.REVIEWING, JobState.PR_OPEN, JobState.MERGED, JobState.STAGI
 #: `Needs Action` column reading zero, about the one gesture that puts software in front of real
 #: users. Two surfaces, one question, opposite answers.
 _NEEDS_A_PERSON = (JobState.NEEDS_REFINEMENT, JobState.ON_HOLD, JobState.BLOCKED, JobState.FAILED,
-                   JobState.AWAITING_PROD_APPROVAL)
+                   JobState.AWAITING_PROD_APPROVAL, JobState.NEEDS_WORKFLOW_CHANGE)
 
 #: A ticket a human took OFF the floor. It belongs with the work nobody is working on — not with
 #: what shipped (`done` is the report that must stay trustworthy) and not with what needs somebody
