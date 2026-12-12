@@ -4958,7 +4958,7 @@ class JobRunner:
                 command="git status --porcelain --untracked-files=all -- .github/workflows",
                 timeout=60,
             )
-        except Exception as exc:  # noqa: BLE001 — the strip itself still runs
+        except Exception as exc:  # the strip itself still runs
             # Without this list nobody is told WHICH workflow files were dropped and must be
             # re-applied by hand — the strip stays correct, the hand-off stops being actionable.
             log.warning("could not list the stripped workflow files (%s) — the ticket will say "
@@ -5008,7 +5008,7 @@ class JobRunner:
             try:
                 rc, _ = self.sandbox.run(
                     workspace=ws, command=f"{grep} -- {shlex.quote(test_file)}", timeout=60)
-            except Exception as exc:  # noqa: BLE001 — unknown is "no": the loop runs as before
+            except Exception as exc:  # unknown is "no": the loop runs as before
                 log.warning("could not read %s to see whether it reads a dropped workflow (%s)",
                             test_file, exc)
                 return False
@@ -5069,7 +5069,7 @@ class JobRunner:
                        else f"{diff} HEAD -- {quoted}")
             try:
                 rc, text = self.sandbox.run(workspace=ws, command=command, timeout=60)
-            except Exception as exc:  # noqa: BLE001 — the strip itself still runs
+            except Exception as exc:  # the strip itself still runs
                 log.warning("could not keep the dropped diff of %s (%s)", path, exc)
                 continue
             # `--no-index` exits 1 when the files differ, which is the answer, not a failure
