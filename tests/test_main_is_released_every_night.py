@@ -2192,13 +2192,22 @@ def test_a_go_that_passed_says_a_re_run_of_failed_jobs_inherits_it(tmp_path):
     assert code == 0, said
     assert "Started by hand, by someone." in said
     assert ("\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, "
-            "and tags the commit that already merged once the rehearsal passed again.") in said
+            "and tags the commit that already merged only once the rehearsal passed on it.") in said
+
+
+def test_the_setup_says_a_start_by_hand_stops_unless_its_environment_deploys_from_main_only():
+    setup = (ROOT / "docs" / "RELEASING.md").read_text().split("## One-time setup")[1]
+    setup = setup.split("\n## ")[0]
+    assert "or if it deploys from anything but `main`" in " ".join(setup.split())
 
 
 def _the_reopen_step_runs(tmp_path: Path, state: str) -> list[list[str]]:
     job = _workflow()["jobs"]["version"]
-    step = _steps(job)[0]
-    assert step.get("id") == "reopen" and step["if"] == "github.run_attempt != '1'"
+    ids = [one.get("id") for one in _steps(job)]
+    # review: after `still`, so a late re-run of a night another run released stops first
+    assert ids.index("still") < ids.index("reopen") < ids.index("app")
+    step = _steps(job)[ids.index("reopen")]
+    assert step["if"] == "github.run_attempt != '1'"
     bin_, log = _a_fake_gh(tmp_path, {"issue view 12": state})
     code, said = _execute(job, step, {"github.token": "a-token", "needs.plan.outputs.issue": "12",
                                       "needs.plan.outputs.version": "0.3.1"}, tmp_path, bin_)
@@ -2226,7 +2235,7 @@ def test_the_page_says_a_re_run_of_failed_jobs_inherits_the_first_runs_go():
     night = (ROOT / "docs" / "RELEASING.md").read_text().split("## The night, by itself")[1]
     night = night.split("\n## ")[0]
     assert "**\"Re-run failed jobs\" inherits the first run's go.**" in night
-    assert "the rehearsal has to pass again" in night
+    assert "only once the rehearsal has passed on it" in night        # review: not "again"
     # review: a run whose go did not pass asks for it again, and its closed issue opens again
     assert "asks for the go again, and reopens the tracking issue once it is given" in night
 
