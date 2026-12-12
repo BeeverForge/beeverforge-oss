@@ -88,6 +88,29 @@ Images published for this tag (\`linux/amd64\`, \`linux/arm64\`):
 - \`ghcr.io/beeverforge/beeverforge-worker:${tag}\`
 - \`ghcr.io/beeverforge/beeverforge-sandbox:${tag}\`
 - \`ghcr.io/beeverforge/beeverforge-cli:${tag}\`
+EOF
+
+# THE PANEL THIS RELEASE WAS TESTED WITH (BeeverForge/beeverforge-panel#9, ADR-0059 D4). This
+# release does not publish it: BeeverForge/beeverforge-panel's release does, and the compose file
+# names it by digest. The suite pulls that digest and serves through it on every pull request and
+# on `main` (`tests/test_the_panel_image_the_compose_file_pins_answers_in_front_of_the_core.py`),
+# and a release is cut from a `main` whose CI is green, so the reference read here, from the very
+# file this release attaches, is the one it was tested with. Read from the file, never written here:
+# a second copy is the one that would go stale.
+compose="$(dirname "$0")/../docker-compose.yml"
+panel=$(sed -n 's#^[[:space:]]*image:[[:space:]]*\(ghcr\.io/beeverforge/beeverforge-panel:[^[:space:]]*\)[[:space:]]*$#\1#p' "$compose" | head -n 1)
+if [ -n "$panel" ]; then
+    cat <<EOF
+
+The panel this release was tested with, which \`docker-compose.yml\` starts when \`.env.compose\` turns it on, published by [BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel):
+
+- \`${panel}\`
+EOF
+else
+    printf '\n%s\n' "This release's compose file names no panel image."
+fi
+
+cat <<EOF
 
 Verify the assets below with \`sha256sum -c SHA256SUMS --ignore-missing\`.
 EOF

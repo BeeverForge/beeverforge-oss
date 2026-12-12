@@ -114,8 +114,8 @@ MUTATIONS = [
 
     # ── 5. declared, and seen past the catalogue's edge ────────────────────────────────────────
     ("`project_add` forgets that it changes the installation", CATALOG,
-     '                      "language"),\n            installation=True,\n',
-     '                      "language"),\n'),
+     '                      "language", "tracker"),\n            installation=True,\n',
+     '                      "language", "tracker"),\n'),
     ("`product_start` forgets it again — a write only a reading past the catalogue's edge sees",
      CATALOG,
      "            # see it, so a board credential could start a product until this said so\n"

@@ -2872,6 +2872,17 @@ def breakdown_said(reason: str, *, ref: object = "", default: str = "",
 #: held B…" sentences, two of which cut every title at 80 characters. Titles are said WHOLE.
 _BREAKDOWN_SUMMARY = {
     "head": {"pt-BR": "{filed} de {total} registrados.", "en": "{filed} of {total} filed."},
+    # WHEN SOME FRONTS WERE ON THE BOARD ALREADY (#993): "0 of 10 filed" over a board that
+    # holds 9 of the 10 reads as a breakdown that failed
+    "head_with_existing": {
+        "pt-BR": ("{board} de {total} no quadro agora: {filed} {opened}, {existing} {there} "
+                  "({refs})."),
+        "en": "{board} of {total} on the board now: {filed} {opened}, {existing} {there} ({refs}).",
+    },
+    # THE PORTUGUESE VERBS AGREE WITH THEIR COUNT: "1 aberto agora", "2 já estavam lá" — the
+    # English reads the same at either number
+    "opened": {"pt-BR": ("aberto agora", "abertos agora"), "en": ("just opened",) * 2},
+    "there": {"pt-BR": ("já estava lá", "já estavam lá"), "en": ("already there",) * 2},
     "not_filed": {"pt-BR": " Não registrei: '{title}', porque {because}.",
                   "en": " Not filed: '{title}', because {because}."},
     "asks": {
@@ -2882,7 +2893,6 @@ _BREAKDOWN_SUMMARY = {
     "asks_only": {"pt-BR": " {question} Me diga, e peça a quebra de novo.",
                   "en": " {question} Tell me, and ask for the breakdown again."},
     "waiting": {"pt-BR": " Esperando por ela: {titles}.", "en": " Waiting on it: {titles}."},
-    "already": {"pt-BR": " No quadro desde antes: {refs}.", "en": " Already on the board: {refs}."},
     "and": {"pt-BR": "e", "en": "and"},
 }
 
@@ -2905,11 +2915,19 @@ def breakdown_summary(filed: int, total: int, not_filed, language: str | None = 
     `(title, because, waiting_titles, question, proposed)`, in the decomposition's order — with
     its cause, its open question and proposed answer when it has one, and the fronts filed waiting
     on it. `filed` counts the cards this breakdown wrote; `already` names, by ref, the fronts whose
-    card was on the board before it, in a sentence of their own (review of PR #867)."""
+    card was on the board before it, in the head, before what was not filed (#993)."""
     def said(key: str) -> str:
         return _pick(_BREAKDOWN_SUMMARY[key], language)
 
-    out = said("head").format(filed=filed, total=total)
+    out = (said("head_with_existing").format(board=filed + len(already), total=total,
+                                             filed=filed, existing=len(already),
+                                             opened=_pick(_BREAKDOWN_SUMMARY["opened"],
+                                                          language)[filed != 1],
+                                             there=_pick(_BREAKDOWN_SUMMARY["there"],
+                                                         language)[len(already) != 1],
+                                             refs=_joined([ref_label(r) for r in already],
+                                                          said("and")))
+           if already else said("head").format(filed=filed, total=total))
     for title, because, waiting, question, proposed in not_filed:
         out += said("not_filed").format(title=title, because=_without_stop(because))
         if question:
@@ -2918,8 +2936,6 @@ def breakdown_summary(filed: int, total: int, not_filed, language: str | None = 
         if waiting:
             out += said("waiting").format(
                 titles=_joined([f"'{t}'" for t in waiting], said("and")))
-    if already:
-        out += said("already").format(refs=_joined([ref_label(r) for r in already], said("and")))
     return out
 
 
@@ -3450,6 +3466,68 @@ _CLICK_REJECTED = {
 
 def proposal_gone(*, language: str | None = None) -> str:
     return _pick(_CLICK_GONE, language)
+
+
+#: A PROPOSAL THAT WENT AWAY WITHOUT A YES, said the next time the person writes, with the proposal
+#: shown again below it (#1012). It used to leave in silence: expired after two hours, or set aside
+#: by another act, and nobody was told.
+_PROPOSAL_LAPSED = {
+    "expired": {
+        "pt-BR": ("A proposta *{title}* esperou confirmação por tempo demais e expirou — nada foi "
+                  "registrado. Aqui está de novo; responda *sim* para registrar."),
+        "en": ("The proposal *{title}* waited too long for a yes and expired — nothing was "
+               "recorded. Here it is again; reply *yes* to record it."),
+    },
+    "set_aside": {
+        "pt-BR": ("A proposta *{title}* ficou de lado quando outra coisa pediu confirmação — nada "
+                  "foi registrado. Aqui está de novo; responda *sim* para registrar."),
+        "en": ("The proposal *{title}* was set aside when something else asked for a yes — "
+               "nothing was recorded. Here it is again; reply *yes* to record it."),
+    },
+}
+
+#: What a person off the allowlist reads after their own yes (#1012): the number, the state, and
+#: whose acceptance it waits for. Recording promises nothing, so it needs no allowlist; accepting
+#: does (ADR-0047 §4, amended).
+_WRITTEN_UP_AWAITING = {
+    "pt-BR": ("Registrei como *REQ-{number:04d}: {title}* — estado: **proposto**, aguardando "
+              "{names} aceitar. Ainda **não** é uma promessa e **nada está sendo construído**."),
+    "en": ("Recorded as *REQ-{number:04d}: {title}* — state: **proposed**, waiting for {names} to "
+           "accept it. It is **not** a promise yet and **nothing is being built**."),
+}
+
+
+_PROPOSAL_LAPSED_LINE = {
+    "expired": {
+        "pt-BR": ("(Sua proposta *{title}* expirou e nada foi registrado. Diga *registrar* para "
+                  "trazê-la de volta.)"),
+        "en": ("(Your proposal *{title}* expired and nothing was recorded. Say *record it* to "
+               "bring it back.)"),
+    },
+    "set_aside": {
+        "pt-BR": ("(Sua proposta *{title}* ficou de lado e nada foi registrado. Diga *registrar* "
+                  "para trazê-la de volta.)"),
+        "en": ("(Your proposal *{title}* was set aside and nothing was recorded. Say *record it* "
+               "to bring it back.)"),
+    },
+}
+
+
+def proposal_lapsed_line(*, title: str, why: str = "expired", language: str | None = None) -> str:
+    """The ONE line after an answer that says a proposal lapsed and how to bring it back."""
+    return _pick(_PROPOSAL_LAPSED_LINE.get(why, _PROPOSAL_LAPSED_LINE["expired"]),
+                 language).format(title=title)
+
+
+def proposal_lapsed(*, title: str, why: str = "expired", language: str | None = None) -> str:
+    return _pick(_PROPOSAL_LAPSED.get(why, _PROPOSAL_LAPSED["expired"]), language).format(
+        title=title)
+
+
+def written_up_awaiting(*, title: str, number: int, approvers: list[str],
+                        language: str | None = None) -> str:
+    return _naming(_pick(_WRITTEN_UP_AWAITING, language), approvers, language, title=title,
+                   number=number)
 
 
 def proposal_expired(*, language: str | None = None) -> str:
@@ -5186,11 +5264,48 @@ def _undetermined(questions, language: str | None) -> str:
             if questions else "")
 
 
+#: A title that followed the requirement the card was realigned to (#996): said once, as a
+#: fact, so the person is not asked about it.
+_ALIGN_RETITLED = {
+    "pt-BR": " Troquei no título {old} por {new}, o requisito que o cartão agora executa.",
+    "en": " I changed {old} to {new} in the title, the requirement the card now carries out.",
+}
+#: Questions already written on the card and still open (#997): counted, not listed again.
+_STILL_OPEN_ABOVE = {
+    "pt-BR": ("\n\n{n} perguntas anteriores continuam em aberto, acima.",
+              "\n\n{n} pergunta anterior continua em aberto, acima."),
+    "en": ("\n\n{n} earlier questions are still open, above.",
+           "\n\n{n} earlier question is still open, above."),
+}
+
+
+#: The list markers a person or a forge writes a question under.
+_BULLETS = ("- ", "* ", "• ")
+
+
+def _same_question(text: str) -> str:
+    """A question as it is compared with an earlier one: case, spacing and a closing stop apart
+    do not make it another question."""
+    return " ".join(text.casefold().split()).rstrip(" .?!:;")
+
+
 def align_note(*, requirement: int, questions=(), language: str | None = None,
-               agent_name: str = "") -> str:
-    return (_pick(_ALIGN_NOTE, language).format(sig=signature(agent_name, language=language),
-                                                requirement=requirement)
-            + _undetermined(questions, language))
+               agent_name: str = "", retitled: tuple[str, str] = ("", ""),
+               written: tuple[str, ...] = ()) -> str:
+    """`written` is the card's earlier comments, nothing else, and a question one of their
+    `- ` lines already says is counted, not listed again."""
+    known = {_same_question(line[2:]) for text in written for line in text.splitlines()
+             if line.startswith(_BULLETS)}
+    new = [q for q in questions if _same_question(q) not in known]
+    open_above = len(questions) - len(new)
+    note = _pick(_ALIGN_NOTE, language).format(sig=signature(agent_name, language=language),
+                                               requirement=requirement)
+    if retitled[0]:
+        note += _pick(_ALIGN_RETITLED, language).format(old=retitled[0], new=retitled[1])
+    note += _undetermined(new, language)
+    if open_above:
+        note += _pick(_STILL_OPEN_ABOVE, language)[open_above == 1].format(n=open_above)
+    return note
 
 
 def repoint_note(*, cited: int, successor: int, actor: str = "", language: str | None = None,

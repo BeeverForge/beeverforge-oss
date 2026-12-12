@@ -265,6 +265,16 @@ repository has none, because `main` is released every night.
 Small and focused beats large and mixed. State what you measured, not just what you changed.
 CI runs the same ruff + pytest you ran locally.
 
+**Size and criteria.** One pull request is about 500 changed lines or fewer, tests included,
+split by user-visible behaviour rather than by layer, and each part is releasable on its own. An
+issue's criteria name its upgrade over existing data, its failure and cleanup paths, its
+behaviour on a real install and its release note, or say "n/a because ...", and each child of a
+split carries its own. What a part leaves undone goes into the next part's criteria, never a loose
+follow-up. A review finding
+inside the issue's scope is fixed in the same pull request, not filed as a new issue. The
+factory's planner, executor and product role read the whole of it in
+`.beeverforge/guidelines/stories.md` and `.beeverforge/guidelines/review.md`.
+
 **Every pull request targets `main`**, even a fix a released version needs: `main` is released as
 the next patch every night, and a fix that cannot wait ships as a hotfix as soon as it is merged.
 [docs/RELEASING.md](docs/RELEASING.md) is the whole process.

@@ -197,7 +197,25 @@ def test_each_layer_says_what_went_with_its_count(remembered):
     assert "1 closed cards" in lines["closed cards"], lines
     assert lines["context"].startswith("· context: kept"), lines
     assert lines["processes"].startswith("! processes: restart"), lines
-    assert "docker compose restart worker panel" in lines["processes"], lines
+    assert "docker compose restart worker core" in lines["processes"], lines
+
+
+def test_the_restart_it_names_restarts_the_processes_that_hold_the_copies():
+    """READ AGAINST THE COMPOSE FILE, not against a string of its own. The processes that hold a
+    project's copies are the worker and the core's server, each built from this tree; the core's
+    service was called `panel` until the new panel took that name (BeeverForge/beeverforge-panel#9),
+    and the sentence would have gone on naming a service that, as shipped, starts no container."""
+    import re
+
+    import yaml
+
+    named = re.search(r"`docker compose restart ([a-z -]+)`", forget.RESTART_SENTENCE).group(1)
+    services = yaml.safe_load((Path(__file__).resolve().parents[1] / "docker-compose.yml")
+                              .read_text())["services"]
+    ours = {name for name, svc in services.items()
+            if svc.get("build") and "build" not in (svc.get("profiles") or [])}
+
+    assert set(named.split()) == ours == {"worker", "core"}, (named, sorted(ours))
 
 
 def test_it_names_what_it_keeps_and_who_shares_the_memory_BEFORE_it_asks(remembered):

@@ -35,7 +35,25 @@ from collections.abc import Iterable, Mapping, Sequence
 
 from beeverforge.contracts.labels import label_key, labels_of
 
-__all__ = ["held_back", "label_key", "labels_of", "ordered", "rank", "said"]
+__all__ = ["carries_any", "held_back", "label_key", "labels_of", "ordered", "rank", "said",
+           "said_required"]
+
+
+def carries_any(labels: Iterable[object], required: Sequence[str]) -> bool:
+    """Whether a card carrying `labels` may be picked up under `Project.pickup_requires_any`: it
+    carries at least one of `required`, matched as `rank` matches. An empty `required` admits every
+    card. A HOLD AND NEVER AN ORDER: it answers yes or no, and the order of the cards is not its."""
+    keys = {label_key(x) for x in required}
+    keys.discard("")
+    return not keys or any(label_key(x) in keys for x in labels)
+
+
+def said_required(labels: Sequence[str]) -> str:
+    """The pickup requirement in one phrase — what the row answers and `doctor` prints."""
+    if not labels:
+        return "every card, whatever its labels"
+    return ("only cards labelled " + " or ".join(repr(str(x)) for x in labels)
+            + "; the others stay in the column")
 
 
 def rank(labels: Iterable[object], priority: Sequence[str]) -> int:

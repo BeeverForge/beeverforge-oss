@@ -227,4 +227,4 @@ work. Use it whenever an open card covers the same outcome, EVEN IF it is worded
 another language; matching by title is not the test, matching by outcome is. Leave it null when the
 work is genuinely new.
 
-Each `title` is at most 80 characters: write a shorter one, never a cut one. A longer title is sent back to be written again, and a front with no title within the bound is not opened.
+Each `title` is at most 80 characters, counting everything in it, a `REQ-NNNN: ` prefix included: write a shorter one, never a cut one. A longer title is sent back to be written again, and a front with no title within the bound is not opened.

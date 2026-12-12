@@ -775,7 +775,7 @@ wait_for_the_panel() {
     # the person needs the one command that tells them which.
     say ""
     say "The panel has not answered on :${port} after 3 minutes. The stack is running —"
-    say "  cd $DIR && docker compose --env-file .env.compose logs panel"
+    say "  cd $DIR && docker compose --env-file .env.compose logs core panel"
 }
 
 finish() {

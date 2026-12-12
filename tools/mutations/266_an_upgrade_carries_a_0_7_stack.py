@@ -122,7 +122,10 @@ MUTATIONS = [
      "        if name not in held:\n            held[name] = value\n", EMPTY),
 
     ("0.7's pin is carried as this release's", DEPLOY,
-     "        if name not in never:\n            into[name] = row.group(2)\n",
+     # RE-PINNED 2026-12-11 (BeeverForge/beeverforge-panel#9): a former default is not carried
+     # either, on the same line
+     "        if name not in never and not _a_former_default(name, row.group(2)):\n"
+     "            into[name] = row.group(2)\n",
      "        into[name] = row.group(2)\n", PIN),
 
     # ── the installer ────────────────────────────────────────────────────────────────────────

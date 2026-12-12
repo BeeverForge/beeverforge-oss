@@ -267,6 +267,14 @@ sign-in (`/auth/*`) and the previews, and no page: `/`, `/p/…`, `/product/…`
 another origin is admitted by `BEEVERFORGE_PANEL_ORIGINS`. A value that is neither `on` nor `off`
 keeps the page on, and the log says so. `beeverforge init` writes the line into `.env.compose`.
 
+The panel rebuilt in React ([BeeverForge/beeverforge-panel](https://github.com/BeeverForge/beeverforge-panel),
+[ADR-0059](adr/0059-the-react-panel-replaces-panel-html.md)) is such a front end, served by an
+image of its own in front of the core on the same address: in the compose stack it is the service
+`panel`, off until `.env.compose` turns it on ([ONBOARDING, the new panel](ONBOARDING.md#the-new-panel)).
+Turning it on does not change this setting: the core moves to the port `BEEVERFORGE_CORE_PORT`
+names and serves its page there as this setting says, until the switch
+([BeeverForge/beeverforge-panel#20](https://github.com/BeeverForge/beeverforge-panel/issues/20)).
+
 ## 4. Prod-release approvers (panel)
 
 Only relevant when a project promotes to prod. Approvers authenticate the durable
@@ -552,6 +560,41 @@ other card, and takes the next free slot of whichever deployment frees one first
 **Every deployment that shares one board should carry the same list.** Each deployment orders the
 column by its own registry, so two deployments with different lists take the same queue in
 different orders.
+
+### Which cards are picked up at all: `pickup_requires_any`
+
+By default every card in the TO-DO column can be picked up. A team that wants a card to carry a
+classification before work starts (for example one "origin" label naming where it came from) can
+list the labels a card must carry one of:
+
+```bash
+beeverforge project pickup-requires-any acme origin:client origin:team   # a card needs one of the two
+beeverforge project pickup-requires-any acme               # show the list in force
+beeverforge project pickup-requires-any acme --clear       # every card again
+```
+
+The same setting is the catalogue row `pickup_requires_any` (inputs `project` and `labels`, read,
+set and cleared as for `pickup_priority`, with the same authorization and audit line). It is kept
+in the project's registry entry as `pickup_requires_any: [origin:client, origin:team]`; `doctor`
+prints it on its `pickup_requires_any` line, with how many TO-DO cards it holds when it can read
+the column, and `/api/projects` reports it on each project.
+
+- **A card with none of the labels stays where it is.** It is not moved, commented on or
+  labelled; it waits in TO-DO until a person labels it, and the next poll picks it up. The worker's
+  log names it once, on a `BEEVERFORGE_PICKUP_HELD` line with the setting that holds it, and not
+  again on every poll while it stays held.
+- **It holds back and never reorders.** It is applied before the free-slot cut and before
+  `pickup_priority`'s ordering, so with one free slot an unlabelled card at the top of the column
+  does not take it: the first labelled card below does.
+- **With `pickup_priority`**, the hold decides which cards are candidates and the priority orders
+  those. A card that waits on a held card (`depends_on`) is held by it, as by any card still open
+  in the column.
+- **Matching is `pickup_priority`'s**: without regard to case or surrounding space, on the
+  board's own labels, read in the same query that lists the column and never once per card. Empty,
+  the default, picks up every card, and the poller makes the calls it always made.
+- **Every deployment that shares one board should carry the same list** (#749).
+  Each deployment holds by its own registry, so one with a shorter
+  list starts a card another holds.
 
 ### Two deployments on one board: `shared_board`
 

@@ -81,14 +81,19 @@ from beeverforge.product.confirm import confirm as confirm_staged
 from beeverforge.product.staging import (
     _expired_recently,
     _proposal_summary,
+    brings_back,
     consume,
     find_waiting,
     is_no,
     is_yes,
     key_for,
+    mention_lapsed,
+    peek_lapsed,
     pending_for,
     proposal_token,
     remember,
+    set_aside,
+    take_lapsed,
 )
 from beeverforge.product.voice import admins_must_confirm, engine_said
 
@@ -508,6 +513,22 @@ def release(module) -> None:
 
 
 def _answer(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
+    """The stages (`_stages`), and after what they say the one line about a proposal that lapsed,
+    when this message is the one that owes it (#1012). Nothing said means nothing added."""
+    ex.lapsed_note = ""
+    ex.lapsed_key = ""
+    said = _stages(ex, arrival_ts=arrival_ts)
+    note = ex.lapsed_note
+    if not note or not said:
+        return said
+    if ex.lapsed_key:
+        mention_lapsed(ex.lapsed_key)
+    if isinstance(said, Reply):
+        return said.model_copy(update={"text": f"{said.text}\n\n{note}"})
+    return f"{said}\n\n{note}"
+
+
+def _stages(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     """The stages, in their order — and the order is the judgement."""
     # ---- what she asked last is answered first --------------------------------------------------
     # A staged proposal, an open delivery, an expired proposal. What is left below is what the
@@ -515,6 +536,8 @@ def _answer(ex: Exchange, *, arrival_ts: str = "") -> Reply | str | None:
     # conversation with its staged drafts.
     settled = settle(ex.project, text=ex.text, user=ex.user, thread=ex.thread, module=ex.module,
                      channel=ex.channel, fingerprint=ex.fingerprint, on_it=ex.on_it, via=ex.via)
+    ex.lapsed_note = settled.note
+    ex.lapsed_key = settled.lapsed_key
     if settled.not_yet:
         # "NOT YET" AT THE LAST GATE IS ANOTHER PASS, NEVER A PROMISE (#448 slice 4) — staged here,
         # where the conversation it is drafted from can be read
@@ -587,6 +610,12 @@ class Settled:
     #: rejection, and it is usually a correction of that proposal: the draft that follows is
     #: written from it. None when nothing was rejected.
     rejected: dict | None = None
+    #: THE ONE LINE THAT A PROPOSAL LAPSED (#1012), said after this message's own answer — "" when
+    #: there is none to say.
+    note: str = ""
+    #: THE KEY OF THE LAPSED DRAFT THAT LINE IS ABOUT, marked said when the line is shown — not
+    #: before: a message answered with nothing used to spend it unseen.
+    lapsed_key: str = ""
 
 
 def settle(project, *, text: str, user: str, thread: str, module, channel: str = "",
@@ -634,6 +663,21 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
     # own, and somebody else's is found after it — to be refused out loud, or confirmed on the
     # requester's behalf where the product allows it (`confirm.not_theirs`).
     waiting_key, waiting = find_waiting(thread, channel, project=project, person=user)
+
+    # "RECORD IT" IS TESTED BEFORE THE WAITING PROPOSAL (#1012). The line that says a draft was
+    # set aside is printed above the proposal that displaced it, which IS waiting: read as a plain
+    # yes, "record it" filed THAT one. The draft's own words bring it back over the displacer
+    # (`remember` sets the displacer aside in its turn); a plain yes is the displacer's.
+    if waiting and brings_back(text):
+        held = take_lapsed(thread, channel, person=user)
+        if held is not None:
+            key, entry, why = held
+            _expired_recently(thread, channel, project=project)   # spent: not told twice
+            # THE DRAFT IT TAKES THE PLACE OF is the one the person just read: it is set aside and
+            # said, never overwritten in silence
+            over = waiting if waiting_key == key and waiting is not entry else None
+            return Settled(_offer_again(project, key, entry, why, user=user, lang=lang,
+                                        over=over), None)
 
     # A REPLY THE WORD LIST CANNOT READ IS NOT A "NO". `is_yes` is deliberately narrow (it accepts
     # "sim", "pode registrar", and nothing needing interpretation); everything else used to fall
@@ -752,6 +796,30 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
             return Settled(say(loop, agent_name=agent, ambiguous=ambiguous, language=lang,
                                corpus=_named_against(module, ambiguous)), waiting)
 
+    # A DRAFT THAT WENT AWAY WITHOUT A YES IS SAID, AND OFFERED AGAIN (#1012). Expired after two
+    # hours, or set aside by another act, it left in silence: the person believed it was waiting.
+    # Their next message, whatever it is, hears so and gets the proposal back with its own question.
+    #
+    # IT NEVER TAKES OVER THE NEXT MESSAGE. A plain assent (the same word list that confirms a
+    # staged proposal) or "record it" was the person trying to say yes to it: it is offered again.
+    # Anything else is answered as it always was, with ONE line after the answer — said once.
+    if not waiting:
+        held = peek_lapsed(thread, channel, person=user)
+        if held is not None:
+            key, entry, why, mentioned = held
+            if is_yes(text, project=project) or brings_back(text):
+                take_lapsed(thread, channel, person=user)
+                _expired_recently(thread, channel, project=project)   # spent: not told twice
+                return Settled(_offer_again(project, key, entry, why, user=user, lang=lang),
+                               None)
+            if not mentioned:
+                from beeverforge.product.voice import proposal_lapsed_line
+
+                # marked said by `_answer`, once the line is on a reply the person reads
+                return Settled(None, waiting, rejected=rejected, lapsed_key=key,
+                               note=proposal_lapsed_line(title=entry["answer"].draft.title,
+                                                         why=why, language=lang))
+
     # A LATE CONFIRMATION OF AN EXPIRED PROPOSAL HEARS SO. Without this, the "sim" of somebody who
     # stepped away past the TTL found nothing staged and fell through to the conversational model —
     # a polite answer to a confirmation of nothing, with the person left believing they confirmed.
@@ -766,6 +834,36 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
         return Settled(proposal_expired(language=lang), waiting)
 
     return Settled(None, waiting, rejected=rejected)
+
+
+def _offer_again(project, key: str, entry: dict, why: str, *, user: str, lang,
+                 over: dict | None = None) -> Reply | str:
+    """The draft that lapsed, staged anew for the same person and shown whole, under the sentence
+    that says why it was gone (#1012). Written as it was, `seq` included: its yes re-checks
+    whatever was saved since the check it came from.
+
+    `over`, the draft waiting under the same key, is set aside and said, never overwritten."""
+    from beeverforge.product.voice import (
+        confirmation_request,
+        proposal_lapsed,
+        proposal_lapsed_line,
+        still_open,
+    )
+
+    draft = entry["answer"].draft
+    again = {k: v for k, v in entry.items() if k != "staged_at"}
+    aside = ""
+    if over is not None and set_aside(key, over):
+        aside = proposal_lapsed_line(title=over["answer"].draft.title, why="set_aside",
+                                     language=lang) + "\n\n"
+    replaced = remember(key, again, lang=lang, project=project, person=user)
+    return offer(project, key, aside + replaced + proposal_lapsed(title=draft.title, why=why,
+                                                          language=lang) + "\n\n"
+                 + confirmation_request(title=draft.title, must_be_true=draft.must_be_true,
+                                        conflicts=[(c.kind, _conflict_line(c, lang))
+                                                   for c in draft.conflicts], language=lang)
+                 + still_open(questions=list(draft.questions or []),
+                              language=lang))
 
 
 def _a_defect_for_what_did_not_work(project, loop, *, text: str, user: str, thread: str,

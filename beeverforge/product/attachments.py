@@ -297,6 +297,37 @@ def forget_conversation(key: str, conversation: str) -> int:
     return erased
 
 
+def move_conversation(key: str, old: str, new: str) -> int:
+    """The files sent in conversation `old` are now `new`'s (#1023: a private conversation shared
+    with the project takes its files with it) — how many. Each claim is renamed under the file's
+    own lock; nothing is copied and no bytes move. RAISES when a lock is not had."""
+    from beeverforge.util.filelock import lock_beside, replace_atomically
+
+    root = _root(key)
+    before, after = _digest(old), _digest(new)
+    if not before or not after or not root.is_dir():
+        return 0
+    moved = 0
+    for meta in sorted(root.glob("*.json")):
+        lock = lock_beside(meta)
+        lock.acquire(timeout=10.0)
+        try:
+            try:
+                known = json.loads(meta.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            names = dict(known.get("names") or {})
+            if before not in names:
+                continue
+            names[after] = names.pop(before)
+            replace_atomically(meta, json.dumps({**known, "names": names}, ensure_ascii=False,
+                                                sort_keys=True))
+            moved += 1
+        finally:
+            lock.release()
+    return moved
+
+
 def forget_product(key: str) -> int:
     """EVERY file sent in any conversation of the product, erased — bytes, claims and all — and how
     many (#453, `beeverforge project forget`). Each under its own lock, like `forget_conversation`;

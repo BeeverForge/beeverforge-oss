@@ -110,7 +110,7 @@ REASON = "forgotten with the rest of what the product role remembers about the p
 RESTART_SENTENCE = (
     "the worker and the panel still hold their own copies — staged proposals and held questions "
     "(for up to two hours), the intake cases they loaded, and on a hosted board its snapshot — "
-    "until they restart: restart both (`docker compose restart worker panel`) before the next "
+    "until they restart: restart both (`docker compose restart worker core`) before the next "
     "conversation. Until then the cases they hold cannot be written back: the case store carries "
     "when it was forgotten")
 

@@ -273,6 +273,21 @@ def receipt(project, notify, *, seed: str = ""):
     return _say
 
 
+def _on_own_behalf(write, own: bool) -> dict:
+    """`{"on_own_behalf": True}` for a person recording their own request, to a write that takes it
+    — `{}` otherwise: a module that does not (a double, an add-on's) is called exactly as before,
+    and refuses the person as it always did. Read from the signature, like `_checked`."""
+    import inspect
+
+    if not own:
+        return {}
+    try:
+        params = inspect.signature(write).parameters
+    except (TypeError, ValueError):
+        return {}
+    return {"on_own_behalf": True} if "on_own_behalf" in params else {}
+
+
 def _checked(write, entry: dict) -> dict:
     """`{"seen": …}` for a write that re-checks what was saved after the staged proposal's own
     check (ADR-0051 D8) — `{}` for an entry that carries no sequence, or a module whose write does
@@ -777,12 +792,18 @@ def _confirm_fact(project, entry, *, module, user, lang) -> str:
 
 def _confirm_draft(project, entry, *, module, user, lang) -> str:
     """a yes on a pending draft: the requirement itself."""
+    from beeverforge.product.module import approvers_of, may_act
     from beeverforge.product.staging import requester_of
     from beeverforge.product.voice import written_up
 
+    # RECORDED ON THEIR OWN BEHALF when the person is not on the allowlist (#1012): `proposed`,
+    # waiting for an admin to accept. The gate that let this yes through checked it is theirs
+    own = not may_act(project, user, via=getattr(module, "_via", "api"))
     result = module.propose(entry["answer"], actor=user,
                             asked_by=entry.get("asked_by", ""), date=entry.get("date", ""),
-                            source=entry.get("source", ""), **_checked(module.propose, entry))
+                            source=entry.get("source", ""),
+                            **_on_own_behalf(module.propose, own),
+                            **_checked(module.propose, entry))
     if not result.ok:
         return _refused(result, lang, project=project)
     number = getattr(result, "number", 0) or entry.get("number") or 0
@@ -802,7 +823,15 @@ def _confirm_draft(project, entry, *, module, user, lang) -> str:
                       number=number,
                       language=lang)
     # WHERE THE PLAN STANDS (#485), on the write that happened — merged or not, it is written
-    said += _plan_written(project, entry, number, lang)
+    plan = _plan_written(project, entry, number, lang)
+    said += plan
+    if own and getattr(result, "merged", False):
+        # NO CARD AND NO SECOND YES: both belong to the acceptance, which is an admin's. The
+        # requirement says what it waits for; the admin's acceptance opens the work (the breakdown)
+        from beeverforge.product.voice import written_up_awaiting
+
+        return written_up_awaiting(title=entry["answer"].draft.title, number=number,
+                                   approvers=approvers_of(project), language=lang) + plan
     if not getattr(result, "merged", False):
         # not in the base yet — no card can cite what the role cannot read. The default is the
         # field's own (`WriteResult.merged = False`): a result that cannot say it landed did not.
@@ -913,6 +942,19 @@ def _their_delivery_did_not_work(entry: dict, user: str) -> bool:
             and bool(entry.get("their_delivery")) and _is_requester(entry, user))
 
 
+def _their_own_draft(entry: dict, user: str) -> bool:
+    """Whether this is a requirement draft the person asked for and this yes is THEIRS (#1012).
+
+    ADR-0047 §4 (amended): the first yes writes `proposed` text that promises nothing, and the
+    person who asked gives it whether or not an allowlist names them — otherwise a client was shown
+    the buttons and refused at every yes, and conversations ended with nothing recorded. The
+    acceptance (the second yes) keeps asking `may_act`. A guest is nobody: `is_guest`."""
+    from beeverforge.product.speaker import is_guest
+
+    return (str(entry.get("kind") or "") == "draft" and bool(user) and not is_guest(user)
+            and _is_requester(entry, user))
+
+
 def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> str:
     """The refusal of this person's yes before anything is consumed — "" when it may go ahead.
     AUTHZ BEFORE POP, as `confirm` says: asked of the entry the caller read."""
@@ -921,6 +963,8 @@ def _may_say_yes(project, entry: dict, user: str, *, via: str, module=None) -> s
     if may_act(project, user, via=via):
         return ""
     if _their_delivery_did_not_work(entry, user):
+        return ""
+    if _their_own_draft(entry, user):
         return ""
     if str(entry.get("kind") or "") in _THE_REQUESTERS_OWN and user:
         if module is None:
@@ -1249,13 +1293,16 @@ def _breakdown_reply(results, number: int, name: str, lang=None, project=None, *
     placed = [r for r in fresh if not _unfinished(r)]
 
     said = _said(lang)
-    listed = ", ".join(r.ref for r in landed if r.ref)
-    noun = said["task"][0 if len(landed) == 1 else 1]
+    # A CARD THAT WAS THERE IS NAMED ONCE, in its own sentence below, not also in this list: this
+    # turn made the others
+    made = fresh or landed
+    listed = ", ".join(r.ref for r in made if r.ref)
+    noun = said["task"][0 if len(made) == 1 else 1]
     tail = f": {listed}" if listed else ""
     # nothing was created and nothing was moved: "became" would claim this turn did something
     # THE EMPHASIS IS THE CONVERSATION'S: the catalog's surfaces print it as literal asterisks
     # (`breakdown_outcome`, `test_the_layer_does_not_learn_a_transport`)
-    count = f"**{len(landed)}**" if marked else str(len(landed))
+    count = f"**{len(made)}**" if marked else str(len(made))
     out = head + said["became" if fresh else "already_split"].format(
         number=number, count=count, noun=noun, tail=tail)
     if placed:

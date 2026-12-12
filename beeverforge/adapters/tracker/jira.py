@@ -62,6 +62,7 @@ import base64
 import http.client
 import json
 import logging
+import re
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -360,6 +361,25 @@ def unbalanced_at(scope: str) -> tuple[str, int] | None:
     return (quote, opened) if quote else None
 
 
+
+#: What a project key may hold where the tracker builds it into a query and a path: Jira's own
+#: alphabet. Lower case is read as Jira reads it; quotes, spaces, dashes and slashes are not keys.
+_A_SAFE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
+
+
+def _address_refused(address: str) -> str:
+    """Why the credential may not be sent to `address`, or `""` — a scheme other than https, or
+    user-info. Never repeats the address, which may hold the user-info it refuses."""
+    text = str(address or "").strip()
+    if "://" not in text:
+        return ""
+    parts = urllib.parse.urlsplit(text)
+    if parts.scheme.lower() != "https":
+        return "is not an https address"
+    if "@" in parts.netloc:
+        return "carries user-info in its address"
+    return ""
+
 class JiraTracker:
     """Jira Cloud REST v3. Satisfies `TrackerAdapter`."""
 
@@ -386,8 +406,32 @@ class JiraTracker:
                  duplicate_resolution: str = "",
                  intake_status: str = "", language: str | None = None,
                  scope_jql: str = "", scope_labels: list[str] | str | None = None,
-                 scope_component: str = "", refused: str = "") -> None:
+                 scope_component: str = "", refused: str = "", api_base: str = "") -> None:
         self.site = site.rstrip("/")
+        #: WHERE THE REST CALLS GO, when it is not the site (#1010). A scoped API token of an
+        #: Atlassian service account is honoured only through Atlassian's gateway,
+        #: `https://api.atlassian.com/ex/jira/<cloudId>`, and refused at the site's own URL. Every
+        #: REST call, `myself` included, is built on this; `site` stays the base of a link a
+        #: person opens (`ticket_url`), which the gateway does not serve. Unset, it is the site.
+        # held as given: an unset one is "" and `rest_base()` falls back to the site
+        self.api_base = str(api_base or "").strip().rstrip("/")
+        # WHERE THE CREDENTIAL GOES, REFUSED WHEN IT WOULD GO IN CLEAR OR ELSEWHERE (#1010
+        # review): every call carries `email:token` as Basic auth, and `urllib` opens `http://`
+        # and `file://` as readily as `https://`. A scheme other than https, or user-info in the
+        # address, is refused here, so a hand-edited registry is refused as the action refuses it.
+        # An address with no scheme at all is left to fail as it always has: `urllib` opens
+        # nothing for it, so no credential leaves.
+        for option, address in (("site", self.site), ("api_base", self.api_base)):
+            if why := _address_refused(address):
+                raise ValueError(f"tracker.options.{option} {why}, so this tracker is refused — "
+                                 f"set it to the site's https address")
+        # THE KEY IS PUT UNQUOTED INTO JQL (`project = "<key>"`) AND INTO A REST PATH: a quote or
+        # a slash in it would end either, and `X" OR project is not EMPTY OR project = "Y` read
+        # every project on the site — the leak `scope_jql`'s refusal (#121) exists to stop.
+        if project_key and not _A_SAFE_KEY.fullmatch(str(project_key)):
+            raise ValueError("tracker.options.project_key is not a Jira project key — a letter, "
+                             "then letters, digits or _ — so this tracker is refused; it is put "
+                             "into every query and path the tracker sends")
         self.project_key = project_key
         self.email = email
         self.token = token
@@ -456,6 +500,14 @@ class JiraTracker:
 
     # ---- plumbing -------------------------------------------------------------------------
 
+    def rest_base(self) -> str:
+        """Where this tracker's REST calls go: `api_base` when one is set, else the site. ASKED,
+        NOT READ OFF THE ATTRIBUTE, because a tracker is also built without its constructor — a
+        stand-in that sets `site` alone (CI, 2026-12-10: `AttributeError: 'JiraTracker' object
+        has no attribute 'api_base'`) — and the two REST builders, `_call` and
+        `_who_is_asking`, are the only places a URL of this API is made."""
+        return str(getattr(self, "api_base", "") or "").rstrip("/") or self.site
+
     def _headers(self) -> dict[str, str]:
         raw = f"{self.email}:{self.token or ''}".encode()
         return {
@@ -481,7 +533,7 @@ class JiraTracker:
         1, a 404 2 (whatever `myself` says); `list_tickets` with issues 1, an empty board whose
         project answers 2, an empty board whose project 404s 3 (was 2). A slow site can add up to
         45 s, the probe's own timeout, to a 404 that was already going to fail."""
-        url = f"{self.site}/rest/{api.strip('/')}/{path.lstrip('/')}"
+        url = f"{self.rest_base()}/rest/{api.strip('/')}/{path.lstrip('/')}"
         data = json.dumps(payload).encode() if payload is not None else None
         req = urllib.request.Request(url, data=data, headers=self._headers(), method=method)
         try:
@@ -511,7 +563,8 @@ class JiraTracker:
         A 2xx, any other status, and a probe that could not be made at all are False: the caller
         then raises the 404 it already had, so a site that cannot answer is never read as a
         mismatched pair."""
-        req = urllib.request.Request(f"{self.site}/rest/api/3/myself", headers=self._headers(),
+        req = urllib.request.Request(f"{self.rest_base()}/rest/api/3/myself",
+                                     headers=self._headers(),
                                      method="GET")
         try:
             with urllib.request.urlopen(req, timeout=45):  # noqa: S310 — fixed https site

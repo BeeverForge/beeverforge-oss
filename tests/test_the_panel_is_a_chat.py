@@ -326,6 +326,18 @@ def test_two_private_conversations_never_reach_each_other(chat):
         assert not said_anywhere(ana_saw, "segredo do bruno"), ana_saw
 
 
+def test_the_subscribed_frame_keeps_its_own_kind_and_nests_who_reads_the_conversation(chat):
+    """`shared.audience` has a `kind` of its own (`room`, `shared`, `private`): spread over the
+    frame it overwrote `subscribed`, and a page waiting for that kind never saw its subscription."""
+    from beeverforge.api import app as api
+
+    with TestClient(api.app) as client, _open(client, ANA) as ana:
+        [subscribed] = [f for f in subscribe(ana, room=False) if f["kind"] == "subscribed"]
+        assert subscribed["private"] is True
+        assert subscribed["audience"]["kind"] == "private"
+        assert subscribed["audience"]["audience"] == "owner"
+
+
 def test_a_private_key_that_is_not_ones_own_is_REFUSED_at_the_subscription(chat):
     """The page never names a private conversation; a socket that names somebody else's anyway is
     refused before anything is read — the rule every product row keys by (`key_for`)."""

@@ -312,11 +312,16 @@ OWNED = {
     # which labels a project picks up first: a front end that wrote the list itself would be a
     # second opinion about how it is spelled, and about who may change the order work is taken in
     "set_pickup_priority": "pickup_priority",
+    # which labels a card must carry one of to be picked up — the same reason, the same owner
+    "set_pickup_requires_any": "pickup_requires_any",
     "set_preview": "project_set_preview",    # what the operator decides about its previews
     # a project's board columns (#585): the write that maps a stage onto a column, and the read of
     # the board that says what each stage is — a front end that did either would be a second
     # opinion about which column dispatches work
     "set_tracker_options": "project_set_board_columns",
+    # which of a tracker's options an action may write is its row's declaration (#1010), asked
+    # by the row that writes them and by no front end
+    "settable_options": "project_set_tracker_options",
     "_board_columns_of": "project_board_columns",
     # `remove` CANNOT BE A MARKER — a front end's lists remove things all day, and a marker that
     # binds an identifier a front end legitimately needs forbids the wrong thing. What the row
@@ -379,6 +384,8 @@ OWNED = {
                      # a person's conversations (#335) are listed through the same seam, so the
                      # owner rule is the module's and never a front end's
                      "product_sessions/product_session_rename/product_session_delete/"
+                     # shared conversations (#1029, #1023), through the same seam
+                     "product_shared_create/product_session_share/product_conversation/"
                      # filing a conversation's file (#336) writes through the module's semaphore
                      "product_file_attachment/product_discard_attachment/"
                      # confirming a capability (#268 slice 3) is a write through the same seam

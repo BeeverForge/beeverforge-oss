@@ -150,7 +150,10 @@ async def test_every_row_that_names_a_conversation_resolves_the_key_the_same_way
                                 thread="person:bruno", message="oi")
     assert out.ok and dispatched["input"].conversation == "person:bruno"
     src = (ROOT / "beeverforge/actions/catalog.py").read_text()
-    assert src.count("_conversation_key(thread, by)") >= 3, "a row resolves the key on its own"
+    # lot 4 handed the helper the project as well (`_conversation_key(thread, by, proj)`), so a
+    # shared conversation's `room:<hex>` key is resolved in it; what is pinned is that each row
+    # still calls the one helper with its thread and its actor
+    assert src.count("_conversation_key(thread, by") >= 3, "a row resolves the key on its own"
 
 
 @pytest.fixture

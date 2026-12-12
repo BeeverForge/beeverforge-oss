@@ -193,6 +193,9 @@ GREEN_ANSWERS: dict[str, Any] = {
     "jira_scope_create": lambda: (True, ""),
     # No `pickup_priority`: board order, said on its own green `pickup_priority` line.
     "pickup_priority": lambda: [],
+    # Nothing required of a card, and so no column read to count what is held.
+    "pickup_requires_any": lambda: [],
+    "pickup_held": lambda: None,
     # `rounds` on: the ordinary deployment runs its own rounds, said on its own green line.
     "rounds": lambda: "on",
     # No shared board (#749): this deployment alone works it, said on its own green line.

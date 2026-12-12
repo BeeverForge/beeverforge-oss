@@ -2876,6 +2876,16 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     (ADR-0019) — and a surface that showed two states would invite exactly the confirmation the
     `observed` status exists to withhold.
 
+    `superseded_by` AND `dropped_reason` ARE THE HISTORY'S OWN WORDS. A surface that shows a
+    requirement's History must say what replaced it, or why it was dropped, without reading the
+    files: the number is null and the reason empty when there is none.
+
+    `live` IS THE SERVER'S VERDICT on whether a requirement still says what the product should do
+    (`Requirement.is_live`), sent for the same reason as `came_from_the_code`: a page that splits
+    what is valid today from its History would otherwise copy the rule with the status words. A
+    file that says `superseded` and names no replacement has a null `superseded_by` and is still
+    not live, which a page reading `superseded_by` alone gets wrong.
+
     READ-ONLY, so `needs_admin` is False: seeing what a client's product promises is not authority
     to change it, and a business analyst who cannot list them cannot use the writes either.
     """
@@ -2901,6 +2911,10 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
+             "live": r.is_live,
+             "superseded_by": r.superseded_by,
+             # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
+             "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
              "filed": filed.get(r.number, nothing_filed)}
             for r in sorted(corpus.requirements, key=lambda r: r.number)]
     return done(corpus.summary(), project=proj.name, requirements=rows,
@@ -3514,7 +3528,7 @@ async def _product_announce(*, project: str, by: Actor) -> Outcome:
     return done(strip_markup(str(text or "")), project=proj.name, measured_on=_measured_on(by))
 
 
-def _conversation_key(thread: str, by: Actor) -> tuple[str, Outcome | None]:
+def _conversation_key(thread: str, by: Actor, proj=None) -> tuple[str, Outcome | None]:
     """The conversation a product turn belongs to — ONE rule for `ask`, `say` and `thread`.
 
     The thread the caller named, else the actor's own (`Actor.conversation`, #33 slice 3); and a
@@ -3527,6 +3541,15 @@ def _conversation_key(thread: str, by: Actor) -> tuple[str, Outcome | None]:
     if key is None:
         return "", refused(DENIED, "that conversation is one person's alone — name the project's "
                                    "room, or nothing for your own.")
+    # A SHARED CONVERSATION IS ONE THE PRODUCT REGISTERED (#1029): `room:<id>` is a room in every
+    # rule, and a room is any thread a caller names, so the spelling alone opens nothing — an id
+    # this product never minted is "not found", which is also what another product is told
+    from beeverforge.product import shared
+
+    if proj is not None and key.startswith(shared.PREFIX):
+        _item, bad = _shared_conversation(proj, key)
+        if bad:
+            return "", bad
     return key, None
 
 
@@ -3576,6 +3599,21 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
     room = proj.name
     room_last: dict = {}
     sessions: dict[str, dict] = {}
+    # THE PROJECT'S SHARED CONVERSATIONS (#1029), as its registry holds them: an id nobody minted
+    # is not one, whatever the transcript says of it
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    registered: dict[str, dict] = {}
+    shared_readable = True
+    try:
+        for item in shared.listed(product_key(proj)):
+            registered[item.key] = {**shared.as_data(item), "turns": 0, "last_ts": item.created_at,
+                                    "last": "", "audience": "project"}
+    except Exception as exc:  # noqa: BLE001 — said; the room and the person's own still list
+        shared_readable = False
+        log.warning("[%s] could not read the shared conversations to list them (%s)", proj.name,
+                    exc)
     # OLDEST FIRST, whatever the store handed back: a title is the FIRST thing asked
     for row in sorted(found, key=lambda r: str(r.get("ts", "") or "")):
         key = str(row.get("ticket", "") or "")
@@ -3587,6 +3625,11 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
             continue  # an erased line: its conversation was deleted
         if key == room:
             room_last = {"ts": ts, "text": text[:160], "role": role}
+            continue
+        if key in registered:
+            one = registered[key]
+            one["turns"] += 1
+            one["last_ts"], one["last"] = ts, text[:160]
             continue
         if not own or not is_private(key) or owner_of(key) != own:
             continue
@@ -3607,8 +3650,18 @@ async def _product_sessions(*, project: str, by: Actor) -> Outcome:
         item["named"] = bool(named.get(item["session"]))
         item["title"] = named.get(item["session"]) or item["title"] or "Untitled conversation"
     agent = getattr(getattr(proj, "product", None), "agent_name", "") or ""
-    return done(f"{len(listed)} conversation(s) of yours with the product role",
-                room={"key": room, **room_last}, sessions=listed, keyed=bool(own), agent=agent)
+    from beeverforge.product.module import may_act
+
+    admin = may_act(proj, by.id, via=getattr(by, "via", "") or "api")
+    for item in listed:
+        item["audience"] = "owner"
+    held = sorted(registered.values(), key=lambda it: it["last_ts"], reverse=True)
+    for one in held:
+        one["can_manage"] = bool(by.id) and (one["created_by"] == by.id or admin)
+    return done(f"{len(listed)} conversation(s) of yours with the product role, and "
+                f"{len(held)} shared with the project",
+                room={"key": room, "audience": "project", **room_last}, sessions=listed,
+                shared=held, shared_readable=shared_readable, keyed=bool(own), agent=agent)
 
 
 def _listed(value: object) -> list[str]:
@@ -3638,15 +3691,79 @@ def _own_conversation(by: Actor, session: str) -> tuple[str, Outcome | None]:
     return key, None
 
 
+def _shared_conversation(proj, thread: str):
+    """`(Shared, None)` for the shared conversation `thread` of THIS product, or `(None, why)`.
+
+    NOT FOUND for every name this product did not register — an id never minted, one of another
+    product's, a name that is not a shared conversation's at all — so a person of another project
+    learns nothing of what this one holds (a 404, never a 403)."""
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    gone = refused(NOT_FOUND, "there is no such conversation in this project.")
+    thread = str(thread or "").strip()
+    if not shared.is_shared_key(thread):
+        return None, gone
+    try:
+        found = shared.get(product_key(proj), thread)
+    except Exception as exc:  # noqa: BLE001 — logged by the registry; the answer says so
+        log.warning("[%s] could not read the shared conversations (%s)", proj.name, exc)
+        return None, refused(UNAVAILABLE, "I could not read the project's shared conversations "
+                                          "just now — try again in a moment.")
+    return (found, None) if found is not None else (None, gone)
+
+
+def _may_manage(proj, by: Actor, item) -> bool:
+    """Who may rename or delete a shared conversation: the person who opened it (or shared it),
+    and the product's admins — the people the project allows (`module.may_act`)."""
+    from beeverforge.product.module import may_act
+
+    return bool(by.id) and (item.created_by == by.id
+                            or may_act(proj, by.id, via=getattr(by, "via", "") or "api"))
+
+
+def _manageable(proj, by: Actor, thread: str, *, verb: str):
+    """`(Shared, None)` — the shared conversation `thread` and the caller allowed to `verb` it — or
+    `(None, refusal)`. The project's room is never renamed or deleted: it is the project's."""
+    if str(thread or "").strip() == proj.name:
+        return None, refused(DENIED, f"the project's room is everybody's — it cannot be {verb}d.")
+    item, why = _shared_conversation(proj, thread)
+    if why:
+        return None, why
+    if not _may_manage(proj, by, item):
+        return None, refused(DENIED, f"only the person who opened this conversation, or a product "
+                                     f"admin, may {verb} it.")
+    return item, None
+
+
 async def _product_session_rename(*, project: str, by: Actor, session: str = "",
-                                  title: str = "") -> Outcome:
+                                  title: str = "", thread: str = "") -> Outcome:
     """Name one of your conversations, the way every chat lets you (#335) — or clear the name,
-    and it is titled by its first question again. Yours only: the room is everybody's."""
+    and it is titled by its first question again. EVERY ONE OF YOUR OWN, THE FIRST INCLUDED
+    (#1029): `session` empty is the first. `thread` names a SHARED conversation instead, and the
+    people the project allows rename it — whoever opened it, and the product's admins; its name
+    is never cleared, because it is how the project finds it. The room is the project's: no."""
     import asyncio
 
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
+    if str(thread or "").strip():
+        item, why = _manageable(proj, by, thread, verb="rename")
+        if why:
+            return why
+        from beeverforge.product import shared
+        from beeverforge.product.key import product_key
+
+        if not shared.clean_name(title):
+            return refused(INVALID, "a shared conversation needs a name — it is how the project "
+                                    "finds it.")
+        try:
+            name = await asyncio.to_thread(shared.rename, product_key(proj), item.key, title)
+        except Exception as exc:  # noqa: BLE001 — said, never a stack trace on the page
+            log.warning("[%s] could not rename a shared conversation (%s)", proj.name, exc)
+            return refused(UNAVAILABLE, "I could not keep that name just now — try again.")
+        return done(f"named “{name}”", thread=item.key, title=name)
     conversation, why = _own_conversation(by, session)
     if why:
         return why
@@ -3664,19 +3781,29 @@ async def _product_session_rename(*, project: str, by: Actor, session: str = "",
                 session=session_of(conversation), title=name)
 
 
-async def _product_session_delete(*, project: str, by: Actor, session: str = "") -> Outcome:
+async def _product_session_delete(*, project: str, by: Actor, session: str = "",
+                                  thread: str = "") -> Outcome:
     """Delete one of your conversations — ERASED, not hidden (`product/sessions.py`): what you
     said in it leaves the transcript, the product's memory and its index, and the role never reads
     it again. What it already became in the product — a requirement, a decision, a card — stays,
-    and the answer says so. Yours only: the room is everybody's and nobody deletes it."""
+    and the answer says so, as lists (`erased`, `stays`). Every private conversation of yours, the
+    first included (#1029); `thread` names a SHARED one instead, deleted by whoever opened it or
+    a product admin. The room is everybody's and nobody deletes it."""
     import asyncio
 
     _module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    conversation, why = _own_conversation(by, session)
-    if why:
-        return why
+    named = str(thread or "").strip()
+    if named:
+        item, why = _manageable(proj, by, named, verb="delete")
+        if why:
+            return why
+        conversation = item.key
+    else:
+        conversation, why = _own_conversation(by, session)
+        if why:
+            return why
     from beeverforge.product.conversation import session_of
     from beeverforge.product.sessions import delete
     from beeverforge.util.filelock import Waited
@@ -3690,13 +3817,135 @@ async def _product_session_delete(*, project: str, by: Actor, session: str = "")
         log.warning("[%s] could not delete a conversation (%s)", proj.name, exc)
         return refused(UNAVAILABLE, "I could not delete that conversation just now, and nothing "
                                     "is reported deleted — try again.")
-    said = ("deleted: what you said in it is erased and the role will not read it again. What it "
+    said = ("deleted: what was said in it is erased and the role will not read it again. What it "
             "already became in the product — a requirement, a decision, a card — stays.")
     if not gone.complete:
         said += (" Older lines may lie beyond what one read reaches; ask an operator to "
                  "confirm the rest.")
-    return done(said, session=session_of(conversation), lines=gone.lines,
-                complete=gone.complete)
+    return done(said, session=session_of(conversation), thread=named, lines=gone.lines,
+                complete=gone.complete, erased=list(gone.erased), stays=list(gone.stays))
+
+
+async def _product_shared_create(*, project: str, by: Actor, title: str = "") -> Outcome:
+    """Open a conversation the whole project shares (#1029), called `title`: anybody in the project
+    opens it, reads it and writes in it, and the role answers in it as it does in the room — its
+    audience is the client's, never one person's. `thread` is the key to open it by."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import shared
+    from beeverforge.product.key import product_key
+
+    if not shared.clean_name(title):
+        return refused(INVALID, "name the conversation — the project finds it by its name.")
+    try:
+        item = await asyncio.to_thread(shared.create, product_key(proj), name=title, by=by.id)
+    except Exception as exc:  # noqa: BLE001 — said, never a stack trace on the page
+        log.warning("[%s] could not open a shared conversation (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not open that conversation just now — try again.")
+    return done(f"“{item.name}” is open to everybody in the project",
+                **{**shared.as_data(item), **shared.audience(proj, item.key)})
+
+
+async def _product_session_share(*, project: str, by: Actor, session: str = "",
+                                 title: str = "") -> Outcome:
+    """Share one of your private conversations with the project (#1023), the first included. Its
+    lines, files and plan MOVE to a shared conversation — the people of the project read it and
+    continue it, and it says who shared it and when — and the private ones are erased: there is
+    never one conversation read by one person and continued by all. Yours only. A proposal waiting
+    for your answer in it must be answered first: it would be left behind."""
+    import asyncio
+
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    conversation, why = _own_conversation(by, session)
+    if why:
+        return why
+    from beeverforge.memory import transcript
+    from beeverforge.product import shared, staging
+    from beeverforge.product.conversation import owner_of, session_of
+    from beeverforge.product.key import product_key
+    from beeverforge.product.sessions import share, titles
+
+    if staging.waiting_in(proj, conversation, by.id) is not None:
+        return refused(CONFLICT, "a proposal in this conversation is waiting for your answer — "
+                                 "confirm or reject it first, then share.")
+    try:
+        turns, _earlier = await asyncio.to_thread(transcript.page, proj, thread=conversation)
+    except Exception as exc:  # noqa: BLE001 — said; nothing was shared
+        log.warning("[%s] could not read a conversation to share it (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not read that conversation just now — nothing was "
+                                    "shared; try again.")
+    spoken = [t for t in turns if t.text.strip()]
+    if not spoken:
+        return refused(INVALID, "nothing was said in this conversation yet — there is nothing to "
+                                "share.")
+    title = shared.clean_name(title)
+    if not title:
+        named = titles(product_key(proj), owner_of(conversation)).get(session_of(conversation), "")
+        first = next((t.text for t in spoken if t.role != "agent"), "")
+        title = named or _session_title(first) or "Shared conversation"
+    from beeverforge.util.filelock import Waited
+
+    try:
+        out = await asyncio.to_thread(share, proj, conversation=conversation, name=title,
+                                      by=by.id)
+    except Waited:
+        return refused(UNAVAILABLE, "the product's memory is busy writing — nothing was shared; "
+                                    "try again in a moment.")
+    except Exception as exc:  # noqa: BLE001 — said; the private conversation is untouched
+        log.warning("[%s] could not share a conversation (%s)", proj.name, exc)
+        return refused(UNAVAILABLE, "I could not share that conversation just now, and it is "
+                                    "still yours alone — try again.")
+    item, _gone = _shared_conversation(proj, out.thread)
+    said = (f"“{title}” is shared with the project: everybody in it can read it and continue it, "
+            f"and it says you shared it.")
+    if not out.private_erased:
+        said += (" Your private copy could not be erased just now; an operator was told by the "
+                 "log.")
+    return done(said, **{**(shared.as_data(item) if item else {"thread": out.thread}),
+                         **shared.audience(proj, out.thread)},
+                lines=out.lines, files=out.files, private_erased=out.private_erased)
+
+
+async def _product_conversation(*, project: str, by: Actor, session: str = "",
+                                thread: str = "") -> Outcome:
+    """WHO WILL BE ABLE TO READ a conversation, and what the caller may do with it — said before a
+    person writes (#1023): `audience` ("project" or "owner"), the sentence for the page's
+    header, whether it is the room, a shared conversation or a private one, who shared it and
+    when, `can_rename`, `can_delete`, `can_share`, and what a deletion would erase and leave
+    (`on_delete`). `thread` names the room or a shared conversation; `session` one of the caller's
+    own, "" the first. Anything else — a conversation of another project, one nobody opened,
+    somebody's private one — is not found."""
+    _module, proj, bad = _product_module(project, by=by)
+    if bad:
+        return bad
+    from beeverforge.product import shared
+    from beeverforge.product.sessions import ERASED, STAYS
+
+    named = str(thread or "").strip()
+    if named:
+        if named == proj.name:
+            kind, item, key = "room", None, named
+        else:
+            item, why = _shared_conversation(proj, named)
+            if why:
+                return why
+            kind, key = "shared", item.key
+    else:
+        key, why = _own_conversation(by, session)
+        if why:
+            return why
+        kind, item = "private", None
+    manage = kind == "shared" and _may_manage(proj, by, item)
+    return done(shared.audience(proj, key)["readers"],
+                **shared.audience(proj, key),
+                can_rename=kind == "private" or manage, can_delete=kind == "private" or manage,
+                can_share=kind == "private",
+                on_delete={"erased": list(ERASED), "stays": list(STAYS)} if kind != "room" else {})
 
 
 async def _product_file_attachment(*, project: str, by: Actor, attachment: str,
@@ -3809,7 +4058,7 @@ async def _product_thread(*, project: str, by: Actor, thread: str = "",
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     from beeverforge.memory import transcript
@@ -3921,7 +4170,7 @@ async def _product_cases(*, project: str, by: Actor, thread: str = "") -> Outcom
     module, proj, bad = _product_module(project, by=by)
     if bad:
         return bad
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     from beeverforge.product.case import open_cases, render_case
@@ -4063,7 +4312,7 @@ async def _product_say(*, project: str, message: str = "", by: Actor, thread: st
     # THE CONVERSATION TRAVELS (#33): the key `_conversation_key` resolves — the thread the caller
     # named, else the actor's own, else the project's room; never somebody else's private
     # conversation, refused here before the door is asked.
-    key, bad_key = _conversation_key(thread, by)
+    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     key = key or proj.name
@@ -9340,6 +9589,41 @@ async def _pickup_priority(*, project: str, by: Actor, labels: object = None) ->
     return done(said, project=found.name, pickup_priority=wanted, changed=changed)
 
 
+async def _pickup_requires_any(*, project: str, by: Actor, labels: object = None) -> Outcome:
+    """The labels a card must carry one of to be picked up — `Project.pickup_requires_any`.
+    Without `labels` it answers the list in force and changes nothing; with them it writes the
+    list, and an empty one clears it back to every card. The answer is always the list now in force.
+
+    A HOLD, NEVER AN ORDER: a card with none of the labels stays in the pickup column where it is,
+    untouched, until a person labels it (`runtime/pickup_order.carries_any`). It takes effect on
+    the next poll, with no restart, and a running job is never interrupted. A label that is not
+    text is refused, `INVALID`, and nothing is written."""
+    from beeverforge.registry import ProjectRegistry
+    from beeverforge.runtime.pickup_order import labels_of
+    from beeverforge.runtime.pickup_order import said_required as _said
+
+    found, bad = _project(project)
+    if bad:
+        return _no_such_project(project, so="nothing was set")
+    if labels is None:
+        held = list(found.pickup_requires_any)
+        return done(f"{found.name} picks up " + _said(held), project=found.name,
+                    pickup_requires_any=held, changed=False)
+    try:
+        wanted = labels_of(labels)
+    except ValueError as exc:
+        return refused(INVALID, f"{found.name}'s pickup requirement was not set — {exc}. Nothing "
+                                f"was changed", project=found.name)
+    try:
+        changed = ProjectRegistry().set_pickup_requires_any(found.name, wanted)
+    except KeyError:
+        return _no_such_project(project, so="nothing was set")
+    said = f"{found.name} picks up " + _said(wanted)
+    said += (" — as it was; nothing was changed" if not changed else
+             " — from the next poll, no restart needed; a running job is never interrupted")
+    return done(said, project=found.name, pickup_requires_any=wanted, changed=changed)
+
+
 def _either(value: object) -> bool | None:
     """A yes or a no a caller handed in any spelling — `None` when it handed neither, which a
     policy reads as "keep what is there". Consent is `_said_yes`'s; this adds the no."""
@@ -9703,6 +9987,283 @@ async def _project_set_board_columns(*, project: str, by: Actor, columns: object
                 pickup_on_board=pick in names, columns=names, option=option)
 
 
+# ── a tracker's own options, set by one row (#1010) ─────────────────────────────────────────────
+#
+# A JIRA PROJECT'S SITE, ACCOUNT, KEY, SLICE AND STATUS NAMES WERE A LINE OF YAML. The Jira row
+# reads them from the tracker options, and no row wrote them, so a project could be pointed at a
+# Jira board only by editing the registry inside the worker. One row sets them, and the tracker's
+# own row says which it reads (`tracker/registry.py::settable_options`): the row names no vendor's
+# option, and `project_update` keeps its parameters for where a project lives.
+
+#: A key that would hold a credential's value. `token_env` names one and is the only way in.
+_CREDENTIAL_KEY = re.compile(r"token|secret|passw|api_?key|credential", re.IGNORECASE)
+#: A credential by its shape: Atlassian's API tokens and the forges', chat vendors', clouds' and
+#: model vendors' own prefixes — the shapes `product/model.py` withholds from what a person reads.
+_A_CREDENTIAL = re.compile(
+    r"\b(?:ATATT[A-Za-z0-9_=-]{20,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|glpat-[A-Za-z0-9_-]{16,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}"
+    r"|sk-[A-Za-z0-9_-]{16,})")
+#: What a credential reference is (`credential_store.parse`): a bare variable name, or
+#: `<store>:<name>`.
+_A_VARIABLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_A_STORED_NAME = re.compile(r"[a-z][a-z0-9_-]*:[A-Za-z0-9_.-]+")
+
+
+def _options_asked(options: object) -> dict[str, object]:
+    """`{option: value}` from what a caller handed: a mapping, a JSON object, or `key=value` items
+    (each split at its FIRST `=`, so a JQL condition or a JSON map keeps its own). RAISES
+    `ValueError` with the sentence to refuse with.
+
+    AN ITEM IS NAMED BY ITS PLACE, NEVER REPEATED (review of #1010): the likeliest item without an
+    `=` is a token pasted where an option was meant, and a refusal that quoted it carried it to
+    the terminal, the panel and the action's answer."""
+    import json
+
+    if options in (None, "", [], (), {}):
+        return {}
+    if isinstance(options, Mapping):
+        pairs = list(options.items())
+    else:
+        if isinstance(options, str):
+            text = options.strip()
+            if text.startswith("{"):
+                # a text that opens with `{` and parses is an object: nothing else can follow it
+                try:
+                    return _options_asked(json.loads(text))
+                except ValueError:
+                    raise ValueError("`options` is not a JSON object") from None
+            items: Sequence[object] = [text]
+        elif isinstance(options, list | tuple):
+            items = options
+        else:
+            raise ValueError("`options` is a mapping, a JSON object or key=value items")
+        pairs = []
+        for place, item in enumerate((str(i).strip() for i in items), start=1):
+            if not item:
+                continue
+            key, eq, value = item.partition("=")
+            if not eq:
+                if _A_CREDENTIAL.search(item):
+                    raise ValueError(f"item {place} in `options` has the shape of a credential, "
+                                     f"and the registry never holds one — keep it in the "
+                                     f"environment or the credential store and name it with "
+                                     f"token_env")
+                raise ValueError(f"item {place} in `options` is not key=value")
+            pairs.append((key, value))
+    return {str(k).strip(): v for k, v in pairs}
+
+
+def _held_stage_map(key: str, held: object) -> dict[str, str]:
+    """The stage map the project holds under `key`, `{}` when it holds none, or `ValueError`
+    when what it holds cannot be merged into (and would be lost by a write)."""
+    import json
+
+    if not held:
+        return {}
+    try:
+        obj = json.loads(str(held))
+    except ValueError:
+        obj = None
+    if not isinstance(obj, dict):
+        raise ValueError(f"the project's `{key}` is not a JSON object of stage: status, so it "
+                         f"cannot be merged into and would be lost")
+    return {str(k): str(v) for k, v in obj.items()}
+
+
+def _stage_map(key: str, value: object, held: dict[str, str]) -> str:
+    """A stage map as the registry holds it — a JSON object of the core's stages to the site's own
+    names — MERGED STAGE BY STAGE INTO `held`, as `project_set_board_columns` merges the same
+    option, or `ValueError` naming what is wrong with it.
+
+    TWO STAGES ON ONE STATUS ARE REFUSED where one of them is asked, as that row refuses them: the
+    status reads back as one stage, so the pickup queue and Done on one status would read every
+    queued card as delivered. A pair the project already held is left to it."""
+    import json
+
+    from beeverforge.adapters.board.columns import BOARD_ORDER
+
+    obj = value
+    if isinstance(value, str):
+        try:
+            obj = json.loads(value)
+        except ValueError:
+            raise ValueError(f"`{key}` is not JSON — it is an object of stage: status, e.g. "
+                             f'{{"todo": "To Do"}}') from None
+    if not isinstance(obj, dict):
+        raise ValueError(f"`{key}` is not an object of stage: status, e.g. "
+                         f'{{"todo": "To Do"}}')
+    for stage, named in obj.items():
+        if stage not in BOARD_ORDER:
+            raise ValueError(f"{stage!r} in `{key}` is not a stage the core defines (the stages "
+                             f"are {', '.join(BOARD_ORDER)})")
+        if not isinstance(named, str) or not named.strip():
+            raise ValueError(f"`{key}` maps {stage!r} to no status")
+    asked = {k: v.strip() for k, v in obj.items()}
+    merged = {**held, **asked}
+    for stage, named in asked.items():
+        other = next((o for o, n in merged.items()
+                      if o != stage and n.strip().casefold() == named.casefold()), "")
+        if other:
+            raise ValueError(f"{stage!r} and {other!r} cannot both be the status {named!r} in "
+                             f"`{key}`: a status is one stage")
+    return json.dumps(merged, ensure_ascii=False)
+
+
+#: An option's shapes beside `text`, each the rule its value is held to (#1010).
+#:   url         https, a host, and nothing a credential could leak through: no user-info, no
+#:               query, no fragment. The tracker sends its account's credential to it.
+#:   key         an upper-case key — a letter, then letters, digits or `_` — the shape a tracker
+#:               puts unquoted into a query or a path, so nothing in it can end either.
+_AN_UPPER_KEY = re.compile(r"[A-Z][A-Z0-9_]+")
+
+
+def _url_refused(key: str, text: str) -> str:
+    """Why `text` may not be the address `key` names, or `""`. Never repeats the address."""
+    import urllib.parse
+
+    try:
+        parts = urllib.parse.urlsplit(text)
+    except ValueError:
+        parts = None
+    if parts is None or parts.scheme != "https" or not parts.hostname:
+        return (f"`{key}` must be an https address with a host, e.g. https://tracker.example — "
+                f"the tracker's credential is sent to it")
+    if parts.username is not None or parts.password is not None or parts.query or parts.fragment:
+        return (f"`{key}` must be a plain https address — no user-info, query or fragment, which "
+                f"would carry or misplace the credential sent to it")
+    return ""
+
+
+def _option_value(key: str, shape: str, value: object, held: dict[str, str]) -> str:
+    """The string the registry holds for `key`, or `ValueError` naming what is refused. A value is
+    never repeated in a refusal; a credential's shape was refused before this is asked."""
+    import json
+
+    if shape == "stage_map":
+        return _stage_map(key, value, _held_stage_map(key, held.get(key)))
+    # TEXT IS A STRING, OR A LIST OF THEM — deliberately: the options that take several names
+    # (`scope_labels`, the not-delivered names) read a JSON list, so a list is held as one. A null
+    # is no value (it was held as the word "null"); a number, a boolean or an object is not text.
+    if value is None:
+        value = ""
+    if isinstance(value, list | tuple) and all(isinstance(v, str) for v in value):
+        value = json.dumps(list(value), ensure_ascii=False)
+    if not isinstance(value, str):
+        raise ValueError(f"`{key}` is text, or a list of names — not a {type(value).__name__}")
+    text = value.strip()
+    if not text:
+        raise ValueError(f"{key!r} is empty — give it a value")
+    if shape == "url" and (why := _url_refused(key, text)):
+        raise ValueError(why)
+    if shape == "key" and not _AN_UPPER_KEY.fullmatch(text):
+        raise ValueError(f"`{key}` must be an upper-case key — a letter, then letters, digits or "
+                         f"_, at least two, e.g. ACME")
+    if shape == "credential" and not (_A_VARIABLE.fullmatch(text)
+                                      or _A_STORED_NAME.fullmatch(text)):
+        raise ValueError(f"`{key}` names the variable that holds the credential, e.g. "
+                         f"ACME_TRACKER_TOKEN, or a stored one as `file:<name>` — what was given "
+                         f"is neither")
+    return text
+
+
+async def _project_set_tracker_options(*, project: str, by: Actor, options: object = None,
+                                       ) -> Outcome:
+    """Set a project's tracker options — the ones its tracker's row declares it reads — merged
+    into what is held, and answering which were set. A stage map is merged stage by stage.
+
+    DECIDED BEFORE ANYTHING IS WRITTEN, AND EVERY REFUSAL IS `INVALID`, ONE SENTENCE ENDING
+    "nothing was changed". FIRST, ANYTHING WITH A CREDENTIAL'S SHAPE, in a key or a value, before
+    any sentence could quote it (never said back). Then: a key that would hold a credential, a key
+    the row does not read, an empty value, an address that is not plain https, a key that is not
+    an upper-case key, a credential variable that is no name, a stage map that is not an object of
+    the core's stages to names or puts two stages on one status, a queue that disagrees with the
+    `pickup_status` held, and anything the row itself refuses to be built from (an unbalanced
+    `scope_jql` on Jira): THE ROW IS BUILT FROM A COPY with the options it would hold, the same
+    build the poller, the doctor and the card's door make on their next pass.
+
+    NOTHING IS READ FROM THE SITE: the options are what lets it be read. `beeverforge doctor
+    <project>` reads the board with them afterwards."""
+    import json
+
+    from beeverforge.adapters.tracker.registry import build_tracker, settable_options
+    from beeverforge.registry import ProjectRegistry
+
+    found, bad = _project(project)
+    if bad:
+        return bad
+
+    def no(why: str) -> Outcome:
+        return refused(INVALID, f"{project}'s tracker options were not set: {why} — nothing was "
+                                f"changed", project=project)
+
+    kind = (found.tracker.kind or "").strip().lower()
+    try:
+        asked = _options_asked(options)
+    except ValueError as exc:
+        return no(str(exc))
+    if not asked:
+        return no("say at least one in `options`, as key=value")
+    for key, value in asked.items():
+        said = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if _A_CREDENTIAL.search(key):
+            return no("an option's name has the shape of a credential, and the registry never "
+                      "holds one — keep it in the environment or the credential store and name it "
+                      "with token_env")
+        if _A_CREDENTIAL.search(said):
+            return no(f"the value given for {key!r} has the shape of a credential, and the "
+                      f"registry never holds one — keep it in the environment or the credential "
+                      f"store and name it with token_env")
+    accepted = settable_options(kind)
+    if not accepted:
+        return no(f"the {kind} tracker declares no options this action sets")
+    held = dict(found.tracker.options or {})
+    write: dict[str, str] = {}
+    for key, value in asked.items():
+        if key != "token_env" and _CREDENTIAL_KEY.search(key):
+            return no(f"{key!r} would hold a credential, and the registry never holds one — keep "
+                      f"it in the environment or the credential store and name it with token_env")
+        if key not in accepted:
+            return no(f"{key!r} is not an option the {kind} tracker reads (it reads "
+                      f"{', '.join(sorted(accepted))})")
+        try:
+            write[key] = _option_value(key, accepted[key], value, held)
+        except ValueError as exc:
+            return no(str(exc))
+
+    # THE QUEUE IS ONE COLUMN UNDER TWO NAMES (`board/factory.py::with_the_queue`): a held
+    # `pickup_status` wins over a map's `todo`, so a map that disagrees would lose in silence
+    queue = str(held.get("pickup_status") or "").strip()
+    for key, value in write.items():
+        if accepted[key] != "stage_map" or not queue:
+            continue
+        todo = str(json.loads(value).get("todo") or "").strip()
+        if todo and todo.casefold() != queue.casefold():
+            return no(f"`{key}` maps todo to {todo!r} and the project's pickup_status is "
+                      f"{queue!r}, and the queue is one column — set them together with "
+                      f"project_set_board_columns")
+
+    trial = found.model_copy(deep=True)
+    trial.tracker.options = {**held, **write}
+    try:
+        build_tracker(trial)
+    except ValueError as exc:
+        return no(" ".join(str(exc).split()).rstrip("."))
+
+    changed = any(held.get(k) != v for k, v in write.items())
+    if changed:
+        try:
+            ProjectRegistry().set_tracker_options(project, dict(write))
+        except KeyError:
+            return _no_such_project(project)
+        except ValueError as exc:
+            return no(" ".join(str(exc).split())[:300])
+    names = sorted(write)
+    return done(f"{project}: {', '.join(names)} on its {kind} tracker"
+                + (" — set; the next pass reads them, no restart needed (the registry is read per "
+                   "run)" if changed else " — already so, nothing was changed"),
+                project=project, changed=changed, options=names, kind=kind)
+
+
 # ── registering a project, and making it ready to move a ticket (#741) ──────────────────────────
 #
 # THREE DOORS WROTE A PROJECT, AND NONE WAS A ROW. `beeverforge project add` and `project init`
@@ -9754,8 +10315,13 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
                        organization: object = "", ado_project: object = "",
                        repository: object = "", work_item_type: object = "",
                        token_env: object = "", model: object = "",
-                       language: object = "") -> Outcome:
+                       language: object = "", tracker: object = "") -> Outcome:
     """Register a project with every axis its address and its options say — one write.
+
+    `tracker` IS THE TRACKER'S KIND WHEN IT IS NOT THE FORGE'S (#1010): code on GitHub, cards in
+    Jira. The forge and its CI are what the address says, the tracker is the kind named, and
+    `token_env` is then the tracker's credential (the forge's is the deployment's own). Its
+    options are set with `project_set_tracker_options`.
 
     DECIDED BEFORE ANYTHING IS WRITTEN (engineering-lessons §12): whose host the address is, the
     kind it is on every axis, and, for a kind that needs coordinates, whether they were given or
@@ -9789,6 +10355,13 @@ async def _project_add(*, project: str, repo_path: str, by: Actor, provider: obj
             ado_project=_given(ado_project), repository=_given(repository),
             work_item_type=_given(work_item_type), token_env=_given(token_env),
             board_owner=_given(board_owner), board_number=_given(board_number))
+        fields = _with_a_tracker_of_its_own(
+            fields, tracker=_given(tracker), name=name, token_env=_given(token_env),
+            coordinates={"board_owner": _given(board_owner),
+                         "board_number": _given(board_number),
+                         "work_item_type": _given(work_item_type)})
+    except _Refusal as exc:
+        return exc.outcome
     except doors.MissingCoordinates as exc:
         # NAMED BY THIS ROW'S PARAMETERS, which a front end fills; the command line names its
         # flags from them.
@@ -9844,28 +10417,74 @@ class _Refusal(Exception):
         self.outcome = outcome
 
 
+def _with_a_tracker_of_its_own(fields: dict, *, tracker: str, name: str, token_env: str,
+                               coordinates: dict[str, str]) -> dict:
+    """`fields` — the axes `doors.axes_for` wrote for the forge's kind — with the tracker of the
+    kind `tracker` names in place of the forge's own, when it names another (#1010). RAISES
+    `_Refusal`.
+
+    THE FORGE IS SPELLED, because `Project` falls a missing forge back to the tracker: a Jira
+    tracker with no forge written is a Jira forge, and `build_forge` refuses it. The CI then falls
+    back to that forge. The tracker's `repo` is left empty: on Jira it is the project key, and
+    `owner/name` there would be read as one. A credential variable named with it is the tracker's;
+    the forge keeps the deployment's own.
+
+    THE FORGE'S OWN TRACKER'S COORDINATES ARE REFUSED beside another kind, by name: a GitHub board
+    or an Azure work item type would be written to a tracker that reads neither, and ignored."""
+    from beeverforge.adapters.tracker.registry import known_trackers, tracker_row
+    from beeverforge.contracts.project import ProviderRef
+
+    kind = (tracker or "").strip().lower()
+    code = fields["tracker"]
+    forge = fields.get("forge") or ProviderRef(kind=code.kind, repo=code.repo, options={})
+    if not kind or kind == forge.kind:
+        return fields
+    if tracker_row(kind) is None:
+        raise _Refusal(refused(INVALID, f"{name}: {kind!r} is not a tracker this build implements "
+                                        f"— known: {', '.join(known_trackers())}",
+                               project=name))
+    given = [k for k, v in coordinates.items() if v]
+    if given:
+        raise _Refusal(refused(
+            INVALID, f"{name}: {', '.join(given)} belong to the {forge.kind} forge's own tracker, "
+                     f"and this project's tracker is {kind} — leave them out, and set the "
+                     f"{kind} tracker's options with project_set_tracker_options", project=name))
+    out = dict(fields)
+    out["forge"] = ProviderRef(kind=forge.kind, repo=forge.repo,
+                               options={k: v for k, v in forge.options.items()
+                                        if k != "token_env"})
+    out["tracker"] = ProviderRef(kind=kind, repo=None,
+                                 options={"token_env": token_env} if token_env else {})
+    return out
+
+
 def _axes_updated(held, *, name: str, repo_path: str, provider: str, repo: str, board_owner: str,
                   board_number: str, organization: str, ado_project: str, repository: str,
-                  work_item_type: str, token_env: str, ci: str) -> dict:
+                  work_item_type: str, token_env: str, ci: str, tracker: str) -> dict:
     """The `Project` fields `project_update` writes over `held`: `{field: value}`, or `_Refusal`.
 
     THE QUESTIONS ARE `project_add`'s, ASKED OF THE SAME FUNCTIONS (`doors.foreign_host`,
     `doors.axes_for`): whose host the address is, the kind on every axis, whether the coordinates
     were given. What is not said is what is HELD — the kind and repository of the tracker when the
     address is not moved, and every option the axis already has (the attached board, a credential
-    variable) when its kind stays — so an update changes what it names and nothing else."""
+    variable) when its kind stays — so an update changes what it names and nothing else.
+
+    A TRACKER OF ANOTHER KIND THAN THE FORGE STAYS (#1010): `provider` and the held kind are the
+    FORGE's, and a project whose cards are in Jira keeps them there when its code moves, until
+    `tracker` names another kind — the forge's own kind brings the tracker back to the forge."""
     from beeverforge import doors
     from beeverforge.contracts.project import ProviderRef
 
     moved = bool(repo_path)
     where = repo_path or held.repo_path
+    held_forge = held.forge or held.tracker
     fields: dict = {}
     if moved:
         fields["repo_path"] = where
     axes: dict = {}
     if moved or provider or repo or board_owner or board_number or organization or ado_project \
-            or repository or work_item_type or token_env:
-        chosen = provider or ("" if moved else held.tracker.kind)
+            or repository or work_item_type or token_env or tracker:
+        chosen = provider or ("" if moved else held_forge.kind)
         try:
             foreign = doors.foreign_host(where, provider=chosen)
         except ValueError as exc:
@@ -9875,12 +10494,19 @@ def _axes_updated(held, *, name: str, repo_path: str, provider: str, repo: str, 
                                    foreign=foreign))
         # THE HELD REPOSITORY STANDS IN for one not given, except where it is not the code's name:
         # on Azure DevOps the tracker's is the project inside the organisation
-        seed = "" if moved or held.tracker.kind == "azure_devops" else held.tracker.repo or ""
+        # — and the forge's repository is the code's, whatever the tracker calls its own
+        seed = ("" if moved or held_forge.kind == "azure_devops"
+                else held_forge.repo or held.tracker.repo or "")
+        wanted = tracker or (held.tracker.kind if held.tracker.kind != held_forge.kind else "")
         try:
             axes = doors.axes_for(
                 name, where, provider=chosen, repo=repo or seed, organization=organization,
                 ado_project=ado_project, repository=repository, work_item_type=work_item_type,
                 token_env=token_env, board_owner=board_owner, board_number=board_number)
+            axes = _with_a_tracker_of_its_own(
+                axes, tracker=wanted, name=name, token_env=token_env,
+                coordinates={"board_owner": board_owner, "board_number": board_number,
+                             "work_item_type": work_item_type})
         except doors.MissingCoordinates as exc:
             missing = [flag.lstrip("-").replace("-", "_") for flag in exc.missing]
             them = "it" if len(missing) == 1 else "them"
@@ -9896,7 +10522,8 @@ def _axes_updated(held, *, name: str, repo_path: str, provider: str, repo: str, 
             new = ProviderRef(kind=new.kind, repo=new.repo or have.repo,
                               options={**have.options, **new.options})
         elif axis == "ci" and new.repo is None:
-            new = ProviderRef(kind=new.kind, repo=held.tracker.repo, options={})
+            new = ProviderRef(kind=new.kind, repo=held_forge.repo or held.tracker.repo,
+                              options={})
         fields[axis] = new
     return fields
 
@@ -9906,7 +10533,7 @@ async def _project_update(*, project: str, by: Actor, repo_path: object = "",
                           board_number: object = "", organization: object = "",
                           ado_project: object = "", repository: object = "",
                           work_item_type: object = "", token_env: object = "",
-                          ci: object = "") -> Outcome:
+                          ci: object = "", tracker: object = "") -> Outcome:
     """Change where a registered project's repository, tracker or CI is — one write, and only the
     axes named.
 
@@ -9928,7 +10555,7 @@ async def _project_update(*, project: str, by: Actor, repo_path: object = "",
                  board_owner=_given(board_owner), board_number=_given(board_number),
                  organization=_given(organization), ado_project=_given(ado_project),
                  repository=_given(repository), work_item_type=_given(work_item_type),
-                 token_env=_given(token_env), ci=_given(ci))
+                 token_env=_given(token_env), ci=_given(ci), tracker=_given(tracker))
     # AN UNREGISTERED NAME IS ASKED FIRST: a typo is the commonest cause, and "say what to change"
     # to a name nobody holds would send the person to the wrong problem
     try:
@@ -11162,23 +11789,60 @@ CATALOG: dict[str, ActionSpec] = {
             name="product_session_rename",
             scope=PRODUCT,
             needs_code=False,
-            summary="name one of your conversations with the product role, or clear its name",
+            summary="name one of your conversations with the product role (the first included), "
+                    "or a shared one you opened or administer",
             run=_product_session_rename,
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
-            optional=("session", "title"),
+            optional=("session", "title", "thread"),
             needs_admin=False,
         ),
         ActionSpec(
             name="product_session_delete",
             scope=PRODUCT,
             needs_code=False,
-            summary="delete one of your conversations with the product role — what you said in "
-                    "it is erased; what it became in the product stays",
+            summary="delete one of your conversations with the product role (the first "
+                    "included), or a shared one you opened or administer — what was said in it "
+                    "is erased; what it became in the product stays, and the answer lists both",
             run=_product_session_delete,
             refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
             required=("project",),
-            optional=("session",),
+            optional=("session", "thread"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_shared_create",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="open a named conversation with the product role that the whole project "
+                    "shares — anybody in it reads it and writes in it",
+            run=_product_shared_create,
+            refuses=(INVALID, NOT_FOUND, UNAVAILABLE),
+            required=("project", "title"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_session_share",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="share one of your private conversations with the project — the people of "
+                    "the project read it and continue it, and it says who shared it and when",
+            run=_product_session_share,
+            refuses=(CONFLICT, INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "title"),
+            needs_admin=False,
+        ),
+        ActionSpec(
+            name="product_conversation",
+            scope=PRODUCT,
+            needs_code=False,
+            summary="who will be able to read a conversation with the product role, and what you "
+                    "may do with it — said before anybody writes",
+            run=_product_conversation,
+            refuses=(INVALID, DENIED, NOT_FOUND, UNAVAILABLE),
+            required=("project",),
+            optional=("session", "thread"),
             needs_admin=False,
         ),
         ActionSpec(
@@ -11784,6 +12448,21 @@ CATALOG: dict[str, ActionSpec] = {
                               "clears it, omitted reads it"},
         ),
         ActionSpec(
+            name="pickup_requires_any",
+            summary="read or set the labels a card must carry one of to be picked up; a card "
+                    "with none stays in the column; empty picks up every card",
+            run=_pickup_requires_any,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project",),
+            # OPTIONAL BECAUSE ABSENT IS AN ANSWER, as for `pickup_priority`
+            optional=("labels",),
+            installation=True,
+            needs_code=False,
+            params={"labels": "the labels, a card needing one of them — a list, or labels "
+                              "separated by commas; matched without regard to case; empty "
+                              "clears it, omitted reads it"},
+        ),
+        ActionSpec(
             name="project_set_preview",
             summary="decide a project's previews: whether one is required before a merge, how "
                     "long it lives, the names each service may receive, egress and limits",
@@ -11845,6 +12524,24 @@ CATALOG: dict[str, ActionSpec] = {
             },
         ),
         ActionSpec(
+            name="project_set_tracker_options",
+            summary="set a project's tracker options — the site, account, key, slice and status "
+                    "names its tracker reads — merged into what is held",
+            run=_project_set_tracker_options,
+            refuses=(INVALID, NOT_FOUND),
+            required=("project", "options"),
+            installation=True,
+            # A PROJECT BEFORE ITS CODE IS SET TOO (#992): see `project_set_preview`
+            needs_code=False,
+            params={
+                "options": "option to value, merged into what is held: a mapping, a JSON object, "
+                           "or `key=value` items; only the options the project's tracker reads, "
+                           "as its row declares them (its site, account, key, slice and status "
+                           "names), and a credential only by the name of what holds it, "
+                           "`token_env`",
+            },
+        ),
+        ActionSpec(
             name="project_add",
             summary="register a project — every axis its address and options say; a name "
                     "already registered as asked changes nothing, and one registered "
@@ -11854,7 +12551,7 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project", "repo_path"),
             optional=("provider", "repo", "board_owner", "board_number", "organization",
                       "ado_project", "repository", "work_item_type", "token_env", "model",
-                      "language"),
+                      "language", "tracker"),
             installation=True,
             params={
                 "project": "the name to register the project under in this deployment's "
@@ -11883,6 +12580,9 @@ CATALOG: dict[str, ActionSpec] = {
                          "empty leaves the harness's default",
                 "language": "a language tag the project speaks first in, e.g. `en` or "
                             "`pt-BR`; empty is English",
+                "tracker": "the tracker's kind when it is not the forge's — cards on one "
+                           "system, code on another; `token_env` is then the tracker's "
+                           "credential",
             },
         ),
         ActionSpec(
@@ -11894,7 +12594,7 @@ CATALOG: dict[str, ActionSpec] = {
             required=("project",),
             optional=("repo_path", "provider", "repo", "board_owner", "board_number",
                       "organization", "ado_project", "repository", "work_item_type", "token_env",
-                      "ci"),
+                      "ci", "tracker"),
             installation=True,
             # A PROJECT BEFORE ITS CODE IS UPDATED TOO (#992): this is the registry's row for it
             needs_code=False,
@@ -11902,7 +12602,8 @@ CATALOG: dict[str, ActionSpec] = {
                 "project": "the registered project to change",
                 "repo_path": "where the code is now: a path on the machine the factory runs on, "
                              "or a clone URL; the axes its host says are written with it",
-                "provider": "the kind of the tracker, when the address cannot say it",
+                "provider": "the kind of the forge, when the address cannot say it — and of the "
+                            "tracker, unless `tracker` names another",
                 "repo": "the repository as its forge names it, e.g. `owner/name`",
                 "board_owner": "who owns the board the cards are on, given with `board_number`",
                 "board_number": "the board's number, given with `board_owner`",
@@ -11918,6 +12619,9 @@ CATALOG: dict[str, ActionSpec] = {
                              "credential — never the credential itself",
                 "ci": "the kind of CI that reports on its pull requests, e.g. `github_actions`, "
                       "or `none`",
+                "tracker": "the tracker's kind when it is not the forge's; the "
+                           "forge's own kind brings the tracker back to the forge, and a tracker "
+                           "of another kind stays when this is not given",
             },
         ),
         ActionSpec(

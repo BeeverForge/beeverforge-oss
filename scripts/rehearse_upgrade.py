@@ -9,7 +9,8 @@
             published port moved off its default, and a row somebody added by hand
   compare   after the new version's `init --force` and the installer's pin step: every row of
             the marked file is still there with its value, the pin names the new version and
-            nothing else moved, and Compose publishes the ports the file names
+            nothing else moved but a default the platform renamed (`RENAMED`), and Compose
+            publishes the ports the file names
 
 WHY IT MARKS BEFORE IT COMPARES. A fresh `.env.compose` is mostly empty rows and defaults, and an
 upgrade that emptied every credential (#363) compares equal on it: empty before, empty after. The
@@ -40,6 +41,25 @@ MOVED_PORTS: dict[str, str] = {
 
 #: A row no release ever wrote, so only "keep what you do not know" keeps it.
 HAND_ROW = ("REHEARSAL_ROW_ADDED_BY_HAND", "kept-by-the-upgrade")
+
+#: Values a release once WROTE into a row and the platform has since renamed, by row: the old
+#: value to the new one. `init --force` rewrites exactly these (`deployment._FORMER_DEFAULTS`), so
+#: this one change is the upgrade doing its job, and any other change to such a row, or this one
+#: to anything else, is still a value lost. Written here because this file reads no package (it
+#: runs before anything is installed); `tests/test_main_is_released_every_night.py` holds it equal
+#: to what `init` does.
+#:
+#: The core's container was `beeverforge-panel` while the core was the compose service `panel`;
+#: that name went to the new panel (BeeverForge/beeverforge-panel#9), and the worker would join a
+#: container that no longer exists to every preview's network.
+RENAMED: dict[str, dict[str, str]] = {
+    "BEEVERFORGE_PANEL_CONTAINER": {"beeverforge-panel": "beeverforge-core"},
+}
+
+
+def renamed(key: str, was: str, now: str) -> bool:
+    """Whether `was` → `now` in `key` is a rename the platform made, and nothing else."""
+    return RENAMED.get(key, {}).get(was) == now
 
 #: A key that holds a credential, by its name. Every such row gets a value, whether the previous
 #: release wrote the row or not.
@@ -130,7 +150,7 @@ def problems(before: str, after: str, version: str, config: dict | None = None) 
             continue
         if key not in now:
             found.append(f"`{key}` was in the file before the upgrade and is gone")
-        elif now[key] != value:
+        elif now[key] != value and not renamed(key, value, now[key]):
             shown = "empty" if now[key] == "" else f"`{now[key]}`"
             found.append(f"`{key}` was `{value}` and is now {shown}")
     if now.get(PIN) != version:
@@ -158,6 +178,8 @@ def report(before: str, after: str, version: str, config: dict | None, found: li
     """The result as the release's tracking issue carries it."""
     was, now = rows(before), rows(after)
     kept = sum(1 for key in was if key != PIN and now.get(key) == was[key])
+    moved = sorted(key for key in was if key in now and now[key] != was[key]
+                   and renamed(key, was[key], now[key]))
     added = sorted(key for key in now if key not in was)
     lines = [
         f"**Upgrade rehearsal: {'passed' if not found else 'FAILED'}**",
@@ -166,6 +188,9 @@ def report(before: str, after: str, version: str, config: dict | None, found: li
         f"- rows kept with their value: {kept} of {len([k for k in was if k != PIN])}",
         f"- the pin `{PIN}`: `{now.get(PIN, 'missing')}`",
     ]
+    if moved:
+        lines.append("- rows whose old default was renamed: " + ", ".join(
+            f"`{key}` (`{was[key]}` → `{now[key]}`)" for key in moved))
     if config is not None:
         lines.append(f"- ports Compose publishes: {', '.join(sorted(published(config))) or 'none'}")
     if added:

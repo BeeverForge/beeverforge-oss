@@ -11,7 +11,7 @@ this file runs for both kinds of tag:
   a final       the one-line install, and the upgrade by `--force`
   a candidate   its own installer with `--version`, the upgrade, the way back, and the wheel's
                 exact version when this run publishes it — and NOT the one-line install
-  every tag     the three images published under it
+  every tag     the three images published under it, and the panel's image it was tested with
 """
 
 from __future__ import annotations
@@ -67,6 +67,39 @@ def test_every_page_names_the_images_published_under_its_tag(tag):
     for image in ("worker", "sandbox", "cli"):
         assert f"`ghcr.io/beeverforge/beeverforge-{image}:{tag}`" in page, page
     assert "sha256sum -c SHA256SUMS --ignore-missing" in page
+
+
+def _panel_image() -> str:
+    services = yaml.safe_load((ROOT / "docker-compose.yml").read_text())["services"]
+    return services["panel"]["image"]
+
+
+@pytest.mark.parametrize("tag", ["v0.5.0-rc.1", "v0.5.0"])
+def test_every_page_names_the_panel_it_was_tested_with(tag):
+    """BeeverForge/beeverforge-panel#9: a core release says which panel tag and digest it was
+    tested with. That is the reference its own compose file pins, which the suite pulls and serves
+    through (ADR-0059 D4)."""
+    page = _page(tag)
+    assert f"- `{_panel_image()}`\n" in page, page
+    assert "The panel this release was tested with" in page, page
+
+
+def test_the_panel_on_the_page_is_read_from_the_compose_file_it_ships(tmp_path):
+    """A COPY OF THE REFERENCE IN THE SCRIPT WOULD PASS THE TEST ABOVE UNTIL THE DIGEST MOVED. So
+    the script runs beside a compose file that pins another digest, and the page must follow it."""
+    (tmp_path / "scripts").mkdir()
+    script = tmp_path / "scripts" / SCRIPT.name
+    script.write_text(SCRIPT.read_text())
+    another = _panel_image().rsplit("@sha256:", 1)[0] + "@sha256:" + "a1" * 32
+    compose = (ROOT / "docker-compose.yml").read_text().replace(_panel_image(), another)
+    assert another in compose
+    (tmp_path / "docker-compose.yml").write_text(compose)
+
+    done = subprocess.run(["sh", str(script), "v0.5.0"], capture_output=True, text=True,
+                          env={**os.environ, "WHEEL_PUBLISHED": "false"})
+
+    assert f"- `{another}`\n" in done.stdout, done.stdout
+    assert _panel_image() not in done.stdout
 
 
 def _paragraphs(block: str) -> list[list[str]]:

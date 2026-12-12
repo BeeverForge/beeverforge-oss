@@ -334,7 +334,7 @@ def test_the_row_scan_reads_a_commented_instruction_the_way_a_reader_does():
     assert _documented_rows(planted) == {"ACTIVE", "COMMENTED", "SPACED", "EXPORTED", "INDENTED"}
 
 
-@pytest.mark.parametrize("service", ["worker", "panel"])
+@pytest.mark.parametrize("service", ["worker", "core"])
 def test_the_compose_file_forwards_no_add_on_variable_by_name(service):
     declared = package_variables()
     named = _service_environment(service)
@@ -351,7 +351,7 @@ def test_what_an_installed_package_needs_still_reaches_the_worker():
     """The positive twin of the two above, and the reason removing those rows costs nothing: the
     path an add-on's variable takes is the same one every client-invented `token_env` takes."""
     compose = yaml.safe_load(COMPOSE.read_text())
-    for service in ("worker", "panel"):
+    for service in ("worker", "core"):
         entries = compose["services"][service].get("env_file") or []
         paths = [e["path"] if isinstance(e, dict) else e for e in entries]
         assert ".env.compose" in paths, (

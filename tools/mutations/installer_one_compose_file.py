@@ -57,8 +57,10 @@ MUTATIONS = [
 
     ("the panel — a service the stack RUNS — is hidden behind the build profile",
      COMPOSE,
-     "  panel:\n    # THE WORKER'S IMAGE",
-     "  panel:\n    profiles: [\"build\"]\n    # THE WORKER'S IMAGE"),
+     # RE-PINNED 2026-12-11 (BeeverForge/beeverforge-panel#9): the service that serves the
+     # panel's page is `core`; `panel` is the new panel's, off until a deployment turns it on
+     "  core:\n    # THE CORE:",
+     "  core:\n    profiles: [\"build\"]\n    # THE CORE:"),
 
     # A profile on a service that BUILDS NOTHING is not a deferred build, it is a component
     # deleted from every install — and the stack then comes up missing a piece, which is the

@@ -245,3 +245,19 @@ CLOSED_COMMENTS = 20_000
 def test_a_line_of_many_closed_comments_is_cleared_linearly():
     assert _without_comments("<!---->" * N + "x") == "x"
     _linear(_without_comments, lambda n: "<!---->" * n + "x\n", CLOSED_COMMENTS)
+
+
+def test_a_dropped_by_line_of_a_long_run_of_spaces_is_read_linearly():
+    """The `by` of `<who> on <day>` in a drop's own line (#1079) was `.+?` before `\\s+on`:
+    quadratic on a long run of spaces, wherever the run sits — before a word, before an `on` that
+    is no day, or after the day. Each shape is read whole, and its growth measured."""
+    shapes = (lambda n: "x" + " " * n + "y",
+              lambda n: "x" + " " * n + "on y",
+              lambda n: "ana on 2026-12-01" + " " * n + "y")
+    for shape in shapes:
+        def make(n: int, shape=shape) -> str:
+            return ("# REQ-0001 — t\n\n- **Status:** dropped\n"
+                    f"- **Dropped by:** {shape(n)}\n\n## Why\n\nx\n")
+        req, _ = _requirement(make(N))
+        assert req is not None and req.status == "dropped"
+        _linear(_requirement, make)

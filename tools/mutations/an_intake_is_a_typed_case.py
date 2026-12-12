@@ -49,7 +49,7 @@ MUTATIONS = [
 
     ("the row shows a private intake to everybody",
      "beeverforge/actions/catalog.py",
-     '''    key, bad_key = _conversation_key(thread, by)
+     '''    key, bad_key = _conversation_key(thread, by, proj)
     if bad_key:
         return bad_key
     from beeverforge.product.case import open_cases, render_case''',

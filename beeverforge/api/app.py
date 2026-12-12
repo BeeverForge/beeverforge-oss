@@ -1570,6 +1570,8 @@ def list_projects() -> list[dict]:
             "box": box_of(p),
             # WHY A CARD JUMPED THE QUEUE: the labels this project picks up first, in order
             "pickup_priority": list(getattr(p, "pickup_priority", None) or []),
+            # AND WHY A CARD IS NOT PICKED UP: the labels it must carry one of; empty holds none
+            "pickup_requires_any": list(getattr(p, "pickup_requires_any", None) or []),
         }
         for p in projects
     ]
@@ -4062,7 +4064,8 @@ def _attachment_conversation(request: Request, proj) -> tuple[str, str]:
 
     q = request.query_params
     asked = {"room": str(q.get("room", "1")).lower() not in ("0", "false", "no"),
-             "session": str(q.get("session", "") or "")}
+             "session": str(q.get("session", "") or ""),
+             "thread": str(q.get("thread", "") or "")}
     return product_chat.conversation_for(_actor(request), proj, asked)
 
 

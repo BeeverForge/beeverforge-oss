@@ -191,6 +191,36 @@ its administrator named — and localised — everything in it:
                           not_delivered_resolution: "Won't Do" } }
 ```
 
+**The same row is written through the actions, with no edit of the registry file.** A project whose
+code is on GitHub and whose cards are in Jira is registered with the tracker's kind beside the
+address, and its options are set by `project_set_tracker_options`, which takes only the options
+the tracker's row reads and refuses an unknown key, an unbalanced `scope_jql`, a `status_map` that
+is not an object of the lifecycle keys below or puts two of them on one status, a `site` or
+`api_base` that is not a plain https address (no user-info, query or fragment: the account's
+credential is sent there), a `project_key` that is not an upper-case key, and anything with a
+credential's shape, which it never repeats (only `token_env` names one); nothing is written when
+it refuses. A `status_map` it is given is merged into the one held, stage by stage, as
+`project_set_board_columns` merges it. The tracker itself refuses to be built on an `http://` or
+`file://` address, an address with user-info, or a project key with anything but letters, digits
+and `_` in it, so a hand-edited entry is held to the same line:
+
+```bash
+beeverforge project add web https://github.com/acme/web.git --tracker jira --token-env ACME_JIRA_TOKEN
+beeverforge project set-tracker-options web site=https://acme.atlassian.net email=bot@acme.ai \
+    project_key=DAR 'scope_jql=labels = "bf-api"' 'status_map={"todo": "Pronto", "done": "Concluído"}'
+beeverforge doctor web     # reads the board with the named token and lists its columns
+```
+
+The forge and its CI stay GitHub's; `project update web --tracker github --board-owner …
+--board-number …` brings the cards back to a GitHub board, keeping the project's model, language,
+box image, previews and rounds.
+
+**`api_base` is where the REST calls go when that is not the site.** An Atlassian service
+account's scoped API token is honoured only through Atlassian's gateway,
+`https://api.atlassian.com/ex/jira/<cloudId>`, and not at the site's own address. Set
+`api_base` to that and every REST call is made there, the account check included; `site` stays the
+address of the links a person opens (`<site>/browse/<KEY>`). Unset, both are the site.
+
 **`email` and the token `token_env` names must be one account's**: the token is created at
 id.atlassian.com by the account whose address `email` holds. Jira Cloud does not refuse a token of
 another account, nor an empty one; it answers as if nobody had signed in, a 404 on every card that

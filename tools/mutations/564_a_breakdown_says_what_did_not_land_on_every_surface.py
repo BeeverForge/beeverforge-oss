@@ -37,6 +37,6 @@ MUTATIONS = [
      "                            project=project, backlog=backlog, marked=False)\n",
      "                            project=project, backlog=backlog, marked=True)\n"),
     ("the conversation loses its emphasis", CONFIRM,
-     '    count = f"**{len(landed)}**" if marked else str(len(landed))\n',
-     "    count = str(len(landed))\n"),
+     '    count = f"**{len(made)}**" if marked else str(len(made))\n',
+     "    count = str(len(made))\n"),
 ]
