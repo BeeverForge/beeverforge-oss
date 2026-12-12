@@ -386,28 +386,56 @@ MUTATIONS = [
     # ── the label (#982) ──────────────────────────────────────────────────────────────────
     ("THE DEFECT: a merged fix carrying the label starts nothing", WORKFLOW,
      '        run: gh workflow run nightly-release.yml --repo "$GITHUB_REPOSITORY" --ref main '
-     '-f kind=patch -f merge="$PULL"\n',
+     '-f kind=patch -f merge="$PULL" -f issue="$ISSUE"\n',
      "        run: true\n"),
 
     ("the label is matched with its case", SCRIPT,
-     '        return any(str(one.get("name", "")).casefold() == wanted\n',
-     '        return any(str(one.get("name", "")) == wanted\n'),
+     '        on = any(str(one.get("name", "")).casefold() == wanted\n',
+     '        on = any(str(one.get("name", "")) == wanted\n'),
 
     ("an empty label is a label every pull request is asked about", SCRIPT,
-     '    if not wanted:\n        return ""\n',
-     '    if False:\n        return ""\n'),
+     '    if not wanted:\n        return "", None\n',
+     '    if False:\n        return "", None\n'),
 
     ("a pull request closed without its merge starts a hotfix", SCRIPT,
-     '    if not merged.get("merged") or (merged.get("base") or {}).get("ref") != "main":\n',
-     '    if (merged.get("base") or {}).get("ref") != "main":\n'),
+     '    if not merged.get("merged") or merged.get("baseRefName") != "main":\n',
+     '    if merged.get("baseRefName") != "main":\n'),
 
     ("a pull request merged into another branch starts a hotfix", SCRIPT,
-     '    if not merged.get("merged") or (merged.get("base") or {}).get("ref") != "main":\n',
+     '    if not merged.get("merged") or merged.get("baseRefName") != "main":\n',
      '    if not merged.get("merged"):\n'),
 
     ("an issue the pull request closes is not read", SCRIPT,
-     '    for issue in closed_by(merged.get("body") or "", repo):\n',
-     "    for issue in []:\n"),
+     "    for issue in issues:\n        try:\n            found = _asked(",
+     "    for issue in []:\n        try:\n            found = _asked("),
+
+    ("an issue of another repository is read as this one's", SCRIPT,
+     '                  if (one.get("repository") or {}).get("nameWithOwner") == repo]\n',
+     "                  ]\n"),
+
+    ("THE DEFECT: an issue another pull request closed, months ago, starts a hotfix", SCRIPT,
+     "                or closer.get(\"number\") != pull:\n",
+     "                or False:\n"),
+
+    ("an issue still open starts a hotfix", SCRIPT,
+     '        if found.get("state") != "CLOSED" or closer',
+     "        if False or closer"),
+
+    ("THE DEFECT: a label anybody put on is a request", SCRIPT,
+     '                roles[login] = (role.get("role_name") in TRIAGE\n',
+     "                roles[login] = (True\n"),
+
+    ("a role that cannot be read is a triager's", SCRIPT,
+     "            except (Stop, ValueError, AttributeError):\n                roles[login] = False\n",
+     "            except (Stop, ValueError, AttributeError):\n                roles[login] = True\n"),
+
+    ("the first person who put the label on counts, not the last", SCRIPT,
+     '        login = ((put[-1].get("actor")',
+     '        login = ((put[0].get("actor")'),
+
+    ("the check again reads the closing links, which an edited description changes", SCRIPT,
+     "            issues = ([args.issue] if args.issue is not None else []) if args.started else None\n",
+     "            issues = None\n"),
 
     ("an admin who starts a merge's run gives its go", SCRIPT,
      "    admin = False\n    if merge is None:\n",
@@ -418,8 +446,12 @@ MUTATIONS = [
      "            if False:\n"),
 
     ("the run a merge dispatched does not ask again", WORKFLOW,
-     '--pull "$MERGE" --started |',
-     '--pull "$MERGE" |'),
+     '--issue "$ISSUE" --started |',
+     '--issue "$ISSUE" |'),
+
+    ("the dispatch does not say which issue the first check found", WORKFLOW,
+     '-f merge="$PULL" -f issue="$ISSUE"',
+     '-f merge="$PULL"'),
 
     ("the merge job runs for a pull request closed without a merge", WORKFLOW,
      " && github.event.pull_request.merged == true && vars.HOTFIX_LABEL != ''\n",
@@ -458,8 +490,52 @@ MUTATIONS = [
      '--actor "$GITHUB_TRIGGERING_ACTOR" |'),
 
     ("the tracking issue does not say which merge and label started it", WORKFLOW,
-     '              if [ -n "$WHY" ]; then echo "- $WHY"; fi\n',
+     '                echo "- $WHY"\n',
      ""),
+
+    ("THE DEFECT: a hotfix holds the night's runs back, and its tracking issue says nothing", WORKFLOW,
+     "                echo \"- **while this run waits for a release manager's go, the night's runs "
+     "wait behind it**",
+     "                echo \"- **while this run waits"),
+
+    # ── two close merges are one release (review of 42f2609) ──────────────────────────────
+    ("THE DEFECT: the later of two close merges releases a second patch, or fails", SCRIPT,
+     "        if merge is not None and not fragments and not merged:\n",
+     "        if False:\n"),
+
+    ("the plan is not told a merge started the run", WORKFLOW,
+     'plan --kind "$KIND" --merge "$MERGE" | tee',
+     'plan --kind "$KIND" | tee'),
+
+    ("THE DEFECT: at its go a run releases what merged since its plan unchecked", SCRIPT,
+     "            if args.still and (not found.release or found.version != args.still):\n",
+     "            if False:\n"),
+
+    ("at its go a run releases another version than it planned", SCRIPT,
+     "            if args.still and (not found.release or found.version != args.still):\n",
+     "            if args.still and not found.release:\n"),
+
+    ("the version job does not plan main again at its go", WORKFLOW,
+     '        run: python3 scripts/nightly_release.py plan --kind "$KIND" --merge "$MERGE" '
+     '--still "$VERSION"\n',
+     "        run: true\n"),
+
+    # ── the night, beside the runs a merge makes (review of 42f2609) ──────────────────────
+    ("THE DEFECT: the runs of a busy day past the first page are not read", SCRIPT,
+     "        if len(runs) < 100:\n            return sorted(found)\n",
+     "        return sorted(found)\n"),
+
+    ("the jobs of every run a merge made are read", SCRIPT,
+     '            if other["id"] == this_run or other.get("event") == "pull_request_target":\n',
+     '            if other["id"] == this_run:\n'),
+
+    ("THE DEFECT: a hotfix refused at its plan takes the night", SCRIPT,
+     '    if event == "workflow_dispatch":\n        return',
+     "    if False:\n        return"),
+
+    ("the run's event is not weighed", SCRIPT,
+     "            if any(_went_past(step, event) for job",
+     "            if any(_went_past(step) for job"),
 
     # ── the scope ─────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: a release's pull request names no scope, and the review cannot pass it", SCRIPT,
