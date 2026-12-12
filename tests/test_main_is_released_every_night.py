@@ -2116,27 +2116,79 @@ def test_a_night_that_cannot_release_says_why_in_an_issue():
         assert "STOPPED" in _steps(jobs[name])[-1]["env"], name
 
 
-def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it():
+#: #883: the one `if` that runs a job after a `go` that did not pass. `always()` is needed, as a
+#: `go` whose wait was cancelled is no failure; and it is behind the plan's tracking issue, which
+#: only a `plan` that ran makes, so a skipped `plan` is never run past (review of 9c1e9c7).
+REFUSED_IF = ("always() && needs.plan.outputs.issue != '' && "
+              "(needs.go.result == 'failure' || needs.go.result == 'cancelled')")
+
+
+def test_a_go_that_did_not_pass_has_a_job_of_its_own_that_writes_to_the_issue_and_only_that():
     """#883: `version` is skipped when `go` fails, and `not-started` needs only `plan`: the issue
     `plan` opened would stay open and empty."""
     refused = _workflow()["jobs"]["refused"]
-    assert refused["needs"] == ["plan", "go"]
-    condition = refused["if"]
-    assert "always()" in condition and "needs.plan.outputs.issue != ''" in condition
-    assert "needs.go.result == 'failure'" in condition and "needs.go.result == 'cancelled'" in condition
+    assert refused["needs"] == ["plan", "go"] and refused["if"] == REFUSED_IF
     assert refused["permissions"] == {"issues": "write"}
-    text = _text(refused)
-    assert "gh issue comment" in text and "gh issue close" in text
-    assert "Nothing was tagged" in text
-    assert refused["env"]["ISSUE"] == "${{ needs.plan.outputs.issue }}"
+    assert "environment" not in refused and "secrets." not in _text(refused)
+    assert [step for step in _steps(refused) if "uses" in step] == []
+    assert refused["env"] == {"GH_TOKEN": "${{ github.token }}",
+                              "ISSUE": "${{ needs.plan.outputs.issue }}",
+                              "VERSION": "${{ needs.plan.outputs.version }}",
+                              "STARTED": "${{ needs.plan.outputs.started }}",
+                              "GO": "${{ needs.go.result }}"}
 
 
-def test_a_re_run_of_failed_jobs_says_it_inherits_the_first_runs_go():
-    go = _text(_workflow()["jobs"]["go"])
-    assert "Re-run failed jobs" in go and "go" in go and "inherit" in go
+def _the_refused_job_runs(tmp_path: Path, go: str) -> tuple[list[list[str]], str]:
+    """The job `refused` of a run whose `go` ended as `go`, step by step against a fake `gh`: the
+    calls it made, and the comment it wrote."""
+    job = _workflow()["jobs"]["refused"]
+    bin_, log = _a_fake_gh(tmp_path, {})
+    values = {"github.token": "a-token", "needs.plan.outputs.issue": "12",
+              "needs.plan.outputs.version": "0.3.1", "needs.go.result": go,
+              "needs.plan.outputs.started": "by hand, by someone"}
+    for step in _steps(job):
+        assert "if" not in step, step
+        code, said = _execute(job, step, values, tmp_path, bin_)
+        assert code == 0, said
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    comment = tmp_path / "comment.md"
+    return calls, comment.read_text() if comment.exists() else ""
+
+
+@pytest.mark.parametrize("go, said", [
+    ("failure", "a release manager refused it, or nobody answered before its wait ran out"),
+    ("cancelled", "the run was cancelled while it waited for its go"),
+])
+def test_a_go_that_is_refused_or_times_out_says_so_in_the_issue_and_closes_it(tmp_path, go, said):
+    calls, comment = _the_refused_job_runs(tmp_path, go)
+    assert calls == [
+        ["issue", "comment", "12", "--repo", "o/r", "--body-file", str(tmp_path / "comment.md")],
+        ["issue", "close", "12", "--repo", "o/r", "--reason", "not planned"]]
+    assert comment.startswith("**Release 0.3.1 did not get its go, and nothing was tagged:** ")
+    assert said in comment and "by hand, by someone" in comment
+    assert "start the release again" in comment                       # the remedy
+    assert "https://github.com/o/r/actions/runs/1" in comment
+
+
+def test_a_go_that_passed_says_a_re_run_of_failed_jobs_inherits_it(tmp_path):
+    """#883: "Re-run failed jobs" runs neither `plan` nor `go` again: the go a re-run tags with
+    is this one, and the log of the job that gave it says so."""
+    job = _workflow()["jobs"]["go"]
+    bin_, _ = _a_fake_gh(tmp_path, {})
+    (step,) = _steps(job)
+    code, said = _execute(job, step, {"needs.plan.outputs.started": "by hand, by someone"},
+                          tmp_path, bin_)
+    assert code == 0, said
+    assert "Started by hand, by someone." in said
+    assert ("\"Re-run failed jobs\" inherits this go: it runs neither the plan nor this job again, "
+            "and tags the commit that already merged once the rehearsal passed again.") in said
+
+
+def test_the_page_says_a_re_run_of_failed_jobs_inherits_the_first_runs_go():
     night = (ROOT / "docs" / "RELEASING.md").read_text().split("## The night, by itself")[1]
     night = night.split("\n## ")[0]
-    assert "Re-run failed jobs" in night and "inherits" in night
+    assert "**\"Re-run failed jobs\" inherits the first run's go.**" in night
+    assert "the rehearsal has to pass again" in night
 
 
 def test_every_command_the_workflows_give_the_script_is_one_it_has():
@@ -2704,6 +2756,9 @@ def test_the_run_a_merge_makes_is_only_for_a_merge_into_main_with_a_label_set():
         if name in ("merge", "plan"):
             continue
         condition = str(other.get("if", ""))
+        if name == "refused":                       # #883: behind the issue only a plan makes
+            assert condition == REFUSED_IF, name
+            continue
         assert "always()" not in condition and "cancelled()" not in condition, name
         assert "failure()" not in condition or condition == "failure()", name
     # the issue the first check found travels with the dispatch, to the check again
