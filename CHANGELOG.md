@@ -7,6 +7,41 @@ Every pull request carries the line its release's notes will read for it, as a f
 into the version's section here, and its GitHub release page carries the same notes
 ([docs/RELEASING.md](docs/RELEASING.md), "The release notes").
 
+## 0.3.10 (2026-12-12)
+
+### New behaviour
+
+- **A merged fix carrying a chosen label starts the hotfix without waiting for the night.** The repository variable `HOTFIX_LABEL` names the label; it is empty by default, and then a merge starts nothing. When a pull request merged into `main` carries the label, or closed an issue that carries it, the nightly release workflow starts itself with `kind: patch`, as a release manager would by hand. Only GitHub's own closing links count, not words in the description, and a label counts only when the last person who put it on holds the triage role or above. A label put on after the merge starts nothing. The run checks again before it plans, keeps every guard of a hotfix (it refuses when `main` carries more than fixes, needs `main`'s CI green, and is held back by a candidate being tried), and waits in `release-by-hand` for a release manager's go, whoever merged the pull request; at the go it releases `main` as it is then, so two fixes merged close together are one release. While it waits, the night's runs wait behind it, and its tracking issue says so. Its summary and its tracking issue say which merge and which label started it. `docs/RELEASING.md`, "A hotfix", describes the label, who may apply it, and where it is set (#982).
+- **The new panel can be turned on in the compose stack.** `docker-compose.yml` names the panel rebuilt in React, `ghcr.io/beeverforge/beeverforge-panel`, pinned by the digest of a release of it, as the service `panel`, in front of the factory on the same address; three rows of `.env.compose` turn it on (`BEEVERFORGE_PANEL_REPLICAS=1`, `BEEVERFORGE_PANEL_PULL=missing`, and `BEEVERFORGE_CORE_PORT` set to a free port, where the factory's own page moves), and `.env.compose.example` shows them. A deployment that writes none of them keeps the factory's own page on `PANEL_PORT` and downloads nothing new. Each release's page names the panel image it was tested with (#1116).
+- **The requirements list says whether each requirement still holds.** Each row of `product_requirements` carries `live`, false once a requirement was replaced or dropped, so a page that separates what is valid today from its history reads the server's verdict instead of working it out from the status (#1119).
+
+### Upgrade notes
+
+- **The factory's own service in the compose stack is `core` now, in the container `beeverforge-core`.** It was `panel`, in `beeverforge-panel`; that name is the new panel's. One `docker compose up -d` replaces the old container, and commands that named the service name the new one: `docker compose logs core`, `docker compose restart worker core`. The installer's upgrade rewrites `BEEVERFORGE_PANEL_CONTAINER=beeverforge-panel` in `.env.compose` to `beeverforge-core`; an installation upgraded by hand changes that row itself, or deletes it, or no preview can be opened (#1116).
+- **OpenFactory 0.7's names are still read**, each until the BeeverForge release named, which reads only the new name:
+  - the `openfactory` command, an alias of `beeverforge`: until 1.1
+  - the `openfactory` import name, an alias of the `beeverforge` package: until 1.1
+  - `OPENFACTORY_*` environment variables, read as their `BEEVERFORGE_*` names: until 1.1
+  - add-ons registered under the `openfactory.adapters` entry-point group, now `beeverforge.adapters`: until 1.1
+  - OpenFactory 0.7's evidence packs and thresholds files, `openfactory.certify/1` and `openfactory.certify.thresholds/1`, read by `beeverforge certify verify`: until 1.1
+  - work an OpenFactory 0.7 deployment left in Temporal, on its `openfactory-jobs` task queue and under its `openfactory-` workflow ids: until 1.0
+
+### Issues closed since v0.3.9
+
+- #1116 The compose file starts the new panel's image, opt-in and pinned by digest (pull request #1117)
+- #1118 The core's documents describe the new panel and point at it as the worked example of the front-end API (pull request #1120)
+- #1119 The requirements row does not say whether a requirement still holds, so a surface works it out from the status words (pull request #1121)
+- #1130 Core cards follow the story-sizing and acceptance-criteria rules (pull request #1129)
+- #982 A merged fix carrying a chosen label starts a patch release without waiting for the night (pull request #1110)
+
+### Merged since v0.3.9
+
+- #1117 The new panel is the compose service `panel`, opt-in and pinned by digest, and the core is `core`, issue #1116
+- #1120 The documents describe the new panel and point at it as the front-end API's worked example, issue #1118
+- #1121 The requirements row says whether each requirement still holds, issue #1119
+- #1129 Core cards follow the story-sizing and acceptance-criteria guidelines, issue #1130
+- #1110 #982: A merged fix carrying a chosen label starts a patch release without waiting for the night, issue #982
+
 ## 0.3.9 (2026-12-11)
 
 ### New behaviour
