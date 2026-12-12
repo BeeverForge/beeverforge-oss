@@ -430,11 +430,23 @@ MUTATIONS = [
      "            except (Stop, ValueError, AttributeError):\n                roles[login] = True\n"),
 
     ("the first person who put the label on counts, not the last", SCRIPT,
-     '        login = ((put[-1].get("actor")',
-     '        login = ((put[0].get("actor")'),
+     '        login = (put[-1].get("actor")',
+     '        login = (put[0].get("actor")'),
+
+    ("THE DEFECT: a label put on after the merge starts a hotfix", SCRIPT,
+     '               and str(event.get("createdAt", "")) <= merged_at]\n',
+     "               ]\n"),
+
+    ("a label taken off before the merge, put back after it, starts a hotfix", SCRIPT,
+     '        if not on or not put or put[-1].get("__typename") != "LabeledEvent":\n',
+     "        if not on or not put:\n"),
+
+    ("an input that is not a number is taken as one", SCRIPT,
+     "    if not given.strip().isdigit():\n",
+     "    if False:\n"),
 
     ("the check again reads the closing links, which an edited description changes", SCRIPT,
-     "            issues = ([args.issue] if args.issue is not None else []) if args.started else None\n",
+     "            issues = ([given] if given is not None else []) if args.started else None\n",
      "            issues = None\n"),
 
     ("an admin who starts a merge's run gives its go", SCRIPT,
@@ -500,8 +512,12 @@ MUTATIONS = [
 
     # ── two close merges are one release (review of 42f2609) ──────────────────────────────
     ("THE DEFECT: the later of two close merges releases a second patch, or fails", SCRIPT,
-     "        if merge is not None and not fragments and not merged:\n",
-     "        if False:\n"),
+     "        if merge is not None and not fragments \\\n",
+     "        if False and not fragments \\\n"),
+
+    ("the run for a merge still to release, with no fragment, ends green", SCRIPT,
+     '                and not any(f"(#{merge})" in subject for _, _, subject in merged):\n',
+     "                and True:\n"),
 
     ("the plan is not told a merge started the run", WORKFLOW,
      'plan --kind "$KIND" --merge "$MERGE" | tee',
@@ -533,9 +549,9 @@ MUTATIONS = [
      '    if event == "workflow_dispatch":\n        return',
      "    if False:\n        return"),
 
-    ("the run's event is not weighed", SCRIPT,
-     "            if any(_went_past(step, event) for job",
-     "            if any(_went_past(step) for job"),
+    ("a run started by hand takes the night whether it tagged or not", SCRIPT,
+     '        return any(job.get("name") == TAG_JOB and job.get("conclusion") == "success"\n',
+     '        return any(job.get("name") == TAG_JOB\n'),
 
     # ── the scope ─────────────────────────────────────────────────────────────────────────
     ("THE DEFECT: a release's pull request names no scope, and the review cannot pass it", SCRIPT,
