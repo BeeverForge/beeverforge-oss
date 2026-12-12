@@ -426,9 +426,17 @@ MUTATIONS = [
      '                roles[login] = (role.get("role_name") in TRIAGE\n',
      "                roles[login] = (True\n"),
 
-    ("a role that cannot be read is a triager's", SCRIPT,
-     "            except (Stop, ValueError, AttributeError):\n                roles[login] = False\n",
-     "            except (Stop, ValueError, AttributeError):\n                roles[login] = True\n"),
+    ("THE DEFECT: a role that cannot be read is read as nobody's, and no hotfix starts", SCRIPT,
+     '                if "HTTP 404" not in str(error):\n',
+     "                if False:\n"),
+
+    ("a login GitHub no longer knows stops the run instead of being nobody", SCRIPT,
+     '                if "HTTP 404" not in str(error):\n',
+     "                if True:\n"),
+
+    ("a command that stops says why in its log and output only", SCRIPT,
+     '        if os.environ.get("GITHUB_STEP_SUMMARY"):\n',
+     "        if False:\n"),
 
     ("the first person who put the label on counts, not the last", SCRIPT,
      '        login = (put[-1].get("actor")',
