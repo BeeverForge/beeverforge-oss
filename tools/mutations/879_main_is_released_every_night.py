@@ -305,20 +305,22 @@ MUTATIONS = [
      "    name: the upgrade rehearsal\n    needs: [plan, version]\n",
      "    name: the upgrade rehearsal\n    needs: [plan, version]\n    environment: release\n"),
 
-    # RETIRED 2026-12-12: "the second try runs whether main moved or not": #1128: a step's
-    # condition and the token it is given are no longer pinned by a test; the workflow only
-    # calls the script, whose commands are tested, and the order, the go and the events GitHub
-    # enforces are.
+    ("the second try runs whether main moved or not", WORKFLOW,
+     "        name: once more, because main moved while the first was checked\n"
+     "        if: steps.first.outputs.moved == 'true'\n",
+     "        name: once more, because main moved while the first was checked\n"),
 
     ("a commit that still holds a fragment is tagged", WORKFLOW,
      '        run: python scripts/nightly_release.py left "$SHA"\n',
      "        run: true\n"),
 
-    # RETIRED 2026-12-12: "the tag is pushed with the workflow's own token, which starts no
-    # release": #1128: a step's condition and the token it is given are no longer pinned by a
-    # test; the workflow only calls the script, whose commands are tested, and the order, the
-    # go and the events GitHub enforces are. A tag pushed with the workflow's token starts no
-    # release.yml, and `published` then stops the night by name.
+    ("the tag is pushed with the workflow's own token, which starts no release", WORKFLOW,
+     "          GH_TOKEN: ${{ steps.app.outputs.token }}\n"
+     "          AUTHOR: ${{ steps.app.outputs.app-slug }}\n"
+     "        run: |\n          gh auth setup-git\n",
+     "          GH_TOKEN: ${{ github.token }}\n"
+     "          AUTHOR: ${{ steps.app.outputs.app-slug }}\n"
+     "        run: |\n          gh auth setup-git\n"),
 
     ("the checkout of the tag job keeps a token in the repository's configuration", WORKFLOW,
      "          ref: ${{ needs.version.outputs.sha }}\n          persist-credentials: false\n",

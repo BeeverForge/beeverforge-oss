@@ -108,10 +108,9 @@ MUTATIONS = [
      ' --run "$GITHUB_RUN_ID" | tee -a "$GITHUB_OUTPUT"\n',
      ' | tee -a "$GITHUB_OUTPUT"\n'),
 
-    # RETIRED 2026-12-12: "a missed night is not written down": #1128: a step's condition and
-    # the token it is given are no longer pinned by a test; the workflow only calls the
-    # script, whose commands are tested, and the order, the go and the events GitHub enforces
-    # are.
+    ("a missed night is not written down", WORKFLOW,
+     "        if: steps.due.outputs.missed != ''\n",
+     "        if: false\n"),
 
     # Re-pinned (#1128): the missed night is written by the script's `missed`.
     ("a missed night is written in an issue nobody watches", SCRIPT,
