@@ -405,3 +405,28 @@ def product_document(project, ident: str, *, store=None, uses: Uses | None = Non
                 getattr(record, "requirements", []) or []),
             "cards_cited": list(getattr(record, "cards", []) or []),
             "summary": str(getattr(record, "summary", "") or "")}
+
+
+def documents_citing(project, number: int, *, store=None,
+                     uses: Uses | None = None) -> tuple[list[dict], list[str]]:
+    """`([{"id", "name"}], gaps)` — the documents a requirement cites: those whose usage lists
+    the requirement (`usage`: the requirement's text names the document). `gaps` says what could
+    not be read. RAISES as `product_documents` does when the index cannot be read."""
+    store = store or _store(project)
+    index = store.index()
+    if uses is None:
+        uses = gather_uses(project)
+    found = []
+    for path, line in sorted((index.get("paths") or {}).items()):
+        record = store.get(path, line["digest"]) if line.get("digest") else None
+        name = str(getattr(record, "title", "") or line.get("title") or PurePosixPath(path).name)
+        used = usage(path, name, getattr(record, "text", "") or "", uses)
+        if any(str(r["number"]) == str(number) for r in used["requirements"]):
+            found.append({"id": doc_id(path), "name": name})
+    return found, list(uses.gaps)
+
+
+def name_of(project, path: str, *, store=None) -> str:
+    """What a document is called: its title when it has one, else its file name."""
+    line = ((store or _store(project)).index().get("paths") or {}).get(path) or {}
+    return str(line.get("title") or PurePosixPath(path).name)
