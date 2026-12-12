@@ -2880,6 +2880,12 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
     requirement's History must say what replaced it, or why it was dropped, without reading the
     files: the number is null and the reason empty when there is none.
 
+    `live` IS THE SERVER'S VERDICT on whether a requirement still says what the product should do
+    (`Requirement.is_live`), sent for the same reason as `came_from_the_code`: a page that splits
+    what is valid today from its History would otherwise copy the rule with the status words. A
+    file that says `superseded` and names no replacement has a null `superseded_by` and is still
+    not live, which a page reading `superseded_by` alone gets wrong.
+
     READ-ONLY, so `needs_admin` is False: seeing what a client's product promises is not authority
     to change it, and a business analyst who cannot list them cannot use the writes either.
     """
@@ -2905,6 +2911,7 @@ async def _product_requirements(*, project: str, by: Actor) -> Outcome:
              "has_decisions": bool(r.has_decisions), "affects": list(r.affects or ()),
              "came_from_the_code": r.came_from_the_code,
              "evidence": r.evidence, "observed_at": r.observed_at,
+             "live": r.is_live,
              "superseded_by": r.superseded_by,
              # a stale `Dropped by:` line on a requirement that is no longer dropped says nothing
              "dropped_reason": r.dropped_reason if r.status == "dropped" else "",
