@@ -123,8 +123,8 @@ MUTATIONS = [
      "        self._raw_diagnosis = raw_for(speaker, private=True)"),
 
     ("the engine says every conversation is the person's alone", ENGINE,
-     '                           **({"private": is_direct(ex.message)}',
-     '                           **({"private": True}'),
+     '            **({"private": is_direct(ex.message)}',
+     '            **({"private": True}'),
 
     ("the section tells the role it speaks privately to an engineer, whoever it speaks to", ROLE,
      "        if self.briefing.raw:",
