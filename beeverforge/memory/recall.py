@@ -10,7 +10,8 @@ it looked — the transcript's rows (every thread, every person) and the channel
 factory told and was told) — into an inverted index persisted per project
 (`paths.project_memory_dir`), and `recall` answers a question out of the index, ranked by how much
 of the question a turn carries and how recent it is. The index is DERIVED: delete it and the next
-refresh rebuilds it from the stores; it forgets what the stores forget (`RETENTION_DAYS`).
+refresh rebuilds it from the stores; it forgets what the stores forget (the operator's bound,
+`transcript.retention_days`; none by default).
 
 A PRIVATE CONVERSATION STAYS PRIVATE. #46 made the per-person key the one control over who reads
 a conversation; a project-wide read that surfaced Ana's private turns to Bruno's question would
@@ -41,12 +42,18 @@ from beeverforge.product.conversation import is_private, owner_of
 log = logging.getLogger("beeverforge.memory.recall")
 
 INDEX_FILE = "recall-index.json"
-INDEX_VERSION = 1
-RETENTION_DAYS = transcript.RETENTION_DAYS
-#: rows asked of each store per refresh — the most recent; grows (×4, to the ceiling) while every
-#: row that came back is newer than the index, because then rows may sit between
+#: 2: an index built when the transcript was read through a window of the newest 2,000 to 32,000
+#: rows had holes and kept its `last_ts`, so it was only ever topped up. Another version is rebuilt
+#: from the whole table.
+INDEX_VERSION = 2
+#: A row is stamped with the moment its message ARRIVED (`transcript.record(at=...)`), so one can be
+#: written after a newer row with an earlier `ts`. A refresh starts this far before the index's last
+#: line; `MemoryIndex.add` skips what it already holds.
+SCAN_OVERLAP = timedelta(hours=1)
+#: rows asked of a store that cannot be paged, per refresh — the most recent; grows (x4, with no
+#: ceiling) while every row that came back is newer than the index, because then rows may sit
+#: between. The sqlite sink is not asked this way: it is scanned from the index's last line.
 FETCH = 2000
-FETCH_CEILING = 32000
 DEFAULT_LIMIT = 8
 #: How long a refresh waits for another one of the same index before answering from it as it
 #: stands. A refresh is a store read and a file replace; ten seconds is several of them.
@@ -291,31 +298,69 @@ def _refreshed(project: str, path: Path, *, transcript_rows, messages_scan,
                now: datetime | None, partition=None) -> MemoryIndex:
     """`refresh`'s work, with the index's lock held."""
     index = MemoryIndex.load(path, project)
-    fetch = FETCH
-    while True:
-        try:
-            said, full = gather(project, fetch=fetch, transcript_rows=transcript_rows,
-                                messages_scan=messages_scan, partition=partition)
-        except Exception as exc:  # noqa: BLE001 — a memory that cannot be refreshed is the old memory
-            log.warning("[%s] could not refresh the project memory (%s)", project, str(exc)[:160])
-            return index
-        seen_transcript = [s for s in said if s.store == CONVERSATION]
-        last = index.last_ts.get(CONVERSATION, "")
-        # EVERY ROW NEWER THAN THE INDEX and the window full: rows may sit between — widen.
-        if (last and full and seen_transcript and fetch < FETCH_CEILING
-                and min(s.ts for s in seen_transcript) > last):
-            fetch = min(fetch * 4, FETCH_CEILING)
-            continue
-        break
-    added = sum(1 for s in said if index.add(s))
-    cutoff = ((now or datetime.now(UTC)) - timedelta(days=RETENTION_DAYS)).isoformat()
-    forgotten = index.forget_before(cutoff)
+    try:
+        if transcript_rows is None:
+            added = _scanned_in(project, index, messages_scan=messages_scan,
+                                partition=partition)
+        else:
+            added = _asked_in(project, index, transcript_rows=transcript_rows,
+                              messages_scan=messages_scan)
+    except Exception as exc:  # noqa: BLE001 — a memory that cannot be refreshed is the old memory
+        log.warning("[%s] could not refresh the project memory (%s)", project, str(exc)[:160])
+        return index
+    cutoff = transcript.retention_cutoff(now or datetime.now(UTC))
+    forgotten = index.forget_before(cutoff.isoformat()) if cutoff is not None else 0
     if added or forgotten:
         try:
             index.save(path)
         except OSError as exc:
             log.warning("[%s] could not save the project memory index (%s)", project, exc)
     return index
+
+
+def _scanned_in(project: str, index: MemoryIndex, *, messages_scan, partition) -> int:
+    """Everything the stores hold that is newer than the index, added - the transcript PAGED from
+    the index's last line (`transcript.scan`), so a table of any size is read whole (it read the
+    newest 2,000 to 32,000 rows before, and a row between was never indexed). Raises what the
+    stores raise: the caller keeps the index as it stood."""
+    since = _overlapping(index.last_ts.get(CONVERSATION, ""))
+    added = 0
+    for page in transcript.scan(partition if partition is not None else project, since=since):
+        added += sum(1 for s in _from_transcript(page) if index.add(s))
+    added += sum(1 for s in _from_messages(messages.read(project, scan=messages_scan))
+                 if index.add(s))
+    return added
+
+
+def _overlapping(since: str) -> str:
+    """`since` moved back by `SCAN_OVERLAP`: a late-written row with an earlier stamp is read again.
+    A stamp that is not a time is read from the start, said in the log."""
+    if not since:
+        return ""
+    try:
+        said = datetime.fromisoformat(since)
+    except ValueError:
+        log.warning("BEEVERFORGE_RECALL_BAD_LAST_TS %r is not a time - rebuilding from the start",
+                    since)
+        return ""
+    return (said - SCAN_OVERLAP).isoformat()
+
+
+def _asked_in(project: str, index: MemoryIndex, *, transcript_rows, messages_scan) -> int:
+    """The same, for a reader the caller hands over (`transcript_rows(fetch)`, the newest `fetch`
+    rows): widened x4 while every row that came back is newer than the index and the window was
+    full, because then rows may sit between - with no ceiling, so it ends when the window holds
+    them or the table does."""
+    fetch = FETCH
+    while True:
+        said, full = gather(project, fetch=fetch, transcript_rows=transcript_rows,
+                            messages_scan=messages_scan)
+        seen = [s for s in said if s.store == CONVERSATION]
+        last = index.last_ts.get(CONVERSATION, "")
+        if last and full and seen and min(s.ts for s in seen) > last:
+            fetch *= 4
+            continue
+        return sum(1 for s in said if index.add(s))
 
 
 def forget_conversation(project: str, where: str, *, index_dir: Path) -> int:
@@ -403,7 +448,6 @@ __all__ = [
     "CHANNEL",
     "CONVERSATION",
     "INDEX_FILE",
-    "RETENTION_DAYS",
     "Hit",
     "MemoryIndex",
     "Said",

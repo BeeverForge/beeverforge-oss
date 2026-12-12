@@ -228,6 +228,36 @@ class TicketReadingSink(Protocol):
         ...
 
 
+@runtime_checkable
+class KindScanningSink(Protocol):
+    """A sink that reads ONE KIND of a project in key order, a page at a time, from a cursor - the
+    whole table at any size, which `records_of_kind` (the newest `limit`) cannot say.
+
+    A SEPARATE PROTOCOL, like `TicketReadingSink`: a store added from outside declares it by
+    implementing the method, and one that does not is read by widening `records_of_kind` until
+    it comes back short (`transcript.scan`). RAISES `query.StoreUnreadable` when the store will not
+    answer."""
+
+    def records_of_kind_after(self, project: str, kind: str, *, after: tuple[str, str] = ("", ""),
+                              limit: int = 1000) -> list[dict]:
+        """Rows of `kind`, oldest first, strictly after the cursor `(ts, sk)` of the last row
+        read - at most `limit`."""
+        ...
+
+
+@runtime_checkable
+class TicketDeletingSink(Protocol):
+    """A sink that DELETES one ticket's rows of a kind, completely and by the ticket - the delete
+    of a conversation, which no longer reads a window and blanks what it sees.
+
+    RAISES ON FAILURE, like `ForgettingSink`: "0 rows" from a store that threw reads as a
+    conversation that was already gone. The rows' bytes are scrubbed from the store's files where
+    the store keeps files."""
+
+    def delete_ticket(self, project: str, kind: str, ticket: str, *, mark: str | None = None,
+                      unmarked: bool = True) -> int: ...
+
+
 class NullMetricsSink:
     """Default: drops records (local dev / metrics off). Never raises."""
 

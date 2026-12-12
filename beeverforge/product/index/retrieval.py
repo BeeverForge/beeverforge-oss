@@ -18,8 +18,8 @@ searches a round.
 EVERY SEARCH IS RECORDED (D8): who formulated it — the engine or the role — the query, the hits
 (their ids, sources, dates and standing, never their text) and the conversation, as a digest, in
 `<product_state_dir>/searches.jsonl`. A wrong answer is then traceable to what was found. The query
-is a person's words, so the record keeps the transcript's retention (`RETENTION_DAYS`) and forgets
-past it. A log line per search carries the counts and never the words.
+is a person's words, so the record keeps the transcript's retention (the operator's bound, none
+by default) and forgets past it. A log line per search carries the counts and never the words.
 
 A PRIVATE CONVERSATION'S LINES COME BACK ONLY TO IT, and a room is searched for everybody in it: the
 audience is the turn's (`documents/record.py::turn_audience`), and a pack another conversation's
@@ -35,7 +35,7 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 from beeverforge.contracts.document import INTERNAL
@@ -432,7 +432,7 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
            now: datetime | None = None) -> None:
     """Append one search to the product's record, and forget what is past retention. Never raises:
     a record that could not be written is an ERROR line, and the search still answers."""
-    from beeverforge.memory.transcript import RETENTION_DAYS
+    from beeverforge.memory.transcript import retention_cutoff
     from beeverforge.util.filelock import Waited, lock_beside
 
     when = now or datetime.now(UTC)
@@ -445,7 +445,8 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
         "hits": [_entry(h) for h in found.hits]},
         ensure_ascii=False, sort_keys=True)
     path = searches_path(key)
-    cutoff = (when - timedelta(days=RETENTION_DAYS)).isoformat(timespec="seconds")
+    bound = retention_cutoff(when)
+    cutoff = bound.isoformat(timespec="seconds") if bound is not None else ""
     lock = lock_beside(path)
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -458,7 +459,8 @@ def record(key: str, *, by: str, found: Found, conversation: str = "", round_: i
                 handle.write(line + "\n")
             return
         try:
-            _forget_old(path, cutoff)
+            if cutoff:
+                _forget_old(path, cutoff)
             with path.open("a", encoding="utf-8") as handle:
                 handle.write(line + "\n")
         finally:
