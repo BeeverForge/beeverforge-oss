@@ -142,7 +142,7 @@ def test_the_words_that_say_european_are_words_no_brazilian_says():
 
 
 def test_a_language_with_no_table_is_still_read_so_the_model_follows_it():
-    assert spoken.speaking("Quiero exportar los informes de la semana pasada", project="en") == "es"
+    assert spoken.speaking("Quiero exportar el informe de la semana pasada", project="en") == "es"
     # …and the platform's own sentences fall back to English for it
     assert voice.unavailable(language="es") == voice.unavailable(language="en")
 
