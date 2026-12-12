@@ -39,6 +39,9 @@ async def main() -> None:
     ap.add_argument("issue")
     ap.add_argument("--sandbox", default="container", choices=["worktree", "container", "fargate"])
     ap.add_argument("--promote", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="start beyond the project's lane (recorded in the log); the floor "
+                         "still holds")
     args = ap.parse_args()
 
     # #863: only the working directory's own `.env`, never one found by searching upwards from
@@ -56,6 +59,30 @@ async def main() -> None:
         client = await connect_at_birth()  # dev-server or Temporal Cloud, per env
     except (EngineNotListening, EngineNotDeclared) as exc:
         raise logs.exiting(log, f"starter: {exc}") from None
+
+    # THE LANE AND THE FLOOR HOLD HERE TOO, asked as the action layer's `start` asks them
+    # (`lanes.holds_a_start`): a shell on the host may force the lane, and the log says so; the
+    # floor is the deployment's one budget of agent slots, and `--force` does not lift it.
+    from beeverforge.runtime import lanes
+    from beeverforge.runtime.temporal import max_concurrent_jobs
+
+    project = ProjectRegistry().get(args.project)
+    ids = [wf.id async for wf in client.list_workflows(
+        'WorkflowType="JobWorkflow" AND ExecutionStatus="Running"')]
+    lane, slots = lanes.lane_of(project), max_concurrent_jobs()
+    held, mine = lanes.holds_a_start(ids, args.project, args.issue,
+                                     [p.name for p in ProjectRegistry().list()],
+                                     lane=lane, slots=slots)
+    if held == lanes.FLOOR_FULL:
+        raise logs.exiting(log, "starter: " + lanes.said_the_floor_is_full(
+            args.issue, len(ids), slots, language=getattr(project, "language", None)))
+    if held == lanes.LANE_FULL:
+        if not args.force:
+            raise logs.exiting(log, "starter: " + lanes.said_waits(
+                args.project, lane, args.issue, [str(r) for r in mine if r],
+                language=getattr(project, "language", None)) + " Pass --force to start it now.")
+        log.warning("%s %s #%s started beyond its lane of %d (%d running) — forced from the "
+                    "command line", lanes.LANE_FORCED, args.project, args.issue, lane, len(mine))
 
     wf_id = f"beeverforge-{args.project}-{args.issue}"
     handle = await client.start_workflow(

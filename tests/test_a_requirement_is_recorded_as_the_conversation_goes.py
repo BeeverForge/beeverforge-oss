@@ -137,11 +137,20 @@ def test_the_proposal_says_the_person_can_just_answer_yes():
     assert "reply *yes*" in said.lower()
 
 
-@pytest.mark.parametrize("yes", [
-    "sim", "isso", "ok, pode registar", "ok pode registrar", "yes that's it", "that's it",
-    "yes, record it", "yes please", "isso mesmo", "perfeito, pode registar",
+#: THE REPLY IS IN THE LANGUAGE OF THE YES (lot 2 voice, #1028: "the language of the message they
+#: wrote, the model's words and the sentences the platform adds alike"; a bare "sim" is Portuguese on
+#: purpose, `language/spoken.py::read`). The project here is English and the request was written in
+#: English, so a Portuguese yes is answered in Portuguese, and what these cases pin is the same
+#: either way: it recorded, with no model call, and says the number and that it is proposed.
+_SAID_IN = {"en": ("requirement 7", "proposed"), "pt": ("requisito 7", "propost")}
+
+
+@pytest.mark.parametrize(("yes", "language"), [
+    ("sim", "pt"), ("isso", "pt"), ("ok, pode registar", "pt"), ("ok pode registrar", "pt"),
+    ("yes that's it", "en"), ("that's it", "en"), ("yes, record it", "en"), ("yes please", "en"),
+    ("isso mesmo", "pt"), ("perfeito, pode registar", "pt"),
 ])
-def test_a_plain_yes_in_the_conversation_records_it_without_asking_the_judge(yes):
+def test_a_plain_yes_in_the_conversation_records_it_without_asking_the_judge(yes, language):
     po = _Po(FIRST, verdict="neither")
     _say(po, "I need the reservations exported as a CSV, by period.")
 
@@ -149,7 +158,8 @@ def test_a_plain_yes_in_the_conversation_records_it_without_asking_the_judge(yes
 
     assert [w["title"] for w in po.written] == [FIRST.title], f"{yes!r} recorded nothing"
     assert po.judged == [], f"{yes!r} had to be judged by a model: the fast gate must read it"
-    assert "requirement 7" in said and "proposed" in said.lower()
+    number, state = _SAID_IN[language]
+    assert number in said and state in said.lower()
     assert _waiting() is not None and _waiting()["kind"] == "accept", "the acceptance is next"
 
 
@@ -276,7 +286,8 @@ def test_a_proposal_that_expired_is_said_to_be_gone_and_offered_again():
     said = _say(po, "sim")
 
     assert po.written == []
-    assert "expired" in said.lower() and FIRST.title in said
+    # "sim" is Portuguese, so the sentence about the lapse is too (lot 2 voice, #1028)
+    assert "expirou" in said.lower() and FIRST.title in said
     assert _waiting() is not None and _waiting()["answer"].draft.title == FIRST.title
     _say(po, "yes")
     assert [w["title"] for w in po.written] == [FIRST.title]
@@ -294,7 +305,8 @@ def test_a_proposal_set_aside_by_another_act_is_offered_again_afterwards():
 
     said = _say(po, "ok, pode registar")
 
-    assert FIRST.title in said and "set aside" in said.lower()
+    # "ok, pode registar" is Portuguese, so the sentence about the lapse is too (lot 2 voice)
+    assert FIRST.title in said and "ficou de lado" in said.lower()
     assert _waiting() is not None and _waiting()["answer"].draft.title == FIRST.title
 
 
@@ -418,7 +430,8 @@ def test_record_it_brings_the_set_aside_draft_back_while_the_displacer_is_still_
 
     said = _say(po, words)
 
-    assert FIRST.title in said and "set aside" in said.lower()
+    # the notice is in the language of the message: "Registar isso" is answered in Portuguese
+    assert FIRST.title in said and any(w in said.lower() for w in ("set aside", "deixei de lado"))
     assert _waiting()["answer"].draft.title == FIRST.title, "the draft, not the fact, is staged"
     _say(po, "yes")
     assert [w["title"] for w in po.written] == [FIRST.title]

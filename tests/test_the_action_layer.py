@@ -240,7 +240,7 @@ OWNED = {
     "set_enabled": "enable",                 # flipping a project's pickup
     "set_rounds": "project_set_rounds",      # flipping a project's scheduled rounds
     "list_workflows": "scan",                # the floor-counting query scan_now owned
-    "start_workflow": "start",               # launching the durable path (temporal_start)
+    "start_workflow": "start/recheck",       # launching the durable path (temporal_start)
     "Popen": "start",                        # launching the local subprocess path (trigger_job)
     "verify_approver": "approve_prod/promote",  # the credential check both release rows share
     "approve_job": "approve_prod",           # the durable signal to the parked release gate
@@ -359,7 +359,7 @@ OWNED = {
     "ProductModule": "product_status/product_requirements/product_propose/"
                      "product_accept/product_break_down/product_drop/product_queue/product_promote/"
                      "product_close_card/product_align_card/product_refine_card/"
-                     "product_correct_card/"
+                     "product_correct_card/product_correct_split/"
                      # #384: the product view's cards, and the control on a card, reach the role
                      # through the same seam — the module decides who may drop a card
                      "product_board/product_withdraw_card/"
@@ -1297,6 +1297,20 @@ def _scan_project(**tracker_opts):
                    tracker=ProviderRef(kind="github", repo="o/demo", options=opts))
 
 
+class _CardsThatWaitOn:
+    """A tracker double for the manual scan's readiness read: every card is open and waits on the
+    cards `waits` names (`{ref: [prerequisites]}`); a card not named waits on nothing."""
+
+    def __init__(self, waits: dict[str, list[str]] | None = None) -> None:
+        self._waits = waits or {}
+
+    def get_ticket(self, ref):
+        from beeverforge.contracts.ticket import Ticket
+
+        return Ticket(id=ref, title=f"Card {ref}", objective="x", repo="o/demo", state="open",
+                      depends_on=list(self._waits.get(str(ref), [])))
+
+
 @pytest.fixture
 def _scan_env(monkeypatch):
     """Everything `_scan` reaches for outside the board and the engine, pinned to something
@@ -1308,6 +1322,9 @@ def _scan_env(monkeypatch):
     monkeypatch.setattr(ProjectRegistry, "get", lambda self, name: project)
     monkeypatch.setattr("beeverforge.credentials.tracker_token", lambda: "tok")
     monkeypatch.setattr("beeverforge.factory.resolve_box_image", lambda *_a, **_kw: "beeverforge-python")
+    # THE SCAN READS EACH CARD for what it waits on (`depends_on`), as the poller does
+    monkeypatch.setattr("beeverforge.runtime.temporal.activities._tracker_for",
+                        lambda p: _CardsThatWaitOn())
     return project
 
 
@@ -1424,6 +1441,7 @@ async def test_scan_starts_what_the_floor_allows(monkeypatch, _scan_env):
                         lambda *_a, **_kw: _FakeBoard(["1", "2"]))
     monkeypatch.setattr("beeverforge.runtime.temporal.view.connect", lambda: _AsyncReturns(client))
     monkeypatch.setattr("beeverforge.runtime.temporal.max_concurrent_jobs", lambda: 5)
+    monkeypatch.setenv("BEEVERFORGE_JOBS_PER_PROJECT", "5")  # a lane as wide as the floor
 
     out = await actions.perform("scan", by=actions.SYSTEM, project="demo")
 
@@ -2083,7 +2101,7 @@ async def test_diagnose_produces_an_analysis_and_publishes_NOTHING(monkeypatch):
                                  "attention": True, "action": {"note": "gates failed"}}])
     seen = {}
 
-    def _diagnose(project, *, issue, state, note, tracker=None):
+    def _diagnose(project, *, issue, state, note, tracker=None, branch=""):
         seen.update(project=project.name, issue=issue, state=state, note=note)
         return _HandOff()
 

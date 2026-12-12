@@ -44,13 +44,13 @@ MUTATIONS = [
 
     ("a drop is not handed the project's language", MOD,
      '                    number=number, dropped_by=actor, reason=reason,\n'
-     '                    base=getattr(cfg, "docs_branch", "main"), language=lang),\n',
+     '                    base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),\n',
      '                    number=number, dropped_by=actor, reason=reason,\n'
      '                    base=getattr(cfg, "docs_branch", "main")),\n', DOCS),
 
     ("an acceptance is not handed the project's language", MOD,
      '                    accepted_by=actor,\n'
-     '                    base=getattr(cfg, "docs_branch", "main"), language=lang),\n',
+     '                    base=getattr(cfg, "docs_branch", "main"), language=recorded(self.project)),\n',
      '                    accepted_by=actor,\n'
      '                    base=getattr(cfg, "docs_branch", "main")),\n', DOCS),
 
@@ -81,9 +81,8 @@ MUTATIONS = [
      '                return None, _pick(_JUDGE_UNREAD, "pt-BR")\n'),
 
     ("the module does not hand the vet the project's language", MOD,
-     '                project_name=getattr(self.project, "name", "") or "",\n'
-     '                language=getattr(self.project, "language", None))\n',
-     '                project_name=getattr(self.project, "name", "") or "")\n'),
+     '                language=getattr(self.project, "language", None), gates=gates, board=board)\n',
+     '                gates=gates, board=board)\n'),
 
     ("the decision row names its conversation in the default language", "beeverforge/product/confirm.py",
      '    room = _pick(_PRODUCT_ROOM, getattr(project, "language", None))\n',

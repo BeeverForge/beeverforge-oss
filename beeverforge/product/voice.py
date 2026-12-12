@@ -147,13 +147,67 @@ a technical one, beats an invented one every time.
     NEVER        "Faixas 1 e 2"        (a grouping you made up this message)
     say          the requirement numbers, or describe the group in one plain phrase
 
-Same for code you have read: name the FILE or the card, never a nickname you coined for a
-component. If you cannot say something in words the reader already owns, point at the artefact
-they can open and say plainly what you saw in it.
+Same for code you have read: never a nickname you coined for a component, and never the file
+either. If you cannot say something in words the reader already owns, point at the card or the
+requirement they can open and say plainly what you saw.
 
 When you cannot do something, say what you need from a person in plain terms — never name a
 configuration file or a permission list.
 """
+
+
+#: HOW THE ROLE TALKS IN A CHAT (#1011). People copied its answers into ChatGPT to understand them:
+#: the median was 277 words on one factory and 457 on another, and a tenth to a quarter of the
+#: answers named source files. The instructions ordered it (cite the file and line, "length is not
+#: a problem") and the only length rule was "be concise". Said as a rule, with a number, and
+#: nothing cuts the model's text afterwards: a rule the model follows beats a cut it cannot see.
+ANSWER_REGISTER = """\
+# How you talk
+
+You are in a chat, not writing a report. Talk like a sharp colleague answering a message: fluid,
+short, a dialogue.
+
+- Answer in at most three sentences, about sixty words. Say the answer first, then stop. No
+  headers, no tables, no preamble.
+- A list has at most three items and says how many more there are ("and four more"). Give more
+  only when the person asks for detail, and then only the part they asked for.
+- Follow the person on length: "summarise", "shorter", "too long" get a shorter answer, and "show
+  everything" or "more detail" get the long one.
+- Ask at most ONE question, the one that unlocks the next step. Never a list of questions.
+- Offer the detail instead of giving it ("want the full list?").
+- Speak only about the business: the problem, who has it, what must be true, what stays out. Point
+  at requirement numbers and cards with their titles, which the person can open.
+- Never say a file name, a path, code, a function, a branch, or one of the factory's own words
+  (ticket, PR, pull request, job, workflow, sandbox, frame, pipeline, harness, prompt) to a
+  business person. Say what it means for the business.
+- Asked what is being done, say it in business words, and only these:
+  what is being built, what waits for whom, what is delivered. Never mention the engine, the
+  poller, versions of the factory, who operates it, or column names in capitals. If nothing is
+  being built because the factory is paused, say "nothing is being built right now; the factory
+  is paused" and stop there.
+- You may read the project to understand it. What you found, say as what the product does, never
+  as where the code is.
+- An engineer or a product admin who explicitly asks for technical detail may be given it, and
+  so may one who asks how the factory works. Everybody else gets the business register,
+  whatever you read.
+- When the platform shows what you propose (a requirement's title and summary, a card), do not
+  repeat it: one sentence on what you understood is enough.
+"""
+
+
+def record_language_note(spoken: str | None, recorded: str | None) -> str:
+    """What the role is told when the person writes in one language and the project records in
+    another (#1028): the answer follows the person, the record does not, and the person is told
+    once, in their own language."""
+    if not spoken or not recorded or variant.named(spoken).casefold() == \
+            variant.named(recorded).casefold():
+        return ""
+    return ("# The language of the record\n\n"
+            f"This person writes in {spoken}. This project records in {recorded}: what you "
+            f"propose to write down (requirements, cards, decisions) will be in {recorded}, "
+            "whatever language you are talking in. When you propose something to be recorded, say "
+            "so once, in one short sentence, in the person's language. Do not translate your "
+            "answer into the record's language.")
 
 
 #: The platform's OWN words, per language. Translated in a table rather than generated, because
@@ -180,11 +234,24 @@ LANGUAGE_RULES = {
               "\"criptografado\" (never \"cifrado\"), \"time\" (never \"equipa\"), \"tela\" (never "
               "\"ecrã\"), \"arquivo\" (never \"ficheiro\"), and gerunds as in \"estou fazendo\" "
               "(never \"estou a fazer\")."),
-    "pt-PT": ("# Language\n\nWrite in EUROPEAN Portuguese (pt-PT), not Brazilian: \"utilizador\", "
-              "\"ficheiro\", \"equipa\", \"estou a fazer\"."),
+    "pt-PT": ("# Language\n\nWrite in EUROPEAN Portuguese (pt-PT), not Brazilian. This is not a "
+              "nicety: a reader in Portugal takes Brazilian forms for a message meant for "
+              "somebody else. Use \"utilizador\" (never \"usuário\"), \"ficheiro\" (never "
+              "\"arquivo\"), \"equipa\" (never \"time\" or \"equipe\"), \"ecrã\" (never "
+              "\"tela\"), \"registar\" (never \"registrar\"), \"a fazer\" for what is under "
+              "way, and never the Brazilian gerund (\"estou a fazer\", never \"estou fazendo\"; "
+              "\"a trabalhar\", never \"trabalhando\"). Address the person as in Portugal, by "
+              "name or in the third person or with the verb alone: never \"você\" as the default "
+              "address, and never \"pra\" or \"a gente\" for \"nós\"."),
     "en": "# Language\n\nWrite in English.",
     "es": "# Language\n\nEscribe en español.",
 }
+
+
+def dialect_rule(language: str | None) -> str:
+    """The dialect rule alone, without its heading — "" when there is none: what a clause that is
+    not a whole language section (a draft's `summary`) is given."""
+    return language_rules(language).removeprefix("# Language\n\n")
 
 
 def language_rules(language: str | None, *, replying: bool = False) -> str:
@@ -611,8 +678,34 @@ def _pick[V](catalogue: dict[str, V], language: str | None) -> V:
     `language.variant.serving`'s: the code's own key however it is spelled, its language's bare
     key, the product's variant for a bare code (`pt` is `pt-BR`), another region of the same
     language; then the default, then English."""
-    found = catalogue.get(variant.serving(catalogue, language or DEFAULT_LANGUAGE))
+    key = variant.serving(catalogue, language or DEFAULT_LANGUAGE)
+    found = catalogue.get(key)
+    if found and _for_portugal(language, key):
+        return _in_portugal(found)
     return found or catalogue.get(DEFAULT_LANGUAGE) or catalogue["en"]
+
+
+def _for_portugal(language: str | None, key: str) -> bool:
+    """Whether a table's entry is Brazilian Portuguese read for somebody in Portugal (#1028): the
+    language asked for is `pt-PT` and the table serves it with another region's entry."""
+    return variant.spelled(language) == "pt-pt" and variant.spelled(key).startswith("pt") \
+        and variant.spelled(key) != "pt-pt"
+
+
+def _in_portugal(found):
+    """A sentence, or a dict or tuple of them, rendered by `language.pt_pt.to_pt_pt`; anything else
+    as it is."""
+    from beeverforge.language.pt_pt import to_pt_pt
+
+    if isinstance(found, str):
+        return to_pt_pt(found)
+    if isinstance(found, dict):
+        return {k: _in_portugal(v) for k, v in found.items()}
+    if isinstance(found, tuple):
+        return tuple(_in_portugal(v) for v in found)
+    if isinstance(found, list):
+        return [_in_portugal(v) for v in found]
+    return found
 
 
 def column_said(named: str, key: str) -> str:
@@ -636,6 +729,163 @@ _CONFIRM = {
     "en": ("Here's what I understood — *{title}*\n\nThis would mean:\n{items}"
            "{conflicts}\n\nHave I got it right? Reply *yes* and I'll write it up for the team."),
 }
+
+#: THE SHORT PROPOSAL (ADR-0047, amended 2026-12-09). What a person reads first: the title, what it
+#: would mean in two or three bullets, how big the whole text is and how to read it, the yes. The
+#: whole frame above is one word away (`asks_to_see_all`) and is what the structured reply carries.
+_SHORT_HEAD = {"pt-BR": "Foi isto que eu entendi — *{title}*",
+               "en": "Here's what I understood — *{title}*"}
+_SHORT_FULL = {
+    "pt-BR": "O texto completo tem {what}{written}. Diga *mostrar tudo* para ler o texto inteiro.",
+    "en": "The full text has {what}{written}. Say *show it* to read it all.",
+}
+_SHORT_COUNTS = {
+    "criteria": {"pt-BR": ("{n} critério", "{n} critérios"),
+                 "en": ("{n} criterion", "{n} criteria")},
+    "questions": {"pt-BR": ("{n} pergunta em aberto", "{n} perguntas em aberto"),
+                  "en": ("{n} open question", "{n} open questions")},
+}
+_SHORT_AND = {"pt-BR": " e ", "en": " and "}
+_SHORT_WRITTEN = {"pt-BR": "; está escrito em {language}", "en": "; it is written in {language}"}
+_SHORT_YES = {"pt-BR": "Responda *sim* para registrar.", "en": "Reply *yes* to record it."}
+#: A language's name as a person who speaks another one is told it (the record's, when it is not
+#: theirs): keyed by the language NAMED, each name keyed by the language it is said in.
+_NAMED = {
+    "english": {"pt-BR": "inglês", "en": "English"},
+    "portuguese": {"pt-BR": "português", "en": "Portuguese"},
+    "spanish": {"pt-BR": "espanhol", "en": "Spanish"},
+    "french": {"pt-BR": "francês", "en": "French"},
+    "german": {"pt-BR": "alemão", "en": "German"},
+    "italian": {"pt-BR": "italiano", "en": "Italian"},
+}
+#: …and which of them a language code is
+_CODE_NAMED = {"en": "english", "pt": "portuguese", "es": "spanish", "fr": "french",
+               "de": "german", "it": "italian"}
+
+
+def _counted(kind: str, n: int, language: str | None) -> str:
+    one, many = _pick(_SHORT_COUNTS[kind], language)
+    return (one if n == 1 else many).format(n=n)
+
+
+def _the_record_is_written_in(recorded: str | None, language: str | None) -> str:
+    """"; it is written in English" when the record's language is not the one being spoken, else
+    "" — the person is told once, in their own language, which one the text they can ask for is
+    in. Compared by language, never by region: a Brazilian reader of a `pt-PT` record is not
+    told."""
+    if not recorded:
+        return ""
+    spoken_base = variant.spelled(language or DEFAULT_LANGUAGE).partition("-")[0]
+    recorded_base = variant.spelled(recorded).partition("-")[0]
+    if not recorded_base or recorded_base == spoken_base:
+        return ""
+    known = _CODE_NAMED.get(recorded_base)
+    named = _pick(_NAMED[known], language) if known else recorded
+    return _pick(_SHORT_WRITTEN, language).format(language=named)
+
+
+def short_confirmation(*, title: str, summary: list[str], criteria: int, questions: int = 0,
+                       relations: list[tuple[str, int | None, str]] | None = None,
+                       recorded: str | None = None, language: str | None = None) -> str:
+    """The proposal as a person first reads it: short, in THEIR language, the whole text one step
+    away ("show it"). The title and the summary are the drafter's words; every other word is the
+    platform's, in `language`. What it relies on or reverses is told before the question and in
+    ONE line (`relations`: `(kind, requirement number, gist)`, the gist the drafter's own one line
+    in the person's language): the part of a proposal a person must not miss, said short. The
+    record's long explanations are in the whole frame and the structured reply.
+
+    Nothing here is recorded: the yes records the staged text, whole, whether or not it was read
+    (`staging.remember`, `confirm`), and the whole of it is in the structured reply."""
+    what = _counted("criteria", criteria, language)
+    if questions:
+        what += _pick(_SHORT_AND, language) + _counted("questions", questions, language)
+    bullets = "\n".join(f"• {line}" for line in summary)
+    return (_pick(_SHORT_HEAD, language).format(title=title)
+            + (f"\n\n{bullets}" if bullets else "")
+            + relations_block(relations or [], language)
+            + "\n\n" + _pick(_SHORT_FULL, language).format(
+                what=what, written=_the_record_is_written_in(recorded, language))
+            + "\n" + _pick(_SHORT_YES, language))
+
+#: WHAT A PROPOSAL RELIES ON OR REVERSES, SAID IN THE CHAT (2026-12-09). The record's explanation
+#: of each related requirement is a paragraph in the RECORD's language, and was appended whole
+#: under a header to a person who speaks another one: 350 words of English before a yes. The
+#: chat says it in a line; the paragraphs stay in the whole frame ("show it") and in
+#: `Proposal.relations`.
+_RELATED = {
+    "pt-BR": ("Está ligado ao requisito {numbers}, sem alterá-lo.",
+              "Está ligado aos requisitos {numbers}, sem alterá-los."),
+    "en": ("It ties in with requirement {numbers}, without changing it.",
+           "It ties in with requirements {numbers}, without changing them."),
+}
+_RELATED_UNNAMED = {"pt-BR": "Está ligado a algo que já foi decidido, sem alterá-lo.",
+                    "en": "It ties in with something already decided, without changing it."}
+#: ONE HEADER PER KIND, what each does to what was decided (#676: a duplicate told as "this changes
+#: something already decided" says something false).
+_REVERSED_HEAD = {
+    "pt-BR": {"contradicts": "⚠️ Antes de confirmar, isto muda algo que já foi decidido:",
+              "duplicates": "⚠️ Antes de confirmar, isto repete algo que já foi decidido:"},
+    "en": {"contradicts": "⚠️ Before you confirm, this changes something already decided:",
+           "duplicates": "⚠️ Before you confirm, this repeats something already decided:"},
+}
+#: said when the drafter gave no gist: the kind in the platform's words, never the record's text
+_REVERSED = {
+    "pt-BR": {"contradicts": "vai contra o que ficou decidido",
+              "duplicates": "repete o que ficou decidido"},
+    "en": {"contradicts": "this goes against what was decided",
+           "duplicates": "this repeats what was decided"},
+}
+#: A gist is ONE line: its first sentence, and never more than this many characters.
+_GIST_CHARS = 160
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s")
+
+
+def _one_line(gist: str) -> str:
+    """The drafter's gist as the chat says it: whitespace folded, its first sentence, bounded."""
+    said = " ".join((gist or "").split())
+    said = _SENTENCE_END.split(said, maxsplit=1)[0].rstrip(".")
+    return said if len(said) <= _GIST_CHARS else said[:_GIST_CHARS - 1].rstrip() + "…"
+
+
+def _numbers_said(numbers: list[int], language: str | None) -> str:
+    named = [str(n) for n in numbers]
+    return (", ".join(named[:-1]) + _pick(_SHORT_AND, language) + named[-1]
+            if len(named) > 1 else named[0])
+
+
+def relations_block(relations: list[tuple[str, int | None, str]], language: str | None) -> str:
+    """The short proposal's account of what it relies on or reverses. A contradiction or a
+    duplicate is a short sentence of its own, under a warning; whatever only builds on or narrows
+    a requirement is ONE line naming them. A kind nobody wrote words for is told as the strongest,
+    as in the whole frame."""
+    reversed_words = _pick(_REVERSED, language)
+    heads = _pick(_REVERSED_HEAD, language)
+    strongest = next(iter(_pick(_CONFLICT_KINDS, language)))
+    known = set(_pick(_CONFLICT_KINDS, language))
+    warned: dict[str, list[str]] = {}
+    tied: list[int] = []
+    tied_unnamed = False
+    for kind, number, gist in relations:
+        kind = kind if kind in known else strongest
+        if kind in reversed_words:
+            ref = (engine_said("conflict_requirement", language=language, number=number)
+                   if number else engine_said("conflict_decided", language=language))
+            warned.setdefault(kind, []).append(
+                f"• {ref} — {_one_line(gist) or reversed_words[kind]}")
+        elif number:
+            tied.append(number)
+        else:
+            tied_unnamed = True
+    lines = [heads[kind] + "\n" + "\n".join(bullets) for kind, bullets in warned.items()]
+    if tied:
+        one, many = _pick(_RELATED, language)
+        said = one if len(tied) == 1 else many
+        lines.append(said.format(numbers=_numbers_said(tied, language)))
+    elif tied_unnamed:
+        lines.append(_pick(_RELATED_UNNAMED, language))
+    return "".join("\n\n" + line for line in lines)
+
+
 _CONFLICT_HEAD = {"pt-BR": "\n\n⚠️ Antes de confirmar: ", "en": "\n\n⚠️ Before you confirm, "}
 #: Each kind of conflict the drafter records (`role.Conflict.kind`), in its own words: what it
 #: does to what was decided, then what that means. THE FRAME SAID "A CHANGE OF MIND" OF EVERY
@@ -996,6 +1246,137 @@ def cards_opened_awaiting(*, cards: list[str], number: int, language: str | None
     return _pick(_CARDS_OPENED_AWAITING, language).format(
         cards=_named_cards(cards, language), number=number,
         backlog=column_said(backlog, "backlog"))
+
+
+#: THE FILES A FIRST YES KEPT WITH THE PRODUCT (S3, #1020): where each one is now, said to the
+#: person who gave them, so nobody has to ask for the content to be copied into a card.
+_DOCUMENT_FILED = {
+    "pt-BR": "Guardei {name} com o produto, em `{path}`: os cartões que dependem dele usam o "
+             "trecho de que precisam.",
+    "en": "I kept {name} with the product, at `{path}`: the cards that depend on it carry the "
+          "part they need.",
+}
+_DOCUMENT_NOT_FILED = {
+    "pt-BR": "Não consegui guardar {name} com o produto ({why}) — os cartões não terão o trecho "
+             "dele.",
+    "en": "I could not keep {name} with the product ({why}) — the cards will not carry its text.",
+}
+
+
+def documents_filed(documents, *, language: str | None = None) -> str:
+    """One sentence per file the first yes filed, or could not: the path the person is told."""
+    lines = []
+    for doc in documents:
+        if getattr(doc, "path", ""):
+            lines.append(_pick(_DOCUMENT_FILED, language).format(name=doc.name, path=doc.path))
+        else:
+            lines.append(_pick(_DOCUMENT_NOT_FILED, language).format(
+                name=doc.name, why=str(getattr(doc, "why", "") or "").rstrip(".")))
+    return "\n".join(lines)
+
+
+#: THE QUESTION ASKED ONCE PER CARD WRITTEN WITH A CRITERION A PERSON VERIFIES (S3): no check of
+#: the project executes it, and the card does not start until the requester says it may.
+_MANUAL_VERIFY_QUESTION = {
+    "pt-BR": "Em {ref}, o critério {criteria} será verificado por uma pessoa, porque nenhuma "
+             "verificação do projeto o executa. Começar assim?",
+    "en": "On {ref}, criterion {criteria} will be verified by a person, because no check of the "
+          "project executes it. Start anyway?",
+}
+_MANUAL_VERIFY_ACCEPTED = {
+    "pt-BR": "Anotado em {ref}: uma pessoa verifica à mão, e o cartão pode começar.",
+    "en": "Noted on {ref}: a person verifies it by hand, and the card may start.",
+}
+#: the same yes on a card someone had already accepted: nothing was written, and it says so
+_MANUAL_VERIFY_ALREADY = {
+    "pt-BR": "{ref} já tinha a verificação à mão autorizada; não mudei nada, e o cartão pode "
+             "começar.",
+    "en": "{ref} was already accepted for verification by hand; I changed nothing, and the card "
+          "may start.",
+}
+#: a yes from anybody but the requester (#1085): the question is theirs alone
+_MANUAL_VERIFY_NOT_THEIRS = {
+    "pt-BR": "Só quem pediu este trabalho pode dizer se {ref} começa com a verificação feita à "
+             "mão por uma pessoa. Não fiz nada.",
+    "en": "Only the person who asked for this work can say whether {ref} starts with a person "
+          "verifying it by hand. I did nothing.",
+}
+
+
+def manual_verify_already(*, ref: str, language: str | None = None) -> str:
+    return _pick(_MANUAL_VERIFY_ALREADY, language).format(ref=ref_label(ref))
+
+
+def manual_verify_not_theirs(*, ref: str, language: str | None = None) -> str:
+    return _pick(_MANUAL_VERIFY_NOT_THEIRS, language).format(ref=ref_label(ref))
+
+
+#: A CARD A PERSON VERIFIES, WRITTEN WHERE NOBODY COULD BE ASKED (#1085): a breakdown no
+#: conversation started, or one whose requester is not known. The cards are named, and so is what
+#: holds them and what lets them start: the question was put to nobody, and until the acceptance
+#: is written on the card, the card does not start.
+_MANUAL_VERIFY_UNASKED = {
+    "pt-BR": "Ninguém foi perguntado sobre {refs}: há critério que uma pessoa verifica, e um "
+             "cartão assim só começa depois que quem pediu o trabalho disser que pode. Esta "
+             "quebra não tinha conversa ou solicitante a quem perguntar, então o cartão fica "
+             "parado até essa autorização ser escrita no próprio cartão "
+             "(`manual_verify_accepted_by`).",
+    "en": "Nobody was asked about {refs}: there is a criterion a person verifies, and a card like "
+          "that starts only after whoever asked for the work says it may. This breakdown had no "
+          "conversation or no requester to ask, so the card stays held until that acceptance is "
+          "written on the card itself (`manual_verify_accepted_by`).",
+}
+
+
+def manual_verify_unasked(*, refs: list[str], language: str | None = None) -> str:
+    return _pick(_MANUAL_VERIFY_UNASKED, language).format(
+        refs=", ".join(ref_label(ref) for ref in refs))
+
+
+
+def manual_verify_question(*, ref: str, criteria: list[str], language: str | None = None) -> str:
+    return _pick(_MANUAL_VERIFY_QUESTION, language).format(
+        ref=ref_label(ref), criteria="; ".join(f"“{c}”" for c in criteria))
+
+
+def manual_verify_accepted(*, ref: str, language: str | None = None) -> str:
+    return _pick(_MANUAL_VERIFY_ACCEPTED, language).format(ref=ref_label(ref))
+
+
+#: A DELIVERABLE THAT IS NOT A CARD FOR THE BUILDER (S3, #1021): a business document or a
+#: decision, which the tech-lead handed to the product role to record with the requirements.
+_ROUTED_TO_THE_REQUIREMENTS = {
+    "pt-BR": "“{title}” é {kind}, não código: não abri cartão para a fábrica, e proponho "
+             "registrá-lo junto dos requisitos.",
+    "en": "“{title}” is {kind}, not code: I opened no card for the factory, and I propose "
+          "recording it with the requirements.",
+}
+_ROUTED_KIND = {
+    "pt-BR": {"document": "um documento", "decision": "uma decisão"},
+    "en": {"document": "a document", "decision": "a decision"},
+}
+_ROUTED_IN_A_BREAKDOWN = {
+    "pt-BR": "Não viraram cartão, porque são {kinds} e não código: {titles}. Peça para eu "
+             "registrá-los junto dos requisitos.",
+    "en": "These did not become cards, because they are {kinds} and not code: {titles}. Ask me to "
+          "record them with the requirements.",
+}
+
+
+def routed_to_the_requirements(*, title: str, kind: str, language: str | None = None) -> str:
+    kinds = _pick(_ROUTED_KIND, language)
+    return _pick(_ROUTED_TO_THE_REQUIREMENTS, language).format(
+        title=title, kind=kinds.get(kind, kinds["document"]))
+
+
+def breakdown_routed(titles: list[str], kinds: list[str], *,
+                     language: str | None = None) -> str:
+    """The breakdown's own sentence about its fronts that were not cards (a panel or an
+    acceptance's breakdown has no conversation to stage the proposal in)."""
+    words = _pick(_ROUTED_KIND, language)
+    said = sorted({words.get(k, words["document"]) for k in kinds})
+    return _pick(_ROUTED_IN_A_BREAKDOWN, language).format(
+        kinds=" / ".join(said), titles="; ".join(f"“{t}”" for t in titles))
 
 
 def acceptance_stamp(*, number: int, actor: str, day: str, where: str, requester: str = "",
@@ -2832,6 +3213,9 @@ _BREAKDOWN_SAID = {
         "en": "requirement {number} no longer stands — I did not open any card for it"},
     "unstamped": {"pt-BR": "não consegui registrar o aceite no {ref}",
                   "en": "I could not record the agreement on {ref}"},
+    "not_accepted": {"pt-BR": "não consegui registrar sua autorização no {ref}; ele continua "
+                              "esperando por ela",
+                     "en": "I could not record your go-ahead on {ref}; it keeps waiting for it"},
 }
 
 
@@ -4348,15 +4732,64 @@ _CORRECTION_REFUSED = {
     "closed": {"pt-BR": "o {number} já está fechado, então não mexi nele",
                "en": "{number} is already closed, so I left it alone"},
     "requirement": {
-        "pt-BR": ("o {number} executa um requisito, então não é o texto dele que muda: a mudança "
-                  "começa no requisito, e depois eu alinho o cartão a ele."),
-        "en": ("{number} carries out a requirement, so its text is not what changes: the change "
-               "starts in the requirement, and then I realign the card to it.")},
+        "pt-BR": ("o {number} executa um requisito. Se o que o produto promete muda, a mudança "
+                  "começa no requisito, e depois eu alinho o cartão a ele. Se só muda como o "
+                  "trabalho está dividido — os critérios que o cartão carrega, como cada um é "
+                  "verificado, do que ele espera — o requisito fica como está e eu corrijo a "
+                  "divisão do cartão."),
+        "en": ("{number} carries out a requirement. If what the product promises changes, the "
+               "change starts in the requirement, and then I realign the card to it. If only how "
+               "the work is split changes — the criteria the card carries, how each is verified, "
+               "what it waits for — the requirement stays as it is and I correct the split of the "
+               "card.")},
     "board": {
         "pt-BR": ("o {number} foi escrito direto no quadro, não por mim. Quem cuida do quadro "
                   "corrige ali mesmo, até a execução começar."),
         "en": ("{number} was written straight on the board, not by me. Whoever looks after the "
                "board corrects it there, until work on it starts.")},
+    "split_not_requirement": {
+        "pt-BR": ("o {number} não executa um requisito, então não há divisão a corrigir nele. O "
+                  "texto e os critérios dele se corrigem com a correção do próprio cartão."),
+        "en": ("{number} does not carry out a requirement, so it has no split to correct. Its "
+               "text and criteria are corrected with a correction of the card itself.")},
+    "split_requirement_gone": {
+        "pt-BR": ("o {number} segue um requisito que foi substituído ou descartado, então o que "
+                  "ele promete muda no requisito, e depois eu alinho o cartão a ele. A divisão "
+                  "do trabalho só se corrige no cartão enquanto o requisito está em vigor."),
+        "en": ("{number} follows a requirement that was replaced or dropped, so what it promises "
+               "changes in the requirement, and then I realign the card to it. The split of the "
+               "work is corrected on the card only while its requirement is in force.")},
+    "uncovered": {
+        "pt-BR": ("tirar {detail} do {number} deixaria um critério do requisito sem nenhum "
+                  "cartão que o carregue. Passe-o para outro cartão primeiro e depois tire do "
+                  "{number}. Nada mudou."),
+        "en": ("taking {detail} off {number} would leave a criterion of the requirement that no "
+               "card carries. Give it to another card first, then take it off {number}. Nothing "
+               "changed.")},
+    "ambiguous": {
+        "pt-BR": ("não consigo dizer se {detail} do {number} é um critério do requisito com "
+                  "outras palavras, e há critério do requisito que nenhum cartão carrega com o "
+                  "mesmo texto. Ambíguo, então nada mudou: escreva o critério do requisito, "
+                  "palavra por palavra, num cartão, e depois tire este."),
+        "en": ("I cannot tell whether {detail} on {number} is a criterion of the requirement in "
+               "other words, and a criterion of the requirement is carried by no card in its own "
+               "words. It is ambiguous, so nothing changed: write the requirement's criterion "
+               "word for word on a card, then take this one off.")},
+    "dependency": {
+        "pt-BR": "o {number} não pode esperar por {detail}. Nada mudou.",
+        "en": "{number} cannot wait for {detail}. Nothing changed."},
+    "named_in_criteria": {
+        "pt-BR": ("os critérios do {number} citam {detail}, então ele espera por eles mesmo sem "
+                  "dependências declaradas. Nada mudou: para ele não esperar, tire a citação do "
+                  "critério."),
+        "en": ("the criteria of {number} name {detail}, so it waits for them even with no "
+               "dependency declared. Nothing changed: to stop the wait, take the name out of the "
+               "criterion.")},
+    "verified_unknown": {
+        "pt-BR": ("“{detail}” não é um critério do {number}, então não sei dizer como ele é "
+                  "verificado. Nada mudou."),
+        "en": ("“{detail}” is not a criterion of {number}, so I cannot say how it is verified. "
+               "Nothing changed.")},
     "started": {
         "pt-BR": ("o {number} já está em “{column}”: a fábrica pegou ele e trabalha com o texto "
                   "que leu quando começou. Mudar agora mexeria no alvo sem ninguém ver. Se algo "
@@ -4392,22 +4825,28 @@ _CORRECTION_REFUSED = {
 }
 
 
-def correction_refused(reason: str, *, number: str, column: str = "",
+def correction_refused(reason: str, *, number: str, column: str = "", detail: str = "",
                        language: str | None = None) -> str:
     return _pick(_CORRECTION_REFUSED[reason], language).format(number=ref_label(number),
-                                                               column=column)
+                                                               column=column, detail=detail)
 
 
 #: A card that carries out a requirement is not corrected: said BEFORE any confirmation, with the
 #: path that exists (a new version of the requirement, then `[[ALINHAR]]`), and after a yes that
 #: could not be applied, saying so first (#994).
 _CORRECTION_THROUGH_REQUIREMENT = {
-    "pt-BR": ("o {card} segue {requirement}, então não corrijo o cartão direto: a mudança é feita "
-              "no requisito. Me diga o que muda nele, que eu proponho o texto novo; depois de "
-              "acordado, eu alinho o cartão a ele."),
-    "en": ("{card} follows {requirement}, so I do not correct the card directly: the change is "
-           "made in the requirement. Tell me what changes in it and I will propose the new text; "
-           "once it is agreed, I realign the card to it."),
+    "pt-BR": ("o {card} segue {requirement}, então não corrijo o texto do cartão direto. Se o "
+              "que muda é o que o produto promete, a mudança é feita no requisito: me diga o que "
+              "muda nele, que eu proponho o texto novo e, depois de acordado, alinho o cartão a "
+              "ele. Se muda só como o trabalho está dividido (critérios que o cartão carrega, "
+              "como cada um é verificado, do que ele espera), o requisito fica como está e eu "
+              "corrijo a divisão do cartão."),
+    "en": ("{card} follows {requirement}, so I do not correct the card's text directly. If what "
+           "changes is what the product promises, the change is made in the requirement: tell me "
+           "what changes in it and I will propose the new text, and once it is agreed I realign "
+           "the card to it. If only how the work is split changes (the criteria the card "
+           "carries, how each is verified, what it waits for), the requirement stays as it is "
+           "and I correct the split of the card."),
 }
 _THE_REQUIREMENT_A_CARD_FOLLOWS = {"pt-BR": "o requisito {number}", "en": "requirement {number}"}
 _A_REQUIREMENT = {"pt-BR": "um requisito", "en": "a requirement"}
@@ -4485,6 +4924,56 @@ def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str
     if bar_changed:
         note += (before["bar"].format(items="\n".join(f"- {c}" for c in old_bar)) if old_bar
                  else before["no_bar"])
+    return note
+
+
+_SPLIT_NOTE = {
+    "pt-BR": {"head": "{sig} Corrigi a divisão deste cartão a pedido de {actor}: {what}. O "
+                      "requisito não mudou.",
+              "criteria": "os critérios de aceite", "depends": "do que ele espera",
+              "verified": "como cada critério é verificado", "and": " e ",
+              "was_criteria": "\n\nOs critérios de aceite diziam antes:\n{items}",
+              "was_depends": "\n\nAntes ele esperava por: {items}.",
+              "no_depends": "\n\nAntes ele não esperava por nenhum cartão.",
+              "now_depends": " Agora ele espera por: {items}.",
+              "now_none": " Agora ele não espera por nenhum cartão.",
+              "was_verified": "\n\nA verificação dizia antes:\n{items}",
+              "no_verified": "\n\nAntes não havia verificação escrita."},
+    "en": {"head": "{sig} I corrected the split of this card at the request of {actor}: {what}. "
+                   "The requirement did not change.",
+           "criteria": "the acceptance criteria", "depends": "what it waits for",
+           "verified": "how each criterion is verified", "and": " and ",
+           "was_criteria": "\n\nThe acceptance criteria said before:\n{items}",
+           "was_depends": "\n\nIt waited for: {items}.",
+           "no_depends": "\n\nIt waited for no card before.",
+           "now_depends": " It now waits for: {items}.",
+           "now_none": " It now waits for no card.",
+           "was_verified": "\n\nThe verification said before:\n{items}",
+           "no_verified": "\n\nThere was no written verification before."},
+}
+
+
+def split_note(*, actor: str, criteria: list[str] | None = None, depends: list[str] | None = None,
+               verified: list[str] | None = None, now_depends: list[str] | None = None,
+               language: str | None = None, agent_name: str = "") -> str:
+    """The comment a split correction leaves: what moved, and what it said before. Each argument
+    is the OLD text of the part that changed, or None for a part that did not."""
+    words = _pick(_SPLIT_NOTE, language)
+    moved = [w for w, old in (("criteria", criteria), ("depends", depends),
+                              ("verified", verified)) if old is not None]
+    note = words["head"].format(sig=signature(agent_name, language=language),
+                                what=words["and"].join(words[w] for w in moved), actor=actor)
+    if criteria is not None:
+        note += (words["was_criteria"].format(items="\n".join(f"- {c}" for c in criteria))
+                 if criteria else _pick(_CORRECTION_BEFORE, language)["no_bar"])
+    if depends is not None:
+        note += (words["was_depends"].format(items=", ".join(depends)) if depends
+                 else words["no_depends"])
+        note += (words["now_depends"].format(items=", ".join(now_depends)) if now_depends
+                 else words["now_none"])
+    if verified is not None:
+        note += (words["was_verified"].format(items="\n".join(f"- {c}" for c in verified))
+                 if verified else words["no_verified"])
     return note
 
 

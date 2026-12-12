@@ -15,9 +15,8 @@ ACTS = "beeverforge/runtime/temporal/activities.py"
 MUTATIONS = [
     ("a running prerequisite no longer holds its dependent (the `d in running` clause)",
      ACTS,
-     "and ((d in in_column and not waits_back(d, me))\n"
-     "                                       or d in running)), None)\n",
-     "and ((d in in_column and not waits_back(d, me)))), None)\n"),
+     "and ((d in in_column and not waits_back(d, me)) or d in running\n",
+     "and ((d in in_column and not waits_back(d, me))\n"),
 
     ("only an ADMITTED prerequisite holds (`admitted` instead of `in_column`): a box-gated card "
      "holds nothing",
@@ -37,13 +36,13 @@ MUTATIONS = [
 
     ("an engine error is swallowed again: the scan fails open",
      ACTS,
-     "        async for wf in engine_client().list_workflows(\n"
+     "        async for wf in (engine or engine_client()).list_workflows(\n"
      "                'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'):\n"
      "            name, ref = parse_job_id(wf.id, known_projects=names)\n"
      "            if name == project_name and ref:\n"
      "                running.add(key(ref))\n",
      "        try:\n"
-     "            async for wf in engine_client().list_workflows(\n"
+     "            async for wf in (engine or engine_client()).list_workflows(\n"
      "                    'WorkflowType = \"JobWorkflow\" AND ExecutionStatus = \"Running\"'):\n"
      "                name, ref = parse_job_id(wf.id, known_projects=names)\n"
      "                if name == project_name and ref:\n"

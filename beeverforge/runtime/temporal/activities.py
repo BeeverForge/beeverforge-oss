@@ -1117,6 +1117,66 @@ def _belongs_elsewhere_said(project, tracker, issue: str) -> str:
                                   language=getattr(project, "language", None)) if home else ""
 
 
+def _not_ready(project, tracker, ticket, manifest, checkout, lang: str) -> str:
+    """Why `ticket` cannot start — one plain sentence in `lang` — or `""` when it can (S1)."""
+    from beeverforge.product import readiness
+
+    problems = _what_stops_it(project, tracker, ticket, manifest, checkout)
+    return readiness.start_reason(problems, lang) if problems else ""
+
+
+def _what_stops_it(project, tracker, ticket, manifest, checkout) -> list:
+    """The problems that stop `ticket` from starting, in `readiness.ORDER` — `[]` when none does.
+
+    THE QUESTION BEFORE THE SIZER, ASKED OF DATA THE WORKER ALREADY HOLDS: the card, the manifest's
+    blocking gates, the cards its criteria name (their state read from the tracker, at most
+    `_REFS_LOOKED_UP`), and the code repository's checkout for what the builder can open. Pure
+    after that (`product/readiness.py`). A failure to ASK is not a verdict: it is said, loudly, and
+    the card goes on to be sized as it was — the gate can only ever help."""
+    from beeverforge.product import readiness
+
+    try:
+        board: dict[str, str] = {}
+        for ref in readiness.mentioned(ticket)[:_REFS_LOOKED_UP]:
+            if ref.startswith("REQ-"):
+                continue
+            try:
+                board[ref] = str(getattr(tracker.get_ticket(ref), "state", None) or "open")
+            except Exception as exc:  # noqa: BLE001 — a number the tracker does not know is no card
+                activity.logger.info("readiness: %s is not a card of this board (%s)", ref,
+                                     str(exc)[:80])
+        root = Path(checkout).resolve()
+
+        def reach(path: str) -> bool:
+            try:
+                target = (root / path).resolve()
+                target.relative_to(root)
+                return target.is_file()
+            except (OSError, ValueError):
+                return False
+
+        found = readiness.readiness(ticket, board=board, gates=readiness.gates_of(manifest),
+                                    builder_reach=reach)
+        problems = [p for p in found if p.kind in readiness.START_BLOCKS]
+        for warned in (p for p in found if p.kind not in readiness.START_BLOCKS):
+            logs.announce(activity.logger, f"BEEVERFORGE_READINESS_WARNING: {project.name} "
+                          f"{ticket.id} — {warned.text}", logging.INFO)
+    except Exception as exc:  # noqa: BLE001 — see the docstring
+        logs.announce(activity.logger, f"BEEVERFORGE_READINESS_DEGRADED: could not ask whether "
+                                       f"{project.name} {ticket.id} is ready ({str(exc)[:160]}) — "
+                                       f"it is sized as before", logging.WARNING)
+        return []
+    if problems:
+        logs.announce(activity.logger, f"BEEVERFORGE_NOT_READY: {project.name} {ticket.id} — "
+                      + "; ".join(f"{p.kind} {list(p.refs)}" for p in problems), logging.INFO)
+    return problems
+
+
+#: The most cards one card's criteria are looked up for; past it the rest are not looked up, so they
+#: are not taken for cards (a number the board does not know is no card).
+_REFS_LOOKED_UP = 8
+
+
 def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     """Judge the ticket BEFORE launching any Fargate. Every failure path returns fit+degraded
     — the gate can only ever help; it must never become a new way to block the pipeline."""
@@ -1246,6 +1306,31 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     if manifest.e2e_workflow and manifest.e2e_label.lower() in ticket.labels:
         return degrade("e2e ticket")
 
+    # A CARD THAT CANNOT START IS RETURNED WITH ITS REASON, NOT BUILT AND THEN STOPPED (S1). Before
+    # the sizer, which would spend a model on a card nobody can prove, and without holding the
+    # floor: the card goes to Needs Action through its door with the one sentence, the workflow ends
+    # SKIPPED, and the next card in the queue starts.
+    from beeverforge.product import readiness as _readiness
+
+    stops = _what_stops_it(project, tracker, ticket, manifest, repo_path)
+    unready = _readiness.start_reason(stops, _lang) if stops else ""
+    if unready:
+        # S4: material the builder cannot open is the product role's to settle from the record,
+        # and the requester's only where the record cannot. Everything else stays as it was.
+        if {p.kind for p in stops} == {_readiness.UNCITED_MATERIAL}:
+            wanted = [tl_voice.say(tl_voice.NARRATION, "ask.material-question", _lang, what=ref)
+                      for p in stops for ref in p.refs]
+            asked = _ask_the_record_first(project, tracker, ticket, wanted, trigger="material",
+                                          lang=_lang, repo=repo)
+            if asked.took_the_card:
+                _pf_emit(events, inp.project, inp.issue, "note",
+                         f"asked before starting — {asked.note}", verdict="asked")
+                return PreflightVerdict(verdict="asked", reasons=asked.note)
+        _pf_emit(events, inp.project, inp.issue, "note", f"not ready to start — {unready}",
+                 verdict="not_ready")
+        _return_unready(project, tracker, ticket, unready, _lang)
+        return PreflightVerdict(verdict="not_ready", reasons=unready)
+
     # THE CHECKOUT THE CONTEXT IS READ FROM, whether or not the sizer may explore it (#82, its
     # review): the job resolves its profile and reads its documents from the synced checkout, so
     # the sizer does too. `project.repo_path` is the registry's value, which on a worker is not a
@@ -1313,6 +1398,18 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         _pf_emit(events, inp.project, inp.issue, "note",
                  "verdict: FIT — one small change, proceeding into the pipeline", verdict="fit")
 
+    # S4: what the sizer could not settle goes to the product role first, and to the requester only
+    # where the record cannot. When the card is settled or waiting on a person it is not sized
+    # again until it comes back; when nobody could be asked, the card is parked as it was.
+    if verdict.verdict == "unclear" and verdict.questions:
+        asked = _ask_the_record_first(project, tracker, ticket, list(verdict.questions),
+                                      trigger="unclear", lang=_lang, repo=repo)
+        if asked.took_the_card:
+            _pf_emit(events, inp.project, inp.issue, "note", f"asked before starting — "
+                     f"{asked.note}", verdict="asked")
+            return PreflightVerdict(verdict="asked", reasons=asked.note,
+                                    questions=list(verdict.questions))
+
     # Surface the judgment on the ticket so the operator sees WHY before anything runs.
     try:
         if verdict.verdict == "unclear":
@@ -1330,6 +1427,55 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     except Exception:  # noqa: BLE001 — commentary is cosmetic
         activity.logger.warning("could not comment the sizing verdict on #%s", inp.issue)
     return verdict
+
+
+def _ask_the_record_first(project, tracker, ticket, questions: list[str], *, trigger: str,
+                          lang: str, repo: str = "", once: bool = False):
+    """The Tech Lead's questions about `ticket`, to the product role first and to the requester only
+    where the record cannot settle them (flow v2 S4, ADR-0048 as amended). On by default: it does
+    not read `okf_gate` or `preflight.gather`. Never raises — `Asked.took_the_card` says whether the
+    card is settled and requeued or waiting on a person; otherwise the caller does what it did
+    before, and the reason is in `Asked.degraded` and the log."""
+    from beeverforge.credentials import bot_identity
+    from beeverforge.runtime.temporal import asks
+
+    try:
+        return asks.ask_first(project, tracker, ticket, questions, trigger=trigger, lang=lang,
+                              repo=repo, comment=_queued(project, tracker).comment, now=_now_iso,
+                              event_id=_this_activitys_event, poster=bot_identity().login or "",
+                              once=once)
+    except Exception as exc:  # noqa: BLE001 — asking informs; it never fails a job
+        activity.logger.warning("BEEVERFORGE_ASK_FAILED: asking before starting %s %s failed (%s) "
+                                "— the card is handled as before", project.name, ticket.id,
+                                str(exc)[:160], exc_info=True)
+        return asks.Asked(degraded=f"ask: {str(exc)[:160]}")
+
+
+def _return_unready(project, tracker, ticket, reason: str, lang: str) -> None:
+    """Say `reason` on the card and take it out of TO-DO, so the next poll does not pick it up and
+    say it again: through the card's door, as the gather parks the card it asks about. When the door
+    refuses or fails the reason is still commented, and the log says the card stayed."""
+    from beeverforge.lifecycle import CardEvent, transition
+    from beeverforge.techlead import voice as tl_voice
+
+    note = tl_voice.say(tl_voice.NARRATION, "preflight.not-ready", lang, why=reason)
+    try:
+        moved = transition(project, ticket.id, CardEvent.PARKED, by="the workflow",
+                           facts={"job_state": JobState.NEEDS_REFINEMENT.value, "note": note},
+                           tracker=tracker, event_id=_this_activitys_event("parked"))
+        if not moved.refused:
+            return
+        activity.logger.warning("BEEVERFORGE_NOT_READY_STAYED: the card's door refused to move "
+                                "%s %s (%s) — the reason is commented and the card stays",
+                                project.name, ticket.id, moved.refused[:120])
+    except Exception as exc:  # noqa: BLE001 — the reason below is still said
+        activity.logger.warning("BEEVERFORGE_NOT_READY_STAYED: could not move %s %s (%s) — the "
+                                "reason is commented and the card stays", project.name, ticket.id,
+                                str(exc)[:120])
+    # ONCE, THOUGH THE CARD STAYS IN TO-DO: every poll reads it again, and the same reason posted
+    # again is a comment per poll. `_say_on_the_card` keeps the thread and the process in mind, and
+    # logs a comment it could not post (`BEEVERFORGE_PICKUP_WAIT_UNSAID`).
+    _say_on_the_card(project, tracker, ticket.id, note)
 
 
 def _clipped(text: str, limit: int) -> str:
@@ -1854,6 +2000,14 @@ async def preflight_check(inp: PreflightInput) -> PreflightVerdict:
 CARD_QUESTION_CHASE_AFTER_HOURS = 48.0
 
 
+def _utcnow():
+    """The sweep's clock — a seam, so the chase at 48 hours is testable under Temporal's skipped
+    time, where the activity itself still runs on the real one."""
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC)
+
+
 def _worker_checkout(project, repo: str):
     """The worker's own synced checkout of `repo` and the manifest read from it — the same three
     steps `_do_preflight` takes, for the same reasons written there. Returns
@@ -2236,8 +2390,9 @@ def _do_card_question_sweep(project_name: str) -> str:  # noqa: C901 — one rou
     """Read the cards the factory asked a question on; record the answers that arrived, in the
     requester's name; return the cards to the queue; chase once (ADR-0048 §6). Silent when
     nothing is open."""
-    from datetime import UTC, datetime
+    from datetime import datetime
 
+    from beeverforge.knowledge import ask as ask_module
     from beeverforge.knowledge import gather as g
     from beeverforge.memory import store as loop_store
     from beeverforge.memory.ledger import (
@@ -2284,7 +2439,7 @@ def _do_card_question_sweep(project_name: str) -> str:  # noqa: C901 — one rou
             if loop.state == OPEN:
                 try:
                     opened = datetime.fromisoformat(loop.ts)
-                    age_h = (datetime.now(UTC) - opened).total_seconds() / 3600
+                    age_h = (_utcnow() - opened).total_seconds() / 3600
                 except ValueError:
                     age_h = 0.0
                 due = chase_due([loop], hours_open={(loop.kind, loop.subject, loop.about): age_h},
@@ -2299,11 +2454,23 @@ def _do_card_question_sweep(project_name: str) -> str:  # noqa: C901 — one rou
         paths = [p for p in (ctx.get("paths") or "").split("\n") if p.strip()]
         from beeverforge.product.module import ProductModule
 
+        # THE TECH LEAD'S OWN QUESTION (S4) is about a requirement and not about a file: the answer
+        # is recorded as a decision on it, so the product role answers it alone next time, and it
+        # is written on the card, where the builder and the next readiness check read it.
+        trigger = ctx.get("trigger", "")
+        number = (ctx.get("requirement") or "").strip()
+        asked_about = (paths[0] if paths else
+                       (" ".join(ctx.get("question", "").split())[:120] if trigger
+                        else f"card {ref}"))
         result = ProductModule(project, via="api").record_answer(
-            about=(paths[0] if paths else f"card {ref}"), question=ctx.get("question", ""),
-            answer=hit.body, said_by=hit.author, where=f"card #{ref}")
+            about=asked_about, question=ctx.get("question", ""),
+            answer=hit.body, said_by=hit.author, where=f"card #{ref}",
+            **({"requirement": int(number)} if number.isdigit() else {}))
         recorded = bool(result.ok or result.existed)
-        if recorded:
+        if trigger:
+            _write_the_answer_on_the_card(tracker, ref, question=ctx.get("question", ""),
+                                          answer=hit.body, who=hit.author, lang=lang)
+        if recorded and paths:
             _answer_into_bundle(project, repo=ctx.get("repo", ""), paths=paths,
                                 question=ctx.get("question", ""), answer=hit.body, by=hit.author,
                                 at=now,
@@ -2333,9 +2500,46 @@ def _do_card_question_sweep(project_name: str) -> str:  # noqa: C901 — one rou
             activity.logger.warning("card questions: #%s answered but could not be returned to the "
                                     "queue, and nothing records it — left for a person", ref)
         answered += 1
+        if trigger == ask_module.REQUIREMENT_PARK:
+            # THE PARKED JOB HOLDS ITS LANE: the round that owns the engine client resumes it
+            rows.append(_a_resume_is_due(ref, about=loop.about, ts=now, by=hit.author))
     if rows:
         loop_store.write(project.name, rows)
     return f"answered:{answered} chased:{chased} open:{len(open_qs) - answered}"
+
+
+def _a_resume_is_due(ref: str, *, about: str, ts: str, by: str):
+    """The row that says a parked job's question was answered and its resume is due (`RESUME_DUE`):
+    the tech-lead's round sends it and closes it. A work item for the engine client, not a promise
+    about a card, which is why it is its own kind and is opened here and not through the door."""
+    from beeverforge.memory.ledger import RESUME_DUE, open_loop
+
+    return open_loop(RESUME_DUE, str(ref).lstrip("#"), owner="techlead", about=about, ts=ts,
+                     context={"answered_by": by})
+
+
+def _write_the_answer_on_the_card(tracker, ref: str, *, question: str, answer: str, who: str,
+                                  lang: str) -> bool:
+    """What the requester answered, as a quoted line on the card's own body (S4): where the builder
+    reads it, and where readiness finds the quotation it asked for. Best-effort and said when it
+    does not land — the answer is on the card as a comment either way."""
+    from beeverforge.knowledge import ask as knowledge_ask
+    from beeverforge.techlead import voice as tl_voice
+
+    try:
+        ticket = tracker.get_ticket(ref)
+        body = knowledge_ask.with_section(
+            getattr(ticket, "raw", "") or "",
+            tl_voice.say(tl_voice.NARRATION, "ask.card-heading.person", lang, who=who),
+            [tl_voice.say(tl_voice.NARRATION, "ask.card-qa", lang, question=question,
+                          answer=answer)])
+        if body != (getattr(ticket, "raw", "") or ""):
+            tracker.update_body(f"#{str(ref).lstrip('#')}", body)
+        return True
+    except Exception as exc:  # noqa: BLE001 — the comment holds the answer; the log says what failed
+        activity.logger.warning("BEEVERFORGE_ASK_CARD_NOT_WRITTEN: could not write the answer on "
+                                "#%s (%s) — it stays a comment", ref, str(exc)[:120])
+        return False
 
 
 @activity.defn
@@ -2467,8 +2671,16 @@ async def purge_expired_records() -> str:
     its own TTL) or keeps nothing has no `purge_expired`, and that is said rather than skipped in
     silence. One line in the log either way, so an operator can see the sweep ran and what it did.
     """
+    from beeverforge.memory import transcript
     from beeverforge.observability.registry import deployment_metrics_sink, metrics_sink_kind
 
+    # BEFORE ANYTHING IS DELETED: conversation rows written with a 180-day expiry are re-stamped to
+    # none, so the first purge after the upgrade does not delete what a person was promised would
+    # stay. It raises when the store will not take it, and then nothing is purged - the next tick
+    # tries again.
+    restamped = await asyncio.to_thread(transcript.keep_forever)
+    if restamped:
+        activity.logger.info("BEEVERFORGE_CONVERSATIONS_KEPT_FOR_GOOD rows=%d", restamped)
     kind = metrics_sink_kind()
     purge = getattr(deployment_metrics_sink(), "purge_expired", None)
     if not callable(purge):
@@ -2478,6 +2690,25 @@ async def purge_expired_records() -> str:
     purged = await asyncio.to_thread(purge)
     activity.logger.info("BEEVERFORGE_METRICS_PURGED kind=%s rows=%d", kind, purged)
     return f"purged {purged} expired row(s) from the {kind} store"
+
+
+@activity.defn
+async def back_up_product_state() -> str:
+    """Write today's dated archive of what cannot be rebuilt (`beeverforge/backup.py`) into
+    `BEEVERFORGE_BACKUP_DIR`, and say what it wrote. The schedule exists only while the directory is
+    set; an unset one reaching here (the variable removed since the last boot) is SAID, not a
+    failure. A run that could not write raises, so the engine shows it failed and the next day's is
+    the retry."""
+    from beeverforge import backup
+
+    try:
+        report = await asyncio.to_thread(backup.run)
+    except backup.NotConfigured as exc:
+        activity.logger.info("BEEVERFORGE_BACKUP_SKIPPED %s", exc)
+        return f"no backup written: {exc}"
+    said = report.said()
+    activity.logger.info("BEEVERFORGE_BACKUP_WRITTEN %s", said)
+    return said
 
 
 @activity.defn
@@ -4429,7 +4660,8 @@ async def scan_todo(inp: ScanInput) -> list[str]:
     # A CARD ANOTHER DEPLOYMENT CLAIMED IS NOT WAITING (#749): left out here, before the lane and
     # the floor count it, so it takes no slot this deployment could give a card nobody works
     admitted = await _not_claimed_elsewhere(project, admitted)
-    admitted = await _not_while_a_prerequisite_is_open(inp.project, open_refs, admitted, read)
+    admitted = await _not_while_a_prerequisite_is_open(inp.project, open_refs, admitted, read,
+                                                       tracker=tracker)
     # THE ORDER, THEN THE PROJECT'S LANE, THEN THE FLOOR (#473). Each cut keeps the FIRST cards of
     # `admitted`, so the lane keeps the cards `pickup_priority` puts first, as the floor's cut does.
     if priority:
@@ -4470,6 +4702,47 @@ def _without_the_cards_missing_a_required_label(project_name: str, admitted: lis
                 ", ".join(required))
     _held_for_labels_said[project_name] = set(held)
     return kept
+
+
+#: What a card was told it waits for, per process: `(project, card, sentence)`. A worker that
+#: restarts reads the card's thread before saying it again (`_say_on_the_card`). A BoundedDict: an
+#: evicted entry costs one read of that card's thread, never a repeated comment.
+_WAITS_SAID: BoundedDict[tuple[str, str, str], bool] = BoundedDict(4096)
+
+
+def _not_found(exc: Exception) -> bool:
+    """Whether a read of a card failed because the tracker has no such card — and not because it
+    could not be asked just now (a rate limit, a network error), which says nothing about it."""
+    if isinstance(exc, (LookupError, FileNotFoundError)):
+        return True
+    said = str(exc).lower()
+    return any(w in said for w in ("not found", "could not resolve", "404", "no such"))
+
+
+def _say_on_the_card(project, tracker, ref: str, sentence: str) -> None:
+    """Say `sentence` on the card `ref` once — in this process, and in its thread across restarts.
+
+    BEST EFFORT AND LOGGED: a card that cannot be told what it waits for still waits, and the scan
+    never stops for a comment; the log line names the card. THE COMMENT IS QUEUED past the forge's
+    rate limit (#699): it is said once, so nothing else would say it after the reset."""
+    key = (project.name, str(ref), sentence)
+    if key in _WAITS_SAID:
+        return
+    try:
+        thread = None
+        try:
+            thread = tracker.comments(ref)
+        except Exception as exc:  # noqa: BLE001 — an unread thread repeats at worst, never blocks
+            activity.logger.info("the thread of %s could not be read before saying a wait (%s)",
+                                 ref, exc)
+        if not any(sentence == (getattr(c, "body", "") or "").strip() for c in thread or []):
+            says = _queued(project, tracker)
+            says.comment(ref, sentence)
+    except Exception as exc:  # noqa: BLE001 — the wait holds the card whether or not it was said
+        activity.logger.warning("BEEVERFORGE_PICKUP_WAIT_UNSAID %s — the card could not be told "
+                                "(%s): %s", ref, exc, sentence)
+        return
+    _WAITS_SAID[key] = True
 
 
 async def _not_claimed_elsewhere(project, admitted: list[str]) -> list[str]:
@@ -4515,21 +4788,37 @@ async def _not_claimed_elsewhere(project, admitted: list[str]) -> list[str]:
 
 async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[str],
                                             admitted: list[str],
-                                            read: dict[str, object]) -> list[str]:
-    """`admitted`, without the cards that wait (`depends_on`) on a card still open (#874).
+                                            read: dict[str, object], *,
+                                            tracker=None, engine=None) -> list[str]:
+    """`admitted`, without the cards that wait (`depends_on`, or the cards their criteria name when
+    they declare none) on a card still open (#874, lot 3 S2).
 
     OPEN IS: in the pickup column (open, whether this scan admits it or not — a card its box gate
     holds still holds what waits on it, down a chain), or running as a job of this project (a card
     in progress or parked). A card closed, or not on this board, holds nothing. On a floor of one
     slot ADR-0010's single line already keeps this; with several nothing did.
 
-    NO READ OF ITS OWN: what a card waits on is in the card the open check already read, and the
-    running jobs are the engine's list the project's lane reads. That list is asked only when an
-    admitted card waits on a card that is not in the column. A card in a cycle of waits is not
-    held by its own cycle, so the cycle cannot hold its cards for ever."""
+    A WAIT THAT CAN NEVER END IS REPORTED, NOT KEPT: a card waiting on a card closed without
+    delivery (not planned, a duplicate), or one the tracker does not know, starts, and says so on
+    its own card. A card that is held says on its card which cards it waits for, once.
+
+    NO READ OF ITS OWN FOR A LIVE WAIT: what a card waits on is in the card the open check already
+    read, and the running jobs are the engine's list the project's lane reads. That list is asked
+    only when an admitted card waits on a card that is not in the column. The one read made is of
+    a card that is neither in the column nor running, to tell a delivered card from a dead wait.
+    A card in a cycle of waits is not held by its own cycle, so the cycle cannot hold its cards for
+    ever.
+
+    `engine` is the client that lists the running jobs when the caller is not an activity (the
+    panel's "Scan TO-DO now" button, which holds its own); an activity leaves it out and the
+    worker's client is used."""
+    from beeverforge.lifecycle.ports import withdrawn
     from beeverforge.runtime.card_repo import _is_default_repo, _ref_repo
+    from beeverforge.runtime.waits import said_dead, said_waits
+    from beeverforge.runtime.waits import waits_of as card_waits
 
     project = ProjectRegistry().get(project_name)
+    language = getattr(project, "language", None)
 
     def key(ref: object) -> str:
         """ONE SPELLING PER CARD: qualified the same way on both sides, so `acme/api#1` and `1`
@@ -4537,8 +4826,12 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
         repo, bare = _ref_repo(project, ref)
         return (bare if _is_default_repo(project, repo) else f"{repo}#{bare}").upper()
 
+    def written(ref: str) -> dict[str, str]:
+        """`{key: the spelling the card wrote}` for what `ref` waits for."""
+        return {key(d): str(d) for d in card_waits(read.get(ref))}
+
     def waits_of(ref: str) -> list[str]:
-        return [key(d) for d in (getattr(read.get(ref), "depends_on", None) or [])]
+        return list(written(ref))
 
     if not any(waits_of(ref) for ref in admitted):
         return admitted
@@ -4552,7 +4845,7 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
         # FAILS CLOSED: when the running jobs cannot be listed, whatever error the engine raises
         # reaches the activity, which retries. Answering from the column alone would start a card
         # beside a prerequisite that is running (the project's lane reads the same list, unguarded)
-        async for wf in engine_client().list_workflows(
+        async for wf in (engine or engine_client()).list_workflows(
                 'WorkflowType = "JobWorkflow" AND ExecutionStatus = "Running"'):
             name, ref = parse_job_id(wf.id, known_projects=names)
             if name == project_name and ref:
@@ -4571,17 +4864,86 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                 todo.extend(graph.get(at, []))
         return False
 
+    still_open: set[str] = set()   # read, and open: a card in Backlog, in review, anywhere
+    # NOT READ THIS SCAN (a rate limit, the network): it holds what waits on it until a scan reads
+    # it, and it is never said to be dead or open — a failed read is no verdict on the card
+    unread: set[str] = set()
+
+    def holding(ref: str) -> list[str]:
+        me = key(ref)
+        return [d for d in waits_of(ref)
+                if d != me and ((d in in_column and not waits_back(d, me)) or d in running
+                                or d in still_open or d in unread)]
+
+    # WHAT THE COLUMN READ ALREADY HOLDS, by card: a closed card that stayed in the column is
+    # answered without a read
+    seen_closed = {key(r): t for r, t in read.items()}
+    dead: dict[str, bool | None] = {}      # key -> closed (True) / not found (False) / alive (None)
+
+    async def is_dead(dep: str, spelled: str) -> bool | None:
+        if dep not in dead:
+            card = seen_closed.get(dep)
+            from_the_column = card is not None
+            if card is None and tracker is not None:
+                try:
+                    card = await asyncio.to_thread(tracker.get_ticket, spelled)
+                except Exception as exc:  # noqa: BLE001 — a card that cannot be asked about is not dead
+                    if _not_found(exc):
+                        dead[dep] = False
+                        return False
+                    activity.logger.warning("BEEVERFORGE_PICKUP_WAIT_UNREAD the card %s a wait "
+                                            "names could not be read (%s): what waits on it does "
+                                            "not start this tick, and it is not called dead",
+                                            dep, exc)
+                    dead[dep] = None
+                    unread.add(dep)
+                    return None
+            closed = str(getattr(card, "state", None) or "open").lower() == "closed"
+            dead[dep] = True if closed and withdrawn(card) else None
+            if card is not None and not closed and not from_the_column:
+                # (a card the column read holds by `in_column`, never through here)
+                # OPEN BUT IN NO COLUMN THIS SCAN READS AND NOT RUNNING (a card still in Backlog:
+                # every breakdown's cards start there): not delivered, so it holds what waits on it
+                still_open.add(dep)
+        return dead[dep]
+
     out: list[str] = []
     for ref in admitted:
-        me = key(ref)
-        before = next((d for d in waits_of(ref)
-                       if d != me and ((d in in_column and not waits_back(d, me))
-                                       or d in running)), None)
-        if before is None:
+        held_by = holding(ref)
+        if not held_by:
+            # WHAT A CARD OUTSIDE THE COLUMN IS, asked only when nothing in the column or running
+            # holds this one already: a prerequisite open in Backlog holds it too (card #53 again)
+            outside_waits = {dep: spelled for dep, spelled in written(ref).items()
+                             if not (dep in in_column or dep in running or dep == key(ref))}
+            for dep, spelled in outside_waits.items():
+                await is_dead(dep, spelled)
+            held_by = holding(ref)
+        if not held_by:
             out.append(ref)
+            # a wait that can never end is said, and the card goes on
+            for dep, spelled in outside_waits.items():
+                verdict = await is_dead(dep, spelled)
+                if verdict is None:
+                    continue
+                activity.logger.warning("BEEVERFORGE_PICKUP_WAIT_DEAD %s waits on %s, which %s: "
+                                        "not waiting for it", ref, spelled,
+                                        "was closed without delivery" if verdict
+                                        else "was not found")
+                await asyncio.to_thread(_say_on_the_card, project, tracker, ref,
+                                        said_dead(spelled, closed=verdict, language=language))
+            continue
+        # WHAT WAS READ OPEN IS SAID; what could not be read holds the card and is said nowhere
+        is_open = [d for d in held_by if d not in unread]
+        if not is_open:
+            activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started this tick: %s could "
+                                 "not be read", ref, ", ".join(held_by))
             continue
         activity.logger.info("BEEVERFORGE_PICKUP_WAITS %s is not started: it waits on %s, which "
-                             "is still open", ref, in_column.get(before, before))
+                             "is still open", ref, ", ".join(in_column.get(d, d) for d in is_open))
+        if tracker is not None:
+            spelled = written(ref)
+            await asyncio.to_thread(_say_on_the_card, project, tracker, ref,
+                                    said_waits([spelled[d] for d in is_open], language=language))
     return out
 
 
@@ -4675,12 +5037,21 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> l
     skipped it as already started, and a lane of two ran as a lane of one for as long as the card
     stayed (review of #479, measured on this function: `web-1` running, `["1", "2"]` waiting, a
     lane of two, answer `["1"]`)."""
-    from beeverforge.runtime.temporal import jobs_per_project
+    from beeverforge.runtime import lanes
     from beeverforge.runtime.temporal.view import parse_job_id
 
-    lane = jobs_per_project()
-    if lane <= 0 or not admitted:
+    if not admitted:
+        lanes.record(project_name, {})  # nothing waits: the board must not keep saying it does
         return admitted
+    try:
+        lane = lanes.lane_of(ProjectRegistry().get(project_name))
+    except KeyError:
+        # a project dropped from the registry between the scan and this cut: the activity keeps to
+        # the default lane instead of failing and being retried for ever
+        activity.logger.warning("BEEVERFORGE_LANE_PROJECT_UNKNOWN %s is not in the registry; "
+                                "keeping to the default lane of %d", project_name,
+                                lanes.DEFAULT_LANE)
+        lane = lanes.DEFAULT_LANE
     names = [p.name for p in ProjectRegistry().list()]
     running: list[str | None] = []  # the refs of this project's running jobs
     async for wf in engine_client().list_workflows(
@@ -4688,13 +5059,14 @@ async def _within_the_projects_lane(project_name: str, admitted: list[str]) -> l
         name, ref = parse_job_id(wf.id, known_projects=names)
         if name == project_name:
             running.append(ref)
-    waiting = [ref for ref in admitted if ref not in running]
-    room = max(0, lane - len(running))
-    if room < len(waiting):
+    kept, waits = lanes.cut(lane, running, admitted)
+    # WHAT WAITS BEHIND WHAT, left for the board (it reads it in the panel's process).
+    lanes.record(project_name, waits)
+    if waits:
         activity.logger.info("BEEVERFORGE_PROJECT_LANE %s: %d of %d running; %d of %d TO-DO "
                              "card(s) wait their turn", project_name, len(running), lane,
-                             len(waiting) - room, len(waiting))
-    return waiting[:room]
+                             len(waits), len(waits) + len(kept))
+    return kept
 
 
 async def _prove_an_expired_box(project: str, repo: str, key: str, held: str) -> None:
@@ -4935,6 +5307,20 @@ async def coordinator_advise(item: CoordinatorItem) -> dict:
                                   f"coordinate {item.project}#{item.issue}")  # type: ignore[return-value]
 
 
+def _the_failing_log(project, inp: HoldSyncInput) -> str:
+    """The failing CI log of the parked card's pull request, for the diagnosis (#1022); "" when
+    the park has no pull request or the forge cannot say. Said in the log when it cannot, because
+    a diagnosis without its log reads thinner than it is."""
+    if not inp.pr_url:
+        return ""
+    try:
+        return str(_forge_for(project).failed_ci_logs(pr=inp.pr_url) or "")
+    except Exception as exc:  # noqa: BLE001 — the diagnosis is best-effort; the note still stands
+        activity.logger.warning("diagnosing %s#%s without the failing log (%s)", inp.project,
+                                inp.issue, str(exc)[:160])
+        return ""
+
+
 def _do_diagnose(inp: HoldSyncInput) -> bool:
     """The tech lead on an IMPEDIMENT (ADR-0015): produce a HandOff and render it to BOTH surfaces
     — a rich ticket comment (durable) and the channel (the voice).
@@ -4965,7 +5351,8 @@ def _do_diagnose(inp: HoldSyncInput) -> bool:
     ref = str(inp.issue).strip()
 
     ho = diagnosis.diagnose(project, issue=inp.issue, state=inp.state, note=inp.note,
-                            tracker=tracker)
+                            tracker=tracker, branch=inp.branch,
+                            ci_log=_the_failing_log(project, inp))
     if ho is None:
         logs.announce(activity.logger, f"BEEVERFORGE_TECHLEAD: no parseable handoff for "
                                        f"{inp.project}#{inp.issue}", logging.WARNING)
@@ -5070,6 +5457,9 @@ def _breakdown_row(r) -> dict:
     return {"ok": bool(getattr(r, "ok", False)), "detail": str(getattr(r, "detail", "") or ""),
             "ref": str(getattr(r, "ref", "") or ""), "url": str(getattr(r, "url", "") or ""),
             "existed": bool(getattr(r, "existed", False)),
+            # THE CRITERIA A PERSON VERIFIES (#1085): without them the panel could not say that a
+            # card it was just told of waits for its requester
+            "manual_verify": [str(c) for c in getattr(r, "manual_verify", None) or []],
             "nothing_to_build": bool(getattr(r, "nothing_to_build", False)),
             "refusal": str(getattr(r, "refusal", "") or ""),
             "waits_for_code": bool(getattr(r, "waits_for_code", False)),
@@ -5115,6 +5505,9 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results) -> N
     try:
         text = await asyncio.to_thread(breakdown_told, project, inp.number, results,
                                        asked_for=inp.asked_for, language=inp.language or None)
+        # A CARD A PERSON VERIFIES IS ASKED ABOUT HERE (#1085, review), of its requester, in the
+        # conversation that started the breakdown: the first yes asked and this path did not
+        text += await _asked_about_what_a_person_verifies(project, inp, results)
         # THE HAPPENING'S ID, so a retried telling is one item the conversation drops
         run = activity.info().workflow_run_id if activity.in_activity() else ""
         await announce(project, id=f"breakdown-{inp.project}-{inp.number}" + (f"-{run}" if run
@@ -5123,6 +5516,24 @@ async def _tell_the_breakdown(project, inp: ProductBreakdownInput, results) -> N
     except Exception:  # noqa: BLE001 — the cards stand; only the telling failed, and says so
         activity.logger.exception("BEEVERFORGE_PRODUCT_BREAKDOWN_UNTOLD project=%s req=%s "
                                   "conversation=%s", inp.project, inp.number, inp.conversation)
+
+
+async def _asked_about_what_a_person_verifies(project, inp: ProductBreakdownInput, results) -> str:
+    """The question about each card of this breakdown a person verifies, staged for the requester
+    and returned to be said (`confirm.asked_after_a_breakdown`). NEVER COSTS THE TELLING: what was
+    filed is said whether or not the question could be asked, and one that could not is logged."""
+    from beeverforge.product.confirm import asked_after_a_breakdown
+
+    try:
+        return await asyncio.to_thread(
+            asked_after_a_breakdown, project, inp.number, results,
+            conversation=inp.conversation, room=inp.room, requester=inp.requester,
+            language=inp.language or None)
+    except Exception:  # noqa: BLE001 — the cards stand and are told; only the question was lost
+        activity.logger.exception("BEEVERFORGE_PRODUCT_MANUAL_VERIFY_UNASKED project=%s req=%s "
+                                  "conversation=%s — the question about a card a person verifies "
+                                  "could not be asked", inp.project, inp.number, inp.conversation)
+        return ""
 
 
 @activity.defn
@@ -7726,6 +8137,7 @@ async def techlead_watch(project_name: str) -> str:
     from beeverforge.runtime.temporal import view as tv_view
     from beeverforge.runtime.temporal.view import job_handle as tv_job_handle
     from beeverforge.runtime.temporal.view import parse_job_id as tv_parse_job_id
+    from beeverforge.techlead.classify import REQUIREMENT as CAUSE_REQUIREMENT_PARK
     from beeverforge.techlead.classify import classify, remedy_for
     from beeverforge.techlead.memory import learn_from, remedy_verdicts, temper
     from beeverforge.techlead.memory import signature as mem_signature
@@ -7737,6 +8149,7 @@ async def techlead_watch(project_name: str) -> str:
         Parked,
         report,
         watch,
+        what_the_oldest_stop_holds,
         worth_saying,
     )
 
@@ -7902,10 +8315,14 @@ async def techlead_watch(project_name: str) -> str:
     await asyncio.to_thread(_pull_requests_waiting, project, at_the_merge_gate)
 
     queued = await asyncio.to_thread(_queued_tickets, project)
+    # WHAT A STOP HOLDS (#1026): the lane carries one job, so every queued card waits behind
+    # the stop that holds it -- said on the oldest park, once, and not once per park.
+    what_the_oldest_stop_holds(parked, queued)
     state = FloorState(parked=parked, running=running, queued=queued,
                        long_running=long_running, at_a_gate=at_a_gate,
                        idle_minutes=_idle_minutes(parked, running),
-                       recent_causes=await asyncio.to_thread(_recent_causes, project_name))
+                       recent_causes=await asyncio.to_thread(_recent_causes, project_name),
+                       will_stop=await asyncio.to_thread(_queued_cards_that_will_stop, project))
 
     # ── MEMORY FIRST (ADR-0021). Before deciding anything, close what the world already resolved.
     #
@@ -7927,6 +8344,11 @@ async def techlead_watch(project_name: str) -> str:
     parked_now = {p.ticket: (mem_signature(p.note), classify(p.note, cause=p.cause).cause)
                   for p in parked}
     ledger = await asyncio.to_thread(loop_store.read, project_name)
+    # A PERSON ANSWERED A PARK'S QUESTION since the last tick: resume that job, once, here
+    due_rows = await _resume_what_is_due(client, project_name, ledger, parked_now)
+    if due_rows:
+        await asyncio.to_thread(loop_store.write, project_name, due_rows)
+        ledger = ledger + due_rows
     open_remedies = waiting(ledger, kind=REMEDY, owner=OWNER)
     # end-states for tickets gone from the floor, prefetched so the DECISION is a pure function
     # a test can hold row by row (remedy_verdicts) instead of logic buried in this activity
@@ -7998,6 +8420,28 @@ async def techlead_watch(project_name: str) -> str:
         here = next((p for p in parked if p.ticket == finding.ticket), None)
         verdict_now = classify(here.note if here else "", cause=here.cause if here else "")
         spent = here.attempts_spent if here else 0
+        # THE REQUIREMENT PARK ASKS THE RECORD FIRST (flow v2 S4): a job parked because the ticket
+        # itself is unclear or contradictory is a question, and the product role is asked it
+        # before a person is. The question is asked once per park (`once`); when the record
+        # settles it the parked job is resumed on the card as it now stands, and when it cannot
+        # the requester is asked, on the card.
+        if verdict_now.cause == CAUSE_REQUIREMENT_PARK and here is not None:
+            asked = await asyncio.to_thread(_ask_about_a_requirement_park, project,
+                                            finding.ticket, here.note)
+            if asked is not None and asked.took_the_card:
+                finding.resumable = False
+                finding.action = asked.note
+                if asked.outcome == "answered":
+                    sent, owed = await _resume_or_owe_the_settled_park(
+                        client, project_name, finding.ticket)
+                    if sent:
+                        resumed.append(finding.ticket)
+                        outcomes[finding.key] = RESUMED
+                    else:
+                        outcomes[finding.key] = RESUME_FAILED
+                        opened.extend(owed)
+                acted.append(finding)
+                continue
         tempered = temper(
             remedy_for(verdict_now, already_spent=spent, language=lang), history.get(sig),
             language=lang)
@@ -8068,6 +8512,82 @@ async def techlead_watch(project_name: str) -> str:
         await asyncio.to_thread(
             lambda: build_channel(project).say(project=project, channel=channel, text=text))
     return f"reported:{len(to_say)} resumed:{len(resumed)}"
+
+
+async def _resume_what_is_due(client, project_name: str, ledger, parked) -> list:
+    """Pay the resumes the sweep recorded as due (`RESUME_DUE`): the rows that close what was sent.
+
+    Each due card's job is resumed through `_resume_what_the_record_settled` — the round's one other
+    resume site — once: a landed resume closes the debt as `resumed`, a job no longer parked closes
+    it as `not-parked` (nothing to resume), and a failed send leaves it due, said in the log, for
+    the next tick. `parked` maps the parked tickets, as the round spelled them, to their data."""
+    from beeverforge.memory.ledger import RESUME_DUE, close_by_observation, waiting
+
+    due = waiting(ledger, kind=RESUME_DUE)
+    spelled = {str(t).lstrip("#"): t for t in parked}
+    observed: dict = {}
+    for loop in due:
+        ticket = spelled.get(str(loop.subject).lstrip("#"))
+        if ticket is None:
+            observed[(loop.kind, loop.subject, loop.about)] = "not-parked"
+            continue
+        sent = await _resume_what_the_record_settled(client, project_name, str(ticket))
+        if not sent:
+            continue
+        outcome = "resumed"
+        observed[(loop.kind, loop.subject, loop.about)] = outcome
+    return close_by_observation(due, observed)
+
+
+async def _resume_or_owe_the_settled_park(client, project_name: str, ticket: str) -> tuple:
+    """Resume the job parked for a requirement the record just settled; when the signal cannot be
+    sent, the debt is a `RESUME_DUE` row, so the next round pays it (`_resume_what_is_due`) even
+    though the card is already back in TO-DO and the question is already asked. Returns
+    `(sent, rows_to_write)`."""
+    if await _resume_what_the_record_settled(client, project_name, ticket):
+        return True, []
+    return False, [_a_resume_is_due(ticket, about="the-record", ts=_now_iso(), by="the record")]
+
+
+async def _resume_what_the_record_settled(client, project_name: str, ticket: str) -> bool:
+    """Resume the job parked for the requirement, now that the product's record settled what it was
+    parked on and the card carries the answer (flow v2 S4). Its own function, not a second resume in
+    the round: the round resumes what it flagged resumable, and this is the one other thing it may
+    resume — a park whose question the record answered, and nothing else. False, said in the log,
+    when the signal could not be sent: the card carries the answer and a person presses resume."""
+    from beeverforge.runtime.temporal.view import job_handle as tv_job_handle
+
+    try:
+        handle = tv_job_handle(client, project_name, ticket)
+        await handle.signal("act_on_impediment", args=["resume", ""])
+        return True
+    except Exception as exc:  # noqa: BLE001 — said: the card carries the answer
+        activity.logger.warning("BEEVERFORGE_RESUME_FAILED: the question of #%s was answered but "
+                                "resuming its job failed (%s: %s) — retried on the next round",
+                                ticket, type(exc).__name__, exc)
+        return False
+
+
+def _ask_about_a_requirement_park(project, ticket_id: str, note: str):
+    """The park's question, put to the record and, past it, to the requester — once per park
+    (flow v2 S4). The question is the park's own sentence in the card's language; its identity is
+    the sentence, so the hourly round that finds the same park again asks nothing. None when the
+    card could not be read, said in the log."""
+    from beeverforge.techlead import voice as tl_voice
+
+    lang = str(getattr(project, "language", "") or "")
+    tracker = _tracker_for(project)
+    try:
+        ticket = tracker.get_ticket(ticket_id)
+    except Exception as exc:  # noqa: BLE001 — a card that cannot be read is not asked about
+        activity.logger.warning("BEEVERFORGE_ASK_NO_CARD: could not read #%s to ask about its park "
+                                "(%s)", ticket_id, str(exc)[:120])
+        return None
+    repo, _ = _ref_repo(project, ticket_id)
+    question = tl_voice.say(tl_voice.NARRATION, "ask.park-question", lang,
+                            note=" ".join((note or "").split())[:300])
+    return _ask_the_record_first(project, tracker, ticket, [question], trigger="requirement",
+                                 lang=lang, repo=repo, once=True)
 
 
 @activity.defn
@@ -8152,6 +8672,30 @@ def _idle_minutes(parked: list, running: int) -> float:
     if running:
         return 0.0
     return 60.0 * max((p.hours for p in parked), default=0.0)
+
+
+def _queued_cards_that_will_stop(project) -> list:
+    """The queued cards the start check says cannot start (#1026), through the seam that returns
+    `[]` while readiness is absent. An unreadable queue is said in the log and says nothing here."""
+    from beeverforge.techlead import sight
+    from beeverforge.techlead.conversation import tracker_for
+    from beeverforge.techlead.watch import WillStop
+
+    if sight._readiness_module() is None:
+        return []
+    cards, why = sight.todo_cards(project)
+    if cards is None:
+        activity.logger.warning("techlead watch: could not read the queue (%s) -- no card is "
+                                "announced as one that will stop", why)
+        return []
+    try:
+        found = sight.queue_not_ready(project, cards, tracker=tracker_for(project),
+                                      language=str(getattr(project, "language", "") or ""))
+    except Exception as exc:  # noqa: BLE001 — one unreadable queue must not fail the whole round
+        activity.logger.warning("techlead watch: could not judge the queue (%s) -- no card is "
+                                "announced as one that will stop", str(exc)[:160])
+        return []
+    return [WillStop(ticket=n.ref, title=n.title, reason=n.reason) for n in found]
 
 
 def _queued_tickets(project) -> list[str]:

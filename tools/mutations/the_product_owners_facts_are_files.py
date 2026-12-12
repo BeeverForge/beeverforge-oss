@@ -78,9 +78,9 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24 (#267 slice 2): the call now says whether the board section is in the
     # prompt beside it — the briefing takes that section's place in an answer. Same cut.
     ("the section never reaches the prompt", ROLE,
-     "        parts += self._bundle_section()\n"
-     "        parts += self._facts_section(board_in_prompt=board_in_prompt)\n",
-     "        parts += self._bundle_section()\n"),
+     # RE-PINNED 2026-12-09 (lot 6): the sections are gathered, then placed in the answer's order
+     "        facts = self._facts_section(board_in_prompt=board_in_prompt)\n",
+     "        facts = []\n"),
 
     ("the measurement line is not written", MODULE,
      '        log.info("BEEVERFORGE_PRODUCT_FACTS project=%s files=%d gaps=%d written=%s",\n'

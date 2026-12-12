@@ -309,7 +309,9 @@ REQUEST_WHEN = (
     "If the need is too vague to say in a few lines, ask ONE question, the most useful one, "
     "and when they answer, propose: never a second round of questions (what is still open goes "
     "in the proposal's own questions). A person who agrees with your summary has asked for it "
-    "to be recorded: never send them to look for a button or a command.")
+    "to be recorded: never send them to look for a button or a command. When you propose, your "
+    "reply is at most two sentences: what you understood that the proposal's summary will not "
+    "say (an open point, for example), and nothing the summary repeats.")
 
 #: WHERE A REQUEST STOPS AND A CARD BEGINS, for one kind of change (#669). "The date shows as
 #: 2026-11-03, we read dd/mm/aaaa — can you fix it?" was argued into a requirement: written on one
@@ -462,7 +464,11 @@ class Conflict(BaseModel):
     requirement: int | None = None
     #: `contradicts` · `duplicates` · `narrows` · `depends_on`
     kind: str = "contradicts"
+    #: the whole explanation, in the record's language: what is recorded and what "show it" says
     explanation: str = ""
+    #: ONE line of it in the language the PERSON speaks, what the chat says in its place. Never
+    #: recorded; a draft written before it existed has none, and the chat then says the kind.
+    gist: str = ""
 
 
 class RequirementDraft(BaseModel):
@@ -484,6 +490,28 @@ class RequirementDraft(BaseModel):
     #: when the product has a template; a name it does not declare is ignored.
     fields: dict[str, str] = Field(default_factory=dict)
     sections: dict[str, str] = Field(default_factory=dict)
+    #: WHAT THIS WOULD MEAN, in two to four short bullets in the language the PERSON speaks (not
+    #: the record's), at most about 45 words in all. It is what the proposal tells a person before
+    #: they ask for the whole text (`voice.short_confirmation`). Never recorded: the requirement is
+    #: its criteria. A draft written before it existed has none, and `told_briefly` falls back to
+    #: its first two criteria.
+    summary: list[str] = Field(default_factory=list)
+
+    @field_validator("summary", mode="before")
+    @classmethod
+    def _bullets(cls, v):
+        """A list of bullets: a model answers one string as often as a list, and `null` for none."""
+        if isinstance(v, str):
+            v = [line.strip(" \t-•*") for line in v.splitlines()]
+        if not isinstance(v, list):
+            return []
+        return [str(item).strip() for item in v if item is not None and str(item).strip()]
+
+    def told_briefly(self) -> list[str]:
+        """The bullets a person is shown: the summary the drafter wrote, else the first two
+        criteria — what the requirement says first, never nothing."""
+        first = [str(c).strip() for c in self.must_be_true[:2] if str(c).strip()]
+        return list(self.summary) or first
 
 
 class IssueDraft(BaseModel):
@@ -525,6 +553,44 @@ class IssueDraft(BaseModel):
     #: is known, so it says so here; nothing reads it out of a front's prose. A position outside
     #: the list, or the front's own, is read as no dependency (`issues_for`, which logs it).
     builds_on: list[int] = Field(default_factory=list)
+
+    #: WHAT THIS CARD DELIVERS: `code` (the default, and what every draft before this field was),
+    #: `document` (a business document that belongs with the requirements) or `decision` (something
+    #: a person decides). The last two are not for the builder, which can only change the code
+    #: repository (`product/readiness.py`); an ADR or a runbook of the code repository is `code`.
+    deliverable: str = "code"
+    #: THE CHECK THAT PROVES EACH ACCEPTANCE CRITERION, one entry each, in order: `gate:<name>`
+    #: (a gate the project declares), `new test: <path>` (the card adds its own test) or
+    #: `manual-verify` (a person verifies it, and must accept that before the card starts). An
+    #: entry that is missing or empty names none — which an old draft never did.
+    proves_with: list[str] = Field(default_factory=list)
+    #: THE CARDS OF THE BOARD THIS ONE WAITS ON, as the tracker spells them (`#12`): what a
+    #: criterion
+    #: that needs another card's work declares. Written to the card's `depends_on`, which the queue
+    #: honours; the positions of `builds_on` are fronts of this same breakdown, not cards yet.
+    depends_on: list[str] = Field(default_factory=list)
+
+    @field_validator("deliverable", mode="before")
+    @classmethod
+    def _one_of_the_deliverables(cls, v):
+        """`code`, `document` or `decision`, whatever the case; anything else is code, which is
+        what a draft without the field was — and said, because a deliverable the model invented
+        would otherwise turn a card into one nobody builds."""
+        said = str(v or "code").strip().lower()
+        if said in ("code", "document", "decision"):
+            return said
+        log.warning("BEEVERFORGE_DELIVERABLE_UNKNOWN %r is not code, document or decision: "
+                    "reading the card as code", str(v)[:40])
+        return "code"
+
+    @field_validator("proves_with", "depends_on", mode="before")
+    @classmethod
+    def _entries_as_text(cls, v):
+        """A list of strings: a model answers `12` as often as `"#12"`, and `null` for none."""
+        if not isinstance(v, list):
+            return []
+        return ["" if item is None else (f"#{item}" if isinstance(item, int) else str(item).strip())
+                for item in v]
 
     @field_validator("builds_on", mode="before")
     @classmethod
@@ -689,10 +755,11 @@ Return ONLY a JSON object (no prose, no code fences):
   "affects": [str],
   "questions": [str],
   "ask_first": [str],
+  "summary": [str],
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
                  "kind": "contradicts"|"duplicates"|"narrows"|"depends_on",
-                 "explanation": str}]
+                 "explanation": str, "gist": str}]
 }
 Leave a list empty rather than inventing entries. If the request contradicts an existing
 requirement, `conflicts` must say so — that is more important than producing a draft.
@@ -714,13 +781,24 @@ change what `must_be_true` says — a choice between two readings the conversati
 person is NOT shown a proposal: they are asked, and you write the draft again from their answer. So
 never answer such a question yourself in `must_be_true` and also list it — that is the proposal
 that chose for the person while saying it needed them. Everything else you would like to know goes
-in `questions`, which stays in the requirement as an open question."""
+in `questions`, which stays in the requirement as an open question.
+
+`summary` IS WHAT THE PERSON READS BEFORE THE FULL TEXT: two to four short bullets, at most about
+45 words in all, saying what this requirement would mean for them — what they would get, not how
+the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
+language of the rest; it is never recorded.
+
+A conflict's `explanation` is written whole, in the language of the record. Its `gist` is ONE short
+line of it (what it ties to, or what it would change), in the language the person speaks: the chat
+says that and keeps the explanation for whoever asks for the whole text."""
 
 _ISSUES_SCHEMA = """\
 Return ONLY a JSON object (no prose, no code fences):
 {"issues": [{"title": str, "objective": str, "acceptance_criteria": [str],
              "out_of_scope": [str], "target_repo": str, "cites": int,
-             "already_on_board": str|null, "builds_on": [int]}]}
+             "already_on_board": str|null, "builds_on": [int],
+             "deliverable": "code"|"document"|"decision", "proves_with": [str],
+             "depends_on": [str]}]}
 Each issue must be ONE cohesive, independent, testable outcome. If describing it honestly needs the
 word "and", split it. Every issue cites the requirement number it executes.
 
@@ -733,7 +811,25 @@ so say it whenever it is true, and only then.
 will be reused instead of created — keep the entry, it is how the requirement gets linked to the
 work. Use it whenever an open card covers the same outcome, EVEN IF it is worded differently or in
 another language; matching by title is not the test, matching by outcome is. Leave it null when the
-work is genuinely new."""
+work is genuinely new.
+
+`deliverable` says what the card hands over. `code` is a change to the code repository (an ADR or a
+runbook that lives there is code). `document` is a business document and `decision` something a
+person decides — both belong with the requirements, not with the builder, who only changes the code
+repository: do not write a card for them, write `document` or `decision` so they are told apart.
+
+`proves_with` has ONE entry per acceptance criterion, in order, naming the check of the project
+that will EXECUTE it: `gate:<name>` for a gate the repositories above declare, or `new test: <path>`
+when the card adds its own test. A criterion no gate can execute (a layout in a project with no
+browser test, a comparison by eye) is first rewritten into one that can be, or the card gets its
+test; only when neither is possible, write `manual-verify` — a person must then accept it before
+the card starts. Never leave a criterion with no check named.
+
+`depends_on` lists the cards of the BOARD (`#12`) whose delivered work a criterion needs. A
+criterion that names another card without declaring it lets this one start first and fail at the
+end: move the criterion to the card that delivers it, or declare the card. A card that cites a
+table, a section or an attachment of a document the builder cannot open must quote the part it
+needs on the card itself."""
 
 
 def _issues_schema() -> str:
@@ -958,6 +1054,31 @@ def _say_lost_acts(markers: list[str]) -> None:
                   "dropped, so nothing was staged: %s", "; ".join(x[:200] for x in lost[:3]))
 
 
+#: WHAT THE PRODUCT ROLE WAS TOLD ABOUT BREAKING A REQUIREMENT DOWN, word for word, when it was in
+#: `product.md`. The breakdown's instructions moved to `techlead_cards.md` with the author (S3); a
+#: project that says `cards: {author: product}` is the product role writing them again, with the
+#: text it always had, in the task of the breakdown.
+PRODUCT_BREAKDOWN_AS_IT_WAS = (
+    '# When you turn a requirement into work\n'
+    '\n'
+    'Each issue is **one cohesive, independent, testable outcome** — a single thing that '
+    'can be built,\n'
+    'verified and shipped on its own. If what you are describing needs the word "and" to '
+    'be honest, it is\n'
+    'two issues.\n'
+    '\n'
+    'Every issue cites the requirement it comes from. Nothing may appear in an issue that '
+    'is not in a\n'
+    'requirement: if the work needs a decision nobody has written down, the decision '
+    'belongs in the\n'
+    'document first.\n'
+    '\n'
+    'Size by that judgment, never by counting files. A rename may touch fifty files and '
+    'still be one\n'
+    'issue; two unrelated fixes in one file are two.'
+)
+
+
 #: HOW BIG ONE CARD MAY BE (#486), stated in every breakdown whatever was read: a card too big for
 #: one change, or in conflict with an ADR of its repository, fails the gates, exhausts repair and
 #: parks — and the tech-lead's split advice then arrives after the failed job, not before filing.
@@ -981,6 +1102,30 @@ def _sizing_section(rules) -> str:
     from beeverforge.product.sizing import rules_section
 
     return rules_section(rules)
+
+
+def _documents_section(documents) -> str:
+    """The documents a person gave in the conversation, for the breakdown's prompt — "" when there
+    are none. Each with the path it is kept at now and its text, bounded: a card that depends on a
+    part of one carries that part quoted, because the builder opens the repositories only."""
+    if not documents:
+        return ""
+    lines = ["## Documents given by the person",
+             "Kept with the product now. The builder cannot open them: a card that depends on part "
+             "of one quotes that part on the card itself (a block quote), and names the file."]
+    budget = DOCUMENTS_CHARS
+    for doc in documents:
+        text = str(getattr(doc, "text", "") or "").strip()
+        shown = text[:max(0, budget)]
+        budget -= len(shown)
+        cut = " (cut: the rest is in the file)" if len(shown) < len(text) else ""
+        lines += ["", f"### {doc.name} — kept at `{doc.path}`{cut}", "",
+                  shown or "(no text could be read)"]
+    return "\n".join(lines) + "\n\n"
+
+
+#: How much of the documents a person gave is handed to a breakdown, all of them together.
+DOCUMENTS_CHARS = 24000
 
 
 def _carrying_section(requirement, carrying) -> str:
@@ -1091,6 +1236,9 @@ class ProductRole:
                  #: along and never passed: the first real conversation came back in European
                  #: Portuguese to a Brazilian reader.
                  language: str = "",
+                 #: THE LANGUAGE THE PERSON WRITES IN (#1028), when it is not the project's: an
+                 #: answer is in it, and what the role proposes to record stays in `language`
+                 spoken: str = "",
                  #: The situation now, rendered for the conversation this turn answers
                  #: (`product/briefing.py`, #267 slice 2) — or None when the switch is off or
                  #: there is no read model. Carried by `answer` alone.
@@ -1112,13 +1260,19 @@ class ProductRole:
                  search=None,
                  #: Each agreed requirement's breakdown as the module read it (#563 slice 18e) —
                  #: or None, and the index carries no breakdown column.
-                 breakdowns: Breakdowns | None = None) -> None:
+                 breakdowns: Breakdowns | None = None,
+                 #: WHICH ROLE FILE THIS ROLE READS AS ITS INSTRUCTIONS (`org_defaults/roles/`):
+                 #: `product` for the product role, `techlead_cards` when the tech-lead's harness
+                 #: writes a requirement's cards (flow v2 lot 3, S3).
+                 prompt_role: str = "product") -> None:
+        self.prompt_role = prompt_role
         self.search = search
         self.breakdowns = breakdowns
         self.project_name = project_name
         self.pending_proposal = pending_proposal
         self.intake = intake
         self.language = language
+        self.spoken = spoken
         self.briefing = briefing
         self.agent = agent
         self.corpus = corpus or Corpus()
@@ -1152,7 +1306,8 @@ class ProductRole:
 
     def answer(self, *, sandbox, workspace, question: str, context: str = "",
                conversation: str = "", asked: str = "", speaker=None,
-               now: str = "", attached: list | None = None) -> ProductAnswer:
+               now: str = "", attached: list | None = None,
+               elsewhere: str = "") -> ProductAnswer:
         """A teammate's question about the product. Prose back — this renders as a chat message.
 
         `asked` is the "possibly already asked" section (`product/asked.py`, #33): the tickets,
@@ -1169,11 +1324,18 @@ class ProductRole:
 
         `attached` is one line per file the message carries (#336), and per file sent earlier in
         the conversation (#381, marked `earlier`): where its reading or the image itself is in the
-        facts pack, or why it could not be read — beside the question."""
+        facts pack, or why it could not be read — beside the question.
+
+        `conversation` is THIS conversation, whole (or its summary and the recent turns, see
+        `memory/thread.py`), and `elsewhere` is what was said about the same thing in other
+        conversations of the product (`engine._with_elsewhere`): the first is append-only between
+        two turns and sits where a prompt cache can keep it; the second changes with the question
+        and sits with the rest of the volatile blocks."""
         prompt = self._prompt(
-            "Answer the message below. Be concise and concrete; no preamble, no fenced JSON, no "
-            "markdown headers. Point at the REQUIREMENT NUMBER behind every factual claim — that "
-            "is shared vocabulary — but never at a file path or a ticket, and say plainly when you "
+            "Answer the message below the way \"How you talk\" says: a few sentences and one "
+            "question at most; no preamble, no fenced JSON, no markdown headers. Point at the "
+            "REQUIREMENT NUMBER behind every factual claim — that is shared vocabulary — but "
+            "never at a file path or a ticket, and say plainly when you "
             "cannot tell from what you have.\n\n"
             "TIME IS READ, NEVER ASSUMED. The `## When` section says what day and time it is and "
             "how long ago this conversation's previous message was; every line of the conversation "
@@ -1312,8 +1474,8 @@ class ProductRole:
             "NOT this gesture — those are the other markers or no marker at all.\n\n"
             "IF WHAT THEY REPORT IS THE SYSTEM WORKING AS DESIGNED — the knowledge bundle holds a "
             "concept whose rule produces exactly the behaviour they describe, and a requirement "
-            "promises it — register no defect and draft no request: TEACH. Say how it works today, "
-            "name the file that does it (from the concept's `sources`) and the requirement that "
+            "promises it — register no defect and draft no request: TEACH. Say how it works today "
+            "in business words, name the requirement that "
             "promises it, and end with [[USO: <concept file>; REQ-<n>]] on its own line. If the "
             "concept describes it but no requirement promises it, say that too — it may be a "
             "promise worth making.\n\n"
@@ -1332,7 +1494,8 @@ class ProductRole:
             "nobody is reminded and it is gone the moment it scrolls away.\n"
             "Write the label so it still makes sense to somebody reading it in a week with none "
             "of this conversation in front of them: name the cards or requirement numbers it is "
-            "about. Length is not a problem — being self-contained matters more than being short. "
+            "about. The label may be as long as it needs — being self-contained matters more than "
+            "being short here, and only here: never your reply. "
             "Add nothing when you asked for nothing: a decision recorded that nobody was asked "
             "for gets chased at a person who has no idea what it refers to."
             + self._search_instruction(),
@@ -1340,7 +1503,7 @@ class ProductRole:
             # works by prefix, so anything that changes every turn must sit after everything that
             # does not — the conversation and the question are the only two that do.
             (f"## Current state\n{context}\n\n" if context else "")
-            + (f"{conversation}\n\n" if conversation else "")
+            + (f"{elsewhere}\n\n" if elsewhere else "")
             + (f"{asked}\n" if asked else "")
             + (f"{who}\n\n" if (who := render_speaker(speaker)) else "")
             + (f"{now}\n\n" if now else "")
@@ -1351,6 +1514,7 @@ class ProductRole:
             # in their head is what they answer from. A draft, a judgement and a breakdown are
             # built from what they are handed, and the breakdown reads the board section.
             briefed=True,
+            conversation=conversation,
         )
         res = self._searched(sandbox, workspace, prompt,
                              self._ask(sandbox, workspace, prompt, "product_answer"))
@@ -1592,7 +1756,7 @@ class ProductRole:
                if replacing.strip() else "")
             + (f"\n\n## Asked by\n{asked_by}" if asked_by else "")
             + (f"\n\n{asked}" if asked else ""),
-            _DRAFT_SCHEMA,
+            _DRAFT_SCHEMA + self._summary_is_spoken(),
             audience="client",
         )
         res = self._ask(sandbox, workspace, prompt, "product_draft")
@@ -1615,8 +1779,24 @@ class ProductRole:
                       "testable outcome. Refusing it here beats a job parking on it later.")
         return ProductAnswer(ok=True, draft=draft, raw=raw)
 
+    def _summary_is_spoken(self) -> str:
+        """The language of the draft's `summary`: the person's (`spoken`), told by name and with
+        its dialect rule, because the rest of the draft is written in the record's. "" when the
+        role was told neither."""
+        from beeverforge.language import variant
+        from beeverforge.product.voice import dialect_rule
+
+        spoken = self.spoken or self.language
+        if not spoken:
+            return ""
+        rule = dialect_rule(spoken)
+        return (f"\n\nWrite `summary` and each conflict's `gist` in the language this person is "
+                f"speaking ({variant.named(spoken)})"
+                + (f". Its dialect rule: {rule}" if rule else "."))
+
     def issues_for(self, *, sandbox, workspace, requirement: Requirement,
-                   sources: list[str], carrying=None, rules=None) -> ProductAnswer:
+                   sources: list[str], carrying=None, rules=None,
+                   documents=None) -> ProductAnswer:
         """Break one requirement into units of work, each citing it — REUSING what already exists.
 
         The board is in this prompt (`_board_section`) and always was. What made `#511` a duplicate
@@ -1633,7 +1813,11 @@ class ProductRole:
         `rules` IS WHAT EACH SOURCE REPOSITORY DECIDED AND MUST PASS (#486): its ADRs and the gates
         its project.yaml declares, read by the platform beforehand (`product.sizing`), each said
         as unread when it could not be. The sizing rules (`BREAKDOWN_SIZING_RULES`) are stated
-        always; None — a caller that read nothing — says the repositories were not read."""
+        always; None — a caller that read nothing — says the repositories were not read.
+
+        `documents` ARE WHAT A PERSON GAVE IN THE CONVERSATION and the requirement depends on
+        (`from_chat.FiledDocument`: name, the path it was filed to, its text), so a card can carry
+        the part it needs: the builder cannot open a conversation's attachment (flow v2, S3)."""
         carried = _carrying_section(requirement, carrying)
         prompt = self._prompt(
             "Break the requirement below into issues. Each must be ONE cohesive, independent, "
@@ -1652,10 +1836,13 @@ class ProductRole:
                "carry; for a front one of them carries, set `already_on_board` to its number, "
                "open or closed: a closed one delivered its part, and filing it again would build "
                "delivered work twice." if carried else "")
-            + "\n\n" + BREAKDOWN_SIZING_RULES,
+            + "\n\n" + BREAKDOWN_SIZING_RULES
+            + ("\n\n" + PRODUCT_BREAKDOWN_AS_IT_WAS
+               if getattr(self, "prompt_role", "product") == "product" else ""),
             f"## Requirement REQ-{requirement.number:04d} — {requirement.title}\n"
             f"(file: {requirement.path})\n\n{requirement.body}\n\n"
             + carried
+            + _documents_section(documents)
             + "## Source repositories for this product\n"
             + "\n".join(f"- {s}" for s in sources or ["(none declared)"])
             + "\n\n" + _sizing_section(rules),
@@ -1859,7 +2046,7 @@ class ProductRole:
                 "own, observed by a machine from a requirement that names several repositories: "
                 "it walks the components and interfaces between them and cites the code of every "
                 "part. When a question spans services, open its flow first, then the code of each "
-                "part it cites — and cite all of them."]
+                "part it cites — and say what each part does, never where it is."]
         return lines
 
     def _capabilities_section(self) -> list[str]:
@@ -1879,9 +2066,10 @@ class ProductRole:
             return []
         lines = ["", "# Where the map is thin (checked against the code mounted for this turn)",
                  "",
-                 "Say it in a clause whenever an answer rests on one of these — \"that part has no "
-                 "map yet; what I say comes from reading its code just now\" — and never give it "
-                 "more confidence than that. A concept named STALE here no longer matches the "
+                 "Say it, in one short clause and only when it changes what the person should "
+                 "believe, whenever an answer rests on one of these — \"that part has not been "
+                 "described yet; I am going by how it works today\" — and never give it more "
+                 "confidence than that. A concept named STALE here no longer matches the "
                  "code: never state what it says as what the product does today; open the code, "
                  "and say the description is out of date if you mention it.", ""]
         lines += [f"- {line}" for line in sight.blind]
@@ -1947,9 +2135,10 @@ class ProductRole:
         lines = ["", "# What you can open",
                  f"- the documentation repository, at `{docs}/` — requirements, domain notes",
                  "- **the product's source code**, one directory per repository it is built from "
-                 "— read it. A claim about what the product does today is worth far more when you "
-                 "have opened the file than when you inferred it from a title. Cite the file you "
-                 "read, and the repository it is in:"]
+                 "— read it to understand. A claim about what the product does today is worth "
+                 "far more when you have opened the file than when you inferred it from a "
+                 "title. Say what the product does, never the file or the repository it is in: "
+                 "they are for you, not for the person you are talking to:"]
         for m in present:
             what = f"the repository `{m.repo}`" if m.repo else "the product's source code"
             lines.append(f"  - `{m.path}/` — {what}"
@@ -2166,9 +2355,15 @@ class ProductRole:
         lines = ["", "# The situation now (the briefing — read for this message)", "",
                  "What the product's owner would carry in their head this morning, read from the "
                  "platform for this message. Each line ends with where it came from and how old "
-                 "it is: say \"as of\" that age rather than asserting a present you did not see. "
+                 "it is: say \"as of\" that age when it matters, rather than asserting a "
+                 "present you did not see. "
                  "A line saying something could not be read is not an absence — say the platform "
                  "could not look.", "",
+                 "Say the situation in business words: what is being built, what waits for whom, "
+                 "what is delivered — never the engine, the poller, a version of the factory, who "
+                 "operates it, or a column's name in capitals. If nothing is being built because "
+                 "the factory is paused, say \"nothing is being built right now; the factory is "
+                 "paused\" and stop there.", "",
                  *(f"- {line}" for line in self.briefing.lines), ""]
         if where:
             lines.append(f"The detail behind any line is in the files: `{where}/now.md` (what is "
@@ -2379,7 +2574,7 @@ class ProductRole:
         return out
 
     def _prompt(self, instruction: str, body: str, schema: str = "", *,
-                audience: str = "team", briefed: bool = False) -> str:
+                audience: str = "team", briefed: bool = False, conversation: str = "") -> str:
         """`audience="client"` prepends the language rules (voice.py).
 
         Only the conversational operations get them. An issue body and a survey are read by the
@@ -2396,7 +2591,7 @@ class ProductRole:
         battery's "without" arm is the prompt as it was. Every other section stays: none of them
         is a fact the briefing carries — what this reply can do and what it has staged, where the
         documents and the code are, the bundle, the files, the glossary, the requirements index."""
-        role = role_prompt("product") or _FALLBACK
+        role = role_prompt(self.prompt_role) or _FALLBACK
         parts = [role]
         if self.agent_name:
             parts += ["", f"# Your name\n\nYou are called {self.agent_name}. People in the "
@@ -2407,37 +2602,44 @@ class ProductRole:
             from beeverforge.product.voice import language_rules
 
             parts += ["", AUDIENCE_RULES]
-            rules = language_rules(self.language, replying=True)
+            rules = language_rules(self.spoken if briefed and self.spoken else self.language,
+                                   replying=True)
             if rules:
                 parts += ["", rules]
+            if briefed:
+                from beeverforge.product.voice import ANSWER_REGISTER, record_language_note
+
+                parts += ["", ANSWER_REGISTER]
+                note = record_language_note(self.spoken, self.language)
+                if note:
+                    parts += ["", note]
         column = self._breakdown_column()
-        parts += ["", "# Task", instruction, "",
-                 "# Requirements index (where to look — open the files that matter)",
+        parts += ["", "# Task", instruction]
+        index = ["", "# Requirements index (where to look — open the files that matter)",
                  requirement_index(self.corpus, breakdowns=column)]
         if column is not None:
-            parts += ["", _BREAKDOWN_COLUMN]
+            index += ["", _BREAKDOWN_COLUMN]
         # BEFORE the board and the sources: what she can do bounds everything she then says about
         # what she found. Placed in the stable half of the prompt, ahead of the volatile blocks.
-        if audience == "client":
-            parts += self._agency_section()
+        agency = self._agency_section() if audience == "client" else []
         briefing = self._briefing_section() if briefed else []
         board_in_prompt = not (briefing and self.mounted.get("facts"))
+        board: list[str] = []
         if board_in_prompt:
-            parts += self._board_section()
+            board += self._board_section()
         else:
             # …AND THE PARKED CARDS RIDE WITH IT (#482): the board section was where they were said
             briefing += self._parked_briefed()
-        parts += self._sources_section()
-        parts += self._map_section()
-        parts += self._bundle_section()
-        parts += self._facts_section(board_in_prompt=board_in_prompt)
-        parts += self._system_section()
-        parts += self._capabilities_section()
-        parts += self._blind_spots_section()
+        sources, mapped, bundle = (self._sources_section(), self._map_section(),
+                                   self._bundle_section())
+        facts = self._facts_section(board_in_prompt=board_in_prompt)
+        system, capabilities = self._system_section(), self._capabilities_section()
+        blind = self._blind_spots_section()
+        glossary: list[str] = []
         if self.domain is not None and self.domain.facts:
             from beeverforge.product.domain import glossary_index
 
-            parts += [
+            glossary += [
                 "",
                 "# What we have been told about this business",
                 glossary_index(self.domain),
@@ -2454,9 +2656,24 @@ class ProductRole:
                 "conversation. If it contradicts a requirement, the requirement wins and the "
                 "contradiction is worth raising.",
             ]
-        # LAST BEFORE THE BODY: its ages move on every turn, and a cache keeps a prefix (ADR-0024
-        # §2), so it goes after every section that changes less often than it does.
-        parts += briefing
+        if briefed:
+            # AN ANSWER'S ORDER IS A CACHE'S (#1035): a prompt cache keeps a PREFIX, and
+            # the conversation grows at its end, so everything that does not move between two turns
+            # of one conversation comes first, then the conversation (append-only, so turn k+1
+            # starts with turn k's bytes through it), then everything that can change under it —
+            # the product's state, this turn's pack, the briefing, who asks and the question. The
+            # blocks are the same; only their places moved, and the conversation is whole.
+            parts += sources + bundle + system
+            if conversation:
+                parts += ["", conversation]
+            parts += index + agency + board + mapped + capabilities + blind + glossary + facts
+            parts += briefing
+        else:
+            parts += index + agency + board + sources + mapped + bundle + facts + system
+            parts += capabilities + blind + glossary
+            # LAST BEFORE THE BODY: its ages move on every turn, and a cache keeps a prefix
+            # (ADR-0024 §2), so it goes after every section that changes less often than it does.
+            parts += briefing
         parts += ["", body]
         if schema:
             parts += ["", schema]
@@ -2533,22 +2750,33 @@ class ProductRole:
         refuse_a_model_here(phase)
         started = time.monotonic()
         res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
-        self._meter(res, phase, wall_s=round(time.monotonic() - started, 2))
+        self._meter(res, phase, wall_s=round(time.monotonic() - started, 2),
+                    prompt_chars=len(prompt))
         return res
 
-    def _meter(self, res, phase: str, *, wall_s: float | None = None) -> None:
-        meter(self.project_name, getattr(self.agent, "name", "") or "", res, phase, wall_s=wall_s)
+    def _meter(self, res, phase: str, *, wall_s: float | None = None,
+               prompt_chars: int = 0) -> None:
+        meter(self.project_name, getattr(self.agent, "name", "") or "", res, phase, wall_s=wall_s,
+              prompt_chars=prompt_chars)
 
 
 def meter(project_name: str, harness: str, res, phase: str, *,
-          wall_s: float | None = None) -> None:
+          wall_s: float | None = None, prompt_chars: int = 0) -> None:
     """One product model call, written to the metrics table.
 
     A FUNCTION, NOT ONLY THE ROLE'S METHOD, since the card judge (#383) runs on the reviewer's
     harness rather than through the role, and an unmetered judge is a cost nobody can see.
 
     Best-effort, like every other write to this table: a reply must never fail because the
-    meter did — but a meter that silently stops is why this gap existed unnoticed."""
+    meter did — but a meter that silently stops is why this gap existed unnoticed.
+
+    THE CALL IS ALSO COUNTED FOR THE TURN'S ONE LINE (`product/turn_log.py`, lot 6): every product
+    model call passes here, so the number of calls, the prompt's characters and what the cache
+    served add up in one place, whichever path made the call. `prompt_chars` is the prompt this
+    call was handed; 0 from a caller that does not say."""
+    from beeverforge.product import turn_log
+
+    turn_log.note_call(res, prompt_chars=prompt_chars)
     try:
         from beeverforge.observability.metrics import MetricRecord
         from beeverforge.observability.registry import deployment_metrics_sink
@@ -2565,7 +2793,11 @@ def meter(project_name: str, harness: str, res, phase: str, *,
             # nobody looks at.
             wall_s=wall_s,
             input_tokens=getattr(res, "input_tokens", None),
-            output_tokens=getattr(res, "output_tokens", None)))
+            output_tokens=getattr(res, "output_tokens", None),
+            # WHAT THE PROMPT CACHE SERVED AND WROTE (lot 6): `input_tokens` is neither
+            cache_read_tokens=getattr(res, "cache_read_tokens", None),
+            cache_creation_tokens=getattr(res, "cache_creation_tokens", None),
+            prompt_chars=prompt_chars or None))
     except Exception as exc:  # noqa: BLE001
         log.warning("could not meter the %s run (%s)", phase, exc)
 

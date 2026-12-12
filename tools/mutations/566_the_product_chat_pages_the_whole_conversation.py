@@ -56,17 +56,18 @@ MUTATIONS = [
      "                (project, kind, ticket, before, before, int(time.time()), max(0, limit)))"),
 
     # 2. transcript.page
-    ("the store that reads by key is not asked; the product's rows are walked", TRANSCRIPT,
-     "    if isinstance(sink, TicketReadingSink):\n",
-     "    if False:\n"),
+    # RETIRED 2026-12-09 (lot 6): the walk `page` falls back to is complete now (`scan`), so not
+    # asking the store that reads by key returns the same rows, slower - an equivalent mutant.
     ("the members' old partitions are not read through", TRANSCRIPT,
      "        names = tuple(dict.fromkeys((where.key, *where.members))) if where.marked "
      "else (where.key,)",
      "        names = (where.key,)"),
     ("a stranger's rows in the product's partition are read as the product's", TRANSCRIPT,
+     # RE-PINNED 2026-12-09 (lot 6): the same rule is written in the whole-conversation read too,
+     # so the page's is named by the line it appends to
      "                if not where.marked or mark == where.key or (not mark and name in "
-     "where.members):",
-     "                if True:"),
+     "where.members):\n                    found.append(row)",
+     "                if True:\n                    found.append(row)"),
     ("one row too few is asked, so there is never a page before", TRANSCRIPT,
      "before=before,\n                                              limit=limit + 1):",
      "before=before,\n                                              limit=limit):"),
@@ -80,11 +81,13 @@ MUTATIONS = [
 
     # 3. a store without the capability is walked
     ("the walk ignores the cursor", TRANSCRIPT,
-     '\n                 and (not before or str(r.get("sk", "")) < before)]',
+     '\n                 if not before or str(r.get("sk", "")) < before]',
      "]"),
     ("the walk reads every conversation", TRANSCRIPT,
-     'every if str(r.get("ticket", "")) == thread',
-     "every if True"),
+     '            return sorted((r for chunk in scan(project) for r in chunk\n'
+     '                           if str(r.get("ticket", "")) == ticket),',
+     '            return sorted((r for chunk in scan(project) for r in chunk\n'
+     '                           if True),'),
 
     # 4. the panel's socket and page
     ("the catch-up is the prompt's read again", CHAT,
@@ -113,6 +116,25 @@ MUTATIONS = [
     ("the catch-up's cursor is not kept", PANEL,
      '    _pc.earlier=m.earlier||"";_pc.asking=false;\n    const named',
      "    _pc.asking=false;\n    const named"),
+
+    # 3b. a reader that must be complete has no ceiling (review of #1058)
+    ("a move, an erase and a page stop at the whole-read ceiling", TRANSCRIPT,
+     "    ceiling = (sys.maxsize if complete else WHOLE_CEILING) if ceiling is None else ceiling\n",
+     "    ceiling = WHOLE_CEILING if ceiling is None else ceiling\n",
+     "tests/test_the_product_chat_pages_the_whole_conversation.py::"
+     "test_a_conversation_longer_than_the_whole_read_ceiling_is_moved_whole"),
+    ("a complete read of a store that ignores the cursor never ends", TRANSCRIPT,
+     "            if earlier == before:\n",
+     "            if False:\n",
+     "tests/test_the_product_chat_pages_the_whole_conversation.py::"
+     "test_a_complete_read_of_a_store_that_ignores_the_cursor_ends_instead_of_looping"),
+    ("a complete walk says it stops at the newest rows", TRANSCRIPT,
+     "            log.info(\"[%s] the store cannot read %s by its key; walking every row of the \"\n"
+     "                     \"transcript\", where.key, ticket)\n",
+     "            log.info(\"[%s] the store cannot read %s by its key; walking the newest %d rows\",\n"
+     "                     where.key, ticket, SCAN_ROWS)\n",
+     "tests/test_the_product_chat_pages_the_whole_conversation.py::"
+     "test_a_walked_read_that_must_be_complete_does_not_say_it_stops_at_the_newest_rows"),
 
     # 5. product_thread
     ("product_thread ignores the cursor", CATALOG,

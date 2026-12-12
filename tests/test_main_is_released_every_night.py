@@ -12,6 +12,8 @@ inputs, and runs `scripts/rehearse-upgrade.sh` against a `docker` and a `curl` t
   the hour       a night is released once, by the first run after 02:00 in Lisbon, summer and
                  winter; a run GitHub drops or starts late does not lose the night, and a
                  night no run went past is written down (#906)
+  the trigger    the first attempt of a dispatch by the account `NIGHTLY_TRIGGER` names is the
+                 night's run, whatever its inputs say; empty, nothing changes (#1136)
   the plan       the next patch when `changes/` holds a fragment or anything merged, nothing when
                  it holds neither; a hotfix, the same patch, only when `main` carries nothing but
                  fixes; never over a release left half made
@@ -265,7 +267,12 @@ class DueRuns(Runs):
         return super().__call__(command)
 
 
-def _due(monkeypatch, capsys, runs: DueRuns, now: dt.datetime) -> str:
+#: How a scheduled run's first attempt asks `due`: the cron line, and nobody named as the trigger.
+SCHEDULED = ("--event", "schedule", "--attempt", "1", "--actor", "somebody",
+             "--schedule", NIGHT.CRONS[0])
+
+
+def _due(monkeypatch, capsys, runs: DueRuns, now: dt.datetime, started=SCHEDULED) -> str:
     monkeypatch.setattr(NIGHT, "_command", runs)
     monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
@@ -276,7 +283,7 @@ def _due(monkeypatch, capsys, runs: DueRuns, now: dt.datetime) -> str:
             return now
 
     monkeypatch.setattr(NIGHT.dt, "datetime", Clock)
-    assert NIGHT.main(["due", "--schedule", NIGHT.CRONS[0], "--run", str(runs.this[0])]) == 0
+    assert NIGHT.main(["due", *started, "--run", str(runs.this[0])]) == 0
     return capsys.readouterr().out
 
 
@@ -874,8 +881,9 @@ def test_a_start_by_hand_stops_when_its_environment_would_let_anybody_through(as
 def test_the_go_command_prints_the_environment_and_how_the_run_started(monkeypatch, capsys):
     seen = {}
 
-    def go(event, attempt, actor, *, repo, merge=None):
-        seen.update(event=event, attempt=attempt, actor=actor, repo=repo, merge=merge)
+    def go(event, attempt, actor, *, repo, merge=None, trigger=""):
+        seen.update(event=event, attempt=attempt, actor=actor, repo=repo, merge=merge,
+                    trigger=trigger)
         return "release-by-hand", "by hand, by somebody"
 
     monkeypatch.setattr(NIGHT, "go", go)
@@ -885,7 +893,11 @@ def test_the_go_command_prints_the_environment_and_how_the_run_started(monkeypat
                        "--actor", "somebody"]) == 0
     assert capsys.readouterr().out == "go=release-by-hand\nstarted=by hand, by somebody\n"
     assert seen == {"event": "workflow_dispatch", "attempt": 2, "actor": "somebody", "repo": "o/r",
-                    "merge": None}
+                    "merge": None, "trigger": ""}
+    # #1136: the login `NIGHTLY_TRIGGER` names reaches `go` as it was given
+    assert NIGHT.main(["go", "--event", "workflow_dispatch", "--attempt", "1",
+                       "--actor", "somebody", "--trigger", "Night-Bot"]) == 0
+    assert seen["trigger"] == "Night-Bot"
     # #982: a run a merge started names it, and an empty `--merge` (any other run) is none
     for given, merge in (("7", 7), ("", None)):
         assert NIGHT.main(["go", "--event", "workflow_dispatch", "--attempt", "1",
@@ -1964,7 +1976,9 @@ def test_it_runs_every_night_and_by_hand_as_the_night_or_a_hotfix():
     # whatever `kind` says, so it keeps the refusal of a `main` that carries more than fixes
     merge = on["workflow_dispatch"]["inputs"]["merge"]
     assert merge["type"] == "string" and merge["default"] == "" and not merge.get("required")
-    assert _workflow()["env"]["KIND"] == "${{ inputs.merge && 'patch' || inputs.kind || 'nightly' }}"
+    # #1136: the script decides it (`kind_of`), in the plan job's step `kind`, not the workflow
+    assert "KIND" not in _workflow()["env"]
+    assert NIGHT.kind_of("workflow_dispatch", 1, "somebody", "", "nightly", "7") == ("patch", 7)
 
 
 def test_one_release_at_a_time_and_a_step_that_fails_stops_it():
@@ -2029,7 +2043,8 @@ def test_a_release_a_person_started_waits_for_a_go_before_anything_is_written():
     assert ('scripts/nightly_release.py go --event "$GITHUB_EVENT_NAME" '
             '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR" '
             '--merge "$MERGE"') in asking["run"]
-    assert asking["env"]["MERGE"] == "${{ inputs.merge }}"          # #982: a merge's start
+    # #982: a merge's start, as the step `kind` read it (#1136: never the night's trigger's)
+    assert asking["env"]["MERGE"] == "${{ steps.kind.outputs.merge }}"
     assert '| tee -a "$GITHUB_OUTPUT"' in asking["run"]
     assert plan["outputs"]["go"] == "${{ steps.go.outputs.go }}"
     ids = [step.get("id") for step in _steps(plan)]
@@ -2114,8 +2129,10 @@ def test_a_night_that_cannot_release_says_why_in_an_issue():
     assert (told["needs"], told["if"]) == ("plan", "failure()")
     assert told["env"]["STOPPED"] == "${{ needs.plan.outputs.stopped }}"
     assert "gh issue comment" in _text(told) and "gh issue create" in _text(told)
+    # #1136: a run that stops at `kind` or at `due`, a trigger set wrong, says why too
     assert jobs["plan"]["outputs"]["stopped"] == (
-        "${{ steps.merge.outputs.stopped || steps.plan.outputs.stopped || "
+        "${{ steps.kind.outputs.stopped || steps.due.outputs.stopped || "
+        "steps.merge.outputs.stopped || steps.plan.outputs.stopped || "
         "steps.ci.outputs.stopped || steps.go.outputs.stopped }}")
     # after it exists: every job writes its result there, whether it passed or not
     for name in ("version", "rehearse", "tag", "after"):
@@ -2260,9 +2277,12 @@ def test_every_command_the_workflows_give_the_script_is_one_it_has():
 
 def test_the_plan_reads_main_and_stops_before_any_other_job_on_a_red_ci():
     job = _workflow()["jobs"]["plan"]
-    checkout, due, missed, merge, plan, ci, _go_step, track = _steps(job)
+    checkout, kind, due, missed, merge, plan, ci, _go_step, track = _steps(job)
     assert checkout["with"] == {"ref": "main", "fetch-depth": 0}       # the tags are read
-    assert 'due --schedule "$SCHEDULE" --run "$GITHUB_RUN_ID"' in due["run"]
+    assert kind["id"] == "kind"                    # #1136: what the run releases, before all else
+    assert ('due --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" '
+            '--actor "$GITHUB_TRIGGERING_ACTOR" --trigger "$NIGHTLY_TRIGGER" '
+            '--schedule "$SCHEDULE" --run "$GITHUB_RUN_ID"') in due["run"]
     assert missed["if"] == "steps.due.outputs.missed != ''"
     # `due` reads the runs of this workflow, and finds the plan step by these names (#906)
     assert job["name"] == NIGHT.PLAN_JOB and plan["name"] == NIGHT.PLAN_STEP
@@ -2297,7 +2317,7 @@ def test_a_night_github_did_not_start_is_written_where_a_night_that_stopped_is()
     """#906: the run that takes a night names the night before when no run went past `due` then,
     in the same issue as a night that started and could not release."""
     workflow = _workflow()
-    missed = _steps(workflow["jobs"]["plan"])[2]
+    missed = next(step for step in _steps(workflow["jobs"]["plan"]) if step.get("id") == "missed")
     assert missed["env"]["TITLE"] == workflow["jobs"]["not-started"]["env"]["TITLE"]
     assert missed["env"]["MISSED"] == "${{ steps.due.outputs.missed }}"
     assert "gh issue comment" in missed["run"] and "gh issue create" in missed["run"]
@@ -2749,7 +2769,7 @@ def _execute(job: dict, step: dict, values: dict, tmp_path: Path, bin_: Path,
     env = {"PATH": f"{bin_}:{os.environ['PATH']}", "HOME": str(tmp_path),
            "GITHUB_REPOSITORY": "o/r", "GITHUB_OUTPUT": str(tmp_path / "outputs"),
            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"), "RUNNER_TEMP": str(tmp_path),
-           "RUN": "https://github.com/o/r/actions/runs/1", "KIND": "patch",
+           "RUN": "https://github.com/o/r/actions/runs/1",
            **_resolved(job.get("env"), values, outputs),
            **_resolved(step.get("env"), values, outputs), **(more or {})}
     done = subprocess.run(["bash", "-eo", "pipefail", "-c", step["run"]], cwd=cwd, env=env,
@@ -2879,10 +2899,11 @@ def _the_plan_step(step_id: str, job_name: str = "plan") -> tuple[dict, dict]:
 def test_the_run_a_merge_dispatched_asks_again_before_it_plans(tmp_path):
     job, merge = _the_plan_step("merge")
     ids = [step.get("id") for step in _steps(job)]
-    assert ids.index("due") < ids.index("merge") < ids.index("plan")
-    assert merge["if"] == "steps.due.outputs.due == 'true' && inputs.merge != ''"
-    values = {"github.token": "a-token", "vars.HOTFIX_LABEL": "hotfix", "inputs.merge": "7",
-              "inputs.issue": "4"}
+    assert ids.index("kind") < ids.index("due") < ids.index("merge") < ids.index("plan")
+    # #1136: the merge `kind` read, which the night's trigger's run never has
+    assert merge["if"] == "steps.due.outputs.due == 'true' && steps.kind.outputs.merge != ''"
+    values = {"github.token": "a-token", "vars.NIGHTLY_TRIGGER": "", "vars.HOTFIX_LABEL": "hotfix",
+              "steps.kind.outputs.merge": "7", "inputs.issue": "4"}
     bin_, log = _a_fake_gh(tmp_path, {"graphql pull 7": _pull(closes=[3]),
                                       "graphql issue 4": _issue(labels=[("hotfix", "rm")])})
     code, said = _execute(job, merge, values, tmp_path, bin_)
@@ -2895,8 +2916,8 @@ def test_the_run_a_merge_dispatched_asks_again_before_it_plans(tmp_path):
 
 def test_the_run_a_merge_dispatched_stops_and_says_why_when_the_label_came_off(tmp_path):
     job, merge = _the_plan_step("merge")
-    values = {"github.token": "a-token", "vars.HOTFIX_LABEL": "hotfix", "inputs.merge": "7",
-              "inputs.issue": ""}
+    values = {"github.token": "a-token", "vars.NIGHTLY_TRIGGER": "", "vars.HOTFIX_LABEL": "hotfix",
+              "steps.kind.outputs.merge": "7", "inputs.issue": ""}
     bin_, _ = _a_fake_gh(tmp_path, {"graphql pull 7": _pull(labels=[("bug", "rm")])})
     code, _ = _execute(job, merge, values, tmp_path, bin_)
     assert code != 0
@@ -2907,7 +2928,8 @@ def test_the_run_a_merge_dispatched_stops_and_says_why_when_the_label_came_off(t
 def test_the_tracking_issue_of_a_run_a_merge_started_says_which_merge_and_label(tmp_path):
     job, track = _the_plan_step("track")
     assert track["env"]["WHY"] == "${{ steps.merge.outputs.why }}"
-    values = {"github.token": "a-token", "steps.plan.outputs.version": "0.3.9",
+    values = {"github.token": "a-token", "vars.NIGHTLY_TRIGGER": "",
+              "steps.kind.outputs.kind": "patch", "steps.plan.outputs.version": "0.3.9",
               "steps.plan.outputs.previous": "v0.3.8", "steps.plan.outputs.reason": "fixes only",
               "steps.plan.outputs.sha": "abc123", "steps.go.outputs.started": "by a merge",
               "steps.merge.outputs.why": "pull request #7 was merged carrying the label `hotfix`"}
@@ -2987,12 +3009,15 @@ def test_the_version_job_plans_main_again_at_its_go_before_anything_is_written()
     assert ids.index("still") < ids.index("app") < ids.index("first")
     assert still["run"] == ('python3 scripts/nightly_release.py plan --kind "$KIND" '
                             '--merge "$MERGE" --still "$VERSION"')
-    assert still["env"] == {"MERGE": "${{ inputs.merge }}"}
+    # #1136: the kind and the merge the plan job's step `kind` read, never the inputs
+    assert still["env"] == {"MERGE": "${{ needs.plan.outputs.merge }}"}
+    assert job["env"]["KIND"] == "${{ needs.plan.outputs.kind }}"
     written = _steps(job)[-1]
     assert "steps.still.outputs.stopped" in written["env"]["STOPPED"]
     plan = _the_plan_step("plan")[1]
     assert 'plan --kind "$KIND" --merge "$MERGE"' in plan["run"]
-    assert plan["env"] == {"MERGE": "${{ inputs.merge }}"}
+    assert plan["env"] == {"KIND": "${{ steps.kind.outputs.kind }}",
+                           "MERGE": "${{ steps.kind.outputs.merge }}"}
 
 
 def test_releasing_says_how_a_label_starts_the_hotfix_and_what_still_holds():
@@ -3019,14 +3044,27 @@ def test_releasing_says_how_a_label_starts_the_hotfix_and_what_still_holds():
 class EventRuns(Runs):
     """`Runs`, each with the event that started it, listed a hundred to a page."""
 
-    def __init__(self, runs: dict[int, tuple]):
+    def __init__(self, runs: dict[int, tuple], actors: dict[int, str | None] | None = None,
+                 this: tuple[int, str] | None = None):
         # id -> (created_at, plan step's status, its conclusion, event[, the tag job's conclusion])
+        # actors (#1136): id -> the login of the run's first attempt, `somebody` when not given,
+        # None when the listing names nobody. this: the run `due` is asked in, and its creation.
         super().__init__({rid: run[:3] for rid, run in runs.items()})
         self.events = {rid: run[3] for rid, run in runs.items()}
         self.tagged = {rid: run[4] for rid, run in runs.items() if len(run) > 4}
+        self.actors = actors or {}
+        self.this = this
+
+    def _listed(self, rid: int) -> dict:
+        login = self.actors.get(rid, "somebody")
+        return {"id": rid, "created_at": self.runs[rid][0], "run_attempt": 1,
+                "event": self.events[rid], **({"actor": {"login": login}} if login else {})}
 
     def __call__(self, command: list[str]) -> str:
         path = command[2]
+        if self.this and path == f"repos/o/r/actions/runs/{self.this[0]}":
+            self.asked.append(command)
+            return json.dumps({"id": self.this[0], "created_at": self.this[1]})
         if "/actions/workflows/" not in path:
             jobs = json.loads(super().__call__(command))
             rid = int(re.search(r"/actions/runs/(\d+)/jobs", path).group(1))
@@ -3038,9 +3076,8 @@ class EventRuns(Runs):
         page = int(re.search(r"[?&]page=(\d+)", path).group(1))
         assert "per_page=100" in path
         ids = sorted(self.runs, reverse=True)[(page - 1) * 100:page * 100]   # newest first
-        return json.dumps({"total_count": len(self.runs), "workflow_runs": [
-            {"id": rid, "created_at": self.runs[rid][0], "run_attempt": 1,
-             "event": self.events[rid]} for rid in ids]})
+        return json.dumps({"total_count": len(self.runs),
+                           "workflow_runs": [self._listed(rid) for rid in ids]})
 
 
 def test_the_runs_of_a_busy_day_are_read_to_the_last_page_and_a_merge_s_run_is_not_asked():
@@ -3115,7 +3152,384 @@ def test_at_its_go_the_version_job_plans_main_as_the_job_s_own_environment_gives
     for kind, merge, version, passes in (("nightly", "", "0.2.1", True), ("patch", "7", "0.2.1", True),
                                           ("patch", "7", "0.2.2", False)):
         values = {"needs.plan.outputs.version": version, "needs.plan.outputs.issue": "12",
-                  "inputs.merge": merge}
+                  "needs.plan.outputs.kind": kind, "needs.plan.outputs.merge": merge}
         code, said = _execute(job, still, values, tmp_path, bin_, cwd=checkout,
-                              more={"KIND": kind, "FAKE_TAGS": "v0.2.0", "FAKE_LOG": ""})
+                              more={"FAKE_TAGS": "v0.2.0", "FAKE_LOG": ""})
         assert (code == 0) is passes, (kind, version, said)
+
+
+# ── the night's trigger (#1136) ──────────────────────────────────────────────────────────────
+#
+# GitHub created one scheduled run a day, 7 to 14 hours late, and some nights none. A rule outside
+# GitHub dispatches the workflow at 02:05 UTC as a machine account, and the repository variable
+# `NIGHTLY_TRIGGER` names its login: the first attempt of a dispatch by it is the night's run.
+
+
+#: The login `NIGHTLY_TRIGGER` names here, in the case an admin typed it. The account's own runs
+#: say `night-bot`: GitHub compares logins without regard to case.
+NAMED = "Night-Bot"
+#: How the trigger's dispatch asks `due`: no cron line, and the variable set.
+TRIGGERED = ("--event", "workflow_dispatch", "--attempt", "1", "--actor", "night-bot",
+             "--trigger", NAMED)
+SINCE = dt.datetime(2027, 1, 14, 2, 0, tzinfo=UTC)
+
+
+@pytest.mark.parametrize("trigger", ["", "  "], ids=["empty", "blank"])
+def test_with_nobody_named_every_run_decides_what_it_decided_before(trigger):
+    """Empty, which is the default, the variable names nobody. No run is the trigger's, even one
+    whose actor GitHub did not say; a dispatch is what its inputs say (the workflow's `KIND` was
+    `inputs.merge && 'patch' || inputs.kind || 'nightly'`); a person's start waits for its go."""
+    for event, attempt, actor in (("workflow_dispatch", 1, "night-bot"),
+                                  ("workflow_dispatch", 1, ""), ("schedule", 1, "night-bot")):
+        assert not NIGHT.triggered(event, attempt, actor, trigger), (event, actor)
+    assert not NIGHT.held("workflow_dispatch", 1, "night-bot", trigger)
+    assert NIGHT.held("schedule", 1, "somebody", trigger)
+    for kind, merge, wanted in (("", None, ("nightly", None)), ("nightly", "", ("nightly", None)),
+                                ("patch", None, ("patch", None)), ("nightly", "7", ("patch", 7)),
+                                ("patch", "7", ("patch", 7))):
+        assert NIGHT.kind_of("workflow_dispatch", 1, "night-bot", trigger, kind, merge) == wanted
+    assert NIGHT.kind_of("schedule", 1, "somebody", trigger, "", None) == ("nightly", None)
+    assert NIGHT.go("workflow_dispatch", 1, "somebody", repo="o/r", run=Asked(),
+                    trigger=trigger)[0] == "release-by-hand"
+    assert NIGHT.go("schedule", 1, "somebody", repo="o/r", run=Asked(),
+                    trigger=trigger) == ("release", "by itself")
+
+
+def test_with_nobody_named_a_dispatch_is_always_due_and_reads_no_run(monkeypatch, capsys):
+    runs = EventRuns({31: ("2027-01-15T02:01:00Z", "completed", "success", "schedule")},
+                     this=(32, "2027-01-15T02:05:00Z"))
+    started = ("--event", "workflow_dispatch", "--attempt", "1", "--actor", "night-bot")
+    for given in ((), ("--trigger", ""), ("--trigger", "  ")):
+        assert _due(monkeypatch, capsys, runs, dt.datetime(2027, 1, 15, 2, 5, tzinfo=UTC),
+                    (*started, *given)) == "due=true\nmissed=\n"
+    assert runs.asked == []
+
+
+def test_with_nobody_named_a_dispatch_takes_its_night_only_when_it_tagged():
+    """Reviews of 42f2609 and 4160808, unchanged: a dispatch whose plan step ran and that tagged
+    nothing did not take its night, whoever made it, and one the listing names nobody for too."""
+    runs = EventRuns({
+        11: ("2027-01-15T02:05:00Z", "completed", "success", "workflow_dispatch"),
+        12: ("2027-01-15T02:06:00Z", "completed", "success", "workflow_dispatch"),
+        13: ("2027-01-15T02:07:00Z", "completed", "success", "workflow_dispatch", "success"),
+    }, actors={11: "night-bot", 12: None})
+    assert NIGHT.went_past(SINCE, 99, repo="o/r", run=runs) == \
+        [dt.datetime(2027, 1, 15, 2, 7, tzinfo=UTC)]
+
+
+@pytest.mark.parametrize("actor", ["Night-Bot", "night-bot", "NIGHT-BOT"])
+def test_the_first_attempt_of_a_dispatch_by_the_named_account_is_the_night_s_run(actor):
+    """GitHub compares logins without regard to case, and so does the script."""
+    assert NIGHT.triggered("workflow_dispatch", 1, actor, NAMED)
+    assert NIGHT.triggered("workflow_dispatch", 1, actor, f" {NAMED.lower()} ")
+    assert NIGHT.held("workflow_dispatch", 1, actor, NAMED)
+
+
+def test_a_later_attempt_another_account_or_another_event_is_not_the_night_s_trigger():
+    """The trigger only ever makes the first attempt: whoever starts the run again starts it as
+    their own, as a scheduled run started again is."""
+    assert not NIGHT.triggered("workflow_dispatch", 2, "night-bot", NAMED)
+    assert not NIGHT.triggered("workflow_dispatch", 1, "somebody", NAMED)
+    assert not NIGHT.triggered("workflow_dispatch", 1, "night-bot-2", NAMED)
+    for event in ("schedule", "pull_request_target", "push"):
+        assert not NIGHT.triggered(event, 1, "night-bot", NAMED), event
+    assert not NIGHT.held("workflow_dispatch", 2, "night-bot", NAMED)
+    assert not NIGHT.held("workflow_dispatch", 1, "somebody", NAMED)
+
+
+@pytest.mark.parametrize("kind, merge", [("", None), ("nightly", None), ("patch", None),
+                                         ("patch", "7"), ("nightly", "7"), ("major", "seven")])
+def test_the_night_s_trigger_releases_the_night_whatever_its_inputs_say(kind, merge):
+    """Never a hotfix, and never a merge's run, whose go is a release manager's. Its rule sends no
+    input, and one it sent, even one that is not a kind or a number, is read as nothing."""
+    assert NIGHT.kind_of("workflow_dispatch", 1, "night-bot", NAMED, kind, merge) == \
+        ("nightly", None)
+
+
+def test_a_later_attempt_or_another_account_s_dispatch_is_what_its_inputs_say():
+    for attempt, actor in ((2, "night-bot"), (1, "somebody")):
+        assert NIGHT.kind_of("workflow_dispatch", attempt, actor, NAMED, "patch", "7") == \
+            ("patch", 7)
+        assert NIGHT.kind_of("workflow_dispatch", attempt, actor, NAMED, "patch", None) == \
+            ("patch", None)
+        with pytest.raises(NIGHT.Stop, match="`merge`"):
+            NIGHT.kind_of("workflow_dispatch", attempt, actor, NAMED, "nightly", "seven")
+    with pytest.raises(NIGHT.Stop, match="the input `kind` is `major`"):
+        NIGHT.kind_of("workflow_dispatch", 1, "somebody", NAMED, "major", None)
+
+
+def test_the_kind_command_prints_what_the_run_releases(monkeypatch, capsys):
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    started = ["kind", "--event", "workflow_dispatch", "--attempt", "1", "--actor", "night-bot",
+               "--kind", "patch", "--merge", "7"]
+    assert NIGHT.main([*started, "--trigger", NAMED]) == 0
+    assert capsys.readouterr().out == "kind=nightly\nmerge=\n"
+    assert NIGHT.main(started) == 0
+    assert capsys.readouterr().out == "kind=patch\nmerge=7\n"
+
+
+def test_the_night_s_trigger_is_due_when_its_night_is_free_and_names_a_missed_night(
+        monkeypatch, capsys):
+    """Held as a scheduled run is, with no cron line to check: the night before, when no run went
+    past `due` in it, is named in the issue of nights that did not start."""
+    now = dt.datetime(2027, 1, 15, 2, 5, tzinfo=UTC)
+    free = EventRuns({31: ("2027-01-14T09:52:00Z", "completed", "success", "schedule")},
+                     this=(32, "2027-01-15T02:05:00Z"))
+    assert _due(monkeypatch, capsys, free, now, TRIGGERED) == "due=true\nmissed=\n"
+    nothing = EventRuns({}, this=(33, "2027-01-15T02:05:00Z"))
+    assert _due(monkeypatch, capsys, nothing, now, TRIGGERED) == "due=true\nmissed=2027-01-14\n"
+    # summer: 02:05 UTC is 03:05 in Lisbon, still the night that started at 02:00 there
+    summer = EventRuns({41: ("2027-07-14T09:52:00Z", "completed", "success", "schedule")},
+                       this=(42, "2027-07-15T02:05:00Z"))
+    assert _due(monkeypatch, capsys, summer, now, TRIGGERED) == "due=true\nmissed=\n"
+
+
+@pytest.mark.parametrize("runs", [
+    EventRuns({31: ("2027-01-15T02:01:00Z", "completed", "success", "schedule")},
+              this=(32, "2027-01-15T02:05:00Z")),
+    EventRuns({31: ("2027-01-15T02:05:00Z", "completed", "failure", "workflow_dispatch")},
+              actors={31: "NIGHT-BOT"}, this=(32, "2027-01-15T02:06:00Z")),
+], ids=["by a scheduled run", "by the trigger's own run, which planned and released nothing"])
+def test_the_night_s_trigger_stops_at_due_when_its_night_was_taken(monkeypatch, capsys, runs):
+    now = dt.datetime(2027, 1, 15, 2, 6, tzinfo=UTC)
+    assert _due(monkeypatch, capsys, runs, now, TRIGGERED) == "due=false\nmissed=\n"
+
+
+def test_a_later_attempt_or_another_account_s_dispatch_is_always_due_as_before(monkeypatch, capsys):
+    taken = EventRuns({31: ("2027-01-15T02:01:00Z", "completed", "success", "schedule")},
+                      this=(32, "2027-01-15T02:05:00Z"))
+    now = dt.datetime(2027, 1, 15, 14, 0, tzinfo=UTC)
+    for attempt, actor in (("2", "night-bot"), ("1", "somebody")):
+        started = ("--event", "workflow_dispatch", "--attempt", attempt, "--actor", actor,
+                   "--trigger", NAMED)
+        assert _due(monkeypatch, capsys, taken, now, started) == "due=true\nmissed=\n"
+    assert taken.asked == []
+
+
+def test_only_a_scheduled_run_has_a_cron_line_to_check():
+    now = dt.datetime(2027, 1, 15, 2, 5, tzinfo=UTC)
+    assert NIGHT.due(None, now, [])                                    # the trigger's run
+    with pytest.raises(NIGHT.Stop, match="changed apart"):
+        NIGHT.due("", now, [])                                         # a scheduled run's
+
+
+def test_the_night_s_trigger_goes_to_the_environment_release_and_asks_nobody():
+    """As the schedule's first attempt does: the night needs no go, and its input `merge`, which
+    would make it a merge's run, is nothing."""
+    asked = Asked(role="read")
+    environment, started = NIGHT.go("workflow_dispatch", 1, "Night-Bot", repo="o/r", run=asked,
+                                    merge=7, trigger="night-bot")
+    assert environment == "release" and asked.calls == []
+    assert "the night's trigger" in started and "Night-Bot" in started
+    assert "`NIGHTLY_TRIGGER`" in started
+
+
+def test_a_later_attempt_of_the_trigger_s_run_or_another_account_s_needs_a_go_as_before():
+    """`Asked` answers for `somebody`: here the trigger's account, then anybody else."""
+    again = NIGHT.go("workflow_dispatch", 2, "somebody", repo="o/r", run=Asked(),
+                     trigger="Somebody")
+    assert again[0] == "release-by-hand" and "release manager" in again[1]
+    admin = NIGHT.go("workflow_dispatch", 2, "somebody", repo="o/r", run=Asked(role="admin"),
+                     trigger="somebody")
+    assert admin[0] == "release" and "admin" in admin[1]
+    other = NIGHT.go("workflow_dispatch", 1, "somebody", repo="o/r", run=Asked(),
+                     trigger=NAMED)
+    assert other[0] == "release-by-hand"
+    merged = NIGHT.go("workflow_dispatch", 1, "somebody", repo="o/r", run=Asked(role="admin"),
+                      trigger=NAMED, merge=7)
+    assert merged[0] == "release-by-hand" and "pull request #7" in merged[1]
+
+
+def test_the_night_s_trigger_s_run_takes_its_night_once_it_planned_and_another_needs_its_tag():
+    """As a scheduled run does, whether it released or stopped at its plan. The listing's `actor`
+    is the account of the run's first attempt."""
+    runs = EventRuns({
+        11: ("2027-01-15T02:05:00Z", "completed", "failure", "workflow_dispatch"),  # planned
+        12: ("2027-01-15T02:06:00Z", "completed", "skipped", "workflow_dispatch"),  # stopped at due
+        13: ("2027-01-15T02:07:00Z", "completed", "success", "workflow_dispatch", "skipped"),
+        14: ("2027-01-15T02:08:00Z", "completed", "success", "workflow_dispatch"),  # nobody named
+        15: ("2027-01-15T02:09:00Z", "completed", "success", "workflow_dispatch", "success"),
+    }, actors={11: "night-bot", 12: "Night-Bot", 14: None})
+    assert NIGHT.went_past(SINCE, 99, repo="o/r", run=runs, trigger=NAMED) == [
+        dt.datetime(2027, 1, 15, 2, 5, tzinfo=UTC), dt.datetime(2027, 1, 15, 2, 9, tzinfo=UTC)]
+    assert NIGHT.went_past(SINCE, 99, repo="o/r", run=runs, trigger="") == [
+        dt.datetime(2027, 1, 15, 2, 9, tzinfo=UTC)]
+
+
+@pytest.mark.parametrize("named", ["github-actions[bot]", "GitHub-Actions[bot]",
+                                   " github-actions[bot] "])
+def test_a_trigger_that_names_the_workflow_s_own_token_stops_every_run_that_asks(
+        named, monkeypatch, tmp_path):
+    """The workflow's own token dispatches the hotfix a merge starts (#982). Named as the trigger,
+    every merge would be the night's, with no go: the run stops, and says how to mend it."""
+    for event in ("workflow_dispatch", "schedule"):
+        with pytest.raises(NIGHT.Stop) as stopped:
+            NIGHT.triggered(event, 1, "github-actions[bot]", named)
+        said = str(stopped.value)
+        assert "`NIGHTLY_TRIGGER`" in said and "github-actions[bot]" in said
+        assert "docs/RELEASING.md" in said
+    with pytest.raises(NIGHT.Stop):
+        NIGHT.kind_of("workflow_dispatch", 1, "github-actions[bot]", named, "patch", "7")
+    with pytest.raises(NIGHT.Stop):
+        NIGHT.went_past(SINCE, 99, repo="o/r", run=EventRuns({}), trigger=named)
+
+    def nothing_is_asked(command):
+        raise AssertionError(f"asked GitHub before it stopped: {command}")
+
+    monkeypatch.setattr(NIGHT, "_command", nothing_is_asked)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "o/r")
+    outputs = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(outputs))
+    for command in (["kind"], ["due", "--run", "32"], ["go"]):
+        assert NIGHT.main([*command, "--event", "workflow_dispatch", "--attempt", "1",
+                           "--actor", "github-actions[bot]", "--trigger", named]) == 1, command
+        said = outputs.read_text().splitlines()[-1]
+        assert said.startswith("stopped=") and "`NIGHTLY_TRIGGER`" in said, command
+
+
+def test_the_plan_job_reads_the_variable_the_script_names_and_gives_it_to_every_step_that_asks():
+    workflow = _workflow()
+    plan = workflow["jobs"]["plan"]
+    assert plan["env"][NIGHT.TRIGGER] == f"${{{{ vars.{NIGHT.TRIGGER} }}}}"
+    asking = {step["id"]: step for step in _steps(plan) if step.get("id") in ("kind", "due", "go")}
+    assert set(asking) == {"kind", "due", "go"}
+    for name, step in asking.items():
+        assert (f'nightly_release.py {name} --event "$GITHUB_EVENT_NAME" '
+                f'--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"') in step["run"]
+        assert f'--trigger "${NIGHT.TRIGGER}"' in step["run"], name
+        assert '| tee -a "$GITHUB_OUTPUT"' in step["run"], name
+
+
+def test_every_step_and_job_reads_what_a_run_releases_from_the_step_kind_never_from_the_inputs():
+    """The night's trigger's run is `nightly` whatever its inputs say: an input read past `kind`
+    would plan, or wait for a go, as they say."""
+    workflow = _workflow()
+    plan = workflow["jobs"]["plan"]
+    _, kind = _the_plan_step("kind")
+    assert kind["env"] == {"INPUT_KIND": "${{ inputs.kind }}", "INPUT_MERGE": "${{ inputs.merge }}"}
+    assert '--kind "$INPUT_KIND" --merge "$INPUT_MERGE"' in kind["run"]
+    text = _text(workflow)
+    assert text.count("inputs.kind") == 1 and text.count("inputs.merge") == 1
+    assert plan["outputs"]["kind"] == "${{ steps.kind.outputs.kind }}"
+    assert plan["outputs"]["merge"] == "${{ steps.kind.outputs.merge }}"
+    assert _the_plan_step("track")[1]["env"]["KIND"] == "${{ steps.kind.outputs.kind }}"
+    for name in ("version", "not-started"):
+        assert workflow["jobs"][name]["env"]["KIND"] == "${{ needs.plan.outputs.kind }}", name
+
+
+@pytest.mark.parametrize("variable, attempt, actor, kind, merge", [
+    (NAMED, "1", "night-bot", "nightly", ""),
+    ("", "1", "night-bot", "patch", "7"),
+    (NAMED, "2", "night-bot", "patch", "7"),
+    (NAMED, "1", "somebody", "patch", "7"),
+], ids=["the night's trigger", "nobody named", "started again", "anybody else"])
+def test_the_step_kind_says_what_a_run_releases_as_the_runner_runs_it(
+        tmp_path, variable, attempt, actor, kind, merge):
+    job, step = _the_plan_step("kind")
+    bin_, log = _a_fake_gh(tmp_path, {})
+    values = {"github.token": "a-token", "vars.NIGHTLY_TRIGGER": variable, "inputs.kind": "patch",
+              "inputs.merge": "7"}
+    code, said = _execute(job, step, values, tmp_path, bin_, more={
+        "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": attempt,
+        "GITHUB_TRIGGERING_ACTOR": actor})
+    assert code == 0, said
+    assert (_outputs_of(tmp_path)["kind"], _outputs_of(tmp_path)["merge"]) == (kind, merge)
+    assert not log.exists()                                   # it asks GitHub nothing
+
+
+def _the_runs_due_reads(this: tuple[int, str], runs: dict[int, tuple]) -> dict:
+    """What GitHub answers `due` in run `this` (its id, its creation): every run of the workflow
+    since the night before, each `(created_at, event, login, the plan step's conclusion)`."""
+    created = NIGHT._when(this[1])
+    since = NIGHT.night_of(NIGHT.night_of(created) - dt.timedelta(seconds=1))
+    listing = (f"repos/o/r/actions/workflows/nightly-release.yml/runs?per_page=100"
+               f"&created=%3E%3D{since:%Y-%m-%dT%H:%M:%SZ}&page=1")
+    answers = {f"repos/o/r/actions/runs/{this[0]}": {"id": this[0], "created_at": this[1]},
+               listing: {"total_count": len(runs), "workflow_runs": [
+                   {"id": rid, "created_at": made, "event": event, "actor": {"login": login}}
+                   for rid, (made, event, login, _) in runs.items()]}}
+    for rid, (*_, conclusion) in runs.items():
+        answers[f"repos/o/r/actions/runs/{rid}/jobs?filter=all&per_page=100"] = {"jobs": [
+            {"name": NIGHT.PLAN_JOB, "steps": [
+                {"name": NIGHT.PLAN_STEP, "status": "completed", "conclusion": conclusion}]}]}
+    return answers
+
+
+def _the_step_due(tmp_path: Path, variable: str, attempt: str, actor: str,
+                  runs: dict[int, tuple]) -> tuple[dict, Path]:
+    """The plan job's step `due`, run as the runner runs it in a dispatch, run 77, made at 02:05
+    UTC: what it wrote, and the log of what it asked GitHub."""
+    job, step = _the_plan_step("due")
+    bin_, log = _a_fake_gh(tmp_path, _the_runs_due_reads((77, "2027-01-15T02:05:10Z"), runs))
+    values = {"github.token": "a-token", "vars.NIGHTLY_TRIGGER": variable,
+              "github.event.schedule": ""}
+    code, said = _execute(job, step, values, tmp_path, bin_, more={
+        "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": attempt,
+        "GITHUB_TRIGGERING_ACTOR": actor, "GITHUB_RUN_ID": "77"})
+    assert code == 0, said
+    return _outputs_of(tmp_path), log
+
+
+@pytest.mark.parametrize("runs, due, missed", [
+    ({70: ("2027-01-14T09:52:00Z", "schedule", "somebody", "success")}, "true", ""),
+    ({}, "true", "2027-01-14"),
+    ({71: ("2027-01-15T02:01:00Z", "schedule", "somebody", "success")}, "false", ""),
+    ({72: ("2027-01-15T02:04:00Z", "workflow_dispatch", "NIGHT-BOT", "failure")}, "false", ""),
+], ids=["its night is free", "the night before was missed", "a scheduled run took it",
+        "the trigger's own earlier run took it"])
+def test_the_step_due_holds_the_night_s_trigger_to_its_night_as_the_runner_runs_it(
+        tmp_path, runs, due, missed):
+    written, _ = _the_step_due(tmp_path, NAMED, "1", "night-bot", runs)
+    assert (written["due"], written["missed"]) == (due, missed)
+
+
+@pytest.mark.parametrize("variable, attempt, actor", [
+    ("", "1", "night-bot"), (NAMED, "2", "night-bot"), (NAMED, "1", "somebody")],
+    ids=["nobody named", "started again", "anybody else"])
+def test_the_step_due_lets_any_other_dispatch_through_and_reads_no_run(
+        tmp_path, variable, attempt, actor):
+    taken = {71: ("2027-01-15T02:01:00Z", "schedule", "somebody", "success")}
+    written, log = _the_step_due(tmp_path, variable, attempt, actor, taken)
+    assert (written["due"], written["missed"]) == ("true", "")
+    assert not log.exists()
+
+
+@pytest.mark.parametrize("variable, wanted", [(NAMED, "release"), ("", "release-by-hand")],
+                         ids=["the night's trigger", "nobody named"])
+def test_the_step_go_gives_the_night_s_trigger_the_environment_release_as_the_runner_runs_it(
+        tmp_path, variable, wanted):
+    job, step = _the_plan_step("go")
+    bin_, _ = _a_fake_gh(tmp_path, {
+        "repos/o/r/collaborators/night-bot/permission": {"permission": "write",
+                                                         "role_name": "write"},
+        "repos/o/r/environments/release-by-hand": {"protection_rules": [
+            {"type": "required_reviewers", "reviewers": [
+                {"type": "Team", "reviewer": {"slug": "release-managers"}}]}]}})
+    values = {"github.token": "a-token", "vars.NIGHTLY_TRIGGER": variable,
+              "steps.kind.outputs.merge": ""}
+    code, said = _execute(job, step, values, tmp_path, bin_, more={
+        "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_TRIGGERING_ACTOR": "night-bot"})
+    assert code == 0, said
+    assert _outputs_of(tmp_path)["go"] == wanted
+    assert ("night's trigger" in _outputs_of(tmp_path)["started"]) is (wanted == "release")
+
+
+def test_releasing_says_how_the_night_s_trigger_starts_the_night_and_how_to_name_its_account():
+    page = RELEASING.read_text(encoding="utf-8")
+    night = " ".join(page.split("## The night, by itself")[1].split("\n## ")[0].split())
+    for said in ("**The night's trigger starts it at 02:05 UTC** (#1136)", f"`{NIGHT.TRIGGER}`",
+                 "only the first attempt of a dispatch by that account",
+                 "whatever its inputs `kind`, `merge` and `issue` say", "it needs no go",
+                 "`due` holds it as it holds a scheduled run", "names nobody",
+                 "The schedule stays as the fallback"):
+        assert said in night, said
+    setup = " ".join(page.split("## One-time setup")[1].split("\n## ")[0].split())
+    for said in ("**The night's trigger** (#1136)", "**a machine account**",
+                 "`Actions: Read and write`", "**the connection that holds the token**",
+                 "both in `beeverforge-infra`, under `distribution/`",
+                 f"**the repository variable `{NIGHT.TRIGGER}`**",
+                 "Only an admin can set a repository variable", f"`{NIGHT.OWN_TOKEN}`",
+                 "**Set the variable before the rule is turned on.**", "`release-by-hand`",
+                 "`concurrency`"):
+        assert said in setup, said

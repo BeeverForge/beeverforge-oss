@@ -92,11 +92,17 @@ RECOGNISERS = {
     ("beeverforge/actions/floor_intents.py", "_LEADER_WORDS"): "please",
     ("beeverforge/actions/floor_intents.py", "_PATTERNS"): "rework",
     ("beeverforge/actions/floor_intents.py", "_NEGATORS"): "never",
+    ("beeverforge/actions/floor_intents.py", "_VERB_WORDS"): "resum",
+    ("beeverforge/actions/floor_intents.py", "_REFUSES"): "never",
+    ("beeverforge/actions/floor_intents.py", "_PRODUCTION"): "release",
+    ("beeverforge/actions/floor_intents.py", "_ADJUST_LEAD"): "rework",
     ("beeverforge/actions/floor_intents.py", "_BARE_HOLD"): "wait",
     ("beeverforge/actions/floor_intents.py", "_BARE_REFUSAL"): "never",
     ("beeverforge/language/assent.py", "CORE"): "yes",
     ("beeverforge/language/assent.py", "CORE_PHRASES"): "go ahead",
     ("beeverforge/language/assent.py", "FILLER"): "please",
+    ("beeverforge/language/assent.py", "SHOW_IT"): "show it",
+    ("beeverforge/language/assent.py", "_SHOW_IT_POLITE"): "please",
     # DECLARED 2026-10-11 (#535): what reads a person's answer to "did it work?" — denials, the
     # words that assert it works, the tokens that cannot decide, and the letters a word is made of
     ("beeverforge/product/followup.py", "_DID_NOT_WORK"): "still",
@@ -125,6 +131,26 @@ RECOGNISERS = {
     ("beeverforge/product/index/search.py", "_CAPITALISED"): "A-Z",
     ("beeverforge/product/index/search.py", "_NOT_NAMES"): "what when where",
     ("beeverforge/product/index/search.py", "_ASKING"): "hold holds",
+    # DECLARED 2026-12-09 (lot 3 S1, readiness): what reads the card's own text for what it points
+    # at but the builder cannot open — a card, a table of a document, an attachment, a screen, a
+    # business paper. A card is written in either language, so each table carries both.
+    ("beeverforge/product/readiness.py", "_NAMED"): "card",
+    ("beeverforge/product/readiness.py", "_LOCATOR"): "table",
+    ("beeverforge/product/readiness.py", "_LOCATED"): "from",
+    ("beeverforge/product/readiness.py", "_AS_WRITTEN"): "written",
+    ("beeverforge/product/readiness.py", "_ATTACHED"): "attached",
+    ("beeverforge/product/readiness.py", "_UI"): "button",
+    ("beeverforge/product/readiness.py", "_DOCUMENT_TITLE"): "contract",
+    # DECLARED 2026-12-09 (#1028): what reads WHICH language a person writes in — the words each
+    # language does not share with the others, English first, and the letters only one of them uses
+    # (English owns none and says so with an empty row under `en`).
+    ("beeverforge/language/spoken.py", "_LEXICON"): "the",
+    ("beeverforge/language/spoken.py", "_LETTERS"): "en",
+    # DECLARED 2026-12-12 (#1081): what each of those languages WRITES every day, whoever else
+    # writes it, and every accented letter of its spelling. A claim of the two tables above counts
+    # only when no other language writes it, so these are read beside them, English first.
+    ("beeverforge/language/spoken.py", "_EVERYDAY"): "the",
+    ("beeverforge/language/spoken.py", "_ACCENTS"): "en",
 }
 
 

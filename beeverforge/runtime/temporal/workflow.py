@@ -64,8 +64,10 @@ with workflow.unsafe.imports_passed_through():
     # #448 slice 3: whether the reading standing now still admits a merge nobody presses — pure,
     # on the `verdict` query's own shape, so replay reads the same answer it recorded
     from beeverforge.review.verdict import of_result, still_admits_the_merge
+    from beeverforge.runtime import ci_park
     from beeverforge.runtime.temporal.activities import (
         adjust_pr,
+        back_up_product_state,
         card_adjusted,
         card_question_sweep,
         check_ci_status,
@@ -1074,6 +1076,20 @@ class MetricsPurgeWorkflow:
         )
 
 
+@workflow.defn
+class MetricsBackupWorkflow:
+    """Today's dated archive of what cannot be rebuilt (`beeverforge/backup.py`), once a day, only
+    on a deployment that set `BEEVERFORGE_BACKUP_DIR` (`schedule.ensure_metrics_backup`)."""
+
+    @workflow.run
+    async def run(self) -> str:
+        return await workflow.execute_activity(
+            back_up_product_state,
+            start_to_close_timeout=timedelta(minutes=30),
+            retry_policy=_ONCE,
+        )
+
+
 #: How many projects' history reads run at once (#934): enough that a few slow trackers do not
 #: hold the rest back, few enough that a round is not a burst on the worker's threads.
 WORK_HISTORY_AT_ONCE = 4
@@ -1459,8 +1475,16 @@ class JobWorkflow:
     def awaiting_action(self) -> dict | None:
         """What the floor is currently held on — {kind: 'impediment'|'rate_limit', state, note}
         — or None if the job is progressing normally. The panel reads this to show the ⏸ reason
-        and the Resume/Skip controls where the 'Scan TO-DO' button lives."""
-        return self._paused
+        and the Resume/Skip controls where the 'Scan TO-DO' button lives.
+
+        FROM THE SECOND CHANGE OF A CARD ON, `change` says which one this park is on (#448 slice 4),
+        because the branch a reader must look at is `job_branch(issue, change=change)` and the
+        first change's name is the wrong code. The first change publishes what it always did."""
+        return self._with_change(self._paused)
+
+    def _with_change(self, payload: dict | None) -> dict | None:
+        change = self._params.change if self._params else 0
+        return {**payload, "change": change} if payload and change else payload
 
     @workflow.query
     def awaiting_merge(self) -> dict | None:
@@ -1470,9 +1494,10 @@ class JobWorkflow:
         # A REFUSED ANSWER IS SAID ON THE GATE ITSELF: the panel draws `note` beside the buttons,
         # so the person who pressed Merge reads why nothing happened, where they pressed it.
         if self._merge_wait and self._gate_refused:
-            return {**self._merge_wait, "refused": self._gate_refused,
-                    "note": f"your last answer was not acted on — {self._gate_refused}"}
-        return self._merge_wait
+            return self._with_change(
+                {**self._merge_wait, "refused": self._gate_refused,
+                 "note": f"your last answer was not acted on — {self._gate_refused}"})
+        return self._with_change(self._merge_wait)
 
     @workflow.query
     def gate_refused(self) -> str:
@@ -2424,7 +2449,10 @@ class JobWorkflow:
                 if attempts >= _CI_REPAIR_MAX:
                     return RunResult(
                         ticket_id=result.ticket_id, state=JobState.ON_HOLD, pr_url=result.pr_url,
-                        note=f"CI still failing after {attempts} repair attempt(s) — needs a human",
+                        # THE FAILING CHECKS, WITH THEIR STEP, LINK AND LOG LINES (#1022): the
+                        # typed `asked` was in hand and the note dropped it, so nobody could say
+                        # what failed. The first line is the old sentence, unchanged.
+                        note=ci_park.note(attempts, asked),
                         # THE PARK SAYS WHAT IT IS (see `RunResult.hold_cause`). The repair passes
                         # are spent and the checks are still red: that is the change's problem and
                         # an engineer's, and no rule in the classifier matched this sentence — it
@@ -3209,7 +3237,10 @@ class JobWorkflow:
         None → fit/degraded/error: run the job exactly as before;
         SPLIT → the ticket was SPLIT (children created, parent closed): complete, free floor;
         NEEDS_REFINEMENT → unclear: a preformed result the caller parks (Resume re-runs after
-        the human clarifies — preflight runs again then, judging the improved text)."""
+        the human clarifies — preflight runs again then, judging the improved text);
+        SKIPPED → `not_ready`: the card cannot start (a dependency it does not declare, material
+        the builder cannot open, a criterion no check can prove, a deliverable that is not code),
+        returned with its reason and without holding the floor."""
         try:
             v = await workflow.execute_activity(
                 preflight_check,
@@ -3223,6 +3254,18 @@ class JobWorkflow:
                                     "ungated, so an oversized ticket will not be caught here",
                                     params.issue, exc)
             return None
+        if v.verdict == "not_ready":
+            # THE CARD IS RETURNED WITH ITS REASON AND THE FLOOR IS FREE (S1): the activity wrote
+            # the reason on the card; this ends the run as SKIPPED, like the gather's question,
+            # so the next card in the queue starts instead of waiting behind a park.
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
+                             note=f"not ready to start: {v.reasons}"[:400])
+        if v.verdict == "asked":
+            # THE TECH LEAD ASKED BEFORE STARTING (S4): the product role settled the card's
+            # questions from the record and the card is back in TO-DO carrying them, or the rest
+            # waits on its requester, on the card. Either way the floor is free.
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
+                             note=f"asked before starting: {v.reasons}"[:400])
         if v.verdict == "unclear":
             qs = "; ".join(v.questions)[:300] or v.reasons[:300]
             return RunResult(ticket_id=params.issue, state=JobState.NEEDS_REFINEMENT,
@@ -3606,7 +3649,7 @@ class JobWorkflow:
             # workflow and silently free the floor with the ticket abandoned, violating
             # single-line strict (ADR-0010: every non-progressing outcome parks).
             if result.state in (JobState.NEEDS_REFINEMENT, JobState.ON_HOLD, JobState.FAILED,
-                                JobState.BLOCKED):
+                                JobState.BLOCKED, JobState.NEEDS_WORKFLOW_CHANGE):
                 if self._skipped:  # the operator already gave up inside the merge loop
                     return result
                 parked = result
@@ -3708,7 +3751,9 @@ class JobWorkflow:
                         await workflow.execute_activity(
                             diagnose_impediment,
                             HoldSyncInput(project=params.project, issue=params.issue,
-                                          state=parked.state.value, note=parked.note or ""),
+                                          state=parked.state.value, note=parked.note or "",
+                                          pr_url=parked.pr_url or "",
+                                          branch=job_branch(params.issue, change=params.change)),
                             start_to_close_timeout=timedelta(minutes=10), retry_policy=_ONCE)
                     except Exception:  # noqa: BLE001 — the diagnosis is additive; never block the park
                         # THE ONE THAT COST EIGHTEEN HOURS. When this failed it took the only Slack
@@ -3723,7 +3768,7 @@ class JobWorkflow:
                 # @mention later (same API). New command → its own patch guard.
                 if workflow.patched("park-says-needs-action"):
                     who = f" @{author}" if author else ""
-                    note = (parked.note or "needs your input")[:200]
+                    note = ci_park.short(parked.note or "needs your input")
                     # THE ALERT, and it no longer DEPENDS on the diagnosis above having worked.
                     # That diagnosis is best-effort and its failure is swallowed by design, so
                     # routing the only Slack message through it made a parked job silent whenever

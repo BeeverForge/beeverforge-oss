@@ -38,6 +38,7 @@ from beeverforge.runtime.temporal.activities import (
     adjust_pr,
     announce_rate_pause,
     available_slots,
+    back_up_product_state,
     card_adjusted,
     card_question_sweep,
     check_ci_status,
@@ -137,6 +138,7 @@ from beeverforge.runtime.temporal.workflow import (
     GateKeyProbeWorkflow,
     JobWorkflow,
     KnowledgeRefreshWorkflow,
+    MetricsBackupWorkflow,
     MetricsPurgeWorkflow,
     OnboardWorkflow,
     PreviewReapWorkflow,
@@ -244,6 +246,9 @@ WORKER_ACTIVITIES = [
     # #201 — the metrics store's expired rows, deleted from the file on the same rule: a schedule
     # fires it every six hours.
     purge_expired_records,
+    # lot 6 — the daily archive of what cannot be rebuilt, scheduled only while a directory is set
+    # and registered always, on the rule at the top of this list.
+    back_up_product_state,
     # #934 — each project's work-item history, and (#935) its change requests and releases,
     # published through the sink on the same rule: a schedule of its own fires it, one activity
     # per project.
@@ -499,6 +504,7 @@ async def main() -> None:
                    ProductSayWorkflow, ProductNeedsActionWorkflow,
                    ProductBaselineWorkflow, ProductAnswerWorkflow,
                    PreviewReapWorkflow, PreviewWorkflow, MetricsPurgeWorkflow,
+                   MetricsBackupWorkflow,
                    # each project's work-item history, through the sink (#934)
                    WorkHistoryWorkflow,
                    KnowledgeRefreshWorkflow,

@@ -92,7 +92,8 @@ def test_every_harness_prepends_the_clause_to_every_phase_a_person_reads(kind, l
 #: the two builders of a language section: the harnesses' directive and the product voice's rules
 _BUILDERS = {("beeverforge/adapters/agent/roles.py", "language_directive"),
              ("beeverforge/product/voice.py", "LANGUAGE_RULES"),
-             ("beeverforge/product/voice.py", "language_rules")}
+             ("beeverforge/product/voice.py", "language_rules"),
+             ("beeverforge/product/voice.py", "dialect_rule")}
 
 
 def _owners(tree: ast.Module) -> dict[int, str]:

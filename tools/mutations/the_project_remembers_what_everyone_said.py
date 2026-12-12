@@ -28,7 +28,7 @@ MUTATIONS = [
 
     ("the index never forgets what retention forgot",
      "beeverforge/memory/recall.py",
-     "    forgotten = index.forget_before(cutoff)",
+     "    forgotten = index.forget_before(cutoff.isoformat()) if cutoff is not None else 0",
      "    forgotten = 0"),
 
     ("a row read twice is indexed twice",
@@ -43,8 +43,8 @@ MUTATIONS = [
 
     ("the window is never widened",
      "beeverforge/memory/recall.py",
-     "            fetch = min(fetch * 4, FETCH_CEILING)\n            continue",
-     "            break"),
+     "            fetch *= 4\n            continue",
+     "            return 0"),
 
     ("a rare word weighs no more than a common one",
      "beeverforge/memory/recall.py",
@@ -54,8 +54,9 @@ MUTATIONS = [
     # RE-PINNED 2026-09-24: moved to engine.py — the ask turn is the one turn engine's turn
     ("the ask turn drops the block",
      "beeverforge/product/engine.py",
-     "    said = _with_elsewhere(project, said, text, own=thread, agent_name=agent_name or \"\")",
-     "    said = said"),
+     # RE-PINNED 2026-12-09 (lot 6): what was said elsewhere is kept apart from the conversation
+     "    merged = _with_elsewhere(project, said, text, own=thread, agent_name=agent_name or \"\")",
+     "    merged = said"),
 
     ("a caller that forgets the argument gets names",
      "beeverforge/memory/recall.py",

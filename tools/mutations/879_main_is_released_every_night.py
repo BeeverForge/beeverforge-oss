@@ -383,9 +383,11 @@ MUTATIONS = [
      "    needs: [plan, go]\n    if: needs.plan.outputs.release == 'true'\n",
      "    needs: plan\n    if: needs.plan.outputs.release == 'true'\n"),
 
+    # Re-pinned (#1136): `kind` and `due` are given the same flags now; this is the go's.
     ("the run is asked about whoever started its first attempt", WORKFLOW,
-     '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_TRIGGERING_ACTOR"',
-     '--attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_ACTOR"'),
+     'go --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" '
+     '--actor "$GITHUB_TRIGGERING_ACTOR"',
+     'go --event "$GITHUB_EVENT_NAME" --attempt "$GITHUB_RUN_ATTEMPT" --actor "$GITHUB_ACTOR"'),
 
     # Added (#883): the go a person's start waits for is a go for `main` only.
     ("THE DEFECT: a start by hand never reads the branches its environment deploys from", SCRIPT,
@@ -598,9 +600,10 @@ MUTATIONS = [
      "-f kind=patch -f merge=",
      "-f kind=nightly -f merge="),
 
-    ("a run a merge started plans as the night when kind says so", WORKFLOW,
-     "  KIND: ${{ inputs.merge && 'patch' || inputs.kind || 'nightly' }}\n",
-     "  KIND: ${{ inputs.kind || 'nightly' }}\n"),
+    # Re-pinned (#1136): the kind is the script's `kind_of` now, not the workflow's `KIND`.
+    ("a run a merge started plans as the night when kind says so", SCRIPT,
+     '    if merge:\n        return "patch", _number(merge, "merge")\n',
+     '    if False:\n        return "patch", _number(merge, "merge")\n'),
 
     ("a label put on after the merge starts a hotfix", WORKFLOW,
      "    types: [closed]\n",
@@ -617,9 +620,10 @@ MUTATIONS = [
      "github.event_name != 'pull_request_target'\n",
      "    if: github.repository == 'BeeverForge/beeverforge-oss'\n"),
 
+    # Re-pinned (#1136): the go is given the night's trigger after the merge.
     ("the go is not told a merge started the run", WORKFLOW,
-     '--actor "$GITHUB_TRIGGERING_ACTOR" --merge "$MERGE" |',
-     '--actor "$GITHUB_TRIGGERING_ACTOR" |'),
+     '--actor "$GITHUB_TRIGGERING_ACTOR" --merge "$MERGE" --trigger',
+     '--actor "$GITHUB_TRIGGERING_ACTOR" --trigger'),
 
     ("the tracking issue does not say which merge and label started it", WORKFLOW,
      '                echo "- $WHY"\n',
@@ -688,9 +692,10 @@ MUTATIONS = [
      '            if other["id"] == this_run or other.get("event") == "pull_request_target":\n',
      '            if other["id"] == this_run:\n'),
 
+    # Re-pinned (#1136): the line also lets the night's trigger's run through.
     ("THE DEFECT: a hotfix refused at its plan takes the night", SCRIPT,
-     '    if event == "workflow_dispatch":\n        return',
-     "    if False:\n        return"),
+     '    if event == "workflow_dispatch" and not (trigger',
+     "    if False and not (trigger"),
 
     ("a run started by hand takes the night whether it tagged or not", SCRIPT,
      '        return any(job.get("name") == TAG_JOB and job.get("conclusion") == "success"\n',

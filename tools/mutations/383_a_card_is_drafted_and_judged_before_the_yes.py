@@ -39,10 +39,8 @@ MUTATIONS = [
      "    if False:"),
 
     ("the pickup gate's own verdict is not asked", CARDS,
-     "    refused = spec_verdict(parse_ticket_body(id=\"draft\", title=draft.title, body=body, repo=\"\"))\n"
-     "    if refused:",
-     "    refused = spec_verdict(parse_ticket_body(id=\"draft\", title=draft.title, body=body, repo=\"\"))\n"
-     "    if False:"),
+     "    if refused:\n        problems.append(_problem(\"gate_refuses\",",
+     "    if False:\n        problems.append(_problem(\"gate_refuses\","),
 
     # RE-PINNED 2026-10-12 (#677): a problem carries its kind, for the person's sentence
     ("a draft with no description clears the floor", CARDS,
@@ -71,8 +69,9 @@ MUTATIONS = [
      "            feedback = problems"),
 
     ("the card is drafted without the conversation", ENGINE,
-     "    ex.conversation = said\n    said = _with_elsewhere(",
-     '    ex.conversation = ""\n    said = _with_elsewhere('),
+     # RE-PINNED 2026-12-09 (lot 6): the turn is counted after the conversation is kept
+     "    ex.conversation = said\n    from beeverforge.product import turn_log\n",
+     '    ex.conversation = ""\n    from beeverforge.product import turn_log\n'),
 
     ("the confirmation shows the title alone", ENGINE,
      "    ask = ticket_confirmation(title=title, card=composed.card, unjudged=composed.unjudged,",
@@ -216,4 +215,11 @@ MUTATIONS = [
     ("the card loop is silent again: the person waits minutes with no stage said", CARDS,
      '        progress.stage("card_review", step=attempt, of=rounds)\n',
      ""),
+
+    ("a conversation's card is judged on naming a check it has no field for", CARDS,
+     "            language=language, names_a_check=False)), rubric)",
+     "            language=language)), rubric)"),
+
+    ("the judge is never told a conversation's card has no field to name a check", CARDS,
+     '        + ("" if names_a_check else', '        + ("" if True else'),
 ]

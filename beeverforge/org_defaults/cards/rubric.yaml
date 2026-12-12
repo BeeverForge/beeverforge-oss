@@ -20,7 +20,7 @@
 # into the log, and a verdict read against the wrong rubric is a calibration nobody can repeat.
 
 id: product-card-quality
-version: 1.0.0
+version: 1.1.0
 
 scale: {min: 1, max: 5}
 
@@ -89,6 +89,27 @@ criteria:
       5: >-
         Every statement is an observable behaviour, and together they are exactly what the
         conversation said "fixed" means.
+
+  - id: names_its_check
+    name: Each criterion names the check that proves it
+    question: >-
+      Is every "done when" statement one that a check of the project can EXECUTE (a gate it
+      declares, or a test this card adds), and does the card say which — or, for the one that no
+      check can execute, say that a person verifies it? A card that cannot be proven stops at its
+      end, after the whole work was paid for.
+    levels:
+      1: >-
+        Most criteria could only be verified by reading the code or by eye, and nothing says so.
+      2: >-
+        Some criteria cannot be executed by any check of the project and the card does not say who
+        verifies them.
+      3: >-
+        Every criterion could be executed, but the card does not say which check proves them.
+      4: >-
+        Every criterion names its check; one name is vague ("the tests").
+      5: >-
+        Every criterion names the gate or the test that executes it, and any criterion that no
+        check can execute is marked for a person to verify.
 
   - id: one_outcome
     name: One outcome, bounded
