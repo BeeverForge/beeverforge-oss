@@ -12,6 +12,10 @@ GitHub or Docker, so each one is a function a test can ask:
   plan          is there a release to make, which version, and upgraded from which release:
                 a fragment in `changes/`, or anything merged since the last release (#909)
   go            whose go the run has: the night's, an admin's, or a release manager's to wait for
+  hotfix        a merge that carries the label dispatches the hotfix (#982)
+  missed        a night no run went past is written in the issue of nights that did not start
+  not-started   why a run released nothing, in that same issue
+  track         the release's tracking issue, found or opened
   declare       write a version in `pyproject.toml` and `beeverforge/__init__.py`
   next-dev      the development version `main` declares after a release
   versions      the last release and the next patch, for a rehearsal that is not a release
@@ -1175,6 +1179,93 @@ def pull_request(
     return merged["sha"]
 
 
+def start_hotfix(label: str, pull: int, *, repo: str,
+                 run: Callable[[list[str]], str] = _command) -> tuple[str, int | None]:
+    """A merge that carries the label starts the hotfix: the one write the merge job's token can
+    make, a dispatch of this workflow as `kind: patch` for that merge. Nothing is dispatched when
+    the merge does not start one, and the dispatch is made once: a write is never run twice."""
+    why, issue = labelled(label, pull, repo=repo, run=run)
+    if why:
+        run(["gh", "workflow", "run", "nightly-release.yml", "--repo", repo, "--ref", "main",
+             "-f", "kind=patch", "-f", f"merge={pull}", "-f", f"issue={issue or ''}"])
+    return why, issue
+
+
+def _open_issue(title: str, *, repo: str, run: Callable[[list[str]], str]) -> str:
+    """The number of the open issue with exactly this title, or ''. A failed lookup stops, as it
+    is not an absence: a second issue would be made on a lookup that dropped."""
+    found = json.loads(run(["gh", "issue", "list", "--repo", repo, "--state", "open",
+                            "--search", f'"{title}" in:title', "--json", "number,title"]) or "[]")
+    return next((str(one["number"]) for one in found if one.get("title") == title), "")
+
+
+def note_in_issue(title: str, body: str, *, repo: str,
+                  run: Callable[[list[str]], str] = _command) -> str:
+    """Write `body` in the open issue titled `title`, as a comment, or open it with `body`. One
+    issue collects a reason that lasts: a week of it is one issue with seven comments."""
+    number = _open_issue(title, repo=repo, run=run)
+    if number:
+        run(["gh", "issue", "comment", number, "--repo", repo, "--body", body])
+        return number
+    return run(["gh", "issue", "create", "--repo", repo, "--title", title,
+                "--body", body]).strip().rsplit("/", 1)[-1]
+
+
+#: The issue the nights that did not start are written in.
+NOT_STARTED = "The nightly release did not start"
+
+
+def missed_note(night: str, where: str) -> str:
+    return (
+        f"**{night}: no run of the nightly release went past `due`, so that night released "
+        f"nothing.**\n\nGitHub started none of its scheduled runs that night, or each one it "
+        f"started stopped before it could ask (#906). This run takes the next night, and "
+        f"releases what `main` carries now.\n\n{where}\n"
+    )
+
+
+def not_started_note(today: str, kind: str, stopped: str, where: str) -> str:
+    """What a run that could not release says. A run that stopped at `kind` never said what it
+    releases, and says nothing in its place."""
+    label = f", `{kind}`" if kind else ""
+    why = stopped or "The plan job failed before it could say why: its log does."
+    return f"**{today}{label}: nothing was released.**\n\n{why}\n\n{where}\n"
+
+
+def tracking_body(*, kind: str, sha: str, previous: str, started: str, why: str, reason: str,
+                  where: str) -> str:
+    lines = [
+        f"Made by the nightly release workflow: {where}",
+        "",
+        f"- kind: `{kind}`, planned on `main` at {sha}, whose CI is green, upgrading from "
+        f"`{previous}`",
+        "- the version pull request is built on `main` as it is when it opens, which may be a "
+        "later commit, and merges only when the whole of CI passed on its own head",
+        f"- started {started}",
+    ]
+    if why:
+        lines += [
+            f"- {why}",
+            "- **while this run waits for a release manager's go, the night's runs wait behind "
+            "it**: let it through or refuse it; a run refused at its go does not take the night, "
+            "and the night's run releases `main` after it (docs/RELEASING.md, \"A hotfix\")",
+        ]
+    lines += [f"- {reason}", "",
+              "Every step writes its result below (docs/RELEASING.md, \"Making a release\")."]
+    return "\n".join(lines) + "\n"
+
+
+def track(version: str, body: str, *, repo: str,
+          run: Callable[[list[str]], str] = _command) -> str:
+    """The release's tracking issue: the open one titled `Release <version>`, or a new one."""
+    title = f"Release {version}"
+    number = _open_issue(title, repo=repo, run=run)
+    if number:
+        return number
+    return run(["gh", "issue", "create", "--repo", repo, "--title", title,
+                "--body", body]).strip().rsplit("/", 1)[-1]
+
+
 def _outputs(found: Plan) -> str:
     return "".join(f"{key}={value}\n" for key, value in (
         ("release", "true" if found.release else "false"),
@@ -1221,6 +1312,25 @@ def main(argv: list[str] | None = None) -> int:
                            help="with --started: the issue the first check found; empty: none")
     labelling.add_argument("--started", action="store_true",
                            help="this run is that merge's hotfix: stop unless it starts one")
+    hotfixing = commands.add_parser("hotfix", help="start the hotfix a merged pull request asks")
+    hotfixing.add_argument("--label", default="", help="the label that starts one; empty: none")
+    hotfixing.add_argument("--pull", required=True, help="the merged pull request")
+    missing = commands.add_parser("missed", help="write a night no run went past in its issue")
+    missing.add_argument("--night", required=True, help="the night that released nothing")
+    missing.add_argument("--run-url", default="", help="this run's page")
+    skipping = commands.add_parser("not-started", help="write why a run released nothing")
+    skipping.add_argument("--kind", default="", help="what the run releases, when it said")
+    skipping.add_argument("--stopped", default="", help="the reason the plan job gave")
+    skipping.add_argument("--run-url", default="", help="this run's page")
+    tracking = commands.add_parser("track", help="the release's tracking issue, found or opened")
+    tracking.add_argument("--version", required=True)
+    tracking.add_argument("--kind", required=True)
+    tracking.add_argument("--previous", default="")
+    tracking.add_argument("--reason", default="")
+    tracking.add_argument("--sha", default="")
+    tracking.add_argument("--started", default="")
+    tracking.add_argument("--why", default="", help="the merge that started it; empty: none")
+    tracking.add_argument("--run-url", default="", help="this run's page")
     going = commands.add_parser("go", help="whose go the run has, as `key=value` lines")
     _who_started(going)
     going.add_argument("--merge", default=None,
@@ -1244,7 +1354,8 @@ def main(argv: list[str] | None = None) -> int:
     repo = os.environ.get("GITHUB_REPOSITORY", "")
 
     try:
-        needs_repo = ("due", "go", "labelled", "ci", "left", "published", "pull-request")
+        needs_repo = ("due", "go", "labelled", "ci", "left", "published", "pull-request",
+                      "hotfix", "missed", "not-started", "track")
         if args.command in needs_repo and not repo:
             raise Stop("GITHUB_REPOSITORY is not set, so there is no repository to ask")
         if args.command == "kind":
@@ -1297,6 +1408,23 @@ def main(argv: list[str] | None = None) -> int:
             if args.started and not why:
                 raise Stop(_not_started(args.label, pull))
             print(f"start=true\nwhy={why}\nissue={issue or ''}" if why else "start=false")
+        elif args.command == "hotfix":
+            pull = _number(args.pull, "merge")
+            if pull is None:
+                raise Stop(_number_missing())
+            why, issue = start_hotfix(args.label, pull, repo=repo)
+            print(f"start=true\nwhy={why}\nissue={issue or ''}" if why else "start=false")
+        elif args.command == "missed":
+            note_in_issue(NOT_STARTED, missed_note(args.night, args.run_url), repo=repo)
+        elif args.command == "not-started":
+            today = _now().astimezone(ZONE).date().isoformat()
+            note_in_issue(NOT_STARTED, not_started_note(today, args.kind, args.stopped,
+                                                        args.run_url), repo=repo)
+        elif args.command == "track":
+            body = tracking_body(kind=args.kind, sha=args.sha, previous=args.previous,
+                                 started=args.started, why=args.why, reason=args.reason,
+                                 where=args.run_url)
+            print(f"issue={track(args.version, body, repo=repo)}")
         elif args.command == "go":
             environment, started = go(args.event, args.attempt, args.actor, repo=repo,
                                       merge=_number(args.merge, "merge"), trigger=args.trigger)
