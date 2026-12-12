@@ -68,6 +68,10 @@ validate:
 # checkout. Move them to `constraints:` once the prompt no longer travels in the argv.
 docs:
   architecture: docs/adr/**
+  # Short on purpose: inlined docs travel in the same argv token as the rest (#326).
+  guidelines:
+    - .beeverforge/guidelines/stories.md
+    - .beeverforge/guidelines/review.md
 
 # Repo-wide gates: the core is one Python package.
 components: {}
