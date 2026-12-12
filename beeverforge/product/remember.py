@@ -200,7 +200,7 @@ class Report:
 
 def _written(project, span, reading: Remembered) -> int:
     """The reading as events: the card (a private conversation of one person's) and the product's
-    memory, each scrubbed once more and carrying its marks."""
+    memory, each scrubbed once more, sentence and topic, and carrying its marks."""
     from beeverforge.product.distil import scrub
 
     private = bool(span.private)
@@ -210,12 +210,18 @@ def _written(project, span, reading: Remembered) -> int:
     said = 0
     current = people.state(project)
 
-    def write(scope, kind, text, **marks):
+    def write(scope, kind, text, *, topic="", **marks):
         nonlocal said
         clean = scrub(text, span.people)
+        # THE TOPIC IS THE MODEL'S WORDS TOO (review of #1097): it was stored as written, and
+        # "Ana's estimate" went from her private conversation into the row that never expires,
+        # the index beside it and the lines held in confidence that other people's turns are
+        # given. Every free text the model writes goes through the same scrub, here, where every
+        # entry is written; `label` is one of a closed list (`_seen`) and needs none.
+        about = scrub(topic, span.people) if topic else ""
         if clean.strip() and people.add(
                 project, scope=scope, kind=kind, text=clean, origin_kind=origin,
-                conversation=span.digest, at=_stamp(), current=current, **marks):
+                conversation=span.digest, at=_stamp(), current=current, topic=about, **marks):
             said += 1
 
     if private and person:
