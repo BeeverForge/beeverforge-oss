@@ -1548,6 +1548,35 @@ def _pull_requests_of_finished(project: str, finished: list[dict]) -> None:
             row["pr_urls"] = urls
 
 
+def _waits_line(card: dict, names: Names) -> str:
+    """WHAT THE CARD WAITS FOR, AND WHY (#1025): its decision — never a card its text only names —
+    with who decided it, when and from which sentence, and the act that changes it, so the role
+    answers "why does it not start?" with the cause and offers the door. The Tech Lead and the
+    product owner are named; a person is `YOU` or `SOMEONE`, as everywhere in these files."""
+    from beeverforge.adapters.tracker.parse import parse_ticket_body
+    from beeverforge.contracts.refs import ref_label
+    from beeverforge.contracts.ticket import PRODUCT_OWNER, TECH_LEAD
+    from beeverforge.runtime.waits import cause, waits_of
+
+    ref = ref_label(card["ref"])
+    parsed = parse_ticket_body(id=ref, title=str(card.get("title") or ""),
+                               body=str(card.get("body") or ""), repo="")
+    act = (f"a person changes it with [[ESPERA: {ref}; <the cards it waits for, or nenhum>]], "
+           "never by asking the factory's owner")
+    if parsed.waits_decided is None:
+        return (f"- waits for: nothing — nobody decided what it waits for, and a card its text "
+                f"names is no wait; {act}")
+    waits = waits_of(parsed)
+    decision = parsed.waits_decided
+    if decision.by and decision.by not in (TECH_LEAD, PRODUCT_OWNER):
+        mine = names.speaker and _bare(decision.by) == _bare(names.speaker)
+        decision = decision.model_copy(update={"by": YOU if mine else SOMEONE})
+    said = cause(decision, card=ref, waits_for=waits, language="en")
+    shown = ", ".join(ref_label(w) for w in waits) if waits else "no other card"
+    return (f"- waits for: {shown} — {said} "
+            f"({act})")
+
+
 def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
                  names: Names) -> str:
     pulls: list[str] = []
@@ -1569,6 +1598,7 @@ def _render_card(member: str, card: dict, jobs: list[dict], loops: list[dict],
              "- readable: yes",
              f"- updated at: {card.get('updated_at') or '?'}",
              "- pull requests: " + (", ".join(pulls) if pulls else "(none linked)"),
+             _waits_line(card, names),
              "", "## What it says", "", card.get("body") or "(the card has no body)", "",
              "## Its thread"]
     if "comments" not in card:

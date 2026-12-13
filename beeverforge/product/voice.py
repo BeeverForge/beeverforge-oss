@@ -5964,6 +5964,63 @@ _ALIGN_CHAIN_BROKEN = {
 }
 
 
+#: WHAT A CARD WAITS FOR, AS A PERSON DECIDES IT (#1025): the question before the yes, and what the
+#: yes did. The decision is theirs, written on the card with their name and reason, and the Tech
+#: Lead never decides it again.
+_WAITS_CONFIRM = {
+    "pt-BR": {"none": ("Só para confirmar antes: registro no *{number}* que ele não espera por "
+                       "nenhum outro cartão{why}? Fica escrito no cartão como decisão sua, e o "
+                       "Tech Lead não decide isso de novo.\n\nConfirma?"),
+              "these": ("Só para confirmar antes: registro no *{number}* que ele espera por "
+                        "{cards}{why}? Ele só começa quando os cartões que ele espera estiverem "
+                        "entregues, e fica escrito no cartão como decisão sua.\n\nConfirma?"),
+              "why": " (motivo: “{reason}”)"},
+    "en": {"none": ("To confirm first: shall I record on *{number}* that it waits for no other "
+                    "card{why}? It is written on the card as your decision, and the Tech Lead does "
+                    "not decide it again.\n\nConfirm?"),
+           "these": ("To confirm first: shall I record on *{number}* that it waits for "
+                     "{cards}{why}? It starts only once every card it waits for is delivered, and "
+                     "it is written on the card as your decision.\n\nConfirm?"),
+           "why": " (why: “{reason}”)"},
+}
+_WAITS_RECORDED = {
+    "pt-BR": {"none": "Registrado: o *{number}* não espera por nenhum outro cartão.{noted}",
+              "these": ("Registrado: o *{number}* espera por {cards}, e começa sozinho quando "
+                        "eles forem entregues.{noted}"),
+              "noted": " Deixei no cartão que a decisão foi sua.",
+              "already": ("O cartão *{number}* já estava assim, por decisão sua: não escrevi "
+                          "nada de novo nele.")},
+    "en": {"none": "Recorded: *{number}* waits for no other card.{noted}",
+           "these": ("Recorded: *{number}* waits for {cards}, and starts by itself once they are "
+                     "delivered.{noted}"),
+           "noted": " I left on the card that the decision was yours.",
+           "already": ("Card *{number}* already said so, by your decision: I wrote nothing new "
+                       "on it.")},
+}
+
+
+def waits_confirmation(*, number: str, waits: list[str], reason: str = "",
+                       language: str | None = None) -> str:
+    """The question before a person's decision about what `number` waits for (#1025)."""
+    words = _pick(_WAITS_CONFIRM, language)
+    why = words["why"].format(reason=reason) if reason.strip() else ""
+    return words["these" if waits else "none"].format(
+        number=ref_label(number), cards=", ".join(ref_label(w) for w in waits), why=why)
+
+
+def waits_recorded(*, number: str, waits: list[str], noted: bool = True, already: bool = False,
+                   language: str | None = None) -> str:
+    """What a person's yes to what `number` waits for did (#1025). `noted` is False when the note
+    saying who decided it could not be left on the card: then it is not claimed. `already` is
+    True when the card said so, by this person, and nothing was written."""
+    words = _pick(_WAITS_RECORDED, language)
+    if already:
+        return words["already"].format(number=ref_label(number))
+    return words["these" if waits else "none"].format(
+        number=ref_label(number), cards=", ".join(ref_label(w) for w in waits),
+        noted=words["noted"] if noted else "")
+
+
 def align_confirmation(*, number: str, requirement: int, title: str,
                        language: str | None = None) -> str:
     return _pick(_ALIGN_CONFIRM, language).format(number=ref_label(number), requirement=requirement,

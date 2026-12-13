@@ -13,9 +13,9 @@ another target:
      answer is no decision; a judge that cannot run neither starts nor returns the card, and a
      person is asked after a bounded number of tries — at once where nothing sizes it.
   5. **A person overrules, and it sticks**: on any card not started, with their reason, through
-     the row.
-  6. **Every wait says its cause**: the pickup, the board, a refused reorder and the Tech
-     Lead's list of waits, in both languages.
+     the row, the product owner's act and its yes.
+  6. **Every wait says its cause**: the pickup, the board, the Tech Lead's and the product owner's
+     files, in both languages.
 """
 
 TEST = "tests/test_a_wait_is_a_decision_never_a_mention.py"
@@ -33,7 +33,11 @@ TECHLEAD = "beeverforge/adapters/agent/techlead.py"
 BOARD = "beeverforge/product/board_view.py"
 SIGHT = "beeverforge/techlead/sight.py"
 ASKS = "beeverforge/product/techlead_asks.py"
+MODEL = "beeverforge/product/model.py"
 CATALOG = "beeverforge/actions/catalog.py"
+ROLE = "beeverforge/product/role.py"
+ENGINE = "beeverforge/product/engine.py"
+CONFIRM = "beeverforge/product/confirm.py"
 CARDS_MD = "beeverforge/org_defaults/roles/techlead_cards.md"
 SIZER_MD = "beeverforge/org_defaults/roles/sizer.md"
 
@@ -145,6 +149,10 @@ MUTATIONS = [
      "        only_the_waits = criteria is None and not verified_by and depends_on is not None",
      "        only_the_waits = False"),
 
+    ("a person's none on a card nobody decided for writes nothing", MODULE,
+     "            if waits != old_waits or undecided or not was_theirs:",
+     "            if waits != old_waits:"),
+
     ("the person is not written as who decided", MODULE,
      "                    body = with_depends_on(body, waits, by=actor, at=_now_utc(),",
      "                    body = with_depends_on(body, waits, by=\"tech-lead\", at=_now_utc(),"),
@@ -174,6 +182,29 @@ MUTATIONS = [
      "    return {_shown(canonical_ref(w)) for w in waits_of(card)}",
      "    return {f\"#{canonical_ref(w)}\" for w in waits_of(card)}"),
 
+    ("the product owner has no act for a wait", ROLE,
+     '    (WAITS_MARKER, _WAITS_RE, "waits", "waits"),\n',
+     ""),
+
+    ("the act's `nenhum` is not read as nothing", ENGINE,
+     "        refs = [] if nothing else _cards_waited_for(asked)",
+     "        nothing, refs = False, refs_written(asked)"),
+
+    ("none followed by a card is staged as a wait on that card", ENGINE,
+     "        if refs and any(re.match(rf\"{re.escape(w)}\\b\", asked.lower())",
+     "        if False and any(re.match(rf\"{re.escape(w)}\\b\", asked.lower())"),
+
+    ("the act stages a reason of any length", ENGINE,
+     "        reason = \" \".join(str(captures.get(\"reason\") or \"\").split())\n"
+     "        if len(reason) > DICTATED_LIMIT:",
+     "        reason = \" \".join(str(captures.get(\"reason\") or \"\").split())\n"
+     "        if False:"),
+
+    ("the yes writes the decision without the person's reason", CONFIRM,
+     "    result = module.correct_split(entry[\"number\"], actor=user, depends_on=waits,\n"
+     "                                  **({\"because\": reason} if reason else {}))",
+     "    result = module.correct_split(entry[\"number\"], actor=user, depends_on=waits)"),
+
     # ── 6. every wait says its cause ───────────────────────────────────────────────────────────
     ("the pickup says a wait without its cause", ACTIVITIES,
      "                           decision=getattr(read.get(ref), \"waits_decided\", None),",
@@ -191,6 +222,10 @@ MUTATIONS = [
      '    lines = ["# What waits for what", "", _WAITS_ARE_DECISIONS, ""]',
      '    lines = ["# What waits for what", ""]'),
 
+    ("the product owner's card file says nothing of the wait", MODEL,
+     "             _waits_line(card, names),\n",
+     ""),
+
     ("a wait is said in English to every project", WAITS,
      "    return _pick(_SAID, language)",
      '    return _SAID["en"]'),
@@ -202,4 +237,12 @@ MUTATIONS = [
     ("a Jira key typed in lower case is another card to a move that breaks its wait", ASKS,
      "    return _shown(ref).upper()",
      "    return _shown(ref)"),
+
+    ("a person's id is written in the role's file of a card", MODEL,
+     "        decision = decision.model_copy(update={\"by\": YOU if mine else SOMEONE})\n",
+     "        pass\n"),
+
+    ("a count among words is staged as a card", ENGINE,
+     "    if words and any(r.isdigit() for r in re.findall(REF_AS_WRITTEN, asked)):\n",
+     "    if False:\n"),
 ]

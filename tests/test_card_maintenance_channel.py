@@ -588,6 +588,9 @@ _WRITES_TWICE = {
     # #448 slice 3: the acceptance recorded, the gate answered when the look is all that holds it,
     # then the note on the card saying so
     "accept_change": "records the acceptance, then notes it on the card",
+    # #1025: what a card waits for, decided by a person — the card's fence, then the note saying
+    # who decided it and what it waited for before
+    "correct_split": "writes the decision in the card's fence, then notes who decided it",
 }
 #: TWO-WRITE METHODS THE CONVERSATION NO LONGER CALLS ITSELF (#563 slice 18b): the worker's activity
 #: runs them, and the sentence the conversation is told about the result is composed by the

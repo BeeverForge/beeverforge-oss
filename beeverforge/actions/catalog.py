@@ -6322,9 +6322,9 @@ async def _product_correct_split(*, project: str, number: str, by: Actor, criter
     carries, how each is verified, which cards it waits for — with the requirement untouched
     (lot 3 S2, #1015).
 
-    THE ONE DOOR for the panel, the CLI and the Tech Lead. What the product promises is still
-    changed in the requirement (`product_align_card` follows); this is the other half. It spends
-    no agent pass. `criteria` is a list or one criterion per line,
+    THE ONE DOOR for the panel, the CLI, the product owner's act and the Tech Lead. What the
+    product promises is still changed in the requirement (`product_align_card` follows); this is
+    the other half. It spends no agent pass. `criteria` is a list or one criterion per line,
     `depends_on` a list or comma-separated refs (`none` alone says it waits for nothing; empty or
     absent leaves them), `verified_by` a mapping or one `criterion => how` per line.
 
@@ -6364,10 +6364,19 @@ async def _product_correct_split(*, project: str, number: str, by: Actor, criter
                                 f"verified or what it waits for — a correction with none changes "
                                 f"nothing.")
     why = " ".join(str(reason or "").split())
+    from beeverforge.product.engine import DICTATED_LIMIT
+
+    if len(why) > DICTATED_LIMIT:
+        return refused(INVALID, f"nothing was changed: the reason is {len(why)} characters and "
+                                f"at most {DICTATED_LIMIT} are recorded — say it shorter.")
     result = await asyncio.to_thread(lambda: module.correct_split(
         ref, actor=by.id, criteria=bar or None,
         depends_on=waits if (waits or clears) else None,
         verified_by=how or None, **({"because": why} if why else {})))
+    if getattr(result, "ok", False) and getattr(result, "existed", False):
+        # ALREADY SO: the module wrote nothing, and "corrected" would say it did
+        return _write_outcome(result, did=f"nothing was changed on #{ref}: it already says so",
+                              project=proj.name)
     return _write_outcome(result, did=f"corrected the split of #{ref}", project=proj.name)
 
 

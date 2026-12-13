@@ -208,6 +208,23 @@ def _refine() -> str:
     ).removesuffix("\n\n")
 
 
+def _waits() -> str:
+    return (
+            "IF THEY SAY WHAT A CARD WAITS FOR — \"#134 does not need #146 first\", \"#134 can "
+            "only start after #146 is delivered\", \"that wait is wrong\", any way of saying "
+            "which cards must be delivered before a card — end with [[ESPERA: <card>; <the cards "
+            "it waits for, separated by commas, or nenhum>; <why, in their words>]] on its own "
+            "line, nothing after the second `;` when they gave no reason. "
+            f"{STAGED_AFTER_YOUR_REPLY} What a card waits for is a DECISION written on the card, "
+            "never a card its text merely names: the card's file says what it waits for, who "
+            "decided it, when and from which sentence — say that when they ask why a card does "
+            "not start. This act is how a person overrules that decision, on any card not "
+            "started: never tell them to ask the factory's owner or an operator for it. NOT for "
+            "the order of the backlog (that is [[ORDEM: …]]), nor when they merely mention "
+            "cards.\n\n"
+    ).removesuffix("\n\n")
+
+
 def _defect() -> str:
     return (
             "If instead they REPORTED THAT SOMETHING IS NOT WORKING — a MALFUNCTION: a control "
@@ -311,7 +328,8 @@ head, time = _head, _time
 
 #: The paragraphs in the order the old prompt carried them, each with the sentence that begins it.
 _CHUNKS = (_head, _time, _request, _plan, _adjust, _accept, _requirement_intro, _agree, _drop,
-           _record, _fact, _break, _card_intro, _close, _correct, _align, _refine, _defect,
+           _record, _fact, _break, _card_intro, _close, _correct, _align, _refine, _waits,
+           _defect,
            _ticket, _order, _queue, _teach, _evidence, _decision)
 
 
@@ -329,7 +347,8 @@ _FILES = {
     "record": (_requirement_intro, _record), "fact": (_requirement_intro, _fact),
     "break": (_requirement_intro, _break), "close": (_card_intro, _close),
     "correct": (_card_intro, _correct), "align": (_card_intro, _align),
-    "refine": (_card_intro, _refine), "defect": (_defect,), "ticket": (_ticket,),
+    "refine": (_card_intro, _refine), "waits": (_card_intro, _waits),
+    "defect": (_defect,), "ticket": (_ticket,),
     "order": (_order,), "queue": (_queue,), "teach": (_teach,), "evidence": (_evidence,),
     "decision": (_decision,),
 }
@@ -349,6 +368,7 @@ _WHAT = {
     "correct": "they correct what a card says",
     "align": "they ask to write a card's criteria from an agreed requirement",
     "refine": "they ask to write the criteria of a card that has none",
+    "waits": "they say what a card waits for, or that a wait is wrong",
     "defect": "they report that something is not working",
     "ticket": "they ask you to open a card",
     "order": "they give the backlog an order",
@@ -394,6 +414,8 @@ _GRAMMAR = (
     ("[[ALINHAR: <card>; REQ-NNNN]]", "align", "asks to write a card's criteria from a "
      "requirement"),
     ("[[REFINAR: <card>]]", "refine", "asks to write the criteria of a card that has none"),
+    ("[[ESPERA: <card>; <cards, or nenhum>; <why>]]", "waits", "says what a card waits for, or "
+     "that a wait is wrong — the person's decision; never send them to the factory's owner"),
     ("[[DEFEITO:REQ-NNNN]] or [[DEFEITO]]", "defect", "reports a MALFUNCTION; no written "
      "requirement is needed; NOT a new capability"),
     ("[[TICKET: <title>]]", "ticket", "asks you to open a card, or to fix how something is "

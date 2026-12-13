@@ -783,6 +783,25 @@ def _confirm_align(project, entry, *, module, user, lang) -> str:
         result, lang, project=project)
 
 
+def _confirm_waits(project, entry, *, module, user, lang) -> str:
+    """what a card waits for, decided by the person who said yes (#1025): written on the card
+    through `correct_split`, the one door, with their reason."""
+    waits = [str(r) for r in entry.get("depends_on") or []]
+    reason = str(entry.get("reason") or "").strip()
+    result = module.correct_split(entry["number"], actor=user, depends_on=waits,
+                                  **({"because": reason} if reason else {}))
+    if not result.ok:
+        return _refused(result, lang, project=project)
+    from beeverforge.product.voice import waits_recorded
+
+    # TWO MARKS, `align`'s pattern: the card's fence, then the note saying who decided it — a note
+    # that could not be left is said, never claimed
+    return _still_to_say(
+        waits_recorded(number=entry["number"], waits=waits, noted=not _unfinished(result),
+                       already=bool(result.existed), language=lang),
+        result, lang, project=project)
+
+
 def _confirm_breakdown(project, entry, *, module, user, lang) -> str:
     """the requirement's cards, started on the worker (#565 slice c, #563 slice 18b): the yes is
     the person's, so `asked_for` is True, and the conversation the entry was asked in is told what
@@ -1095,6 +1114,7 @@ _EXECUTORS = {
     "decision": _confirm_decision,
     "close": _confirm_close,
     "align": _confirm_align,
+    "waits": _confirm_waits,
     "correct": _confirm_correct,
     "adjust": _confirm_adjust,
     "accept_change": _confirm_accept_change,

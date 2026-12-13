@@ -1184,7 +1184,9 @@ WRITES = {"queue": "promote", "defect": "file_defect", "ticket": "file_ticket",
           "manual_verify": "accept_manual_verify",
           # flow v2 lot 5: the person's answer to the Tech Lead's question, given from the
           # needs-action conversation it was asked in
-          "tl_answer": "answer_the_tech_lead"}
+          "tl_answer": "answer_the_tech_lead",
+          # #1025: what a card waits for, decided by the person, through the split's one door
+          "waits": "correct_split"}
 
 
 def _entry(kind: str) -> dict:
