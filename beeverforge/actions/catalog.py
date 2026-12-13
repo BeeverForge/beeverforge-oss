@@ -5050,6 +5050,9 @@ async def _product_stop(*, project: str, by: Actor, thread: str = "",
     if halted.why == door.NOT_YOURS:
         return refused(DENIED, "the answer in progress is for somebody else — only the person it "
                                "is for, or an admin, can stop it.", project=proj.name)
+    if halted.why == door.COULD_NOT_ASK:
+        return refused(UNAVAILABLE, "the conversation could not be asked to stop just now — the "
+                                    "answer may still be running. Try again.", project=proj.name)
     return refused(NOT_FOUND, "nothing is being answered in this conversation.",
                    project=proj.name)
 

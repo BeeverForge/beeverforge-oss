@@ -164,6 +164,12 @@ PRODUCT_MARK = "product"
 #: — and every row addressed to the role — reads as addressed.
 ADDRESSED_MARK = "addressed"
 
+#: The kind of the two lines a stopped turn leaves (#1016, `product.engine.STOPPED`): the words
+#: the person had been shown, and the platform's line. Neither is an answer the role gave, and no
+#: read that hands a model what the role said hands it these: the conversation's prompt and its
+#: summary, the distillation, the recall across conversations, the product's index.
+STOPPED = "stopped"
+
 #: The key in a row's `extra` that marks WHAT KIND OF REPLY a role line was (#457): the model's
 #: answer, or one of the platform's own sentences — a crash reply, an unavailable, a hand-off. The
 #: distillation reads only an answer as the role's; a platform sentence is handed to no model and
@@ -213,6 +219,8 @@ class Turn:
     actor: str = ""
     id: str = ""
     in_reply_to: str = ""
+    #: What kind of reply a role line was (`KIND_MARK`): `ANSWER`, or what the row was marked as.
+    kind: str = ANSWER
     addressed: bool = True
     #: The files the line carried (#336): `{id, name, type, size}` each.
     attachments: tuple = ()
@@ -749,6 +757,7 @@ def _turn(row: dict) -> Turn:
                 ts=str(row.get("ts", "")), actor=str(extra.get("actor", "")),
                 id=str(extra.get("id", "") or ""),
                 in_reply_to=str(extra.get("in_reply_to", "") or ""),
+                kind=str(extra.get(KIND_MARK) or ANSWER),
                 addressed=_addressed(row),
                 attachments=tuple(extra.get("attachments") or ()))
 

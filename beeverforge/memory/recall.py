@@ -403,6 +403,8 @@ def recall(project: str, query: str, *, index_dir: Path, own: str = "",
     from beeverforge.product.shared import is_action_key
 
     hits = index.search(query, limit=limit * 4)
+    # WHAT A STOPPED TURN LEFT IS NO ANSWER OF THE ROLE'S (#1016): never recalled into a prompt
+    hits = [h for h in hits if h.said.kind != transcript.STOPPED]
     kept = [h for h in hits
             if h.said.where != exclude_where
             and (overheard or h.said.addressed)

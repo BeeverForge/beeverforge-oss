@@ -276,6 +276,12 @@ async def test_the_row_says_why_when_it_is_not_the_callers_to_stop(chat, monkeyp
     nothing = await actions.perform("product_stop", by=by, project="books", thread="books")
     assert not nothing.ok and nothing.code == "not_found", nothing
 
+    # COULD NOT ASK IS NOT "NOTHING IS RUNNING": the turn may well be, and the row says so
+    _spy_stop(monkeypatch, ok=False, why=door.COULD_NOT_ASK, turns=())
+    unasked = await actions.perform("product_stop", by=by, project="books", thread="books")
+    assert not unasked.ok and unasked.code == "unavailable", unasked
+    assert "may still be running" in unasked.message and "nothing is being" not in unasked.message
+
 
 def test_the_socket_says_stop_and_is_answered_by_an_ack(chat, monkeypatch):
     from beeverforge.api import app as api
@@ -306,7 +312,7 @@ def test_a_message_sent_while_the_role_answers_is_told_it_is_queued(chat, monkey
     """The ack keeps its words; beside it, a status says the message is queued — for the sender's
     socket alone."""
     from beeverforge.api import app as api
-    from beeverforge.product import door
+    from beeverforge.product import door, voice
 
     async def _behind(client, wid, message_id):
         return {"state": "queued", "ahead": 1, "coalesced": False, "duplicate": False,
@@ -319,4 +325,11 @@ def test_a_message_sent_while_the_role_answers_is_told_it_is_queued(chat, monkey
         seen = until(ana, lambda f: f["kind"] == "status" and f.get("turn") == "m-queued-1")
         assert any(f["kind"] == "ack" and f["state"] == "queued" for f in seen), seen
         status = seen[-1]
-        assert status["text"] and "/" not in status["text"]
+        # THE SENTENCE ITSELF: it was another table's, with a placeholder nobody filled
+        assert status["text"] == voice.queued_status(language="pt-BR")
+        assert "{" not in status["text"] and "/" not in status["text"]
+        # …AND IN THE LANGUAGE OF THE MESSAGE, as the answer will be
+        ana.send_json({"kind": "say", "id": "m-queued-2",
+                       "text": "and what happens after that, please?"})
+        seen = until(ana, lambda f: f["kind"] == "status" and f.get("turn") == "m-queued-2")
+        assert seen[-1]["text"] == voice.queued_status(language="en")

@@ -20,11 +20,15 @@ the product does with what it hears:
               the model has not finished writing.
 
 WHERE THE PARTIAL GOES. `partials(sink)` installs the turn's sink for the thread (the worker's,
-`activities._Stages.partial`), and `listening` — which the role's one `_ask` opens around the
-product's answer, and around nothing else: a judge or a draft has no reader — builds the pipe
-and installs the listener. With no sink and no stop installed, nothing is listened to and the run is
-what it always was. NOTHING HERE RAISES INTO THE TURN: a partial that could not be told costs the
-partial, never the answer.
+`activities._Stages.partial`), and `listening`, which the role's one `_ask` opens around EVERY
+model call of the turn, builds the pipe and installs the listener around the product's answer
+and around nothing else: a judge or a draft has no reader. THE STOP IS LENT TO EVERY CALL
+(`lent`): a person who presses Stop while the turn drafts, judges, reviews a card or breaks a
+requirement down ends that harness too, where it used to run to its end or its timeout.
+`engine.turn` lends it for the whole turn, so a call that does not pass `_ask` (the card's draft
+and judge, `cards.in_a_room`) is killed the same. With no sink and no stop installed, nothing is
+listened to and the run is what it always was. NOTHING HERE RAISES INTO THE TURN: a partial that
+could not be told costs the partial, never the answer.
 """
 
 from __future__ import annotations
@@ -49,6 +53,8 @@ PHASE = "product_answer"
 
 _SINK: ContextVar[Callable[[str], None] | None] = ContextVar("beeverforge_partial_sink",
                                                              default=None)
+#: Whether the answer written inside this block is the person's to see as it is written.
+_HEARD: ContextVar[bool] = ContextVar("beeverforge_answer_heard", default=True)
 
 
 @contextlib.contextmanager
@@ -82,9 +88,14 @@ def stage_of(tool: str, target: str) -> str:
     del tool
     where = str(target or "").replace("\\", "/").lower()
     names = [p for p in where.split("/") if p]
-    if any("requirement" in p for p in names):
+    # THE PRODUCT'S OWN FILES, by exact names, and every one of them a markdown file:
+    # `requirements.txt` is a list of packages, and `src/shop/cards/` or `src/gh/pulls/` folders
+    # of the code, and none of them is the product's
+    if not where.endswith(".md"):
+        return "looking"
+    if any(p in ("requirements", "requirements.md") for p in names):
         return "requirements"
-    if any(p.startswith("board") or p in ("pulls", "cards") for p in names):
+    if any(p in ("board.md", "pulls", "cards") for p in names):
         return "board"
     return "looking"
 
@@ -164,11 +175,48 @@ class Pipe:
 
 
 @contextlib.contextmanager
-def listening(phase: str) -> Iterator[None]:
-    """Around the role's answer: listen to the run, when anybody wants its words or may end it."""
-    sink, halt = _SINK.get(), stop.current()
-    if phase != PHASE or (sink is None and halt is None):
+def unheard() -> Iterator[None]:
+    """EVERY ANSWER WRITTEN INSIDE THIS BLOCK REACHES NOBODY UNTIL IT IS DONE: no partial, and
+    nothing of it kept as what the person was shown. For an answer that is checked before it may
+    be sent (`engine._guarded`, private material in play: a reply that fails is never sent), and
+    for a product answer that is not the person's at all (`engine.consult`). The stop is still
+    lent."""
+    token = _HEARD.set(False)
+    try:
         yield
+    finally:
+        _HEARD.reset(token)
+
+
+@contextlib.contextmanager
+def lent() -> Iterator[None]:
+    """THE TURN'S STOP, LENT TO EVERY MODEL CALL MADE INSIDE THIS BLOCK, whoever makes it: the
+    role's one `_ask`, the card's draft and its judge in a room of their own
+    (`cards.in_a_room`), and a caller written tomorrow. `engine.turn` holds it for the whole
+    turn. The stop alone, no listener: such a run is the command it always was, started in a
+    group the stop can kill."""
+    halt = stop.current()
+    if halt is None:
+        yield
+        return
+    with live_mod.listening(live_mod.Live(stop=halt.box)):
+        yield
+
+
+@contextlib.contextmanager
+def listening(phase: str) -> Iterator[None]:
+    """Around one model call of the turn: the turn's stop is lent to the run whatever the call is,
+    and the run is listened to when it writes the role's answer and somebody wants its words."""
+    sink, halt = _SINK.get(), stop.current()
+    heard = phase == PHASE and _HEARD.get()
+    if halt is None and not (heard and sink is not None):
+        yield
+        return
+    if not heard:
+        # A DRAFT, A COMPARISON, A SURVEY: nobody reads its words, and a person's Stop ends it
+        # all the same
+        with lent():
+            yield
         return
     pipe = Pipe(sink or (lambda _text: None))
     with live_mod.listening(live_mod.Live(text=pipe.text, tool=pipe.tool,

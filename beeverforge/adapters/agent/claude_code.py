@@ -1077,9 +1077,11 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
 
         A BOX THAT CANNOT PUSH ITS LINES (`run` without `on_output`, an out-of-process box) runs the
         command as it always did and says so once: the listener hears nothing, and the run is
-        unharmed. A box that carries no stop of its own (`stop` is None on the two local boxes
-        unless a job's runner set one) is lent the listener's for this one command, and gets its
-        own back — with the temporary directory that stop makes, which nothing else would remove."""
+        unharmed. A listener that brought only a stop (a call of the turn nobody reads) is pushed
+        no lines and warned of nothing. A box that carries no stop of its own (`stop` is None on
+        the two local boxes unless a job's runner set one) is lent the listener's for this one
+        command, and gets its own back — with the temporary directory that stop makes, which
+        nothing else would remove."""
         import inspect
 
         reader = live_mod.Reader(listened)
@@ -1088,9 +1090,10 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
             takes = "on_output" in inspect.signature(sandbox.run).parameters
         except (TypeError, ValueError):
             takes = False
-        if takes:
+        hears = listened.text is not None or listened.tool is not None
+        if takes and hears:
             kwargs["on_output"] = reader.feed
-        else:
+        elif hears:
             log.warning("BEEVERFORGE_LIVE_UNAVAILABLE the %s box cannot hand a run's lines on as "
                         "they are written — the run goes on, and its answer arrives whole",
                         type(sandbox).__name__)

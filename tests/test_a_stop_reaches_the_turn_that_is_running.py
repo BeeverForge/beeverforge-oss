@@ -237,7 +237,7 @@ async def test_a_cancelled_activity_ends_the_harness_too(monkeypatch):
 
     def _work(_abandoned):
         deadline = time.monotonic() + 10
-        while not halt.requested and time.monotonic() < deadline:
+        while not halt.is_set() and time.monotonic() < deadline:
             time.sleep(0.01)
 
     task = asyncio.ensure_future(acts._turning(_work, "a turn", halt=halt))
@@ -245,7 +245,10 @@ async def test_a_cancelled_activity_ends_the_harness_too(monkeypatch):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert halt.requested, "the turn's harness was left running after its activity was cancelled"
+    assert halt.box.requested, (
+        "the turn's harness was left running after its activity was cancelled")
+    # …AND NOBODY PRESSED STOP: the turn is cancelled, and will not say it was stopped
+    assert halt.cancelled and not halt.requested
 
 
 def test_a_stop_that_comes_while_the_turn_waits_for_its_slot_answers_as_stopped(monkeypatch):

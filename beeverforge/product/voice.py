@@ -1092,7 +1092,7 @@ _STAGE = {
 }
 #: A MESSAGE SENT WHILE THE ROLE IS ANSWERING is kept, in its place, and says so on one status line
 #: (#1030). It names nobody: whose answer is in progress is not the sender's to know (D5).
-_QUEUED = {
+_QUEUED_BEHIND_THE_ANSWER = {
     "pt-BR": "na fila — a resposta em curso termina primeiro",
     "en": "queued — the answer in progress finishes first",
 }
@@ -1654,8 +1654,11 @@ def stopped(*, language: str | None = None, wrote: bool = False) -> str:
 
 
 def queued_status(*, language: str | None = None) -> str:
-    """The status line of a message that waits behind the answer in progress (#1030)."""
-    return _pick(_QUEUED, language)
+    """The status line of a message that waits behind the answer in progress (#1030). ITS OWN
+    TABLE, by a name nothing else has: under `_QUEUED` it was replaced at import by the Tech
+    Lead's queue confirmation further down, and the person read that sentence with its
+    placeholder unfilled."""
+    return _pick(_QUEUED_BEHIND_THE_ANSWER, language)
 
 
 _OWN_VOICE = {"stopped": _STOPPED, "stopped_after_a_write": _STOPPED_AFTER_A_WRITE,

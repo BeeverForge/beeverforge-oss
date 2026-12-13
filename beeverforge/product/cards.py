@@ -709,16 +709,25 @@ def in_a_room(project, harness, phase: str) -> Judge:
     from beeverforge.product.semaphore import refuse_a_model_here
 
     def ask(prompt: str) -> str | None:
+        from beeverforge.product import stop, streaming
+
         refuse_a_model_here(phase)
+        # A STOPPED TURN ASKS NOTHING MORE, its run is one the turn's stop can kill, and nothing
+        # is read of a run that ended as the person pressed Stop (#1016): what the role's one
+        # `_ask` does, done here because these two calls do not pass it
+        stop.checkpoint()
         with tempfile.TemporaryDirectory(prefix="beeverforge-card-") as room:
             # A Path, whatever the box does with a str: correct at every merge order, and harmless
             # beside the box's own normalisation (#380, in #382) — review of #390
             sandbox = judging_worktree(project, root=Path(room))
             workspace = Workspace(path=Path(room), branch="main", base_branch="main")
             started = time.monotonic()
-            res = harness.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
+            with streaming.lent():
+                res = harness.ask(sandbox=sandbox, workspace=workspace, prompt=prompt,
+                                  phase=phase)
             meter(getattr(project, "name", "") or "", getattr(harness, "name", "") or "", res,
                   phase, wall_s=round(time.monotonic() - started, 2), prompt_chars=len(prompt))
+        stop.checkpoint()
         return final_text(res) if getattr(res, "ok", False) else None
 
     return ask

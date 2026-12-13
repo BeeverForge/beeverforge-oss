@@ -357,8 +357,8 @@ class ConversationWorkflow:
         be taken, whether a turn is running, how many read-only answers are in flight. It is for
         the transport to turn into what EACH person may see — their own place in the line, never
         anybody else's name (ADR-0051 D5). `working` counts the turns still at work, a turn past
-        its bound included, and `stage` is what the most recent of them says it is doing, in the
-        person's words — "" before any says (#395)."""
+        its bound included, and `stage` is what the turn the frame names (`turn`) says it is
+        doing, in the person's words — "" before it says (#395)."""
         cursor = int(cursor or 0)
         if cursor > self._seq:
             cursor = 0
@@ -392,17 +392,12 @@ class ConversationWorkflow:
         return None
 
     def _stage_now(self) -> str:
-        """The words of the stage a surface shows (#395): the running turn's when it has said one,
-        else the latest turn past its bound that has — ONE line, never a list of them."""
-        running = self._running[-1].id if self._running else ""
-        said = self._working.get(running, {}).get("words", "") if running else ""
-        if said:
-            return said
-        for turn in reversed(list(self._working)):
-            words = self._working[turn].get("words", "")
-            if words:
-                return words
-        return ""
+        """The words of the stage a surface shows (#395): ONE line, never a list of them, and THE
+        LINE OF THE TURN THE FRAME NAMES (`_shown_now`). The two were picked by two rules, the
+        line by who had said a stage and the turn by who had said a stage or written: a running
+        turn that had written and said no stage was named beside another turn's line."""
+        shown = self._shown_now()
+        return str(shown[1].get("words") or "") if shown is not None else ""
 
     def _hear(self, arrival: Arrival, *, addressed: bool = True) -> None:
         """A person's message, numbered and kept for the transports watching the conversation —

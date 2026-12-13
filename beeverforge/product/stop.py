@@ -12,17 +12,23 @@ stopped. A Python thread cannot be cancelled, so the turn carries ONE object eve
   `holding`    installs it for the turn's thread, as `progress.reporting` installs a sink: the
                code deep inside the turn — the role's one `_ask`, the staging door — asks
                `checkpoint()` with no parameter threaded to it.
-  `checkpoint` raises `TurnStopped` when the turn was stopped, and does nothing otherwise, and
-               outside a turn.
+  `checkpoint` raises `TurnStopped` when a person stopped the turn, `TurnCancelled` when the
+               turn was given up, and does nothing otherwise, and outside a turn.
 
 `TurnStopped` IS A `BaseException`, as `JobStopped` is, and for its reason: the turn is full of
 `except Exception` that keep a failed best-effort write from costing the answer, and a stop one of
 them swallowed would carry on to the draft or the staged proposal it exists to prevent. Only
 `engine.turn` catches it, and turns it into the stopped answer.
 
-WHO CALLS `request`: the activity's loop, which asks the conversation on its own short clock
-whether a stop was made (`activities._turning`) and, when the activity itself is cancelled, the
-same; and the box's own `Stop`, which it carries into the kill.
+ONLY A PERSON'S STOP SAYS "STOPPED". The same object ends a turn nobody stopped: its activity was
+cancelled (the turn's ceiling, a worker going down), and the harness must not run on for nobody.
+That is `cancel`, not `request`: the kill is the same, and the turn then raises `TurnCancelled`,
+which `engine.turn` answers with nothing: no "Stopped" line, in the conversation or in its
+record, for a Stop nobody pressed. Whichever of the two comes first is what the turn was.
+
+WHO CALLS WHICH: the activity's loop asks the conversation on its own short clock whether a
+person made a stop and calls `request` (`activities._turning`); when the activity itself is
+cancelled it calls `cancel`.
 """
 
 from __future__ import annotations
@@ -44,14 +50,25 @@ class TurnStopped(BaseException):
         super().__init__("the turn was stopped")
 
 
+class TurnCancelled(BaseException):
+    """The turn was given up and nobody pressed Stop (its activity was cancelled), and this step
+    was not taken. A `BaseException` for `TurnStopped`'s reason."""
+
+    def __init__(self, why: str = "") -> None:
+        self.why = why
+        super().__init__("the turn was cancelled")
+
+
 class TurnStop:
-    """One turn's stop. Thread-safe: `request` is called from the activity's loop, and everything
-    else from the turn's thread."""
+    """One turn's stop. Thread-safe: `request` and `cancel` are called from the activity's loop,
+    and everything else from the turn's thread."""
 
     def __init__(self) -> None:
         self._event = threading.Event()
+        self._gone = threading.Event()
         self._lock = threading.Lock()
         self.by = ""
+        self.why = ""
         #: the box's stop: what the adapter lends to the box that runs the harness. Requested with
         #: this one — a command the box starts after the request is killed as it is adopted.
         self.box = Stop()
@@ -59,21 +76,37 @@ class TurnStop:
 
     @property
     def requested(self) -> bool:
+        """Whether a PERSON ended the turn. A cancellation is not this."""
         return self._event.is_set()
 
+    @property
+    def cancelled(self) -> bool:
+        """Whether the turn was given up with nobody pressing Stop."""
+        return self._gone.is_set()
+
     def is_set(self) -> bool:
-        """Read as an `Event` is, so a wait for a slot (`cap.Ceiling.hold`) can be given this."""
-        return self.requested
+        """Whether the turn is over, either way. Read as an `Event` is, so a wait for a slot
+        (`cap.Ceiling.hold`) can be given this."""
+        return self._event.is_set() or self._gone.is_set()
 
     def request(self, by: str = "") -> None:
-        """End the turn: set the flag and kill what the harness started. Idempotent."""
+        """A person ended the turn: set the flag and kill what the harness started. Idempotent,
+        and it changes nothing of a turn already cancelled."""
+        self._end(self._event, "stopped by a person", by=by)
+
+    def cancel(self, why: str = "") -> None:
+        """The turn was given up and NOBODY PRESSED STOP: the same kill, and a turn that will not
+        say it was stopped. Idempotent, and it changes nothing of a turn a person already ended."""
+        self._end(self._gone, "the turn was cancelled", why=why)
+
+    def _end(self, flag: threading.Event, reason: str, *, by: str = "", why: str = "") -> None:
         with self._lock:
-            first = not self._event.is_set()
+            first = not self.is_set()
             if first:
-                self.by = by
-                self._event.set()
+                self.by, self.why = by, why
+                flag.set()
         # outside the lock: the kill sweeps `/proc` and takes the box's own
-        self.box.request("stopped by a person" if first else "")
+        self.box.request(reason if first else "")
 
     def shown_now(self, text: str) -> None:
         """What the person has been shown so far — kept whole, not throttled."""
@@ -104,7 +137,12 @@ def current() -> TurnStop | None:
 
 
 def checkpoint() -> None:
-    """Raise `TurnStopped` when this thread's turn was stopped. Free otherwise."""
+    """Raise `TurnStopped` when a person stopped this thread's turn, `TurnCancelled` when the turn
+    was given up. Free otherwise."""
     turn = _CURRENT.get()
-    if turn is not None and turn.requested:
+    if turn is None:
+        return
+    if turn.requested:
         raise TurnStopped(turn.shown)
+    if turn.cancelled:
+        raise TurnCancelled(turn.why)

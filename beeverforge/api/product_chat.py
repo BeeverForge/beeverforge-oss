@@ -754,11 +754,17 @@ async def serve(ws, *, actor, watch, close_code) -> None:
         if outcome.ok and data.get("state") == "queued" and int(data.get("ahead") or 0) >= 1:
             # A MESSAGE SENT WHILE THE ROLE ANSWERS IS KEPT, IN ITS PLACE — and says so on the
             # status line (#1030), for the sender's socket alone
+            from beeverforge.language import spoken
             from beeverforge.product import voice
+            from beeverforge.product.language import installation_portuguese, recorded
 
+            # IN THE LANGUAGE OF THE MESSAGE, as the answer will be (#1028): the message itself
+            # says it, and the project's says it when the message does not
+            project = state.get("project")
             await _tell({"kind": "status", "conversation": sub.conversation, "turn": said_id,
-                         "text": voice.queued_status(
-                             language=getattr(state.get("project"), "language", None))})
+                         "text": voice.queued_status(language=spoken.speaking(
+                             text, project=recorded(project),
+                             portuguese=installation_portuguese(project)))})
         if outcome.ok:
             fan.poke(sub.product, sub.conversation)
 

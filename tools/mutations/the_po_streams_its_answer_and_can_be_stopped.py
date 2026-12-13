@@ -87,12 +87,12 @@ MUTATIONS = [
         shown = shown[:-1]''', STREAMS),
 
     ("every tool reads as the role looking through the documentation", STREAMING,
-     '''    if any("requirement" in p for p in names):
+     '''    if any(p in ("requirements", "requirements.md") for p in names):
         return "requirements"''', '''    if False:
         return "requirements"''', STREAMS),
 
     ("the board is never told as the board", STREAMING,
-     '''    if any(p.startswith("board") or p in ("pulls", "cards") for p in names):
+     '''    if any(p in ("board.md", "pulls", "cards") for p in names):
         return "board"''', '''    if False:
         return "board"''', STREAMS),
 
@@ -157,7 +157,8 @@ MUTATIONS = [
      STOPS),
 
     ("a cancelled activity leaves the harness running for nobody", ACTIVITIES,
-     '''                halt.request("cancelled")''', '''                pass''', STOPS),
+     '''                halt.cancel("its activity was cancelled")''', '''                pass''',
+     STOPS),
 
     ("a stop that comes while the turn waits for its slot is a failure, and is retried", ACTIVITIES,
      '''        if halt is None or not halt.requested:

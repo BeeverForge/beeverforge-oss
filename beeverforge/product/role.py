@@ -2731,7 +2731,9 @@ class ProductRole:
         return "\n\n".join(blocks)
 
     def _ask(self, sandbox, workspace, prompt: str, phase: str):
-        """Every product invocation passes through here — which is why the metering lives here.
+        """Every model call the ROLE makes passes through here — which is why the metering lives
+        here. (The card's own draft and judge do not: they run in a room of their own,
+        `cards.in_a_room`, which meters and checks the turn's stop the same way.)
 
         ADR-0024 §5: before today the product role's runs were the ONLY agent invocations in the
         platform with no telemetry at all. A scan of 500 rows found `executor` and `repair` and
@@ -2754,7 +2756,8 @@ class ProductRole:
         stop.checkpoint()
         started = time.monotonic()
         # THE ANSWER IS LISTENED TO while it is written (#1030) — and only the answer's: a judge
-        # or a draft has no reader. With nobody listening and no stop in play this is a no-op.
+        # or a draft has no reader. THE TURN'S STOP IS LENT TO EVERY CALL, a draft's as the
+        # answer's (#1016). With nobody listening and no stop in play this is a no-op.
         with streaming.listening(phase):
             res = self.agent.ask(sandbox=sandbox, workspace=workspace, prompt=prompt, phase=phase)
         # METERED BEFORE THE STOP IS HEARD: a run a person ended spent what its stream says it
