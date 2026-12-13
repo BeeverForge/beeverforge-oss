@@ -15,9 +15,11 @@ TEST = "tests/test_an_adjust_pass_runs_the_gates.py"
 M = "beeverforge/orchestrator/machine.py"
 WF = "beeverforge/runtime/temporal/workflow.py"
 
-# re-pinned for #627: the gate repairs' lines for what the agent says it did come back too
+# re-pinned for #627: the gate repairs' lines for what the agent says it did come back too, and
+# for #1143: the tests red on the base too come back with them
 GATED = ("            if human:\n"
-         "                validations, held, fixes = self._the_adjusted_change_passes_its_gates(")
+         "                validations, held, fixes, red_on_base = (\n"
+         "                    self._the_adjusted_change_passes_its_gates(")
 
 MUTATIONS = [
     ("TODAY'S DEFECT: the adjust pass runs no gate and pushes what it wrote", M,
@@ -43,27 +45,30 @@ MUTATIONS = [
      "            and not self._over_cost_ceiling(spent)\n"),
 
     ("a gate that could not run is handed to an agent to fix", M,
+     # re-pinned for #1143: the comparison with the base sits between the two
      "            and not _never_ran(validations)\n"
-     "            and attempts < self.manifest.repair_max_attempts\n"
-     "            and not self._over_cost_ceiling(spent)\n",
-     "            and attempts < self.manifest.repair_max_attempts\n"
-     "            and not self._over_cost_ceiling(spent)\n"),
+     "            and not (compared and compared.settled)\n"
+     "            and attempts < self.manifest.repair_max_attempts\n",
+     "            and not (compared and compared.settled)\n"
+     "            and attempts < self.manifest.repair_max_attempts\n"),
 
     ("a repair is never validated again, so the gate it fixed still reads red", M,
      # re-pinned for #627: the repair's line is recorded between its commit and its validation
+     # and for #1143: each validation is followed by its comparison with the base
      "            _, validations = self._validate(ws, ticket)\n"
-     "        if _all_passed(validations):\n"
-     "            return validations, None, fixes\n",
-     "        if _all_passed(validations):\n"
-     "            return validations, None, fixes\n"),
+     "            compared = self._compare_with_base(ticket, ws, base, validations, False)\n"
+     "        if _all_passed(validations):\n",
+     "            compared = self._compare_with_base(ticket, ws, base, validations, False)\n"
+     "        if _all_passed(validations):\n"),
 
     ("the re-review is handed no gates, so it can only read NOT VERIFIED", M,
      "review_input=ReviewInput(ticket=ticket, diff=diff, validations=validations,",
      "review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],"),
 
     ("the gates the pass ran are not on its result", M,
-     "                auto_merge=True, review=review, validations=validations,\n",
-     "                auto_merge=True, review=review,\n"),
+     # re-pinned for #1143: a pass red only on the base's own tests does not arm the merge
+     "                auto_merge=not red_on_base, review=review, validations=validations,\n",
+     "                auto_merge=not red_on_base, review=review,\n"),
 
     ("a check's repair is gated too, though the forge re-runs that check on the push", M,
      GATED,

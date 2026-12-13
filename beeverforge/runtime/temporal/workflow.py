@@ -3238,9 +3238,12 @@ class JobWorkflow:
         SPLIT → the ticket was SPLIT (children created, parent closed): complete, free floor;
         NEEDS_REFINEMENT → unclear: a preformed result the caller parks (Resume re-runs after
         the human clarifies — preflight runs again then, judging the improved text);
-        SKIPPED → `not_ready`: the card cannot start (a dependency it does not declare, material
-        the builder cannot open, a criterion no check can prove, a deliverable that is not code),
-        returned with its reason and without holding the floor."""
+        SKIPPED → `not_ready`: the card cannot start (material the builder cannot open, a
+        criterion no check can prove, a deliverable that is not code), returned with its reason
+        and without holding the floor;
+        SKIPPED → `waits` / `undecided` (#1025): the Tech Lead decided the card waits for a card
+        not delivered yet, or could not decide what it waits for yet. The card stays in its queue,
+        where the pickup holds it on its decision or the next poll asks again."""
         try:
             v = await workflow.execute_activity(
                 preflight_check,
@@ -3260,6 +3263,12 @@ class JobWorkflow:
             # so the next card in the queue starts instead of waiting behind a park.
             return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
                              note=f"not ready to start: {v.reasons}"[:400])
+        if v.verdict == "waits":
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
+                             note=f"waits for a card not delivered yet: {v.reasons}"[:400])
+        if v.verdict == "undecided":
+            return RunResult(ticket_id=params.issue, state=JobState.SKIPPED,
+                             note=f"what it waits for is not decided yet: {v.reasons}"[:400])
         if v.verdict == "asked":
             # THE TECH LEAD ASKED BEFORE STARTING (S4): the product role settled the card's
             # questions from the record and the card is back in TO-DO carrying them, or the rest

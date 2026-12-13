@@ -97,7 +97,7 @@ MUTATIONS = [
 
     ("a caller goes around the door, so its brief has no close at all", MACHINE,
      "                rep = self._repair(ws, self._build_context(ticket, ws),\n"
-     "                                   _gates_brief(validations))\n",
+     "                                   _gates_brief(validations, compared))\n",
      "                rep = self.agent.repair(\n"
      "                    sandbox=self.sandbox, workspace=ws,\n"
      "                    context=self._build_context(ticket, ws),\n"

@@ -431,7 +431,8 @@ READERS: dict[str, Reader] = {
     # lot 3 S2: the card's fence rewritten to carry `depends_on`; a fence it cannot read is refused
     # by name (`ValueError`), never written into
     "beeverforge/product/authoring.py::with_depends_on":
-        Reader(lambda tmp, t, mp: _raised(lambda: with_depends_on(_fenced(t), ["7"]), ValueError)),
+        Reader(lambda tmp, t, mp: _raised(lambda: with_depends_on(_fenced(t), ["7"], by="techlead"),
+                                         ValueError)),
     "beeverforge/product/capabilities.py::parse_capability":
         Reader(lambda tmp, t, mp: parse_capability(_fenced(t), path="c/a.md")[1][0].message),
     "beeverforge/product/cards.py::Rubric.parse":

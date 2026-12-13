@@ -39,8 +39,8 @@ MUTATIONS = [
      "    broken = None\n"),
 
     ("a dependency is read backwards, and a card goes before the one it waits for", ASKS,
-     "if dep in place and place[dep] > place[_shown(ref)] and moved in (ref, _bare(dep)):",
-     "if dep in place and place[dep] < place[_shown(ref)] and moved in (ref, _bare(dep)):"),
+     "if at is not None and at > here and",
+     "if at is not None and at < here and"),
 
     ("`after` puts the card before the other one", ASKS,
      "    at = rest.index(other) + (0 if side == \"before\" else 1)\n",

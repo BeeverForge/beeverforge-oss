@@ -273,6 +273,7 @@ _CACHES = {
     # #383 — the card question held for the person's answer; an evicted one costs only the
     # shortcut to the redraft
     ("beeverforge/product/cards.py", "_OPEN"): "BoundedDict(500)",
+    ("beeverforge/runtime/waits.py", "_SAID_NOT_A_CARD"): "BoundedDict(256)",
     ("beeverforge/runtime/temporal/view.py", "_state_cache"): "BoundedDict(2000)",
     ("beeverforge/runtime/temporal/view.py", "_deploy_cache"): "BoundedDict(2000)",
     ("beeverforge/runtime/slack/bot.py", "_PENDING"): "BoundedDict(200)",
@@ -287,6 +288,9 @@ _CACHES = {
     # #1015 — what a card was told it waits for, said once per process; an evicted entry costs one
     # read of the card's thread, never a repeated comment
     ("beeverforge/runtime/temporal/activities.py", "_WAITS_SAID"): "BoundedDict(4096)",
+    # #1025 — how many times the Tech Lead's judgement failed to decide a card's wait, per process;
+    # an evicted entry counts the tries again from one, and the person is asked a few polls later
+    ("beeverforge/runtime/temporal/activities.py", "_JUDGE_TRIES"): "BoundedDict(4096)",
     # #1086 — the Tech Lead's rounds with the product role a ledger write lost, by project, until a
     # write takes them; an evicted project's rounds can be asked once more, as after a restart
     ("beeverforge/runtime/temporal/asks.py", "_UNCOUNTED"): "BoundedDict(256)",

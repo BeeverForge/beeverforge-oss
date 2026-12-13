@@ -67,7 +67,7 @@ class _Tracker:
 
 def _front(title: str, *builds_on: int) -> IssueDraft:
     return IssueDraft(title=title, objective="o", acceptance_criteria=["an observable criterion"],
-                      cites=66, builds_on=list(builds_on))
+                      proves_with=["test"], cites=66, builds_on=list(builds_on), depends_on=[])
 
 
 def _requirement():

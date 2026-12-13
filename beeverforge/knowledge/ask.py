@@ -44,7 +44,9 @@ CONTRADICTION = "CONTRADICTION:"
 
 #: What triggered the question, as the ledger row carries it.
 MATERIAL, UNCLEAR, REQUIREMENT_PARK = "material", "unclear", "requirement"
-TRIGGERS = (MATERIAL, UNCLEAR, REQUIREMENT_PARK)
+#: …and a card whose wait the Tech Lead could not decide (#1025): a person decides it.
+WAITS = "waits"
+TRIGGERS = (MATERIAL, UNCLEAR, REQUIREMENT_PARK, WAITS)
 
 #: The kinds of entry of the record a citation can stand on.
 DECISION, GLOSSARY, CRITERION, DOCUMENT = "decision", "glossary", "criterion", "document"

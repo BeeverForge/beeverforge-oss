@@ -110,6 +110,11 @@ class AgentContext(BaseModel):
     #: new change from the base. A person's words, so the brief fences them as DATA beside the
     #: card. Empty on every other run.
     another_pass: str = ""
+    #: THE OPEN CARDS THIS CARD'S TEXT NAMES, which nobody decided it waits for or not (#1025): the
+    #: sizer is asked, in the call it already makes, whether each must be delivered before this
+    #: card can be done and proven (`org_defaults/roles/sizer.md`, `waits_section`). Refs as the
+    #: platform spells them; empty on every other pass, which then renders nothing.
+    waits_to_judge: list[str] = Field(default_factory=list)
 
     def document_texts(self, source: str | None = None) -> list[str]:
         """The texts of the declared documents — every one, or those of one `source` — before any
@@ -962,6 +967,19 @@ def ticket_brief(context: AgentContext, *, failures: str = "",
                    nonce=nonce)
 
 
+def waits_section(refs) -> list[str]:
+    """The lines that ask the sizer what a card waits for (#1025): the open cards its text names,
+    which nobody decided it waits for. Its instructions say what to answer (`waits` in the
+    verdict); the refs are the platform's own spelling, so they sit outside any fence."""
+    named = [str(r) for r in refs or () if str(r).strip()]
+    if not named:
+        return []
+    return ["", "## Cards this card names that are open on this board",
+            ", ".join(_one_line(r) for r in named),
+            "Nobody decided whether this card waits for them: answer `waits` for each, as your "
+            "instructions say."]
+
+
 def _also_written(t: Ticket) -> list[str]:
     """What the card's author wrote that no field carries, one `### heading` block each (#60), a
     level below the brief's own sections, as a split child's carried headings are (#624). The text
@@ -1058,6 +1076,7 @@ def _render(context: AgentContext, kept: list[InlinedDocument],
         parts += ["", f"## Answered by a person — {_ANSWERED}", "",
                   "### Decision already made (by a human — follow it, do NOT re-ask)",
                   context.decision]
+    parts += waits_section(context.waits_to_judge)
     return "\n".join(parts)
 
 

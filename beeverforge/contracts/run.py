@@ -352,6 +352,10 @@ class RunResult(BaseModel):
     agent_account: str = ""
     agent_account_chars: int = 0
     agent_passes: list[PassAccount] = Field(default_factory=list)
+    #: The failing tests that are red on the base commit too (#1143): the gate failed on them and
+    #: so does `main`, so they spent no repair and the pull request names them. `[]` on a result
+    #: from before this field — which reads as "none were compared", and is what that job did.
+    base_red: list[str] = Field(default_factory=list)
     #: Did THIS PASS change the pull request? Measured, on the checkout the pass had in hand: the
     #: diff against the base before the agent ran, against the diff after it committed and pushed.
     #:

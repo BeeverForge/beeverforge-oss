@@ -73,6 +73,7 @@ from beeverforge.contracts.run import (
 )
 from beeverforge.contracts.state import PROGRESS_MARKS
 from beeverforge.observability import EventKind, EventSink, JobEvent, NullEventSink, now_iso
+from beeverforge.orchestrator import base_red
 from beeverforge.orchestrator.context import build_context
 from beeverforge.orchestrator.dropped_reads import reads_a_dropped_path
 from beeverforge.orchestrator.errors import SetupFailed, SpecValidationError
@@ -231,14 +232,19 @@ _FIX_THE_CODE_NOT_THE_TEST = (
 )
 
 
-def _gates_brief(validations: list[ValidationResult]) -> _Brief:
+def _gates_brief(validations: list[ValidationResult],
+                 compared: base_red.BaseComparison | None = None) -> _Brief:
     """The sandbox gate-repair loop's brief (D-12) — the case the old closing sentence was
-    written for, and the only one it was true of."""
+    written for, and the only one it was true of. Given a comparison with the base (#1143), the
+    tests that are red there too are cut out: the brief names what the card owes, and no more."""
+    words = _failure_log(validations)
+    if compared is not None and compared.base_red_pairs:
+        words = base_red.without(words, compared.base_red_pairs)
     return _Brief(
         instruction=("The project's own validation gates FAILED on your change. Their output is "
                      "handed to you with this instruction, as data. "
                      + _FIX_THE_CODE_NOT_THE_TEST),
-        words=_failure_log(validations))
+        words=words)
 
 
 def _failure_log(validations: list[ValidationResult]) -> str:
@@ -2695,9 +2701,12 @@ class JobRunner:
             # repair (#1122): no edit of the code makes a test read a workflow the bot may not
             # push. Asked after every gate run, so the loop below never spends a repair on it.
             needs_workflow = self._failures_read_only_dropped_paths(ws, validations)
+            # A FAILURE THE BASE HAS TOO IS NOT THE CARD'S (#1143): asked after every gate run too.
+            compared = self._compare_with_base(ticket, ws, base, validations, needs_workflow)
             while (
                 not _all_passed(validations)
                 and not needs_workflow
+                and not (compared and compared.settled)
                 # A GATE THAT COULD NOT RUN IS NOT A DIFF TO REPAIR. Entering this loop spends the
                 # whole repair budget — real model calls, on real money — asking an agent to fix
                 # code that is not what is wrong, and ends in a hold naming the wrong cause.
@@ -2709,7 +2718,7 @@ class JobRunner:
                 attempts += 1
                 self._set_state(ticket, JobState.REPAIRING)
                 rep = self._repair(ws, self._build_context(ticket, ws),
-                                   _gates_brief(validations))
+                                   _gates_brief(validations, compared))
                 for action in rep.actions:
                     self._emit(ticket, "agent_action", _without_credentials(action),
                                role="executor")
@@ -2727,6 +2736,7 @@ class JobRunner:
                                           head=self._head(ws)))
                 touched, validations = self._validate(ws, ticket)
                 needs_workflow = self._failures_read_only_dropped_paths(ws, validations)
+                compared = self._compare_with_base(ticket, ws, base, validations, needs_workflow)
 
             if needs_workflow:
                 return self._hand_over_the_workflow_change(
@@ -2749,9 +2759,10 @@ class JobRunner:
                 agent_runs=getattr(self, "_agent_runs", []),  # per-model/harness cost telemetry
                 agent_account=account[:4 * AGENT_ACCOUNT_MAX], agent_account_chars=len(account),
                 agent_passes=passes,
+                base_red=list(compared.base_red) if compared else [],
             )
             self._record_risk(result)
-            if not result.all_passed:
+            if not result.all_passed and not (compared and compared.settled):
                 # THE PRECISE REASON WINS WHEN THERE IS ONE. "validations failed after 0 repair
                 # attempt(s)" is true and useless: it describes the diff, and the diff is not what
                 # is wrong.
@@ -2861,7 +2872,11 @@ class JobRunner:
                 touched, validations = self._validate(ws, ticket)  # must stay green
                 result.touched_components, result.validations = touched, validations
                 self._record_risk(result)
-                if not _all_passed(validations):
+                # A FAILURE THE BASE HAS TOO is not what this repair broke (#1143): the same
+                # question as after the first gate run, or a card parked here for it.
+                compared = self._compare_with_base(ticket, ws, base, validations, False)
+                result.base_red = list(compared.base_red) if compared else []
+                if not _all_passed(validations) and not (compared and compared.settled):
                     reason = (f"suppression-repair {supp_attempts} broke a gate (coverage?) — "
                               "needs a human")
                     result.state, result.note = JobState.ON_HOLD, reason
@@ -2957,7 +2972,11 @@ class JobRunner:
                     touched, validations = self._validate(ws, ticket)  # the fix must stay green
                     result.touched_components, result.validations = touched, validations
                     self._record_risk(result)
-                    if not _all_passed(validations):
+                    # A FAILURE THE BASE HAS TOO is not what this repair broke (#1143): the same
+                    # question as after the first gate run, or a card parked here for it.
+                    compared = self._compare_with_base(ticket, ws, base, validations, False)
+                    result.base_red = list(compared.base_red) if compared else []
+                    if not _all_passed(validations) and not (compared and compared.settled):
                         reason = f"review-repair {rev_attempts} broke a gate"
                         result.state, result.note = JobState.ON_HOLD, reason
                         mention = f"@{owner} " if owner else ""
@@ -3344,9 +3363,11 @@ class JobRunner:
             # had built or tested. A check's repair is not gated here: the check it answers is
             # re-run by the forge on the push, and that run is its gate.
             validations: list[ValidationResult] = []
+            red_on_base: tuple[str, ...] = ()
             if human:
-                validations, held, fixes = self._the_adjusted_change_passes_its_gates(
-                    ticket, owner, ws, branch, rep)
+                validations, held, fixes, red_on_base = (
+                    self._the_adjusted_change_passes_its_gates(ticket, owner, ws, branch, base,
+                                                               rep))
                 passes += fixes
                 if held is not None:
                     # NOTHING WAS PUSHED, so the pull request is the one the reviewer read and
@@ -3484,14 +3505,27 @@ class JobRunner:
                 self._republish_review(pr_url, review=review,
                                        account_passes=passes if pushed else ())
             self._emit(ticket, "pr", "ci-repair pushed — CI re-running", url="")
-            # CI IS RE-RUNNING on a pull request this platform just pushed to: the machine is the
-            # one working. Whether a person is then needed is decided when the watch ends.
-            self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
+            # A GATE STILL RED ON THE BASE'S OWN TESTS NEVER MERGES ITSELF (#1143): the pass was
+            # pushed because the red is not its own, and the merge is a person's — any arming
+            # standing on the pull request is withdrawn, and the watch is told so.
+            if red_on_base:
+                if pr_url:
+                    self.forge.disable_auto_merge(pr=pr_url)
+                    self.forge.request_reviewers(pr=pr_url, reviewers=self.manifest.reviewers)
+                self._emit(ticket, "note",
+                           "red on the base too, so the merge is a person's: "
+                           + ", ".join(red_on_base)[:300])
+                self._set_state(ticket, JobState.PR_OPEN, needs_person=True)
+            else:
+                # CI IS RE-RUNNING on a pull request this platform just pushed to: the machine is
+                # the one working. Whether a person is then needed is decided when the watch ends.
+                self._set_state(ticket, JobState.PR_OPEN, needs_person=False)
             # CHARGED (#310): it reported `rep.cost_usd` and carried no rows, so the review this
             # pass ran on what it pushed — a whole reviewer pass — was on nobody's result.
             return as_left(self._charged(RunResult(
                 ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,
-                auto_merge=True, review=review, validations=validations,
+                auto_merge=not red_on_base, review=review, validations=validations,
+                base_red=list(red_on_base),
             )))
         finally:
             self._clean_up_the_box(ticket, ws)
@@ -3500,9 +3534,9 @@ class JobRunner:
             self._drop_published_bundle()
 
     def _the_adjusted_change_passes_its_gates(
-        self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str,
+        self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str, base: str,
         rep: AgentRunResult,
-    ) -> tuple[list[ValidationResult], RunResult | None, list[PassAccount]]:
+    ) -> tuple[list[ValidationResult], RunResult | None, list[PassAccount], tuple[str, ...]]:
         """Run the project's gates on an adjust pass's commit, repair while they are red, and say
         whether the change may be pushed (#448).
 
@@ -3513,8 +3547,11 @@ class JobRunner:
           · a pause mid-repair keeps its partial work in the workspace. `run` pushes it so a
             resume continues; here that push would put a red head under the requester's preview.
 
-        Returns the validations, a hold when the change may not be pushed, and one line per gate
-        repair for what the agent says it did (#627) — published only with the push. NOTHING IS
+        Returns the validations, a hold when the change may not be pushed, one line per gate
+        repair for what the agent says it did (#627) — published only with the push — and the
+        failing tests that are red on the base too (#1143). A gate red ONLY on those is not the
+        pass's: it spends no repair, the briefs leave them out, and the change is pushed — with
+        the merge left to a person, since a red gate never merges itself. NOTHING IS
         PUSHED on a hold, as on the first pass, whose red gates open no pull request. The pull
         request and its preview stay what the requester was given, and a resume goes back to the
         merge watch, the mark the empty-instruction hold uses.
@@ -3523,16 +3560,21 @@ class JobRunner:
         self._account_for_gates_that_could_not_run(validations)
         spent, attempts = rep.cost_usd or 0.0, 0
         fixes: list[PassAccount] = []
+        # A FAILURE THE BASE HAS TOO IS NOT THE PASS'S (#1143), asked after every gate run as the
+        # first pass asks it
+        compared = self._compare_with_base(ticket, ws, base, validations, False)
         while (
             not _all_passed(validations)
             and not _never_ran(validations)
+            and not (compared and compared.settled)
             and attempts < self.manifest.repair_max_attempts
             and not self._over_cost_ceiling(spent)
             and not self._over_effort()
         ):
             attempts += 1
             self._set_state(ticket, JobState.REPAIRING)
-            fix = self._repair(ws, self._build_context(ticket, ws), _gates_brief(validations))
+            fix = self._repair(ws, self._build_context(ticket, ws),
+                               _gates_brief(validations, compared))
             for action in fix.actions:
                 self._emit(ticket, "agent_action", _without_credentials(action), role="executor")
             self._emit(ticket, "note",
@@ -3542,13 +3584,16 @@ class JobRunner:
             self._count(fix, "repair")
             if fix.pause_reason:
                 return validations, self._paused(ticket, fix.pause_reason, fix.retry_at,
-                                                 branch=branch), fixes
+                                                 branch=branch), fixes, ()
             self._commit(ws, ticket)
             fixes.append(PassAccount(kind=f"adjust gate repair {attempts}",
                                      words=_pass_words(fix), head=self._head(ws)))
             _, validations = self._validate(ws, ticket)
+            compared = self._compare_with_base(ticket, ws, base, validations, False)
         if _all_passed(validations):
-            return validations, None, fixes
+            return validations, None, fixes, ()
+        if compared and compared.settled:
+            return validations, None, fixes, compared.base_red
         reason = _never_ran_reason(validations) or (
             self._cost_reason(spent) if self._over_cost_ceiling(spent) else
             "the adjusted change fails the project's gates ("
@@ -3558,7 +3603,7 @@ class JobRunner:
         return validations, self._hold(
             ticket, owner,
             f"{reason}. Nothing was pushed: the pull request and its preview are as they were",
-            JobState.ON_HOLD, branch=branch, validations=validations, merge_refused=True), fixes
+            JobState.ON_HOLD, branch=branch, validations=validations, merge_refused=True), fixes, ()
 
     def review_pr(self, ticket_ref: str, pr_url: str = "") -> RunResult:
         """Read the open pull request again, as it stands now, and publish a fresh verdict (#181).
@@ -5095,6 +5140,39 @@ class JobRunner:
             sources[test_file] = text
         return all(reads_a_dropped_path(sources[f], name, dropped) for f, name in sorted(tests))
 
+    def _compare_with_base(
+            self, ticket: Ticket, ws: Workspace, base: str,
+            validations: list[ValidationResult], needs_workflow: bool,
+    ) -> base_red.BaseComparison | None:
+        """Which of the failing tests are red on the base commit too (#1143), or None when that
+        was not asked or could not be said — and then the card is failed as it always was.
+
+        Platform actions relied on, each failing to None: run a command in the box
+        (`sandbox.run`), check the base commit out (`git worktree add` in the box), read the card's
+        criteria (`ticket.acceptance_criteria`); the pull request body is written by `_pr_body`."""
+        if _all_passed(validations) or _never_ran(validations) or needs_workflow:
+            return None
+        criteria = "\n".join(c.text for c in ticket.acceptance_criteria)
+        # THE TIMEOUT EACH GATE WAS GIVEN, read as `_run_validations` reads it
+        touched = list(getattr(getattr(self, "_risk", None), "touched", None) or [])
+        declared = applicable_validations(touched, self.manifest)
+        seconds = {v.name: gate_timeout(declared[v.name], _VALIDATION_TIMEOUT)
+                   for v in _failing_gates(validations) if v.name in declared}
+        # THE PROJECT AND THE JOB name the checkout, so two jobs on one branch name never share it
+        scope = f"{getattr(self.project, 'name', '')}\0{ticket.id}"
+        try:
+            got = base_red.compare(
+                sandbox=self.sandbox, ws=ws, ref=_measured_from(ws, base),
+                failing=_failing_gates(validations), parse=_failing_tests, criteria=criteria,
+                gate_seconds=seconds, scope=scope)
+        except Exception as exc:  # unknown is "failed", never a pass
+            log.warning("could not compare the failing tests with the base (%s)", str(exc)[:160])
+            return None
+        if got is not None and got.base_red:
+            self._emit(ticket, "note",
+                       f"red on the base too, no repair spent: {', '.join(got.base_red)[:300]}")
+        return got
+
     def _hand_over_the_workflow_change(
             self, ticket: Ticket, owner: str | None, ws: Workspace, branch: str,
             validations: list[ValidationResult], attempts: int, *, resume_handle: object,
@@ -5566,6 +5644,11 @@ class JobRunner:
             if v.unrunnable:
                 note += f" · could not run: {v.unrunnable}"
             lines.append(f"- {mark} `{v.name}`: `{v.command}` (exit {v.exit_code}){note}")
+        if result.base_red:
+            lines += ["", "## Red on base",
+                      "These tests fail on the base commit too, so this change did not break them "
+                      "and no repair was spent on them:",
+                      *[f"- `{t.replace(chr(96), chr(39))}`" for t in result.base_red]]
         # REPORTED FINDINGS AND COULD NOT RUN ARE DIFFERENT SENTENCES, and the first was being
         # said about both: a gate whose tool is missing reported nothing, and telling a reader it
         # found something is a claim about a reading that never happened. Same distinction the

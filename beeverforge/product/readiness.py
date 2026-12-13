@@ -13,12 +13,8 @@ PURE, NO MODEL. Everything here is a regular expression, a set lookup or a strin
 data the caller already has, so the answer is the same at writing and at starting, can be
 recomputed from the card, and costs nothing to ask again.
 
-THE FOUR PROBLEMS, plus the one a person clears:
+THE THREE PROBLEMS, plus the one a person clears:
 
-  UNDECLARED_REFERENCE  a criterion names another card (`#29`, `card 31`, a Jira key of the
-                        project's own; a `REQ-12` is a requirement, not a card) that the card
-                        does not declare in `depends_on`. The queue honours `depends_on` and
-                        nothing a sentence says.
   UNCITED_MATERIAL      the card points at material the builder cannot open — "table B8 of the
                         decision package", "as written in the questionnaire", "the attached
                         spreadsheet" — and neither quotes it nor names a path in the builder's
@@ -31,6 +27,13 @@ THE FOUR PROBLEMS, plus the one a person clears:
   MANUAL_UNACCEPTED     the card carries a criterion verified by a person ("manual-verify") and no
                         person accepted that. THE MECHANISM, not its wiring: the card starts only
                         once `accept_manual_verify` wrote the person into the card's front matter.
+
+A CARD ANOTHER CARD NAMES IS NOT ONE OF THEM (#1025). This check refused a card whose criterion
+named a card it did not declare in `depends_on` ("UNDECLARED_REFERENCE"), at writing and at start:
+a guess that read "they belong to #146" as "wait for #146", and returned a card nobody had decided
+should wait. What a card waits for is a decision written on the card (`runtime/waits.py`): the
+Tech Lead's when it writes the card or when an undecided card reaches the queue, a person's when
+they correct it. It is never judged here.
 
 WHERE EACH BITES. `WRITE_REFUSES` is what the floor of a written card refuses (the writer can fix
 each by redrafting); `START_BLOCKS` is what stops a card from starting. A judge-only finding is
@@ -48,7 +51,6 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-UNDECLARED_REFERENCE = "undeclared_reference"
 UNCITED_MATERIAL = "uncited_material"
 NO_CHECK = "no_check"
 NOT_CODE = "not_code"
@@ -58,8 +60,7 @@ MANUAL_UNACCEPTED = "manual_verify_unaccepted"
 NO_GATES_KNOWN = "no_gates_known"
 
 #: The kinds, in the order a card is told them: what the card is comes first.
-ORDER = (NOT_CODE, UNDECLARED_REFERENCE, UNCITED_MATERIAL, NO_CHECK, MANUAL_UNACCEPTED,
-         NO_GATES_KNOWN)
+ORDER = (NOT_CODE, UNCITED_MATERIAL, NO_CHECK, MANUAL_UNACCEPTED, NO_GATES_KNOWN)
 
 #: What stops a card from STARTING. Every kind is deterministic; none is a judgement. The warning
 #: (`NO_GATES_KNOWN`) is in neither set: it is said, and the card starts.
@@ -85,13 +86,8 @@ class Problem:
     refs: tuple[str, ...] = ()
 
 
-# ── references to other cards ──────────────────────────────────────────────────────────────────
+# ── the requirement a card executes ────────────────────────────────────────────────────────────
 
-_CODE = re.compile(r"```.*?```|`[^`\n]*`", re.DOTALL)
-_HASH = re.compile(r"(?<![\w&#/])#(\d{1,5})\b")
-_NAMED = re.compile(r"\b(?:card|cards|cartão|cartao|cartões|ticket|issue)\s+#?(\d{1,5})\b",
-                    re.IGNORECASE)
-_CLOSED = frozenset({"closed", "done", "merged", "completed", "resolved", "delivered"})
 _OWN_REQUIREMENT = re.compile(r"Executes \*\*REQ-0*(\d+)\*\*")
 
 
@@ -112,48 +108,6 @@ def ref_key(ref: object) -> str:
     if req:
         return f"REQ-{req.group(1)}"
     return text.upper()
-
-
-def _mentions(text: str, jira_prefix: str) -> list[str]:
-    plain = _CODE.sub(" ", text or "")
-    found = [f"#{n}" for n in _HASH.findall(plain)]
-    found += [f"#{n}" for n in _NAMED.findall(plain)]
-    if jira_prefix:
-        found += [f"{jira_prefix}-{n}" for n in re.findall(rf"\b{jira_prefix}-(\d+)\b", plain)]
-    return list(dict.fromkeys(found))
-
-
-def mentioned(card) -> list[str]:
-    """Every card reference the criteria of `card` make, as `ref_key` spells them — what a caller
-    that wants `board` states looks up (the references, not the board)."""
-    own = ref_key(card.id)
-    jira = re.fullmatch(r"([A-Z][A-Z0-9]+)-\d+", own)
-    found: list[str] = []
-    for criterion in card.acceptance_criteria:
-        found += [r for r in _mentions(criterion.text, jira.group(1) if jira else "")
-                  if r != own and r not in found]
-    return found
-
-
-def _undeclared(card, siblings, board) -> tuple[str, ...]:
-    own = ref_key(card.id)
-    declared = {ref_key(d) for d in card.depends_on or []}
-    jira = re.fullmatch(r"([A-Z][A-Z0-9]+)-\d+", own)
-    prefix = jira.group(1) if jira else ""
-    known = None if board is None else (
-        {ref_key(k) for k in board} | {ref_key(s.id) for s in siblings})
-    states = {ref_key(k): str(v or "").lower() for k, v in (board or {}).items()}
-    out: list[str] = []
-    for criterion in card.acceptance_criteria:
-        for ref in _mentions(criterion.text, prefix):
-            if ref == own or ref in declared or ref in out:
-                continue
-            if known is not None and ref not in known:
-                continue        # a number the board does not know is not a card
-            if states.get(ref, "") in _CLOSED:
-                continue        # delivered: nothing to wait for
-            out.append(ref)
-    return tuple(out)
 
 
 # ── material the builder cannot open ───────────────────────────────────────────────────────────
@@ -351,10 +305,10 @@ def readiness(card, siblings: Sequence = (), board: Mapping[str, str | None] | N
               builder_reach: Callable[[str], bool] | None = None) -> list[Problem]:
     """What stops `card` from starting, in `ORDER` — `[]` when nothing does.
 
-    `card` is a `Ticket`; `siblings` the other cards of its requirement; `board` the cards the
-    caller knows, by reference, with their tracker state (None: not asked, every reference counts);
-    `gates` the project's blocking checks as `name: command` (None: not read, nothing is judged on
-    them); `builder_reach` answers whether a path is one the builder can open (None: not known)."""
+    `card` is a `Ticket`; `gates` the project's blocking checks as `name: command` (None: not
+    read, nothing is judged on them); `builder_reach` answers whether a path is one the builder can
+    open (None: not known). `siblings` and `board` are taken and NOT READ since #1025: they served
+    the refusal of a card another card names, and what a card waits for is not this check's."""
     problems: list[Problem] = []
     kind = deliverable_of(card)
     if kind in NOT_FOR_THE_BUILDER:
@@ -364,13 +318,6 @@ def readiness(card, siblings: Sequence = (), board: Mapping[str, str | None] | N
             f"requirements and not with the builder, who can only change the code repository: "
             f"write it with the requirements, and open a card only for what changes the code.",
             (kind,)))
-    refs = _undeclared(card, siblings, board)
-    if refs:
-        problems.append(Problem(
-            UNDECLARED_REFERENCE,
-            f"A criterion names {', '.join(refs)} without waiting on it, so the card can start "
-            f"before that work is delivered: add it to `depends_on`, or move the criterion to the "
-            f"card that delivers it.", refs))
     cited = _uncited(card, builder_reach)
     if cited:
         problems.append(Problem(
@@ -410,7 +357,6 @@ _SAID = {
     "pt-BR": {
         NOT_CODE: "o entregável é {0}, que fica com os requisitos e não com quem constrói o "
                   "código",
-        UNDECLARED_REFERENCE: "um critério cita {all} sem esperar por {it}",
         UNCITED_MATERIAL: "o cartão cita {all}, que quem constrói não consegue abrir",
         NO_CHECK: "nenhuma verificação do projeto consegue provar: {all}",
         MANUAL_UNACCEPTED: "uma pessoa precisa aceitar verificar à mão: {all}",
@@ -419,7 +365,6 @@ _SAID = {
     "en": {
         NOT_CODE: "the deliverable is a {0}, which belongs with the requirements and not with the "
                   "builder",
-        UNDECLARED_REFERENCE: "a criterion names {all} without waiting on {it}",
         UNCITED_MATERIAL: "the card cites {all}, which the builder cannot open",
         NO_CHECK: "no check of the project can prove: {all}",
         MANUAL_UNACCEPTED: "a person must accept verifying this by hand: {all}",

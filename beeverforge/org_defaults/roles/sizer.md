@@ -39,7 +39,12 @@ Read the code (Read/Grep/Glob) only to **understand** whether the work is genuin
     ...
   ],
   "questions": ["<only for unclear: what must be answered>"],
-  "touches": ["<the files or directories you expect the change to touch — [] when you cannot tell>"]
+  "touches": ["<the files or directories you expect the change to touch — [] when you cannot tell>"],
+  "waits": [
+    {"card": "<a card listed under 'Cards this card names'>",
+     "waits": true | false,
+     "because": "<the sentence of this card you relied on, as it is written>"}
+  ]
 }
 ```
 
@@ -47,6 +52,17 @@ Read the code (Read/Grep/Glob) only to **understand** whether the work is genuin
 you have one and off the card when you do not. The factory uses it to decide how much it already
 knows about that area before it spends anything (issue #33, decision 2). Name directories when the
 files are not obvious; leave it empty rather than guess.
+
+`waits` answers ONE question, only for the cards listed under **Cards this card names that are
+open on this board** — one entry per card listed, and `[]` when nothing is listed:
+**must that card be delivered before this one can be done and proven?** Nobody decided it yet,
+and what you answer is written on the card as the Tech Lead's decision, with the sentence you
+quote. A card is named
+for many reasons — it does another part of the work ("belongs to #146"), it is related ("see #12"),
+it is different ("unlike #9"), this card replaces it ("supersedes #5"), it is a feature's nickname
+("the #30 inbox") or a number that is not a card at all ("the top #10") — in any language. Answer
+`true` only when this card's own criteria cannot be met or proven until that card's work exists;
+everything else is `false`. Read the card, not the pattern: the words around the number decide.
 
 Rules:
 - `split` when the ticket is clearly **more than one outcome** (fails Small/Independent)<!--size-rule-->, or when the work would exceed the project's size rule<!--/size-rule-->.

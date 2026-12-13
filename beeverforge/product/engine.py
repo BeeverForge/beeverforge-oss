@@ -2398,6 +2398,18 @@ def offer(project, key: str, text: str) -> Reply | str:
                  proposal=proposal_of(entry, project))
 
 
+def _cards_waited_for(asked: str) -> list[str]:
+    """The cards `asked` names, in the order written — `[]` when it cannot be told which: a number
+    written bare among other words may be a count ("waits for 2 cards: #146, #147"), and a wait on
+    card 2 would be one nobody asked for."""
+    from beeverforge.contracts.refs import refs_written
+
+    words = re.sub(r"\b(?:e|and|y)\b|[\s,;&.]", "", re.sub(REF_AS_WRITTEN, " ", asked))
+    if words and any(r.isdigit() for r in re.findall(REF_AS_WRITTEN, asked)):
+        return []
+    return refs_written(asked)
+
+
 def _told_briefly(draft) -> list[str]:
     """What a person is shown of a draft before the whole text (`RequirementDraft.told_briefly`),
     for a draft object that is not one — a stand-in with the criteria alone says its first two."""
@@ -3005,6 +3017,39 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
                         lang=lang, project=project, person=user)
         ask = align_confirmation(number=number, requirement=requirement,
                                  title=req.title or req.slug, language=lang)
+        if not may_act(project, user):
+            admins = _admin_mentions(project)
+            if admins:
+                ask += admins_must_confirm(admins, "change", language=lang)
+        return offer(project, thread, body + asking + ask)
+
+    if intent == "waits":
+        # WHAT A CARD WAITS FOR, DECIDED BY A PERSON (#1025): the cards, or none, and their reason.
+        # Nothing is read first, as `close` does: `correct_split` answers "not yours", "already
+        # started", "no such card" and a circle of waits after the yes, as sentences.
+        number = canonical_ref(captures.get("number"))
+        asked = " ".join(str(captures.get("waits") or "").split())
+        if not number or not asked:
+            return None
+        from beeverforge.product.role import NOTHING_WAITED
+        from beeverforge.product.voice import waits_confirmation
+
+        nothing = asked.lower().strip(" .") in {w for words in NOTHING_WAITED.values()
+                                                for w in words}
+        refs = [] if nothing else _cards_waited_for(asked)
+        if not nothing and not refs:
+            return None
+        if refs and any(re.match(rf"{re.escape(w)}\b", asked.lower())
+                        for words in NOTHING_WAITED.values() for w in words):
+            return None         # "nenhum, #146 é a outra metade": none AND a card is no answer
+        reason = " ".join(str(captures.get("reason") or "").split())
+        if len(reason) > DICTATED_LIMIT:
+            return said(engine_said("too_long_to_record", language=lang, length=len(reason),
+                                    limit=DICTATED_LIMIT))
+        body = remember(thread, {"kind": "waits", "number": number, "depends_on": refs,
+                                 "reason": reason, "channel": channel, "asked_by": user or ""},
+                        lang=lang, project=project, person=user)
+        ask = waits_confirmation(number=number, waits=refs, reason=reason, language=lang)
         if not may_act(project, user):
             admins = _admin_mentions(project)
             if admins:

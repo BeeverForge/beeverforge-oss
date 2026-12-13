@@ -59,11 +59,20 @@ class InMemoryTracker:
 
     # -- TrackerAdapter port ------------------------------------------------------------
     def get_ticket(self, ref: str) -> Ticket:
+        # WHAT THE CARD WAITS FOR IS READ FROM ITS FRONT MATTER, as a real tracker reads it: a split
+        # writes its children's decided waits there (#1025), and a card read without them is asked
+        # about its siblings again — a re-sized child (#1147) would be held on a question the split
+        # already answered.
+        from beeverforge.adapters.tracker.parse import _depends_on, _waits_decided, front_matter_of
+
         t = self._tickets[self._bare(ref)]
+        fm = front_matter_of(t["body"] or "")
         return Ticket(id=f"#{self._bare(ref)}", title=t["title"], repo="testbed/app",
                       objective=t["body"] or "x",
                       acceptance_criteria=[AcceptanceCriterion(text="c")],
-                      labels=list(t.get("labels") or []), raw=t["body"])
+                      labels=list(t.get("labels") or []), raw=t["body"],
+                      depends_on=_depends_on(fm, f"#{self._bare(ref)}"),
+                      waits_decided=_waits_decided(fm))
 
     def set_state(self, ref: str, state: JobState, reason: str | None = None, *,
                   needs_person: bool | None = None) -> bool:

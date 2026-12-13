@@ -88,8 +88,8 @@ def judge(project, cards, *, tracker=None, language: str | None = None,
     raised is logged and LEFT OUT of the answer -- "could not ask" is not a verdict, and a false
     alarm here is a message to a person. `siblings` are the cards read as the card's neighbours (the
     queue, for a card about to join it); they default to `cards`.
-    `tracker` lets the check read the state of the cards a criterion names; without it every
-    reference counts, as the check's own contract says for "board not asked".
+    `tracker` is taken and not read since #1025: it read the state of the cards a criterion
+    names, for a refusal that no longer exists — what a card waits for is its own decision.
     `judged`, when given, is filled with the refs whose verdict is CONCLUSIVE: a card the check
     blocked, or one it cleared with the project's gates known. A card whose check raised, or that
     was cleared without the gates (the manifest could not be read), is not in it: a caller that
@@ -113,16 +113,7 @@ def judge(project, cards, *, tracker=None, language: str | None = None,
     out: dict[str, NotReady | None] = {}
     for card in cards or []:
         try:
-            board = None
-            if tracker is not None and hasattr(module, "mentioned"):
-                board = {}
-                for ref in module.mentioned(card)[:8]:
-                    try:
-                        board[ref] = str(getattr(tracker.get_ticket(ref), "state", None) or "open")
-                    except Exception as exc:  # noqa: BLE001 -- a ref the tracker does not know
-                        log.info("readiness: %s is not a card of this board (%s)", ref,
-                                 str(exc)[:80])
-            found = module.readiness(card, around, board=board, gates=gates, builder_reach=None)
+            found = module.readiness(card, around, gates=gates, builder_reach=None)
             blocking = [p for p in found if p.kind in blocking_kinds]
             ref = str(card.id).lstrip("#")
             out[ref] = (NotReady(ref=ref, title=str(getattr(card, "title", "") or ""),
@@ -182,7 +173,11 @@ def todo_cards(project, *, tracker=None) -> tuple[list | None, str]:
     cards, missed = [], 0
     for ref in refs[:QUEUE_CAP]:
         try:
-            cards.append(tracker.get_ticket(ref))
+            card = tracker.get_ticket(ref)
+            # UNDER THE REFERENCE THE QUEUE HOLDS IT BY: on a board of two repositories a tracker
+            # may answer `acme/web#4` as `#4`, which is the default repository's card
+            cards.append(card if "/" not in ref or "/" in str(card.id)
+                         else card.model_copy(update={"id": ref}))
         except Exception as exc:  # noqa: BLE001
             missed += 1
             log.info("could not read queued card %s (%s)", ref, str(exc)[:120])
@@ -201,8 +196,10 @@ def _waits(card) -> list[str]:
 
 
 def _shown(ref) -> str:
-    text = str(ref).strip()
-    return text if "#" in text else f"#{text}"
+    """A card as a person writes it: `#146`, `acme/web#4`, and a Jira key bare (`DAR-7`)."""
+    from beeverforge.contracts.refs import ref_label
+
+    return ref_label(ref)
 
 
 def render_queue(cards, verdicts: dict[str, str], *, why: str = "",
@@ -237,18 +234,39 @@ def render_queue(cards, verdicts: dict[str, str], *, why: str = "",
     return "\n".join(lines) + "\n"
 
 
+#: WHAT THE TECH LEAD KNOWS ABOUT A WAIT, said above every list of them (#1025): a wait is a
+#: decision with a cause, and the door that changes it is a person's — never the factory's owner.
+_WAITS_ARE_DECISIONS = (
+    "A card waits only for the cards its decision names (`depends_on` on the card) -- never for a "
+    "card its text merely mentions. Each wait below says who decided it, when and from which "
+    "sentence. When somebody says a wait is wrong (\"this card does not wait for that one\"), "
+    "tell them how to change it: a product admin says it to the product owner, which records it "
+    "with `product_correct_split` (`depends_on=none` for no card, or the list of cards), on any "
+    "card not started. Never send them to the factory's owner or an operator for this.")
+
+
 def render_edges(cards) -> str:
-    """What waits for what, read from `depends_on` and, for old cards, from the criteria."""
+    """What waits for what — each card's decision (`depends_on`), with who decided it, when, from
+    which sentence and how to change it (#1025); a card its text only names is no wait."""
+    from beeverforge.runtime.waits import cause
+
     if cards is None:
         return ("# What waits for what\n\nThe queue could not be read, so what waits for what is "
                 "not known. This is NOT 'nothing waits'.\n")
-    edges = [(str(c.id).lstrip("#"), w) for c in cards for w in _waits(c)]
-    lines = ["# What waits for what", ""]
+    lines = ["# What waits for what", "", _WAITS_ARE_DECISIONS, ""]
+    edges = 0
+    for card in cards:
+        waits = _waits(card)
+        if not waits:
+            continue
+        edges += 1
+        ref = _shown(str(card.id).lstrip("#"))
+        why = getattr(card, "waits_decided", None)
+        lines.append(f"- {ref} waits for {', '.join(_shown(w) for w in waits)} and starts by "
+                     "itself once " + ("they are" if len(waits) > 1 else "it is") + " delivered. "
+                     + cause(why, card=ref, waits_for=waits, language="en"))
     if not edges:
         lines.append("No queued card waits for another.")
-    for card, wait in edges:
-        lines.append(f"- {_shown(card)} waits for {_shown(wait)} and starts by itself once it is "
-                     "delivered")
     return "\n".join(lines) + "\n"
 
 

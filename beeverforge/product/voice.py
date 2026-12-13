@@ -386,6 +386,9 @@ _PLATFORM_ACTORS = {
                               "en": ("the tech-lead's round", "by the tech-lead's round")},
     "the product role": {"pt-BR": ("o papel de produto", "pelo papel de produto"),
                          "en": ("the product role", "by the product role")},
+    # #1025: the Tech Lead's decision about what a card waits for, written through the card's door
+    "tech-lead": {"pt-BR": ("o Tech Lead", "pelo Tech Lead"),
+                  "en": ("the Tech Lead", "by the Tech Lead")},
     "observed": {"pt-BR": ("alguém no próprio quadro", "por alguém no próprio quadro"),
                  "en": ("someone on the board itself", "by someone on the board itself")},
     "a person": {"pt-BR": ("uma pessoa", "por uma pessoa"),
@@ -5076,13 +5079,6 @@ _CORRECTION_REFUSED = {
     "dependency": {
         "pt-BR": "o {number} não pode esperar por {detail}. Nada mudou.",
         "en": "{number} cannot wait for {detail}. Nothing changed."},
-    "named_in_criteria": {
-        "pt-BR": ("os critérios do {number} citam {detail}, então ele espera por eles mesmo sem "
-                  "dependências declaradas. Nada mudou: para ele não esperar, tire a citação do "
-                  "critério."),
-        "en": ("the criteria of {number} name {detail}, so it waits for them even with no "
-               "dependency declared. Nothing changed: to stop the wait, take the name out of the "
-               "criterion.")},
     "verified_unknown": {
         "pt-BR": ("“{detail}” não é um critério do {number}, então não sei dizer como ele é "
                   "verificado. Nada mudou."),
@@ -5228,6 +5224,9 @@ def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str
 _SPLIT_NOTE = {
     "pt-BR": {"head": "{sig} Corrigi a divisão deste cartão a pedido de {actor}: {what}. O "
                       "requisito não mudou.",
+              "head_waits": "{sig} {actor} decidiu do que este cartão espera.",
+              "undecided": "\n\nAntes ninguém tinha decidido do que ele espera.",
+              "because": " Motivo: “{because}”.",
               "criteria": "os critérios de aceite", "depends": "do que ele espera",
               "verified": "como cada critério é verificado", "and": " e ",
               "was_criteria": "\n\nOs critérios de aceite diziam antes:\n{items}",
@@ -5239,6 +5238,9 @@ _SPLIT_NOTE = {
               "no_verified": "\n\nAntes não havia verificação escrita."},
     "en": {"head": "{sig} I corrected the split of this card at the request of {actor}: {what}. "
                    "The requirement did not change.",
+           "head_waits": "{sig} {actor} decided what this card waits for.",
+           "undecided": "\n\nNobody had decided what it waits for before.",
+           "because": " Why: “{because}”.",
            "criteria": "the acceptance criteria", "depends": "what it waits for",
            "verified": "how each criterion is verified", "and": " and ",
            "was_criteria": "\n\nThe acceptance criteria said before:\n{items}",
@@ -5253,22 +5255,33 @@ _SPLIT_NOTE = {
 
 def split_note(*, actor: str, criteria: list[str] | None = None, depends: list[str] | None = None,
                verified: list[str] | None = None, now_depends: list[str] | None = None,
-               language: str | None = None, agent_name: str = "") -> str:
+               language: str | None = None, agent_name: str = "", undecided: bool = False,
+               of_a_requirement: bool = True, because: str = "") -> str:
     """The comment a split correction leaves: what moved, and what it said before. Each argument
-    is the OLD text of the part that changed, or None for a part that did not."""
+    is the OLD text of the part that changed, or None for a part that did not.
+
+    WHAT A CARD WAITS FOR IS A PERSON'S DECISION (#1025): on a card that carries out no
+    requirement only the waits move, and the note says who decided them — never that a
+    requirement did not change; `undecided` says nobody had decided them before, and `because` is
+    the person's reason, quoted."""
     words = _pick(_SPLIT_NOTE, language)
     moved = [w for w, old in (("criteria", criteria), ("depends", depends),
                               ("verified", verified)) if old is not None]
-    note = words["head"].format(sig=signature(agent_name, language=language),
-                                what=words["and"].join(words[w] for w in moved), actor=actor)
+    sig = signature(agent_name, language=language)
+    note = (words["head"].format(sig=sig, what=words["and"].join(words[w] for w in moved),
+                                 actor=actor) if of_a_requirement
+            else words["head_waits"].format(sig=sig, actor=actor))
     if criteria is not None:
         note += (words["was_criteria"].format(items="\n".join(f"- {c}" for c in criteria))
                  if criteria else _pick(_CORRECTION_BEFORE, language)["no_bar"])
     if depends is not None:
-        note += (words["was_depends"].format(items=", ".join(depends)) if depends
+        note += (words["undecided"] if undecided and not depends else
+                 words["was_depends"].format(items=", ".join(depends)) if depends
                  else words["no_depends"])
         note += (words["now_depends"].format(items=", ".join(now_depends)) if now_depends
                  else words["now_none"])
+        if " ".join(str(because or "").split()):
+            note += words["because"].format(because=" ".join(str(because).split()))
     if verified is not None:
         note += (words["was_verified"].format(items="\n".join(f"- {c}" for c in verified))
                  if verified else words["no_verified"])
@@ -5949,6 +5962,63 @@ _ALIGN_CHAIN_BROKEN = {
            "place — so I am writing *{number}* from neither. The team has the detail. If you know "
            "which requirement holds today, tell me the number."),
 }
+
+
+#: WHAT A CARD WAITS FOR, AS A PERSON DECIDES IT (#1025): the question before the yes, and what the
+#: yes did. The decision is theirs, written on the card with their name and reason, and the Tech
+#: Lead never decides it again.
+_WAITS_CONFIRM = {
+    "pt-BR": {"none": ("Só para confirmar antes: registro no *{number}* que ele não espera por "
+                       "nenhum outro cartão{why}? Fica escrito no cartão como decisão sua, e o "
+                       "Tech Lead não decide isso de novo.\n\nConfirma?"),
+              "these": ("Só para confirmar antes: registro no *{number}* que ele espera por "
+                        "{cards}{why}? Ele só começa quando os cartões que ele espera estiverem "
+                        "entregues, e fica escrito no cartão como decisão sua.\n\nConfirma?"),
+              "why": " (motivo: “{reason}”)"},
+    "en": {"none": ("To confirm first: shall I record on *{number}* that it waits for no other "
+                    "card{why}? It is written on the card as your decision, and the Tech Lead does "
+                    "not decide it again.\n\nConfirm?"),
+           "these": ("To confirm first: shall I record on *{number}* that it waits for "
+                     "{cards}{why}? It starts only once every card it waits for is delivered, and "
+                     "it is written on the card as your decision.\n\nConfirm?"),
+           "why": " (why: “{reason}”)"},
+}
+_WAITS_RECORDED = {
+    "pt-BR": {"none": "Registrado: o *{number}* não espera por nenhum outro cartão.{noted}",
+              "these": ("Registrado: o *{number}* espera por {cards}, e começa sozinho quando "
+                        "eles forem entregues.{noted}"),
+              "noted": " Deixei no cartão que a decisão foi sua.",
+              "already": ("O cartão *{number}* já estava assim, por decisão sua: não escrevi "
+                          "nada de novo nele.")},
+    "en": {"none": "Recorded: *{number}* waits for no other card.{noted}",
+           "these": ("Recorded: *{number}* waits for {cards}, and starts by itself once they are "
+                     "delivered.{noted}"),
+           "noted": " I left on the card that the decision was yours.",
+           "already": ("Card *{number}* already said so, by your decision: I wrote nothing new "
+                       "on it.")},
+}
+
+
+def waits_confirmation(*, number: str, waits: list[str], reason: str = "",
+                       language: str | None = None) -> str:
+    """The question before a person's decision about what `number` waits for (#1025)."""
+    words = _pick(_WAITS_CONFIRM, language)
+    why = words["why"].format(reason=reason) if reason.strip() else ""
+    return words["these" if waits else "none"].format(
+        number=ref_label(number), cards=", ".join(ref_label(w) for w in waits), why=why)
+
+
+def waits_recorded(*, number: str, waits: list[str], noted: bool = True, already: bool = False,
+                   language: str | None = None) -> str:
+    """What a person's yes to what `number` waits for did (#1025). `noted` is False when the note
+    saying who decided it could not be left on the card: then it is not claimed. `already` is
+    True when the card said so, by this person, and nothing was written."""
+    words = _pick(_WAITS_RECORDED, language)
+    if already:
+        return words["already"].format(number=ref_label(number))
+    return words["these" if waits else "none"].format(
+        number=ref_label(number), cards=", ".join(ref_label(w) for w in waits),
+        noted=words["noted"] if noted else "")
 
 
 def align_confirmation(*, number: str, requirement: int, title: str,

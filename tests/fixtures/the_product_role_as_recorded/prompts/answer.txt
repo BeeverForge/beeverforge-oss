@@ -100,6 +100,7 @@ BEFORE YOU WRITE A MARKER, OPEN `.beeverforge-facts-0000/acts/<act>.md`: when th
 - [[CORRIGIR: <card>; <text>]] or [[TITULO: <card>; <title>]] — `correct` — corrects what a card says
 - [[ALINHAR: <card>; REQ-NNNN]] — `align` — asks to write a card's criteria from a requirement
 - [[REFINAR: <card>]] — `refine` — asks to write the criteria of a card that has none
+- [[ESPERA: <card>; <cards, or nenhum>; <why>]] — `waits` — says what a card waits for, or that a wait is wrong — the person's decision; never send them to the factory's owner
 - [[DEFEITO:REQ-NNNN]] or [[DEFEITO]] — `defect` — reports a MALFUNCTION; no written requirement is needed; NOT a new capability
 - [[TICKET: <title>]] — `ticket` — asks you to open a card, or to fix how something is shown or worded
 - [[ORDEM: 7, 3, 9]] — `order` — gives the backlog an order, top first, as they said it

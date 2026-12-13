@@ -63,7 +63,9 @@ MUTATIONS = [
     ("THE CI REPAIR AS IT WAS: the repair's own price, no review, no rows", MACHINE,
      "            return as_left(self._charged(RunResult(\n"
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,\n"
-     "                auto_merge=True, review=review, validations=validations,\n"
+     # re-pinned for #1143: the tests red on the base too ride on the result
+     "                auto_merge=not red_on_base, review=review, validations=validations,\n"
+     "                base_red=list(red_on_base),\n"
      "            )))\n",
      "            return as_left(RunResult(\n"
      "                ticket_id=ticket.id, state=JobState.PR_OPEN, branch=branch,\n"

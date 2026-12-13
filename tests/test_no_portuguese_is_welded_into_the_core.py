@@ -134,7 +134,7 @@ RECOGNISERS = {
     # DECLARED 2026-12-09 (lot 3 S1, readiness): what reads the card's own text for what it points
     # at but the builder cannot open — a card, a table of a document, an attachment, a screen, a
     # business paper. A card is written in either language, so each table carries both.
-    ("beeverforge/product/readiness.py", "_NAMED"): "card",
+    ("beeverforge/runtime/waits.py", "_NAMED"): "card",
     ("beeverforge/product/readiness.py", "_LOCATOR"): "table",
     ("beeverforge/product/readiness.py", "_LOCATED"): "from",
     ("beeverforge/product/readiness.py", "_AS_WRITTEN"): "written",
