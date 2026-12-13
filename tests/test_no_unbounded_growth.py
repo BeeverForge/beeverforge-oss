@@ -273,6 +273,7 @@ _CACHES = {
     # #383 — the card question held for the person's answer; an evicted one costs only the
     # shortcut to the redraft
     ("beeverforge/product/cards.py", "_OPEN"): "BoundedDict(500)",
+    ("beeverforge/runtime/waits.py", "_SAID_NOT_A_CARD"): "BoundedDict(256)",
     ("beeverforge/runtime/temporal/view.py", "_state_cache"): "BoundedDict(2000)",
     ("beeverforge/runtime/temporal/view.py", "_deploy_cache"): "BoundedDict(2000)",
     ("beeverforge/runtime/slack/bot.py", "_PENDING"): "BoundedDict(200)",

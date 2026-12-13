@@ -902,20 +902,16 @@ def _vet_ready(fields, *, gates=None, board=None, judge=None, redraft=None):
                            project_name="books", gates=gates, board=board, language="pt-BR")
 
 
-def test_a_card_whose_criterion_names_an_undeclared_card_is_redrafted_before_any_judge():
+def test_a_card_whose_criterion_names_another_card_is_not_refused_for_it():
+    """#1025: a card another card's criterion names is no refusal of the floor — what a card waits
+    for is the writer's decision (`depends_on`), never read off a sentence."""
     judged, asked = [], []
+    named = {**ISSUE, "acceptance_criteria": ["O CSV traz o que o card #29 grava"]}
+    kept, why = _vet_ready(named, judge=lambda p: judged.append(p) or _judge_says(5),
+                           redraft=lambda prompt: asked.append(prompt))
 
-    def redraft(prompt):
-        asked.append(prompt)
-        return {"acceptance_criteria": ["A CSV traz uma linha por lançamento do mês"]}
-
-    bad = {**ISSUE, "acceptance_criteria": ["O CSV traz o que o card #29 grava"]}
-    kept, why = _vet_ready(bad, judge=lambda p: judged.append(p) or _judge_says(5),
-                           redraft=redraft)
-
-    assert why == "" and kept["acceptance_criteria"] == ["A CSV traz uma linha por lançamento do mês"]
-    assert len(judged) == 1, "the floor refused the first draft without spending the judge"
-    assert "#29" in asked[0] and "depends_on" in asked[0]
+    assert why == "" and kept == named
+    assert len(judged) == 1 and asked == [], "the floor redrafted a card for naming another"
 
 
 def test_the_same_card_with_the_dependency_declared_goes_to_the_judge():

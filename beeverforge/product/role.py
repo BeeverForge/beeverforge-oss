@@ -853,11 +853,13 @@ browser test, a comparison by eye) is first rewritten into one that can be, or t
 test; only when neither is possible, write `manual-verify` — a person must then accept it before
 the card starts. Never leave a criterion with no check named.
 
-`depends_on` lists the cards of the BOARD (`#12`) whose delivered work a criterion needs. A
-criterion that names another card without declaring it lets this one start first and fail at the
-end: move the criterion to the card that delivers it, or declare the card. A card that cites a
-table, a section or an attachment of a document the builder cannot open must quote the part it
-needs on the card itself."""
+`depends_on` is your DECISION about what the card waits for, written on the card: decide, for
+EVERY card of the BOARD (`#12`) a card's text names, whether its delivered work is needed before
+this card can be done and proven, and list only those. A card named for another reason — it does
+another part of the work, it is related, it is different, this card replaces it — is not listed.
+`"depends_on": []` says the card waits for no card of the board, and that is an answer. A card that
+cites a table, a section or an attachment of a document the builder cannot open must quote the part
+it needs on the card itself."""
 
 
 def _issues_schema() -> str:

@@ -15,6 +15,7 @@ in every language. So the defect is not a wrong pattern: a guess was treated as 
 
 WHAT THESE TESTS PIN — the rule, and the design's proof:
 
+  1. no door holds, returns, blocks or reorders a card because a text names another card;
   2. the decision has three states on the card — not decided, decided nothing, decided these —
      and every tracker reads back what was written; "decided nothing" survives every poll;
   3. the cards the Tech Lead writes are decided when they are written.
@@ -24,18 +25,150 @@ WHAT THESE TESTS PIN — the rule, and the design's proof:
 from __future__ import annotations
 
 import json
+import logging
 import subprocess as sp
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+import beeverforge.runtime.temporal.activities as acts
 from beeverforge.adapters.tracker.parse import parse_ticket_body
-from beeverforge.contracts.ticket import WaitsDecision
+from beeverforge.contracts.ticket import AcceptanceCriterion, Ticket, WaitsDecision
+from beeverforge.runtime import waits
+from tests.test_a_cards_dependencies_hold_it_and_its_split_can_be_corrected import (
+    _floor,
+    _scan,
+    _world,
+)
 
 ROOT = Path(__file__).resolve().parent.parent
 
 BELONGS = "the decision tables are NOT delivered by this card; they belong to #146"
 ONCE = "works once #47 and #48 are delivered"
+
+#: Sentences that name another card and say nothing of waiting for it, in four languages — and
+#: one that does. A pattern cannot tell them apart; the tests below never ask one to.
+MENTIONS = (
+    BELONGS,
+    "see #12 for the wording",
+    "unlike #9, the totals are rounded",
+    "supersedes #5",
+    "shows the top #10 clients",
+    "the tables belong to #146",                                   # en
+    "as tabelas de decisão pertencem ao #146",                     # pt
+    "las tablas de decisión pertenecen a #146",                    # es
+    "die Entscheidungstabellen gehören zu #146",                   # de
+    ONCE,
+)
+
+
+def card(*criteria, id="#134", title="A card", depends_on=None, decided=None, raw="",
+         objective="Do the thing.", state="open"):
+    return Ticket(id=id, title=title, objective=objective, repo="o/app", state=state,
+                  acceptance_criteria=[AcceptanceCriterion(text=c) for c in criteria],
+                  depends_on=list(depends_on or []), waits_decided=decided, raw=raw)
+
+
+def decision(by="tech-lead", at="2026-12-10T14:03:00+00:00", because=BELONGS):
+    return WaitsDecision(by=by, at=at, because=because)
+
+
+# ── 1. no door reads a mention as a wait ─────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("sentence", MENTIONS)
+def test_a_card_waits_for_what_its_decision_says_and_never_for_what_its_text_names(sentence):
+    undecided = card(sentence, title=f"Route {sentence}")
+    assert waits.waits_of(undecided) == [], sentence
+    assert waits.waits_of(card(sentence, depends_on=["#7"], decided=decision())) == ["#7"]
+
+
+def test_the_pickup_starts_a_card_whose_criterion_says_another_card_owns_part_of_it(
+        monkeypatch, tmp_path):
+    said, _ = _world(monkeypatch, tmp_path, cards=[("134", [], [BELONGS]), ("146", [], ["x"])])
+    _floor(monkeypatch, 3)
+
+    assert _scan() == ["134", "146"], "a sentence held a card nobody decided to hold"
+    assert said == [], "a card was told it waits for a card it does not wait for"
+
+
+def test_the_pickup_starts_a_card_whose_title_names_a_features_nickname(monkeypatch, tmp_path):
+    said, _ = _world(monkeypatch, tmp_path, cards=[("31", [], ["the list shows new items"]),
+                                                   ("30", [], ["x"])])
+    titled = Ticket(id="31", title="Show the #30 inbox to the team", objective="x",
+                    repo="acme/api", state="open")
+    real = acts._tracker_for(None)
+    monkeypatch.setattr(acts, "_tracker_for", lambda p: SimpleNamespace(
+        get_ticket=lambda ref: titled if str(ref).lstrip("#") == "31" else real.get_ticket(ref),
+        comment=real.comment, comments=real.comments))
+    _floor(monkeypatch, 3)
+
+    assert _scan() == ["31", "30"] and said == []
+
+
+def test_the_old_chain_written_only_in_criteria_is_no_longer_a_chain(monkeypatch, tmp_path):
+    """The legacy card that said "works once #47 and #48 are delivered" and declared nothing is
+    never held by a pattern at pickup."""
+    _world(monkeypatch, tmp_path, cards=[("53", [], [ONCE]), ("47", [], ["a"]), ("48", [], ["b"])])
+    _floor(monkeypatch, 3)
+
+    assert _scan() == ["53", "47", "48"]
+
+
+def test_what_is_not_a_card_in_depends_on_holds_nothing_and_is_said_once(caplog):
+    """A sentence somebody typed in the list names no card: no door shows it as one, and the log names
+    the card and the value, cut short, once for every read of the board."""
+    typed = "when the pricing team has answered the questions of last month"
+    both = card("x", id="#917", depends_on=["#146", typed, "acme/web#1", "CONT-412", "12"])
+
+    with caplog.at_level(logging.WARNING):
+        assert waits.waits_of(both) == ["#146", "acme/web#1", "CONT-412", "12"]
+        assert waits.waits_of(both) == ["#146", "acme/web#1", "CONT-412", "12"]
+
+    [said] = [r.getMessage() for r in caplog.records if waits.NOT_A_CARD in r.getMessage()]
+    assert "#917" in said and typed[:30] in said and typed not in said
+
+
+@pytest.mark.parametrize("written", ["# 12", " #12 ", "## 12", "12", 12, "#acme/web#12"])
+def test_every_way_the_pickup_reads_a_card_is_a_wait(written):
+    """The list is read as the pickup reads it: a value it matches to a card is never dropped as "not a
+    card", which would start this card beside the one it waits for."""
+    assert waits.waits_of(card("x", id="#917", depends_on=[str(written)])) == [str(written)]
+
+
+def test_a_card_declared_with_a_space_after_the_hash_still_holds_the_card(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[("13", ["# 12"], ["a"]), ("12", [], ["b"])])
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["12"]
+
+
+@pytest.mark.parametrize("answer, decided", [
+    ({"card": "#12", "waits": False}, ([], "x")), ({"card": "#12", "waits": True}, (["#12"], "x")),
+    ({"card": "#12"}, None), ({"card": "#12", "waits": "no"}, None),
+    ({"card": "#12", "waits": None}, None), ({"card": "#13", "waits": True}, None)])
+def test_an_answer_that_says_neither_yes_nor_no_is_no_judgement(answer, decided):
+    assert waits.judged([answer], [("#12", "x")]) == decided
+
+
+def test_readiness_has_no_refusal_for_a_card_a_criterion_names():
+    from beeverforge.product import readiness as r
+
+    assert not hasattr(r, "UNDECLARED_REFERENCE")
+    assert "undeclared_reference" not in r.START_BLOCKS | r.WRITE_REFUSES
+    named = card("Shows what #29 and #30 produce, filtered by #65")
+    assert r.readiness(named, gates=["test: pytest -q"]) == []
+    assert r.readiness(named, board={"#29": "open", "#65": "open"},
+                       gates=["test: pytest -q"]) == []
+
+
+def test_the_floor_of_a_written_card_refuses_nothing_for_a_card_it_names():
+    from beeverforge.product import readiness as r
+
+    found = r.readiness(card("Reuses what #61 writes"), [card("x", id="#61")], board={},
+                        gates=["test: pytest -q"])
+    assert [p for p in found if p.kind in r.WRITE_REFUSES] == []
+
 
 # ── 2. three states, on every tracker ────────────────────────────────────────────────────────────
 
@@ -217,6 +350,33 @@ def test_a_breakdown_the_product_role_writes_is_decided_under_its_name(tmp_path,
 
     parsed = parse_ticket_body(id="", title=EXPORT, body=tracker.body_of(EXPORT), repo="a/b")
     assert parsed.waits_decided is not None and parsed.waits_decided.by == "product-owner"
+
+
+def test_the_writer_of_the_cards_is_told_to_decide_for_every_card_a_text_names():
+    from beeverforge.product import role
+
+    text = (ROOT / "beeverforge/org_defaults/roles/techlead_cards.md").read_text()
+    for said in (text, role._ISSUES_SCHEMA):
+        assert "without declaring it is refused" not in said
+        assert "names without declaring" not in said
+        assert "decide" in said.lower() and "depends_on" in said
+        assert "\"depends_on\": []" in said or "`[]`" in said, said[-600:]
+
+
+def test_a_child_of_a_split_is_decided_by_the_tech_lead():
+    parent = {"requester": "@ana", "depends_on": ["#3"], "depends_on_decided_by": "ana",
+              "depends_on_decided_at": "2026-12-01T00:00:00+00:00"}
+    first = acts._child_body({"title": "a", "objective": "o", "criteria": ["c"]}, "#9", 1, 2,
+                             front={})
+    second = acts._child_body({"title": "b", "objective": "o", "criteria": ["c"]}, "#9", 2, 2,
+                              front=dict(parent), after=["#10"])
+
+    one = parse_ticket_body(id="#10", title="a", body=first, repo="o/app")
+    two = parse_ticket_body(id="#11", title="b", body=second, repo="o/app")
+    assert one.waits_decided is not None and one.depends_on == []
+    assert one.waits_decided.by == "tech-lead"
+    assert two.depends_on == ["#3", "#10"] and two.waits_decided.by == "tech-lead"
+    assert two.requester == "@ana"
 
 
 # ── a breakdown that gave no answer, or an unreadable one, has decided nothing ─────────────────

@@ -24,8 +24,12 @@ requirement:** if the work needs a decision nobody wrote down, write the card fo
 undecided part under `out_of_scope`, and never decide a business rule yourself.
 
 Order the cards. When a card needs the work of another card of this same breakdown to exist first,
-say which in `builds_on`; when a criterion needs a card already on the board, put it in
-`depends_on`. A criterion that names another card without declaring it is refused.
+say which in `builds_on`. **What a card waits for is your decision, written on the card:** for
+EVERY card of the board a card's text names, decide whether its delivered work is needed before
+this card can be done and proven. If it is, list it in `depends_on`; if it is named for another
+reason (it does another part of the work, it is related, it is different, this card replaces it),
+leave it out. `"depends_on": []` says the card waits for no card of the board, and that is an
+answer, not an omission.
 
 ## The Objective is business language; the criteria are technical
 
@@ -76,5 +80,5 @@ only the fronts the board does not carry, and do not file work a closed card alr
 
 - Never decide that work should start: cards are written to the Backlog and a person promotes them.
 - Never write a card for something the requirement does not ask.
-- Never leave a card the builder cannot start: every reference declared, every cited passage quoted,
-  every criterion with its check.
+- Never leave a card the builder cannot start: every card it names decided (waited for or not),
+  every cited passage quoted, every criterion with its check.

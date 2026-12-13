@@ -2,8 +2,8 @@
 
 `product/readiness.py` is pure: the card, its siblings, the board, the project's gates and what the
 builder can open go in, a list of problems comes out. Every case here is a real one: the cards of one project
-whose criteria named other cards (#47, #48, #53), a layout-only card with and without a browser
-gate, a card that cites table B8 of a document the builder cannot open, an ADR and a business
+whose criteria named other cards (#47, #48, #53) and are ready whatever they name (#1025: a mention
+is not a wait), a layout-only card with and without a browser gate, a card that cites table B8 of a document the builder cannot open, an ADR and a business
 decision, and a card that is two of those at once.
 """
 
@@ -34,97 +34,36 @@ def kinds(problems):
     return [p.kind for p in problems]
 
 
-# ── (a) a criterion names another card that is not declared ───────────────────────────────────
-
-def test_a_card_that_names_three_cards_and_declares_none_is_returned():
-    found = r.readiness(card("The list shows what #29 and #30 produce, filtered by #55",
-                             id="#47"), gates=[TEST_GATE])
-    [problem] = found
-    assert problem.kind == r.UNDECLARED_REFERENCE
-    assert problem.refs == ("#29", "#30", "#55")
-    assert "#29" in problem.text and "depends_on" in problem.text
-
-
-def test_a_card_is_ready_once_the_three_cards_it_names_are_declared():
-    ready = card("The list shows what #29 and #30 produce, filtered by #55", id="#48",
-                 depends_on=["#29", "#30", "#55"])
-    assert r.readiness(ready, gates=[TEST_GATE]) == []
-
-
-def test_a_card_that_needs_another_cards_queue_declares_the_wait_as_data():
-    undeclared = card("Each item appears in the triage queue built by card #46", id="#53")
-    assert kinds(r.readiness(undeclared, gates=[TEST_GATE])) == [r.UNDECLARED_REFERENCE]
-    declared = card("Each item appears in the triage queue built by card #46", id="#53",
-                    depends_on=["46"])
-    assert r.readiness(declared, gates=[TEST_GATE]) == []
-
-
-@pytest.mark.parametrize("written, ref", [
-    ("Shows what card 31 stores", "#31"),
-    ("Mostra o que o cartão #31 grava", "#31"),
-    ("Uses the ticket #31 table", "#31"),
-])
-def test_the_spellings_of_a_card_reference(written, ref):
-    [problem] = r.readiness(card(written), gates=[TEST_GATE])
-    assert problem.refs == (ref,)
-
+# ── (a) a card that names other cards is ready: what it waits for is its decision (#1025) ─────
 
 @pytest.mark.parametrize("written", [
+    "The list shows what #29 and #30 produce, filtered by #55",
+    "Each item appears in the triage queue built by card #46",
+    "Shows what card 31 stores",
+    "Mostra o que o cartão #31 grava",
+    "Shows what PROJ-12 writes, per ADR-0019",
     "The key is #ff0000 and the anchor is doc#3",
-    "Written in C#7 and `see #44 in the code`",
-    "Closes the gap of this card (#60)",           # its own number is not another card
 ])
-def test_what_looks_like_a_reference_and_is_not_one(written):
-    assert r.readiness(card(written, id="#60"), gates=[TEST_GATE]) == []
+def test_a_card_that_names_other_cards_is_ready_and_never_refused_for_it(written):
+    """A mention means many things, and no pattern tells them apart: the wait is the card's
+    `depends_on`, decided by somebody (`runtime/waits.py`), never a refusal of this check."""
+    assert r.readiness(card(written), gates=[TEST_GATE]) == []
+    assert r.readiness(card(written), board={"#29": "open", "#46": "open", "#31": "open"},
+                       gates=[TEST_GATE]) == []
+    assert r.readiness(card(written, depends_on=["#29"]), gates=[TEST_GATE]) == []
 
 
 @pytest.mark.parametrize("written", [
     "The totals are consistent with REQ-0003",
     "Works as REQ-0012 asks, and REQ-12 says the same",
-    "Shows what the requirement REQ-7 promises",
 ])
 def test_a_requirement_a_criterion_cites_is_not_a_card_it_waits_on(written):
-    """REQ-N names a requirement of the record, not a card of the board: the criterion is ready,
-    and the card is neither refused at writing nor blocked at start."""
     assert r.readiness(card(written), gates=[TEST_GATE]) == []
-    assert r.readiness(card(written), board={"#12": "open"}, gates=[TEST_GATE]) == []
-    assert r.mentioned(card(written)) == []
-
-
-def test_a_card_cited_beside_a_requirement_is_still_the_only_dependency_named():
-    c = card("Consistent with REQ-0003, and shows what #45 stores")
-    [problem] = r.readiness(c, gates=[TEST_GATE])
-    assert problem.kind == r.UNDECLARED_REFERENCE and problem.refs == ("#45",)
-    declared = card("Consistent with REQ-0003, and shows what #45 stores", depends_on=["#45"])
-    assert r.readiness(declared, gates=[TEST_GATE]) == []
 
 
 def test_the_requirement_a_card_executes_is_not_a_dependency():
     own = card("Behaves as REQ-0007 says", raw="## Source\n\nExecutes **REQ-0007** in `d`.")
     assert r.readiness(own, gates=[TEST_GATE]) == []
-
-
-def test_a_reference_to_a_card_already_delivered_waits_for_nothing():
-    c = card("The totals match what #12 stored")
-    assert kinds(r.readiness(c, gates=[TEST_GATE])) == [r.UNDECLARED_REFERENCE]
-    assert r.readiness(c, board={"#12": "closed"}, gates=[TEST_GATE]) == []
-    assert kinds(r.readiness(c, board={"#12": "open"}, gates=[TEST_GATE])) == [
-        r.UNDECLARED_REFERENCE]
-
-
-def test_a_number_that_is_no_card_of_the_board_is_not_a_reference():
-    c = card("Behaves as in issue #901 of the library")
-    assert r.readiness(c, board={"#12": "open"}, gates=[TEST_GATE]) == []
-
-
-def test_a_sibling_on_the_board_is_a_card_and_a_jira_key_of_the_projects_own_is_too():
-    sibling = card("x", id="#61")
-    c = card("Reuses what #61 writes")
-    assert kinds(r.readiness(c, [sibling], board={}, gates=[TEST_GATE])) == [
-        r.UNDECLARED_REFERENCE]
-    jira = card("Shows what PROJ-12 writes, per ADR-0019", id="PROJ-31")
-    [problem] = r.readiness(jira, gates=[TEST_GATE])
-    assert problem.refs == ("PROJ-12",)
 
 
 # ── (b) the card cites material the builder cannot open ───────────────────────────────────────
@@ -316,9 +255,7 @@ def test_a_mixed_card_reports_each_kind_once_in_a_fixed_order():
              (LAYOUT, "manual-verify"), "The list shows what #29 produced", deliverable="document",
              manual_verify=True)
     found = r.readiness(c, gates=[TEST_GATE])
-    assert kinds(found) == [r.NOT_CODE, r.UNDECLARED_REFERENCE, r.UNCITED_MATERIAL,
-                            r.MANUAL_UNACCEPTED]
-    assert found[1].refs == ("#29",)
+    assert kinds(found) == [r.NOT_CODE, r.UNCITED_MATERIAL, r.MANUAL_UNACCEPTED]
 
 
 def test_a_card_that_is_ready_has_no_problem_and_the_start_says_one_plain_line():
@@ -461,12 +398,13 @@ def test_the_same_card_in_a_project_with_a_browser_gate_is_sized_and_goes_on(tmp
     assert verdict.verdict == "fit" and sized == [1] and parked == []
 
 
-def test_a_card_naming_two_open_cards_it_does_not_declare_is_returned_naming_them(tmp_path, monkeypatch):
+def test_a_card_naming_two_open_cards_is_not_returned_for_it(tmp_path, monkeypatch):
+    """#1025: a mention is not a wait. The card goes on to the sizer, whose judgement decides what
+    it waits for (`test_a_wait_is_a_decision_never_a_mention.py`); nothing returns it."""
     ticket = card("Shows what #29 and #30 produce", id="#61")
     sized: list = []
-    verdict, tracker, _ = _preflight(tmp_path, monkeypatch, ticket, sized=sized)
-    # the fake tracker answers every number with the card itself, which is open: both are waited on
-    assert verdict.verdict == "not_ready" and "#29, #30" in verdict.reasons
+    verdict, tracker, parked = _preflight(tmp_path, monkeypatch, ticket, sized=sized)
+    assert verdict.verdict != "not_ready" and sized == [1]
 
 
 def test_a_silent_manifest_starts_the_card_with_a_warning(tmp_path, monkeypatch, capsys):

@@ -287,12 +287,12 @@ def floor(draft: CardDraft, body: str, *, request: str, conversation: str,
 
     Written for the drafting model to read on its redraft, so each problem says what to change.
 
-    `ready` ASKS THE READINESS QUESTION TOO (S1, `product/readiness.py`): an undeclared card
-    reference, material the builder cannot open, a criterion no gate can execute, a deliverable
-    that is not code. Asked for the cards of a requirement, whose writer can declare a dependency
-    and name a check; the conversation's card has no field for either. `gates` and `board` are what
-    the caller knows (None: not read, so nothing is judged on them). A card marked for a person to
-    verify is written, and waits for its acceptance at the start (`readiness.WRITE_REFUSES`)."""
+    `ready` ASKS THE READINESS QUESTION TOO (S1, `product/readiness.py`): material the builder
+    cannot open, a criterion no gate can execute, a deliverable that is not code. Asked for the
+    cards of a requirement, whose writer can declare a dependency and name a check; the
+    conversation's card has no field for either. `gates` and `board` are what the caller knows
+    (None: not read, so nothing is judged on them). A card marked for a person to verify is
+    written, and waits for its acceptance at the start (`readiness.WRITE_REFUSES`)."""
     from beeverforge.adapters.tracker.parse import parse_ticket_body
     from beeverforge.orchestrator.machine import spec_verdict
 

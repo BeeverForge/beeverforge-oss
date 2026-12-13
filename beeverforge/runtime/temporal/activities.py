@@ -1123,34 +1123,17 @@ def _belongs_elsewhere_said(project, tracker, issue: str) -> str:
                                   language=getattr(project, "language", None)) if home else ""
 
 
-def _not_ready(project, tracker, ticket, manifest, checkout, lang: str) -> str:
-    """Why `ticket` cannot start — one plain sentence in `lang` — or `""` when it can (S1)."""
-    from beeverforge.product import readiness
-
-    problems = _what_stops_it(project, tracker, ticket, manifest, checkout)
-    return readiness.start_reason(problems, lang) if problems else ""
-
-
-def _what_stops_it(project, tracker, ticket, manifest, checkout) -> list:
+def _what_stops_it(project, ticket, manifest, checkout) -> list:
     """The problems that stop `ticket` from starting, in `readiness.ORDER` — `[]` when none does.
 
     THE QUESTION BEFORE THE SIZER, ASKED OF DATA THE WORKER ALREADY HOLDS: the card, the manifest's
-    blocking gates, the cards its criteria name (their state read from the tracker, at most
-    `_REFS_LOOKED_UP`), and the code repository's checkout for what the builder can open. Pure
-    after that (`product/readiness.py`). A failure to ASK is not a verdict: it is said, loudly, and
-    the card goes on to be sized as it was — the gate can only ever help."""
+    blocking gates and the code repository's checkout for what the builder can open. Pure after
+    that (`product/readiness.py`). A failure to ASK is not a verdict: it is said, loudly, and the
+    card goes on to be sized as it was — the gate can only ever help. What the card waits for is
+    not asked here (#1025): it is the card's decision."""
     from beeverforge.product import readiness
 
     try:
-        board: dict[str, str] = {}
-        for ref in readiness.mentioned(ticket)[:_REFS_LOOKED_UP]:
-            if ref.startswith("REQ-"):
-                continue
-            try:
-                board[ref] = str(getattr(tracker.get_ticket(ref), "state", None) or "open")
-            except Exception as exc:  # noqa: BLE001 — a number the tracker does not know is no card
-                activity.logger.info("readiness: %s is not a card of this board (%s)", ref,
-                                     str(exc)[:80])
         root = Path(checkout).resolve()
 
         def reach(path: str) -> bool:
@@ -1161,7 +1144,7 @@ def _what_stops_it(project, tracker, ticket, manifest, checkout) -> list:
             except (OSError, ValueError):
                 return False
 
-        found = readiness.readiness(ticket, board=board, gates=readiness.gates_of(manifest),
+        found = readiness.readiness(ticket, gates=readiness.gates_of(manifest),
                                     builder_reach=reach)
         problems = [p for p in found if p.kind in readiness.START_BLOCKS]
         for warned in (p for p in found if p.kind not in readiness.START_BLOCKS):
@@ -1318,7 +1301,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     # SKIPPED, and the next card in the queue starts.
     from beeverforge.product import readiness as _readiness
 
-    stops = _what_stops_it(project, tracker, ticket, manifest, repo_path)
+    stops = _what_stops_it(project, ticket, manifest, repo_path)
     unready = _readiness.start_reason(stops, _lang) if stops else ""
     if unready:
         # S4: material the builder cannot open is the product role's to settle from the record,
@@ -1571,19 +1554,43 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
     # zero: a fence that fills the limit leaves the carried block no room, and it is not carried).
     # `after` is the split's own ordering — the earlier children — MERGED into the parent's
     # `depends_on`, never replacing it.
+    #
+    # …AND THE TECH LEAD DECIDED IT (#1025). A child is a card the Tech Lead wrote, so what it waits
+    # for is written as its decision — the parent's waits and the split's order — even when that is
+    # nothing, and a child of a parent with no fence gets one: it lost the split's order before,
+    # and an undecided child would have been judged again at its start. `front=None` (a caller
+    # that is not the split) writes no fence, as before.
     fence = ""
-    if front:
+    if front is not None:
+        from beeverforge.contracts.ticket import (
+            DECIDED_AT,
+            DECIDED_BECAUSE,
+            DECIDED_BY,
+            TECH_LEAD,
+        )
+
         front = dict(front)
         theirs = front.get("depends_on") or []
-        # ONE REF WRITTEN BARE (`depends_on: '#7'`) IS ONE REF, never its characters.
+        # ONE REF WRITTEN BARE (`depends_on: '#7'`) IS ONE REF, never its characters — and a
+        # person's `none` is nothing, never a card called none
         theirs = [theirs] if isinstance(theirs, str) else list(theirs)
-        waits = [*theirs, *(after or [])]
-        if waits:
-            front["depends_on"] = list(dict.fromkeys(waits))
+        theirs = [t for t in theirs if str(t).strip().lower() != "none"]
+        for key in ("depends_on", DECIDED_BY, DECIDED_AT, DECIDED_BECAUSE):
+            front.pop(key, None)
+        front["depends_on"] = list(dict.fromkeys([*theirs, *(after or [])]))
+        front[DECIDED_BY] = TECH_LEAD
+        front[DECIDED_AT] = _decided_now()
         fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
         limit = max(limit - len(fence), 0)
     return fence + _child_sections(child, parent_ref, order, total, carried=carried, limit=limit,
                                    parent_url=parent_url, title=title)
+
+
+def _decided_now() -> str:
+    """Now, ISO-8601 in UTC to the second: when the Tech Lead decided what a card waits for."""
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
