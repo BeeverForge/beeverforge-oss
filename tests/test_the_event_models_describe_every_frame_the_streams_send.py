@@ -60,7 +60,7 @@ def _ended(why="signed_out", status=401, **more):
 
 def _turn():
     return {"role": "person", "actor": "ana", "text": "hi", "ts": AT, "id": "m1",
-            "in_reply_to": "", "mine": True, "overheard": False}
+            "in_reply_to": "", "mine": True, "overheard": False, "took_s": None}
 
 
 def _proposal():
