@@ -2077,13 +2077,14 @@ class JobRunner:
         project's guidelines (#1149), both as `build_context` resolves them, read from `repo_path` —
         the base the job started from — and not from the worktree the agent edits, fitted to what
         this review's own prompt (its card, diff and validations) leaves of the operator's prompt
-        budget (`adapters.reviewer.fit`). The guidelines are measured with the records in."""
+        budget (`adapters.reviewer.fit`). In ADR-0056's order: the guidelines are fitted first, and
+        the records into what they leave, so the house rules are the last left out."""
         from beeverforge.adapters.reviewer.fit import guidelines_for, records_for
 
         bare = ReviewInput(ticket=ticket, diff=diff, validations=list(validations))
-        constraints = records_for(self.manifest, self.repo_path, bare)
-        guidelines = guidelines_for(self.manifest, self.repo_path,
-                                    bare.model_copy(update={"constraints": constraints}))
+        guidelines = guidelines_for(self.manifest, self.repo_path, bare)
+        constraints = records_for(self.manifest, self.repo_path,
+                                  bare.model_copy(update={"guidelines": guidelines}))
         return {"constraints": constraints, "guidelines": guidelines}
 
     def _review(self, *, sandbox, workspace, review_input: ReviewInput) -> ReviewResult:

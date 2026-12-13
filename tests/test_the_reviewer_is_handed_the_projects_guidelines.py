@@ -188,6 +188,7 @@ def test_a_base_clone_that_cannot_be_read_degrades_to_a_visible_note(tmp_path):
 
     assert len(texts) == 1
     assert "could not be read" in texts[0] and "Not shown" in texts[0]
+    assert "no-clone" in texts[0] and "is not a directory" in texts[0], texts[0]
 
 
 def test_a_budget_nobody_can_read_degrades_to_a_visible_note(tmp_path, monkeypatch):
@@ -231,3 +232,146 @@ def test_the_jobs_review_is_handed_the_guideline_as_the_job_started_from_it(repo
     assert spy.inputs, "the job never reviewed"
     assert spy.inputs[0].guidelines == [RULE], (
         "the reviewer was not handed the guideline, or was handed the job's own rewrite of it")
+
+
+# ── the house rules are fitted first, the decision records into what remains (ADR-0056) ───────────
+
+def _commit(repo: Path) -> None:
+    spine._git(["add", "-A"], repo)
+    spine._git(["commit", "-m", "the documents"], repo)
+    spine._git(["push", "origin", "main"], repo)
+
+
+def test_a_budget_that_cannot_hold_both_keeps_the_guidelines_and_leaves_the_record_out(
+        tmp_path, monkeypatch):
+    """ADR-0056's order: the project's own guidelines first, `docs.constraints` after, so the house
+    rules are the last left out. The prompts do not print the guidelines until part b, so the
+    builder stands in for what part b renders, as in the whole-prompt test above."""
+    from beeverforge.adapters.reviewer import fit
+
+    rule, record = "rule " + "g" * 200, "record " + "r" * 200
+    _write(tmp_path, "docs/rules.md", rule)
+    _write(tmp_path, "docs/adr/0007-kiln.md", record)
+    manifest = Manifest(docs={"guidelines": ["docs/rules.md"], "constraints": "docs/adr/*.md"},
+                        validate={"test": "true"}, review_mode="blocking")
+    plain = fit.build_review_prompt
+    monkeypatch.setattr(fit, "build_review_prompt",
+                        lambda ri: plain(ri) + "\n".join(ri.guidelines))
+    bare = ReviewInput(ticket=_ticket(), diff="+x")
+    alone = max(review_prompt_size(bare.model_copy(update={"guidelines": [rule]})),
+                review_prompt_size(bare.model_copy(update={"constraints": [record]})))
+    both = review_prompt_size(bare.model_copy(update={"guidelines": [rule], "constraints": [record]}))
+    budget = alone + 5
+    assert budget < both, "the test's budget can hold both"
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", str(budget))
+    runner = spine._runner(tmp_path, spine.FakeTracker(_ticket()), manifest, tmp_path / "wt")
+
+    handed = runner._review_constraints(_ticket(), "+x", [])
+
+    assert handed["guidelines"] == [rule]
+    assert record not in handed["constraints"]
+    assert "docs/adr/0007-kiln.md" in handed["constraints"][-1]
+    assert "Not shown" in handed["constraints"][-1]
+
+
+# ── the guidelines in the log say a review, not a job's agent ────────────────────────────────────
+
+def test_a_guideline_left_out_is_logged_as_the_reviewers_not_the_agents(tmp_path, caplog):
+    outside = tmp_path / "outside.md"
+    outside.write_text("secret")
+    root = tmp_path / "clone"
+    _write(root, "docs/a.md", "alpha rule")
+    (root / "docs" / "latin.md").write_bytes(b"caf\xe9 \xff\xfe")
+    manifest = _manifest(guidelines=["docs/a.md", "docs/gone.md", "docs/latin.md",
+                                     "../outside.md"])
+
+    with caplog.at_level("WARNING"):
+        review_guidelines(manifest, root)
+
+    said = "\n".join(r.getMessage() for r in caplog.records)
+    for name in ("docs/gone.md", "docs/latin.md", "../outside.md"):
+        assert name in said, said
+    assert "WITHOUT" not in said and "the agent runs" not in said, said
+    assert "reviewer" in said, said
+
+
+# ── every review the job builds is handed them ───────────────────────────────────────────────────
+
+class _RejectsThenApproves(_Spy):
+    def review(self, *, sandbox, workspace, review_input) -> ReviewResult:
+        self.inputs.append(review_input)
+        if len(self.inputs) == 1:
+            from beeverforge.contracts.review import Finding
+            return ReviewResult(decision="rejected", score=40, summary="no",
+                                findings=[Finding(severity="high", description="fix it")])
+        return ReviewResult(decision="approved", score=90, summary="fine")
+
+
+class _RepairsByWriting(_RewritesTheRule):
+    def repair(self, *, sandbox, workspace, context, failure_log):
+        from beeverforge.adapters.agent.base import AgentRunResult
+        (workspace.path / "repaired.txt").write_text("repaired\n")
+        return AgentRunResult(ok=True, summary="repaired", cost_usd=0.01)
+
+
+def _commit_rule(repo: Path) -> Manifest:
+    _write(repo, "docs/rules.md", RULE)
+    _commit(repo)
+    return _manifest(guidelines=["docs/rules.md"])
+
+
+def test_the_re_review_after_a_review_repair_is_handed_the_guideline(repo, tmp_path):
+    manifest = _commit_rule(repo)
+    spy = _RejectsThenApproves()
+    runner = spine._runner(repo, spine.FakeTracker(_ticket()), manifest, tmp_path,
+                           reviewer=spy, agent=_RepairsByWriting())
+
+    runner.run("#1")
+
+    assert len(spy.inputs) == 2, "the job never re-reviewed"
+    assert [ri.guidelines for ri in spy.inputs] == [[RULE], [RULE]]
+
+
+def test_the_review_after_a_ci_repair_is_handed_the_guideline(repo, tmp_path):
+    from test_a_pass_that_changed_nothing import _pr_branch, _WritingAgent
+
+    manifest = _commit_rule(repo)
+    _pr_branch(repo, "beeverforge/9")
+    spy = _Spy()
+    runner = spine._runner(repo, spine.FakeTracker(spine._sizing_ticket_id("#9")), manifest,
+                           tmp_path, reviewer=spy, agent=_WritingAgent())
+
+    runner.repair_ci("#9", "CI failed: test_x broke", "https://forge/pr/1")
+
+    assert [ri.guidelines for ri in spy.inputs] == [[RULE]]
+
+
+def test_a_re_review_of_a_pull_request_is_handed_the_guideline(repo, tmp_path):
+    manifest = _commit_rule(repo)
+    spine._git(["checkout", "-b", "beeverforge/9"], repo)
+    (repo / "feature.py").write_text("VALUE = 1\n")
+    spine._git(["add", "-A"], repo)
+    spine._git(["commit", "-m", "the work"], repo)
+    spine._git(["push", "-u", "origin", "beeverforge/9"], repo)
+    spine._git(["checkout", "main"], repo)
+    spine._git(["branch", "-D", "beeverforge/9"], repo)
+    spy = _Spy()
+    runner = spine._runner(repo, spine.FakeTracker(spine._sizing_ticket_id("#9")), manifest,
+                           tmp_path, reviewer=spy)
+
+    runner.review_pr("#9", pr_url="https://forge/pr/1")
+
+    assert [ri.guidelines for ri in spy.inputs] == [[RULE]]
+
+
+def test_the_guidelines_handed_to_the_reviewer_are_the_ones_the_jobs_context_resolved(tmp_path):
+    from beeverforge.orchestrator.context import build_context
+
+    _write(tmp_path, "docs/a.md", "alpha rule")
+    _write(tmp_path, "docs/b.md", "beta rule")
+    manifest = _manifest(guidelines=["docs/a.md", "docs/b.md"])
+
+    context = build_context(manifest, tmp_path, _ticket())
+
+    assert context.document_texts("docs.guidelines") == ["alpha rule", "beta rule"]
+    assert review_guidelines(manifest, tmp_path) == context.document_texts("docs.guidelines")
