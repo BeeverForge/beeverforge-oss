@@ -254,6 +254,12 @@ def transition(project, card: str, event: CardEvent, *, by: str, why: str = "",
                           "applied unrecorded", ports.name, card, event.value, exc)
                 sink = None
         done = executor.apply(ports, row, effects, sink=sink if recorded else None)
+        if recorded or done:
+            # A WRITE OF THE RUNNING TURN'S, when there is one (#1016): the card moved, or its
+            # record was written, whoever asked
+            from beeverforge.product import stop
+
+            stop.wrote()
         if publish:     # one action made of several moves publishes once, at its last
             _publish_the_board(ports)
         return Transition(card=card, event=event, event_id=this_id, seq=row.seq,

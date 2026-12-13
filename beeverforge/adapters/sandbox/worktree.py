@@ -1014,6 +1014,16 @@ def job_tmpdir(workspace: Workspace) -> Path:
     return workspace.path.parent / f".{workspace.path.name}.tmp"
 
 
+def tmpdir_of(workspace: Workspace, stop) -> Path:
+    """The `TMPDIR` a command run under `stop` is given: the job's (`job_tmpdir`), or — for a stop
+    LENT to the command (`stopping.Stop.lent`, a product turn's) — one of its own beside it, named
+    by the stop's mark. Two turns of one product can share a view, and the first to end removed
+    the directory the other's harness was still writing in."""
+    if not getattr(stop, "lent", False):
+        return job_tmpdir(workspace)
+    return workspace.path.parent / f".{workspace.path.name}.{stop.mark}.tmp"
+
+
 def _redact(text: str) -> str:
     """Strip any embedded credential from an authenticated URL before logging."""
     return re.sub(r"(https://)[^@/\s]+@", r"\1***@", text)
@@ -1605,16 +1615,19 @@ class WorktreeSandbox(SandboxAdapter):
 
         …AND MARKED, AND GIVEN A TEMPORARY DIRECTORY OF ITS OWN (review of #453). A job's command
         carries its stop's mark (`stopping.MARK_VAR`), which a descendant in a session of its own
-        still inherits and the stop kills by; and `TMPDIR` names `job_tmpdir(workspace)`, beside
-        the worktree, which `cleanup` removes with it — so a test run SIGKILLed by a stop, whose
-        own `finally` never runs, leaves nothing in `/tmp`. Made here, before the command, so it
-        exists for the first one. A tool that ignores `TMPDIR`, or a harness that sets its own for
-        the commands it runs (Claude Code does, measured), writes where it always did.
+        still inherits and the stop kills by; and `TMPDIR` names `tmpdir_of(workspace, stop)`,
+        beside the worktree: the job's `job_tmpdir`, which `cleanup` removes with it — so a test
+        run SIGKILLed by a stop, whose own `finally` never runs, leaves nothing in `/tmp` — or, for
+        a stop LENT to the command (a product turn's), one named by its mark, which the lender
+        removes when the command ends (a worker killed meanwhile leaves it beside the view). Made
+        here, before the command, so it exists for the first one. A tool that ignores `TMPDIR`, or
+        a harness that sets its own for the commands it runs (Claude Code does, measured), writes
+        where it always did.
         """
         stop = self.stop
         env = _scrubbed_env(self.extra_env)
         if stop is not None:
-            tmp = job_tmpdir(workspace)
+            tmp = tmpdir_of(workspace, stop)
             tmp.mkdir(parents=True, exist_ok=True)
             env.update(stop.env(), TMPDIR=str(tmp))
         proc = subprocess.Popen(

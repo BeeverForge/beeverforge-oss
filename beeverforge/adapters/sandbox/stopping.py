@@ -242,6 +242,11 @@ class Stop:
         self.why = ""
         #: This job's own value of `MARK_VAR`: random, so no other job's process carries it.
         self.mark = uuid.uuid4().hex
+        #: LENT, NOT A JOB'S: a stop a caller lends to one command at a time (a product turn's,
+        #: `product/stop.py`), on a view other turns of the product may share. Its commands get a
+        #: temporary directory named by its mark (`worktree.tmpdir_of`), so two turns on one
+        #: shared view do not remove each other's.
+        self.lent = False
         #: The engine's answer, asked from the runner's thread (`confirm`): a reason when the
         #: job's workflow is no longer running, None while it is or when the engine cannot say.
         #: Set by the activity's heartbeat loop; None asks nothing.

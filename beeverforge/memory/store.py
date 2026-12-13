@@ -160,8 +160,12 @@ def write(project: str, loops: list[Loop], *, sink=None, now: str | None = None)
 
             now = datetime.now(UTC).isoformat()
         written = 0
+        # A WRITE OF THE RUNNING TURN'S, when there is one (#1016): counted for each row the sink
+        # did not refuse
+        from beeverforge.product import stop as turn
+
         for index, loop in enumerate(loops):
-            sink.record(MetricRecord(
+            landed = sink.record(MetricRecord(
                 project=project,
                 # the index disambiguates rows written in the same microsecond — two loops closed
                 # by one pass must not collapse into a single item
@@ -172,6 +176,8 @@ def write(project: str, loops: list[Loop], *, sink=None, now: str | None = None)
                 extra=_row(loop),
             ))
             written += 1
+            if landed is not False:
+                turn.wrote()
         return written
     except Exception as exc:  # noqa: BLE001
         log.error(

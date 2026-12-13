@@ -468,6 +468,15 @@ def turn(project, message: Message, *, module=None, again: bool = False,
     project, module = held_in(project, message, module)
     try:
         ex = Exchange(project, message, module)
+        # WHAT THE TURN WRITES IS COUNTED ON ITS STOP (`stop.wrote`, by the doors writes go
+        # through), and the module it answers with is handed the stop, so `_wrote_so_far` reads both
+        _the_turn_of(ex.module, halt)
+        if again and halt is not None:
+            # A RETRIED TURN MAY HAVE WRITTEN IN THE ATTEMPT THAT DIED, and what it wrote is not
+            # known here: a Stop of this attempt never says that nothing was recorded (counted as a
+            # write it cannot rule out; `activities._conversation_turn` says the same for a retry
+            # stopped while it waits for its slot)
+            halt.wrote()
         # THE STAGES ARE TOLD FOR AS LONG AS THE STAGES RUN, and not a moment after (#395)
         with _progress.reporting(progress), streaming.partials(partial), stop.holding(halt):
             # THE STOP IS LENT TO EVERY MODEL CALL OF THE TURN, whoever makes it. It is HEARD at
@@ -528,20 +537,31 @@ def turn(project, message: Message, *, module=None, again: bool = False,
                                  "conversation": thread}) for r in said]
 
 
-def _wrote(module) -> None:
-    """Count a write this turn made outside `ProductModule._checked_write`, as that counts its
-    own: what `_wrote_so_far` reads. A module that cannot be written on (a stand-in) is left."""
+#: The key a turn's module holds its turn's stop under (`_the_turn_of`).
+_TURN_OF = "_turn_stop"
+
+
+def _the_turn_of(module, halt) -> None:
+    """Hand `module` the stop of the turn it answers, whose count of writes `_wrote_so_far`
+    reads. A module that cannot be written on (a stand-in) is left as it is."""
+    if halt is None:
+        return
     try:
-        vars(module).setdefault("_write_outcomes", []).append("written")
+        vars(module)[_TURN_OF] = halt
     except TypeError:
         pass
 
 
 def _wrote_so_far(module) -> bool:
-    """Whether this turn's module had written something to the product before it was stopped
-    (`ProductModule._checked_write` counts each write's outcome) - False for a double's module."""
-    outcomes = vars(module).get("_write_outcomes") if hasattr(module, "__dict__") else None
-    return "written" in (outcomes or ())
+    """Whether this turn had written something before it was stopped, or cannot rule it out: a
+    count on the turn's stop (`stop.wrote`, raised by the doors a write goes through — the
+    product's record, the ledger, the message store, the plans, the cases, the card door, the
+    knowledge inbox — by a confirmed act, and once for a retried turn), or on its module
+    (`ProductModule._checked_write`, `confirm.wrote`)."""
+    own = vars(module) if hasattr(module, "__dict__") else {}
+    if getattr(own.get(_TURN_OF), "writes", 0):
+        return True
+    return "written" in (own.get("_write_outcomes") or ())
 
 
 def stopped_replies(project, message: Message, *, shown: str = "", again: bool = False,
@@ -983,9 +1003,6 @@ def settle(project, *, text: str, user: str, thread: str, module, channel: str =
         if answered:
             from beeverforge.product.followup import accepted_text, rejected_text
 
-            # THE VERDICT IS RECORDED: a Stop heard at a model call after this does not say that
-            # nothing was (`_wrote_so_far`)
-            _wrote(module)
             verdict, loop, ambiguous = answered
             cfg = getattr(project, "product", None)
             agent = getattr(cfg, "agent_name", "") or ""

@@ -258,5 +258,5 @@ MUTATIONS = [
      "                                 wrote=False)"),
 
     ("a stop before any write says what was recorded stays", ENGINE,
-     "    return \"written\" in (outcomes or ())", "    return True"),
+     "    return \"written\" in (own.get(\"_write_outcomes\") or ())", "    return True"),
 ]

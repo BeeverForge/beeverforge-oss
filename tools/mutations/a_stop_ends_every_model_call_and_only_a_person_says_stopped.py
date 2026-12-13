@@ -20,14 +20,20 @@ The rows, in the order of the file:
      answer checked before it is sent that is not shown while it is written, the factory's own
      question, the summary after a stop, a verdict recorded before the stop, and the run that
      rests when the engine finds its history long.
+  5. EVERY WRITE IS KNOWN TO THE STOPPED LINE (`tests/test_a_stop_after_a_write_says_what_was_
+     recorded_stays.py`): a confirmed act, counted where every executor runs; one ended part-way;
+     the decisions asked and answered; and a temporary directory per turn on a shared view.
 """
 
 TEST = "tests/test_a_stop_ends_every_model_call_and_only_a_person_says_stopped.py"
+WRITES = "tests/test_a_stop_after_a_write_says_what_was_recorded_stays.py"
 
 STREAMING = "beeverforge/product/streaming.py"
 CLAUDE = "beeverforge/adapters/agent/claude_code.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 STOP = "beeverforge/product/stop.py"
+CONFIRM = "beeverforge/product/confirm.py"
+WORKTREE = "beeverforge/adapters/sandbox/worktree.py"
 ENGINE = "beeverforge/product/engine.py"
 MODULE = "beeverforge/product/module.py"
 TRANSCRIPT = "beeverforge/memory/transcript.py"
@@ -127,10 +133,24 @@ MUTATIONS = [
      '        except semaphore.Busy as exc:\n            outcomes.append("refused")\n',
      '        except semaphore.Busy as exc:\n            outcomes.append("written")\n'),
 
-    ("a write that was made is not counted", MODULE,
-     '        outcomes.append("written")\n        return checked.result\n',
-     "        return checked.result\n"),
+    ("a write that was made is not counted on the turn", MODULE,
+     "        from beeverforge.product import stop\n\n        stop.wrote()\n        return checked.result\n",
+     "        return checked.result\n", WRITES),
 
+    ("a retried turn stopped while it waits for its slot says nothing was recorded", ACTIVITIES,
+     "again=again, arrived=False, wrote=again)", "again=again, arrived=False)", WRITES),
+
+    ("a card moved through the card door is not known to the turn", "beeverforge/lifecycle/card.py",
+     "        if recorded or done:\n            # A WRITE OF THE RUNNING TURN'S", "        if False:\n            # A WRITE OF THE RUNNING TURN'S",
+     WRITES),
+
+    ("a question for the knowledge pipeline is not known to the turn", "beeverforge/knowledge/requests.py",
+     "    # A WRITE OF THE RUNNING TURN'S, when there is one (#1016): a question for the pipeline\n"
+     "    from beeverforge.product import stop\n\n    stop.wrote()\n", "", WRITES),
+
+    # RETIRED 2026-12-13: "a write the writer refused is counted as made": a write the writer ran is
+    # counted whatever it returned (`ok=False` can follow a branch pushed); "a write that was made is
+    # not counted" cuts it.
     ("what a stopped turn left is read back to the model as the role's answer", ENGINE,
      '    turns = [t for t in turns\n'
      '             if not (getattr(t, "role", "") == "agent" and getattr(t, "kind", "") == STOPPED)]\n',
@@ -187,10 +207,9 @@ MUTATIONS = [
     ("a turn that was stopped asks a model for the conversation's summary", ENGINE,
      "    if halted or gone:\n        # A TURN THAT WAS ENDED", "    if False:\n        # A TURN THAT WAS ENDED"),
 
-    ("a verdict the turn recorded is not counted, and a stop after it says nothing was recorded", ENGINE,
-     "            _wrote(module)\n            verdict, loop, ambiguous = answered\n",
-     "            verdict, loop, ambiguous = answered\n"),
-
+    # RETIRED 2026-12-13: "a verdict the turn recorded is not counted": the verdict is counted by the
+    # ledger's door where it lands, not by a second mark; "a write of the ledger is not known to the
+    # turn" cuts that door.
     ("the line of a message that waits is in the project's language, not the message's",
      "beeverforge/api/product_chat.py",
      "                         \"text\": voice.queued_status(language=spoken.speaking(\n",
@@ -199,6 +218,71 @@ MUTATIONS = [
 
     ("a file of the code is told as the product's own", STREAMING,
      "    if not where.endswith(\".md\"):\n        return \"looking\"\n", ""),
+
+    # ── every write a turn makes is known to the stopped line; a temporary directory per turn ──
+    ("a confirmed act is not counted, and a Stop after a close says nothing was recorded", CONFIRM,
+     "    if not isinstance(said, Refused | NotDone):\n        wrote(module)\n", "", WRITES),
+
+    ("an act the module refused is counted as a write", CONFIRM,
+     "    if not isinstance(said, Refused | NotDone):\n", "    if True:\n", WRITES),
+
+    # RETIRED 2026-12-13: "the decisions the role asks / a reply answers are not counted". The
+    # decisions are counted by the ledger's door now, not by a second mark in the module: the two
+    # rows below cut that door, and `test_the_decisions_a_turn_asks_and_closes_are_writes_of_the_
+    # turn` goes red under them.
+    ("a write of the ledger is not known to the turn", "beeverforge/memory/store.py",
+     "            if landed is not False:\n                turn.wrote()\n", "", WRITES),
+
+    ("a ledger row the store refused is counted on the turn", "beeverforge/memory/store.py",
+     "            if landed is not False:\n", "            if True:\n", WRITES),
+
+    ("a write of the plans is not known to the turn", "beeverforge/product/plans.py",
+     "        # A WRITE OF THE RUNNING TURN'S (#1016): the plans are the only record of the plans\n"
+     "        from beeverforge.product import stop\n\n        stop.wrote()\n", "", WRITES),
+
+    ("a write of the cases is not known to the turn", "beeverforge/product/case.py",
+     "        # A WRITE OF THE RUNNING TURN'S (#1016): a case moved, a yes or a no recorded on it\n"
+     "        from beeverforge.product import stop\n\n        stop.wrote()\n", "", WRITES),
+
+    ("a write is counted on the module and not on the turn", STOP,
+     "    if turn is not None:\n        turn.wrote()\n", "    pass\n", WRITES),
+
+    ("the stopped line does not read what the turn wrote", ENGINE,
+     "    if getattr(own.get(_TURN_OF), \"writes\", 0):\n        return True\n", "", WRITES),
+
+    ("the module a turn answers with is not handed the turn's stop", ENGINE,
+     "        _the_turn_of(ex.module, halt)\n", "", WRITES),
+
+    ("a row of the message store is not known to the turn (an answer, a released question)",
+     "beeverforge/memory/messages.py",
+     "        for _row_landed in range(written):\n            stop.wrote()\n", "", WRITES),
+
+    ("a retried turn says nothing was recorded, though its first attempt may have written", ENGINE,
+     "        if again and halt is not None:\n", "        if False:\n", WRITES),
+
+    ("the guard does not see an executor imported under another name", WRITES,
+     "            if isinstance(node, ast.ImportFrom):    # `import _confirm_close as close` too\n",
+     "            if False:\n", WRITES),
+
+    ("a function of the confirmation runs an executor directly, where nobody counts it", CONFIRM,
+     "", "\n\ndef _close_now(project, entry, *, module, user, lang):\n"
+         "    return _confirm_close(project, entry, module=module, user=user, lang=lang)\n",
+     WRITES),
+
+    ("a yes refused for contention is lost to a Stop pressed meanwhile", CONFIRM,
+     "        with stop.holding(None):\n            return remember(key, again, lang=lang, project=project) + said\n",
+     "        return remember(key, again, lang=lang, project=project) + said\n", WRITES),
+
+    ("two turns on one view share one temporary directory", WORKTREE,
+     "    if not getattr(stop, \"lent\", False):\n        return job_tmpdir(workspace)\n",
+     "    if True:\n        return job_tmpdir(workspace)\n", WRITES),
+
+    ("a turn's stop is taken for a job's", STOP,
+     "        self.box.lent = True\n", "", WRITES),
+
+    ("the command's temporary directory is left behind", CLAUDE,
+     "        shutil.rmtree(tmpdir_of(workspace, stop), ignore_errors=True)\n",
+     "        shutil.rmtree(tmpdir_of(workspace, None), ignore_errors=True)\n", WRITES),
 
     ("a run whose history the engine finds long goes on until its turns are counted out", CONVERSATION,
      "        due = self._turns >= TURNS_PER_RUN or workflow.info().is_continue_as_new_suggested()\n",

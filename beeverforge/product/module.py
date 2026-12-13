@@ -3328,6 +3328,12 @@ class ProductModule:
             return _could_not(too_much_at_once(language=lang), act=act,
                               cause="the product's write sequence moved on every round")
         outcomes.append("written")
+        # A WRITE OF THE RUNNING TURN'S (#1016), whatever the writer returned: one that answers
+        # `ok=False` may have written part of it (a branch pushed, a number minted, and then no
+        # pull request), so the line a stopped turn says never reads it as nothing
+        from beeverforge.product import stop
+
+        stop.wrote()
         return checked.result
 
     def _same_as(self, text: str, items: list):

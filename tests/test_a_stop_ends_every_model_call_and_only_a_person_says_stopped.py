@@ -121,8 +121,9 @@ def test_stop_ends_the_harness_of_a_call_that_is_not_the_answer(tmp_path, memory
     assert time.monotonic() - started < 8, "Stop waited for the call to end by itself"
     _wait(lambda: not _alive(pid), 5)
     assert staged.calls == [], "the turn went on after the call a person stopped"
+    # the request opened its case before the draft was asked for: a write of the turn's
     assert [r.text for r in out["replies"] if r.kind != "receipt"][-1] == voice.stopped(
-        language=LANG)
+        language=LANG, wrote=True)
     assert [p for p, _res, _kw in metered] == ["product_answer", phase], "the killed call is metered"
 
 
@@ -168,8 +169,9 @@ def test_stop_ends_the_harness_of_the_cards_own_draft_and_judge(
     assert time.monotonic() - started < 8, "Stop waited for the card's call to end by itself"
     _wait(lambda: not _alive(pid), 5)
     assert staged.calls == [], staged.calls
+    # the request opened its case before the draft was asked for: a write of the turn's
     assert [r.text for r in out["replies"] if r.kind != "receipt"][-1] == voice.stopped(
-        language=LANG)
+        language=LANG, wrote=True)
     assert [p for p, _res, _kw in metered] == ["product_answer", phase]
 
 
@@ -228,8 +230,9 @@ def test_stop_while_the_card_is_written_ends_its_harness_and_asks_no_model_again
     assert not thread.is_alive(), "the turn went on writing the card"
     _wait(lambda: not _alive(first), 5)
     assert int(pidfile.read_text()) == first, "the model was asked again after the Stop"
+    # the request opened its case before the draft was asked for: a write of the turn's
     assert [r.text for r in out["replies"] if r.kind != "receipt"][-1] == voice.stopped(
-        language=LANG)
+        language=LANG, wrote=True)
     assert {r.get("kind") for r in memory.rows if r["role"] == "agent"} == {"stopped"}
     assert held == [], "a question was held for a card the person had stopped"
 
@@ -944,9 +947,15 @@ def test_a_turn_that_was_stopped_asks_no_model_for_the_conversations_summary(
 
 
 class _SettlesAnAcceptance(_Module):
-    """"Não funcionou": the delivery's verdict is recorded, then a defect is staged for it."""
+    """"Não funcionou": the delivery's verdict is recorded in the ledger, as the real module
+    records it, then a defect is staged for it."""
 
     def settle_acceptance(self, text, **_kw):
+        from beeverforge.memory import store as loop_store
+        from beeverforge.memory.ledger import ACCEPTANCE, open_loop
+
+        loop_store.write("books", [open_loop(ACCEPTANCE, "#12", owner="po", ts="t", about="C0")],
+                         sink=SimpleNamespace(record=lambda row: True))
         return "did-not-work", SimpleNamespace(context={"issues": "#12", "title": "PDF"}), False
 
 

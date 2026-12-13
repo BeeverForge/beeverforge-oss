@@ -93,6 +93,10 @@ def _write(inbox: Path, rows: dict[str, dict]) -> None:
 
     kept = sorted(rows.items(), key=lambda kv: str(kv[1].get("last") or ""))[-KEEP:]
     replace_atomically(inbox, json.dumps({"requests": dict(kept)}, sort_keys=True, indent=1))
+    # A WRITE OF THE RUNNING TURN'S, when there is one (#1016): a question for the pipeline
+    from beeverforge.product import stop
+
+    stop.wrote()
 
 
 def _held(inbox: Path):

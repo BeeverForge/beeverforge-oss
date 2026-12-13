@@ -1106,7 +1106,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         finally:
             if lent:
                 sandbox.stop = None
-                _remove_job_tmp(workspace)
+                _remove_job_tmp(workspace, listened.stop)
 
     def _write_transcript(self, context: AgentContext, phase: str, out: str) -> None:
         if not self.log_dir:
@@ -1116,15 +1116,16 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         (self.log_dir / f"{safe}-{phase}.jsonl").write_text(out)
 
 
-def _remove_job_tmp(workspace: Workspace) -> None:
-    """The temporary directory a stoppable box makes beside the workspace (`job_tmpdir`), removed:
-    a job's `cleanup` does it for a job, and a listened run has no job."""
+def _remove_job_tmp(workspace: Workspace, stop) -> None:
+    """The temporary directory a stoppable box made for the command run under `stop`
+    (`worktree.tmpdir_of`), removed: a job's `cleanup` does it for a job, and a listened run has no
+    job. Only that command's: another turn on the same view keeps its own."""
     import shutil
 
-    from beeverforge.adapters.sandbox.worktree import job_tmpdir
+    from beeverforge.adapters.sandbox.worktree import tmpdir_of
 
     try:
-        shutil.rmtree(job_tmpdir(workspace), ignore_errors=True)
+        shutil.rmtree(tmpdir_of(workspace, stop), ignore_errors=True)
     except OSError as exc:
         log.warning("could not remove the run's temporary directory (%s)", str(exc)[:120])
 

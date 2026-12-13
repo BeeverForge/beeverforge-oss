@@ -14,6 +14,11 @@ stopped. A Python thread cannot be cancelled, so the turn carries ONE object eve
                `checkpoint()` with no parameter threaded to it.
   `checkpoint` raises `TurnStopped` when a person stopped the turn, `TurnCancelled` when the
                turn was given up, and does nothing otherwise, and outside a turn.
+  `wrote`      counts a write of the running turn, from the door it goes through (the product's
+               record, the ledger, the message store, the plans, the cases, the card door, the
+               knowledge inbox), from a confirmed act, and once for a retried turn, which cannot
+               rule a write out: what the line a stopped turn says reads, so it never says
+               "nothing was recorded" after one. Free, and nothing, outside a turn.
 
 `TurnStopped` IS A `BaseException`, as `JobStopped` is, and for its reason: the turn is full of
 `except Exception` that keep a failed best-effort write from costing the answer, and a stop one of
@@ -69,9 +74,12 @@ class TurnStop:
         self._lock = threading.Lock()
         self.by = ""
         self.why = ""
+        self._writes = 0
         #: the box's stop: what the adapter lends to the box that runs the harness. Requested with
-        #: this one — a command the box starts after the request is killed as it is adopted.
+        #: this one — a command the box starts after the request is killed as it is adopted. LENT,
+        #: so each command it is lent to gets a temporary directory of this turn's own.
         self.box = Stop()
+        self.box.lent = True
         self._shown = ""
 
     @property
@@ -108,6 +116,17 @@ class TurnStop:
         # outside the lock: the kill sweeps `/proc` and takes the box's own
         self.box.request(reason if first else "")
 
+    def wrote(self) -> None:
+        """One write of this turn's, or one it cannot rule out."""
+        with self._lock:
+            self._writes += 1
+
+    @property
+    def writes(self) -> int:
+        """How many writes of this turn's were counted so far."""
+        with self._lock:
+            return self._writes
+
     def shown_now(self, text: str) -> None:
         """What the person has been shown so far — kept whole, not throttled."""
         with self._lock:
@@ -134,6 +153,14 @@ def holding(turn: TurnStop | None) -> Iterator[None]:
 
 def current() -> TurnStop | None:
     return _CURRENT.get()
+
+
+def wrote() -> None:
+    """A WRITE OF THE RUNNING TURN'S SUCCEEDED (#1016): counted on its stop, so the line a stopped
+    turn says knows. Called where a write succeeds, whoever asked for it; nothing outside a turn."""
+    turn = _CURRENT.get()
+    if turn is not None:
+        turn.wrote()
 
 
 def checkpoint() -> None:

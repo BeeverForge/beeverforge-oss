@@ -6063,7 +6063,9 @@ def _conversation_turn(project, inp: TurnInput, *, abandoned=None, again: bool =
         # is not answered as stopped
         if halt is None or not halt.requested:
             raise
-        return engine.stopped_replies(project, message, again=again, arrived=False)
+        # A RETRIED TURN MAY HAVE WRITTEN IN THE ATTEMPT THAT DIED (#1016): stopped while it waits
+        # for its slot, it does not say that nothing was recorded
+        return engine.stopped_replies(project, message, again=again, arrived=False, wrote=again)
 
 
 class _Either:
