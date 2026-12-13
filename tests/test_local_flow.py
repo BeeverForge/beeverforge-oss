@@ -91,7 +91,8 @@ def test_a_card_over_the_projects_size_rule_splits_into_children_within_it_and_t
     assert not run.cascaded, detail
 
     # the rule is what the sizer was handed, ahead of the built-in wording it replaces
-    assert len(run.sizer_prompts) == 1
+    # the card, then each of its children sized again against the rule (#1147) — all within it
+    assert len(run.sizer_prompts) == 4
     prompt = run.sizer_prompts[0]
     assert _RULE in prompt and "More than 500" in prompt
     assert "File count is not a criterion" not in prompt and "prefer `fit`" not in prompt
@@ -124,3 +125,93 @@ def test_a_project_with_no_rule_is_sized_by_the_local_flow_as_before():
     assert [v for _, _, v, _ in run.trace] == ["split", "fit", "fit", "fit"]
     assert "Size rule" not in run.sizer_prompts[0]
     assert "File count is not a criterion" in run.sizer_prompts[0]
+
+
+# ---- children are sized again against the rule, once (#1147) -----------------------------------
+
+def _lines_of(body: str) -> int:
+    import re
+
+    stated = re.search(r"about (\d[\d,]*) changed lines", body or "")
+    return int(stated.group(1).replace(",", "")) if stated else 0
+
+
+def _a_sizer_that_splits_what_is_over_the_rule(big_first: bool = True):
+    """Only the model is faked. The seed splits into three, the first of them still 900 lines (when
+    `big_first`); a card over 500 lines splits into two of 450; one within 500 is fit. A grandchild
+    that would split again is stopped by the guard, not by this sizer."""
+    def _fn(number, title, body):
+        if _lines_of(body) <= 500:
+            return {"verdict": "fit", "reasons": "within the rule"}
+        is_child = "[auto-split" in title
+        sizes = [450, 450] if is_child else [900 if big_first else 450, 450, 450]
+        return {"verdict": "split", "reasons": "over the project's size rule of 500 lines",
+                "children": [{"title": f"part {i + 1}", "objective": f"about {n} changed lines",
+                              "criteria": ["about 450 changed lines, tests included"]}
+                             for i, n in enumerate(sizes)]}
+    return _fn
+
+
+def _run_with_an_over_sized_child(sizer=None, **kw):
+    return run_flow(seed_title="Rework the importer",
+                    sizer=sizer or _a_sizer_that_splits_what_is_over_the_rule(),
+                    seed_body="about 1,400 changed lines in all.",
+                    manifest_extra=_DECLARES_A_RULE, files={"docs/size.md": _RULE}, **kw)
+
+
+def test_a_child_over_the_rule_is_split_once_more_and_the_grandchildren_are_not():
+    run = _run_with_an_over_sized_child()
+    detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
+    assert not run.cascaded, detail
+    kids = run.tracker.children_of("#101")
+    assert len(kids) == 3, detail
+    over = kids[0]
+    grand = run.tracker.children_of(over)
+    assert len(grand) == 2, detail
+    # the new children are on the board, in the queue, with their criteria
+    assert all(g in run.queued_children for g in grand), detail
+    for g in grand:
+        body = run.tracker._tickets[g.lstrip("#")]["body"]
+        assert "about 450 changed lines, tests included" in body
+    # …and nothing below them: the grandchildren went to code though the sizer would say split
+    for g in grand:
+        assert run.tracker.children_of(g) == [], detail
+    assert run.tracker._tickets[over.lstrip("#")]["open"] is False
+    # the two within the rule were sized again and left fit
+    assert [v for _, _, v, _ in run.trace].count("split") == 2, detail
+
+
+def test_a_child_within_the_rule_and_a_project_with_no_rule_stay_fit():
+    within = run_flow(seed_title="Rework the importer",
+                      sizer=_a_sizer_that_splits_what_is_over_the_rule(big_first=False),
+                      seed_body="about 1,400 changed lines in all.",
+                      manifest_extra=_DECLARES_A_RULE, files={"docs/size.md": _RULE})
+    assert [v for _, _, v, _ in within.trace].count("split") == 1
+    none = run_flow(seed_title="Rework the importer", sizer=always_split(3))
+    assert none.sizer_calls == ["Rework the importer"]
+
+
+def test_a_child_born_before_this_release_is_not_sized_again():
+    from beeverforge.runtime.temporal import activities as acts
+
+    old_body = "## Objective\nabout 900 changed lines\n\n_Auto-split from #101 by the pre-flight sizer (ADR-0013)._"
+    assert acts._split_generation("A (a) [auto-split of #101]", old_body) == 2
+    new = acts._child_body({"objective": "o", "criteria": ["c"]}, "#101", 1, 2, generation=1)
+    assert acts._split_generation("A (a) [auto-split of #101]", new) == 1
+    assert acts._split_generation("A", "## Objective\nx") == 0
+
+
+def test_a_resize_that_proposes_more_children_than_the_bound_is_held_not_looped():
+    def sizer(number, title, body):
+        if "[auto-split" not in title:
+            return {"verdict": "split", "reasons": "big", "children": [
+                {"title": "p", "objective": "about 900 changed lines", "criteria": ["c"]}]}
+        return {"verdict": "split", "reasons": "big", "children": [
+            {"title": f"p{i}", "objective": "about 100 changed lines", "criteria": ["c"]}
+            for i in range(9)]}
+    run = _run_with_an_over_sized_child(sizer=sizer)
+    detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
+    kid = run.tracker.children_of("#101")[0]
+    assert run.tracker.children_of(kid) == [], detail
+    assert "not_ready" in [v for _, _, v, _ in run.trace], detail
+    assert not run.cascaded

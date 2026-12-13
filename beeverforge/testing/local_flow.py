@@ -63,7 +63,7 @@ class InMemoryTracker:
         return Ticket(id=f"#{self._bare(ref)}", title=t["title"], repo="testbed/app",
                       objective=t["body"] or "x",
                       acceptance_criteria=[AcceptanceCriterion(text="c")],
-                      labels=list(t.get("labels") or []))
+                      labels=list(t.get("labels") or []), raw=t["body"])
 
     def set_state(self, ref: str, state: JobState, reason: str | None = None, *,
                   needs_person: bool | None = None) -> bool:
@@ -301,6 +301,9 @@ def run_flow(*, seed_title: str, sizer, seed_body: str = "A big bundle of work."
                 run.queued_children += [k for k in kids
                                         if tracker._tickets[tracker._bare(k)]["column"] == "TO-DO"]
                 run.trace.append((tick, issue, "split", f"→ {', '.join(kids)}"))
+            elif v.verdict == "not_ready":  # held with its reason: out of the queue, not looped
+                tracker.set_state(issue, JobState.NEEDS_REFINEMENT)
+                run.trace.append((tick, issue, "not_ready", v.reasons))
             elif v.verdict == "unclear":
                 tracker.set_state(issue, JobState.NEEDS_REFINEMENT)
                 run.trace.append((tick, issue, "unclear", "parked"))

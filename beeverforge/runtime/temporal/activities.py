@@ -1298,16 +1298,24 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         ticket = tracker.get_ticket(inp.issue)
     except Exception as exc:  # noqa: BLE001
         return degrade(f"ticket: {str(exc)[:120]}")
-    # A ticket that is ITSELF a split child is already a scoped, sized work unit — NEVER
-    # re-size it. Re-sizing recurses: the sizer splits the child again (and again), a runaway
-    # cascade that spawns ever-smaller Plan 92x… tickets. The auto-split title marker is how we
-    # recognise our own children; they go straight to fit → the pipeline codes them. (A child
-    # that truly is too big is a human call — re-drop it, don't let the gate loop.)
+    # A ticket that is ITSELF a split child is already a scoped, sized work unit, and goes straight
+    # to fit — with ONE exception (#1147): a child of THIS release, of a project that declares a
+    # size rule, is sized again against it, because the sizer that wrote it may have left it over.
+    # THE CASCADE GUARD STAYS: only a first-generation child is sized again (`_split_generation`),
+    # its own children are born second-generation and are never sized, and a child born before this
+    # release carries no generation and is treated as spent — so a resume re-splits nothing, and a
+    # project with no rule is exactly as before.
+    resize = False
     if _SPLIT_CHILD_MARK in (ticket.title or ""):
+        generation = _split_generation(ticket.title or "", getattr(ticket, "raw", "") or "")
+        resize = generation == 1 and bool(getattr(manifest.docs, "size_rule", None))
+        if not resize:
+            _pf_emit(events, inp.project, inp.issue, "note",
+                     "fit — split child (already scoped by an earlier split), going to code",
+                     verdict="fit")
+            return PreflightVerdict(verdict="fit")
         _pf_emit(events, inp.project, inp.issue, "note",
-                 "fit — split child (already scoped by an earlier split), going to code",
-                 verdict="fit")
-        return PreflightVerdict(verdict="fit")
+                 "split child of a project with a size rule — sized again, once")
     # e2e tickets aren't implemented at all (ADR-0008) — sizing is meaningless for them
     if manifest.e2e_workflow and manifest.e2e_label.lower() in ticket.labels:
         return degrade("e2e ticket")
@@ -1403,6 +1411,26 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             return degrade("unparseable verdict")
     except Exception as exc:  # noqa: BLE001
         return degrade(f"sizer: {str(exc)[:120]}")
+
+    if resize:
+        if verdict.verdict == "unclear":
+            # a child is already scoped: a question about it is not a reason to stop it
+            note = tl_voice.say(tl_voice.NARRATION, "preflight.resize-unjudged", _lang)
+            _pf_emit(events, inp.project, inp.issue, "note", "re-size gave no verdict — to code",
+                     verdict="fit")
+            try:
+                _queued(project, tracker).comment(ticket.id, note)
+            except Exception:  # noqa: BLE001 — the note is best-effort, the child still runs
+                activity.logger.warning("could not note the re-size of #%s", inp.issue)
+            return PreflightVerdict(verdict="fit", reasons=note)
+        if verdict.verdict == "split" and not (
+                1 <= len(verdict.children) <= _MAX_RESIZE_CHILDREN):
+            # HELD, NOT LOOPED: a re-size that wants a crowd of children is a person's call
+            why = (f"a second split would make {len(verdict.children)} cards, and the most it "
+                   f"makes is {_MAX_RESIZE_CHILDREN}")
+            _pf_emit(events, inp.project, inp.issue, "note", f"held — {why}", verdict="not_ready")
+            _return_unready(project, tracker, ticket, why, _lang)
+            return PreflightVerdict(verdict="not_ready", reasons=why)
 
     # Stream the verdict so the operator SEES the decision land, live, on the card.
     if verdict.verdict == "split":
@@ -1514,6 +1542,22 @@ def _clipped(text: str, limit: int) -> str:
     return f"{cut}…"
 
 
+#: The most cards a SECOND split may make. A re-size past it is held for a person, never looped.
+_MAX_RESIZE_CHILDREN = 3
+
+_GENERATION = _re_module.compile(r"Split generation:\s*(\d+)")
+
+
+def _split_generation(title: str, raw: str) -> int:
+    """How many splits deep a card is: 0 for a card nobody split, 1 for a child of this release,
+    2 for a grandchild — and 2 (spent) for a child born BEFORE generations were written, which is
+    how a resume over existing data never splits one of them again."""
+    found = _GENERATION.search(raw or "")
+    if found:
+        return int(found.group(1))
+    return 2 if _SPLIT_CHILD_MARK in (title or "") else 0
+
+
 def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
     """The child's issue title — DETERMINISTIC, derived ONLY from the parent, NEVER from the
     LLM's per-child text. That is what makes the split idempotent: a re-run of the sizer
@@ -1545,7 +1589,8 @@ def _child_title(parent_title: str, i: int, parent_ref: str) -> str:
 def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
                 carried: tuple[str, list[tuple[str, str]]] = ("", []),
                 limit: int = CARD_BODY_LIMIT, parent_url: str = "", title: str = "",
-                front: dict | None = None, after: list[str] | None = None) -> str:
+                front: dict | None = None, after: list[str] | None = None,
+                generation: int = 1) -> str:
     # The LLM's specific framing moves to the body (the title is deterministic) so the card
     # still shows WHAT this child covers — as a Focus line, plus the full objective/criteria.
     #
@@ -1583,12 +1628,12 @@ def _child_body(child: dict, parent_ref: str, order: int, total: int, *,
         fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False) + "---\n"
         limit = max(limit - len(fence), 0)
     return fence + _child_sections(child, parent_ref, order, total, carried=carried, limit=limit,
-                                   parent_url=parent_url, title=title)
+                                   parent_url=parent_url, title=title, generation=generation)
 
 
 def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
                     carried: tuple[str, list[tuple[str, str]]], limit: int, parent_url: str,
-                    title: str) -> str:
+                    title: str, generation: int = 1) -> str:
     from beeverforge.adapters.tracker.parse import FROM_THE_PARENT
 
     focus = str(child.get("title", "")).strip()
@@ -1598,7 +1643,7 @@ def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
     ordering = (f"\n\n## Out of scope\n- Everything covered by the sibling sub-tickets of "
                 f"{parent_ref} (this is part {order}/{total}; run in order).")
     own = (f"{head}## Objective\n{child.get('objective', '')}\n\n"
-           f"## Acceptance criteria\n{crits}{ordering}")
+           f"## Acceptance criteria\n{crits}{ordering}\n\n_Split generation: {generation}_")
     tail = f"\n\n_Auto-split from {parent_ref} by the pre-flight sizer (ADR-0013)._"
     preamble, sections = carried
     block = "\n\n".join([*([preamble] if preamble.strip() else []),
@@ -1828,6 +1873,8 @@ def _do_split(inp: SplitInput) -> str:
         activity.logger.warning("could not read the link of %s (%s) — a cut line in its children "
                                 "names the card without one", parent_ref, str(exc)[:120])
         parent_url = ""
+    # ONE DEEPER THAN THE CARD BEING SPLIT; a card nobody split gives children of generation 1
+    generation = _split_generation(parent.title, getattr(parent, "raw", "") or "") + 1
     board = _board_beside(project, tracker)
     # A CHILD IS NEVER BORN IN A QUEUE NOBODY SENT IT TO (#543). A deployment that keeps a split's
     # children in the backlog (`split_to_todo: false`) has said a person sequences them — and on a
@@ -1869,6 +1916,7 @@ def _do_split(inp: SplitInput) -> str:
         ref = tracker.find_ticket(title=title) or tracker.create_ticket(
             title=title, body=_child_body(child, parent_ref, i + 1, n, carried=carried,
                                           limit=limit, parent_url=parent_url, title=title,
+                                          generation=generation,
                                           front=front, after=list(refs)))
         refs.append(ref)
         _link_safe(tracker, parent_ref, ref)  # native parent→child (traceability + decision idem)
