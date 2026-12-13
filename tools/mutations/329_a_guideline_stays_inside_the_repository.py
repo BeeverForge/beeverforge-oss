@@ -30,8 +30,8 @@ MUTATIONS = [
     # RE-PINNED 2026-10-01 (#350): the rule moved, unchanged, into `resolve_inside`, which the
     # doctor now asks too; the `except OSError` stayed in `_inside`
     ("the path is contained without being resolved, so `..` and a link out walk past it", CONTEXT,
-     "    candidate = (repo_path / relative).resolve()\n    if candidate == root",
-     "    candidate = (repo_path / relative).absolute()\n    if candidate == root"),
+     "        candidate = (repo_path / relative).resolve()\n    except RuntimeError",
+     "        candidate = (repo_path / relative).absolute()\n    except RuntimeError"),
 
     ("a component's guidelines are left out of what is read and checked", CONTEXT,
      '        named += [(f"components.{name}.guidelines", g) for g in comp.guidelines]',
