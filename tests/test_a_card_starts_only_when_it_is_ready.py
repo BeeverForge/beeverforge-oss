@@ -363,7 +363,8 @@ def test_an_old_draft_parses_and_writes_the_body_it_always_wrote():
 
     old = IssueDraft(**{"title": "t", "objective": "o", "acceptance_criteria": ["A holds"],
                         "cites": 3})
-    assert (old.deliverable, old.proves_with, old.depends_on) == ("code", [], [])
+    # a draft that never answered what the card waits for has answered nothing: `None`, not `[]`
+    assert (old.deliverable, old.proves_with, old.depends_on) == ("code", [], None)
     assert issue_body(old, requirement_path="r.md", docs_repo="a/d").startswith("## Objective")
 
 

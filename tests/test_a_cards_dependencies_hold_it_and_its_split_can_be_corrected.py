@@ -608,6 +608,7 @@ def test_a_dependency_keeps_the_other_keys_of_the_cards_fence(split):
     parsed = parse_ticket_body(id="705", title="", body=split.board.tickets[705].body, repo="a/b")
 
     assert parsed.depends_on == ["#700"] and parsed.requester == "@ana"
+    assert parsed.waits_decided.by == ADMIN and parsed.waits_decided.at, "who decided, and when"
     assert mod.correct_split(705, actor=ADMIN, depends_on=[]).ok
     cleared = parse_ticket_body(id="705", title="", body=split.board.tickets[705].body, repo="a/b")
     assert cleared.depends_on == [] and cleared.requester == "@ana"

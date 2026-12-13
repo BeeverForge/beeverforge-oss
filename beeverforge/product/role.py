@@ -577,7 +577,9 @@ class IssueDraft(BaseModel):
     #: criterion
     #: that needs another card's work declares. Written to the card's `depends_on`, which the queue
     #: honours; the positions of `builds_on` are fronts of this same breakdown, not cards yet.
-    depends_on: list[str] = Field(default_factory=list)
+    #: `None` IS NO ANSWER (the key was missing, `null`, or a shape that is no list of cards): the
+    #: card is filed undecided. `[]` is the answer "nothing".
+    depends_on: list[str] | None = None
 
     @field_validator("deliverable", mode="before")
     @classmethod
@@ -592,7 +594,20 @@ class IssueDraft(BaseModel):
                     "reading the card as code", str(v)[:40])
         return "code"
 
-    @field_validator("proves_with", "depends_on", mode="before")
+    @field_validator("depends_on", mode="before")
+    @classmethod
+    def _cards_as_text(cls, v):
+        """The cards the draft waits for: a list, or one card said as a bare string or a number
+        (a model answers `12` as often as `"#12"`). Anything else — a missing key, `null`, an
+        object — is NO ANSWER, `None`, and never "waits for nothing"."""
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
+            v = [v]
+        if not isinstance(v, list):
+            return None
+        return ["" if item is None else (f"#{item}" if isinstance(item, int) else str(item).strip())
+                for item in v]
+
+    @field_validator("proves_with", mode="before")
     @classmethod
     def _entries_as_text(cls, v):
         """A list of strings: a model answers `12` as often as `"#12"`, and `null` for none."""

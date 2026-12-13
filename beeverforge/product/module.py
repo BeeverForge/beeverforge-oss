@@ -1321,9 +1321,28 @@ class _Filing:
     waiting_on: str = ""
     #: the refs of the cards this front builds on that WERE filed (lot 3 S2), written in its fence
     depends_on: tuple[str, ...] = ()
+    #: WHO DECIDED WHAT IT WAITS FOR (#1025): the breakdown's writer — the Tech Lead, or the
+    #: product role where a project keeps the breakdown its own — so every card of a breakdown is
+    #: filed decided, even one that waits for nothing. "" for a card filed on its own.
+    waits_by: str = ""
 
 
 _ALONE = _Filing()
+
+
+def _decider(author: str) -> str:
+    """The name a breakdown's decision about what its cards wait for is written under (#1025)."""
+    from beeverforge.contracts.ticket import PRODUCT_OWNER, TECH_LEAD
+    from beeverforge.product.cards import AUTHOR_PRODUCT
+
+    return PRODUCT_OWNER if author == AUTHOR_PRODUCT else TECH_LEAD
+
+
+def _now_utc() -> str:
+    """Now, ISO-8601 in UTC to the second: when a decision about a card's waits was written."""
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _as_front(result: WriteResult, fronts, index: int, waits: int | None) -> WriteResult:
@@ -3965,7 +3984,8 @@ class ProductModule:
                               if b - 1 in filed and filed[b - 1].ok and filed[b - 1].ref)
                 filed[index] = self._file_one(draft, requirement, tracker, board, vet=vet,
                                               known_open=known_open,
-                                              filing=_Filing(actor, fence, waiting_on, bases))
+                                              filing=_Filing(actor, fence, waiting_on, bases,
+                                                             waits_by=_decider(author)))
                 fence.filed(filed[index])
                 # A CARD ALREADY ON THE BOARD IS NOT WAITING (review of PR #867): its body never got
                 # the waiting mark, so the queue offers it — the summary must not say it waits
@@ -5122,9 +5142,11 @@ class ProductModule:
         return cards.build_judge(self.project)
 
     def _issue_body(self, draft, requirement, tracker, *, belongs_to: str = "",
-                    waiting_on: str = "", depends_on: tuple[str, ...] = ()) -> str:
+                    waiting_on: str = "", depends_on: tuple[str, ...] = (),
+                    waits_by: str = "") -> str:
         return issue_body(draft, requirement_path=self._requirement_path(requirement),
-                          belongs_to=belongs_to, depends_on=depends_on,
+                          belongs_to=belongs_to, depends_on=depends_on, waits_by=waits_by,
+                          waits_at=_now_utc() if waits_by else "",
                           docs_repo=self.context().link.docs_repo,
                           docs_url=self._docs_url(),
                           commit=self.context().docs_commit,
@@ -5180,7 +5202,7 @@ class ProductModule:
         # A FRONT FILED WAITING ON ONE NOT FILED SAYS SO ON ITS CARD (#487): `filing.waiting_on`
         # is the whole title of the front not filed that the breakdown found this one waits on
         body = self._issue_body(draft, requirement, tracker, waiting_on=filing.waiting_on,
-                                depends_on=filing.depends_on,
+                                depends_on=filing.depends_on, waits_by=filing.waits_by,
                                 belongs_to="" if where else self._home_of(draft))
 
         def _write() -> WriteResult:
@@ -6880,7 +6902,7 @@ class ProductModule:
                                detail=correction_refused(
                                    "dependency", number=number, detail=bad, language=lang))
                 try:
-                    body = with_depends_on(body, waits)
+                    body = with_depends_on(body, waits, by=actor, at=_now_utc())
                 except ValueError as exc:
                     return _could_not(correction_refused("failed", number=number, language=lang),
                                       act=f"correct the split of #{number}", cause=exc,

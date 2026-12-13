@@ -27,6 +27,37 @@ class AcceptanceCriterion(BaseModel):
         return "\n".join([f"- {first}", *(f"  {line}" for line in rest)])
 
 
+#: THE NAME THE TECH LEAD DECIDES UNDER, written as `depends_on_decided_by` when the decision about
+#: what a card waits for is its own (#1025): the breakdown's, or a split's.
+TECH_LEAD = "tech-lead"
+#: …and the product role's, for a project that keeps its breakdown the product role's
+#: (`cards.author: product`).
+PRODUCT_OWNER = "product-owner"
+
+#: The front-matter keys the decision is written under, beside `depends_on`.
+DECIDED_BY = "depends_on_decided_by"
+DECIDED_AT = "depends_on_decided_at"
+DECIDED_BECAUSE = "depends_on_because"
+
+
+class WaitsDecision(BaseModel):
+    """WHO DECIDED WHAT A CARD WAITS FOR, WHEN, AND FROM WHICH SENTENCE (#1025).
+
+    What a card waits for used to be guessed from its text — a criterion that said "they belong to
+    #146" held the card behind #146 — and nobody had decided it, so nobody could say no. A card now
+    carries the decision as data: `Ticket.waits_decided` is None when nobody decided (the key is
+    not on the card), and this when somebody did, with `Ticket.depends_on` the cards decided — an
+    empty list is the lasting answer "nothing". Every field may be empty: a `depends_on` a person
+    wrote by hand is a decision with no name on it."""
+
+    #: `tech-lead` (`TECH_LEAD`), or the person who decided, as the platform knows them
+    by: str = ""
+    #: when, ISO-8601 in UTC
+    at: str = ""
+    #: the sentence of the card the decision relied on, or the reason the person gave
+    because: str = ""
+
+
 class Ticket(BaseModel):
     id: str  # board-native ref, e.g. "#142" or "PROJ-31"
     title: str
@@ -44,9 +75,14 @@ class Ticket(BaseModel):
     out_of_scope: list[str] = Field(default_factory=list)
     acceptance_criteria: list[AcceptanceCriterion] = Field(default_factory=list)
 
-    # Declared dependencies are deterministic truth (D-7). Inferred ones are only
-    # advisory and must be confirmed by a human before landing here.
+    # Declared dependencies are deterministic truth (D-7). A card a text names is never one by
+    # itself (#1025): what lands here is somebody's decision, `waits_decided` says whose.
     depends_on: list[str] = Field(default_factory=list)
+    #: WHETHER WHAT THE CARD WAITS FOR WAS DECIDED, and by whom (#1025): None when the card does not
+    #: say (no `depends_on` in its front matter), else the decision — `depends_on` empty is "it
+    #: waits for nothing", which no later read or poll undoes. The default keeps a payload
+    #: serialised before this field existed (a Temporal history from an older worker) valid.
+    waits_decided: WaitsDecision | None = None
 
     # Human-curated pointers to reference docs relevant to this ticket. ADRs are
     # loaded regardless; this is for the large architecture docs (D-9).
