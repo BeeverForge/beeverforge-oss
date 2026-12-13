@@ -41,7 +41,12 @@ MUTATIONS = [
      "                              if b - 1 in filed and filed[b - 1].ok and filed[b - 1].ref)",
      "                bases = tuple(f\"#{b}\" for b in getattr(draft, \"builds_on\", None) or [])"),
 
-    # ── 2. the criteria are read ───────────────────────────────────────────────────────────────
+    # ── 2. what a card's text names ─────────────────────────────────────────────────────────────
+    # RETIRED 2026-12-13 (#1187): "a card that declares nothing is never read for the cards its
+    # criteria name", "a card that declares its waits is read for its criteria too" and "a card is
+    # held by itself when its criterion names its own number" cut the reading of a card's criteria
+    # for its waits, which is gone: `waits_of` reads the decision only, held by the rows of
+    # `waits_are_decisions.py`.
 
     ("a card named in a URL fragment or a word is a wait", WAITS,
      "_CARD_REF = re.compile(r\"(?<![\\w/&#.-])((?:[\\w.-]+/[\\w.-]+)?#\\d+)\\b(?!\\.\\d)\")",
@@ -177,6 +182,10 @@ MUTATIONS = [
     ("a prerequisite that could not be read is said on the card as open", ACTIVITIES,
      "        is_open = [d for d in held_by if d not in unread]\n",
      "        is_open = list(held_by)\n"),
+
+    # RETIRED 2026-12-13 (#1187): "a card whose criteria name a card is told it waits for nothing"
+    # cut the refusal `named_in_criteria`, which is gone: such a card CAN be told it waits for
+    # nothing (`test_a_card_whose_criterion_names_another_is_corrected_to_wait_for_nothing`).
 
     ("a card that is open is never recorded as open", ACTIVITIES,
      "            if card is not None and not closed and not from_the_column:\n",

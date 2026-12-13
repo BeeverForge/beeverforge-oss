@@ -229,7 +229,7 @@ def render_queue(cards, verdicts: dict[str, str], *, why: str = "",
 
 
 def render_edges(cards) -> str:
-    """What waits for what, read from `depends_on` and, for old cards, from the criteria."""
+    """What waits for what: each card's `depends_on` (`waits_of`), never what its text names."""
     if cards is None:
         return ("# What waits for what\n\nThe queue could not be read, so what waits for what is "
                 "not known. This is NOT 'nothing waits'.\n")

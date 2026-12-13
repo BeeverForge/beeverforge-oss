@@ -23,7 +23,7 @@ from __future__ import annotations
 import logging
 import re
 
-from beeverforge.contracts.refs import REF_AS_WRITTEN
+from beeverforge.contracts.refs import REF_AS_WRITTEN, canonical_ref
 from beeverforge.util.bounded import BoundedDict
 
 log = logging.getLogger("beeverforge.waits")
@@ -31,9 +31,8 @@ log = logging.getLogger("beeverforge.waits")
 NOT_A_CARD = "BEEVERFORGE_WAITS_NOT_A_CARD"
 #: How much of such a value the line quotes.
 QUOTED_NOT_A_CARD = 40
-#: A card reference as a card's `depends_on` holds one: `#12`, `12`, `CONT-412`, `acme/web#1`,
-#: and `#acme/web#1` — the pickup reads each the same (`canonical_ref`).
-_A_CARD = re.compile(rf"\s*#?{REF_AS_WRITTEN}\s*")
+#: A card reference, once `canonical_ref` has read it: `12`, `CONT-412`, `acme/web#1`.
+_A_CARD = re.compile(REF_AS_WRITTEN)
 #: The values already said, so a board read every few seconds says each once.
 _SAID_NOT_A_CARD: BoundedDict[tuple[str, str], bool] = BoundedDict(256)
 #: `#N` or `owner/repo#N`, not inside a longer word or a URL fragment (`https://x/y#5`, `C#7`).
@@ -50,9 +49,11 @@ SENTENCE_LIMIT = 300
 
 
 def is_a_card(value: object) -> bool:
-    """Whether `value`, as a card's `depends_on` holds it, names a card (`#12`, `12`, `CONT-412`,
-    `acme/web#1`, `#acme/web#1`) — never a sentence."""
-    return bool(_A_CARD.fullmatch(str(value or "")))
+    """Whether `value`, as a card's `depends_on` holds it, names a card (`#12`, `# 12`, `12`,
+    `CONT-412`, `acme/web#1`, `#acme/web#1`) — never a sentence. READ AS THE PICKUP READS IT
+    (`canonical_ref`): a value it would match to a card is never dropped here, which would start
+    the card beside the one it waits for."""
+    return bool(_A_CARD.fullmatch(canonical_ref(value)))
 
 
 def waits_of(card) -> list[str]:
@@ -132,9 +133,10 @@ def named_in(card, *, repo: str = "") -> list[tuple[str, str]]:
 def judged(answers, asked: list[tuple[str, str]]) -> tuple[list[str], str] | None:
     """What the Tech Lead decided about the cards it was `asked` about, from its `answers` — the
     sizer's `waits` entries, `{"card", "waits", "because"}` — as `(the cards it waits for, the
-    sentence the decision relied on)`; None when an asked card has no answer, because half an
-    answer is not a decision."""
-    said = {_key(a.get("card")): a for a in answers or () if isinstance(a, dict)}
+    sentence the decision relied on)`; None when an asked card has no answer, or one that says
+    neither true nor false, because half an answer is not a decision."""
+    said = {_key(a.get("card")): a for a in answers or ()
+            if isinstance(a, dict) and isinstance(a.get("waits"), bool)}
     if not asked or any(_key(ref) not in said for ref, _ in asked):
         return None
     waits = [ref for ref, _ in asked if said[_key(ref)].get("waits") is True]

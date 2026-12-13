@@ -57,4 +57,13 @@ MUTATIONS = [
      "leave it out. `\"depends_on\": []` says the card waits for no card of the board, and that is "
      "an\nanswer, not an omission.",
      "leave it out."),
+
+    # ── what the review of the pull request found (2026-12-13) ─────────────────────────────────
+    ("a wait written with a space after the hash is dropped as no card", WAITS,
+     "    return bool(_A_CARD.fullmatch(canonical_ref(value)))",
+     "    return bool(re.fullmatch(rf\"\\s*#?{REF_AS_WRITTEN}\\s*\", str(value or \"\")))"),
+
+    ("a judgement that says neither yes nor no is taken for a no", WAITS,
+     "            if isinstance(a, dict) and isinstance(a.get(\"waits\"), bool)}",
+     "            if isinstance(a, dict)}"),
 ]

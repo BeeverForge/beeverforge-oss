@@ -129,6 +129,28 @@ def test_what_is_not_a_card_in_depends_on_holds_nothing_and_is_said_once(caplog)
     assert "#917" in said and typed[:30] in said and typed not in said
 
 
+@pytest.mark.parametrize("written", ["# 12", " #12 ", "## 12", "12", 12, "#acme/web#12"])
+def test_every_way_the_pickup_reads_a_card_is_a_wait(written):
+    """The list is read as the pickup reads it: a value it matches to a card is never dropped as "not a
+    card", which would start this card beside the one it waits for."""
+    assert waits.waits_of(card("x", id="#917", depends_on=[str(written)])) == [str(written)]
+
+
+def test_a_card_declared_with_a_space_after_the_hash_still_holds_the_card(monkeypatch, tmp_path):
+    _world(monkeypatch, tmp_path, cards=[("13", ["# 12"], ["a"]), ("12", [], ["b"])])
+    _floor(monkeypatch, 2)
+
+    assert _scan() == ["12"]
+
+
+@pytest.mark.parametrize("answer, decided", [
+    ({"card": "#12", "waits": False}, ([], "x")), ({"card": "#12", "waits": True}, (["#12"], "x")),
+    ({"card": "#12"}, None), ({"card": "#12", "waits": "no"}, None),
+    ({"card": "#12", "waits": None}, None), ({"card": "#13", "waits": True}, None)])
+def test_an_answer_that_says_neither_yes_nor_no_is_no_judgement(answer, decided):
+    assert waits.judged([answer], [("#12", "x")]) == decided
+
+
 def test_readiness_has_no_refusal_for_a_card_a_criterion_names():
     from beeverforge.product import readiness as r
 
