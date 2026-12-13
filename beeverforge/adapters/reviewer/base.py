@@ -108,6 +108,10 @@ class ReviewInput(BaseModel):
     diff: str
     validations: list[ValidationResult] = Field(default_factory=list)
     constraints: list[str] = Field(default_factory=list)  # ADRs it must check against
+    # the project's own house rules (`docs.guidelines`, each component's `guidelines`), read from
+    # the base clone and fitted to the prompt budget (#1149). Defaulted, so a review input built
+    # before the field existed — a job parked across the upgrade — still builds.
+    guidelines: list[str] = Field(default_factory=list)
 
 
 @runtime_checkable

@@ -11,6 +11,7 @@ whichever harness reviews.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from beeverforge.adapters.agent.base import _size
@@ -18,6 +19,8 @@ from beeverforge.adapters.reviewer.base import ReviewInput
 from beeverforge.adapters.reviewer.claude_code import ClaudeCodeReviewer
 from beeverforge.adapters.reviewer.harness import build_review_prompt
 from beeverforge.contracts import Manifest
+
+_log = logging.getLogger("beeverforge.adapters.reviewer.fit")
 
 
 class ReviewRecordsUnreadable(RuntimeError):
@@ -42,3 +45,21 @@ def records_for(manifest: Manifest, repo_path, ri: ReviewInput) -> list[str]:
         raise ReviewRecordsUnreadable(
             f"the project's decision records (docs.constraints) could not be read for the review "
             f"from {repo_path}: {exc}") from exc
+
+
+def guidelines_for(manifest: Manifest, repo_path, ri: ReviewInput) -> list[str]:
+    """The guidelines `ri`'s review is handed: `review_guidelines`, measured as the whole prompt.
+
+    A review is never stopped for them: a clone or a budget that cannot be read gives the input the
+    review had, with one entry saying the guidelines were not shown and why."""
+    from beeverforge.orchestrator.context import PromptBudgetError, review_guidelines
+
+    try:
+        return review_guidelines(
+            manifest, Path(repo_path),
+            measure=lambda texts: review_prompt_size(ri.model_copy(update={"guidelines": texts})))
+    except (PromptBudgetError, OSError, UnicodeDecodeError) as exc:
+        _log.warning("the project's guidelines could not be read for the review from %s: %s",
+                     repo_path, exc)
+        return [f"Not shown, could not be read: the project's guidelines (docs.guidelines) from "
+                f"{repo_path}: {exc}"]

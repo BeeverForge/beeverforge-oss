@@ -24,23 +24,24 @@ MUTATIONS = [
      '    nonce = "00000000"'),
     ("the first review of a job is handed no records",
      _MACHINE,
-     "                        constraints=self._review_constraints(ticket, diff, result.validations),",
+     "validations=result.validations,\n"
+     "                        **self._review_constraints(ticket, diff, result.validations),",
+     "validations=result.validations,\n"
      "                        constraints=[],"),
     ("the re-review after a review repair is handed no records",
      _MACHINE,
      "                            ticket=ticket, diff=diff, validations=result.validations,\n"
-     "                            constraints=self._review_constraints(ticket, diff,\n"
-     "                                                                 result.validations),",
+     "                            **self._review_constraints(ticket, diff, result.validations),",
      "                            ticket=ticket, diff=diff, validations=result.validations,"),
     ("the review after a CI repair is handed no records",
      _MACHINE,
      "validations=validations,\n"
-     "                                             constraints=self._review_constraints(\n"
+     "                                             **self._review_constraints(\n"
      "                                                 ticket, diff, validations)),",
      "validations=validations),"),
     ("the re-review of a pull request is handed no records",
      _MACHINE,
-     "constraints=self._review_constraints(ticket, diff, [])),",
+     "**self._review_constraints(ticket, diff, [])),",
      "constraints=[]),"),
     ("the first-round review is handed no records",
      "beeverforge/onboarding/firstrun.py",
@@ -74,7 +75,7 @@ MUTATIONS = [
      "    for i in _fill_order(documents):\n        kept.add(i)\n",
      "    for i in range(len(documents)):\n        kept.add(i)\n"),
     ("a record left out is not named", _CONTEXT,
-     "        return texts + [_not_shown(left_out)] if left_out else texts\n",
+     "        return texts + ([_not_shown(left_out)] if left_out else []) + notes\n",
      "        return texts\n"),
     ("a record left out is named without its size", _CONTEXT,
      '    named = ", ".join(f"{d.path} ({d.chars_on_disk:,} characters)" for d in left_out)',

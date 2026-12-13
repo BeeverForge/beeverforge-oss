@@ -51,7 +51,7 @@ MUTATIONS = [
      "            review = self._review(\n"
      "                sandbox=self.sandbox, workspace=ws,\n"
      "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],\n"
-     "                                         constraints=self._review_constraints(ticket, diff, [])),\n"
+     "                                         **self._review_constraints(ticket, diff, [])),\n"
      "            )\n"
      "            self._count_review(review)",
      "            self._set_state(ticket, JobState.REVIEWING)\n"
@@ -60,7 +60,7 @@ MUTATIONS = [
      "            review = self._review(\n"
      "                sandbox=self.sandbox, workspace=ws,\n"
      "                review_input=ReviewInput(ticket=ticket, diff=diff, validations=[],\n"
-     "                                         constraints=self._review_constraints(ticket, diff, [])),\n"
+     "                                         **self._review_constraints(ticket, diff, [])),\n"
      "            )\n"
      "            self._count_review(review)"),
 
