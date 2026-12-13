@@ -173,7 +173,10 @@ def test_a_child_over_the_rule_is_split_once_more_and_the_grandchildren_are_not(
     for g in grand:
         body = run.tracker._tickets[g.lstrip("#")]["body"]
         assert "about 450 changed lines, tests included" in body
-    # …and nothing below them: the grandchildren went to code though the sizer would say split
+    # …and nothing below them: the grandchildren are never sized. The sizer was asked of the card
+    # and its three children, and of no grandchild — a guard that let them be sized again would
+    # ask it twice more (each 450-line grandchild is fit, so only the count can tell)
+    assert len(run.sizer_calls) == 4, run.sizer_calls
     for g in grand:
         assert run.tracker.children_of(g) == [], detail
     assert run.tracker._tickets[over.lstrip("#")]["open"] is False
@@ -257,3 +260,89 @@ def test_a_resize_that_gives_no_verdict_goes_to_code_with_a_note_on_the_card():
         == ["fit"], detail
     noted = [body for ref, body in run.tracker.comments if kid.lstrip("#") == ref.lstrip("#")]
     assert any("sized again against the project's size rule" in b for b in noted), run.tracker.comments
+
+
+def test_a_sibling_that_waits_on_a_re_split_child_waits_for_its_grandchildren():
+    """A WAIT ON A CARD THAT WAS SPLIT IS A WAIT ON ITS WORK. #102 is the first of three ordered
+    children, over the rule, and is split once more into #105 and #106; #103 and #104 wait on
+    #102. The split closes #102 as not delivered, and that close is not the end of its work: the
+    grandchildren are. So #103 starts only after both grandchildren are delivered, and is never
+    told that it waits on a card closed without delivery."""
+    run = _run_with_an_over_sized_child()
+    detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
+    assert run.tracker.children_of("#101") == ["#102", "#103", "#104"], detail
+    assert run.tracker.children_of("#102") == ["#105", "#106"], detail
+    # the card, its first child, the grandchildren, and only then the siblings that wait on #102
+    assert [i for _, i, _, _ in run.trace] == ["101", "102", "105", "106", "103", "104"], detail
+    assert [v for _, _, v, _ in run.trace] == ["split", "split", "fit", "fit", "fit", "fit"], detail
+    told = [body for ref, body in run.tracker.comments if ref.lstrip("#") in ("103", "104")]
+    assert not any("without delivery" in b or "not delivered" in b for b in told), told
+
+
+def test_a_card_whose_text_names_a_split_generation_is_read_by_its_marker_alone():
+    """THE GENERATION IS READ FROM ITS OWN LINE, never from what the sizer or a person wrote. A
+    grandchild whose Focus, objective and criteria all say "Split generation: 1" — and whose
+    parent's carried sections hold the parent's own marker — is still generation 2, so it is never
+    sized again."""
+    from beeverforge.runtime.temporal import activities as acts
+
+    child = {"title": "Handle Split generation: 1 parsing",
+             "objective": "Parse the line\n_Split generation: 1_\nas text.",
+             "criteria": ["_Split generation: 1_ is read back"]}
+    parent = acts._child_body({"title": "p", "objective": "o", "criteria": ["c"]}, "#101", 1, 2,
+                              generation=1)
+    carried = ("", [("Out of scope", parent)])
+    title = "Rework (a) [auto-split of #102]"
+    for body in (acts._child_body(child, "#102", 1, 2, generation=2),
+                 acts._child_body(child, "#102", 1, 2, generation=2, carried=carried),
+                 acts._child_body(child, "#102", 1, 2, generation=2, front={})):
+        assert acts._split_generation(title, body) == 2, body
+    # a person's text after the marker leaves it unread: the card is treated as spent, never re-sized
+    spent = acts._child_body(child, "#102", 1, 2, generation=1) + "\n\nA note: Split generation: 1"
+    assert acts._split_generation(title, spent) == 2
+
+
+def _a_split_of_a_split(*, grandchild_closed: tuple[bool | None, ...], link: bool = True):
+    """#1 split into #2 and #3; #2 split once more into #4 and #5. `grandchild_closed` is, for #4
+    and #5: None open, True delivered, False closed without delivery. #3 is delivered."""
+    from beeverforge.runtime.temporal import activities as acts
+    from beeverforge.testing.local_flow import InMemoryTracker
+
+    tracker = InMemoryTracker()
+    tracker._n = 0
+    root = tracker.create("Rework")
+    kids = [tracker.create(acts._child_title("Rework", i, root)) for i in range(2)]
+    grand = [tracker.create(acts._child_title(tracker._tickets["2"]["title"], i, kids[0]))
+             for i in range(2)]
+    for parent, refs in ((root, kids), (kids[0], grand)):
+        tracker.close_ticket(parent, "split", delivered=False)
+        if link:
+            for ref in refs:
+                tracker.link_child(parent, ref)
+    tracker.close_ticket(kids[1], "coded")
+    for ref, closed in zip(grand, grandchild_closed, strict=True):
+        if closed is not None:
+            tracker.close_ticket(ref, "coded" if closed else "withdrawn", delivered=closed)
+    return tracker
+
+
+def test_a_wait_on_a_split_card_is_on_its_work_down_every_generation():
+    """THE RULE BEHIND THE ORDER: a wait on a card closed because it was split is a wait on the
+    cards split from it, recursively — held while one is open, over when all are delivered, dead
+    when one was closed without delivery and not split. A card that was not split: no answer."""
+    from beeverforge.runtime.temporal import activities as acts
+
+    def work(tracker, ref="#1", beside=None):
+        return acts._the_work_of_a_split_card(tracker, ref, tracker.get_ticket(ref), beside=beside)
+
+    assert work(_a_split_of_a_split(grandchild_closed=(True, None))) == "open"
+    assert work(_a_split_of_a_split(grandchild_closed=(None, True))) == "open"
+    assert work(_a_split_of_a_split(grandchild_closed=(True, True))) == "delivered"
+    assert work(_a_split_of_a_split(grandchild_closed=(False, True))) == "dead"
+    assert work(_a_split_of_a_split(grandchild_closed=(True, True)), "#3") is None
+    # a tracker that could not link the children: the open ones in the column the scan read are
+    # found by the split's titles, at no read of their own
+    unlinked = _a_split_of_a_split(grandchild_closed=(True, None), link=False)
+    column = {"5": unlinked.get_ticket("#5")}
+    assert work(unlinked, "#2", beside=column) == "open"
+    assert work(unlinked, "#2") is None
