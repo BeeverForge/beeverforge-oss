@@ -208,7 +208,10 @@ def test_every_review_input_the_job_builds_carries_the_constraints(path, count):
     calls = _review_input_calls(path)
     assert len(calls) == count, "a new `ReviewInput(` site: give it the constraints and count it"
     for call in calls:
-        assert "constraints" in {k.arg for k in call.keywords}, (
+        # by keyword, or through `**self._review_constraints(...)`, which carries both fields
+        spread = any(k.arg is None and "_review_constraints" in ast.unparse(k.value)
+                     for k in call.keywords)
+        assert spread or "constraints" in {k.arg for k in call.keywords}, (
             f"{path}:{call.lineno} builds a ReviewInput with no constraints")
 
 
