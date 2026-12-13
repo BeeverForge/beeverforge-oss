@@ -134,6 +134,15 @@ SAY: dict[str, dict[str, str]] = {
         "en": "added by the profile (extend)",
         "pt-BR": "acrescentado pelo perfil (extend)"},
     "kept.constraint": {"en": "inlined in full", "pt-BR": "incluído inteiro"},
+    "kept.size_rule": {
+        "en": "binding — read before any other sizing text, by the sizer and the planner only",
+        "pt-BR": "vinculante — lida antes de qualquer outro texto de tamanho, só pelo sizer e "
+                 "pelo planner"},
+    "kept.size_rule.max": {
+        "en": "binding — read before any other sizing text, by the sizer and the planner only; "
+              "a plan estimating more than {detail} changed lines is held",
+        "pt-BR": "vinculante — lida antes de qualquer outro texto de tamanho, só pelo sizer e "
+                 "pelo planner; um plano que estime mais de {detail} linhas alteradas é retido"},
     # what the prompt budget made of a kept document (#364): left out and named in the prompt, or
     # cut at `_MAX_DOC_CHARS` with the rest named — never "inlined in full" over a cut
     "left_out": {
@@ -149,6 +158,11 @@ SAY: dict[str, dict[str, str]] = {
     "missing": {
         "en": "missing — no such file in the checkout",
         "pt-BR": "ausente — esse arquivo não existe no checkout"},
+    "missing.size_rule": {
+        "en": "could not be read — the sizer leaves the card unsized with a note, and the planner "
+              "runs without it",
+        "pt-BR": "não pôde ser lida — o sizer deixa o cartão sem tamanho, com uma nota, e o "
+                 "planner roda sem ela"},
     "missing.glob": {
         "en": "matched no .md files — the agent runs without them",
         "pt-BR": "não encontrou nenhum .md — o agente roda sem eles"},
@@ -325,6 +339,9 @@ def _fate(t, language: str) -> str:
     if t.fate == ctx.KEPT:
         if t.layer == "docs.constraints":
             return _say(SAY, "kept.constraint", language)
+        if t.layer == ctx.SIZE_RULE_LAYER:
+            return _say(SAY, "kept.size_rule.max" if t.detail else "kept.size_rule", language,
+                        detail=t.detail)
         if t.layer == ctx.PROFILE:
             return _say(SAY, "kept.extend", language)
         if t.detail:
@@ -336,6 +353,8 @@ def _fate(t, language: str) -> str:
     if t.fate == ctx.MISSING:
         if t.layer in ("docs.constraints", "docs.architecture"):
             return _say(SAY, "missing.glob", language)
+        if t.layer == ctx.SIZE_RULE_LAYER:
+            return _say(SAY, "missing.size_rule", language)
         if t.layer == ctx.OPERATOR:
             return _say(SAY, "missing.dir", language)
         if t.layer == ctx.PROFILE and t.detail:
