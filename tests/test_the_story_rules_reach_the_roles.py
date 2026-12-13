@@ -3,7 +3,6 @@ them: the planner and executor (through the brief's guidelines), whole and under
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import yaml
@@ -14,6 +13,11 @@ from beeverforge.product.sizing import CONVENTION_CHARS, read_rules
 
 ROOT = Path(__file__).resolve().parent.parent
 GUIDELINES = ROOT / ".beeverforge" / "guidelines"
+LOCAL_FLOW = "beeverforge/testing/local_flow.py"
+CONTRACT_TESTS = (
+    "tests/test_every_forge_yields_the_same_change_request_and_release_fields.py",
+    "tests/test_every_tracker_yields_the_same_work_item_fields.py",
+)
 
 
 def _manifest():
@@ -47,14 +51,18 @@ def test_the_product_role_still_lists_this_repositorys_adrs():
 
 def test_the_real_conditions_are_a_test_ci_runs_never_a_live_run():
     """A criterion asking for a run on a live lane parks every card for a person: no agent can
-    produce one. The rule asks for a test CI runs, and names the shared pieces that test uses."""
+    produce one. The rule asks for a test CI runs, real only where the change touches it, and
+    names the shared pieces that test uses."""
     stories = (GUIDELINES / "stories.md").read_text(encoding="utf-8")
-    contributing = (ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8")
+    # CONTRIBUTING.md is wrapped at 100 columns: a phrase may break across lines.
+    contributing = " ".join((ROOT / "CONTRIBUTING.md").read_text(encoding="utf-8").split())
     for text in (stories, contributing):
         assert "real install" not in text
         assert "real conditions, proven by a test CI runs" in text
         assert "never asks for a manual run" in text
-    cited = re.findall(r"`((?:beeverforge|tests)/[\w/*.]+\.py)`", contributing)
-    assert any("local_flow" in c for c in cited) and any("forge" in c for c in cited)
-    for path in cited:
-        assert list(ROOT.glob(path)), path
+        assert "where the change touches it" in text
+    assert "Follow-ups obey these rules too." in stories
+    assert f"`{LOCAL_FLOW}`" in stories
+    for path in (LOCAL_FLOW, *CONTRACT_TESTS):
+        assert f"`{path}`" in contributing, path
+        assert (ROOT / path).is_file(), path
