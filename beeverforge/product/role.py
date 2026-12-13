@@ -222,6 +222,12 @@ RETITLE_MARKER = "[[TITULO"
 ALIGN_MARKER = "[[ALINHAR"
 #: `[[REFINAR: <card>]]` — write the criteria of a card that has none.
 REFINE_MARKER = "[[REFINAR"
+#: `[[ESPERA: <card>; <the cards it waits for, or nenhum>; <why, in their words>]]` — a person
+#: decides what a card waits for (#1025). What a card waits for is a decision written on the card,
+#: never a card its text names; the role had no act for "#134 does not wait for #146", so it told
+#: the person to ask the factory's owner. Staged for the yes like every act, written through
+#: `product_correct_split`'s door (`ProductModule.correct_split`) on any card not started.
+WAITS_MARKER = "[[ESPERA"
 #: A card as the tracker spells it (`contracts.refs.REF_AS_WRITTEN`): `#1000009`, `DAR-7`,
 #: `acme/web#1` — never only a number of four digits, which is what the sentences read.
 _CARD = REF_AS_WRITTEN
@@ -242,6 +248,14 @@ _ALIGN_RE = re.compile(
     rf"\[\[ALINHAR:\s*(?P<number>{_CARD})\s*;\s*(?:REQ-?)?#?(?P<requirement>\d{{1,6}})\s*\]\]",
     re.IGNORECASE)
 _REFINE_RE = re.compile(rf"\[\[REFINAR:\s*(?P<number>{_CARD})\s*\]\]", re.IGNORECASE)
+_WAITS_RE = re.compile(
+    rf"\[\[ESPERA:\s*(?P<number>{_CARD})\s*;\s*(?P<waits>(?:(?!\]\])[^\n;])+?)\s*"
+    rf"(?:;\s*(?P<reason>{_THEIR_WORDS}*))?\]\]", re.IGNORECASE)
+#: The words that say a card waits for NO other card, in the marker's second part.
+NOTHING_WAITED = {"en": ("none", "nothing", "no card", "no other card"),
+                  "pt-BR": ("nenhum", "nenhuma", "nada", "nenhum cartão", "nenhum outro cartão")}
+
+
 #: The quotation a person's words arrive in — «…», "…" — taken off what an act carries: a reason
 #: or a decision is written on the record in the person's name, and a stray » must not become the
 #: grounds somebody decided on. ONLY A PAIR AROUND THE WHOLE VALUE, and only when neither of its
@@ -277,6 +291,7 @@ CARD_ACTS: tuple[tuple[str, re.Pattern[str], str, str], ...] = (
     (RETITLE_MARKER, _RETITLE_RE, "retitle", "correct"),
     (ALIGN_MARKER, _ALIGN_RE, "align", "align"),
     (REFINE_MARKER, _REFINE_RE, "refine", "refine"),
+    (WAITS_MARKER, _WAITS_RE, "waits", "waits"),
 )
 #: EVERY ACT THE ROLE PROPOSES, in the order one is staged when a reply carries several.
 ACTS = REQUIREMENT_ACTS + CARD_ACTS
@@ -577,7 +592,9 @@ class IssueDraft(BaseModel):
     #: criterion
     #: that needs another card's work declares. Written to the card's `depends_on`, which the queue
     #: honours; the positions of `builds_on` are fronts of this same breakdown, not cards yet.
-    depends_on: list[str] = Field(default_factory=list)
+    #: `None` IS NO ANSWER (the key was missing, `null`, or a shape that is no list of cards): the
+    #: card is filed undecided, and the pre-flight decides it. `[]` is the answer "nothing".
+    depends_on: list[str] | None = None
 
     @field_validator("deliverable", mode="before")
     @classmethod
@@ -592,7 +609,20 @@ class IssueDraft(BaseModel):
                     "reading the card as code", str(v)[:40])
         return "code"
 
-    @field_validator("proves_with", "depends_on", mode="before")
+    @field_validator("depends_on", mode="before")
+    @classmethod
+    def _cards_as_text(cls, v):
+        """The cards the draft waits for: a list, or one card said as a bare string or a number
+        (a model answers `12` as often as `"#12"`). Anything else — a missing key, `null`, an
+        object, or a list holding one of them — is NO ANSWER, `None`, and never "waits for
+        nothing": an empty list is the one way to say that."""
+        items = v if isinstance(v, list) else [v]
+        if any(isinstance(i, bool) or not isinstance(i, (str, int)) or not str(i).strip()
+               for i in items):
+            return None
+        return [f"#{item}" if isinstance(item, int) else item.strip() for item in items]
+
+    @field_validator("proves_with", mode="before")
     @classmethod
     def _entries_as_text(cls, v):
         """A list of strings: a model answers `12` as often as `"#12"`, and `null` for none."""
@@ -838,11 +868,13 @@ browser test, a comparison by eye) is first rewritten into one that can be, or t
 test; only when neither is possible, write `manual-verify` — a person must then accept it before
 the card starts. Never leave a criterion with no check named.
 
-`depends_on` lists the cards of the BOARD (`#12`) whose delivered work a criterion needs. A
-criterion that names another card without declaring it lets this one start first and fail at the
-end: move the criterion to the card that delivers it, or declare the card. A card that cites a
-table, a section or an attachment of a document the builder cannot open must quote the part it
-needs on the card itself."""
+`depends_on` is your DECISION about what the card waits for, written on the card: decide, for
+EVERY card of the BOARD (`#12`) a card's text names, whether its delivered work is needed before
+this card can be done and proven, and list only those. A card named for another reason — it does
+another part of the work, it is related, it is different, this card replaces it — is not listed.
+`"depends_on": []` says the card waits for no card of the board, and that is an answer. A card that
+cites a table, a section or an attachment of a document the builder cannot open must quote the part
+it needs on the card itself."""
 
 
 def _issues_schema() -> str:

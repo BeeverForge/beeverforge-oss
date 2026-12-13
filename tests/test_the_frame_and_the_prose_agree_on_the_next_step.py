@@ -61,6 +61,8 @@ def test_the_markers_that_stage_are_the_ones_the_engine_stages():
         # a matched sentence alone
         role_module.BREAKDOWN_MARKER, role_module.CLOSE_MARKER, role_module.CORRECT_MARKER,
         role_module.RETITLE_MARKER, role_module.ALIGN_MARKER, role_module.REFINE_MARKER,
+        # #1025: a person decides what a card waits for, through the split's one door
+        role_module.WAITS_MARKER,
     }
 
 

@@ -11,6 +11,6 @@ MUTATIONS = [
     ("the sizer is never asked for it",
      "beeverforge/org_defaults/roles/sizer.md",
      '  "touches": ["<the files or directories you expect the change to touch — [] when you '
-     'cannot tell>"]\n',
-     '  "touches": []\n'),
+     'cannot tell>"],\n',
+     '  "touches": [],\n'),
 ]

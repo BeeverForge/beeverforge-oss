@@ -208,7 +208,6 @@ SENTENCES = {
     "correction_refused('uncovered')": "NOT_VALID",
     "correction_refused('ambiguous')": "NOT_VALID",
     "correction_refused('dependency')": "NOT_VALID",
-    "correction_refused('named_in_criteria')": "NOT_VALID",
     "correction_refused('verified_unknown')": "NOT_VALID",
     "correction_refused('rename')": "NOT_VALID",
     "record_said('not_a_capability')": "NOT_VALID",

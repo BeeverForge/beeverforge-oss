@@ -737,6 +737,45 @@ async def test_a_card_that_is_not_ready_is_skipped_with_its_reason_and_the_next_
     assert merged.state == JobState.MERGED
 
 
+@pytest.mark.parametrize("said, note", [
+    ("waits", "waits for a card not delivered yet"),
+    ("undecided", "what it waits for is not decided yet"),
+])
+async def test_a_card_that_waits_or_is_undecided_is_skipped_and_stays_queued(
+        env: WorkflowEnvironment, said: str, note: str):
+    # #1025: the Tech Lead decided the card waits for an open card, or could not decide yet. No
+    # job runs for it and the floor is free; the activity left the card in its queue, where the
+    # pickup holds it on its decision or the next poll asks again.
+    ran: list[str] = []
+
+    @activity.defn(name="preflight_check")
+    async def first_waits(inp: PreflightInput) -> PreflightVerdict:
+        if inp.issue == "10":
+            return PreflightVerdict(verdict=said, reasons="This card waits for #9.")
+        return PreflightVerdict(verdict="fit")
+
+    @activity.defn(name="run_job")
+    async def record_run(inp: RunJobInput) -> RunResult:
+        ran.append(inp.issue)
+        return RunResult(ticket_id=inp.issue, state=JobState.PR_OPEN, pr_url="https://x/pr/1")
+
+    worker = Worker(
+        env.client, task_queue=TQ, workflows=[JobWorkflow],
+        activities=[first_waits, record_run, SEAL_CHECK, mock_status_merged,
+                    mock_stop_job, mock_refresh_knowledge, mock_promote_staging,
+                    mock_release_prod, mock_fetch_ticket_title, mock_ci_success],
+    )
+    async with worker:
+        first = await _start(env.client, JobParams(project="p", issue="10", promote=False))
+        skipped = await first.result()
+        second = await _start(env.client, JobParams(project="p", issue="11", promote=False))
+        merged = await second.result()
+    assert skipped.state == JobState.SKIPPED
+    assert skipped.note.startswith(note) and "#9" in skipped.note
+    assert ran == ["11"], "a card that waits reached the builder"
+    assert merged.state == JobState.MERGED
+
+
 async def test_a_card_the_tech_lead_asked_about_is_skipped_and_the_next_card_starts(
         env: WorkflowEnvironment):
     # S4: `asked` frees the floor like `not_ready`: the product role settled the card's questions

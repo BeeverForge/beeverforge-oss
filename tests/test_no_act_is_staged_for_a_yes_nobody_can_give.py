@@ -53,6 +53,8 @@ EXAMPLES = {
     "retitle": ("[[TITULO: #412; Relatório semanal]]", "accepted"),
     "align": ("[[ALINHAR: #412; REQ-0066]]", "accepted"),
     "refine": ("[[REFINAR: #412]]", "accepted"),
+    # #1025: a person decides what a card waits for
+    "waits": ("[[ESPERA: #412; nenhum; o #146 é a outra metade]]", "accepted"),
 }
 GESTURES = sorted(gesture for _marker, _pattern, gesture, _intent in ACTS)
 

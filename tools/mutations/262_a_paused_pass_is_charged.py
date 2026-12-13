@@ -63,9 +63,9 @@ MUTATIONS = [
      "                self._count(plan_result, \"planner\")\n"),
 
     ("the gate repair pauses before it is journalled or counted — its old order", MACHINE,
-     "                                   _gates_brief(validations))\n"
+     "                                   _gates_brief(validations, compared))\n"
      "                for action in rep.actions:\n",
-     "                                   _gates_brief(validations))\n"
+     "                                   _gates_brief(validations, compared))\n"
      "                if rep.pause_reason:\n"
      "                    return self._paused(ticket, rep.pause_reason, rep.retry_at, "
      "branch=branch,\n"

@@ -1321,9 +1321,28 @@ class _Filing:
     waiting_on: str = ""
     #: the refs of the cards this front builds on that WERE filed (lot 3 S2), written in its fence
     depends_on: tuple[str, ...] = ()
+    #: WHO DECIDED WHAT IT WAITS FOR (#1025): the breakdown's writer — the Tech Lead, or the
+    #: product role where a project keeps the breakdown its own — so every card of a breakdown is
+    #: filed decided, even one that waits for nothing. "" for a card filed on its own.
+    waits_by: str = ""
 
 
 _ALONE = _Filing()
+
+
+def _decider(author: str) -> str:
+    """The name a breakdown's decision about what its cards wait for is written under (#1025)."""
+    from beeverforge.contracts.ticket import PRODUCT_OWNER, TECH_LEAD
+    from beeverforge.product.cards import AUTHOR_PRODUCT
+
+    return PRODUCT_OWNER if author == AUTHOR_PRODUCT else TECH_LEAD
+
+
+def _now_utc() -> str:
+    """Now, ISO-8601 in UTC to the second: when a decision about a card's waits was written."""
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def _as_front(result: WriteResult, fronts, index: int, waits: int | None) -> WriteResult:
@@ -3965,7 +3984,8 @@ class ProductModule:
                               if b - 1 in filed and filed[b - 1].ok and filed[b - 1].ref)
                 filed[index] = self._file_one(draft, requirement, tracker, board, vet=vet,
                                               known_open=known_open,
-                                              filing=_Filing(actor, fence, waiting_on, bases))
+                                              filing=_Filing(actor, fence, waiting_on, bases,
+                                                             waits_by=_decider(author)))
                 fence.filed(filed[index])
                 # A CARD ALREADY ON THE BOARD IS NOT WAITING (review of PR #867): its body never got
                 # the waiting mark, so the queue offers it — the summary must not say it waits
@@ -5122,9 +5142,11 @@ class ProductModule:
         return cards.build_judge(self.project)
 
     def _issue_body(self, draft, requirement, tracker, *, belongs_to: str = "",
-                    waiting_on: str = "", depends_on: tuple[str, ...] = ()) -> str:
+                    waiting_on: str = "", depends_on: tuple[str, ...] = (),
+                    waits_by: str = "") -> str:
         return issue_body(draft, requirement_path=self._requirement_path(requirement),
-                          belongs_to=belongs_to, depends_on=depends_on,
+                          belongs_to=belongs_to, depends_on=depends_on, waits_by=waits_by,
+                          waits_at=_now_utc() if waits_by else "",
                           docs_repo=self.context().link.docs_repo,
                           docs_url=self._docs_url(),
                           commit=self.context().docs_commit,
@@ -5180,7 +5202,7 @@ class ProductModule:
         # A FRONT FILED WAITING ON ONE NOT FILED SAYS SO ON ITS CARD (#487): `filing.waiting_on`
         # is the whole title of the front not filed that the breakdown found this one waits on
         body = self._issue_body(draft, requirement, tracker, waiting_on=filing.waiting_on,
-                                depends_on=filing.depends_on,
+                                depends_on=filing.depends_on, waits_by=filing.waits_by,
                                 belongs_to="" if where else self._home_of(draft))
 
         def _write() -> WriteResult:
@@ -6751,7 +6773,8 @@ class ProductModule:
     def correct_split(self, number: str, *, actor: str,
                       criteria: list[str] | tuple[str, ...] | None = None,
                       depends_on: list[str] | tuple[str, ...] | None = None,
-                      verified_by: dict[str, str] | None = None) -> WriteResult:
+                      verified_by: dict[str, str] | None = None,
+                      because: str = "") -> WriteResult:
         """Correct HOW THE WORK IS SPLIT on a card of a requirement, with the requirement untouched
         (lot 3 S2; #1015): which criteria the card carries, how each is verified, and which
         cards it waits for.
@@ -6775,10 +6798,19 @@ class ProductModule:
 
         WRITES the new text in place (every other line of the card as it was), and a comment with
         the old text, as `correct_card` does, through the same door (`edited`).
+
+        WHAT A CARD WAITS FOR IS A PERSON'S DECISION HERE, ON ANY CARD NOT STARTED (#1025). The
+        Tech Lead decides it for a card nobody decided for, and a person must always be able to
+        overrule — the card a person typed on the board included, which carries out no requirement.
+        So a correction of `depends_on` alone is taken on any open card the factory has not taken
+        up; criteria and checks stay a requirement's card's. `depends_on=[]` is "it waits for
+        nothing", a lasting answer; written with who decided (`actor`), when, and `because` — the
+        person's reason — and written even when the list is the same as before, when nobody had
+        decided it.
         """
         from beeverforge.adapters.board.base import stage_key
         from beeverforge.adapters.board.columns import has_started
-        from beeverforge.adapters.tracker.parse import front_matter_of, parse_ticket_body
+        from beeverforge.adapters.tracker.parse import parse_ticket_body
         from beeverforge.product.voice import card_said, correction_refused, split_note
 
         number = canonical_ref(number)
@@ -6794,6 +6826,10 @@ class ProductModule:
         if error:
             return _could_not(card_said("board_unreadable", language=lang),
                               act=f"correct the split of #{number}", cause=error)
+        # A KEY TYPED IN LOWERCASE IS THE SAME CARD (as in `board_key`): `dar-7`, said in a
+        # conversation, is looked up, compared and written as the board spells it
+        spelled = {str(t.number).upper(): t.number for t in tickets}
+        number = spelled.get(number.upper(), number)
         card = next((t for t in tickets if t.number == number), None)
         if card is None:
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_FOUND,
@@ -6806,15 +6842,17 @@ class ProductModule:
         if outside is not None:
             return outside
         kind = filed_by_the_product_role(card.body or "")
-        if kind != "requirement":
+        only_the_waits = criteria is None and not verified_by and depends_on is not None
+        if kind != "requirement" and not only_the_waits:
             if kind:
                 return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused(
                                    "split_not_requirement", number=number, language=lang))
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused("board", number=number, language=lang))
-        requirement = ctx.corpus.by_number(requirement_a_card_executes(card.body or "") or 0)
-        if requirement is None or not requirement.is_live:
+        requirement = (None if kind != "requirement" else
+                       ctx.corpus.by_number(requirement_a_card_executes(card.body or "") or 0))
+        if not only_the_waits and (requirement is None or not requirement.is_live):
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused(
                                    "split_requirement_gone", number=number, language=lang))
@@ -6836,8 +6874,8 @@ class ProductModule:
                         if criteria is not None else None)
         body = before
 
-        if new_criteria is not None and [_as_said(c) for c in new_criteria] != [
-                _as_said(c) for c in old_criteria]:
+        if new_criteria is not None and requirement is not None and [
+                _as_said(c) for c in new_criteria] != [_as_said(c) for c in old_criteria]:
             problem = _split_uncovers(requirement, tickets, card, new_criteria, old_criteria)
             if problem:
                 if problem[0] == "uncovered":
@@ -6853,34 +6891,31 @@ class ProductModule:
             criteria_changed = False
         carried = new_criteria if new_criteria is not None else old_criteria
 
-        old_waits = [str(d) for d in front_matter_of(before).get("depends_on") or []
-                     ] if not isinstance(front_matter_of(before).get("depends_on"), str) else [
-                         str(front_matter_of(before)["depends_on"])]
+        was = parse_ticket_body(id=f"#{number}", title="", body=before, repo="")
+        old_waits = list(was.depends_on)
+        undecided = was.waits_decided is None
         waits_changed = False
         waits: list[str] = []
         if depends_on is not None:
-            waits = list(dict.fromkeys(_as_a_card_ref(d) for d in depends_on if str(d).strip()))
-            # A CARD WHOSE CRITERIA NAME ANOTHER CARD WAITS FOR IT whatever an empty `depends_on`
-            # says (`runtime/waits.py::waits_of` reads the criteria when nothing is declared): told
-            # to wait for nothing it would answer "corrected" and stay held, so it is refused,
-            # naming the card the criterion names (#1082)
-            from beeverforge.runtime.waits import refs_in_criteria
-
-            named = [] if waits else refs_in_criteria(carried, own=str(number))
-            if named:
-                return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
-                                   detail=correction_refused("named_in_criteria", number=number,
-                                                             detail=", ".join(named),
-                                                             language=lang))
-            if waits != old_waits:
-                bad = _a_wait_that_cannot_be(number, waits, tickets,
+            waits = list(dict.fromkeys(
+                _as_a_card_ref(spelled.get(canonical_ref(d).upper(), d))
+                for d in depends_on if str(d).strip()))
+            # A PERSON'S DECISION IS THEIRS EVEN WHEN IT EQUALS THE ONE ON THE CARD: the list the
+            # Tech Lead decided, said again by a person, is re-stamped with who, when and why —
+            # "a person can always overrule, and it sticks". Only the same person saying the same
+            # thing again leaves the card as it is.
+            was_theirs = (not undecided and was.waits_decided.by == actor
+                          and (not because or because == was.waits_decided.because))
+            if waits != old_waits or undecided or not was_theirs:
+                bad = _a_wait_that_cannot_be(number, waits, tickets, stood=old_waits,
                                              default_repo=self._source_repo())
                 if bad:
                     return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused(
                                    "dependency", number=number, detail=bad, language=lang))
                 try:
-                    body = with_depends_on(body, waits)
+                    body = with_depends_on(body, waits, by=actor, at=_now_utc(),
+                                           because=because)
                 except ValueError as exc:
                     return _could_not(correction_refused("failed", number=number, language=lang),
                                       act=f"correct the split of #{number}", cause=exc,
@@ -6922,7 +6957,9 @@ class ProductModule:
                 depends=old_waits if waits_changed else None,
                 now_depends=waits if waits_changed else None,
                 verified=[f"{k} — {v}" for k, v in old_verified.items()] if verified_changed
-                else None, language=lang, agent_name=self._name())
+                else None, language=lang, agent_name=self._name(),
+                undecided=undecided, of_a_requirement=requirement is not None,
+                because=because if waits_changed else "")
             return None
 
         from beeverforge.lifecycle import CardEvent, transition
@@ -7968,36 +8005,45 @@ def _as_a_card_ref(ref: object) -> str:
 
 
 def _a_wait_that_cannot_be(number: str, waits: list[str], tickets, *,
-                           default_repo: str = "") -> str:
+                           default_repo: str = "", stood: list[str] | tuple = ()) -> str:
     """Why `number` cannot wait for `waits` — `""` when it can: a card waits for itself, for a
     card the board does not hold, or in a circle with another (lot 3 S2). A ref qualified with
-    ANOTHER repository is that repository's card, never this board's of the same number."""
+    ANOTHER repository is that repository's card, never the default's of the same number.
+
+    `stood` are the waits the card already carries: one on a card this board does not show is not
+    refused again, or a person could not take another out. Itself and a circle always are."""
     from beeverforge.adapters.tracker.parse import front_matter_of
 
     def canon(ref: str) -> str | tuple[str, str]:
-        # a card of ANOTHER repository is keyed `(repo, number)`: no card of this board has that
-        # key, and it is never shown to anybody (the sentences below name `ref` as it was written)
+        # a card of ANOTHER repository is keyed `(repo, number)`: only a board that shows that
+        # repository has the key, and it is never shown to anybody (the sentences below name `ref`
+        # as it was written)
         repo, bare = split_repo_ref(ref, default_repo)
         if repo and default_repo and repo.lower() != default_repo.lower():
             return (repo.lower(), bare)
         return canonical_ref(bare or ref)
 
-    held = {t.number: t for t in tickets}
+    this = canon(number)
+    held = {canon(t.number): t for t in tickets}
+    known = {*held, *(canon(w) for w in stood)}
     for ref in waits:
-        if canon(ref) == number:
+        if canon(ref) == this:
             return f"itself ({ref})"
-        if canon(ref) not in held:
+        if canon(ref) not in known:
             return f"{ref}, which is not on the board"
-    edges: dict[str, list[str]] = {}
+    edges: dict[str | tuple[str, str], list[str | tuple[str, str]]] = {}
     for n, t in held.items():
-        declared = front_matter_of(t.body or "").get("depends_on") or []
-        edges[n] = [canon(str(d)) for d in ([declared] if isinstance(declared, str) else declared)]
-    edges[number] = [canon(w) for w in waits]
+        # ANOTHER CARD'S FENCE IS TYPED BY HAND: a shape that is neither a ref nor a list (`7`)
+        # is no wait, as the parser reads it, and must not stop this card from being corrected
+        declared = front_matter_of(t.body or "").get("depends_on")
+        edges[n] = [canon(str(d)) for d in ([declared] if isinstance(declared, str) else
+                                            declared if isinstance(declared, list) else [])]
+    edges[this] = [canon(w) for w in waits]
     for ref in waits:
         seen, todo = set(), [canon(ref)]
         while todo:
             at = todo.pop()
-            if at == number:
+            if at == this:
                 return f"{ref}, which already waits for it"
             if at not in seen:
                 seen.add(at)

@@ -16,21 +16,11 @@ MUTATIONS = [
     ("a document or a decision is sent to the builder", READY,
      "    if kind in NOT_FOR_THE_BUILDER:\n", "    if False and kind in NOT_FOR_THE_BUILDER:\n"),
 
-    ("a card may name a card it does not declare", READY,
-     "            if ref == own or ref in declared or ref in out:",
-     "            if ref == own or ref in out:"),
-
-    ("a card is made to wait on work already delivered", READY,
-     '            if states.get(ref, "") in _CLOSED:', "            if False:"),
-
-    ("a number the board does not know is taken for a card", READY,
-     '            if known is not None and ref not in known:',
-     "            if False:"),
-
-    ("a requirement a criterion cites is a card the card waits on", READY,
-     '    found += [f"#{n}" for n in _NAMED.findall(plain)]',
-     '    found += [f"REQ-{n}" for n in re.findall(r"\\bREQ-0*(\\d+)\\b", plain)]\n'
-     '    found += [f"#{n}" for n in _NAMED.findall(plain)]'),
+    # RETIRED 2026-12-10 (#1025): "a card may name a card it does not declare", "a card is made
+    # to wait on work already delivered", "a number the board does not know is taken for a card"
+    # and "a requirement a criterion cites is a card the card waits on" cut the refusal of a card
+    # another card's text names, which is gone: what a card waits for is its decision, never this
+    # check's. The claims that replace them are `waits_are_decisions.py`'s.
 
     ("a quoted table is still material the builder cannot open", READY,
      "        return ()\n    docs = list(card.relevant_docs or [])",
@@ -92,10 +82,8 @@ MUTATIONS = [
      "    if (False and _DOCUMENT_TITLE.match(title) and not _OF_THE_CODE.search(title)\n"),
 
     ("the problems come back in the order they were found, not the card's", READY,
-     "ORDER = (NOT_CODE, UNDECLARED_REFERENCE, UNCITED_MATERIAL, NO_CHECK, MANUAL_UNACCEPTED,\n"
-     "         NO_GATES_KNOWN)",
-     "ORDER = (NO_GATES_KNOWN, MANUAL_UNACCEPTED, NO_CHECK, UNCITED_MATERIAL,\n"
-     "         UNDECLARED_REFERENCE, NOT_CODE)"),
+     "ORDER = (NOT_CODE, UNCITED_MATERIAL, NO_CHECK, MANUAL_UNACCEPTED, NO_GATES_KNOWN)",
+     "ORDER = (NO_GATES_KNOWN, MANUAL_UNACCEPTED, NO_CHECK, UNCITED_MATERIAL, NOT_CODE)"),
 
     ("the fence drops the deliverable", "beeverforge/product/authoring.py",
      '    if deliverable and deliverable != "code":', "    if False:"),
@@ -112,7 +100,6 @@ MUTATIONS = [
     ("a requirement's card is not asked whether it is ready", "beeverforge/product/cards.py",
      "                         ready=True, gates=gates, board=board)",
      "                         ready=False, gates=gates, board=board)", DRAFTED),
-
     ("the pre-flight sizes a card that cannot start", "beeverforge/runtime/temporal/activities.py",
      "    if unready:\n        # S4: material", "    if False:\n        # S4: material"),
 

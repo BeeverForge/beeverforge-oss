@@ -33,22 +33,25 @@ MUTATIONS = [
      "yaml_io.dump(front, default_flow_style",
      "yaml_io.dump({k: v for k, v in front.items() if k != 'depends_on'}, default_flow_style"),
 
+    # RE-PINNED 2026-12-10 (#1025): the merge is the Tech Lead's decision on the child now
     ("the split's own ordering is not merged", ACT,
-     "        waits = [*theirs, *(after or [])]",
-     "        waits = [*theirs]"),
+     "        front[\"depends_on\"] = list(dict.fromkeys([*theirs, *(after or [])]))",
+     "        front[\"depends_on\"] = list(dict.fromkeys([*theirs]))"),
 
     ("the ordering replaces the parent's dependencies", ACT,
-     "        waits = [*theirs, *(after or [])]",
-     "        waits = [*(after or [])] or [*theirs]"),
+     "        front[\"depends_on\"] = list(dict.fromkeys([*theirs, *(after or [])]))",
+     "        front[\"depends_on\"] = list(dict.fromkeys([*(after or [])] or [*theirs]))"),
 
     ("keys the parser does not read are dropped", ACT,
      "yaml_io.dump(front, default_flow_style",
      "yaml_io.dump({k: v for k, v in front.items() if k in ('base_branch', 'belongs_to', "
      "'depends_on', 'relevant_docs')}, default_flow_style"),
 
-    ("an empty fence is written for a parent with none", ACT,
-     "    if front:\n        front = dict(front)",
-     "    if True:\n        front = dict(front)"),
+    # RE-PINNED 2026-12-10 (#1025): a parent with no fence now gives each child a fence carrying
+    # the Tech Lead's decision and nothing else; the cut is the child left undecided again
+    ("a child of a parent with no fence is written undecided", ACT,
+     "    if front is not None:\n        from beeverforge.contracts.ticket import (",
+     "    if front:\n        from beeverforge.contracts.ticket import ("),
 
     ("the fence is not counted toward the limit", ACT,
      "        limit = max(limit - len(fence), 0)\n",

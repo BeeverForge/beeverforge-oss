@@ -29,30 +29,28 @@ CATALOG = "beeverforge/actions/catalog.py"
 MUTATIONS = [
     # ── 1. depends_on is written ───────────────────────────────────────────────────────────────
     ("the fence never carries depends_on, so the queue cannot see what a card builds on", AUTHORING,
-     '        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits else [])',
+     '        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits or waits_by else [])',
      '        [])'),
 
     ("the breakdown hands no base to the card it files, so builds_on stays prose", MODULE,
-     "                                depends_on=filing.depends_on,\n",
-     "                                depends_on=(),\n"),
+     "                                depends_on=filing.depends_on, waits_by=filing.waits_by,\n",
+     "                                depends_on=(), waits_by=filing.waits_by,\n"),
 
     ("a base that was not filed is declared too, as a ref nobody can find", MODULE,
      "                bases = tuple(filed[b - 1].ref for b in getattr(draft, \"builds_on\", None) or []\n"
      "                              if b - 1 in filed and filed[b - 1].ok and filed[b - 1].ref)",
      "                bases = tuple(f\"#{b}\" for b in getattr(draft, \"builds_on\", None) or [])"),
 
-    # ── 2. the criteria are read ───────────────────────────────────────────────────────────────
-    ("a card that declares nothing is never read for the cards its criteria name", WAITS,
-     "    if declared:\n        return declared",
-     "    if True:\n        return declared"),
-
-    ("a card that declares its waits is read for its criteria too", WAITS,
-     "    if declared:\n        return declared",
-     "    if False:\n        return declared"),
-
-    ("a card is held by itself when its criterion names its own number", WAITS,
-     "            if ref.lstrip(\"#\").lower() == mine or ref in found:",
-     "            if ref in found:"),
+    # ── 2. what a card's text names ─────────────────────────────────────────────────────────────
+    # RETIRED 2026-12-13 (#1187): "a card that declares nothing is never read for the cards its
+    # criteria name", "a card that declares its waits is read for its criteria too" and "a card is
+    # held by itself when its criterion names its own number" cut the reading of a card's criteria
+    # for its waits, which is gone: `waits_of` reads the decision only, held by the rows of
+    # `waits_are_decisions.py`.
+    ("a card is asked about itself when its text names its own number", WAITS,
+     "                if key in (own, parent) or key in seen:",
+     "                if key in seen:",
+     f"{TEST}::test_what_a_card_names_is_read_by_one_pure_function_and_only_to_ask_the_judge"),
 
     ("a card named in a URL fragment or a word is a wait", WAITS,
      "_CARD_REF = re.compile(r\"(?<![\\w/&#.-])((?:[\\w.-]+/[\\w.-]+)?#\\d+)\\b(?!\\.\\d)\")",
@@ -113,12 +111,12 @@ MUTATIONS = [
      "    if False:\n        note += (words[\"was_criteria\"]"),
 
     ("a card that is not a requirement's is split-corrected", MODULE,
-     "        if kind != \"requirement\":\n            if kind:",
+     "        if kind != \"requirement\" and not only_the_waits:\n            if kind:",
      "        if False:\n            if kind:"),
 
     ("a card of a requirement replaced or dropped is split-corrected", MODULE,
-     "        if requirement is None or not requirement.is_live:",
-     "        if requirement is None:"),
+     "        if not only_the_waits and (requirement is None or not requirement.is_live):",
+     "        if not only_the_waits and requirement is None:"),
 
     ("a card the factory has is split-corrected", MODULE,
      "            if not stage or has_started(stage):\n                return WriteResult(ok=False, ref=f\"#{number}\", refusal=NOT_WAITING,",
@@ -138,20 +136,20 @@ MUTATIONS = [
 
     # ── 5. a wait is for a card that exists, not itself, in no circle ──────────────────────────
     ("a card may wait for itself", MODULE,
-     "        if canon(ref) == number:\n            return f\"itself ({ref})\"",
+     "        if canon(ref) == this:\n            return f\"itself ({ref})\"",
      "        if False:\n            return f\"itself ({ref})\""),
 
     ("a card may wait for a card the board does not hold", MODULE,
-     "        if canon(ref) not in held:",
+     "        if canon(ref) not in known:",
      "        if False:"),
 
     ("two cards may wait for each other", MODULE,
-     "            if at == number:\n                return f\"{ref}, which already waits for it\"",
+     "            if at == this:\n                return f\"{ref}, which already waits for it\"",
      "            if False:\n                return f\"{ref}, which already waits for it\""),
 
     ("the dependency is written without the fence's other keys", AUTHORING,
-     "        front[\"depends_on\"] = waits\n    else:",
-     "        front = {\"depends_on\": waits}\n    else:"),
+     "    front[\"depends_on\"] = waits\n    front[DECIDED_BY]",
+     "    front = {\"depends_on\": waits}\n    front[DECIDED_BY]"),
 
     # ── 6. the two paths are said, and the row is the one door ─────────────────────────────────
     ("the refusal of a requirement's card does not say it can be realigned", VOICE,
@@ -189,9 +187,9 @@ MUTATIONS = [
      "        is_open = [d for d in held_by if d not in unread]\n",
      "        is_open = list(held_by)\n"),
 
-    ("a card whose criteria name a card is told it waits for nothing", MODULE,
-     "            named = [] if waits else refs_in_criteria(carried, own=str(number))\n",
-     "            named = []\n"),
+    # RETIRED 2026-12-13 (#1187): "a card whose criteria name a card is told it waits for nothing"
+    # cut the refusal `named_in_criteria`, which is gone: such a card CAN be told it waits for
+    # nothing (`test_a_card_whose_criterion_names_another_is_corrected_to_wait_for_nothing`).
 
     ("a card that is open is never recorded as open", ACTIVITIES,
      "            if card is not None and not closed and not from_the_column:\n",

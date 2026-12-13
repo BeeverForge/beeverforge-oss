@@ -582,8 +582,10 @@ def test_a_card_with_other_problems_too_is_returned_as_before(tmp_path, monkeypa
     card's, and the product role is not asked."""
     from beeverforge.runtime.temporal.io import PreflightInput
 
+    # a second problem the record cannot settle: the deliverable is a decision, not code (a card
+    # another card's text names is none since #1025 — what a card waits for is its decision)
     ticket = _ticket(acceptance_criteria=[AcceptanceCriterion(
-        text="Covers table B8 of the decision package and what #29 produces")])
+        text="Covers table B8 of the decision package")], deliverable="decision")
     role = _Role(_answer_from_the_record())
     w = _preflight_world(tmp_path, monkeypatch, ticket, role=role,
                          sizer='{"verdict": "fit", "reasons": "ok"}')

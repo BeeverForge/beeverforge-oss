@@ -20,11 +20,13 @@ PARSE = "beeverforge/adapters/tracker/parse.py"
 
 MUTATIONS = [
     ("M1 a bare string is not read as one ref", PARSE,
-     "    if isinstance(deps, str):\n        return [deps] if deps else []\n",
+     "    if isinstance(deps, str):\n        # `depends_on: none` is a person's \"it waits for nothing\" "
+     "(#1025), never a card named none\n"
+     "        return [deps] if deps and deps.strip().lower() != _NOTHING else []\n",
      "",
      f"{TEST}::test_a_bare_string_is_read_as_one_dependency"),
     ("M2 any other shape reaches list(...)", PARSE,
-     "    if isinstance(deps, list):\n        return list(deps)\n",
+     "    if isinstance(deps, list):\n        # `none` IS NEVER A CARD CALLED NONE, in a list as in the bare word\n        return [d for d in deps if str(d).strip().lower() != _NOTHING]\n",
      "    return list(deps)\n",
      f"{TEST}::test_a_bare_number_reads_as_no_dependency_and_warns"),
     ("M3 the other shape is dropped with no warning", PARSE,

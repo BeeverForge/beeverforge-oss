@@ -6317,16 +6317,20 @@ async def _product_correct_card(*, project: str, number: str, by: Actor, text: s
 
 async def _product_correct_split(*, project: str, number: str, by: Actor, criteria: object = None,
                                  depends_on: object = None, verified_by: object = None,
-                                 yes: object = False) -> Outcome:
+                                 reason: object = "", yes: object = False) -> Outcome:
     """Correct how the work of a requirement is split on one of its cards — the criteria it
     carries, how each is verified, which cards it waits for — with the requirement untouched
     (lot 3 S2, #1015).
 
-    THE ONE DOOR for the panel, the CLI and the Tech Lead. What the product promises is still
-    changed in the requirement (`product_align_card` follows); this is the other half. It spends no
-    agent pass. `criteria` is a list or one criterion per line, `depends_on` a list or
-    comma-separated refs (`none` alone clears them; empty or absent leaves them), `verified_by`
-    a mapping or one `criterion => how` per line."""
+    THE ONE DOOR for the panel, the CLI, the product owner's act and the Tech Lead. What the
+    product promises is still changed in the requirement (`product_align_card` follows); this is
+    the other half. It spends no agent pass. `criteria` is a list or one criterion per line,
+    `depends_on` a list or comma-separated refs (`none` alone says it waits for nothing; empty or
+    absent leaves them), `verified_by` a mapping or one `criterion => how` per line.
+
+    WHAT A CARD WAITS FOR IS A PERSON'S DECISION HERE (#1025), on ANY card the factory has not
+    taken up — one typed on the board included: `depends_on` alone is written with who decided,
+    when and `reason`, and it sticks — no later read or poll guesses it again."""
     import asyncio
 
     module, proj, bad = _product_module(project, by=by)
@@ -6359,10 +6363,20 @@ async def _product_correct_split(*, project: str, number: str, by: Actor, criter
         return refused(INVALID, f"say what to change on #{ref}: its criteria, how each is "
                                 f"verified or what it waits for — a correction with none changes "
                                 f"nothing.")
+    why = " ".join(str(reason or "").split())
+    from beeverforge.product.engine import DICTATED_LIMIT
+
+    if len(why) > DICTATED_LIMIT:
+        return refused(INVALID, f"nothing was changed: the reason is {len(why)} characters and "
+                                f"at most {DICTATED_LIMIT} are recorded — say it shorter.")
     result = await asyncio.to_thread(lambda: module.correct_split(
         ref, actor=by.id, criteria=bar or None,
         depends_on=waits if (waits or clears) else None,
-        verified_by=how or None))
+        verified_by=how or None, **({"because": why} if why else {})))
+    if getattr(result, "ok", False) and getattr(result, "existed", False):
+        # ALREADY SO: the module wrote nothing, and "corrected" would say it did
+        return _write_outcome(result, did=f"nothing was changed on #{ref}: it already says so",
+                              project=proj.name)
     return _write_outcome(result, did=f"corrected the split of #{ref}", project=proj.name)
 
 
@@ -13464,15 +13478,19 @@ CATALOG: dict[str, ActionSpec] = {
             scope=PRODUCT,
             summary="correct how the work of a requirement is split on one of its cards — the "
                     "criteria it carries, how each is verified, which cards it waits for — "
-                    "without changing the requirement",
+                    "without changing the requirement; what any card not started waits for is "
+                    "decided here",
             run=_product_correct_split,
             refuses=(INVALID, DENIED, NOT_FOUND, CONFLICT, UNAVAILABLE, FAILED),
             required=("project", "number"),
-            optional=("criteria", "depends_on", "verified_by", "yes"),
+            optional=("criteria", "depends_on", "verified_by", "reason", "yes"),
             choose_when="when a card of a requirement should carry other criteria, be verified "
                         "another way or wait for another card, and what the product promises is "
                         "the same — a criterion no other card carries is never dropped; a change "
-                        "of promise goes through the requirement and `product_align_card`",
+                        "of promise goes through the requirement and `product_align_card`. AND "
+                        "WHENEVER A PERSON SAYS WHAT A CARD WAITS FOR IS WRONG (\"#134 does not "
+                        "wait for #146\"): `depends_on=none` (it waits for no card) or the list, "
+                        "on any card not started — never send them to the factory's owner",
         ),
         ActionSpec(
             name="product_align_card",
