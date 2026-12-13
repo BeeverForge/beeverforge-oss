@@ -1420,8 +1420,10 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                      verdict="fit")
             try:
                 _queued(project, tracker).comment(ticket.id, note)
-            except Exception:  # noqa: BLE001 — the note is best-effort, the child still runs
-                activity.logger.warning("could not note the re-size of #%s", inp.issue)
+            except Exception as exc:
+                # the note is best-effort, the child still runs
+                activity.logger.warning("could not note the re-size of #%s: %s", inp.issue,
+                                        str(exc)[:120])
             return PreflightVerdict(verdict="fit", reasons=note)
         if verdict.verdict == "split" and not (
                 1 <= len(verdict.children) <= _MAX_RESIZE_CHILDREN):
