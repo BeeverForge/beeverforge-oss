@@ -568,13 +568,45 @@ def _depends_on(fm: dict, card_id: str) -> list[str]:
     if deps is None:
         return []
     if isinstance(deps, str):
-        return [deps] if deps else []
+        # `depends_on: none` is a person's "it waits for nothing" (#1025), never a card named none
+        return [deps] if deps and deps.strip().lower() != _NOTHING else []
     if isinstance(deps, list):
-        return list(deps)
+        # `none` IS NEVER A CARD CALLED NONE, in a list as in the bare word
+        return [d for d in deps if str(d).strip().lower() != _NOTHING]
     log.warning("the card %s writes depends_on as %s, neither one ref nor a list of refs: "
                 "reading it as no dependency — write one ref (depends_on: \"#7\") or a list "
                 "(depends_on: [\"#7\", \"#8\"])", card_id, repr(deps)[:120])
     return []
+
+
+#: The word a person writes for "this card waits for no other card" (`depends_on: none`).
+_NOTHING = "none"
+
+
+def _waits_decided(fm: dict):
+    """WHETHER WHAT THE CARD WAITS FOR WAS DECIDED (#1025): a `WaitsDecision` — who, when, from
+    which sentence — or None when nobody did.
+
+    THREE STATES ON THE CARD: no `depends_on` key is "not decided"; `depends_on: []` (or `none`) is
+    "decided: nothing", a lasting answer no later read undoes; a ref or a list is "decided: these".
+    A key left blank (`depends_on:`) or written in a shape that is not a ref is no answer, unless
+    the fence also says who decided (`depends_on_decided_by`)."""
+    from beeverforge.contracts.ticket import (
+        DECIDED_AT,
+        DECIDED_BECAUSE,
+        DECIDED_BY,
+        WaitsDecision,
+    )
+
+    deps = fm.get("depends_on")
+    if deps is not None and not isinstance(deps, (list, str)):
+        return None  # a shape that is no ref and no list is NO ANSWER, whoever is named beside it
+    answered = isinstance(deps, list) or (isinstance(deps, str) and bool(deps.strip()))
+    if not answered and not str(fm.get(DECIDED_BY) or "").strip():
+        return None
+    return WaitsDecision(by=str(fm.get(DECIDED_BY) or "").strip(),
+                         at=str(fm.get(DECIDED_AT) or "").strip(),
+                         because=str(fm.get(DECIDED_BECAUSE) or "").strip())
 
 
 def _with_their_checks(items: list[str], fm: dict) -> list[AcceptanceCriterion]:
@@ -602,6 +634,7 @@ def parse_ticket_body(*, id: str, title: str, body: str, repo: str) -> Ticket:
         acceptance_criteria=_with_their_checks(
             _criteria_items(s.get("acceptance criteria", "")), fm),
         depends_on=_depends_on(fm, id),
+        waits_decided=_waits_decided(fm),
         relevant_docs=list(fm.get("relevant_docs", []) or []),
         deliverable=str(fm.get("deliverable") or "").strip().lower() or None,
         manual_verify=fm.get("manual_verify") is True,

@@ -967,7 +967,8 @@ def requirement_file(requirement, *, requirements_dir: str = "") -> str:
 def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
                             depends_on: tuple[str, ...] | list[str] = (), *,
                             deliverable: str = "", manual_verify: bool = False,
-                            proves_with: tuple[str, ...] = ()) -> list[str]:
+                            proves_with: tuple[str, ...] = (), waits_by: str = "",
+                            waits_at: str = "") -> list[str]:
     """`requester:` (and `requester_forge:`) as YAML front matter — the machine-readable half of
     `Pedido por`.
 
@@ -981,7 +982,9 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
     `belongs_to` is the repository a card filed outside it belongs to (#665), read back by the
     queue, the pickup and the pre-flight so that it is never run in another one.
     `depends_on` is the cards this one waits for, written once they are filed (lot 3 S2): the
-    pickup reads it (`scan_todo`), where the prose `## Waiting on` is read by nobody.
+    pickup reads it (`scan_todo`), where the prose `## Waiting on` is read by nobody. With
+    `waits_by` it is A DECISION (#1025): written even when it is empty — the card waits for
+    nothing, and no later read guesses otherwise — beside who decided and when (`waits_at`).
 
     THE READINESS KEYS (S1): `deliverable:` when the card delivers something other than code,
     `manual_verify: true` when a criterion is verified by a person, and `proves_with:` (one entry
@@ -994,7 +997,13 @@ def _requester_front_matter(who: str, forge: str = "", belongs_to: str = "",
     keys = ([f"requester: {json.dumps(who, ensure_ascii=False)}"] if who else []) + (
         [f"requester_forge: {json.dumps(forge, ensure_ascii=False)}"] if forge else []) + (
         [f"belongs_to: {json.dumps(belongs_to, ensure_ascii=False)}"] if belongs_to else []) + (
-        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits else [])
+        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits or waits_by else [])
+    if waits_by:
+        from beeverforge.contracts.ticket import DECIDED_AT, DECIDED_BY
+
+        keys.append(f"{DECIDED_BY}: {json.dumps(waits_by, ensure_ascii=False)}")
+        if waits_at:
+            keys.append(f"{DECIDED_AT}: {json.dumps(waits_at)}")
     if deliverable and deliverable != "code":
         keys.append(f"deliverable: {json.dumps(deliverable)}")
     if manual_verify:
@@ -1403,12 +1412,17 @@ def must_be_true(requirement_body: str) -> list[str]:
     return items
 
 
-def with_depends_on(body: str, refs: list[str] | tuple[str, ...]) -> str:
-    """`body` with its fence's `depends_on` set to `refs` (removed when none), every other key and
-    every line after the fence as it was (lot 3 S2). A body with no fence gains one.
+def with_depends_on(body: str, refs: list[str] | tuple[str, ...], *, by: str, at: str = "",
+                    because: str = "") -> str:
+    """`body` with its fence saying what the card waits for — `refs` — as a DECISION (#1025):
+    `depends_on` written even when it is empty (the lasting "nothing"), and beside it who decided
+    (`by`), when (`at`) and the sentence it relied on (`because`, left out when there is none, so
+    an old reason never outlives the decision it explained). Every other key and every line after
+    the fence as it was (lot 3 S2). A body with no fence gains one.
 
     Raises `ValueError` when the fence cannot be read: a card whose front matter does not parse is
     body text to every reader, so writing a key into it would not be read either."""
+    from beeverforge.contracts.ticket import DECIDED_AT, DECIDED_BECAUSE, DECIDED_BY
     from beeverforge.util import yaml_io
 
     waits = list(dict.fromkeys(str(r).strip() for r in refs or () if str(r).strip()))
@@ -1425,12 +1439,15 @@ def with_depends_on(body: str, refs: list[str] | tuple[str, ...]) -> str:
             if not isinstance(loaded, dict):
                 raise ValueError("the front matter of the card is not a mapping")
             front, rest = loaded, parts[2]
-    if waits:
-        front["depends_on"] = waits
-    else:
-        front.pop("depends_on", None)
-    if not front:
-        return rest.lstrip("\n") if text.startswith("---") else rest
+    for key in ("depends_on", DECIDED_BY, DECIDED_AT, DECIDED_BECAUSE):
+        front.pop(key, None)
+    front["depends_on"] = waits
+    front[DECIDED_BY] = " ".join(str(by or "").split())
+    if at:
+        front[DECIDED_AT] = str(at)
+    if " ".join(str(because or "").split()):
+        # WHOLE, NEVER CUT HERE: a sentence is bounded by whoever decides with it
+        front[DECIDED_BECAUSE] = " ".join(str(because).split())
     fence = "---\n" + yaml_io.dump(front, default_flow_style=False, sort_keys=False,
                                    allow_unicode=True) + "---"
     return fence + (rest if rest.startswith("\n") else "\n" + rest)
@@ -1448,7 +1465,8 @@ def requirement_a_card_executes(body: str) -> int | None:
 def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
                commit: str = "", docs_url: str = "", awaiting: str = "",
                requester: str = "", requester_forge: str = "", belongs_to: str = "",
-               depends_on: tuple[str, ...] | list[str] = ()) -> str:
+               depends_on: tuple[str, ...] | list[str] = (), waits_by: str = "",
+               waits_at: str = "") -> str:
     """An issue that cites the requirement it executes — path, and the commit it was read from.
 
     The citation is what makes the issue a unit of EXECUTION rather than a second, drifting copy of
@@ -1464,14 +1482,22 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
     `github.com` link to a repository that may belong to somebody else. The provenance line is the
     one thing that makes an authored issue auditable, so a wrong link there is strictly worse than
     none — and only the caller, which can reach the project's forge, knows the right one
-    (`ProductModule._docs_url`)."""
+    (`ProductModule._docs_url`).
+
+    `waits_by` (and `waits_at`) say the card's writer DECIDED what it waits for (#1025): the
+    breakdown's cards are written decided, even when they wait for nothing. Without it the body is
+    the one it always was."""
     checks = tuple((draft.proves_with + [""] * len(draft.acceptance_criteria))
                    [:len(draft.acceptance_criteria)])
+    # A DRAFT THAT GAVE NO ANSWER decided nothing, and its card is filed undecided — unless it
+    # builds on a card of its own breakdown (`depends_on`): that wait is the writer's decision
+    decided = draft.depends_on is not None or bool(depends_on)
     parts = [*_requester_front_matter(
                  requester, requester_forge, belongs_to,
-                 tuple(dict.fromkeys([*(depends_on or ()), *draft.depends_on])),
+                 tuple(dict.fromkeys([*(depends_on or ()), *(draft.depends_on or ())])),
                  deliverable=draft.deliverable,
-                 manual_verify=any("manual" in c.lower() for c in checks), proves_with=checks),
+                 manual_verify=any("manual" in c.lower() for c in checks), proves_with=checks,
+                 waits_by=waits_by if decided else "", waits_at=waits_at if decided else ""),
              f"## Objective\n\n{draft.objective.strip()}", ""]
     if draft.acceptance_criteria:
         parts += ["## Acceptance criteria", ""]

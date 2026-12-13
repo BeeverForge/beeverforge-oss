@@ -1245,10 +1245,18 @@ def vet_issue(fields: dict, *, body_of: Callable[[dict], str], source: str, rubr
         if not isinstance(again, dict):
             # the same input would reach the same verdict: a judge call spent for nothing
             break
+        from beeverforge.product.role import IssueDraft
+
         fields = {**fields, **{k: again[k] for k in
                                ("title", "objective", "acceptance_criteria", "out_of_scope",
                                 "proves_with", "depends_on")
                                if k in again}}
+        # READ AS THE FIRST DRAFT WAS: what the second one says the card waits for, and how each
+        # criterion is proven, go through the draft's own readers, never raw
+        for key, read in (("depends_on", IssueDraft._cards_as_text),
+                          ("proves_with", IssueDraft._entries_as_text)):
+            if key in again:
+                fields[key] = read(fields[key])
     return None, _refused_why(feedback, said, language)
 
 

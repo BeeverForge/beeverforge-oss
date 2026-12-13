@@ -29,12 +29,12 @@ CATALOG = "beeverforge/actions/catalog.py"
 MUTATIONS = [
     # ── 1. depends_on is written ───────────────────────────────────────────────────────────────
     ("the fence never carries depends_on, so the queue cannot see what a card builds on", AUTHORING,
-     '        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits else [])',
+     '        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits or waits_by else [])',
      '        [])'),
 
     ("the breakdown hands no base to the card it files, so builds_on stays prose", MODULE,
-     "                                depends_on=filing.depends_on,\n",
-     "                                depends_on=(),\n"),
+     "                                depends_on=filing.depends_on, waits_by=filing.waits_by,\n",
+     "                                depends_on=(), waits_by=filing.waits_by,\n"),
 
     ("a base that was not filed is declared too, as a ref nobody can find", MODULE,
      "                bases = tuple(filed[b - 1].ref for b in getattr(draft, \"builds_on\", None) or []\n"
@@ -150,8 +150,8 @@ MUTATIONS = [
      "            if False:\n                return f\"{ref}, which already waits for it\""),
 
     ("the dependency is written without the fence's other keys", AUTHORING,
-     "        front[\"depends_on\"] = waits\n    else:",
-     "        front = {\"depends_on\": waits}\n    else:"),
+     "    front[\"depends_on\"] = waits\n    front[DECIDED_BY]",
+     "    front = {\"depends_on\": waits}\n    front[DECIDED_BY]"),
 
     # ── 6. the two paths are said, and the row is the one door ─────────────────────────────────
     ("the refusal of a requirement's card does not say it can be realigned", VOICE,
