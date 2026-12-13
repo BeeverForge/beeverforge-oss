@@ -1236,9 +1236,10 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
                                   inp.issue)
                 judging["ticket"], judging["asked"] = card, _waits_to_judge(project, tracker,
                                                                            card)
-            except Exception as exc:  # noqa: BLE001 — an unread card is sized as it was
+            except Exception as exc:  # noqa: BLE001 — an unread card is not started (`degrade`)
                 activity.logger.warning("BEEVERFORGE_WAITS_UNREAD %s %s — what its text names "
-                                        "could not be read (%s); it is sized as before",
+                                        "could not be read (%s); it is not started, and is tried "
+                                        "again at the next poll",
                                         inp.project, inp.issue, str(exc)[:160])
                 # COULD NOT TELL IS NOT "NOTHING TO DECIDE": what the card names is unknown, so
                 # it is neither started nor sized as before (`degrade` answers `undecided`)
@@ -1250,6 +1251,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
             said = (f"{inp.project}#{inp.issue} could not be read ({judging['unread']}), so "
                     f"nobody can tell whether it waits for another card: it stays queued and is "
                     f"tried again at the next poll")
+            _pf_emit(events, inp.project, inp.issue, "warning", said, verdict="undecided")
             return PreflightVerdict(verdict="undecided", reasons=said)
         if to_judge():
             return _the_judge_could_not_run(project, tracker, judging["ticket"], judging["asked"],
@@ -5211,7 +5213,10 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                 _say_on_the_card, project, tracker, ref,
                 said_waits([spelled[d] for d in is_open], language=language,
                            decision=getattr(read.get(ref), "waits_decided", None),
-                           card=getattr(read.get(ref), "id", None) or ref))
+                           # the reference this scan asks by, never the id the tracker answers:
+                           # on a board of two repositories `acme/web#4` is answered as `#4`,
+                           # which is the default repository's card
+                           card=ref))
     return out
 
 

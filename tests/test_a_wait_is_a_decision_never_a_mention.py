@@ -28,6 +28,7 @@ WHAT THESE TESTS PIN — the rule, and the design's proof:
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import re
@@ -812,6 +813,27 @@ def test_a_card_of_a_second_repository_is_judged_and_written_where_it_lives(star
         "acme/web#7"]
 
 
+def test_a_card_of_a_second_repository_is_held_under_its_own_name_and_told_once(start, monkeypatch,
+                                                                                tmp_path):
+    """The pickup's sentence is the one the decision already said: it names `acme/web#4`, the card, and
+    never `#4`, which the tracker answers it with and which is the default repository's card."""
+    board = _TwoRepositories([])
+    board.cards = {c.id: c for c in (card("the tables belong to #7", id="acme/web#4"),
+                                     card("x", id="acme/web#7"))}
+    start(board, _Sizer(_judged(("acme/web#7", True, "the tables belong to #7"))))
+    [decided] = board.on("acme/web#4")
+    [(_, body)] = board.bodies
+    read = {"acme/web#4": parse_ticket_body(id="#4", title="t", body=body, repo="acme/web"),
+            "acme/web#7": card("x", id="#7")}
+    said, _ = _world(monkeypatch, tmp_path, cards=[])
+
+    admitted = asyncio.run(acts._not_while_a_prerequisite_is_open(
+        "dsk", list(read), list(read), read, tracker=acts._tracker_for(None)))
+
+    assert admitted == ["acme/web#7"]
+    assert [(ref, text) for ref, text in said] == [("acme/web#4", decided)]
+
+
 def test_when_nobody_can_be_asked_the_card_goes_to_a_person_with_the_question(start):
     from beeverforge.runtime.temporal import asks
 
@@ -943,6 +965,7 @@ def test_a_card_that_could_not_be_read_at_its_start_is_neither_started_nor_sized
 
     assert verdict.verdict == "undecided", verdict
     assert moves == [] and "BEEVERFORGE_WAITS_UNREAD" in caplog.text
+    assert "it is not started" in caplog.text and "sized as before" not in caplog.text
 
 
 def test_what_a_card_names_and_the_board_cannot_say_is_logged_by_name(caplog):

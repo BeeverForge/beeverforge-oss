@@ -143,4 +143,8 @@ MUTATIONS = [
     ("a wait is said in English to every project", WAITS,
      "    return _pick(_SAID, language)",
      '    return _SAID["en"]'),
+
+    ("a held card of a second repository is named as the default repository's", ACTIVITIES,
+     "                           card=ref))\n",
+     "                           card=getattr(read.get(ref), \"id\", None) or ref))\n"),
 ]
