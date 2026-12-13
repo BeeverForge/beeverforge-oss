@@ -42,17 +42,6 @@ MUTATIONS = [
      "                bases = tuple(f\"#{b}\" for b in getattr(draft, \"builds_on\", None) or [])"),
 
     # ── 2. the criteria are read ───────────────────────────────────────────────────────────────
-    ("a card that declares nothing is never read for the cards its criteria name", WAITS,
-     "    if declared:\n        return declared",
-     "    if True:\n        return declared"),
-
-    ("a card that declares its waits is read for its criteria too", WAITS,
-     "    if declared:\n        return declared",
-     "    if False:\n        return declared"),
-
-    ("a card is held by itself when its criterion names its own number", WAITS,
-     "            if ref.lstrip(\"#\").lower() == mine or ref in found:",
-     "            if ref in found:"),
 
     ("a card named in a URL fragment or a word is a wait", WAITS,
      "_CARD_REF = re.compile(r\"(?<![\\w/&#.-])((?:[\\w.-]+/[\\w.-]+)?#\\d+)\\b(?!\\.\\d)\")",
@@ -188,10 +177,6 @@ MUTATIONS = [
     ("a prerequisite that could not be read is said on the card as open", ACTIVITIES,
      "        is_open = [d for d in held_by if d not in unread]\n",
      "        is_open = list(held_by)\n"),
-
-    ("a card whose criteria name a card is told it waits for nothing", MODULE,
-     "            named = [] if waits else refs_in_criteria(carried, own=str(number))\n",
-     "            named = []\n"),
 
     ("a card that is open is never recorded as open", ACTIVITIES,
      "            if card is not None and not closed and not from_the_column:\n",

@@ -88,8 +88,8 @@ def judge(project, cards, *, tracker=None, language: str | None = None,
     raised is logged and LEFT OUT of the answer -- "could not ask" is not a verdict, and a false
     alarm here is a message to a person. `siblings` are the cards read as the card's neighbours (the
     queue, for a card about to join it); they default to `cards`.
-    `tracker` lets the check read the state of the cards a criterion names; without it every
-    reference counts, as the check's own contract says for "board not asked".
+    `tracker` is taken and not read since #1025: it read the state of the cards a criterion
+    names, for a refusal that no longer exists — what a card waits for is its own decision.
     `judged`, when given, is filled with the refs whose verdict is CONCLUSIVE: a card the check
     blocked, or one it cleared with the project's gates known. A card whose check raised, or that
     was cleared without the gates (the manifest could not be read), is not in it: a caller that
@@ -113,16 +113,7 @@ def judge(project, cards, *, tracker=None, language: str | None = None,
     out: dict[str, NotReady | None] = {}
     for card in cards or []:
         try:
-            board = None
-            if tracker is not None and hasattr(module, "mentioned"):
-                board = {}
-                for ref in module.mentioned(card)[:8]:
-                    try:
-                        board[ref] = str(getattr(tracker.get_ticket(ref), "state", None) or "open")
-                    except Exception as exc:  # noqa: BLE001 -- a ref the tracker does not know
-                        log.info("readiness: %s is not a card of this board (%s)", ref,
-                                 str(exc)[:80])
-            found = module.readiness(card, around, board=board, gates=gates, builder_reach=None)
+            found = module.readiness(card, around, gates=gates, builder_reach=None)
             blocking = [p for p in found if p.kind in blocking_kinds]
             ref = str(card.id).lstrip("#")
             out[ref] = (NotReady(ref=ref, title=str(getattr(card, "title", "") or ""),

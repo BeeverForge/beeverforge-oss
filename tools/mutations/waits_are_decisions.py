@@ -3,18 +3,28 @@
 THE CLAIMS, each held by `tests/test_a_wait_is_a_decision_never_a_mention.py` unless a row names
 another target:
 
+  1. **No door reads a mention as a wait**: the reader reads `depends_on` only.
   2. **Three states on the card**: `depends_on: []` and `none` are "decided: nothing", written even
      when empty, with who decided, when and the sentence — and an old reason never outlives the
      decision it explained.
-  3. **The Tech Lead's cards are decided when written**: the breakdown's.
+  3. **The Tech Lead's cards are decided when written**: the breakdown's, and a split's children.
 """
 
 TEST = "tests/test_a_wait_is_a_decision_never_a_mention.py"
 
+WAITS = "beeverforge/runtime/waits.py"
 PARSE = "beeverforge/adapters/tracker/parse.py"
 AUTHORING = "beeverforge/product/authoring.py"
+ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+CARDS_MD = "beeverforge/org_defaults/roles/techlead_cards.md"
 
 MUTATIONS = [
+    # ── 1. no door reads a mention as a wait ───────────────────────────────────────────────────
+    ("a card that declares nothing waits for the cards its text names again", WAITS,
+     '                        NOT_A_CARD, where or "?", cut)\n    return out\n',
+     '                        NOT_A_CARD, where or "?", cut)\n'
+     '    return out or [ref for ref, _ in named_in(card)]\n'),
+
     # ── 2. three states on the card ────────────────────────────────────────────────────────────
     ("an empty depends_on is read as nobody decided", PARSE,
      "    answered = isinstance(deps, list) or (isinstance(deps, str) and bool(deps.strip()))",
@@ -38,4 +48,13 @@ MUTATIONS = [
     ("a breakdown's card that waits for nothing is written undecided", AUTHORING,
      '        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits or waits_by else [])',
      '        [f"depends_on: {json.dumps(waits, ensure_ascii=False)}"] if waits else [])'),
+
+    ("a split's child is not the Tech Lead's decision", ACTIVITIES,
+     "        front[DECIDED_BY] = TECH_LEAD\n",
+     ""),
+
+    ("the writer of the cards is no longer told to decide for every card a text names", CARDS_MD,
+     "leave it out. `\"depends_on\": []` says the card waits for no card of the board, and that is "
+     "an\nanswer, not an omission.",
+     "leave it out."),
 ]

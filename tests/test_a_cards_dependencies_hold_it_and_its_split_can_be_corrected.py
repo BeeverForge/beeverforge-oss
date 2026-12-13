@@ -11,7 +11,8 @@ WHAT THESE TESTS PIN:
 
   1. a breakdown writes `depends_on` in the fence of every card that builds on a card it filed,
      and keeps the prose for a base that was not filed;
-  2. the pickup holds a card on the cards its criteria name when it declares none (legacy cards),
+  2. the pickup holds a card on the cards its `depends_on` names — never on a card its text only
+     names, which is decided at its start (#1025, `test_a_wait_is_a_decision_never_a_mention.py`) —
      starts a chain queued in the wrong order in dependency order, says on the card which card it
      waits for, and REPORTS, never waits for ever, a wait on a card closed without delivery or not
      found;
@@ -202,31 +203,6 @@ def test_a_chain_of_three_queued_in_the_wrong_order_starts_in_dependency_order(
     assert _scan() == []
 
 
-def test_the_chain_is_also_read_from_the_criteria_of_cards_that_declare_nothing(
-        monkeypatch, tmp_path):
-    cards = [("3", [], ["it works with what #2 delivers"]),
-             ("2", [], ["it builds on #1 being in place"]), ("1", [], ["it starts"])]
-    _world(monkeypatch, tmp_path, cards=cards)
-    _floor(monkeypatch, 3)
-
-    assert _scan() == ["1"]
-
-
-def test_the_card_53_shape_the_card_naming_other_cards_does_not_start_before_them(
-        monkeypatch, tmp_path):
-    """card #53 named #47 and #48 in its criterion and was queued with them: it started first."""
-    cards = [("53", [], ["The report matches the totals produced by the cards #47 and #48"]),
-             ("47", [], ["it totals"]), ("48", [], ["it groups"])]
-    _world(monkeypatch, tmp_path, cards=cards)
-    _floor(monkeypatch, 3)
-
-    assert _scan() == ["47", "48"]
-
-    _world(monkeypatch, tmp_path, cards=cards[:1], running=["47"])
-
-    assert _scan() == [], "the card started while one of the cards it names was running"
-
-
 def test_a_declared_dependency_wins_over_what_the_criteria_mention(monkeypatch, tmp_path):
     cards = [("5", ["1"], ["unrelated to #2"]), ("2", [], ["x"]), ("1", [], ["y"])]
     _world(monkeypatch, tmp_path, cards=cards)
@@ -244,8 +220,8 @@ def test_a_card_naming_itself_is_not_held_by_itself(monkeypatch, tmp_path):
 
 def test_the_board_says_which_card_a_card_waits_for_once(monkeypatch, tmp_path):
     said, _ = _world(monkeypatch, tmp_path,
-                     cards=[("53", [], ["after #47 and #48 are delivered"]), ("47", [], ["a"]),
-                            ("48", [], ["b"])])
+                     cards=[("53", ["47", "48"], ["after #47 and #48 are delivered"]),
+                            ("47", [], ["a"]), ("48", [], ["b"])])
     _floor(monkeypatch, 3)
 
     _scan()
@@ -288,7 +264,7 @@ def test_a_wait_on_a_card_closed_without_delivery_is_reported_and_does_not_hold(
 
 
 def test_a_wait_on_a_card_that_is_not_found_is_reported_and_does_not_hold(monkeypatch, tmp_path):
-    said, _ = _world(monkeypatch, tmp_path, cards=[("5", [], ["it follows #404"])])
+    said, _ = _world(monkeypatch, tmp_path, cards=[("5", ["404"], ["it follows #404"])])
     _floor(monkeypatch, 2)
 
     assert _scan() == ["5"]
@@ -305,15 +281,6 @@ def test_a_card_waiting_on_a_card_open_in_the_backlog_is_held_there(monkeypatch,
 
     assert _scan() == [], "B started beside a prerequisite nobody has delivered"
     assert len(said) == 1 and said[0][0] == "5" and "#9" in said[0][1], said
-
-
-def test_the_card_a_criterion_names_holds_while_it_is_open_in_the_backlog(monkeypatch, tmp_path):
-    before = Ticket(id="9", title="Front", objective="x", repo="acme/api", state="open")
-    _world(monkeypatch, tmp_path, cards=[("5", [], ["works once #9 is delivered"])],
-           elsewhere={"#9": before})
-    _floor(monkeypatch, 2)
-
-    assert _scan() == []
 
 
 def test_a_card_starts_when_the_backlog_card_it_waited_for_is_delivered(monkeypatch, tmp_path):
@@ -399,13 +366,19 @@ def test_a_comment_that_cannot_be_posted_never_stops_the_scan(monkeypatch, tmp_p
     assert any("BEEVERFORGE_PICKUP_WAIT_UNSAID" in r.getMessage() for r in caplog.records)
 
 
-def test_what_a_criterion_names_is_read_by_one_pure_function():
-    from beeverforge.runtime.waits import refs_in_criteria
+def test_what_a_card_names_is_read_by_one_pure_function_and_only_to_ask_the_judge():
+    """`named_in` finds the cards a card's text names — never itself, never a URL fragment or a
+    word — and only to choose what the Tech Lead is asked at the card's start (#1025): no door
+    waits on what it finds."""
+    from beeverforge.runtime.waits import named_in, waits_of
 
-    assert refs_in_criteria(["needs #3 and acme/web#4", "see https://x/y#5 and C#7", "#3 again"],
-                            own="9") == ["#3", "acme/web#4"]
-    assert refs_in_criteria(["as #9 said"], own="9") == []
-    assert refs_in_criteria([], own="9") == []
+    named = Ticket(id="9", title="as #9 said", objective="x", repo="acme/api",
+                   acceptance_criteria=[AcceptanceCriterion(text=t) for t in (
+                       "needs #3 and acme/web#4", "see https://x/y#5 and C#7", "#3 again")])
+    assert [ref for ref, _ in named_in(named, repo="acme/api")] == ["#3"]
+    assert [ref for ref, _ in named_in(named, repo="acme/web")] == ["#3", "acme/web#4"]
+    assert named_in(Ticket(id="9", title="t", objective="x", repo="acme/api")) == []
+    assert waits_of(named) == []
 
 
 # ── 3. correct_split ─────────────────────────────────────────────────────────────────────────────
@@ -614,23 +587,21 @@ def test_a_dependency_keeps_the_other_keys_of_the_cards_fence(split):
     assert cleared.depends_on == [] and cleared.requester == "@ana"
 
 
-def test_a_card_whose_criteria_name_a_card_cannot_be_told_to_wait_for_nothing(split):
-    """The reviewer's scenario (#1082): its criteria name #700, so the pickup holds it on #700
-    whatever its `depends_on` says. Clearing its waits would answer "corrected" and change
-    nothing, so it is refused, naming the card the criterion names, and nothing is written."""
+def test_a_card_whose_criterion_names_another_is_corrected_to_wait_for_nothing(split):
+    """#1025: the card named in the criterion refused the correction; now the person is taken at
+    their word, and the criterion stays as it was written."""
     from tests import test_card_maintenance as base
 
     split.board._add(706, "Third", base._card_body(objective="o", cites=6,
-                                                   criteria=["It works once #700 is delivered"]))
+                                                   criteria=["it reads what #701 wrote"]))
     mod, _ = split()
 
+    assert mod.correct_split(706, actor=ADMIN, depends_on=["#701"]).ok
     res = mod.correct_split(706, actor=ADMIN, depends_on=[])
 
-    assert res.ok is False and res.refusal and "#700" in res.detail, res
-    assert split.tracker.bodies == []
-    declared = mod.correct_split(706, actor=ADMIN, depends_on=["#701"])
-    assert declared.ok, "a declared wait still wins over what the criteria name"
-    assert mod.correct_split(706, actor=ADMIN, depends_on=[]).ok is False
+    parsed = parse_ticket_body(id="706", title="", body=split.board.tickets[706].body, repo="a/b")
+    assert res.ok, res
+    assert parsed.depends_on == [] and "#701" in parsed.acceptance_criteria[0].text
 
 
 def test_only_a_product_admin_corrects_a_split(split):

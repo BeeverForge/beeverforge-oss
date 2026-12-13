@@ -6882,18 +6882,6 @@ class ProductModule:
         waits: list[str] = []
         if depends_on is not None:
             waits = list(dict.fromkeys(_as_a_card_ref(d) for d in depends_on if str(d).strip()))
-            # A CARD WHOSE CRITERIA NAME ANOTHER CARD WAITS FOR IT whatever an empty `depends_on`
-            # says (`runtime/waits.py::waits_of` reads the criteria when nothing is declared): told
-            # to wait for nothing it would answer "corrected" and stay held, so it is refused,
-            # naming the card the criterion names (#1082)
-            from beeverforge.runtime.waits import refs_in_criteria
-
-            named = [] if waits else refs_in_criteria(carried, own=str(number))
-            if named:
-                return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
-                                   detail=correction_refused("named_in_criteria", number=number,
-                                                             detail=", ".join(named),
-                                                             language=lang))
             if waits != old_waits:
                 bad = _a_wait_that_cannot_be(number, waits, tickets,
                                              default_repo=self._source_repo())

@@ -80,7 +80,7 @@ def test_a_fence_larger_than_the_limit_leaves_the_carried_block_out_without_fail
                             carried=("", [("Scope", "word " * 50)]), limit=20,
                             front={"base_branch": "release/2.4"})
 
-    assert body.startswith("---\nbase_branch: release/2.4\n---\n")
+    assert body.startswith("---\nbase_branch: release/2.4\n")
     assert "From the parent card" not in body
 
 
@@ -91,12 +91,18 @@ def test_a_front_matter_key_nothing_reads_is_kept_as_written(board):
         assert front_matter_of(kid.raw)["labels_seen"] == ["garden"]
 
 
-def test_a_parent_with_no_front_matter_gives_children_with_none(board):
-    _parent, kids = _split(board())
+def test_a_parent_with_no_front_matter_gives_children_only_the_tech_leads_decision(board):
+    """#1025: a child is a card the Tech Lead wrote, so what it waits for is decided — the split's
+    order and nothing else — and no other key of a fence the parent did not have appears."""
+    tracker = board()
+    parent, kids = _split(tracker)
+    refs = tracker.children_of(parent)
 
-    for kid in kids:
-        assert not kid.raw.startswith("---")
-        assert kid.base_branch is None and kid.depends_on == [] and kid.belongs_to is None
+    for i, kid in enumerate(kids):
+        assert kid.base_branch is None and kid.belongs_to is None
+        assert kid.depends_on == refs[:i] and kid.waits_decided.by == "tech-lead"
+        assert set(front_matter_of(kid.raw)) == {"depends_on", "depends_on_decided_by",
+                                                 "depends_on_decided_at"}
 
 
 def test_a_dependency_written_bare_is_one_dependency(board):
@@ -119,5 +125,5 @@ def test_the_fence_counts_toward_the_trackers_limit():
     body = acts._child_body(child, "#1", 1, 2, carried=carried, limit=limit,
                             front={"base_branch": "release/2.4"})
 
-    assert body.startswith("---\nbase_branch: release/2.4\n---\n")
+    assert body.startswith("---\nbase_branch: release/2.4\n")
     assert len(body) <= limit, (len(body), limit)

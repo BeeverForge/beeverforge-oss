@@ -5076,13 +5076,6 @@ _CORRECTION_REFUSED = {
     "dependency": {
         "pt-BR": "o {number} não pode esperar por {detail}. Nada mudou.",
         "en": "{number} cannot wait for {detail}. Nothing changed."},
-    "named_in_criteria": {
-        "pt-BR": ("os critérios do {number} citam {detail}, então ele espera por eles mesmo sem "
-                  "dependências declaradas. Nada mudou: para ele não esperar, tire a citação do "
-                  "critério."),
-        "en": ("the criteria of {number} name {detail}, so it waits for them even with no "
-               "dependency declared. Nothing changed: to stop the wait, take the name out of the "
-               "criterion.")},
     "verified_unknown": {
         "pt-BR": ("“{detail}” não é um critério do {number}, então não sei dizer como ele é "
                   "verificado. Nada mudou."),
