@@ -41,16 +41,16 @@ MUTATIONS = [
 
     ("a card that was split counts the moment it is closed, whatever its children are doing",
      TRIAGE,
-     "    got = {t.number for t in tickets if t.delivered and t.number not in split}",
+     "    got = {t.number for t in tickets if t.number not in split and t.delivered}",
      "    got = {t.number for t in tickets if t.delivered}"),
 
     ("SOME of the children, not all: a requirement is announced on its first delivery", TRIAGE,
-     "and all(p.delivered for p in parts):",
-     "and any(p.delivered for p in parts):"),
+     "        ok = all(done(p, walking | {card.number}) for p in parts)",
+     "        ok = any(done(p, walking | {card.number}) for p in parts)"),
 
     ("a split that never finished delivers its parent anyway", TRIAGE,
-     "        if card is not None and card.state != \"open\" and all(",
-     "        if card is not None and all("),
+     "        if card.number in walking or card.state == \"open\":",
+     "        if card.number in walking:"),
 
     ("a child's title no longer says which card it was split from", REFS,
      "    return canonical_ref(tail.partition(\"]\")[0]) if found else \"\"",

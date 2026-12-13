@@ -104,11 +104,20 @@ class InMemoryTracker:
         return list(self._links.get(self._bare(parent_ref), []))
 
     def grandchildren(self) -> list[str]:
-        """The INVARIANT check: a parent may have children, never grandchildren (depth-1).
-        Returns any ref that is BOTH someone's child AND has children of its own — i.e., a
-        split that recursed one level too far. Must always be empty."""
+        """A parent may have children, and grandchildren only where the project's size rule split
+        a child once more (`too_deep` is the invariant then). Returns any ref that is BOTH
+        someone's child AND has children of its own; empty for a project with no rule."""
         is_a_child = {self._bare(c) for kids in self._links.values() for c in kids}
         return [f"#{p}" for p, kids in self._links.items() if p in is_a_child and kids]
+
+    def too_deep(self) -> list[str]:
+        """The INVARIANT of a project with a size rule: a re-split child has children, its own
+        children have none. Returns any card at depth three or more — a split that recursed past
+        the one allowed re-size. Must always be empty."""
+        is_a_child = {self._bare(c) for kids in self._links.values() for c in kids}
+        grand = {self._bare(c) for p, kids in self._links.items() if p in is_a_child
+                 for c in kids}
+        return [f"#{p}" for p, kids in self._links.items() if p in grand and kids]
 
     # -- board scan (what the poller's scan_todo reads) ---------------------------------
     def items_in_status(self, status: str) -> list[str]:
@@ -209,7 +218,11 @@ class FlowRun:
         print(f"--- open tickets: {len(open_tickets)} {['#'+n for n in open_tickets]}")
         print(f"--- sizer was called {len(self.sizer_calls)} time(s)")
         gk = self.tracker.grandchildren()
-        print(f"--- grandchildren (must be none): {gk or 'none ✓ — depth-1 enforced'}")
+        print(f"--- grandchildren (none unless the project's size rule split a child once more): "
+              f"{gk or 'none'}")
+        deep = self.tracker.too_deep()
+        print("--- below the grandchildren (must be none): "
+              f"{deep or 'none ✓ — one re-size at most'}")
         if self.cascaded:
             print("  ⚠️  CASCADE DETECTED — ticket count exploded (a child was re-split)")
         else:

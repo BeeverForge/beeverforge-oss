@@ -324,3 +324,19 @@ def test_the_sentence_is_the_catalogues_not_the_rows(caplog):
 
     assert _azure_said(tracker) == (
         "_" + closed_not_delivered_note(status="**Done**", language="pt-BR") + "_")
+
+
+def test_a_parent_whose_child_was_split_again_waits_for_the_grandchildren():
+    """#1147: a child over the project's size rule is split once more and closed as NOT delivered.
+    The parent counts as delivered only when that child's own children are delivered."""
+    def board(grand_open: bool):
+        return [_card("37", "Plan 92 — Guest hardening"),
+                _card("101", "Plan 92a — Guest hardening [auto-split of #37]", "closed",
+                      "not_planned"),
+                _card("102", "Plan 92b — Guest hardening [auto-split of #37]"),
+                _card("201", "part 1 [auto-split of #101]", "open" if grand_open else "closed",
+                      "" if grand_open else "completed"),
+                _card("202", "part 2 [auto-split of #101]")]
+
+    assert delivered_numbers(board(grand_open=True)) == {"102", "202"}
+    assert delivered_numbers(board(grand_open=False)) == {"37", "101", "102", "201", "202"}

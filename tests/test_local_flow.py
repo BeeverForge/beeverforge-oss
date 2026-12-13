@@ -215,3 +215,45 @@ def test_a_resize_that_proposes_more_children_than_the_bound_is_held_not_looped(
     assert run.tracker.children_of(kid) == [], detail
     assert "not_ready" in [v for _, _, v, _ in run.trace], detail
     assert not run.cascaded
+
+
+def test_a_grandchild_over_the_rule_is_not_split_again():
+    """THE GUARD ON THE SECOND GENERATION: a re-split child's own children are never sized, even
+    when one of them is over the rule. A sizer that would split them (the 600-line grandchild) is
+    never asked; `generation >= 1` instead of `== 1` makes it split and this fails."""
+    def sizer(number, title, body):
+        n = _lines_of(body)
+        if n <= 500:
+            return {"verdict": "fit", "reasons": "within the rule"}
+        sizes = [600, 450] if "[auto-split" in title else [900, 450, 450]
+        return {"verdict": "split", "reasons": "over the rule", "children": [
+            {"title": f"part {i}", "objective": f"about {m} changed lines",
+             "criteria": ["about 450 changed lines, tests included"]}
+            for i, m in enumerate(sizes)]}
+    run = _run_with_an_over_sized_child(sizer=sizer)
+    detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
+    over = run.tracker.children_of("#101")[0]
+    grand = run.tracker.children_of(over)
+    assert len(grand) == 2, detail
+    assert any(_lines_of(run.tracker._tickets[g.lstrip("#")]["body"]) > 500 for g in grand), detail
+    for g in grand:
+        assert run.tracker.children_of(g) == [], detail
+    assert run.tracker.too_deep() == [], detail
+    assert [v for _, _, v, _ in run.trace].count("split") == 2, detail
+    assert not run.cascaded, detail
+
+
+def test_a_resize_that_gives_no_verdict_goes_to_code_with_a_note_on_the_card():
+    def sizer(number, title, body):
+        if "[auto-split" in title:
+            return {"verdict": "unclear", "reasons": "cannot tell"}
+        return {"verdict": "split", "reasons": "big", "children": [
+            {"title": "p", "objective": "about 900 changed lines", "criteria": ["c"]}]}
+    run = _run_with_an_over_sized_child(sizer=sizer)
+    detail = "\n".join(f"    tick {t}: #{i} → {v} ({d})" for t, i, v, d in run.trace)
+    kid = run.tracker.children_of("#101")[0]
+    assert run.tracker.children_of(kid) == [], detail
+    assert [v for t, i, v, d in run.trace if f"#{i}" == kid or str(i) == kid.lstrip("#")] \
+        == ["fit"], detail
+    noted = [body for ref, body in run.tracker.comments if kid.lstrip("#") == ref.lstrip("#")]
+    assert any("sized again against the project's size rule" in b for b in noted), run.tracker.comments
