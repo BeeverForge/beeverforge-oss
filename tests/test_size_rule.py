@@ -95,9 +95,10 @@ def test_the_sizer_prompt_is_unchanged_without_a_rule_and_drops_the_conflict_wit
     assert "Small + Independent" in bound  # the INVEST test itself stays
 
 
-#: sha256 of `role_prompt("sizer")` as the package shipped it before #1146: a project with no size
-#: rule is handed these bytes, not a prompt worded a little differently.
-_SIZER_BEFORE = "b685809f1c008c4e6a2be6076f3f2af2827ea50995e987b45cfaf4ead41b2456"
+#: sha256 of `role_prompt("sizer")` as a project with no size rule reads it: the role's own text,
+#: with no word about rules (#1146). Re-pinned when the sizer's own instructions change, last
+#: for the cards a card names (`waits`, #1025).
+_SIZER_BEFORE = "cb45b82101a19b19adfbe97e2ab3d151c3ed27498e364fbe3f2850089591ed20"
 
 
 def test_the_sizer_prompt_is_byte_identical_with_no_rule():

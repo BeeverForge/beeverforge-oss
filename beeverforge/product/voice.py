@@ -386,6 +386,9 @@ _PLATFORM_ACTORS = {
                               "en": ("the tech-lead's round", "by the tech-lead's round")},
     "the product role": {"pt-BR": ("o papel de produto", "pelo papel de produto"),
                          "en": ("the product role", "by the product role")},
+    # #1025: the Tech Lead's decision about what a card waits for, written through the card's door
+    "tech-lead": {"pt-BR": ("o Tech Lead", "pelo Tech Lead"),
+                  "en": ("the Tech Lead", "by the Tech Lead")},
     "observed": {"pt-BR": ("alguém no próprio quadro", "por alguém no próprio quadro"),
                  "en": ("someone on the board itself", "by someone on the board itself")},
     "a person": {"pt-BR": ("uma pessoa", "por uma pessoa"),

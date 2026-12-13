@@ -47,6 +47,10 @@ MUTATIONS = [
     # held by itself when its criterion names its own number" cut the reading of a card's criteria
     # for its waits, which is gone: `waits_of` reads the decision only, held by the rows of
     # `waits_are_decisions.py`.
+    ("a card is asked about itself when its text names its own number", WAITS,
+     "                if key in (own, parent) or key in seen:",
+     "                if key in seen:",
+     f"{TEST}::test_what_a_card_names_is_read_by_one_pure_function_and_only_to_ask_the_judge"),
 
     ("a card named in a URL fragment or a word is a wait", WAITS,
      "_CARD_REF = re.compile(r\"(?<![\\w/&#.-])((?:[\\w.-]+/[\\w.-]+)?#\\d+)\\b(?!\\.\\d)\")",

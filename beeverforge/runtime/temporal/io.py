@@ -195,9 +195,12 @@ class PreflightInput(BaseModel):
 class PreflightVerdict(BaseModel):
     """The sizer's parsed verdict. Degrade-safe by construction: anything that goes wrong
     (cache, agent, parsing) yields verdict='fit' with `degraded` set — the job then runs
-    exactly as it would have without preflight; the gate can only ever help, never block."""
+    exactly as it would have without preflight; the gate can only ever help, never block — but for
+    `undecided`, a card nobody can tell yet whether it waits for another."""
 
-    #: fit | split | unclear | not_ready | asked (reasons: the one plain sentence)
+    #: fit | split | unclear | not_ready | asked | waits | undecided (reasons: the one plain
+    #: sentence). `waits`: the Tech Lead decided the card waits for a card not delivered yet, and
+    #: it stays in its queue; `undecided`: what it waits for could not be decided yet (#1025).
     verdict: str = "fit"
     estimated_files: int | None = None
     reasons: str = ""
@@ -207,6 +210,10 @@ class PreflightVerdict(BaseModel):
     #: tell. Not a sizing input: it is what lets the plan ask how much the bundle already knows
     #: about that area before anything is spent (issue #33, decision 2).
     touches: list[str] = []
+    #: WHAT THE TECH LEAD DECIDED THE CARD WAITS FOR (#1025), when it was asked: one entry per
+    #: open card the card's text names, `{"card", "waits": bool, "because": the sentence}`. [] when
+    #: nothing was asked, which is every card already decided.
+    waits: list[dict] = []
     degraded: str | None = None  # why the gate fell back to fit (None = clean judgment)
 
 

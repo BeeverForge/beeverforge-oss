@@ -8,15 +8,25 @@ another target:
      when empty, with who decided, when and the sentence — and an old reason never outlives the
      decision it explained.
   3. **The Tech Lead's cards are decided when written**: the breakdown's, and a split's children.
+  4. **An undecided card is decided once at its start**, in the sizing call, through the card's
+     door with one comment; only for OPEN cards of the same board; never again once decided; half an
+     answer is no decision; a judge that cannot run neither starts nor returns the card, and a
+     person is asked after a bounded number of tries — at once where nothing sizes it.
 """
 
 TEST = "tests/test_a_wait_is_a_decision_never_a_mention.py"
+WORKFLOW = ("tests/test_temporal_workflow.py::"
+            "test_a_card_that_waits_or_is_undecided_is_skipped_and_stays_queued")
+PREFLIGHT = "tests/test_preflight.py::test_preflight_never_resizes_a_split_child"
 
 WAITS = "beeverforge/runtime/waits.py"
 PARSE = "beeverforge/adapters/tracker/parse.py"
 AUTHORING = "beeverforge/product/authoring.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
+WORKFLOW_PY = "beeverforge/runtime/temporal/workflow.py"
+TECHLEAD = "beeverforge/adapters/agent/techlead.py"
 CARDS_MD = "beeverforge/org_defaults/roles/techlead_cards.md"
+SIZER_MD = "beeverforge/org_defaults/roles/sizer.md"
 
 MUTATIONS = [
     # ── 1. no door reads a mention as a wait ───────────────────────────────────────────────────
@@ -66,4 +76,71 @@ MUTATIONS = [
     ("a judgement that says neither yes nor no is taken for a no", WAITS,
      "            if isinstance(a, dict) and isinstance(a.get(\"waits\"), bool)}",
      "            if isinstance(a, dict)}"),
+
+    ("the harness brief drops the question", TECHLEAD,
+     "    parts += waits_section(context.waits_to_judge)\n",
+     ""),
+
+    ("the sizer's instructions no longer ask the question", SIZER_MD,
+     "**must that card be delivered before this one can be done and proven?** ",
+     ""),
+
+    ("the decision is written with no comment", ACTIVITIES,
+     '                           facts={"note": comment}, act=act, tracker=tracker,',
+     '                           facts={}, act=act, tracker=tracker,'),
+
+    ("half an answer is taken for a decision", WAITS,
+     "    if not asked or any(_key(ref) not in said for ref, _ in asked):",
+     "    if not asked:"),
+
+    ("a decided card is judged again", ACTIVITIES,
+     "    if ticket is None or waits.decided(ticket):\n        return []",
+     "    if ticket is None:\n        return []"),
+
+    ("a closed card the text names is asked about", ACTIVITIES,
+     '        if str(getattr(named, "state", None) or "open").lower() != "closed":',
+     "        if True:"),
+
+    ("a card the board does not hold is asked about", ACTIVITIES,
+     "            if _not_found(exc):\n                activity.logger.info(\"BEEVERFORGE_WAITS_NAMED_NOT_ON_THE_BOARD",
+     "            if False:\n                activity.logger.info(\"BEEVERFORGE_WAITS_NAMED_NOT_ON_THE_BOARD"),
+
+    ("another repository's card is asked about", WAITS,
+     "                if owner and here and owner.lower() != here:",
+     "                if False:"),
+
+    ("the card a child was split from is asked about", WAITS,
+     "                if key in (own, parent) or key in seen:",
+     "                if key in (own,) or key in seen:",
+     PREFLIGHT),
+
+    ("a judge that cannot run lets the card start unsized", ACTIVITIES,
+     "        if to_judge():\n            return _the_judge_could_not_run(",
+     "        if False:\n            return _the_judge_could_not_run("),
+
+    ("a judge that cannot run never reaches a person", ACTIVITIES,
+     "    if not never and tries < JUDGE_TRIES:",
+     "    if not never:"),
+
+    ("a project that never sizes retries instead of asking a person", ACTIVITIES,
+     "                                            reason, lang=_lang, never=reason in _NEVER_JUDGED)",
+     "                                            reason, lang=_lang, never=False)"),
+
+    ("the workflow starts a card the Tech Lead decided waits", WORKFLOW_PY,
+     '        if v.verdict == "waits":',
+     '        if False:',
+     WORKFLOW),
+
+    # ── 6. every wait says its cause ───────────────────────────────────────────────────────────
+    ("the pickup says a wait without its cause", ACTIVITIES,
+     "                           decision=getattr(read.get(ref), \"waits_decided\", None),",
+     "                           decision=None,"),
+
+    ("a cause never says how to change the wait", WAITS,
+     '    return f"{said} {change.format(card=_shown(card), first=_shown(first))}"',
+     "    return said"),
+
+    ("a wait is said in English to every project", WAITS,
+     "    return _pick(_SAID, language)",
+     '    return _SAID["en"]'),
 ]

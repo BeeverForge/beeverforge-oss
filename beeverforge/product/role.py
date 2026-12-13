@@ -578,7 +578,7 @@ class IssueDraft(BaseModel):
     #: that needs another card's work declares. Written to the card's `depends_on`, which the queue
     #: honours; the positions of `builds_on` are fronts of this same breakdown, not cards yet.
     #: `None` IS NO ANSWER (the key was missing, `null`, or a shape that is no list of cards): the
-    #: card is filed undecided. `[]` is the answer "nothing".
+    #: card is filed undecided, and the pre-flight decides it. `[]` is the answer "nothing".
     depends_on: list[str] | None = None
 
     @field_validator("deliverable", mode="before")

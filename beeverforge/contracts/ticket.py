@@ -28,7 +28,7 @@ class AcceptanceCriterion(BaseModel):
 
 
 #: THE NAME THE TECH LEAD DECIDES UNDER, written as `depends_on_decided_by` when the decision about
-#: what a card waits for is its own (#1025): the breakdown's, or a split's.
+#: what a card waits for is its own (#1025): the breakdown's, a split's, or its judgement at start.
 TECH_LEAD = "tech-lead"
 #: …and the product role's, for a project that keeps its breakdown the product role's
 #: (`cards.author: product`).
