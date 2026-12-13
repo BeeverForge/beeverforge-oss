@@ -33,6 +33,7 @@ from beeverforge.adapters.agent.base import (
 from beeverforge.contracts import Manifest, Ticket
 from beeverforge.knowledge import load_agent_knowledge
 from beeverforge.orchestrator import operator_guidelines
+from beeverforge.orchestrator.size_rule import read_size_rule, rule_block
 from beeverforge.policy.profiles import ResolvedProfile
 from beeverforge.util import yaml_io
 
@@ -659,8 +660,16 @@ def build_context(
             bundle_dir=knowledge_bundle_dir,
         )
 
+    # THE PROJECT'S SIZE RULE (#1146) is binding on whoever sizes or plans. One that cannot be read
+    # is said, and the pass runs without it: a rule nobody can read must not stop a card.
+    read = read_size_rule(manifest, repo_path)
+    if read.problem:
+        _log.warning("%s — the agent runs WITHOUT the project's size rule.", read.problem)
+        _dropped(trace, "docs.size_rule", manifest.docs.size_rule or "", MISSING)
+
     return AgentContext(
         ticket=ticket,
+        size_rule=rule_block(read.rule) if read.rule else "",
         documents=constraints + guidelines,
         prompt_budget=budget,
         doc_index="\n".join(index_lines),

@@ -581,7 +581,7 @@ class ClaudeCodeAdapter(CodingAgentAdapter):
         """The SIZER (ADR-0013 D2): read-only pre-flight judgment — INVEST on the ticket text,
         blast-radius estimate over the checkout. Emits a structured verdict the preflight
         activity parses. Cheap model (planner tier), read-only tools, never edits."""
-        role = role_prompt("sizer")
+        role = role_prompt("sizer", size_rule=bool(context.size_rule))
         prompt = (f"{role}\n\n{self._ticket_context(context)}" if role
                   else f"Judge whether this ticket is one small, testable change; output a "
                        f"fenced json verdict (fit|split|unclear).\n\n"

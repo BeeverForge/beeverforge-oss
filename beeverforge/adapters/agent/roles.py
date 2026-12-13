@@ -136,7 +136,7 @@ def shipped_prompt_names() -> frozenset[str]:
     return frozenset(p.stem for p in _ROLES_DIR.glob("*.md"))
 
 
-def role_prompt(role: str) -> str:
+def role_prompt(role: str, *, size_rule: bool = False) -> str:
     """The neutral role instructions (planner / executor / sizer / techlead / coordinator).
 
     Missing file → "" so the caller degrades to its own generic prompt rather than crashing. That
@@ -153,10 +153,16 @@ def role_prompt(role: str) -> str:
     a package that could hand `techlead.md` a different body would change what the tech-lead means
     for every project on the deployment. So an add-on's prompt is read only for a role this package
     has no file for — the registry refuses the add-on outright when the name collides, and logs
-    it."""
+    it.
+
+    `size_rule` (#1146): the project declares one, so the spans a prompt marks `no-size-rule` — the
+    built-in "prefer fit" and "file count is not a criterion" — are dropped. Without it the text is
+    the file's, markers removed."""
     path = _ROLES_DIR / f"{role}.md"
     if path.exists():
-        return path.read_text()
+        from beeverforge.orchestrator.size_rule import role_text
+
+        return role_text(path.read_text(), size_rule=size_rule)
     from beeverforge.adapters.agent.registry import addon_role
 
     spec = addon_role(role)

@@ -86,6 +86,7 @@ from beeverforge.orchestrator.outcomes import hands_back
 from beeverforge.orchestrator.read_only_pass import Unreadable, fingerprint, written
 from beeverforge.orchestrator.risk import assess as risk_assess
 from beeverforge.orchestrator.risk import of_attempt as risk_of_attempt
+from beeverforge.orchestrator.size_rule import plan_over_rule, read_size_rule
 from beeverforge.orchestrator.validation import (
     applicable_validations,
     as_gate,
@@ -4424,6 +4425,17 @@ class JobRunner:
                 f"ticket too large — {_without_credentials(split.group()).strip()[:400]}",
                 JobState.NEEDS_REFINEMENT, branch=branch,
             )
+        # THE PROJECT'S OWN SIZE RULE (#1146): a plan whose estimate is over its number is held the
+        # way a SPLIT verdict is. A rule that cannot be read holds nothing — said once, and the
+        # plan runs, as the pre-flight does for the same fault.
+        read = read_size_rule(self.manifest, self.repo_path)
+        if read.problem:
+            self._emit(ticket, "warning", f"size rule not applied — {read.problem}")
+            return None
+        over = plan_over_rule(plan, read.rule)
+        if over:
+            return self._hold(ticket, owner, f"ticket too large — {over}",
+                              JobState.NEEDS_REFINEMENT, branch=branch)
         return None
 
     def _plan_decision_gate(

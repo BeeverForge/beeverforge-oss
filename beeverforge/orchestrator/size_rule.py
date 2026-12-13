@@ -1,0 +1,114 @@
+"""A project's own size rule, and what it binds (#1146, part a of #1131).
+
+A project may declare how large one ticket may be: `docs.size_rule` names a document in its
+repository (the rule, in the team's words) and `docs.size_rule_max_lines` the number the planner's
+estimate is held to. Declared, the rule is BINDING: it is rendered ahead of every other sizing text
+the sizer and the planner read, and the built-in INVEST wording that says "prefer fit" and "file
+count is not a criterion" is dropped for that project. A project that declares none is untouched.
+
+THE RULE IS READ FROM A KEY, NOT FOUND IN `docs.guidelines`. A guideline is prose the agent reads;
+a number the gate holds a plan to cannot be fished out of prose without guessing, and a guess that
+holds a card is worse than no gate. So the manifest says which document is the rule and what its
+number is, and the document stays the one source of the words.
+"""
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+_log = logging.getLogger(__name__)
+
+#: The most of the document the brief carries — a rule is a paragraph, not a handbook.
+_MAX_RULE_CHARS = 4000
+
+_LINES = re.compile(r"^[\s>*-]*\**lines\**\s*:\s*~?\s*([\d,]+)", re.IGNORECASE | re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class SizeRule:
+    """The rule a project declared: its words, and the line count a plan is held to (or None)."""
+
+    text: str
+    max_lines: int | None = None
+
+
+@dataclass(frozen=True)
+class RuleRead:
+    """What reading the rule came to. `problem` is set when the project DECLARED one and it could
+    not be read — distinct from a project that declared none (`rule is None`, `problem == ""`)."""
+
+    rule: SizeRule | None = None
+    problem: str = ""
+
+
+def read_size_rule(manifest, repo_path: Path | None) -> RuleRead:
+    """The project's size rule, or why it could not be read. Never raises."""
+    named = getattr(manifest.docs, "size_rule", None)
+    if not named:
+        return RuleRead()
+    try:
+        from beeverforge.orchestrator.context import _inside  # the guidelines' own containment
+
+        doc = _inside(repo_path, named, named_by="docs.size_rule")
+        if doc is None:
+            return RuleRead(problem=f"docs.size_rule {named!r} is outside the checkout or the "
+                                    "checkout is missing")
+        if not doc.is_file():
+            return RuleRead(problem=f"docs.size_rule {named!r} names no file in the checkout")
+        text = doc.read_text().strip()
+    except Exception as exc:  # an unreadable rule degrades visibly, never raises
+        _log.warning("docs.size_rule %r could not be read: %s", named, exc)
+        return RuleRead(problem=f"docs.size_rule {named!r} could not be read: {str(exc)[:120]}")
+    if not text:
+        return RuleRead(problem=f"docs.size_rule {named!r} is empty")
+    return RuleRead(SizeRule(text[:_MAX_RULE_CHARS],
+                             getattr(manifest.docs, "size_rule_max_lines", None)))
+
+
+def rule_block(rule: SizeRule) -> str:
+    """The rule as the brief carries it, worded for both readers: the sizer and the planner."""
+    lines = [
+        "This project's size rule is BINDING. It outranks every other sizing wording you are "
+        "given, including any that favours `fit` in a doubtful case or discounts how many files "
+        "a change touches.",
+        "",
+        rule.text,
+        "",
+        "- Sizer: a ticket whose work would exceed this rule is `split`, into children each "
+        "within it.",
+        "- Planner: a plan that would exceed this rule is not a plan; answer `SPLIT NEEDED:`.",
+    ]
+    if rule.max_lines:
+        lines.append(f"- Planner: state `- lines: <N>` (changed lines, tests included) under "
+                     f"Estimate. More than {rule.max_lines} holds the ticket for splitting.")
+    return "\n".join(lines)
+
+
+def plan_over_rule(plan: str, rule: SizeRule | None) -> str:
+    """The sentence saying the plan's own estimate is over the rule, or "" when it is not (or the
+    rule has no number, or the plan states none — absence is not an over-estimate)."""
+    if rule is None or not rule.max_lines:
+        return ""
+    stated = _LINES.search(plan or "")
+    if not stated:
+        return ""
+    try:
+        n = int(stated.group(1).replace(",", ""))
+    except ValueError:
+        return ""
+    if n <= rule.max_lines:
+        return ""
+    return (f"the plan estimates {n} changed lines, over the project's size rule of "
+            f"{rule.max_lines}")
+
+
+_NO_RULE = re.compile(r"<!--no-size-rule-->.*?<!--/no-size-rule-->", re.DOTALL)
+_TAGS = re.compile(r"<!--/?no-size-rule-->")
+
+
+def role_text(raw: str, *, size_rule: bool) -> str:
+    """A role prompt with its `no-size-rule` spans dropped for a project that declares a rule, and
+    only their markers dropped (the text untouched) for one that does not."""
+    return _TAGS.sub("", _NO_RULE.sub("", raw) if size_rule else raw)

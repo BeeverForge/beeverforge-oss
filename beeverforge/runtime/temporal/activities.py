@@ -1347,6 +1347,7 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # path the sizer can open (ADR-0056). Judging stays INVEST-only — this changes what the
         # sizer reads, not how it judges.
         from beeverforge.orchestrator import operator_guidelines
+        from beeverforge.orchestrator.size_rule import read_size_rule
         from beeverforge.policy.profiles import resolve_profile
 
         sandbox = judging_worktree(
@@ -1358,11 +1359,20 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
         # Sizing is INVEST-only (owner decision): judge conceptual cohesion — one outcome or
         # several — NOT a file-count budget. So we give the sizer the repo to understand the
         # change, but no numeric budget to tally against.
+        # A PROJECT THAT DECLARES A SIZE RULE (#1146) has it rendered ahead of everything here
+        # (`ctx.size_rule`), and the built-in "never by counting files" is not appended: it would
+        # be the later text, and the later text wins. One that is declared and cannot be read
+        # degrades loudly — the card runs unsized, the note on it says why.
+        read = read_size_rule(manifest, checkout)
+        if read.problem:
+            return degrade(f"size rule: {read.problem}")
+        where = ("Working directory: a read-only checkout of the repo. "
+                 if repo_path else "No code checkout was provided — judge from the ticket text "
+                                   "alone. ")
         ctx.guidelines.append(
-            ("Working directory: a read-only checkout of the repo. "
-             if repo_path else "No code checkout was provided — judge from the ticket text alone. ")
-            + "Judge size by INVEST (one cohesive, independent, testable outcome), "
-              "never by counting files."
+            where + ("Judge size by the project's size rule above." if ctx.size_rule else
+                     "Judge size by INVEST (one cohesive, independent, testable outcome), "
+                     "never by counting files.")
         )
         agent = build_techlead(project)  # the sizer is JUDGMENT, not coding
         if not hasattr(agent, "size"):  # a future adapter without a sizer → gate is a no-op
