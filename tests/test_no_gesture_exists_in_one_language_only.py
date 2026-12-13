@@ -32,6 +32,8 @@ from beeverforge.product import intents as pi
 #: Every language these matchers claim to speak. A row that answers in a subset of this is the
 #: defect, whichever subset it is.
 LANGUAGES = ("pt-BR", "en")
+#: a region's own entry, allowed beside the language it is a region of, never instead of it
+REGIONAL = frozenset({"pt-PT"})
 
 #: intent → one equivalent sentence per language. Equivalent means A PERSON WOULD TYPE EITHER to
 #: mean the same thing — not a literal translation, which is how "pode dar o merge" and
@@ -232,8 +234,11 @@ def test_every_narration_row_exists_in_every_language():
     whether the string was non-empty."""
     from beeverforge.techlead import voice
 
+    # A PORTUGAL ENTRY MAY STAND BESIDE ITS BRAZILIAN TWIN (`pick` renders pt-BR for a pt-PT
+    # reader, and a word the rewrite cannot tell apart, "aceite" from the verb "aceito", is
+    # written out), never in its place: the row still speaks every language.
     monolingual = {key: sorted(row) for key, row in voice.NARRATION.items()
-                   if set(row) != set(LANGUAGES)}
+                   if set(row) - REGIONAL != set(LANGUAGES)}
 
     assert not monolingual, (
         f"these narration rows speak a subset of {list(LANGUAGES)}: {monolingual}")

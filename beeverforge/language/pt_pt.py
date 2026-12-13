@@ -12,8 +12,8 @@ stays: it is used in Portugal too.
 
 IT IS A POST-PROCESSOR AND CLAIMS NO MORE: a participle that agrees with a word it changed
 ("O time foi avisado" becomes "A equipa foi avisado") keeps its old ending. It is applied only to
-a sentence read from a Brazilian table (`product/voice.py::_pick`), never to a table written in
-European Portuguese.
+a sentence read from a Brazilian table (`product/voice.py::_pick` and, for the Tech Lead's,
+`techlead/voice.py::pick`), never to a table written in European Portuguese.
 """
 
 from __future__ import annotations
@@ -69,6 +69,15 @@ _PORTUGAL: dict[str, dict] = {
             r"\s+(\w+?)(ando|endo|indo)\b", re.IGNORECASE),
         "a_gente": re.compile(r"\b(para|por|de|entre|sem)\s+a\s+gente\b", re.IGNORECASE),
         "infinitive": {"ando": "ar", "endo": "er", "indo": "ir"},
+        # words that end in -ando, -endo or -indo and are no gerund: after "está" or "fica" they
+        # are an adjective, a noun or a conjunction, and an infinitive made of them is nonsense
+        "not_gerunds": frozenset("""lindo findo mundo fundo segundo profundo redondo quando brando
+            blando mando comando bando grando dividendo fecundo jucundo moribundo
+            vagabundo oriundo estupendo horrendo""".split()),
+        # the verbs whose stem is a single letter: their gerund is a real one (ter, ver, ser, vir,
+        # dar, ler, rir); any other stem must hold a vowel
+        "short_gerunds": frozenset("tendo vendo sendo vindo dando lendo rindo".split()),
+        "vowel": re.compile("[aeiouáéíóúâêôãõàü]", re.IGNORECASE),
         "us": "nós",
         "team": ("equipa", "equipas"),
         "screen": ("ecrã", "ecrãs"),
@@ -119,6 +128,11 @@ def _tela(match: re.Match) -> str:
 
 def _gerund(match: re.Match) -> str:
     verb, stem, ending = match.groups()
+    word = (stem + ending).lower()
+    if word in _RULES["not_gerunds"]:
+        return match.group(0)
+    if word not in _RULES["short_gerunds"] and not _RULES["vowel"].search(stem):
+        return match.group(0)
     infinitive = _RULES["infinitive"][ending.lower()]
     return f"{verb} a {stem}{infinitive}"
 
