@@ -46,7 +46,8 @@ def test_a_rule_that_cannot_be_read_says_so(tmp_path):
     for named in ("missing.md", "../outside.md", "empty.md"):
         got = read_size_rule(_manifest(size_rule=named), tmp_path)
         assert got.rule is None and "docs.size_rule" in got.problem, named
-    assert read_size_rule(_manifest(size_rule="x.md"), None).problem  # no checkout
+    # no checkout at all is not an unreadable rule: the sizer still sizes (see the preflight test)
+    assert read_size_rule(_manifest(size_rule="x.md"), None).problem == ""
 
 
 # ---- the plan's estimate ------------------------------------------------------------------
@@ -58,7 +59,7 @@ def test_plan_over_rule_holds_only_a_stated_estimate_over_the_number():
     assert "1,200" not in plan_over_rule("## Estimate\n- lines: 1,200", rule)  # a number, parsed
     assert plan_over_rule("## Estimate\n- lines: 1,200", rule)
     assert plan_over_rule("## Estimate\n- lines: 500\n", rule) == ""
-    assert plan_over_rule("## Estimate\n- files: 40\n", rule) == ""  # none stated: not over
+    assert plan_over_rule("## Estimate\n- files: 40\n", SizeRule(RULE, None)) == ""
     assert plan_over_rule("## Estimate\n- lines: 9000", SizeRule(RULE, None)) == ""
     assert plan_over_rule("## Estimate\n- lines: 9000", None) == ""
 
@@ -72,7 +73,8 @@ def test_lines_are_read_only_from_the_estimate_section():
         "## Estimates of others\n- lines: 9000\n",  # a heading that only resembles it
     )
     for plan in other_places:
-        assert plan_over_rule(plan, rule) == "", plan
+        # never read as an over-estimate: either within the rule, or "lines are missing"
+        assert "9000" not in plan_over_rule(plan, rule), plan
     # the Estimate section, wherever it sits and however the heading is written
     assert "700" in plan_over_rule("## Steps\n- a\n### estimate\n- lines: 700\n## Watch out\n",
                                    rule)
@@ -157,7 +159,7 @@ class _Sizer:
 
 
 def _preflight(git_bed, tmp_path, monkeypatch, manifest_yaml, files, verdict,
-               title="Add feature", native=False):
+               title="Add feature", native=False, checkout=None, manifest=None):
     from beeverforge.runtime.temporal.io import PreflightInput
 
     def git(*a):
@@ -197,6 +199,12 @@ def _preflight(git_bed, tmp_path, monkeypatch, manifest_yaml, files, verdict,
                                                    prompt=prompt, phase=phase))
     else:
         monkeypatch.setitem(harnesses.HARNESSES, "claude_code", lambda **kw: sizer)
+    if checkout is not None:  # the pass is handed a checkout that is not there (ADR-0013 D6)
+        from beeverforge import loader
+        from beeverforge.runtime.repo_cache import RepoCache
+
+        monkeypatch.setattr(RepoCache, "sync", lambda self, *a, **kw: checkout)
+        monkeypatch.setattr(loader, "load_manifest", lambda project, *a, **kw: manifest)
     return acts._do_preflight(PreflightInput(project="books", issue="7")), sizer, tracker
 
 
@@ -467,3 +475,73 @@ def test_the_doctor_checks_the_path_docs_size_rule_names(tmp_path):
     out = _guidelines(_doctor_probes(_manifest(size_rule="/etc/rule.md"), None))
     assert not out.ok and "docs.size_rule" in out.message
     assert _guidelines(_doctor_probes(_manifest(), tmp_path)).ok
+
+
+# ---- review of #1146: a number without a rule, no checkout, a plan with no estimate -----------
+
+
+def test_a_line_limit_without_a_rule_is_refused_by_the_manifest():
+    import pytest
+
+    with pytest.raises(ValueError) as err:
+        _manifest(size_rule_max_lines=500)
+    msg = str(err.value)
+    assert "docs.size_rule_max_lines" in msg and "docs.size_rule" in msg and "name" in msg
+    assert _manifest(size_rule="rule.md", size_rule_max_lines=500)  # with the rule it loads
+
+
+def test_the_doctor_reports_a_line_limit_without_a_rule(tmp_path):
+    from beeverforge.doctor import _manifest as doctor_manifest
+
+    def load():
+        return _manifest(size_rule_max_lines=500)
+
+    probes = _doctor_probes(None, tmp_path)
+    probes = type(probes)(**{**probes.__dict__, "manifest": load})
+    got = doctor_manifest(probes)
+    assert not got.ok and "docs.size_rule_max_lines" in got.message
+
+
+def test_no_checkout_is_sized_from_the_text_with_the_number_the_manifest_carries():
+    got = read_size_rule(_manifest(size_rule="rule.md", size_rule_max_lines=500), None)
+    assert got.problem == "" and got.rule is not None and got.rule.max_lines == 500
+    assert "rule.md" in got.rule.text and "500" in got.rule.text
+    bare = read_size_rule(_manifest(size_rule="rule.md"), None)
+    assert bare.problem == "" and bare.rule is not None and "rule.md" in bare.rule.text
+
+
+def test_a_project_with_a_rule_and_no_checkout_is_still_sized_through_preflight(
+        git_bed, tmp_path, monkeypatch):
+    # The manifest is read, then the checkout is not there (the cache was lost under the pass):
+    # ADR-0013 D6 — the card is sized from its text, never left unsized.
+    gone = tmp_path / "no-such-checkout"
+    manifest = _manifest(size_rule="rule.md", size_rule_max_lines=500)
+    got, sizer, _ = _preflight(git_bed, tmp_path, monkeypatch, _WITH_RULE, {"rule.md": RULE},
+                               _SPLIT, native=True, checkout=gone, manifest=manifest)
+    assert got.verdict == "split" and got.degraded is None
+    prompt = sizer.prompts[0]
+    assert "rule.md" in prompt and "More than 500" in prompt
+    assert "File count is not a criterion" not in prompt
+
+
+def test_a_plan_under_a_rule_with_a_number_must_state_its_lines():
+    rule = SizeRule(RULE, 500)
+    said = plan_over_rule("## Estimate\n- files: 4\n- steps: 3\n", rule)
+    assert "lines" in said and "missing" in said
+    assert plan_over_rule("## Steps\n1. a\n", rule)  # no Estimate section at all
+    assert plan_over_rule("## Estimate\n- lines: 40\n", rule) == ""
+    assert plan_over_rule("## Estimate\n- steps: 3\n", SizeRule(RULE, None)) == ""
+
+
+def test_plan_gate_holds_a_plan_that_states_no_lines_under_a_rule(tmp_path):
+    runner, ticket = _gate_runner(tmp_path, _manifest(size_rule="rule.md",
+                                                      size_rule_max_lines=500))
+    out, held = _gate(runner, ticket, "## Estimate\n- files: 3\n- steps: 2\n")
+    assert out == "held" and held["state"] is JobState.NEEDS_REFINEMENT
+    assert "lines" in held["why"] and "missing" in held["why"]
+
+
+def test_the_planner_estimate_template_has_a_lines_field():
+    text = role_prompt("planner")
+    estimate = text[text.index("## Estimate"):]
+    assert "- lines:" in estimate.split("```")[0]

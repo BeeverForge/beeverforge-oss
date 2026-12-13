@@ -18,6 +18,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from beeverforge.contracts import Manifest
+
 _log = logging.getLogger(__name__)
 
 #: The most of the document the brief carries — a rule is a paragraph, not a handbook.
@@ -56,12 +58,28 @@ class RuleRead:
     problem: str = ""
 
 
-def read_size_rule(manifest, repo_path: Path | None) -> RuleRead:
-    """The project's size rule, or why it could not be read. Never raises."""
+def _from_the_manifest(named: str, max_lines: int | None) -> SizeRule:
+    """The rule as far as the manifest alone can say it, for a pass with no checkout to read the
+    document from (ADR-0013 D6: the card is sized from its text, never left unsized)."""
+    text = (f"This project declares a size rule in `{named}`, which is not available to this pass "
+            "(there is no checkout of the repository).")
+    if max_lines:
+        text += f" A ticket may be about {max_lines} changed lines or fewer, tests included."
+    return SizeRule(text, max_lines)
+
+
+def read_size_rule(manifest: Manifest, repo_path: Path | None) -> RuleRead:
+    """The project's size rule, or why it could not be read. Never raises. With no checkout at all
+    (`repo_path` is None) the rule is what the manifest carries — the document's name and its
+    number — and is not a problem: the pass sizes from the text, as ADR-0013 D6 says."""
     named = getattr(manifest.docs, "size_rule", None)
     if not named:
         return RuleRead()
+    if repo_path is None:
+        return RuleRead(_from_the_manifest(named, manifest.docs.size_rule_max_lines))
     try:
+        # Imported here, not at module level: `context` imports this module for `read_size_rule`
+        # and `rule_block`, so a module-level import would be a cycle.
         from beeverforge.orchestrator.context import _inside  # the guidelines' own containment
 
         doc = _inside(repo_path, named, named_by="docs.size_rule")
@@ -100,14 +118,16 @@ def rule_block(rule: SizeRule) -> str:
 
 
 def plan_over_rule(plan: str, rule: SizeRule | None) -> str:
-    """The sentence saying the plan's own estimate is over the rule, or "" when it is not (or the
-    rule has no number, or the plan states none under its Estimate heading — absence is not an
-    over-estimate)."""
+    """The sentence saying the plan's own estimate is over the rule, or that it states none, and ""
+    when it is within it (or the rule has no number to hold it to). Under a rule with a number a
+    plan that states no `- lines:` under its Estimate heading is held: the planner's template asks
+    for it, and a plan nobody can size is not one the rule can say is small."""
     if rule is None or not rule.max_lines:
         return ""
     stated = _LINES.search(_estimate_section(plan or ""))
     if not stated:
-        return ""
+        return (f"the plan states no `lines:` under Estimate, so the project's size rule of "
+                f"{rule.max_lines} lines cannot be checked — lines are missing")
     try:
         n = int(stated.group(1).replace(",", ""))
     except ValueError:

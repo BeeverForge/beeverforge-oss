@@ -1335,8 +1335,10 @@ def _do_preflight(inp: PreflightInput) -> PreflightVerdict:
     # review): the job resolves its profile and reads its documents from the synced checkout, so
     # the sizer does too. `project.repo_path` is the registry's value, which on a worker is not a
     # checkout (above) — a profile the project keeps in its repository was not found there.
-    checkout = repo_path
-    if not manifest.preflight.code_check:
+    # A checkout that is not there (lost under the pass) is None: the rule is then the manifest's
+    # own words and the card is sized from its text (ADR-0013 D6), not left unsized.
+    checkout = repo_path if Path(repo_path).is_dir() else None
+    if not manifest.preflight.code_check or checkout is None:
         repo_path = None  # text-only judgment — the sizer gets no checkout to explore
 
     try:

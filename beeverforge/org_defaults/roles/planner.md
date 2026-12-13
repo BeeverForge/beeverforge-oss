@@ -25,6 +25,7 @@ A concise plan, as your final message, in this shape:
 ## Estimate
 - files: <how many files the executor will touch>
 - steps: <how many steps above>
+- lines: <changed lines the executor will write, tests included>
 ```
 
 ## Sizing — is this one small, testable ticket?

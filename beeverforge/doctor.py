@@ -1753,9 +1753,12 @@ def _guidelines(p: Probes) -> Finding:
         elif norm == ".":
             out.append(f"{where}: {path!r} ({ITSELF})")
     if checkout is not None and rule_named and not any(o.startswith("docs.size_rule") for o in out):
+        from typing import cast
+
+        from beeverforge.contracts import Manifest
         from beeverforge.orchestrator.size_rule import read_size_rule
 
-        unread = read_size_rule(manifest, checkout).problem
+        unread = read_size_rule(cast(Manifest, manifest), checkout).problem
         if unread:
             out.append(f"docs.size_rule: {unread}")
     if out:
