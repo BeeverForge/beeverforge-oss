@@ -12,6 +12,10 @@ another target:
      door with one comment; only for OPEN cards of the same board; never again once decided; half an
      answer is no decision; a judge that cannot run neither starts nor returns the card, and a
      person is asked after a bounded number of tries — at once where nothing sizes it.
+  5. **A person overrules, and it sticks**: on any card not started, with their reason, through
+     the row.
+  6. **Every wait says its cause**: the pickup, the board, a refused reorder and the Tech
+     Lead's list of waits, in both languages.
 """
 
 TEST = "tests/test_a_wait_is_a_decision_never_a_mention.py"
@@ -22,9 +26,14 @@ PREFLIGHT = "tests/test_preflight.py::test_preflight_never_resizes_a_split_child
 WAITS = "beeverforge/runtime/waits.py"
 PARSE = "beeverforge/adapters/tracker/parse.py"
 AUTHORING = "beeverforge/product/authoring.py"
+MODULE = "beeverforge/product/module.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 WORKFLOW_PY = "beeverforge/runtime/temporal/workflow.py"
 TECHLEAD = "beeverforge/adapters/agent/techlead.py"
+BOARD = "beeverforge/product/board_view.py"
+SIGHT = "beeverforge/techlead/sight.py"
+ASKS = "beeverforge/product/techlead_asks.py"
+CATALOG = "beeverforge/actions/catalog.py"
 CARDS_MD = "beeverforge/org_defaults/roles/techlead_cards.md"
 SIZER_MD = "beeverforge/org_defaults/roles/sizer.md"
 
@@ -131,14 +140,56 @@ MUTATIONS = [
      '        if False:',
      WORKFLOW),
 
+    # ── 5. a person overrules, and it sticks ───────────────────────────────────────────────────
+    ("the waits of a card typed on the board cannot be corrected", MODULE,
+     "        only_the_waits = criteria is None and not verified_by and depends_on is not None",
+     "        only_the_waits = False"),
+
+    ("the person is not written as who decided", MODULE,
+     "                    body = with_depends_on(body, waits, by=actor, at=_now_utc(),",
+     "                    body = with_depends_on(body, waits, by=\"tech-lead\", at=_now_utc(),"),
+
+    ("the row drops the person's reason", CATALOG,
+     "        verified_by=how or None, **({\"because\": why} if why else {})))",
+     "        verified_by=how or None))"),
+
+    ("a second repository's queued card is listed as the default repository's", SIGHT,
+     "            cards.append(card if \"/\" not in ref or \"/\" in str(card.id)",
+     "            cards.append(card if True"),
+
+    ("a wait already on the card, on a card the board does not show, refuses the rest", MODULE,
+     "    known = {*held, *(canon(w) for w in stood)}",
+     "    known = set(held)"),
+
+    ("a wait the card already carries is never checked again, a circle included", MODULE,
+     "    for ref in waits:\n        if canon(ref) == this:",
+     "    waits = [w for w in waits if w not in stood]\n    for ref in waits:\n"
+     "        if canon(ref) == this:"),
+
+    ("a second repository's card on the board is not found there", MODULE,
+     "    held = {canon(t.number): t for t in tickets}",
+     "    held = {t.number: t for t in tickets}"),
+
+    ("a move that breaks a wait on another repository's card is made", ASKS,
+     "    return {_shown(canonical_ref(w)) for w in waits_of(card)}",
+     "    return {f\"#{canonical_ref(w)}\" for w in waits_of(card)}"),
+
     # ── 6. every wait says its cause ───────────────────────────────────────────────────────────
     ("the pickup says a wait without its cause", ACTIVITIES,
      "                           decision=getattr(read.get(ref), \"waits_decided\", None),",
      "                           decision=None,"),
 
+    ("the board drops the cause beside waits_for", BOARD,
+     '        card["waits_cause"] = causes.get(card["ref"])',
+     '        card["waits_cause"] = None'),
+
     ("a cause never says how to change the wait", WAITS,
      '    return f"{said} {change.format(card=_shown(card), first=_shown(first))}"',
      "    return said"),
+
+    ("the Tech Lead is not told that a wait is a decision with a door", SIGHT,
+     '    lines = ["# What waits for what", "", _WAITS_ARE_DECISIONS, ""]',
+     '    lines = ["# What waits for what", ""]'),
 
     ("a wait is said in English to every project", WAITS,
      "    return _pick(_SAID, language)",
@@ -147,4 +198,8 @@ MUTATIONS = [
     ("a held card of a second repository is named as the default repository's", ACTIVITIES,
      "                           card=ref))\n",
      "                           card=getattr(read.get(ref), \"id\", None) or ref))\n"),
+
+    ("a Jira key typed in lower case is another card to a move that breaks its wait", ASKS,
+     "    return _shown(ref).upper()",
+     "    return _shown(ref)"),
 ]

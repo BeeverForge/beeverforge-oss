@@ -173,7 +173,11 @@ def todo_cards(project, *, tracker=None) -> tuple[list | None, str]:
     cards, missed = [], 0
     for ref in refs[:QUEUE_CAP]:
         try:
-            cards.append(tracker.get_ticket(ref))
+            card = tracker.get_ticket(ref)
+            # UNDER THE REFERENCE THE QUEUE HOLDS IT BY: on a board of two repositories a tracker
+            # may answer `acme/web#4` as `#4`, which is the default repository's card
+            cards.append(card if "/" not in ref or "/" in str(card.id)
+                         else card.model_copy(update={"id": ref}))
         except Exception as exc:  # noqa: BLE001
             missed += 1
             log.info("could not read queued card %s (%s)", ref, str(exc)[:120])
@@ -192,8 +196,10 @@ def _waits(card) -> list[str]:
 
 
 def _shown(ref) -> str:
-    text = str(ref).strip()
-    return text if "#" in text else f"#{text}"
+    """A card as a person writes it: `#146`, `acme/web#4`, and a Jira key bare (`DAR-7`)."""
+    from beeverforge.contracts.refs import ref_label
+
+    return ref_label(ref)
 
 
 def render_queue(cards, verdicts: dict[str, str], *, why: str = "",
@@ -228,18 +234,39 @@ def render_queue(cards, verdicts: dict[str, str], *, why: str = "",
     return "\n".join(lines) + "\n"
 
 
+#: WHAT THE TECH LEAD KNOWS ABOUT A WAIT, said above every list of them (#1025): a wait is a
+#: decision with a cause, and the door that changes it is a person's — never the factory's owner.
+_WAITS_ARE_DECISIONS = (
+    "A card waits only for the cards its decision names (`depends_on` on the card) -- never for a "
+    "card its text merely mentions. Each wait below says who decided it, when and from which "
+    "sentence. When somebody says a wait is wrong (\"this card does not wait for that one\"), "
+    "tell them how to change it: a product admin records it "
+    "with `product_correct_split` (`depends_on=none` for no card, or the list of cards), on any "
+    "card not started. Never send them to the factory's owner or an operator for this.")
+
+
 def render_edges(cards) -> str:
-    """What waits for what: each card's `depends_on` (`waits_of`), never what its text names."""
+    """What waits for what — each card's decision (`depends_on`), with who decided it, when, from
+    which sentence and how to change it (#1025); a card its text only names is no wait."""
+    from beeverforge.runtime.waits import cause
+
     if cards is None:
         return ("# What waits for what\n\nThe queue could not be read, so what waits for what is "
                 "not known. This is NOT 'nothing waits'.\n")
-    edges = [(str(c.id).lstrip("#"), w) for c in cards for w in _waits(c)]
-    lines = ["# What waits for what", ""]
+    lines = ["# What waits for what", "", _WAITS_ARE_DECISIONS, ""]
+    edges = 0
+    for card in cards:
+        waits = _waits(card)
+        if not waits:
+            continue
+        edges += 1
+        ref = _shown(str(card.id).lstrip("#"))
+        why = getattr(card, "waits_decided", None)
+        lines.append(f"- {ref} waits for {', '.join(_shown(w) for w in waits)} and starts by "
+                     "itself once " + ("they are" if len(waits) > 1 else "it is") + " delivered. "
+                     + cause(why, card=ref, waits_for=waits, language="en"))
     if not edges:
         lines.append("No queued card waits for another.")
-    for card, wait in edges:
-        lines.append(f"- {_shown(card)} waits for {_shown(wait)} and starts by itself once it is "
-                     "delivered")
     return "\n".join(lines) + "\n"
 
 

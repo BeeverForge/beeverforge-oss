@@ -604,6 +604,28 @@ def test_a_card_whose_criterion_names_another_is_corrected_to_wait_for_nothing(s
     assert parsed.depends_on == [] and "#701" in parsed.acceptance_criteria[0].text
 
 
+async def test_the_row_writes_a_persons_none_on_a_requirements_card_nobody_decided_for(
+        split, monkeypatch):
+    """The list was empty and stays empty. What changes is that somebody decided it: `none` on a
+    requirement's card with no `depends_on` at all is written, with the person's name and reason."""
+    from beeverforge.actions import Actor, catalog
+
+    mod, _ = split()
+    monkeypatch.setattr(catalog, "_product_module", lambda _n, **_kw: (mod, mod.project, None))
+    assert "depends_on" not in split.board.tickets[700].body
+
+    out = await catalog.CATALOG["product_correct_split"].run(
+        project="acme", number="700", by=Actor(id=ADMIN, via="panel", admin=True), yes=True,
+        depends_on="none", reason="it stands alone")
+
+    parsed = parse_ticket_body(id="700", title="", body=split.board.tickets[700].body, repo="a/b")
+    assert out.ok and "corrected the split" in out.message, out
+    assert parsed.depends_on == [] and parsed.waits_decided.by == ADMIN
+    assert parsed.waits_decided.because == "it stands alone" and parsed.waits_decided.at
+    kept = [c.text.removeprefix("[ ] ") for c in parsed.acceptance_criteria]
+    assert kept == [A, B], "the criteria moved with the wait"
+
+
 def test_only_a_product_admin_corrects_a_split(split):
     mod, _ = split()
 
