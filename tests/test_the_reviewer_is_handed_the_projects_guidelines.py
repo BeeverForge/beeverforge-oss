@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
 import test_walking_skeleton as spine
+from resolve_on_every_python import FLAVOURS, resolve_as
 
 from beeverforge.adapters.reviewer.base import ReviewInput
 from beeverforge.adapters.reviewer.claude_code import ClaudeCodeReviewer
@@ -99,13 +101,22 @@ def test_a_guideline_is_cut_at_the_context_limit(tmp_path):
     assert review_guidelines(_manifest(guidelines=["docs/long.md"]), tmp_path) == ["x" * cut]
 
 
-def test_a_missing_guideline_is_named_as_not_shown_and_the_rest_are_kept(tmp_path):
+@pytest.fixture(params=FLAVOURS)
+def every_resolve(request, monkeypatch) -> str:
+    """Each test that takes it runs under this interpreter's `Path.resolve` and under 3.13's."""
+    resolve_as(request.param, monkeypatch)
+    return request.param
+
+
+def test_a_missing_guideline_is_named_as_not_shown_and_the_rest_are_kept(tmp_path, every_resolve):
     _write(tmp_path, "docs/a.md", "alpha rule")
 
     texts = review_guidelines(_manifest(guidelines=["docs/a.md", "docs/gone.md"]), tmp_path)
 
     assert texts[0] == "alpha rule"
     assert len(texts) == 2 and "docs/gone.md" in texts[1] and "Not shown" in texts[1]
+    # MISSING IS NOT A LOOP: telling a typo from a link to itself is the line's whole use
+    assert "docs/gone.md (missing)" in texts[1]
 
 
 def test_an_unreadable_guideline_is_named_as_not_shown(tmp_path):
@@ -199,6 +210,17 @@ def test_a_budget_nobody_can_read_degrades_to_a_visible_note(tmp_path, monkeypat
                            ReviewInput(ticket=_ticket(), diff="+x"))
 
     assert len(texts) == 1 and "BEEVERFORGE_PROMPT_BUDGET" in texts[0]
+
+
+def test_a_project_without_guidelines_is_handed_none_even_when_the_budget_cannot_be_read(
+        tmp_path, monkeypatch):
+    """Nothing to fit is nothing to say: the budget is not read for a project that names no
+    guideline, so its review is not handed a note about guidelines it never had."""
+    monkeypatch.setenv("BEEVERFORGE_PROMPT_BUDGET", "lots")
+
+    texts = guidelines_for(_manifest(), tmp_path, ReviewInput(ticket=_ticket(), diff="+x"))
+
+    assert texts == []
 
 
 # ── the job's own review ─────────────────────────────────────────────────────────────────────────
@@ -384,7 +406,8 @@ def _a_loop(root: Path, name: str = "docs/loop.md") -> None:
     (root / name).symlink_to(Path(name).name)
 
 
-def test_a_self_linking_guideline_is_left_out_and_the_review_keeps_the_others(tmp_path):
+def test_a_self_linking_guideline_is_left_out_and_the_review_keeps_the_others(tmp_path,
+                                                                            every_resolve):
     _write(tmp_path, "docs/a.md", "alpha rule")
     _a_loop(tmp_path)
 
@@ -395,7 +418,8 @@ def test_a_self_linking_guideline_is_left_out_and_the_review_keeps_the_others(tm
     assert "could not be resolved" in texts[-1]
 
 
-def test_a_self_linking_guideline_through_the_jobs_door_is_none_with_its_warning(tmp_path, caplog):
+def test_a_self_linking_guideline_through_the_jobs_door_is_none_with_its_warning(
+        tmp_path, caplog, every_resolve):
     _a_loop(tmp_path)
 
     with caplog.at_level("WARNING"):
@@ -403,3 +427,41 @@ def test_a_self_linking_guideline_through_the_jobs_door_is_none_with_its_warning
 
     assert got is None
     assert "docs/loop.md" in caplog.text and "could not be resolved" in caplog.text
+
+
+def test_a_self_linking_guideline_is_one_the_shared_rule_cannot_resolve(tmp_path, every_resolve):
+    """`resolve_inside` is what the reviewer, the job and the doctor all ask: a loop is an
+    `OSError` from it on every supported Python, never a path it calls inside."""
+    _a_loop(tmp_path)
+
+    with pytest.raises(OSError, match="could not be resolved"):
+        context_module.resolve_inside(tmp_path, "docs/loop.md")
+
+
+def test_a_link_inside_the_loop_is_one_the_shared_rule_cannot_resolve(tmp_path, every_resolve):
+    """A path THROUGH a looping link (`docs/loop/x.md`) loops as well, not only the link itself."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "loop").symlink_to("loop")
+
+    with pytest.raises(OSError, match="could not be resolved"):
+        context_module.resolve_inside(tmp_path, "docs/loop/x.md")
+
+
+def test_a_missing_guideline_resolves_inside_for_its_reader_to_call_missing(tmp_path,
+                                                                           every_resolve):
+    target, refused = context_module.resolve_inside(tmp_path, "docs/gone.md")
+
+    assert refused == "" and target == tmp_path.resolve() / "docs" / "gone.md"
+
+
+def test_a_dangling_link_out_is_still_refused_as_outside(tmp_path, every_resolve):
+    """Strictness is not allowed to blind the rule: a link out to a file that does not exist
+    still leaves the repository, and is said as that, not as a file that is missing."""
+    root = tmp_path / "clone"
+    (root / "docs").mkdir(parents=True)
+    (root / "docs" / "away.md").symlink_to(tmp_path / "elsewhere" / "nothing.md")
+
+    target, refused = context_module.resolve_inside(root, "docs/away.md")
+
+    assert refused == context_module.OUTSIDE
+    assert target == tmp_path.resolve() / "elsewhere" / "nothing.md"
