@@ -3,8 +3,10 @@
 version: 1
 base_branch: main
 
-# A human merges every change to the core.
-merge_policy: human
+# The required checks, the Opus review check included, are the merge gate: a change merges itself
+# once every one of them passes. A change the factory's own review marks not verified still goes to
+# a person until #1200 lands.
+merge_policy: auto
 # A rejected review fails the job (bounded review-repair first, then a human) rather than
 # commenting and letting the merge through (ADR-0014).
 review_mode: blocking
@@ -21,7 +23,7 @@ setup:
 
 validate:
   # The unit selection, as `make test-unit` cuts it. CI's own jobs (.github/workflows/ci.yml) run
-  # the rest before a human merges: the tests that start their own engine or need a real Docker
+  # the rest before the change merges: the tests that start their own engine or need a real Docker
   # daemon (`owns_its_engine`, `slow`) and those that assert their own CPU time (`alone`). The
   # tests that dial the network on purpose (`network`) are all `slow` as well, so they are left
   # out with them. On a box with two CPUs and a few GB, the full suite with `-n 4` did not finish
@@ -32,7 +34,7 @@ validate:
   # workers each grew to about 1.7 GB and were OOM-killed in a 3.6 GiB box, so the gate failed on
   # changes it had nothing against; each of them holds a parsed copy of the package (~260 MB a
   # worker) and together they are about a third of the unit selection's time. CI runs them before
-  # a human merges.
+  # the change merges.
   # ONE WORKER, AND 75 MINUTES. Without the whole-tree tests, each of the two workers still grew to
   # about 1.6 GB by the end of the selection and one was OOM-killed in the 3.6 GiB box (a box
   # proof, 2026-11-19: 2 failed, 24,701 passed in 24.5 min). One worker fits; it takes about twice
