@@ -267,11 +267,11 @@ CI runs the same ruff + pytest you ran locally.
 
 **Size and criteria.** One pull request is about 500 changed lines or fewer, tests included,
 split by user-visible behaviour rather than by layer, and each part is releasable on its own. An
-issue's criteria name its upgrade over existing data, its failure and cleanup paths, its
-real conditions, proven by a test CI runs, and its release note, or say "n/a because ...", and
-each child of a split carries its own. Real conditions means the criterion names a test CI runs
-in which everything the project controls is real where the change touches it: git repositories
-(a real base and branch), subprocess gates, files, the container box (skipped by name when no
+issue's criteria name its upgrade over existing data, its failure and cleanup paths, its real
+conditions, proven by a test CI runs, and its release note, or say "n/a because ...", and each
+child of a split carries its own. Real conditions means the criterion names a test CI runs in
+which everything the project controls is real where the change touches it: git repositories (a
+real base and branch), subprocess gates, files, the container box (skipped by name when no
 daemon or image is available, like the real-daemon tests), and the poller, pre-flight and split
 loop through `beeverforge/testing/local_flow.py`. Only third-party services (forge, tracker,
 model) are faked, and only with fakes that pass the shared adapter contract tests,
@@ -280,11 +280,11 @@ model) are faked, and only with fakes that pass the shared adapter contract test
 platform actions or reads the change relies on and how each failure is handled. A criterion
 never asks for a manual run, a run on a live lane or instance, or a run "recorded in the pull
 request": a developer cannot produce one, so the card would wait for a person. Live behaviour is
-watched on the project's own running instances after release. What a part leaves undone goes into the next part's criteria, never a loose
-follow-up. A review finding
-inside the issue's scope is fixed in the same pull request, not filed as a new issue. The
-factory's planner, executor and product role read the whole of it in
-`.beeverforge/guidelines/stories.md` and `.beeverforge/guidelines/review.md`.
+watched on the project's own running instances after release. What a part leaves undone goes
+into the next part's criteria, never a loose follow-up. A review finding inside the issue's
+scope is fixed in the same pull request, not filed as a new issue. The factory's planner,
+executor and product role read the whole of it in `.beeverforge/guidelines/stories.md` and
+`.beeverforge/guidelines/review.md`.
 
 **Every pull request targets `main`**, even a fix a released version needs: `main` is released as
 the next patch every night, and a fix that cannot wait ships as a hotfix as soon as it is merged.
