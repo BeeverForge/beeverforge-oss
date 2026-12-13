@@ -6895,13 +6895,8 @@ class ProductModule:
         if depends_on is not None:
             waits = list(dict.fromkeys(_as_a_card_ref(d) for d in depends_on if str(d).strip()))
             if waits != old_waits or undecided:
-                # ONLY WHAT IS NEW IS CHECKED: a wait already on the card was let in once, and
-                # one on a card this board does not show must not keep a person from taking
-                # another out
-                stood = {canonical_ref(w) for w in old_waits}
-                bad = _a_wait_that_cannot_be(
-                    number, [w for w in waits if canonical_ref(w) not in stood], tickets,
-                    default_repo=self._source_repo())
+                bad = _a_wait_that_cannot_be(number, waits, tickets, stood=old_waits,
+                                             default_repo=self._source_repo())
                 if bad:
                     return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused(
@@ -7998,36 +7993,45 @@ def _as_a_card_ref(ref: object) -> str:
 
 
 def _a_wait_that_cannot_be(number: str, waits: list[str], tickets, *,
-                           default_repo: str = "") -> str:
+                           default_repo: str = "", stood: list[str] | tuple = ()) -> str:
     """Why `number` cannot wait for `waits` — `""` when it can: a card waits for itself, for a
     card the board does not hold, or in a circle with another (lot 3 S2). A ref qualified with
-    ANOTHER repository is that repository's card, never this board's of the same number."""
+    ANOTHER repository is that repository's card, never the default's of the same number.
+
+    `stood` are the waits the card already carries: one on a card this board does not show is not
+    refused again, or a person could not take another out. Itself and a circle always are."""
     from beeverforge.adapters.tracker.parse import front_matter_of
 
     def canon(ref: str) -> str | tuple[str, str]:
-        # a card of ANOTHER repository is keyed `(repo, number)`: no card of this board has that
-        # key, and it is never shown to anybody (the sentences below name `ref` as it was written)
+        # a card of ANOTHER repository is keyed `(repo, number)`: only a board that shows that
+        # repository has the key, and it is never shown to anybody (the sentences below name `ref`
+        # as it was written)
         repo, bare = split_repo_ref(ref, default_repo)
         if repo and default_repo and repo.lower() != default_repo.lower():
             return (repo.lower(), bare)
         return canonical_ref(bare or ref)
 
-    held = {t.number: t for t in tickets}
+    this = canon(number)
+    held = {canon(t.number): t for t in tickets}
+    known = {*held, *(canon(w) for w in stood)}
     for ref in waits:
-        if canon(ref) == number:
+        if canon(ref) == this:
             return f"itself ({ref})"
-        if canon(ref) not in held:
+        if canon(ref) not in known:
             return f"{ref}, which is not on the board"
-    edges: dict[str, list[str]] = {}
+    edges: dict[str | tuple[str, str], list[str | tuple[str, str]]] = {}
     for n, t in held.items():
-        declared = front_matter_of(t.body or "").get("depends_on") or []
-        edges[n] = [canon(str(d)) for d in ([declared] if isinstance(declared, str) else declared)]
-    edges[number] = [canon(w) for w in waits]
+        # ANOTHER CARD'S FENCE IS TYPED BY HAND: a shape that is neither a ref nor a list (`7`)
+        # is no wait, as the parser reads it, and must not stop this card from being corrected
+        declared = front_matter_of(t.body or "").get("depends_on")
+        edges[n] = [canon(str(d)) for d in ([declared] if isinstance(declared, str) else
+                                            declared if isinstance(declared, list) else [])]
+    edges[this] = [canon(w) for w in waits]
     for ref in waits:
         seen, todo = set(), [canon(ref)]
         while todo:
             at = todo.pop()
-            if at == number:
+            if at == this:
                 return f"{ref}, which already waits for it"
             if at not in seen:
                 seen.add(at)

@@ -1113,6 +1113,48 @@ def test_a_wait_this_board_does_not_show_never_keeps_another_from_being_taken_ou
     assert added.ok is False and "999" in added.detail, added
 
 
+@pytest.mark.parametrize("stood, said", [
+    ("#137", "itself"), ("#138", "already waits for it")])
+def test_itself_and_a_circle_are_refused_even_when_the_card_already_carries_them(held, stood, said):
+    """A fence typed by hand can hold either: said again by a person, it would stand in their name."""
+    from beeverforge.product.authoring import with_depends_on
+
+    text = "## Objective\n\nx\n"
+    held.board._add(137, "Holds it", with_depends_on(text, [stood], by="", at=""))
+    held.board._add(138, "Waits for 137", with_depends_on(text, ["#137"], by="", at=""))
+    mod, _ = held()
+
+    refused = mod.correct_split(137, actor=ADMIN, depends_on=[stood, "#146"])
+    taken_out = mod.correct_split(137, actor=ADMIN, depends_on=["#146"])
+
+    assert refused.ok is False and said in refused.detail, refused
+    assert taken_out.ok and _parsed(held, 137).depends_on == ["#146"], taken_out
+
+
+def test_a_depends_on_of_another_shape_on_one_card_stops_no_other_from_being_corrected(held):
+    held.board._add(137, "Typed by hand", "---\ndepends_on: 7\n---\n\n## Objective\n\nx\n")
+    held.board._add(138, "Undecided", "## Objective\n\nx\n")
+    mod, _ = held()
+
+    assert mod.correct_split(138, actor=ADMIN, depends_on=[]).ok
+    assert mod.correct_split(138, actor=ADMIN, depends_on=["#146"]).ok
+
+
+def test_on_a_board_of_two_repositories_each_card_is_found_by_its_own_reference():
+    from beeverforge.product.module import _a_wait_that_cannot_be
+
+    board = [SimpleNamespace(number="acme/web#7", body=""), SimpleNamespace(
+        number="12", body="---\ndepends_on: [\"acme/web#7\"]\n---\n\n## Objective\n\nx\n")]
+
+    def why(number, *waits):
+        return _a_wait_that_cannot_be(number, list(waits), board, default_repo="o/app")
+
+    assert why("12", "acme/web#7") == ""
+    assert "not on the board" in why("12", "#7")
+    assert "itself" in why("acme/web#7", "acme/web#7")
+    assert "already waits for it" in why("acme/web#7", "#12")
+
+
 def test_the_criteria_of_a_card_typed_by_hand_are_still_not_split_corrected(held):
     mod, _ = held()
 

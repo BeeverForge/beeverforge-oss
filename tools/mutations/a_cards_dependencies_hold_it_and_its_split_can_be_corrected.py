@@ -136,15 +136,15 @@ MUTATIONS = [
 
     # ── 5. a wait is for a card that exists, not itself, in no circle ──────────────────────────
     ("a card may wait for itself", MODULE,
-     "        if canon(ref) == number:\n            return f\"itself ({ref})\"",
+     "        if canon(ref) == this:\n            return f\"itself ({ref})\"",
      "        if False:\n            return f\"itself ({ref})\""),
 
     ("a card may wait for a card the board does not hold", MODULE,
-     "        if canon(ref) not in held:",
+     "        if canon(ref) not in known:",
      "        if False:"),
 
     ("two cards may wait for each other", MODULE,
-     "            if at == number:\n                return f\"{ref}, which already waits for it\"",
+     "            if at == this:\n                return f\"{ref}, which already waits for it\"",
      "            if False:\n                return f\"{ref}, which already waits for it\""),
 
     ("the dependency is written without the fence's other keys", AUTHORING,

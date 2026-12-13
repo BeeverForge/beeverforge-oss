@@ -158,8 +158,17 @@ MUTATIONS = [
      "            cards.append(card if True"),
 
     ("a wait already on the card, on a card the board does not show, refuses the rest", MODULE,
-     "                    number, [w for w in waits if canonical_ref(w) not in stood], tickets,",
-     "                    number, waits, tickets,"),
+     "    known = {*held, *(canon(w) for w in stood)}",
+     "    known = set(held)"),
+
+    ("a wait the card already carries is never checked again, a circle included", MODULE,
+     "    for ref in waits:\n        if canon(ref) == this:",
+     "    waits = [w for w in waits if w not in stood]\n    for ref in waits:\n"
+     "        if canon(ref) == this:"),
+
+    ("a second repository's card on the board is not found there", MODULE,
+     "    held = {canon(t.number): t for t in tickets}",
+     "    held = {t.number: t for t in tickets}"),
 
     ("a move that breaks a wait on another repository's card is made", ASKS,
      "    return {_shown(canonical_ref(w)) for w in waits_of(card)}",
