@@ -18,12 +18,16 @@ MUTATIONS = [
 
     # ── 2. a breakdown with no answer decided nothing ─────────────────────────────────────────────
     ("a missing answer is read as 'waits for nothing'", ROLE,
-     "        if not isinstance(v, list):\n            return None\n        return [\"\" if item is None",
-     "        if not isinstance(v, list):\n            return []\n        return [\"\" if item is None"),
+     "               for i in items):\n            return None\n        return [f\"#{item}\"",
+     "               for i in items):\n            return []\n        return [f\"#{item}\""),
 
     ("a card is stamped decided whatever the draft answered", AUTHORING,
-     "                 waits_by=waits_by if draft.depends_on is not None else \"\",",
-     "                 waits_by=waits_by,"),
+     "    decided = draft.depends_on is not None or bool(depends_on)\n",
+     "    decided = True\n"),
+
+    ("a wait on a card of the same breakdown is filed with nobody's name", AUTHORING,
+     "    decided = draft.depends_on is not None or bool(depends_on)\n",
+     "    decided = draft.depends_on is not None\n"),
 
     # ── 3. the fence ─────────────────────────────────────────────────────────────────────────────
     ("none inside a list is a card called none", PARSE,

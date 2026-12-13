@@ -599,13 +599,13 @@ class IssueDraft(BaseModel):
     def _cards_as_text(cls, v):
         """The cards the draft waits for: a list, or one card said as a bare string or a number
         (a model answers `12` as often as `"#12"`). Anything else — a missing key, `null`, an
-        object — is NO ANSWER, `None`, and never "waits for nothing"."""
-        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
-            v = [v]
-        if not isinstance(v, list):
+        object, or a list holding one of them — is NO ANSWER, `None`, and never "waits for
+        nothing": an empty list is the one way to say that."""
+        items = v if isinstance(v, list) else [v]
+        if any(isinstance(i, bool) or not isinstance(i, (str, int)) or not str(i).strip()
+               for i in items):
             return None
-        return ["" if item is None else (f"#{item}" if isinstance(item, int) else str(item).strip())
-                for item in v]
+        return [f"#{item}" if isinstance(item, int) else item.strip() for item in items]
 
     @field_validator("proves_with", mode="before")
     @classmethod

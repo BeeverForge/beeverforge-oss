@@ -221,14 +221,14 @@ def test_a_breakdown_the_product_role_writes_is_decided_under_its_name(tmp_path,
 
 # ── a breakdown that gave no answer, or an unreadable one, has decided nothing ─────────────────
 
-def _filed_for(depends_on):
+def _filed_for(depends_on, builds_on=()):
     from beeverforge.product.authoring import issue_body
     from beeverforge.product.role import IssueDraft
 
     draft = IssueDraft.model_validate({"title": "t", "objective": "o", "cites": 6,
                                        "acceptance_criteria": ["works once #47 is delivered"],
                                        **({} if depends_on is ABSENT else {"depends_on": depends_on})})
-    body = issue_body(draft, requirement_path="r/0006.md", docs_repo="a/docs",
+    body = issue_body(draft, requirement_path="r/0006.md", docs_repo="a/docs", depends_on=builds_on,
                       waits_by="tech-lead", waits_at="2026-12-10T10:00:00+00:00")
     return parse_ticket_body(id="#9", title="t", body=body, repo="a/b")
 
@@ -236,12 +236,24 @@ def _filed_for(depends_on):
 ABSENT = object()
 
 
-@pytest.mark.parametrize("answer", [ABSENT, None, {"x": 1}, True, ""],
-                         ids=["absent", "null", "an-object", "a-boolean", "an-empty-string"])
+@pytest.mark.parametrize("answer", [ABSENT, None, {"x": 1}, True, "", [None], [True],
+                                    [{"ref": "#12"}], ["#12", ""]],
+                         ids=["absent", "null", "an-object", "a-boolean", "an-empty-string",
+                              "a-list-of-null", "a-list-of-a-boolean", "a-list-of-an-object",
+                              "a-list-with-a-blank"])
 def test_a_breakdown_that_gave_no_readable_answer_files_the_card_undecided(answer):
     parsed = _filed_for(answer)
 
     assert parsed.waits_decided is None, "an answer nobody gave was filed as 'waits for nothing'"
+
+
+def test_a_card_that_builds_on_another_of_its_breakdown_is_decided_by_the_breakdowns_writer():
+    """The draft gave no `depends_on`, but the breakdown said which of its cards it builds on: that
+    wait is the writer's decision, never one with nobody's name on it."""
+    parsed = _filed_for(ABSENT, builds_on=("#31",))
+
+    assert parsed.depends_on == ["#31"]
+    assert parsed.waits_decided.by == "tech-lead" and parsed.waits_decided.at
 
 
 @pytest.mark.parametrize("answer, refs", [([], []), (["#12"], ["#12"]), ("#47", ["#47"]),

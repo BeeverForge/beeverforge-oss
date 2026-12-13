@@ -1489,14 +1489,15 @@ def issue_body(draft: IssueDraft, *, requirement_path: str, docs_repo: str,
     the one it always was."""
     checks = tuple((draft.proves_with + [""] * len(draft.acceptance_criteria))
                    [:len(draft.acceptance_criteria)])
+    # A DRAFT THAT GAVE NO ANSWER decided nothing, and its card is filed undecided — unless it
+    # builds on a card of its own breakdown (`depends_on`): that wait is the writer's decision
+    decided = draft.depends_on is not None or bool(depends_on)
     parts = [*_requester_front_matter(
                  requester, requester_forge, belongs_to,
                  tuple(dict.fromkeys([*(depends_on or ()), *(draft.depends_on or ())])),
                  deliverable=draft.deliverable,
                  manual_verify=any("manual" in c.lower() for c in checks), proves_with=checks,
-                 # A DRAFT THAT GAVE NO ANSWER decided nothing: the card is filed undecided
-                 waits_by=waits_by if draft.depends_on is not None else "",
-                 waits_at=waits_at if draft.depends_on is not None else ""),
+                 waits_by=waits_by if decided else "", waits_at=waits_at if decided else ""),
              f"## Objective\n\n{draft.objective.strip()}", ""]
     if draft.acceptance_criteria:
         parts += ["## Acceptance criteria", ""]
