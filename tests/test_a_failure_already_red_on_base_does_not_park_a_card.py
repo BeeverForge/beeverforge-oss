@@ -377,3 +377,149 @@ def test_a_criterion_mentioning_a_name_in_passing_does_not_remove_the_exemption(
     assert not base_red._named("tests/test_a.py", "test_x", "the test_all.py suite and test_xy")
     assert base_red._named("tests/test_a.py", "test_x", "fix tests/test_a.py")
     assert base_red._named("tests/test_a.py", "test_x", "make test_x pass")
+
+
+# ── C. a gate that starts with `cd <dir> &&` reruns from that dir inside the base checkout ───────
+
+def test_a_gate_that_changes_directory_first_reruns_from_that_directory_on_the_base(
+        repo, tmp_path):
+    (repo / "app" / "tests").mkdir(parents=True)
+    (repo / "app" / "pytest.ini").write_text("[pytest]\n")  # rootdir is app/: ids are relative to it
+    (repo / "app" / "tests" / "test_a.py").write_text(_RED.format(n="a"))
+    _git(["add", "-A"], repo)
+    _git(["commit", "-m", "an app with a red test"], repo)
+    _git(["push", "origin", "main"], repo)
+    gate = f"cd app && {sys.executable} -m pytest -q -p no:cacheprovider tests"
+    agent = _Agent()
+    tracker = spine.FakeTracker(_ticket("2010"), assignees=["someone"])
+    runner = spine._runner(repo, tracker, Manifest(validate={"test": gate},
+                                                   repair_max_attempts=2), tmp_path, agent=agent)
+
+    result = runner.run("#2010")
+
+    assert result.state is JobState.PR_OPEN
+    assert result.repair_attempts == 0 and agent.briefs == []
+    assert result.base_red == ["tests/test_a.py::test_a"]
+
+
+def test_the_directory_a_gate_changes_to_is_read_from_the_gate_alone():
+    assert base_red.workdir_of("cd app && pytest tests") == "app"
+    assert base_red.workdir_of("cd app && cd sub && pytest") == "app/sub"
+    assert base_red.workdir_of("pytest tests") == ""
+    # a directory that leaves the tree is not one the rerun can stand in
+    assert base_red.workdir_of("cd ../x && pytest") is None
+    assert base_red.workdir_of("cd /abs && pytest") is None
+
+
+# ── D. the base checkout is the job's own, not the branch's ──────────────────────────────────────
+
+def test_two_projects_on_the_same_branch_and_base_get_different_checkout_directories():
+    one = base_red._checkout_dir("beeverforge/7", "abc", "alpha\0#7")
+    two = base_red._checkout_dir("beeverforge/7", "abc", "beta\0#7")
+    again = base_red._checkout_dir("beeverforge/7", "abc", "alpha\0#7")
+    assert one != two and one == again
+
+
+def test_the_runner_scopes_the_checkout_by_its_project_and_its_job(repo, tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    seen: list[str] = []
+    real = base_red.compare
+
+    def spy(**kw):
+        seen.append(kw["scope"])
+        return real(**kw)
+
+    monkeypatch.setattr(base_red, "compare", spy)
+    _base_with(repo, {"a": _RED})
+    tracker = spine.FakeTracker(_ticket("2011"), assignees=["someone"])
+    runner = spine._runner(repo, tracker, Manifest(validate={"test": _GATE},
+                                                   repair_max_attempts=2), tmp_path,
+                           agent=_Agent())
+    runner.project = SimpleNamespace(name="alpha")
+
+    runner.run("#2011")
+
+    assert seen and "alpha" in seen[0] and "#2011" in seen[0]
+
+
+# ── E. the review-repair pass: a card whose only red tests are base-red is not parked ────────────
+
+def test_a_blocking_review_repair_does_not_park_a_card_whose_only_red_tests_are_base_red(
+        repo, tmp_path):
+    _base_with(repo, {"a": _RED})
+    reviewer = spine._ScriptedReviewer([spine._rejected(), spine._approved()])
+    agent = _Agent()
+    tracker = spine.FakeTracker(_ticket("2012"), assignees=["someone"])
+    manifest = Manifest(validate={"test": _GATE}, repair_max_attempts=2,
+                        review_mode="blocking", review_repair_max_attempts=1)
+    runner = spine._runner(repo, tracker, manifest, tmp_path, agent=agent, reviewer=reviewer)
+
+    result = runner.run("#2012")
+
+    assert reviewer.calls == 2  # reviewed, repaired once, re-reviewed
+    assert result.state is JobState.PR_OPEN
+    assert result.base_red == ["tests/test_a.py::test_a"]
+    assert "`tests/test_a.py::test_a`" in runner.forge.opened["body"]
+    assert len(agent.briefs) == 1  # the review repair's own; the gate spent none
+
+
+# ── F. the rerun is given strictly less time than the gate it answers ────────────────────────────
+
+@pytest.mark.parametrize("gate_seconds", [60, 120, 599, 600, 1800, 7200])
+def test_the_rerun_timeout_is_strictly_under_the_gates_own(gate_seconds):
+    got = base_red.rerun_timeout(gate_seconds)
+    assert 0 < got < gate_seconds
+    assert got <= base_red.RERUN_TIMEOUT
+
+
+def test_a_gate_with_a_timeout_under_ten_minutes_reruns_in_less_than_it(repo, tmp_path):
+    from beeverforge.contracts.manifest import Gate
+
+    _base_with(repo, {"a": _RED})
+
+    class _Timed(_Recording):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.timeouts: list[int] = []
+
+        def run(self, *, workspace, command, timeout):
+            if "::" in command and "pytest" in command:
+                self.timeouts.append(timeout)
+            return super().run(workspace=workspace, command=command, timeout=timeout)
+
+    sandbox = _Timed(root=tmp_path / "wt")
+    tracker = spine.FakeTracker(_ticket("2013"), assignees=["someone"])
+    manifest = Manifest(validate={"test": Gate(command=_GATE, timeout_minutes=5)},
+                        repair_max_attempts=2)
+    runner = spine._runner(repo, tracker, manifest, tmp_path, agent=_Agent(), sandbox=sandbox)
+
+    result = runner.run("#2013")
+
+    assert result.base_red == ["tests/test_a.py::test_a"]
+    assert sandbox.timeouts and all(0 < t < 300 for t in sandbox.timeouts)  # the gate has 300 s
+
+
+# ── A. real conditions: the platform actions and how each fails ──────────────────────────────────
+
+def test_a_forge_that_cannot_open_the_pull_request_raises_to_the_worker_as_for_any_card(
+        repo, tmp_path):
+    """The one platform action after the comparison: open a PR with a body. Its failure is the
+    forge's and surfaces unchanged to the worker, which parks the job as for any card — no repair
+    was spent on the base-red test before it, and nothing merged."""
+    _base_with(repo, {"a": _RED})
+
+    class _Refusing(spine.FakeForge):
+        def open_pr(self, **_):
+            raise RuntimeError("the forge refused the pull request")
+
+    tracker = spine.FakeTracker(_ticket("2014"), assignees=["someone"])
+    agent = _Agent()
+    runner = spine._runner(repo, tracker, Manifest(validate={"test": _GATE},
+                                                   repair_max_attempts=2), tmp_path,
+                           agent=agent, forge=_Refusing())
+
+    with pytest.raises(RuntimeError, match="refused the pull request"):
+        runner.run("#2014")
+
+    assert agent.briefs == [] and not runner.forge.merged

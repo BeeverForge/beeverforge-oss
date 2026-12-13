@@ -2968,7 +2968,11 @@ class JobRunner:
                     touched, validations = self._validate(ws, ticket)  # the fix must stay green
                     result.touched_components, result.validations = touched, validations
                     self._record_risk(result)
-                    if not _all_passed(validations):
+                    # A FAILURE THE BASE HAS TOO is not what this repair broke (#1143): the same
+                    # question as after the first gate run, or a card parked here for it.
+                    compared = self._compare_with_base(ticket, ws, base, validations, False)
+                    result.base_red = list(compared.base_red) if compared else []
+                    if not _all_passed(validations) and not (compared and compared.settled):
                         reason = f"review-repair {rev_attempts} broke a gate"
                         result.state, result.note = JobState.ON_HOLD, reason
                         mention = f"@{owner} " if owner else ""
@@ -5119,10 +5123,18 @@ class JobRunner:
         if _all_passed(validations) or _never_ran(validations) or needs_workflow:
             return None
         criteria = "\n".join(c.text for c in ticket.acceptance_criteria)
+        # THE TIMEOUT EACH GATE WAS GIVEN, read as `_run_validations` reads it
+        touched = list(getattr(getattr(self, "_risk", None), "touched", None) or [])
+        declared = applicable_validations(touched, self.manifest)
+        seconds = {v.name: gate_timeout(declared[v.name], _VALIDATION_TIMEOUT)
+                   for v in _failing_gates(validations) if v.name in declared}
+        # THE PROJECT AND THE JOB name the checkout, so two jobs on one branch name never share it
+        scope = f"{getattr(self.project, 'name', '')}\0{ticket.id}"
         try:
             got = base_red.compare(
                 sandbox=self.sandbox, ws=ws, ref=_measured_from(ws, base),
-                failing=_failing_gates(validations), parse=_failing_tests, criteria=criteria)
+                failing=_failing_gates(validations), parse=_failing_tests, criteria=criteria,
+                gate_seconds=seconds, scope=scope)
         except Exception as exc:  # unknown is "failed", never a pass
             log.warning("could not compare the failing tests with the base (%s)", str(exc)[:160])
             return None
