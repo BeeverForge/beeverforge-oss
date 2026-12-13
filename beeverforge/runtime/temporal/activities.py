@@ -1774,14 +1774,23 @@ def _clipped(text: str, limit: int) -> str:
 #: The most cards a SECOND split may make. A re-size past it is held for a person, never looped.
 _MAX_RESIZE_CHILDREN = 3
 
-_GENERATION = _re_module.compile(r"Split generation:\s*(\d+)")
+#: The split's marker line, the LAST line of a child's body (`_child_sections`), whole.
+_GENERATION = _re_module.compile(r"_Split generation: (\d+)_")
 
 
 def _split_generation(title: str, raw: str) -> int:
     """How many splits deep a card is: 0 for a card nobody split, 1 for a child of this release,
     2 for a grandchild — and 2 (spent) for a child born BEFORE generations were written, which is
-    how a resume over existing data never splits one of them again."""
-    found = _GENERATION.search(raw or "")
+    how a resume over existing data never splits one of them again.
+
+    READ FROM ITS OWN PLACE ONLY: the last line of the body, which the split writes after
+    everything else, and matched whole. A search of the body read the sizer's words — a Focus of
+    "Handle Split generation: 1 parsing" sits above the marker, and made a grandchild generation 1,
+    sized again past the one re-size allowed — and a parent's marker carried in its sections is
+    above it too. A body whose last line is not the marker (a person wrote below it) reads as a
+    child born before generations: spent, never re-sized."""
+    lines = (raw or "").rstrip().splitlines()
+    found = _GENERATION.fullmatch(lines[-1].strip()) if lines else None
     if found:
         return int(found.group(1))
     return 2 if _SPLIT_CHILD_MARK in (title or "") else 0
@@ -1896,8 +1905,11 @@ def _child_sections(child: dict, parent_ref: str, order: int, total: int, *,
     ordering = (f"\n\n## Out of scope\n- Everything covered by the sibling sub-tickets of "
                 f"{parent_ref} (this is part {order}/{total}; run in order).")
     own = (f"{head}## Objective\n{child.get('objective', '')}\n\n"
-           f"## Acceptance criteria\n{crits}{ordering}\n\n_Split generation: {generation}_")
-    tail = f"\n\n_Auto-split from {parent_ref} by the pre-flight sizer (ADR-0013)._"
+           f"## Acceptance criteria\n{crits}{ordering}")
+    # THE GENERATION IS THE BODY'S LAST LINE, written by nothing but this (`_split_generation`):
+    # the sizer's text and the parent's carried sections are all above it
+    tail = (f"\n\n_Auto-split from {parent_ref} by the pre-flight sizer (ADR-0013)._"
+            f"\n\n_Split generation: {generation}_")
     preamble, sections = carried
     block = "\n\n".join([*([preamble] if preamble.strip() else []),
                           *(f"### {heading}\n{text}" for heading, text in sections if text)])
@@ -5035,6 +5047,76 @@ def _not_found(exc: Exception) -> bool:
     return any(w in said for w in ("not found", "could not resolve", "404", "no such"))
 
 
+#: How far down a wait follows a split card: its children, their children, and one more level
+#: than pre-flight makes (#1147), so a split a person made by hand is followed and a loop ends.
+_SPLIT_WAIT_DEPTH = 4
+
+
+def _the_work_of_a_split_card(tracker, ref: str, card, *, beside: dict | None = None,
+                              depth: int = 0, walking: frozenset[str] = frozenset()) -> str | None:
+    """What a wait on `card` — closed as not delivered — waits on, when `card` was SPLIT (#1147):
+    `None` when it was not (the wait is dead, as before), else the state of the work its children
+    carry, RECURSIVELY — the board's own rule for a split card (`triage.delivered_numbers`):
+
+    - `"open"`: a card down the split is still open (a re-split child's grandchildren not yet
+      delivered), so what waits on `card` is held;
+    - `"unread"`: one could not be read this scan, which holds too and is no verdict;
+    - `"dead"`: every card down the split is closed, and one of them was closed without delivery
+      and was not split itself — the wait can never end, and is said, as any dead wait is;
+    - `"delivered"`: every card down the split was delivered — the wait is over.
+
+    A SPLIT CLOSES ITS CARD AS NOT DELIVERED, and a wait on that card read the close alone: a later
+    sibling that waits on a child which was split once more started beside the grandchildren that
+    carry its work, and was told it waited on a card closed without delivery. The split's own
+    order holds inside each generation; this is what holds it across one.
+
+    THE CHILDREN ARE THE TRACKER'S NATIVE LINKS, as the splitter's own idempotency reads them, and
+    the cards `beside` (the column the scan already read) whose title says they were split from
+    `card` (`split_parent_of`) — a link is best-effort, a title is written on every tracker, and
+    the column costs no read. One read per card down the split, and only for a wait on a card
+    closed without delivery."""
+    from beeverforge.contracts.refs import canonical_ref, split_parent_of
+
+    children = list(_children_safe(tracker, ref))
+    known = {canonical_ref(c) for c in children}
+    for other, read_card in (beside or {}).items():
+        if (split_parent_of(getattr(read_card, "title", "")) == canonical_ref(ref)
+                and canonical_ref(other) not in known):
+            children.append(str(other))
+            known.add(canonical_ref(other))
+    if not children:
+        return None
+    from beeverforge.lifecycle.ports import withdrawn
+
+    worst = "delivered"
+    for child in children:
+        try:
+            part = tracker.get_ticket(child)
+        except Exception as exc:  # noqa: BLE001 — a card that cannot be read holds, and is said
+            if _not_found(exc):
+                worst = "dead" if worst == "delivered" else worst
+                continue
+            activity.logger.info("the part %s of the split card %s could not be read (%s)",
+                                 child, ref, exc)
+            worst = "unread"
+            continue
+        if str(getattr(part, "state", None) or "open").lower() != "closed":
+            return "open"   # held: nothing below changes that
+        if not withdrawn(part):
+            continue        # delivered
+        deeper = None
+        if depth + 1 < _SPLIT_WAIT_DEPTH and str(child) not in walking:
+            deeper = _the_work_of_a_split_card(tracker, str(child), part, beside=beside,
+                                               depth=depth + 1, walking=walking | {str(ref)})
+        if deeper == "open":
+            return "open"
+        if deeper == "unread":
+            worst = "unread"
+        elif deeper != "delivered" and worst == "delivered":
+            worst = "dead"  # closed without delivery and not split, or split with a dead part
+    return worst
+
+
 def _say_on_the_card(project, tracker, ref: str, sentence: str) -> None:
     """Say `sentence` on the card `ref` once — in this process, and in its thread across restarts.
 
@@ -5218,6 +5300,19 @@ async def _not_while_a_prerequisite_is_open(project_name: str, open_refs: list[s
                     return None
             closed = str(getattr(card, "state", None) or "open").lower() == "closed"
             dead[dep] = True if closed and withdrawn(card) else None
+            if dead[dep] and tracker is not None:
+                # A CARD CLOSED AS NOT DELIVERED BECAUSE IT WAS SPLIT (#1147) is not a wait that
+                # can never end: its work is its children's, and the wait is on them
+                split = await asyncio.to_thread(_the_work_of_a_split_card, tracker, spelled, card,
+                                                beside=read)
+                if split is not None:
+                    dead[dep] = True if split == "dead" else None
+                    if split == "open":
+                        still_open.add(dep)
+                    elif split == "unread":
+                        unread.add(dep)
+                    if split != "dead":
+                        return dead[dep]
             if card is not None and not closed and not from_the_column:
                 # (a card the column read holds by `in_column`, never through here)
                 # OPEN BUT IN NO COLUMN THIS SCAN READS AND NOT RUNNING (a card still in Backlog:

@@ -235,7 +235,9 @@ def test_a_parent_too_long_to_carry_is_cut_with_a_line_that_says_so_and_links_to
         assert body.count(child["objective"]) == 1
         for criterion in child["criteria"]:
             assert body.count(criterion) == 1
-        assert lines[-1].startswith("_Auto-split from "), lines[-1]
+        # the body ends whole: the split's line, then the generation marker it reads (#1147)
+        assert lines[-3].startswith("_Auto-split from "), lines[-3:]
+        assert lines[-1] == "_Split generation: 1_", lines[-1]
 
 
 def test_the_limit_is_asked_of_the_tracker_and_every_shipped_row_declares_one(board):

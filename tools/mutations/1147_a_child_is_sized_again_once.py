@@ -1,10 +1,13 @@
 """#1147 — a child of an auto-split is sized again against the project's rule, once, and its
-parent waits for the grandchildren. Proven by breaking each guard."""
+parent waits for the grandchildren — and so does every card that waits on it. Proven by breaking
+each guard."""
 
 TEST = "tests/test_local_flow.py"
 ACTIVITIES = "beeverforge/runtime/temporal/activities.py"
 TRIAGE = "beeverforge/product/triage.py"
 DELIVERY = "tests/test_a_card_that_was_split_is_not_delivered_until_its_children_are.py"
+GRANDCHILDREN = ("tests/test_local_flow.py::"
+                 "test_a_child_over_the_rule_is_split_once_more_and_the_grandchildren_are_not")
 
 MUTATIONS = [
     ("a grandchild is sized again: the guard reads generation >= 1, so the cascade runs on",
@@ -33,4 +36,45 @@ MUTATIONS = [
      "        ok = all(done(p, walking | {card.number}) for p in parts)",
      "        ok = all(p.delivered or p.number in split for p in parts)",
      DELIVERY),
+
+    ("the grandchild test, alone, sees a grandchild sized again (the depth guard removed)",
+     ACTIVITIES,
+     "resize = generation == 1 and bool(",
+     "resize = generation >= 1 and bool(",
+     GRANDCHILDREN),
+
+    ("the generation is searched for anywhere in the body, so the sizer's own text sets it",
+     ACTIVITIES,
+     "    found = _GENERATION.fullmatch(lines[-1].strip()) if lines else None",
+     "    found = _GENERATION.search(raw or \"\")"),
+
+    ("a wait on a card closed because it was split reads the close alone (the sibling starts)",
+     ACTIVITIES,
+     "            if dead[dep] and tracker is not None:\n",
+     "            if False:\n"),
+
+    ("a split card whose work is open holds nothing",
+     ACTIVITIES,
+     "                    if split == \"open\":\n                        still_open.add(dep)",
+     "                    if split == \"open\":\n                        pass"),
+
+    ("an open part of a split card is read as delivered",
+     ACTIVITIES,
+     "            return \"open\"   # held: nothing below changes that",
+     "            continue"),
+
+    ("a part that was split once more is not followed down to its own parts",
+     ACTIVITIES,
+     "        if deeper == \"open\":\n            return \"open\"",
+     "        if False:\n            return \"open\""),
+
+    ("a split card with a part closed without delivery reads as delivered",
+     ACTIVITIES,
+     "            worst = \"dead\"  # closed without delivery and not split, or split with a dead part",
+     "            pass"),
+
+    ("the column's titles are not read for the parts a tracker could not link",
+     ACTIVITIES,
+     "        if (split_parent_of(getattr(read_card, \"title\", \"\")) == canonical_ref(ref)",
+     "        if (False"),
 ]
