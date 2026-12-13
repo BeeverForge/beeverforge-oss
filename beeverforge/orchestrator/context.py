@@ -14,8 +14,10 @@
 
 from __future__ import annotations
 
+import errno
 import logging
 import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -178,6 +180,33 @@ OUTSIDE = "outside the repository"
 ITSELF = "the repository itself, not a file"
 
 
+def _resolved(path: Path, named: Path | str) -> Path:
+    """`path` with its links followed, or `OSError` when a link loops — on every supported Python.
+
+    A link that loops (a guideline linked to itself, or a path through such a link) has no place
+    it leads, and Python's `resolve()` stopped agreeing on that (review of #1149): 3.12 raises
+    `RuntimeError`, while 3.13 returns the looping path as if it were a file — which is inside the
+    repository, so the doctor passed it and the job read it as an `OSError` instead of refusing
+    it. So the loop is detected here, not left to the interpreter: a path that resolution has
+    left still standing on a link, or that the system cannot stat for too many links (ELOOP), is
+    one. A path that is merely MISSING resolves as before and is no loop — its reader says
+    "missing", which is a different thing to fix."""
+    try:
+        resolved = path.resolve()
+    except RuntimeError as exc:
+        raise OSError(errno.ELOOP, f"{str(named)!r} could not be resolved: {exc}") from exc
+    try:
+        st = os.lstat(resolved)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise OSError(errno.ELOOP, f"{str(named)!r} could not be resolved: it links to "
+                                       f"itself") from exc
+        return resolved                     # missing, or not ours to stat: its reader says which
+    if stat.S_ISLNK(st.st_mode):
+        raise OSError(errno.ELOOP, f"{str(named)!r} could not be resolved: it links to itself")
+    return resolved
+
+
 def resolve_inside(repo_path: Path, relative: str) -> tuple[Path, str]:
     """Where `relative` resolves in the checkout, and why the job refuses it — `""` if it does not.
 
@@ -190,14 +219,10 @@ def resolve_inside(repo_path: Path, relative: str) -> tuple[Path, str]:
     decides for both, so they cannot disagree again.
 
     The resolved path comes back even when refused, so a refusal can say where a link leads.
-    Raises `OSError` when the join cannot be resolved; `_inside` reads that as a refusal. A link
-    that loops (a guideline linked to itself) is one: Python 3.12's `resolve()` raises
-    `RuntimeError` for it, which is turned into the `OSError` every caller already handles."""
-    try:
-        root = repo_path.resolve()
-        candidate = (repo_path / relative).resolve()
-    except RuntimeError as exc:
-        raise OSError(f"{relative!r} could not be resolved: {exc}") from exc
+    Raises `OSError` when the join cannot be resolved (`_resolved`); `_inside` reads that as a
+    refusal."""
+    root = _resolved(repo_path, repo_path)
+    candidate = _resolved(repo_path / relative, relative)
     if candidate == root:
         # THE ROOT IS NOT OUTSIDE, and saying so would send somebody looking for an escape that
         # is not there (review of #346): `.`, `docs/..` or an empty entry names the repository
@@ -596,6 +621,11 @@ def review_guidelines(manifest: Manifest, repo_path: Path, *,
     that cannot be read is named in the last entry, not raised. Raises `OSError` when the clone
     cannot be read at all, and `PromptBudgetError` when the budget cannot."""
     documents, unread = _guideline_documents(manifest, repo_path)
+    if not documents and not unread:
+        # NOTHING TO FIT IS NOTHING TO SAY (review of #1149): the budget is not read for a project
+        # that names no guideline, so an unreadable one cannot hand its review a note about
+        # guidelines it never had
+        return []
     return _fit(documents, measure, budget, unread)
 
 

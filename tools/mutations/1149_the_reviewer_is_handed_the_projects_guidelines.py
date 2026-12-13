@@ -73,4 +73,29 @@ MUTATIONS = [
      "    documents, unread = _guideline_documents(manifest, repo_path)\n",
      "    documents, unread = _guideline_documents(manifest, repo_path)\n"
      "    documents = documents[:1]\n"),
+
+    # A GUIDELINE THAT LINKS TO ITSELF IS REFUSED ALIKE ON EVERY SUPPORTED PYTHON (review of PR
+    # 1183): 3.12's `resolve()` raises on a loop, 3.13's returns the looping path, so the loop is
+    # detected in `_resolved`. The tests run each case under this interpreter's `resolve` and
+    # under 3.13's (`tests/resolve_on_every_python.py`).
+    ("3.12's RuntimeError on a loop escapes the rule instead of refusing the guideline",
+     _CONTEXT,
+     "    except RuntimeError as exc:\n        raise OSError(errno.ELOOP",
+     "    except ZeroDivisionError as exc:\n        raise OSError(errno.ELOOP"),
+    ("a path through a looping link resolves as inside on 3.13",
+     _CONTEXT,
+     "        if exc.errno == errno.ELOOP:\n",
+     "        if False:\n"),
+    ("a guideline linked to itself resolves as inside on 3.13",
+     _CONTEXT,
+     "    if stat.S_ISLNK(st.st_mode):\n",
+     "    if False:\n"),
+    ("a missing guideline is said as a loop, not as missing",
+     _CONTEXT,
+     "        return resolved                     # missing, or not ours to stat",
+     "        raise OSError(errno.ELOOP, 'loop')  # missing, or not ours to stat"),
+    ("a project with no guidelines reads the budget, and an unreadable one hands it a note",
+     _CONTEXT,
+     "    if not documents and not unread:\n        # NOTHING TO FIT",
+     "    if False:\n        # NOTHING TO FIT"),
 ]
