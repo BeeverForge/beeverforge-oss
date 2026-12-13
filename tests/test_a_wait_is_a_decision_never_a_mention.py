@@ -338,8 +338,38 @@ def test_the_product_owner_reads_a_cards_wait_with_its_cause_in_the_cards_file()
                            because="it reads the tables #146 writes")
     rendered = model._render_card("acme", {"ref": "134", "title": "t", "body": body},
                                   [], [], model.Names())
-    assert "waits for: #146" in rendered and "ana" in rendered
+    assert "waits for: #146" in rendered and f"{model.SOMEONE} decided it" in rendered
+    assert "ana" not in rendered.split("## What it says")[0], "a person's id in the role's file"
     assert "[[ESPERA:" in rendered, "the role is not told the act that changes it"
+    theirs = model._render_card("acme", {"ref": "134", "title": "t", "body": body},
+                                [], [], model.Names(speaker="ana"))
+    assert f"{model.YOU} decided it" in theirs
+    by_the_lead = body.replace("depends_on_decided_by: ana", "depends_on_decided_by: tech-lead")
+    assert "The Tech Lead decided it" in model._render_card(
+        "acme", {"ref": "134", "title": "t", "body": by_the_lead}, [], [], model.Names())
+
+
+@pytest.mark.parametrize("language, front_matter", [("en", "front matter"), ("pt-BR", "cabeçalho")])
+def test_a_project_with_no_product_owner_is_told_a_way_to_change_a_wait_that_it_has(language,
+                                                                                    front_matter):
+    """The product owner role is opt-in: every sentence that says how a wait is changed names the
+    card's own `depends_on` beside it, or a person on such a project has no way at all."""
+    named = [("#146", "they belong to #146")]
+    by = decision(by="tech-lead")
+    for said in (waits.said_waits(["#146"], decision=by, card="#134", language=language),
+                 waits.said_no_wait(named, decision=by, card="#134", language=language),
+                 waits.asked_of_a_person(named, card="#134", language=language)):
+        assert "`depends_on`" in said and front_matter in said and "#134" in said
+
+
+@pytest.mark.parametrize("asked, cards", [
+    ("#146, #147", ["146", "147"]), ("146, 147", ["146", "147"]), ("146 e 147", ["146", "147"]),
+    ("#146, 147", ["146", "147"]), ("it waits for #146", ["146"]), ("DAR-7", ["DAR-7"]),
+    ("waits for 2 cards: #146, #147", []), ("2 cartões", [])])
+def test_a_number_that_may_be_a_count_is_never_staged_as_a_card(asked, cards):
+    from beeverforge.product.engine import _cards_waited_for
+
+    assert _cards_waited_for(asked) == cards
 
 
 # ── 2. three states, on every tracker ────────────────────────────────────────────────────────────

@@ -167,15 +167,20 @@ _SAID = {
         "on": " on {date}",
         "from": ", from: “{because}”",
         "change_waits": "To change it, a product admin tells the product owner “{card} does not "
-                        "wait for {first}” — or which cards it waits for.",
+                        "wait for {first}” — or which cards it waits for. Without a product "
+                        "owner on the project, take {first} out of `depends_on` in the front "
+                        "matter of {card}, or write `none` there when it waits for no card.",
         "change_none": "To change it, a product admin tells the product owner “{card} waits for "
-                       "{first}”.",
+                       "{first}”. Without a product owner on the project, write the cards it "
+                       "waits for in `depends_on` in the front matter of {card}.",
         "undecided": "The Tech Lead could not decide yet whether this card waits for {cards}, "
                      "which its text names: it is not started and stays in the queue, and the "
                      "decision is tried again at the next poll.",
         "question": "Must {cards} be delivered before {card} can be done and proven? The card "
                     "names it in “{because}”. Tell the product owner “{card} waits for {first}” or "
-                    "“{card} does not wait for {first}”, and it is written on the card.",
+                    "“{card} does not wait for {first}”, and it is written on the card. Without a "
+                    "product owner on the project, write the answer in `depends_on` in the front "
+                    "matter of {card}: {first}, or `none`.",
         "closed": "This card was waiting for {card}, which was closed and not delivered. It does "
                   "not wait for it any more and starts now. If {card} was needed, say so on this "
                   "card.",
@@ -198,15 +203,20 @@ _SAID = {
         "on": " em {date}",
         "from": ", a partir de: “{because}”",
         "change_waits": "Para mudar, um administrador do produto diz ao PO “o {card} não espera "
-                        "pelo {first}” — ou por quais cartões ele espera.",
+                        "pelo {first}” — ou por quais cartões ele espera. Num projeto sem PO, "
+                        "tire {first} de `depends_on`, no cabeçalho (front matter) do {card}, ou "
+                        "escreva `none` quando ele não espera por nenhum cartão.",
         "change_none": "Para mudar, um administrador do produto diz ao PO “o {card} espera pelo "
-                       "{first}”.",
+                       "{first}”. Num projeto sem PO, escreva os cartões pelos quais ele espera em "
+                       "`depends_on`, no cabeçalho (front matter) do {card}.",
         "undecided": "O Tech Lead ainda não conseguiu decidir se este cartão espera por {cards}, "
                      "que o texto dele cita: ele não começa e fica na fila, e a decisão é tentada "
                      "de novo na próxima leitura da fila.",
         "question": "{cards} precisa ser entregue antes de o {card} poder ser feito e provado? O "
                     "cartão cita isso em “{because}”. Diga ao PO “o {card} espera pelo {first}” ou "
-                    "“o {card} não espera pelo {first}”, e isso fica escrito no cartão.",
+                    "“o {card} não espera pelo {first}”, e isso fica escrito no cartão. Num "
+                    "projeto sem PO, escreva a resposta em `depends_on`, no cabeçalho (front "
+                    "matter) do {card}: {first}, ou `none`.",
         "closed": "Este cartão esperava pelo {card}, que foi fechado sem ser entregue. Ele não "
                   "espera mais por ele e começa agora. Se o {card} era necessário, diga aqui no "
                   "cartão.",

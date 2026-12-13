@@ -2398,6 +2398,18 @@ def offer(project, key: str, text: str) -> Reply | str:
                  proposal=proposal_of(entry, project))
 
 
+def _cards_waited_for(asked: str) -> list[str]:
+    """The cards `asked` names, in the order written — `[]` when it cannot be told which: a number
+    written bare among other words may be a count ("waits for 2 cards: #146, #147"), and a wait on
+    card 2 would be one nobody asked for."""
+    from beeverforge.contracts.refs import refs_written
+
+    words = re.sub(r"\b(?:e|and|y)\b|[\s,;&.]", "", re.sub(REF_AS_WRITTEN, " ", asked))
+    if words and any(r.isdigit() for r in re.findall(REF_AS_WRITTEN, asked)):
+        return []
+    return refs_written(asked)
+
+
 def _told_briefly(draft) -> list[str]:
     """What a person is shown of a draft before the whole text (`RequirementDraft.told_briefly`),
     for a draft object that is not one — a stand-in with the criteria alone says its first two."""
@@ -3019,13 +3031,12 @@ def _run_intent(project, intent: str, captures: dict, *, module, lang: str | Non
         asked = " ".join(str(captures.get("waits") or "").split())
         if not number or not asked:
             return None
-        from beeverforge.contracts.refs import refs_written
         from beeverforge.product.role import NOTHING_WAITED
         from beeverforge.product.voice import waits_confirmation
 
         nothing = asked.lower().strip(" .") in {w for words in NOTHING_WAITED.values()
                                                 for w in words}
-        refs = [] if nothing else refs_written(asked)
+        refs = [] if nothing else _cards_waited_for(asked)
         if not nothing and not refs:
             return None
         if refs and any(re.match(rf"{re.escape(w)}\b", asked.lower())

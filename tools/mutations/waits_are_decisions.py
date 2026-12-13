@@ -187,7 +187,7 @@ MUTATIONS = [
      ""),
 
     ("the act's `nenhum` is not read as nothing", ENGINE,
-     "        refs = [] if nothing else refs_written(asked)",
+     "        refs = [] if nothing else _cards_waited_for(asked)",
      "        nothing, refs = False, refs_written(asked)"),
 
     ("none followed by a card is staged as a wait on that card", ENGINE,
@@ -223,7 +223,7 @@ MUTATIONS = [
      '    lines = ["# What waits for what", ""]'),
 
     ("the product owner's card file says nothing of the wait", MODEL,
-     "             _waits_line(card),\n",
+     "             _waits_line(card, names),\n",
      ""),
 
     ("a wait is said in English to every project", WAITS,
@@ -237,4 +237,12 @@ MUTATIONS = [
     ("a Jira key typed in lower case is another card to a move that breaks its wait", ASKS,
      "    return _shown(ref).upper()",
      "    return _shown(ref)"),
+
+    ("a person's id is written in the role's file of a card", MODEL,
+     "        decision = decision.model_copy(update={\"by\": YOU if mine else SOMEONE})\n",
+     "        pass\n"),
+
+    ("a count among words is staged as a card", ENGINE,
+     "    if words and any(r.isdigit() for r in re.findall(REF_AS_WRITTEN, asked)):\n",
+     "    if False:\n"),
 ]
