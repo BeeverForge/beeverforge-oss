@@ -156,3 +156,13 @@ def test_a_checkout_the_doctor_cannot_resolve_is_no_checkout_not_a_crash(shop, m
     monkeypatch.setattr("beeverforge.factory.resolve_repo_path", unfetchable)
 
     assert real.checkout() is None
+
+
+@pytest.mark.whole_tree
+def test_a_guideline_that_links_to_itself_fails_the_doctor_by_name(shop):
+    (shop / "rules" / "loop.md").symlink_to("loop.md")
+
+    f = _the_doctors_line(_declare(shop, "rules/house.md", "rules/loop.md"))
+
+    assert not f.ok and "rules/loop.md" in f.message and "could not be resolved" in f.message
+    assert "rules/house.md" not in f.message
