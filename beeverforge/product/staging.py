@@ -96,6 +96,30 @@ _EXPIRED_TOMBSTONES: BoundedDict[str, float] = BoundedDict(64)
 _LAPSED: BoundedDict[str, tuple[dict, str, bool]] = BoundedDict(64)
 
 
+#: THE QUESTIONS A DRAFT IS WAITING ON, kept so "show it" can list all of them while the chat asks
+#: one (#670): `key -> the questions, in the person's language`. Nothing is staged while they wait,
+#: so this is not a proposal and has no yes; the next staged draft under the key replaces it.
+_ASKING: BoundedDict[str, list[str]] = BoundedDict(64)
+
+
+def asking(key: str, questions: list[str] | None) -> None:
+    """Remember what the draft under `key` waits on — or, with none, that it waits on nothing."""
+    if questions:
+        _ASKING[key] = list(questions)
+    else:
+        _ASKING.pop(key, None)
+
+
+def asked_under(thread: str, channel: str = "", *, person: str = "") -> list[str]:
+    """What the draft waits on where this person is typing, or none."""
+    for where in dict.fromkeys(k for k in (thread, channel) if k):
+        for key in ((key_for(where, person), where) if person else (where,)):
+            found = _ASKING.get(key)
+            if found:
+                return list(found)
+    return []
+
+
 def _is_draft(entry: dict | None) -> bool:
     return bool(entry) and "answer" in entry and str(entry.get("kind") or "draft") == "draft"
 

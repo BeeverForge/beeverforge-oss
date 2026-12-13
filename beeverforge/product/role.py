@@ -484,6 +484,10 @@ class RequirementDraft(BaseModel):
     #: would change `must_be_true`. Any entry and nothing is staged — the person is asked, and the
     #: draft is written from their answer. `questions` stays the requirement's open questions.
     ask_first: list[str] = Field(default_factory=list)
+    #: `ask_first` SAID IN THE LANGUAGE THE PERSON SPEAKS, entry for entry — what the chat asks
+    #: (one at a time). `ask_first` stays in the record's language. Never recorded; a draft
+    #: without it is asked in the record's.
+    ask_first_spoken: list[str] = Field(default_factory=list)
     conflicts: list[Conflict] = Field(default_factory=list)
     supersedes: list[int] = Field(default_factory=list)
     #: the product's own fields and sections (`template.yaml`, ADR-0058), by name. Written only
@@ -755,6 +759,7 @@ Return ONLY a JSON object (no prose, no code fences):
   "affects": [str],
   "questions": [str],
   "ask_first": [str],
+  "ask_first_spoken": [str],
   "summary": [str],
   "supersedes": [int],
   "conflicts": [{"requirement": int|null,
@@ -787,6 +792,9 @@ in `questions`, which stays in the requirement as an open question.
 45 words in all, saying what this requirement would mean for them — what they would get, not how
 the criteria are worded. It is the one field written in the PERSON'S language, which may not be the
 language of the rest; it is never recorded.
+
+`ask_first_spoken` IS `ask_first` IN THE LANGUAGE THE PERSON SPEAKS: the same questions, the same
+order, one short sentence each, as you would ask them aloud. The chat asks ONE of them at a time.
 
 A conflict's `explanation` is written whole, in the language of the record. Its `gist` is ONE short
 line of it (what it ties to, or what it would change), in the language the person speaks: the chat
@@ -1790,8 +1798,8 @@ class ProductRole:
         if not spoken:
             return ""
         rule = dialect_rule(spoken)
-        return (f"\n\nWrite `summary` and each conflict's `gist` in the language this person is "
-                f"speaking ({variant.named(spoken)})"
+        return (f"\n\nWrite `summary`, `ask_first_spoken` and each conflict's `gist` in the "
+                f"language this person is speaking ({variant.named(spoken)})"
                 + (f". Its dialect rule: {rule}" if rule else "."))
 
     def issues_for(self, *, sandbox, workspace, requirement: Requirement,

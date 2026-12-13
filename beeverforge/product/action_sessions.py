@@ -231,7 +231,8 @@ def open_session(project, *, ticket=None, to_person: list[str], found: str = "",
     named = title or str(getattr(ticket, "title", "") or "")
     title = f"{subject} {named.strip()}".strip()
     about = {"card": card, "requirement": requirement or "", "group": group, "kind": kind,
-             "question": " / ".join(questions), "requester": requester, "marker": marker,
+             "question": " / ".join(questions), "questions": questions,
+             "requester": requester, "marker": marker,
              "trigger": trigger, "asked_at": asked_at, "blocks": _say(
                  f"action.blocks.{'requirement' if not card else group}", language, card=subject),
              "settled_at": "", "settled_by": "", "settled_where": "", "answer": ""}
@@ -360,7 +361,79 @@ Latest message: {latest}
 Decide whether the person has now settled the point. If so, write what you will pass on to the \
 Tech Lead: one or two plain sentences that use only what the person said, never what you assume. \
 Write it in {record} (the key "record") and the same text in {person} (the key "person").
-Reply with ONLY a JSON object: {{"settled": true|false, "record": "...", "person": "..."}}."""
+{open_questions}Reply with ONLY a JSON object: {shape}."""
+
+_SHAPE = '{"settled": true|false, "record": "...", "person": "..."}'
+
+#: WHICH OF THE OPEN QUESTIONS THE ANSWER SETTLES is said by the model that composes the answer, by
+#: INDEX — never found by comparing words, which settles a question the person never answered
+#: because it resembles one they did.
+_OPEN_QUESTIONS = """The requirement's open questions, numbered:
+{numbered}
+In the key "settles" list the numbers of the questions the person's answers settle: only those the \
+person answered, and an empty list when none. {spoken}
+"""
+_SHAPE_WITH_QUESTIONS = ('{{"settled": true|false, "record": "...", "person": "...", '
+                         '"settles": [numbers]{spoken_key}}}')
+_SPOKEN = ('In the key "spoken" write every one of the numbered questions in {person}, entry for '
+           "entry, in the same order.")
+
+
+def numbered(questions) -> str:
+    return "\n".join(f"{n}. {q}" for n, q in enumerate(questions, 1))
+
+
+def open_questions_block(questions, *, person: str, record: str) -> tuple[str, str]:
+    """`(text, shape)` — the part of a prompt that asks which of `questions` the answer settles,
+    and the JSON shape that includes it. The questions are said in the person's language too when
+    it is not the record's."""
+    spoken = bool(person) and person != record
+    text = _OPEN_QUESTIONS.format(numbered=numbered(questions),
+                                  spoken=_SPOKEN.format(person=person) if spoken else "")
+    shape = _SHAPE_WITH_QUESTIONS.format(spoken_key=', "spoken": ["..."]' if spoken else "")
+    return text, shape
+
+
+def settled_questions(got: dict, questions) -> list[str]:
+    """The questions `got["settles"]` names, by their 1-based index in `questions`: an index that
+    names no question (zero, past the end, a word, a boolean) names nothing, the question is left
+    open, and the entry is SAID in the log - an answer that names a question the platform cannot
+    find is never dropped quietly. No `settles`, or an empty list, names nothing and says
+    nothing: an answer may settle none of them."""
+    named = got.get("settles")
+    if named is None or named == []:
+        return []
+    if not isinstance(named, list):
+        _said_unmatched([named], len(questions))
+        return []
+    picked: list[str] = []
+    unmatched = []
+    for n in named:
+        if isinstance(n, int) and not isinstance(n, bool) and 1 <= n <= len(questions):
+            if questions[n - 1] not in picked:
+                picked.append(questions[n - 1])
+        else:
+            unmatched.append(n)
+    if unmatched:
+        _said_unmatched(unmatched, len(questions))
+    return picked
+
+
+def _said_unmatched(entries: list, count: int) -> None:
+    log.warning("BEEVERFORGE_GATE_QUESTIONS_NOT_MATCHED %d entr%s of the answer's settles name no "
+                "question of the %d open (%s) - they settle nothing and stay open",
+                len(entries), "y" if len(entries) == 1 else "ies", count,
+                ", ".join(repr(e)[:40] for e in entries[:5]))
+
+
+def spoken_questions(got: dict, questions) -> dict[str, str]:
+    """`{question: the question in the person's language}` where the model gave one entry for each
+    question, in order — `{}` otherwise (the record's own words are said then)."""
+    spoken = got.get("spoken")
+    if not isinstance(spoken, list) or len(spoken) != len(questions):
+        return {}
+    return {q: " ".join(str(w).split()) for q, w in zip(questions, spoken, strict=True)
+            if str(w).strip()}
 
 
 def ask_the_model(project, module, prompt: str) -> str:
@@ -387,19 +460,32 @@ def _json_of(text: str) -> dict | None:
 
 
 def compose_answer(project, module, *, question: str, dialogue: str, latest: str,
-                   record_language: str, person_language: str) -> dict | None:
+                   record_language: str, person_language: str,
+                   questions=()) -> dict | None:
     """What the PO will pass to the Tech Lead, composed from the WHOLE dialogue by one model call:
-    `{"record": …, "shown": …}` in the record's language and the person's — or None when the PO
-    judges the point not yet settled. RAISES when the model could not be asked."""
+    `{"record": …, "shown": …, "settles": […], "spoken": {…}}` in the record's language and the
+    person's — or None when the PO judges the point not yet settled. RAISES when the model could
+    not be asked.
+
+    `questions` are the open questions of the requirement the conversation is about (a gate
+    session): the same call says WHICH of them the answer settles, by index (`settles`, as the
+    questions' texts), and says them in the person's language (`spoken`)."""
+    record, person = record_language or "en", person_language or record_language or "en"
+    questions = [str(q) for q in questions or ()]
+    block, shape = (open_questions_block(questions, person=person, record=record)
+                    if questions else ("", _SHAPE))
     prompt = _PROMPT.format(question=question, dialogue=dialogue.strip() or "(nothing yet)",
-                            latest=latest, record=record_language or "en",
-                            person=person_language or record_language or "en")
+                            latest=latest, record=record, person=person,
+                            open_questions=block, shape=shape)
     got = _json_of(ask_the_model(project, module, prompt))
     if not got or got.get("settled") is not True:
         return None
-    record = " ".join(str(got.get("record") or "").split())[:MAX_ANSWER]
-    shown = " ".join(str(got.get("person") or "").split())[:MAX_ANSWER] or record
-    return {"record": record, "shown": shown} if record else None
+    said = " ".join(str(got.get("record") or "").split())[:MAX_ANSWER]
+    shown = " ".join(str(got.get("person") or "").split())[:MAX_ANSWER] or said
+    if not said:
+        return None
+    return {"record": said, "shown": shown, "settles": settled_questions(got, questions),
+            "spoken": spoken_questions(got, questions)}
 
 
 # ── the list ───────────────────────────────────────────────────────────────────────────────────
@@ -479,6 +565,155 @@ def is_open(project, thread: str) -> bool:
     return item is not None and not item.about.get("settled_at")
 
 
+# ── the gate of a requirement ──────────────────────────────────────────────────────────────────
+
+class Gate:
+    """A requirement's open `gate` conversation and the questions its document still leaves open."""
+
+    def __init__(self, thread: str, questions: list[str]):
+        self.thread, self.questions = thread, questions
+
+
+def _gate_session(project, number) -> shared.Shared | None:
+    """The OPEN `gate` conversation about requirement `number` — one with no card, not settled. A
+    registry that cannot be read is said in the log and is no gate (`BEEVERFORGE_GATE_UNREAD`):
+    the questions stay in the requirement's document."""
+    try:
+        for item in shared.listed(_product(project)):
+            about = item.about
+            if (item.kind == shared.KIND_ACTION and str(about.get("requirement") or "") == str(
+                    number) and not about.get("card") and about.get("group") == GATE
+                    and not about.get("settled_at")):
+                return item
+    except Exception as exc:  # noqa: BLE001 — said; nothing is held back on a registry we cannot read
+        log.warning("BEEVERFORGE_GATE_UNREAD product=%s requirement=%s (%s) — an acceptance is "
+                    "not held for open questions this way", _product(project), number,
+                    str(exc)[:120])
+    return None
+
+
+def gate_of(project, number: int, body: str) -> Gate | None:
+    """The gate holding requirement `number` — its open conversation, while its document (`body`)
+    still has an open question — or None."""
+    from beeverforge.product.corpus import open_questions
+
+    questions = open_questions(body or "")
+    item = _gate_session(project, number) if questions else None
+    return Gate(item.key, questions) if item is not None else None
+
+
+def the_gate_of_a_conversation(project, thread: str, number) -> shared.Shared | None:
+    """The gate session `thread` IS, when it is the open gate of requirement `number` — the
+    conversation a decision was taken in. None for any other conversation."""
+    item = session_of(project, thread) if thread else None
+    if (item is None or item.about.get("settled_at") or item.about.get("card")
+            or str(item.about.get("requirement") or "") != str(number)):
+        return None
+    return item
+
+
+def session_questions(item: shared.Shared) -> list[str]:
+    """The open questions of a gate session, as it keeps them — those of a session opened before it
+    kept a list are read from its `question`."""
+    kept = [str(q) for q in item.about.get("questions") or [] if str(q).strip()]
+    if kept:
+        return kept
+    return [q for q in str(item.about.get("question") or "").split(" / ") if q.strip()]
+
+
+_WHICH = """You are the product role. A person settled something about requirement {number} and \
+you are recording it as a decision.
+
+Decision: {decision}
+
+The requirement's open questions, numbered:
+{numbered}
+Reply with ONLY a JSON object: {{"settles": [numbers]{spoken_key}}}. In "settles" list the numbers \
+of the questions this decision answers: only those it answers, and an empty list when \
+none.{spoken}"""
+
+
+def which_it_settles(project, module, *, number: int, questions: list[str], decision: str,
+                     person_language: str, record_language: str) -> tuple[list[str], dict]:
+    """`(the questions the decision answers, the questions in the person's language)` — one model
+    call that names the questions by INDEX. RAISES when the model could not be asked; an answer
+    that names nothing readable is an empty list."""
+    spoken = bool(person_language) and person_language != record_language
+    prompt = _WHICH.format(
+        number=number, decision=decision, numbered=numbered(questions),
+        spoken_key=', "spoken": ["..."]' if spoken else "",
+        spoken=(" In \"spoken\" write every numbered question in " + person_language
+                + ", entry for entry, in the same order.") if spoken else "")
+    got = _json_of(ask_the_model(project, module, prompt)) or {}
+    return settled_questions(got, questions), spoken_questions(got, questions)
+
+
+def after_an_answer(project, module, number: int, *, language=None, spoken=None,
+                    by: str = "") -> str:
+    """What the gate conversation of requirement `number` says after an answer was recorded: the
+    document is read again, and when no question is open the session is SETTLED with the closing
+    line (the line is returned); while some remain the session lists only those, and the next one
+    is said alone, in the person's language, with a count of the rest. "" when the requirement has
+    no open gate conversation. A document that cannot be read leaves the session as it is, in the
+    log (`BEEVERFORGE_GATE_NOT_ADVANCED`)."""
+    from beeverforge.product.corpus import open_questions
+    from beeverforge.product.voice import next_question, questions_settled
+
+    item = _gate_session(project, number)
+    if item is None:
+        return ""
+    try:
+        req = module.context().corpus.by_number(int(number))
+        left = open_questions(str(getattr(req, "body", "") or "")) if req is not None else None
+    except Exception as exc:  # noqa: BLE001 — said below; the answer stands in the document
+        log.warning("BEEVERFORGE_GATE_NOT_ADVANCED requirement=%s (%s)", number, str(exc)[:120])
+        return ""
+    if left is None:
+        log.warning("BEEVERFORGE_GATE_NOT_ADVANCED requirement=%s (the requirement was not "
+                    "found)", number)
+        return ""
+    # THE ANSWER IS ALREADY WRITTEN when this runs, from a confirmation that has been consumed: a
+    # registry or a lock that fails here must not report the decision as failed - it is said in
+    # the log, and the conversation is advanced by the next answer
+    try:
+        if not left:
+            said = questions_settled(number=int(number), language=language)
+            _record(project, item.key, "techlead", said, actor="techlead", offset=10)
+            shared.update_action(_product(project), item.key, question="", questions=[])
+            _settle(project, item, where="conversation", by=by, answer="")
+            return said
+        shared.update_action(_product(project), item.key, question=" / ".join(left),
+                             questions=left)
+        first = (spoken or {}).get(left[0]) or left[0]
+        said = next_question(number=int(number), question=first, more=len(left) - 1,
+                             language=language)
+        _record(project, item.key, "agent", said, actor="po", offset=10)
+        return said
+    except Exception as exc:  # noqa: BLE001 - see above
+        log.warning("BEEVERFORGE_GATE_NOT_ADVANCED requirement=%s (the session could not be "
+                    "updated: %s)", number, str(exc)[:120])
+        return ""
+
+
+def settle_forced(project, number: int, *, by: str, language=None) -> None:
+    """The gate conversation of requirement `number`, settled because an admin accepted it with
+    questions open: the closing line says so, and the session says where it was settled. A
+    registry that cannot be written is in the log."""
+    from beeverforge.product.voice import forced_closing
+
+    item = _gate_session(project, number)
+    if item is None:
+        return
+    try:
+        _record(project, item.key, "techlead", forced_closing(number=int(number),
+                                                              language=language),
+                actor="techlead", offset=10)
+        _settle(project, item, where="forced", by=by, answer="")
+    except Exception as exc:  # noqa: BLE001 — the requirement is accepted; the log says the rest
+        log.warning("BEEVERFORGE_GATE_NOT_SETTLED requirement=%s (%s) — the conversation still "
+                    "shows as open", number, str(exc)[:120])
+
+
 # ── the answer, given in the conversation ──────────────────────────────────────────────────────
 
 class Given:
@@ -533,7 +768,8 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
     applied = (asks.apply_the_answer_on_the_card(
         project, module._tracker(), card, question=str(item.about.get("question") or ""),
         requirement=str(item.about.get("requirement") or ""), answer=text, who=by,
-        lang=language) if gate else asks.apply_answer(
+        lang=language, settles=[str(q) for q in entry.get("settles") or []]) if gate
+        else asks.apply_answer(
         project, module._tracker(), loop, answer=text, who=by, lang=language,
         now=asks.stamp()))
     if applied.refused:
@@ -546,12 +782,20 @@ def give_answer(project, module, entry: dict, *, by: str) -> Given:
         ack = _say("action.ack.gate" if gate else "action.ack.conversation", language,
                    card=_shown(card))
     _record(project, item.key, "techlead", ack, actor="techlead", offset=10)
+    if not card and number.isdigit():
+        # A REQUIREMENT'S GATE IS SETTLED WHEN NOTHING IS LEFT OPEN IN ITS DOCUMENT, not when an
+        # answer was given: the answer settled the questions it named, and the next one is said
+        follow = after_an_answer(project, module, int(number), language=language,
+                                 spoken=entry.get("spoken") or {}, by=by)
+        return Given(True, ack=f"{ack}\n\n{follow}" if follow else ack)
     _settle(project, item, where="conversation", by=by, answer=text)
     return Given(True, ack=ack)
 
 
 def _where_settled(item) -> str:
     where = item.about.get("settled_where") or "conversation"
+    if where == "forced":
+        return "accepted with questions open"
     return f"answered on the {'card' if where == 'card' else 'conversation'}"
 
 
