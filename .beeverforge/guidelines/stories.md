@@ -1,14 +1,16 @@
 **Stories: whoever writes or splits a ticket (product role, sizer, planner, developer, reviewer) states the real conditions and keeps it to one small PR.**
 
-ADR-0002 bounds a plan by files and steps; the lines rule below is this project's convention, taken from a defect analysis of a sibling codebase (2026). The release note is in CONTRIBUTING.md.
+ADR-0002 bounds a plan; the lines rule is from a 2026 defect study of a sibling codebase; more in CONTRIBUTING.md.
 
-- One PR is about 500 changed lines or fewer, tests included (generated files excluded). In that analysis defects rose with size: 4% under 300 lines, 23% above 2,500.
-- Split by user-visible behaviour, not by layer or by file. Each part is releasable on its own, since `main` ships nightly.
-- Every part, including each child of a split, carries its own criteria naming each of these, or "n/a because ...":
-  - upgrade over existing data from the previous release;
+- One PR is about 500 changed lines or fewer, tests included (generated excluded); defects rose with size: 4% under 300 lines, 23% above 2,500.
+- Split by user-visible behaviour, not by layer or file. Each part releases alone: `main` ships nightly.
+- Every part, each split child too, names in its criteria each of these, or "n/a because ...":
+  - upgrade over the previous release's data;
   - failure, retry and cleanup paths, including a step stopped halfway;
-  - behaviour on a real install, and the platform actions or reads it relies on;
+  - real conditions, proven by a test CI runs, named in the criterion; the PR lists platform actions or reads used and how each failure is handled;
   - its `changes/<n>.<type>.md` release note.
-- What a part leaves undone goes into the next part's criteria, never a loose follow-up. Follow-ups obey these rules too.
-- Developer: if a condition is missing, say so in the PR and cover it with tests.
-- Reviewer: a missing condition without its "n/a because" means not done.
+- That test keeps what the project controls real (git, gates, files, box, `local_flow.py`); it fakes only forge, tracker and model, with contract-tested fakes.
+- A criterion never asks for a manual run, a live-lane run or one "recorded in the PR": no developer can do that. Our own instances watch live behaviour once released.
+- What a part leaves undone goes into the next part's criteria, never a loose follow-up.
+- Developer: say in the PR which condition is missing and cover it with tests.
+- Reviewer: a condition missing without "n/a because" means not done.
