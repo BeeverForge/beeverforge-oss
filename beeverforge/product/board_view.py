@@ -11,6 +11,10 @@ factory takes it), `building`, `review`, `needs_action`, `done`. A column is a S
 through the board's own answer (`board.stages_for`), never a column name: a board whose
 deployment renamed its columns reads the same.
 
+WHAT A QUEUED CARD WAITS FOR is its decision (`depends_on`), never a card its text names (#1025):
+`waits_for` keeps its list shape, and `waits_cause` beside it says who decided it, when, from which
+sentence and how a person changes it — None for a card nobody decided for.
+
 WHAT IT DOES NOT DO: put a card in To do. The product owner sees; the Tech Lead says what is ready
 (`techlead_asks.py`).
 
@@ -73,7 +77,7 @@ def compose(project, *, tickets, stages, verdicts, todo, sessions=None, asking=(
     was not checked), `todo` the queued cards as contract `Ticket`s IN QUEUE ORDER (what each waits
     for is read from them), `sessions` `{card ref: needs-action conversation}` and `asking` the
     refs with an ask to the Tech Lead in flight."""
-    from beeverforge.runtime.waits import waits_of
+    from beeverforge.runtime.waits import cause_of, waits_of
 
     sessions = dict(sessions or {})
     columns = _empty()
@@ -100,6 +104,9 @@ def compose(project, *, tickets, stages, verdicts, todo, sessions=None, asking=(
     # card it could not read, in the board's own order
     order = [str(c.id).lstrip("#") for c in todo]
     waits = {str(c.id).lstrip("#"): [_shown(w) for w in waits_of(c)] for c in todo}
+    # BESIDE THE LIST, ITS CAUSE (#1025): who decided it, when, from which sentence, and how a
+    # person changes it — None for a card nobody decided for, which waits for nothing
+    causes = {str(c.id).lstrip("#"): cause_of(c, language=language) for c in todo}
     queued = {c["ref"]: c for c in columns["todo"]}
     columns["todo"] = ([queued[r] for r in order if r in queued]
                        + [c for r, c in queued.items() if r not in order])
@@ -107,6 +114,7 @@ def compose(project, *, tickets, stages, verdicts, todo, sessions=None, asking=(
     for place, card in enumerate(columns["todo"], start=1):
         card["position"] = place
         card["waits_for"] = waits.get(card["ref"], [])
+        card["waits_cause"] = causes.get(card["ref"])
         card["ask_in_flight"] = card["ref"] in asking
     for card in columns["needs_action"]:
         card["session"] = str(sessions.get(card["ref"], "") or "")

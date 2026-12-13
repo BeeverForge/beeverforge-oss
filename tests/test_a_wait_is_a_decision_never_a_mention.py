@@ -22,7 +22,9 @@ WHAT THESE TESTS PIN — the rule, and the design's proof:
   4. an undecided card whose text names OPEN cards of its board is decided ONCE at its start, by
      the Tech Lead's judgement carried in the sizing call, written on the card with ONE comment;
      when the judgement cannot run the card is neither started nor returned, is said once, and a
-     person is asked after a bounded number of tries.
+     person is asked after a bounded number of tries;
+  5. a person's `none` or list sticks;
+  6. every wait says who decided it, when, from which sentence, and how to change it.
 """
 # ruff: noqa: F811 — imported fixtures are used as arguments
 
@@ -47,6 +49,11 @@ from tests.test_a_cards_dependencies_hold_it_and_its_split_can_be_corrected impo
     _floor,
     _scan,
     _world,
+)
+from tests.test_card_maintenance import _isolate, world  # noqa: F401 — fixtures
+from tests.test_the_product_role_lives_outside_slack import (  # noqa: F401 — fixtures
+    _actor,
+    resolvable_product,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -175,6 +182,131 @@ def test_the_floor_of_a_written_card_refuses_nothing_for_a_card_it_names():
     found = r.readiness(card("Reuses what #61 writes"), [card("x", id="#61")], board={},
                         gates=["test: pytest -q"])
     assert [p for p in found if p.kind in r.WRITE_REFUSES] == []
+
+
+def test_the_board_shows_no_wait_for_a_mention_and_the_cause_of_a_decided_one():
+    from beeverforge.product import board_view
+
+    tickets = [SimpleNamespace(number=n, title=f"Card {n}", body="", column="To do",
+                               state="open") for n in ("134", "135")]
+    todo = [card(BELONGS, id="134"),
+            card("x", id="135", depends_on=["#146"], decided=decision(because=ONCE))]
+    board = board_view.compose(SimpleNamespace(name="acme"), tickets=tickets,
+                               stages={"To do": "todo"}, verdicts={}, todo=todo, language="en")
+    first, second = board["columns"]["todo"]
+
+    assert first["waits_for"] == [] and first["waits_cause"] is None
+    assert second["waits_for"] == ["#146"], "the list keeps its shape"
+    cause = second["waits_cause"]
+    assert cause["by"] == "tech-lead" and cause["at"].startswith("2026-12-10")
+    assert cause["because"] == ONCE
+    assert "Tech Lead" in cause["said"] and ONCE in cause["said"]
+    assert "take #146 out of `depends_on`" in cause["said"]
+    assert "product_correct_split" in cause["said"] and "product owner" not in cause["said"]
+
+
+def test_asking_to_reorder_reads_the_decision_and_not_the_text():
+    from beeverforge.product import techlead_asks
+
+    assert techlead_asks._waits_of(card(BELONGS)) == set()
+    assert techlead_asks._waits_of(card(BELONGS, depends_on=["#146"], decided=decision())) == {
+        "#146"}
+
+
+async def test_a_refused_reorder_says_why_the_card_waits_and_how_to_change_it():
+    from beeverforge.product import techlead_asks
+
+    queue = [card("x", id="146"), card("y", id="134", depends_on=["#146"],
+                                       decided=decision(by="ana", because="it reads #146's"))]
+
+    class _World:
+        language = "en"
+
+        def todo(self):
+            return queue
+
+    answer = await techlead_asks._reorder(_World(), "134", "146", "before", False)
+
+    assert answer["ok"] is False and answer["waits_for"] == ["#146"]
+    assert "ana" in answer["said"] and "it reads #146's" in answer["said"]
+    assert "product_correct_split" in answer["said"] and "product owner" not in answer["said"]
+    assert answer["waits_cause"]["by"] == "ana"
+
+
+@pytest.mark.parametrize("ref, other, side", [("134", "146", "before"), ("146", "134", "after")])
+async def test_a_refused_reorder_names_the_one_wait_that_refuses_it(ref, other, side):
+    """A card that waits for two is told how to undo the wait that refuses THIS move, whichever of
+    the two cards was asked to move, in the project's language."""
+    from beeverforge.product import techlead_asks
+
+    class _World:
+        language = "pt-BR"
+
+        def todo(self):
+            return [card("w", id="10"), card("x", id="146"),
+                    card("y", id="134", depends_on=["#10", "#146"], decided=decision(by="ana"))]
+
+    answer = await techlead_asks._reorder(_World(), ref, other, side, False)
+
+    assert answer["ok"] is False and answer["waits_cause"]["by"] == "ana"
+    assert "tire #146 de `depends_on`" in answer["said"] and "#10" not in answer["said"]
+
+
+async def test_a_second_repositorys_card_is_said_by_its_own_reference_everywhere(monkeypatch):
+    """Two cards number 4, in two repositories, and a tracker that answers either as `#4`: the board, a
+    refused reorder and the Tech Lead's list each say the wait, and how to change it, of the card
+    that waits."""
+    import beeverforge.product.board as board_module
+    from beeverforge.contracts.project import Project, ProviderRef
+    from beeverforge.product import board_view, techlead_asks
+    from beeverforge.techlead import sight
+
+    tracker = _TwoRepositories([])
+    tracker.cards = {c.id: c for c in (
+        card("x", id="acme/web#7"),
+        card("y", id="acme/web#4", depends_on=["acme/web#7"], decided=decision(by="ana")),
+        card("the default repository's fourth card", id="#4"))}
+    tracker.cards["4"] = tracker.cards["#4"]
+    tickets = [SimpleNamespace(number=n, title=n, body="", column="To do", state="open", labels=[])
+               for n in ("acme/web#7", "acme/web#4", "4")]
+    monkeypatch.setattr(board_module, "read_board", lambda *a, **kw: (tickets, ""))
+    monkeypatch.setattr(board_module, "stages_for", lambda *a, **kw: {"To do": "todo"})
+    project = Project(name="books", repo_path="/work/books",
+                      tracker=ProviderRef(kind="github", repo="o/app"))
+
+    todo, why = sight.todo_cards(project, tracker=tracker)
+
+    assert [str(c.id).lstrip("#") for c in todo] == ["acme/web#7", "acme/web#4", "4"], why
+    board = board_view.compose(project, tickets=tickets, stages={"To do": "todo"}, verdicts={},
+                               todo=todo, language="en")
+    web, default = (next(c for c in board["columns"]["todo"] if c["ref"] == ref)
+                    for ref in ("acme/web#4", "4"))
+    assert "in the front matter of acme/web#4" in web["waits_cause"]["said"]
+    assert default["waits_for"] == [] and default["waits_cause"] is None
+    assert "acme/web#4 waits for acme/web#7" in sight.render_edges(todo)
+
+    class _World:
+        language = "en"
+
+        def todo(self):
+            return todo
+
+    answer = await techlead_asks._reorder(_World(), "acme/web#4", "acme/web#7", "before", False)
+    assert answer["ok"] is False and answer["waits_for"] == ["acme/web#7"]
+    assert "in the front matter of acme/web#4" in answer["said"]
+
+
+def test_the_tech_lead_reads_each_wait_with_its_cause_and_the_door_that_changes_it():
+    from beeverforge.techlead import sight
+
+    edges = sight.render_edges([card(BELONGS),
+                                card("x", id="#53", depends_on=["#47"],
+                                     decided=decision(because=ONCE))])
+
+    assert "#134" not in edges, "a card that only names another was drawn as waiting"
+    assert "#53 waits for #47" in edges and ONCE in edges and "Tech Lead" in edges
+    assert "product_correct_split" in edges and "depends_on=none" in edges
+    assert edges.count("factory's owner") == 1 and "Never send them to the factory's owner" in edges
 
 
 # ── 2. three states, on every tracker ────────────────────────────────────────────────────────────
@@ -878,6 +1010,109 @@ def test_the_claude_brief_carries_the_same_question():
 
     assert "#146" in _first_waits_section(ticket_brief(AgentContext(
         ticket=card(BELONGS), waits_to_judge=["#146"])))
+
+
+# ── 5. a person overrules, and it sticks ─────────────────────────────────────────────────────────
+
+ADMIN = "U0ADMIN"
+
+
+@pytest.fixture
+def held(monkeypatch, world):
+    """Card 134, typed straight on the board, decided by the Tech Lead to wait for 146."""
+    from beeverforge.product.authoring import with_depends_on
+
+    world.board.tickets.clear()
+    world.board._add(146, "Decision tables", "## Objective\n\nthe tables\n")
+    world.board._add(134, "Show the list", with_depends_on(
+        "## Objective\n\nshow it\n\n## Acceptance criteria\n\n- " + BELONGS + "\n", ["#146"],
+        by="tech-lead", at="2026-12-10T10:00:00+00:00", because=BELONGS))
+    world.board._add(135, "Typed by hand", "## Objective\n\nnobody decided\n")
+    return world
+
+
+def _parsed(world, number):
+    return parse_ticket_body(id=str(number), title="", body=world.board.tickets[number].body,
+                             repo="a/b")
+
+
+def test_a_persons_none_on_a_card_typed_by_hand_is_a_decision_that_sticks(held):
+    mod, _ = held()
+
+    res = mod.correct_split(134, actor=ADMIN, depends_on=[],
+                            because="#146 is the other half, not a prerequisite")
+
+    assert res.ok, res
+    parsed = _parsed(held, 134)
+    assert parsed.depends_on == [] and parsed.waits_decided.by == ADMIN
+    assert parsed.waits_decided.because == "#146 is the other half, not a prerequisite"
+    note = next(b for r, b in held.tracker.comments if r.lstrip("#") == "134")
+    said = note.replace("#146 is the other half, not a prerequisite", "<why>")
+    assert ADMIN in said and "#146" in said and "<why>" in said, note
+    assert "requirement" not in said.lower(), "a card typed by hand carries out no requirement"
+
+
+def test_a_persons_none_on_a_card_nobody_decided_for_is_written(held):
+    mod, _ = held()
+
+    res = mod.correct_split(135, actor=ADMIN, depends_on=[])
+
+    assert res.ok and not res.existed, res
+    assert _parsed(held, 135).waits_decided.by == ADMIN
+    [note] = [b for r, b in held.tracker.comments if r.lstrip("#") == "135"]
+    assert "Nobody had decided what it waits for before" in note
+
+
+def test_a_persons_list_is_a_decision_and_a_cycle_is_refused(held):
+    mod, _ = held()
+
+    assert mod.correct_split(135, actor=ADMIN, depends_on=["#134"]).ok
+    assert _parsed(held, 135).depends_on == ["#134"] and _parsed(held, 135).waits_decided.by == ADMIN
+    cycle = mod.correct_split(146, actor=ADMIN, depends_on=["#135"])
+    assert cycle.ok is False and "#135" in cycle.detail
+
+
+def test_a_wait_this_board_does_not_show_never_keeps_another_from_being_taken_out(held):
+    """The pickup lets a card of another repository stand in the list. Correcting the rest must not be
+    refused for it, while a NEW wait on a card nobody can find still is."""
+    from beeverforge.product.authoring import with_depends_on
+
+    held.board._add(137, "Waits for two", with_depends_on(
+        "## Objective\n\nx\n", ["#146", "other/lib#4"], by="tech-lead",
+        at="2026-12-10T10:00:00+00:00"))
+    mod, _ = held()
+
+    taken_out = mod.correct_split(137, actor=ADMIN, depends_on=["other/lib#4"])
+    added = mod.correct_split(137, actor=ADMIN, depends_on=["other/lib#4", "#999"])
+
+    assert taken_out.ok, taken_out
+    assert _parsed(held, 137).depends_on == ["other/lib#4"]
+    assert _parsed(held, 137).waits_decided.by == ADMIN
+    assert added.ok is False and "999" in added.detail, added
+
+
+def test_the_criteria_of_a_card_typed_by_hand_are_still_not_split_corrected(held):
+    mod, _ = held()
+
+    for asked in ({"criteria": ["x"]}, {"criteria": ["x"], "depends_on": ["#146"]}):
+        res = mod.correct_split(135, actor=ADMIN, **asked)
+        assert res.ok is False and "straight on the board" in res.detail, asked
+    assert _parsed(held, 135).waits_decided is None, "half of a refused correction was written"
+
+
+async def test_the_row_carries_the_persons_reason(monkeypatch):
+    from beeverforge.actions import catalog
+    from tests.test_a_cards_dependencies_hold_it_and_its_split_can_be_corrected import (
+        _splitting,
+    )
+
+    module, run = _splitting(monkeypatch)
+    out = await run(project="acme", number="134", by=_actor(), yes=True, depends_on="none",
+                    reason="146 is the other half")
+    assert out.ok and module.asked[0]["depends_on"] == []
+    assert module.asked[0]["because"] == "146 is the other half"
+    assert "reason" in catalog.CATALOG["product_correct_split"].optional
+    assert "wait" in catalog.CATALOG["product_correct_split"].choose_when
 
 
 # ── a breakdown that gave no answer, or an unreadable one, has decided nothing ─────────────────

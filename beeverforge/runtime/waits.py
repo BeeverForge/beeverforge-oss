@@ -14,7 +14,8 @@ tracker's number — in every language, and no pattern tells them apart. So:
   Tech Lead is asked about when an undecided card reaches the queue. It holds nothing.
 
 Pure: nothing here reads a board. `activities._not_while_a_prerequisite_is_open` and the pre-flight
-ask these, and post the sentences, which say the cause (`cause`).
+ask these, and post the sentences; the board, a refused reorder and the Tech Lead say the cause
+(`cause`, `cause_of`).
 """
 
 from __future__ import annotations
@@ -166,9 +167,11 @@ _SAID = {
         "on": " on {date}",
         "from": ", from: “{because}”",
         "change_waits": "To change it, take {first} out of `depends_on` in the front matter of "
-                        "{card}, or write `none` there when it waits for no card.",
+                        "{card}, or write `none` there when it waits for no card. A product admin "
+                        "can also correct it with `product_correct_split`.",
         "change_none": "To change it, write the cards {card} waits for, such as {first}, in "
-                       "`depends_on` in its front matter.",
+                       "`depends_on` in its front matter. A product admin can also correct it with "
+                       "`product_correct_split`.",
         "undecided": "The Tech Lead could not decide yet whether this card waits for {cards}, "
                      "which its text names: it is not started and stays in the queue, and the "
                      "decision is tried again at the next poll.",
@@ -197,9 +200,12 @@ _SAID = {
         "on": " em {date}",
         "from": ", a partir de: “{because}”",
         "change_waits": "Para mudar, tire {first} de `depends_on`, no cabeçalho (front matter) do "
-                        "{card}, ou escreva `none` quando ele não espera por nenhum cartão.",
+                        "{card}, ou escreva `none` quando ele não espera por nenhum cartão. Um "
+                        "administrador do produto também pode corrigir com "
+                        "`product_correct_split`.",
         "change_none": "Para mudar, escreva os cartões pelos quais o {card} espera, como {first}, "
-                       "em `depends_on`, no cabeçalho (front matter) dele.",
+                       "em `depends_on`, no cabeçalho (front matter) dele. Um administrador do "
+                       "produto também pode corrigir com `product_correct_split`.",
         "undecided": "O Tech Lead ainda não conseguiu decidir se este cartão espera por {cards}, "
                      "que o texto dele cita: ele não começa e fica na fila, e a decisão é tentada "
                      "de novo na próxima leitura da fila.",
@@ -234,10 +240,11 @@ def _listed(cards) -> str:
     return ", ".join(_shown(c) for c in cards)
 
 
-def cause(decision, *, card: str, waits_for, named=(), language=None) -> str:
+def cause(decision, *, card: str, waits_for, named=(), language=None, about: str = "") -> str:
     """WHY A CARD WAITS AS IT DOES, IN ONE OR TWO SENTENCES (#1025): who decided, when, from which
     sentence, and how a person changes it. `waits_for` is what it waits for (empty: nothing), and
-    `named` the cards it was decided not to wait for — the first of which the "how" names."""
+    `named` the cards it was decided not to wait for. The "how" names `about`, the wait somebody
+    asked about, else the first."""
     from beeverforge.contracts.ticket import PRODUCT_OWNER, TECH_LEAD
 
     words = _words(language)
@@ -249,7 +256,7 @@ def cause(decision, *, card: str, waits_for, named=(), language=None) -> str:
     because = " ".join(str(getattr(decision, "because", "") or "").split())
     said = head + (words["on"].format(date=when) if when else "") + (
         words["from"].format(because=because) if because else "") + "."
-    first = next(iter([*(waits_for or ()), *(named or ())]), "")
+    first = about or next(iter([*(waits_for or ()), *(named or ())]), "")
     if not first:
         return said
     change = words["change_waits" if waits_for else "change_none"]
@@ -294,12 +301,13 @@ def said_dead(card: str, *, closed: bool, language=None) -> str:
     return _words(language)["closed" if closed else "missing"].format(card=_shown(card))
 
 
-def cause_of(card, *, language=None) -> dict | None:
+def cause_of(card, *, language=None, about: str = "") -> dict | None:
     """What the board shows beside a card's `waits_for` (#1025): who decided it, when, the sentence
-    it relied on, and `said` — the cause as a person reads it; None when nobody decided."""
+    it relied on, and `said` — the cause as a person reads it, whose "how to change it" names
+    `about` when one of its waits is the one asked about; None when nobody decided."""
     decision = getattr(card, "waits_decided", None)
     if decision is None:
         return None
     return {"by": decision.by, "at": decision.at, "because": decision.because,
             "said": cause(decision, card=str(getattr(card, "id", "")), waits_for=waits_of(card),
-                          language=language)}
+                          language=language, about=about)}

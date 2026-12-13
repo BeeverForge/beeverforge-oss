@@ -5224,6 +5224,9 @@ def correction_note(*, kind: str, actor: str, old_text: str = "", old_title: str
 _SPLIT_NOTE = {
     "pt-BR": {"head": "{sig} Corrigi a divisão deste cartão a pedido de {actor}: {what}. O "
                       "requisito não mudou.",
+              "head_waits": "{sig} {actor} decidiu do que este cartão espera.",
+              "undecided": "\n\nAntes ninguém tinha decidido do que ele espera.",
+              "because": " Motivo: “{because}”.",
               "criteria": "os critérios de aceite", "depends": "do que ele espera",
               "verified": "como cada critério é verificado", "and": " e ",
               "was_criteria": "\n\nOs critérios de aceite diziam antes:\n{items}",
@@ -5235,6 +5238,9 @@ _SPLIT_NOTE = {
               "no_verified": "\n\nAntes não havia verificação escrita."},
     "en": {"head": "{sig} I corrected the split of this card at the request of {actor}: {what}. "
                    "The requirement did not change.",
+           "head_waits": "{sig} {actor} decided what this card waits for.",
+           "undecided": "\n\nNobody had decided what it waits for before.",
+           "because": " Why: “{because}”.",
            "criteria": "the acceptance criteria", "depends": "what it waits for",
            "verified": "how each criterion is verified", "and": " and ",
            "was_criteria": "\n\nThe acceptance criteria said before:\n{items}",
@@ -5249,22 +5255,33 @@ _SPLIT_NOTE = {
 
 def split_note(*, actor: str, criteria: list[str] | None = None, depends: list[str] | None = None,
                verified: list[str] | None = None, now_depends: list[str] | None = None,
-               language: str | None = None, agent_name: str = "") -> str:
+               language: str | None = None, agent_name: str = "", undecided: bool = False,
+               of_a_requirement: bool = True, because: str = "") -> str:
     """The comment a split correction leaves: what moved, and what it said before. Each argument
-    is the OLD text of the part that changed, or None for a part that did not."""
+    is the OLD text of the part that changed, or None for a part that did not.
+
+    WHAT A CARD WAITS FOR IS A PERSON'S DECISION (#1025): on a card that carries out no
+    requirement only the waits move, and the note says who decided them — never that a
+    requirement did not change; `undecided` says nobody had decided them before, and `because` is
+    the person's reason, quoted."""
     words = _pick(_SPLIT_NOTE, language)
     moved = [w for w, old in (("criteria", criteria), ("depends", depends),
                               ("verified", verified)) if old is not None]
-    note = words["head"].format(sig=signature(agent_name, language=language),
-                                what=words["and"].join(words[w] for w in moved), actor=actor)
+    sig = signature(agent_name, language=language)
+    note = (words["head"].format(sig=sig, what=words["and"].join(words[w] for w in moved),
+                                 actor=actor) if of_a_requirement
+            else words["head_waits"].format(sig=sig, actor=actor))
     if criteria is not None:
         note += (words["was_criteria"].format(items="\n".join(f"- {c}" for c in criteria))
                  if criteria else _pick(_CORRECTION_BEFORE, language)["no_bar"])
     if depends is not None:
-        note += (words["was_depends"].format(items=", ".join(depends)) if depends
+        note += (words["undecided"] if undecided and not depends else
+                 words["was_depends"].format(items=", ".join(depends)) if depends
                  else words["no_depends"])
         note += (words["now_depends"].format(items=", ".join(now_depends)) if now_depends
                  else words["now_none"])
+        if " ".join(str(because or "").split()):
+            note += words["because"].format(because=" ".join(str(because).split()))
     if verified is not None:
         note += (words["was_verified"].format(items="\n".join(f"- {c}" for c in verified))
                  if verified else words["no_verified"])

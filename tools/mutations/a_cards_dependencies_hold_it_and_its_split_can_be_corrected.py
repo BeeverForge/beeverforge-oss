@@ -111,12 +111,12 @@ MUTATIONS = [
      "    if False:\n        note += (words[\"was_criteria\"]"),
 
     ("a card that is not a requirement's is split-corrected", MODULE,
-     "        if kind != \"requirement\":\n            if kind:",
+     "        if kind != \"requirement\" and not only_the_waits:\n            if kind:",
      "        if False:\n            if kind:"),
 
     ("a card of a requirement replaced or dropped is split-corrected", MODULE,
-     "        if requirement is None or not requirement.is_live:",
-     "        if requirement is None:"),
+     "        if not only_the_waits and (requirement is None or not requirement.is_live):",
+     "        if not only_the_waits and requirement is None:"),
 
     ("a card the factory has is split-corrected", MODULE,
      "            if not stage or has_started(stage):\n                return WriteResult(ok=False, ref=f\"#{number}\", refusal=NOT_WAITING,",

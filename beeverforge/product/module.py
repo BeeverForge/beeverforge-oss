@@ -6773,7 +6773,8 @@ class ProductModule:
     def correct_split(self, number: str, *, actor: str,
                       criteria: list[str] | tuple[str, ...] | None = None,
                       depends_on: list[str] | tuple[str, ...] | None = None,
-                      verified_by: dict[str, str] | None = None) -> WriteResult:
+                      verified_by: dict[str, str] | None = None,
+                      because: str = "") -> WriteResult:
         """Correct HOW THE WORK IS SPLIT on a card of a requirement, with the requirement untouched
         (lot 3 S2; #1015): which criteria the card carries, how each is verified, and which
         cards it waits for.
@@ -6797,10 +6798,19 @@ class ProductModule:
 
         WRITES the new text in place (every other line of the card as it was), and a comment with
         the old text, as `correct_card` does, through the same door (`edited`).
+
+        WHAT A CARD WAITS FOR IS A PERSON'S DECISION HERE, ON ANY CARD NOT STARTED (#1025). The
+        Tech Lead decides it for a card nobody decided for, and a person must always be able to
+        overrule — the card a person typed on the board included, which carries out no requirement.
+        So a correction of `depends_on` alone is taken on any open card the factory has not taken
+        up; criteria and checks stay a requirement's card's. `depends_on=[]` is "it waits for
+        nothing", a lasting answer; written with who decided (`actor`), when, and `because` — the
+        person's reason — and written even when the list is the same as before, when nobody had
+        decided it.
         """
         from beeverforge.adapters.board.base import stage_key
         from beeverforge.adapters.board.columns import has_started
-        from beeverforge.adapters.tracker.parse import front_matter_of, parse_ticket_body
+        from beeverforge.adapters.tracker.parse import parse_ticket_body
         from beeverforge.product.voice import card_said, correction_refused, split_note
 
         number = canonical_ref(number)
@@ -6828,15 +6838,17 @@ class ProductModule:
         if outside is not None:
             return outside
         kind = filed_by_the_product_role(card.body or "")
-        if kind != "requirement":
+        only_the_waits = criteria is None and not verified_by and depends_on is not None
+        if kind != "requirement" and not only_the_waits:
             if kind:
                 return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused(
                                    "split_not_requirement", number=number, language=lang))
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused("board", number=number, language=lang))
-        requirement = ctx.corpus.by_number(requirement_a_card_executes(card.body or "") or 0)
-        if requirement is None or not requirement.is_live:
+        requirement = (None if kind != "requirement" else
+                       ctx.corpus.by_number(requirement_a_card_executes(card.body or "") or 0))
+        if not only_the_waits and (requirement is None or not requirement.is_live):
             return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused(
                                    "split_requirement_gone", number=number, language=lang))
@@ -6858,8 +6870,8 @@ class ProductModule:
                         if criteria is not None else None)
         body = before
 
-        if new_criteria is not None and [_as_said(c) for c in new_criteria] != [
-                _as_said(c) for c in old_criteria]:
+        if new_criteria is not None and requirement is not None and [
+                _as_said(c) for c in new_criteria] != [_as_said(c) for c in old_criteria]:
             problem = _split_uncovers(requirement, tickets, card, new_criteria, old_criteria)
             if problem:
                 if problem[0] == "uncovered":
@@ -6875,22 +6887,28 @@ class ProductModule:
             criteria_changed = False
         carried = new_criteria if new_criteria is not None else old_criteria
 
-        old_waits = [str(d) for d in front_matter_of(before).get("depends_on") or []
-                     ] if not isinstance(front_matter_of(before).get("depends_on"), str) else [
-                         str(front_matter_of(before)["depends_on"])]
+        was = parse_ticket_body(id=f"#{number}", title="", body=before, repo="")
+        old_waits = list(was.depends_on)
+        undecided = was.waits_decided is None
         waits_changed = False
         waits: list[str] = []
         if depends_on is not None:
             waits = list(dict.fromkeys(_as_a_card_ref(d) for d in depends_on if str(d).strip()))
-            if waits != old_waits:
-                bad = _a_wait_that_cannot_be(number, waits, tickets,
-                                             default_repo=self._source_repo())
+            if waits != old_waits or undecided:
+                # ONLY WHAT IS NEW IS CHECKED: a wait already on the card was let in once, and
+                # one on a card this board does not show must not keep a person from taking
+                # another out
+                stood = {canonical_ref(w) for w in old_waits}
+                bad = _a_wait_that_cannot_be(
+                    number, [w for w in waits if canonical_ref(w) not in stood], tickets,
+                    default_repo=self._source_repo())
                 if bad:
                     return WriteResult(ok=False, ref=f"#{number}", refusal=NOT_VALID,
                                detail=correction_refused(
                                    "dependency", number=number, detail=bad, language=lang))
                 try:
-                    body = with_depends_on(body, waits, by=actor, at=_now_utc())
+                    body = with_depends_on(body, waits, by=actor, at=_now_utc(),
+                                           because=because)
                 except ValueError as exc:
                     return _could_not(correction_refused("failed", number=number, language=lang),
                                       act=f"correct the split of #{number}", cause=exc,
@@ -6932,7 +6950,9 @@ class ProductModule:
                 depends=old_waits if waits_changed else None,
                 now_depends=waits if waits_changed else None,
                 verified=[f"{k} — {v}" for k, v in old_verified.items()] if verified_changed
-                else None, language=lang, agent_name=self._name())
+                else None, language=lang, agent_name=self._name(),
+                undecided=undecided, of_a_requirement=requirement is not None,
+                because=because if waits_changed else "")
             return None
 
         from beeverforge.lifecycle import CardEvent, transition

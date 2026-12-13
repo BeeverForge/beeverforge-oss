@@ -76,7 +76,11 @@ def _bare(ref) -> str:
 
 
 def _shown(ref) -> str:
-    return f"#{_bare(ref)}"
+    """A card as a person writes it, and as the order and the waits are compared here: `#146`,
+    `acme/web#4`, `DAR-7`."""
+    from beeverforge.contracts.refs import ref_label
+
+    return ref_label(ref)
 
 
 def _cut(text, limit: int = MAX_TEXT) -> str:
@@ -274,10 +278,10 @@ def _refused(world, ticket, verdict) -> dict:
 # ── asking to reorder ──────────────────────────────────────────────────────────────────────────
 
 def _waits_of(card) -> set[str]:
-    from beeverforge.product.readiness import ref_key
+    from beeverforge.contracts.refs import canonical_ref
     from beeverforge.runtime.waits import waits_of
 
-    return {ref_key(w) for w in waits_of(card)}
+    return {_shown(canonical_ref(w)) for w in waits_of(card)}
 
 
 def _violation(order: list[str], waits: dict[str, set[str]], moved: str) -> tuple[str, str] | None:
@@ -324,12 +328,20 @@ async def _reorder(world, ref: str, other: str, side: str, ambiguous: bool) -> d
     waits = {_bare(c.id): _waits_of(c) for c in queue}
     broken = _violation(new, waits, ref)
     if broken is not None:
+        from beeverforge.runtime.waits import cause_of
+
         who, dep = broken
+        # WHY IT WAITS, AND HOW TO CHANGE IT (#1025): the cause of the waiting card's decision
+        waiting = next((c for c in queue if _bare(c.id) == who), None)
+        cause = cause_of(waiting, language=lang, about=dep) if waiting is not None else None
+        tail = f" {cause['said']}" if cause else ""
         if who == ref:
             return _answer(False, "waits", _say("board.waits", lang, card=_shown(ref),
-                                                 dep=_shown(dep)), waits_for=[_shown(dep)])
+                                                 dep=_shown(dep)) + tail,
+                           waits_for=[_shown(dep)], waits_cause=cause)
         return _answer(False, "waits", _say("board.waits-after", lang, card=_shown(ref),
-                                            dep=_shown(who)), waits_for=[_shown(ref)])
+                                            dep=_shown(who)) + tail,
+                       waits_for=[_shown(ref)], waits_cause=cause)
     applied, why = await world.reorder(new)
     if not applied:
         return _answer(False, "not-moved", _say("board.not-moved", lang,
