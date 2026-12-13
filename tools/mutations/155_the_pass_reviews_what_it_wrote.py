@@ -21,9 +21,10 @@ MUTATIONS = [
      "                review = self._review("),
 
     ("the reading is taken and dropped on the floor", MACHINE,
-     # Re-pinned by #310: this result is now charged before it leaves `repair_ci`.
-     "                auto_merge=True, review=review,",
-     "                auto_merge=True,"),
+     # Re-pinned by #310: this result is now charged before it leaves `repair_ci`; by #1143: a
+     # pass red only on the base's own tests does not arm the merge.
+     "                auto_merge=not red_on_base, review=review,",
+     "                auto_merge=not red_on_base,"),
 
     # added 2026-09-07: the assertion the row above earned. Until then one substring check stood
     # for both sites, and either could satisfy it — so this cut was invisible and so was that one.

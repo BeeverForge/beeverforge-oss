@@ -10,6 +10,10 @@ THE CLAIMS:
   4. **A gate that `cd`s first reruns from that directory in the base checkout**, and the checkout
      is one per project and job.
   5. **The rerun is given strictly less time than its gate.**
+  6. **Every other gate re-run asks the same question** (review findings 2-4 on PR 1154): the
+     suppression repair does not park a base-red card; the adjust pass spends no repair on a
+     base-red test, cuts it from its brief, pushes, and leaves the merge to a person; a gate tail
+     that names fewer failures than it counts is no reading.
 
 Run: `python tools/mutate.py tools/mutations/1143_a_failure_red_on_base_does_not_park_a_card.py`
 """
@@ -62,4 +66,51 @@ MUTATIONS = [
      BASE,
      "    return max(1, min(RERUN_TIMEOUT, (gate_seconds - 1) // 2))",
      "    return gate_seconds"),
+
+    ("the suppression repair parks a card whose only red tests are base-red",
+     MACHINE,
+     "                if not _all_passed(validations) and not (compared and compared.settled):\n"
+     "                    reason = (f\"suppression-repair {supp_attempts} broke a gate",
+     "                if not _all_passed(validations):\n"
+     "                    reason = (f\"suppression-repair {supp_attempts} broke a gate"),
+
+    ("the adjust pass's repair loop spends its budget on base-red tests",
+     MACHINE,
+     "            and not _never_ran(validations)\n"
+     "            and not (compared and compared.settled)\n",
+     "            and not _never_ran(validations)\n"),
+
+    ("the adjust pass holds a change red only on base-red tests",
+     MACHINE,
+     "        if compared and compared.settled:\n"
+     "            return validations, None, fixes, compared.base_red\n",
+     ""),
+
+    ("an adjust repair brief still carries the base-red tests",
+     MACHINE,
+     "                               _gates_brief(validations, compared))\n"
+     "            for action in fix.actions:\n",
+     "                               _gates_brief(validations))\n"
+     "            for action in fix.actions:\n"),
+
+    ("an adjust pass red on the base arms the merge like a green one",
+     MACHINE,
+     "                auto_merge=not red_on_base, review=review, validations=validations,\n",
+     "                auto_merge=True, review=review, validations=validations,\n"),
+
+    ("an adjust pass red on the base leaves a merge armed before it standing",
+     MACHINE,
+     "                if pr_url:\n"
+     "                    self.forge.disable_auto_merge(pr=pr_url)\n"
+     "                    self.forge.request_reviewers(pr=pr_url, "
+     "reviewers=self.manifest.reviewers)\n"
+     "                self._emit(ticket, \"note\",\n"
+     "                           \"red on the base too, so the merge is a person's: \"\n",
+     "                self._emit(ticket, \"note\",\n"
+     "                           \"red on the base too, so the merge is a person's: \"\n"),
+
+    ("a gate tail naming fewer failures than it counts is read as the whole of them",
+     MACHINE,
+     "    if not named or counted == 0 or len(named) < counted:\n",
+     "    if not named:\n"),
 ]

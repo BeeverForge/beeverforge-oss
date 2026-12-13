@@ -31,8 +31,11 @@ MUTATIONS = [
 
     # ── the engine's three sites ────────────────────────────────────────────────────────────────
     ("the human gate stops claiming a person", MACHINE,
-     "                self._set_state(ticket, JobState.PR_OPEN, needs_person=True)",
-     "                self._set_state(ticket, JobState.PR_OPEN)"),
+     # re-pinned for #1143: an adjust pass red on the base claims a person in the same words
+     "                self._set_state(ticket, JobState.PR_OPEN, needs_person=True)\n"
+     "                self._notify(",
+     "                self._set_state(ticket, JobState.PR_OPEN)\n"
+     "                self._notify("),
 
     ("…and the armed auto-merge claims one", MACHINE,
      "        self._set_state(ticket, JobState.PR_OPEN, needs_person=False)\n        return None",
