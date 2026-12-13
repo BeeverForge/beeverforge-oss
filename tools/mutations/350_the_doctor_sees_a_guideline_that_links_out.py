@@ -33,8 +33,8 @@ MUTATIONS = [
      "        return None\n"),
 
     ("the shared rule stops following links, and the doctor passes a link out", CONTEXT,
-     "    candidate = (repo_path / relative).resolve()\n    if candidate == root",
-     "    candidate = (repo_path / relative).absolute()\n    if candidate == root"),
+     "        candidate = (repo_path / relative).resolve()\n    except RuntimeError",
+     "        candidate = (repo_path / relative).absolute()\n    except RuntimeError"),
 
     ("the doctor passes a link to the repository itself", DOCTOR,
      '            elif refused:\n                out.append(f"{where}: {path!r} ({refused})")',
