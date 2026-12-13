@@ -120,6 +120,8 @@ def the_prompts(tmp_path, *, knowledge_in_pack: bool = False) -> dict[str, bytes
                **({"knowledge": f"{FACTS}/found/knowledge.md"} if knowledge_in_pack else {})}
     role = ProductRole(harness, corpus=corpus, agent_name="Nina", cards=bed.cards(),
                        mounted=mounted, project_name="tidewater", language="en")
+    # WHAT THE MODULE SAYS once `add_lookup` has written the lookup files beside the pack
+    role.lookup_written = True
     asked = {
         "answer": lambda: role.answer(sandbox=None, workspace=None, question=QUESTION),
         "draft": lambda: role.draft(sandbox=None, workspace=None, request=REQUEST),

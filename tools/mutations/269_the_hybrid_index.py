@@ -202,7 +202,7 @@ MUTATIONS = [
      "    pass", STEP),
 
     ("the marker is never offered", ROLE,
-     "            + self._search_instruction(),",
+     "            + self._search_instruction(lean=lean),",
      "            + \"\",", STEP),
 
     ("the turn continues with the note alone, not the prompt it was asked", ROLE,

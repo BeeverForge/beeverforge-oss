@@ -140,7 +140,11 @@ def test_she_can_see_the_requirements_that_exist(nina):
     assert corpus.errors == []
 
 
-def test_the_requirement_INDEX_reaches_the_model_but_not_its_whole_text(nina, project):
+def test_the_requirement_INDEX_reaches_the_model_but_not_its_whole_text(nina, project,
+                                                                       monkeypatch):
+    # the arm that pastes the index; the lean prompt sends the model to `index.md` instead, which
+    # `test_the_po_turn_is_lean_and_cached.py` holds (the same rows, as a file)
+    monkeypatch.setenv("BEEVERFORGE_PRODUCT_LEAN", "off")
     mod = nina({"product_answer": "Não muda, requisito 7."})
     chat_turn(project, text="posso editar um conciliado?", user=CLIENT, thread="t", module=mod)
     phase, prompt = mod._agent.prompts[0]
